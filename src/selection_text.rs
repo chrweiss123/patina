@@ -46,6 +46,12 @@ pub fn selection_text<T>(term: &Term<T>, prompts: Option<&[Region]>) -> Option<S
     (!text.is_empty()).then_some(text)
 }
 
+/// The text from `start` to `end` (both included) as a copy gives it, without a selection
+/// (saving the scrollback): hidden cells blank, soft-wrapped rows joined.
+pub fn range_text<T>(term: &Term<T>, start: Point, end: Point) -> String {
+    bounds(term, start, end, None)
+}
+
 /// The text from `start` to `end` (both included) in reading order.
 fn bounds<T>(term: &Term<T>, start: Point, end: Point, prompts: Option<&[Region]>) -> String {
     let last_column = term.columns().saturating_sub(1);

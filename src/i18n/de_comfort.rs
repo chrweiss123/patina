@@ -49,6 +49,39 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Open scrollback in a new pane",
         "Verlauf in neuem Pane öffnen",
     ),
+    (
+        "Scrollback saved to {path} — it may contain sensitive data.",
+        "Verlauf gespeichert unter {path} – er kann vertrauliche Daten enthalten.",
+    ),
+    (
+        "Only the newest 64 MB of the scrollback were saved.",
+        "Nur die neuesten 64 MB des Verlaufs wurden gespeichert.",
+    ),
+    (
+        "Could not save the scrollback: {reason}.",
+        "Der Verlauf konnte nicht gespeichert werden: {reason}.",
+    ),
+    (
+        "Could not open the scrollback: {reason}.",
+        "Der Verlauf konnte nicht geöffnet werden: {reason}.",
+    ),
+    (
+        "A full-screen program is open; leave it to save or open the scrollback.",
+        "Ein Vollbildprogramm ist offen; beende es, um den Verlauf zu speichern oder zu öffnen.",
+    ),
+    (
+        "No private folder for the temporary file could be found.",
+        "Es wurde kein privater Ordner für die temporäre Datei gefunden.",
+    ),
+    (
+        "Neither $EDITOR nor less could be found.",
+        "Weder $EDITOR noch less wurde gefunden.",
+    ),
+    (
+        "The scrollback viewer could not be started.",
+        "Die Verlaufsanzeige konnte nicht gestartet werden.",
+    ),
+    ("Scrollback: {name}", "Verlauf: {name}"),
     // Bookmarks
     ("Bookmark", "Lesezeichen"),
     ("Bookmark: {name}", "Lesezeichen: {name}"),

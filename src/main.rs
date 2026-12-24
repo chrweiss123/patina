@@ -86,6 +86,7 @@ mod quit_signal;
 mod recorder;
 mod reopen;
 mod schemes;
+mod scrollback_io;
 mod search;
 mod selection_text;
 mod session;
@@ -472,6 +473,8 @@ struct Pane {
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
+    /// The temporary file a scrollback viewer shows (deleted with the pane).
+    view_file: Option<scrollback_io::TempFile>,
     /// Name of the profile the shell was started with (`None`: a host pane or another program).
     profile: Option<String>,
     /// The `user@host` its prompts showed (see `userhost.rs`): only colours and the header row.
@@ -809,6 +812,10 @@ struct App {
     recording_sweep: recorder::SweepPlan,
     /// The closed tabs and panes that can be opened again (see `comfort_app.rs`).
     closed: reopen::History,
+    /// What the scrollback viewer is found with (the process environment; tests: their own).
+    view_env: scrollback_io::ViewEnv,
+    /// Old temporary files of the scrollback viewer were swept in this run.
+    view_swept: bool,
     logo: titlebar::Logo,
     /// The performance meter while it is switched on (see `meter_app.rs`).
     meter: Option<meter::Meter>,
@@ -1503,6 +1510,13 @@ impl App {
             },
             recording_sweep: recorder::SweepPlan::default(),
             closed: reopen::History::default(),
+            // Tests never look at the real $EDITOR, PATH or runtime folder: they set their own.
+            view_env: if cfg!(test) {
+                scrollback_io::ViewEnv::default()
+            } else {
+                scrollback_io::ViewEnv::from_process()
+            },
+            view_swept: false,
             logo: titlebar::Logo::new(),
             meter: None,
             plugins: plugin_app::Plugins::none(),
@@ -9326,6 +9340,7 @@ impl Pane {
             broadcast_excluded: false,
             connection: None,
             recording: None,
+            view_file: None,
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,

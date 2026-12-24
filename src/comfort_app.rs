@@ -1,17 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The comfort features in the application: the shortcut overview (`keyhelp.rs`) and
-//! reopening closed tabs and panes (`reopen.rs`). The glue between those pure modules and the
-//! panes, the palette and the keys.
+//! The comfort features in the application: the shortcut overview (`keyhelp.rs`), reopening
+//! closed tabs and panes (`reopen.rs`) and saving or opening the scrollback
+//! (`scrollback_io.rs`). The glue between those pure modules and the panes, the palette and
+//! the keys.
 
+use std::io::Write;
+use std::path::PathBuf;
+
+use alacritty_terminal::tty::Shell;
 use iced::keyboard::Modifiers;
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::palette_entries::{self, Command, Kind};
-use crate::{envpath, keyhelp, palette, reopen, session_state};
+use crate::session::PaneId;
+use crate::{envpath, keyhelp, logging, palette, panename, recorder, reopen};
+use crate::{printable, reason_text, scrollback_io, session_state};
 use crate::{App, Message, Pane};
+
+/// A full-screen program (vim, less, mc) has the pane's screen: it has no scrollback then.
+fn in_full_screen(pane: &Pane) -> bool {
+    pane.session
+        .mode()
+        .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+}
 
 impl App {
     /// Whether the shortcut of a comfort action applies now (`shortcut_applies`); `None` for
@@ -34,10 +48,7 @@ impl App {
 
     /// A full-screen program (vim, less, mc) has the focused pane's screen.
     fn focused_in_full_screen(&self) -> bool {
-        self.focused()
-            .session
-            .mode()
-            .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+        in_full_screen(self.focused())
     }
 
     /// The comfort actions, from a shortcut, the palette or the overview.
@@ -53,14 +64,19 @@ impl App {
     pub(crate) fn run_comfort_command(&mut self, command: Command) -> Task<Message> {
         match command {
             Command::Reopen(seq) => self.reopen(Some(seq)),
+            Command::SaveScrollback => self.save_scrollback(self.focused().id),
+            Command::ViewScrollback => self.view_scrollback(self.focused().id),
             _ => Task::none(),
         }
     }
 
     /// What the palette offers of the comfort features.
     pub(crate) fn comfort_info(&self) -> palette_entries::ComfortInfo {
+        let scrollback = !self.focused_in_full_screen();
         palette_entries::ComfortInfo {
             closed: self.closed.infos(),
+            scrollback,
+            viewer: scrollback.then(|| self.view_env.viewer_name()).flatten(),
             ..palette_entries::ComfortInfo::default()
         }
     }
@@ -218,6 +234,187 @@ impl App {
         };
         self.split_in(Axis::Vertical, pane);
         true
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Saving and opening the scrollback
+    // ---------------------------------------------------------------------------------------
+
+    /// The recording folder, created and made private, with the same notices as a recording;
+    /// `None` (with a notice) when there is none or it cannot be used.
+    fn recording_folder_checked(&mut self) -> Option<PathBuf> {
+        let (folder, problem) =
+            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
+        if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
+            self.add_notice(fill(
+                tr("The recording folder {folder} is not an absolute path; the default folder is used."),
+                &[("folder", &printable(&setting))],
+            ));
+        }
+        let Some(folder) = folder else {
+            self.add_notice(
+                tr("No folder for recordings could be found (no home folder).").to_owned(),
+            );
+            return None;
+        };
+        match recorder::prepare_folder(&folder) {
+            Ok(true) => self.add_notice(fill(
+                tr("Other users had access to the recording folder {folder}; it is private now (mode 700)."),
+                &[(
+                    "folder",
+                    &printable(&recorder::display_path(
+                        &folder,
+                        self.recording_env.home.as_deref(),
+                    )),
+                )],
+            )),
+            Ok(false) => {}
+            Err(err) => {
+                self.scrollback_failed(&err, true);
+                return None;
+            }
+        }
+        Some(folder)
+    }
+
+    /// Says that saving (`save`) or opening the scrollback failed, and why (never a path).
+    fn scrollback_failed(&mut self, err: &std::io::Error, save: bool) {
+        log::warn!("could not save or open the scrollback: {}", err.kind());
+        let reason = reason_text(&recorder::reason_of(err));
+        let template = if save {
+            tr("Could not save the scrollback: {reason}.")
+        } else {
+            tr("Could not open the scrollback: {reason}.")
+        };
+        self.add_notice(fill(template, &[("reason", &reason)]));
+    }
+
+    /// The scrollback of pane `id` as text, or `None` (with a notice) while a full-screen
+    /// program has its screen.
+    fn scrollback_of(&mut self, id: PaneId) -> Option<(String, bool)> {
+        let pane = self.pane_by_id(id)?;
+        if in_full_screen(pane) {
+            self.add_notice(
+                tr("A full-screen program is open; leave it to save or open the scrollback.")
+                    .to_owned(),
+            );
+            return None;
+        }
+        let term = pane.session.term.lock();
+        Some(scrollback_io::scrollback_text(
+            &term,
+            scrollback_io::MAX_TEXT_BYTES,
+        ))
+    }
+
+    /// Saves the scrollback of pane `id` as a new text file in the recording folder.
+    fn save_scrollback(&mut self, id: PaneId) -> Task<Message> {
+        let Some(label) = self.pane_by_id(id).map(|pane| {
+            pane.name
+                .clone()
+                .or_else(|| pane.host.clone())
+                .unwrap_or_default()
+        }) else {
+            return Task::none();
+        };
+        let Some((text, cut)) = self.scrollback_of(id) else {
+            return Task::none();
+        };
+        let Some(folder) = self.recording_folder_checked() else {
+            return Task::none();
+        };
+        let name = scrollback_io::save_name(&label, logging::now_secs());
+        let (mut file, path) = match recorder::create_file(&folder, &name) {
+            Ok(created) => created,
+            Err(err) => {
+                self.scrollback_failed(&err, true);
+                return Task::none();
+            }
+        };
+        if let Err(err) = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+        {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            self.scrollback_failed(&err, true);
+            return Task::none();
+        }
+        let shown = printable(&recorder::display_path(
+            &path,
+            self.recording_env.home.as_deref(),
+        ));
+        let mut notice = fill(
+            tr("Scrollback saved to {path} — it may contain sensitive data."),
+            &[("path", &shown)],
+        );
+        if cut {
+            notice.push(' ');
+            notice.push_str(tr("Only the newest 64 MB of the scrollback were saved."));
+        }
+        self.add_notice(notice);
+        // No file name: it contains the pane's label, which can be `user@host`.
+        log::info!("scrollback saved");
+        Task::none()
+    }
+
+    /// Opens the scrollback of pane `id` in a new pane beside it: `$EDITOR` (else `less`) with a
+    /// temporary copy (mode 0600 in a private folder), deleted when that pane goes.
+    fn view_scrollback(&mut self, id: PaneId) -> Task<Message> {
+        let Some(pane) = self.pane_by_id(id) else {
+            return Task::none();
+        };
+        let label = Self::closed_pane_label(pane);
+        let cwd = pane.session.working_directory();
+        let size = crate::grid_size_of(&pane.session);
+        let Some((text, _)) = self.scrollback_of(id) else {
+            return Task::none();
+        };
+        let Some(dir) = self.view_env.temp_dir() else {
+            self.add_notice(
+                tr("No private folder for the temporary file could be found.").to_owned(),
+            );
+            return Task::none();
+        };
+        if !self.view_swept {
+            self.view_swept = true;
+            scrollback_io::sweep(&dir, scrollback_io::SWEEP_AGE);
+        }
+        let (mut file, path) =
+            match recorder::create_file(&dir, &scrollback_io::view_name(logging::now_secs())) {
+                Ok(created) => created,
+                Err(err) => {
+                    self.scrollback_failed(&err, false);
+                    return Task::none();
+                }
+            };
+        // From here on the file goes with `temp` (also on every way out below).
+        let temp = scrollback_io::TempFile::new(path);
+        if let Err(err) = file.write_all(text.as_bytes()) {
+            self.scrollback_failed(&err, false);
+            return Task::none();
+        }
+        drop(file);
+        let Some((program, args)) = scrollback_io::viewer_argv(
+            self.view_env.editor.as_deref(),
+            self.view_env.path.as_deref(),
+            temp.path(),
+        ) else {
+            self.add_notice(tr("Neither $EDITOR nor less could be found.").to_owned());
+            return Task::none();
+        };
+        // Started directly with the file as its last argument, never through a shell.
+        let Some(mut viewer) = self.spawn_pane_with(size, cwd, Some(Shell::new(program, args)))
+        else {
+            self.add_notice(tr("The scrollback viewer could not be started.").to_owned());
+            return Task::none();
+        };
+        viewer.launched = true;
+        viewer.name = panename::sanitize_name(&fill(tr("Scrollback: {name}"), &[("name", &label)]));
+        viewer.view_file = Some(temp);
+        self.split_in(Axis::Vertical, viewer);
+        log::info!("scrollback opened in a new pane");
+        Task::none()
     }
 }
 
@@ -472,5 +669,132 @@ mod tests {
         let _ = app.run_action(Action::ReopenClosed);
         assert!(app.tab().group.is_none());
         assert!(app.tab().title.is_none());
+    }
+
+    /// An app whose pane prints nothing (the test decides what is on the screen), with its
+    /// recordings and temporary files below `dir`.
+    fn quiet_app(dir: &std::path::Path) -> App {
+        let shell =
+            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = App::with_shell(Some(shell)).0;
+        app.recording_env = crate::recorder::Env {
+            home: Some(dir.join("home")),
+            xdg_config_home: Some(dir.join("config")),
+            xdg_documents_dir: Some(dir.join("docs")),
+        };
+        app.view_env = crate::scrollback_io::ViewEnv {
+            state: Some(dir.join("state")),
+            ..Default::default()
+        };
+        app
+    }
+
+    /// The files below `dir` whose name contains `part`.
+    fn files_named(dir: &std::path::Path, part: &str) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(next) = todo.pop() {
+            for entry in std::fs::read_dir(&next).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else if entry.file_name().to_string_lossy().contains(part) {
+                    found.push(path);
+                }
+            }
+        }
+        found
+    }
+
+    fn mode_of(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_scrollback_is_saved_as_a_private_text_file_but_not_from_a_full_screen_program() {
+        let dir = crate::test_dir::TempDir::sub("save-scrollback");
+        let mut app = quiet_app(&dir);
+        app.focused_mut().name = Some("build".into());
+        crate::blocks::tests::feed_session(&app.focused().session, "first line\r\nsecond line\r\n");
+        let _ = app.run_comfort_command(Command::SaveScrollback);
+        let files = files_named(&dir, "-scrollback-");
+        assert_eq!(files.len(), 1, "{:?}", app.notices);
+        let file = &files[0];
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("build-scrollback-"), "{name}");
+        assert!(name.ends_with(".txt"), "{name}");
+        assert_eq!(mode_of(file), 0o600);
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.starts_with("first line\nsecond line"), "{text:?}");
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with("Scrollback saved to ")));
+        // A full-screen program has the screen: a notice, no file.
+        crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");
+        app.notices.clear();
+        let _ = app.run_comfort_command(Command::SaveScrollback);
+        assert_eq!(files_named(&dir, "-scrollback-").len(), 1);
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with("A full-screen program is open")));
+        // The palette offers neither entry then.
+        assert!(!app.comfort_info().scrollback);
+    }
+
+    #[test]
+    fn the_scrollback_opens_beside_and_its_temporary_file_goes_with_the_pane() {
+        let dir = crate::test_dir::TempDir::sub("view-scrollback");
+        let mut app = quiet_app(&dir);
+        let tail =
+            crate::hosts::teleport::find_in_path("tail", std::env::var_os("PATH").as_deref())
+                .expect("tail in PATH");
+        // `-f` keeps the viewer running until its pane is closed, like an editor would.
+        app.view_env.editor = Some(format!("{} -f", tail.display()));
+        crate::blocks::tests::feed_session(&app.focused().session, "visible text\r\n");
+        let _ = app.run_comfort_command(Command::ViewScrollback);
+        assert_eq!(app.tab().panes.len(), 2, "{:?}", app.notices);
+        let viewer = app.focused();
+        assert!(viewer.launched);
+        assert!(viewer
+            .name
+            .as_deref()
+            .is_some_and(|name| name.starts_with("Scrollback: ")));
+        let file = viewer
+            .view_file
+            .as_ref()
+            .expect("temporary file")
+            .path()
+            .to_path_buf();
+        assert!(file.starts_with(dir.join("state").join("scrollback")));
+        assert_eq!(mode_of(&file), 0o600);
+        assert_eq!(mode_of(file.parent().unwrap()), 0o700);
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("visible text"));
+        // Closing the viewer deletes the file; the viewer is nothing to reopen.
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        assert_eq!(app.tab().panes.len(), 1);
+        assert!(!file.exists());
+        assert!(app.closed.is_empty());
+    }
+
+    #[test]
+    fn without_a_viewer_the_scrollback_is_not_opened_and_no_file_stays() {
+        let dir = crate::test_dir::TempDir::sub("view-scrollback-none");
+        let mut app = quiet_app(&dir);
+        // No `$EDITOR`, and no `less` in an empty PATH.
+        app.view_env.path = Some(dir.join("empty").into_os_string());
+        assert_eq!(app.comfort_info().viewer, None);
+        let _ = app.run_comfort_command(Command::ViewScrollback);
+        assert_eq!(app.tab().panes.len(), 1);
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice == "Neither $EDITOR nor less could be found."));
+        assert!(files_named(&dir, "scrollback-").is_empty());
     }
 }
