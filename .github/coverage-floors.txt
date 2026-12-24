@@ -126,3 +126,17 @@ src/settings_transfer.rs 95
 
 # Update check now (0.9)
 src/update_check.rs 98
+
+# Files new in 0.10.0: measured in CI run 51632332035 (paket-12 ff6a340, before the version
+# bump to 0.10.0) minus 2 points, rounded down.
+
+# Command blocks: header and app glue (0.10)
+src/block_header.rs 98
+src/blocks_app.rs 92
+
+# Comfort: shortcut overview, reopening, scrollback save/open, bookmarks (0.10)
+src/keyhelp.rs 97
+src/reopen.rs 96
+src/scrollback_io.rs 92
+src/bookmarks.rs 93
+src/comfort_app.rs 91

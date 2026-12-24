@@ -14,8 +14,8 @@ or built.
 
 | Version | Supported |
 |---------|-----------|
-| 0.9.x   | yes       |
-| < 0.9   | no        |
+| 0.10.x  | yes       |
+| < 0.10  | no        |
 
 Only the latest release gets fixes. Please update before reporting.
 
@@ -239,7 +239,31 @@ See also the [Security](README.md#security) section of the README.
 - **Recordings.** The folder must be a real folder of yours (no symbolic link,
   not another user's) and is set to 700 if others have rights on it; files are
   created with `O_NOFOLLOW`, mode 600, and never overwrite an existing name.
-  `keep_days` deletes only regular files with a recording's name.
+  `keep_days` deletes only regular files with a recording's name. Saved
+  command output and saved scrollback go into the same checked folder, with
+  the same rules (mode 600, `O_NOFOLLOW`, never over an existing file).
+- **Shell integration.** Only plain local bash, zsh and fish are set up;
+  nothing of it reaches ssh sessions or remote hosts (no variables passed on,
+  no files written there). Tests in a temporary home check that your own
+  dotfiles keep working, that no variable of the integration is left in the
+  shell's environment and that the home folder is not changed.
+- **Command blocks and bookmarks.** Marks (from the shell or estimated from
+  `user@host` prompts) only record positions, times and an exit code and never
+  trigger anything; the block header, block menu and palette act only on a
+  click or key. "Run again" takes the command from the screen, never from a
+  sequence's payload, strips control characters, takes one line only, writes
+  only into the block's own pane and never presses Enter; the live host
+  warning applies when you do. Bookmarks are only set by you, never by output,
+  and text a program hid (SGR 8) never shows in their labels.
+- **Opening the scrollback.** "Open scrollback in a new pane" writes a
+  temporary copy with mode 600 into a private folder
+  (`$XDG_RUNTIME_DIR/patina/scrollback`, else the state folder; owner and mode
+  700 checked, no link). It is deleted when that pane closes (after at most 60
+  seconds when the editor returns at once, such as `code` without `--wait`),
+  when Patina quits (also on SIGTERM or SIGHUP) and, left by a crashed Patina,
+  at the next start; the clean-up never follows links. `$EDITOR` (split into
+  words without any expansion) or `less` is started directly with the file as
+  its last argument, never through a shell.
 - **Updates.** The updater installs only packages with a valid signature from
   the release key, bound to the release. It runs `pkexec`, `apt`, `dnf`,
   `rpm`, `dpkg` and `pacman` by absolute path. The Arch package is checked
@@ -301,7 +325,7 @@ CI runs on every push to `main`, every pull request and every release tag:
   detection, the instance socket's requests, the plugin archive, manifest,
   answers and request check, the performance meter's `/proc` and `/sys`
   readers, the text tools, host lists, the broadcast filter, the output
-  comparison and its report, the export file):
+  comparison and its report, the export file, the command blocks):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`.

@@ -15,7 +15,8 @@ Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
   quick picker and a safety net for dangerous commands on live hosts
 - [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
   bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
-- [Command blocks](#command-blocks) with shell integration, a
+- [Command blocks](#command-blocks) with shell integration,
+  [bookmarks](#bookmarks-and-the-scrollback), a shortcut overview, a
   [command palette](#command-palette), [profiles](#profiles),
   [snippets](#snippets), [saved layouts](#saved-layouts) and
   [export and import](#export-and-import) of your setup
@@ -235,6 +236,9 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
 | Ctrl+Shift+G            | Search in all panes of all windows             | `search_all_panes` |
 | Ctrl+Shift+Up / Down    | Jump to the previous / next prompt (needs [command blocks](#command-blocks)) | `prev_prompt`, `next_prompt` |
+| Shift+Alt+Up / Down     | Jump to the previous / next failed command     | `prev_failed_prompt`, `next_failed_prompt` |
+| Ctrl+Shift+K            | Set or remove a [bookmark](#bookmarks-and-the-scrollback) | `toggle_bookmark` |
+| Alt+PageUp / PageDown   | Jump to the previous / next bookmark           | `prev_bookmark`, `next_bookmark` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
@@ -251,6 +255,16 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 | Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
+| Ctrl+Shift+Alt+T        | Reopen the last closed tab or pane             | `reopen_closed` |
+| F1 (also: Ctrl+Shift+?) | Shortcut overview                              | `show_shortcuts` |
+
+**F1** or **Ctrl+Shift+?** opens a searchable overview of all shortcuts, your
+own and removed ones included, and of the fixed keys; search by name or by key
+("ctrl+shift+k"), Enter runs the action. In full-screen programs (mc, htop,
+vim) F1 stays with the program; Ctrl+Shift+? always opens the overview.
+**Ctrl+Shift+Alt+T** brings back the last tab or pane you closed (folder or ssh
+host, name, colour; host panes come back disconnected), the palette lists the
+last 10. The list is kept in memory only.
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
@@ -289,7 +303,8 @@ attention instead of taking the focus.
   wheel scrolls the history.
 - Right click (or Shift+F10, the Menu key) opens the context menu (copy,
   paste, select all, search, split, rename pane, close pane, open host list,
-  snippets, settings; while broadcasting also exclude / include the pane, and
+  snippets, settings, save or open the scrollback, a bookmark on the clicked
+  line; while broadcasting also exclude / include the pane, and
   with a recording option, see [Recording output](#recording-output)).
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
   get clicks, drags, motion and the wheel, also sideways (xterm modes
@@ -315,9 +330,10 @@ attention instead of taking the focus.
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
   name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
   (hold Shift to get it back).
-- A click on the thin exit marker at the left edge of a finished command block
-  opens a small menu (see [Command blocks](#command-blocks)); the context menu
-  inside a block has the same entries.
+- A click at the left edge of a finished command block (where a failed one
+  shows its red mark) selects it and opens its menu (see
+  [Command blocks](#command-blocks)); the context menu inside a block has the
+  same entries.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
@@ -389,25 +405,39 @@ Appearance). Terminal contents are not exposed to assistive technology.
 
 ## Command blocks
 
-With shell integration the shell tells Patina where each prompt, command and
-output starts and ends, and how the command ended (OSC 133 `A`, `B`, `C`,
-`D;<exit>`). Patina then draws, quietly and only in panes that received such
-marks:
+Every command is a block: command, output, start time, duration and exit code.
+With [shell integration](#shell-integration) the shell tells Patina where each
+prompt, command and output starts and ends, and how the command ended (OSC 133
+`A`, `B`, `C`, `D;<exit>`). Patina then draws, quietly and only in panes that
+received such marks:
 
 - a hairline above every prompt,
-- a thin marker at the left edge of each finished command: verdigris for
-  exit status 0, red otherwise,
+- a fine red mark at the left edge of a failed command,
 - the duration at the right end of the prompt line for commands that took two
   seconds or more ("3.4 s", "2 m 05 s"), in weak text and only where the line
-  is empty.
+  is empty,
+- for the block under the pointer and the selected one, a small header at the
+  right of its prompt row ("14:03:07 · 3.4 s · exit 1") with **Copy output**,
+  **Copy command** and **More…**.
 
-Ctrl+Shift+Up / Down jump to the previous / next prompt. Without marks, or in
+Ctrl+Shift+Up / Down jump to the previous / next prompt and select its block,
+Shift+Alt+Up / Down to the previous / next failed command. Without marks, or in
 a full-screen program (alternate screen), these keys go to the program as
-before. A click on the marker (not while a program owns the mouse; hold Shift
-to bypass) or a right click inside a block offers **Copy command**, **Copy
-output** and **Select output**. The output is the plain screen text between
-the start of the output and the end of the command, without trailing blanks;
-more than 10 MB is cut with a note.
+before. A click at the left edge of a block or on its header selects it
+(verdigris mark); typing clears the selection. The block menu (a click on the
+left edge, **More…**, a right click inside a block, Shift+F10 on the selected
+block; also "Command block: …" in the palette) offers **Copy command**, **Copy
+output**, **Copy as Markdown**, **Select output**, **Save output to file**
+(`<pane>-output-<date-time>.txt`, mode 600, in the recording folder) and **Run
+again**, which only puts the command into the command line: Enter is yours.
+The output is the plain screen text between the start of the output and the
+end of the command, without trailing blanks; more than 10 MB is cut with a
+note.
+
+Without the integration (ssh sessions, other shells) blocks are estimated from
+`user@host` prompts and Enter (needs [Highlight user@host in the
+prompt](#userhost-in-the-prompt)): they have a lighter, dashed line, their
+header says "estimated", and their exit code is unknown.
 
 The marks are read from the byte stream and only ever *record* positions,
 times and an exit status clamped to 0 to 255; text in the sequence is never
@@ -417,10 +447,17 @@ ignored or tolerated, and the terminal receives exactly the bytes the program
 wrote. Marks follow the text when the screen scrolls; they are dropped when
 the position can no longer be determined (clear screen, `clear`, Ctrl+L,
 window width change/reflow, reset, more output than the scrollback holds,
-scrollback 0). At most 1000 blocks per pane are kept, nothing is stored in
-saved sessions, and no marks are made or drawn on the alternate screen.
+scrollback 0). Blocks grow with the scrollback and go with it, nothing is
+stored in saved sessions, and no marks are made or drawn on the alternate
+screen.
 
 ### Shell integration
+
+In short: Patina sets it up by itself for local `bash`, `zsh` and `fish`; your
+own dotfiles stay untouched and are loaded as before. Nothing of it reaches ssh
+sessions or remote hosts: no variables, no files. To switch it off: **Settings,
+Terminal, Shell, Shell integration**, or `integration = false` under `[shell]`
+in `config.toml` (applies to new panes).
 
 Setting **Terminal, Shell, Shell integration** (`[shell] integration`, on by
 default). When it is on and a pane runs a plain local `bash`, `zsh` or `fish`
@@ -615,6 +652,23 @@ itself, is not part of broadcast and is not restored with the session.
   (`<name>-<YYYYmmdd-HHMMSS>.log`) are touched, never links, other files or
   running recordings.
 * Nothing recorded is written to `patina.log` or sent anywhere.
+
+### Bookmarks and the scrollback
+
+- **Ctrl+Shift+K** sets or removes a bookmark on the line where the selection
+  starts (else the top visible line when scrolled back, else the cursor line;
+  in the context menu: the clicked line). **Alt+PageUp / PageDown** jump between
+  them, the palette lists them. A bookmark is a thin copper bar at the right
+  edge and goes with its line (out of the history, `clear`, reset, reflow, a new
+  session of a host pane). Main screen only; without bookmarks the keys go to
+  the program.
+- "Save scrollback to a file" (palette, context menu) writes the pane's
+  scrollback to the recording folder as `<pane>-scrollback-<date-time>.txt`
+  (mode 600). It may hold passwords or other secrets you typed or saw.
+- "Open scrollback in a new pane" opens it in `$EDITOR` (or `less`), started
+  directly, never through a shell. The temporary copy (mode 600, in
+  `$XDG_RUNTIME_DIR/patina/scrollback`) is deleted when that pane closes, when
+  Patina quits and, after a crash, at the next start.
 
 ## Profiles
 
@@ -1388,9 +1442,9 @@ switch and all off by default.
 
 Copy and paste:
 
-- **Copy as Markdown** adds "Copy as Markdown" to the pane menu, the menu of a
-  command block and the palette: the selection in a fenced code block, a
-  command block as a `console` block (`$ command`, then its output).
+- **Copy as Markdown** adds "Copy as Markdown" for the selection to the pane
+  menu and the palette: the selection in a fenced code block. A command block
+  always offers it, as a `console` block (`$ command`, then its output).
 - **Copy without prompts**: copying a selection leaves out the prompts of
   command blocks and the spaces at line ends; the block menu gets "Copy command
   and output". Needs the shell integration; a zsh right prompt stays.
@@ -2152,6 +2206,13 @@ also described where the feature is.
   notifications; panes of live hosts stay red.
 * The shell integration is left out when `~/.local/state` is writable by the
   group or others (no integration rather than a file others could change).
+* Command blocks vanish when a change of the pane's width rewraps the lines
+  (only a running command is kept); commands inside an ssh session started
+  from a local shell stay one block.
+* "Run again" refuses a command recalled from the history when a right prompt
+  hides where it ends; copy it instead.
+* Ctrl+Shift+? does not open the shortcut overview on layouts with `?` on
+  AltGr; F1 does.
 * **Start layout + session**: changes to the start layout's tabs are not kept.
 * user@host stays undimmed in panes excluded from broadcast.
 * A program's cursor shape wins over the cursor setting while the program runs.

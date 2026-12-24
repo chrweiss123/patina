@@ -8,6 +8,52 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.10.0] - 2026-12-24
+
+### Added
+
+- Command blocks: with the shell integration every command in a local bash, zsh or fish pane is a block with its command, output, start time, duration and exit code. A thin line separates the commands, a failed one gets a fine red mark at the left edge. Pointing at a block shows a small header at the right of its prompt row ("14:03:07 · 3.4 s · exit 1", or "running since 14:03:07") with Copy output, Copy command and More…. A click on a block's mark or header selects it (verdigris mark, the header stays); typing into the pane clears the selection. Blocks grow with the scrollback and go with it; the limit of 1000 per pane is gone.
+- **Shift+Alt+Up** and **Shift+Alt+Down** jump to the previous / next failed command. Ctrl+Shift+Up / Down (previous / next prompt) now also select the block they land on.
+- Block actions in the header ("More…"), the block's context menu (also Shift+F10 or the Menu key on the selected block) and the command palette ("Command block: …", for the selected block, else the newest finished one): Copy output, Copy command, Copy as Markdown (now always offered for a block), Select output and Save output to file. The output goes into a new file `<pane>-output-<date-time>.txt` in the recording folder (**Settings, Terminal, Recording folder**, `[recording] folder`) and a notice shows its path. Entries for the output only appear for a block that has output.
+- "Run again" in the block actions puts the command into its own pane's command line, also during a broadcast. It never presses Enter; the live host warning applies when you do. It is offered only while the shell waits with an empty command line, not over a full-screen program, not for commands of several lines and not when Patina cannot tell for sure where the command ends (a command recalled from the history next to a right prompt: copy it instead).
+- Without the shell integration (ssh sessions, other shells) Patina estimates where commands start and end from `user@host` prompts and Enter, as long as **Settings, Terminal, Shell, Highlight user@host in the prompt** (`[terminal] highlight_user_host`) is on. Such blocks have a lighter, dashed line, their header says "estimated", and their exit code is unknown.
+- Shortcut overview: **F1** or **Ctrl+Shift+?** opens a searchable list of every shortcut, your own and removed ones included, and of the fixed keys (Menu key, Escape, the search bar, host panes). Search by name or by key ("ctrl+shift+k", also in German); Enter runs the action.
+- Reopen closed tabs and panes: **Ctrl+Shift+Alt+T** brings back the last tab or pane you closed, with its folder or ssh host, name and colour; host panes come back disconnected and connect with Enter. The palette lists the last 10. The tabs of a closed window come back one by one, first tab first. Panes whose program ended by itself are not remembered. The list is kept in memory only.
+- "Save scrollback to a file" (palette and context menu) writes the pane's scrollback as a text file to the recording folder; the notice warns that it may hold sensitive data. "Open scrollback in a new pane" opens it in `$EDITOR`, or in `less` without one, in a new pane beside the current one; the temporary copy is deleted when that pane closes.
+- Bookmarks in the scrollback: **Ctrl+Shift+K** sets or removes one on the line where the selection starts (else the top visible line when scrolled back, else the cursor line; from the context menu the line you right-clicked). **Alt+PageUp** and **Alt+PageDown** jump between them; without bookmarks these keys go to the program as before. The palette lists them with their text, jumps to one and removes them all. A bookmark is a thin copper bar at the right edge and goes with its line: when it leaves the history, after `clear`, a reset or a reflow, and when a host pane connects again. Main screen only.
+- The new shortcuts can be changed in **Settings, Keyboard shortcuts** like all others and travel with an export and import; a combination you already use for something else stays yours.
+- CI: a fuzz target for the shell integration's marks and the command blocks, the stress scenarios `many_blocks` (60 000 commands in a scrollback of 100 000 lines) and `many_bookmarks`, tests that your own bash, zsh and fish settings keep working with the shell integration in a temporary home, and an end-to-end test with the example plugins `alarm-feed` and `alarm-hint`. The smoke tests stop after 30 minutes.
+
+### Changed
+
+- **F1** now opens the shortcut overview outside full-screen programs; before, it always went to the program. Full-screen programs such as mc, htop and vim still get it.
+- **Ctrl+Shift+?** now opens the shortcut overview; before, it sent DEL (0x7f) to the program, like Ctrl+?.
+- Broadcast counts agree everywhere: the title bar, the input line and the broadcast menu count the panes the next input reaches. "Broadcast · 3 of 4" and "Send to 4 of 5 panes" only show when some panes are left out or ended, else "Broadcast · 5" and "Send to 5 panes"; "1 pane" instead of "1 panes".
+- With the shell integration the output comparison of the broadcast input line takes a command's end from the shell's marks: such panes are done 0.2 s after the end instead of after 1.5 s of quiet.
+- Texts cut with "…" (plugin texts, the VPN item, notices) no longer keep a blank before it.
+
+### Fixed
+
+- No more false "Command finished … · 42 m" notice after `exit` from an ssh session.
+- The done notice and the exit code of a running command are no longer lost when its blocks are dropped meanwhile (a resize that rewraps the lines, `clear`, a reset, more output than the scrollback keeps).
+- A right prompt (zsh `RPROMPT`, fish's right prompt) is no longer part of a block's command.
+- No block header, block menu or block action over a full-screen program, and no header while a program in the main screen uses the mouse (such as fzf); Shift gives the pointer back as usual.
+- The "Connection ended" bar stays on one line in narrow panes (the message is cut with "…"; in very narrow panes only the main button is shown, R and Enter keep working).
+- The failed connections card keeps a long error line in one piece and wraps it at word boundaries.
+- Plugin details: the sub-headings get the same room above them.
+- Disabled buttons (such as "Check for updates now" while a check runs) keep a faint box and read as buttons.
+- Recalling a command from the broadcast history while a question is open now says "Answer the open question first." instead of doing nothing.
+- The token status on the Plugins page no longer shows an old state when the keyring answers late.
+- A saved broadcast selection with a host written as `[fe00::1].` reads back the same.
+
+### Security
+
+- Shell integration: only plain local shells are set up; nothing of it reaches ssh sessions or remote hosts (no variables, no files). Tests check that it leaves no variables in the shell's environment and does not change your home folder.
+- Marks (from the shell or estimated) only record positions, times and an exit code and never trigger anything; the block header, menu and palette act only on a click or key. Bookmarks are only set by you, and text a program hid (SGR 8) never shows in their labels.
+- "Run again" takes the command from the screen (never from a sequence's payload), without control characters, one line only, only into its own pane and never with Enter.
+- Saved command output and saved scrollback: mode 600 in the checked recording folder (a real folder of yours, set to 700), never written over an existing file or through a link.
+- "Open scrollback in a new pane": the temporary copy has mode 600 in a private folder (`$XDG_RUNTIME_DIR/patina/scrollback`, else the state folder; owner and mode checked, no link). It is deleted when the pane closes (after at most 60 seconds when the editor returns at once, such as `code` without `--wait`), when Patina quits (also on SIGTERM or SIGHUP) and, left by a crashed Patina, at the next start. `$EDITOR` or `less` is started directly with the file as its last argument, never through a shell; `$EDITOR` is split into words without any expansion.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added
