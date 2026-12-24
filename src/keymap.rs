@@ -1029,14 +1029,18 @@ impl Keymap {
     }
 
     /// Back to the default chord of one action. If another action currently holds
-    /// that chord, it is reset to its own default first (so the keymap stays unique).
+    /// that chord, it is reset to its own default as well (so the keymap stays unique).
+    /// The action takes its default before the holder is reset: with swapped or cyclic
+    /// chords the holder's own reset then never finds this action again, and every call
+    /// puts one more action on its (pairwise unique) default, so the recursion ends.
     pub fn reset(&mut self, action: Action) {
         let default = action.default_chord();
-        if let Some(holder) = self.conflict(action, &default) {
-            self.reset(holder);
-        }
+        let holder = self.conflict(action, &default);
         self.chords[index(action)] = Some(default);
         self.removed[index(action)] = false;
+        if let Some(holder) = holder {
+            self.reset(holder);
+        }
     }
 
     pub fn reset_all(&mut self) {
@@ -1828,6 +1832,49 @@ mod tests {
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(pressed(&keymap, character("v"), CS), Some(Action::Copy));
         assert_eq!(pressed(&keymap, character("c"), CS), Some(Action::Paste));
+    }
+
+    #[test]
+    fn reset_ends_for_swapped_and_cyclic_chords() {
+        // Copy and Paste hold each other's defaults: resetting either used to recurse
+        // until the stack overflowed.
+        let overrides = BTreeMap::from([
+            ("copy".to_owned(), "ctrl+shift+v".to_owned()),
+            ("paste".to_owned(), "ctrl+shift+c".to_owned()),
+        ]);
+        let (swapped, notices) = Keymap::from_overrides(&overrides);
+        assert!(notices.is_empty(), "{notices:?}");
+        for action in [Action::Copy, Action::Paste] {
+            let mut keymap = swapped.clone();
+            keymap.reset(action);
+            assert!(keymap.is_default(Action::Copy) && keymap.is_default(Action::Paste));
+        }
+
+        // A longer cycle: Copy holds Paste's default, Paste holds Search's, Search holds Copy's.
+        let mut cyclic = Keymap::default();
+        cyclic.remove(Action::Copy);
+        cyclic.remove(Action::Paste);
+        cyclic.remove(Action::Search);
+        cyclic
+            .set(Action::Copy, Action::Paste.default_chord())
+            .unwrap();
+        cyclic
+            .set(Action::Paste, Action::Search.default_chord())
+            .unwrap();
+        cyclic
+            .set(Action::Search, Action::Copy.default_chord())
+            .unwrap();
+        for action in [Action::Copy, Action::Paste, Action::Search] {
+            let mut keymap = cyclic.clone();
+            keymap.reset(action);
+            for each in [Action::Copy, Action::Paste, Action::Search] {
+                assert!(
+                    keymap.is_default(each),
+                    "{each:?} after resetting {action:?}"
+                );
+            }
+            assert_eq!(keymap, Keymap::default());
+        }
     }
 
     #[test]
