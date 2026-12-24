@@ -14,6 +14,7 @@ mod de_allsearch;
 mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
+mod de_comfort;
 mod de_config;
 mod de_connection;
 mod de_core;
@@ -52,7 +53,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 41] = [
+const TABLES: [&[(&str, &str)]; 42] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -81,6 +82,7 @@ const TABLES: [&[(&str, &str)]; 41] = [
     de_layouts::ENTRIES,
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
+    de_comfort::ENTRIES,
     de_tips::ENTRIES,
     de_updates::ENTRIES,
     de_windows::ENTRIES,
@@ -403,6 +405,9 @@ pub(crate) mod tests {
         // Texts passed to `tr()` as literals in these files.
         for source in [
             include_str!("updater.rs"),
+            include_str!("keyhelp.rs"),
+            include_str!("reopen.rs"),
+            include_str!("comfort_app.rs"),
             include_str!("update_check.rs"),
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),
