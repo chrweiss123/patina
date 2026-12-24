@@ -53,6 +53,8 @@ pub struct Notification {
 pub enum TabMark {
     Success,
     Failure,
+    /// It ended, the exit code is not known (recognised by the prompt coming back).
+    Ended,
 }
 
 impl TabMark {
@@ -111,23 +113,6 @@ fn long_run(settings: &Notifications, info: &FinishedBlock) -> Option<Duration> 
     let duration = info.duration?;
     (settings.enabled && duration >= Duration::from_secs(u64::from(settings.finished_after_secs)))
         .then_some(duration)
-}
-
-/// The mark for the tab of a finished command: long commands in tabs that are not shown.
-pub fn tab_mark(
-    settings: &Notifications,
-    info: &FinishedBlock,
-    tab_active: bool,
-) -> Option<TabMark> {
-    long_run(settings, info)?;
-    if tab_active {
-        return None;
-    }
-    Some(if info.exit.is_some_and(|code| code != 0) {
-        TabMark::Failure
-    } else {
-        TabMark::Success
-    })
 }
 
 /// The desktop notification for a finished command, if one is due: desktop notifications
@@ -497,8 +482,6 @@ pub(crate) mod tests {
         );
         // It did not use up the rate limit.
         assert!(should_notify(&settings(), &info, &away(1, now), &mut rate).is_some());
-        // The tab mark does not depend on it.
-        assert_eq!(tab_mark(&off, &info, false), Some(TabMark::Failure));
     }
 
     #[test]
@@ -809,34 +792,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tab_marks_follow_the_same_threshold() {
-        let s = settings();
-        let mark = |exit, secs, active| tab_mark(&s, &finished("x", exit, secs), active);
-        assert_eq!(mark(Some(0), Some(30), false), Some(TabMark::Success));
-        assert_eq!(mark(None, Some(30), false), Some(TabMark::Success));
-        assert_eq!(mark(Some(1), Some(30), false), Some(TabMark::Failure));
-        assert_eq!(
-            mark(Some(1), Some(30), true),
-            None,
-            "the shown tab needs no mark"
-        );
-        assert_eq!(
-            mark(Some(1), Some(3), false),
-            None,
-            "short commands do not mark"
-        );
-        assert_eq!(mark(Some(1), None, false), None);
-        assert_eq!(
-            tab_mark(
-                &Notifications {
-                    enabled: false,
-                    ..s
-                },
-                &finished("x", Some(1), Some(30)),
-                false
-            ),
-            None
-        );
+    fn tab_marks_merge() {
         assert_eq!(TabMark::merged(None, TabMark::Success), TabMark::Success);
         assert_eq!(
             TabMark::merged(Some(TabMark::Success), TabMark::Failure),
@@ -844,6 +800,19 @@ pub(crate) mod tests {
         );
         assert_eq!(
             TabMark::merged(Some(TabMark::Failure), TabMark::Success),
+            TabMark::Failure
+        );
+        // The neutral mark: a failure stays, otherwise the newest is shown.
+        assert_eq!(
+            TabMark::merged(Some(TabMark::Failure), TabMark::Ended),
+            TabMark::Failure
+        );
+        assert_eq!(
+            TabMark::merged(Some(TabMark::Success), TabMark::Ended),
+            TabMark::Ended
+        );
+        assert_eq!(
+            TabMark::merged(Some(TabMark::Ended), TabMark::Failure),
             TabMark::Failure
         );
     }

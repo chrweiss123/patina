@@ -26,6 +26,7 @@ mod connection;
 mod copyfmt;
 mod crashlog;
 mod divider;
+mod done_notice;
 mod dropdown;
 mod envpath;
 mod extras;
@@ -901,6 +902,8 @@ struct App {
     notifier: Arc<dyn notify::Runner>,
     /// When notifications were sent last.
     notify_rate: notify::RateState,
+    /// The endings the notice that a long command ended stands for (see `done_notice.rs`).
+    done_batch: Option<done_notice::Batch>,
     /// Tests only: the program started for a host launch instead of ssh/tsh,
     /// after the command was built and validated as usual.
     #[cfg(test)]
@@ -1107,6 +1110,8 @@ enum Message {
     ToastTick,
     /// A click on the short hint of the window.
     ToastDismiss,
+    /// A click on the notice that a long command ended: shows its pane.
+    ToastJump(PaneId),
     /// Time to end the flashes of the visual bell that are over.
     BellTick,
     /// Time to look whether the pointer rested on a pane long enough to focus it.
@@ -1120,7 +1125,7 @@ enum Message {
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
     /// A command finished in a pane (needs the shell integration): what ran, how it ended
-    /// and how long it took. Long ones out of sight notify (see `notify.rs`).
+    /// and how long it took. Long ones out of sight notify (see `done_notice.rs`).
     CommandFinished {
         pane: PaneId,
         info: blocks::FinishedBlock,
@@ -1542,6 +1547,7 @@ impl App {
             #[cfg(test)]
             notifier: Arc::new(notify::tests::Recorder::default()),
             notify_rate: notify::RateState::default(),
+            done_batch: None,
             #[cfg(test)]
             launch_program: None,
             failures: failures::Failures::default(),
@@ -2304,46 +2310,6 @@ impl App {
         }
     }
 
-    /// A command ended in pane `id`: a long one that nobody sees marks its tab and sends a
-    /// notification (the pane is hidden by another tab or a maximised pane, or the window
-    /// has no focus).
-    fn command_finished(&mut self, id: PaneId, info: &blocks::FinishedBlock) {
-        let Some((index, handle)) = self.locate(id) else {
-            return;
-        };
-        let tab = &self.w.tabs[index];
-        // A pane that shows a remote host (ssh/tsh) gets neither notification nor tab marker: the remote
-        // program can send any OSC 133 sequence and so make up a "finished command" with a text of its
-        // own, which would reach the desktop. (Every pane that was started through the host picker counts.)
-        if tab
-            .panes
-            .get(handle)
-            .is_some_and(|pane| pane.launch.is_some())
-        {
-            return;
-        }
-        let settings = &self.settings.notifications;
-        let active = index == self.w.active;
-        let visible = active && tab.panes.maximized().is_none_or(|shown| shown == handle);
-        let name = tab.panes.get(handle).and_then(|pane| pane.name.as_deref());
-        let ctx = notify::Context {
-            pane: id,
-            pane_name: name,
-            pane_visible: visible,
-            window_focused: self.w.focused,
-            now: Instant::now(),
-        };
-        let mark = notify::tab_mark(settings, info, active);
-        let notification = notify::should_notify(settings, info, &ctx, &mut self.notify_rate);
-        if let Some(mark) = mark {
-            let tab = &mut self.w.tabs[index];
-            tab.finished = Some(notify::TabMark::merged(tab.finished, mark));
-        }
-        if let Some(notification) = notification {
-            self.notifier.send(notify::notify_argv(&notification));
-        }
-    }
-
     /// Switches cyclically by `delta` tabs.
     fn step_tab(&mut self, delta: isize) {
         let count = self.w.tabs.len() as isize;
@@ -2742,6 +2708,7 @@ impl App {
                 self.w.toast = None;
                 return Task::none();
             }
+            Message::ToastJump(pane) => return self.toast_jump(pane),
             // Nothing to change: the redraw after it ends the flashes that are over (see
             // `extras_app::flashing`), and the timer stops with the last one.
             Message::BellTick => return Task::none(),
@@ -3279,7 +3246,14 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
-                self.command_finished(pane, &info);
+                if let Some(duration) = info.duration {
+                    let ended = done_notice::Ended {
+                        exit: info.exit,
+                        duration,
+                        source: done_notice::Source::Marks,
+                    };
+                    self.long_command_ended(pane, ended, Some(&info));
+                }
             }
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
@@ -5427,7 +5401,11 @@ impl App {
             vec![column![on_window(bar), body].into(), edges];
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(toast::view(hint, Message::ToastDismiss));
+            layers.push(toast::view(
+                hint,
+                Message::ToastDismiss,
+                hint.action.map(Message::ToastJump),
+            ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
@@ -15355,45 +15333,6 @@ mod tests {
             info: ended("x", 1, 99),
         });
         assert_eq!(recorder.sent().len(), count);
-    }
-
-    /// What a remote program sends as OSC 133 must not become a desktop notification or a tab marker.
-    #[test]
-    fn panes_with_a_remote_host_never_notify_or_mark_the_tab() {
-        let mut app = quiet_app();
-        app.settings.notifications.desktop = true;
-        let recorder = notify::tests::Recorder::default();
-        app.notifier = Arc::new(recorder.clone());
-        let remote = app.focused().id;
-        app.new_tab();
-        let ended = || notify::tests::finished("make", Some(1), Some(99));
-        // Plain pane in a background tab: both.
-        let _ = app.update(Message::CommandFinished {
-            pane: remote,
-            info: ended(),
-        });
-        assert_eq!(recorder.sent().len(), 1);
-        assert_eq!(app.w.tabs[0].finished, Some(notify::TabMark::Failure));
-        app.w.tabs[0].finished = None;
-        app.notify_rate = notify::RateState::default();
-        // The same pane, now a host pane: nothing.
-        let handle = app.locate(remote).unwrap().1;
-        let index = app.locate(remote).unwrap().0;
-        app.w.tabs[index].panes.get_mut(handle).unwrap().launch = Some(connection::Launch {
-            host: "web01".into(),
-            user: Some("admin".into()),
-            connect: hosts::Connect::Ssh,
-        });
-        let _ = app.update(Message::CommandFinished {
-            pane: remote,
-            info: ended(),
-        });
-        assert_eq!(
-            recorder.sent().len(),
-            1,
-            "no notification for a remote pane"
-        );
-        assert_eq!(app.w.tabs[0].finished, None, "no tab marker either");
     }
 
     #[test]

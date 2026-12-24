@@ -671,13 +671,15 @@ fn status_dot(status: TabStatus) -> Element<'static, Event> {
 }
 
 /// The small mark in the close slot of a background tab where a long command ended:
-/// a check in verdigris, or a warning sign in red when it failed. A hover shows the
-/// close button instead; selecting the tab clears the mark.
+/// a check in verdigris, a warning sign in red when it failed, a grey check when the exit
+/// code is not known. A hover shows the close button instead; selecting the tab clears the
+/// mark.
 fn finished_mark(mark: TabMark, size: f32) -> Element<'static, Event> {
     let t = theme::tokens();
     let (glyph, color, icon) = match mark {
         TabMark::Success => (Glyph::Check, t.verdigris_text, dim::scaled(12.0)),
         TabMark::Failure => (Glyph::Warning, t.live_text, dim::scaled(14.0)),
+        TabMark::Ended => (Glyph::Check, t.text_tertiary, dim::scaled(12.0)),
     };
     glyph_canvas(glyph, color, Some(icon), size, size).into()
 }

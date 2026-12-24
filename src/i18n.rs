@@ -377,6 +377,8 @@ pub(crate) mod tests {
             include_str!("settings_extras.rs"),
             include_str!("settings_plugins.rs"),
             include_str!("plugin_app.rs"),
+            include_str!("done_notice.rs"),
+            include_str!("toast.rs"),
         ] {
             let source = join_call_lines(source);
             for part in source.split("tr(\"").skip(1) {

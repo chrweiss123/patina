@@ -135,7 +135,7 @@ impl App {
         self.windows().find(|win| win.key == key)
     }
 
-    fn win_mut(&mut self, key: WinKey) -> Option<&mut Win> {
+    pub(crate) fn win_mut(&mut self, key: WinKey) -> Option<&mut Win> {
         std::iter::once(&mut self.w)
             .chain(self.parked.iter_mut())
             .find(|win| win.key == key)
@@ -207,7 +207,7 @@ impl App {
                             window,
                             Some(iced::window::UserAttention::Informational),
                         ));
-                        self.add_notice(tr("The match is in another Patina window.").to_owned());
+                        self.add_notice(tr("The pane is in another Patina window.").to_owned());
                     } else {
                         tasks.push(iced::window::gain_focus(window));
                         self.focus_new_window(owner);

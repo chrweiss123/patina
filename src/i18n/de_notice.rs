@@ -3,6 +3,24 @@
 //! notification switch). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    // The notice at the bottom of the window
+    (
+        "Command finished in {pane} (exit {code}) · {duration}",
+        "Befehl in {pane} beendet (Exit {code}) · {duration}",
+    ),
+    (
+        "Command failed in {pane} (exit {code}) · {duration}",
+        "Befehl in {pane} fehlgeschlagen (Exit {code}) · {duration}",
+    ),
+    ("Command finished in {pane} · {duration}", "Befehl in {pane} beendet · {duration}"),
+    (
+        "{count} commands finished · {failed} failed",
+        "{count} Befehle beendet · {failed} fehlgeschlagen",
+    ),
+    ("{count} commands finished", "{count} Befehle beendet"),
+    ("tab {number}", "Tab {number}"),
+    ("Show pane", "Pane zeigen"),
+    ("The pane is in another Patina window.", "Das Pane ist in einem anderen Patina-Fenster."),
     // Settings → Terminal → Notifications
     (
         "Shows a short notice with the exit code and marks the tab when a command ends where you cannot see it (another tab or window, a maximised pane, the hidden dropdown); a click on the notice shows the pane. Commands are recognised by the shell integration, or by a prompt with user@host coming back.",

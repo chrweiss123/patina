@@ -26,8 +26,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The pane of this match is closed.",
         "Das Pane dieses Treffers ist geschlossen.",
     ),
-    (
-        "The match is in another Patina window.",
-        "Der Treffer ist in einem anderen Patina-Fenster.",
-    ),
 ];
