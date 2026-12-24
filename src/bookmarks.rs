@@ -326,26 +326,28 @@ fn row_text<T>(term: &Term<T>, line: i32) -> String {
     cleantext::one_line_max(&text, LABEL_CHARS)
 }
 
-/// Thin copper bars at the right edge of the rows with a bookmark (the block markers are at
-/// the left edge). Drawn above the cells.
+/// Thin copper bars right of the rows with a bookmark, in the gutter beside the last column
+/// (the block markers are in the gutter left of the first), so they never cover text.
 pub fn paint(frame: &mut Frame, rows: &[usize], metrics: CellMetrics, columns: usize) {
     if rows.is_empty() {
         return;
     }
     let t = theme::tokens();
-    let bar = theme::dim::scaled(3.0).min(4.0);
+    let (left, bar) = bar_span(columns as f32 * metrics.width);
     let inset = theme::dim::scaled(2.0);
-    let right = columns as f32 * metrics.width;
     let color = iced::Color { a: 0.9, ..t.copper };
     for &row in rows {
         let top = row as f32 * metrics.height + inset;
         let height = (metrics.height - 2.0 * inset).max(1.0);
-        frame.fill_rectangle(
-            Point::new((right - bar).max(0.0), top),
-            Size::new(bar, height),
-            color,
-        );
+        frame.fill_rectangle(Point::new(left, top), Size::new(bar, height), color);
     }
+}
+
+/// Left edge and width of a bookmark bar for a grid `grid_width` wide: a small gap after the
+/// last column, at most 4 px wide.
+pub(crate) fn bar_span(grid_width: f32) -> (f32, f32) {
+    let bar = theme::dim::scaled(3.0).min(4.0);
+    (grid_width + theme::dim::scaled(2.0), bar)
 }
 
 #[cfg(test)]

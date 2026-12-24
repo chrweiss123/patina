@@ -115,8 +115,8 @@ pub fn card<'a>(info: &HeaderInfo, zone: ClockZone) -> Element<'a, Op> {
             .align_y(Alignment::Center),
     )
     .padding(Padding {
-        top: dim::scaled(1.0),
-        bottom: dim::scaled(1.0),
+        top: card_padding_y(),
+        bottom: card_padding_y(),
         left: dim::space_s(),
         right: dim::scaled(2.0),
     })
@@ -128,15 +128,32 @@ pub fn card<'a>(info: &HeaderInfo, zone: ClockZone) -> Element<'a, Op> {
         .into()
 }
 
-/// Room kept free at the right edge of the grid for the bookmarks' bars (see
-/// `bookmarks::paint`: at most 4 px wide), and a small gap before them.
-fn bookmark_room() -> f32 {
-    4.0 + dim::space_xs()
+/// Space above and below the card's row.
+fn card_padding_y() -> f32 {
+    dim::scaled(1.0)
+}
+
+/// Height of the card: its buttons are the tallest item in it.
+fn card_height() -> f32 {
+    button_size() + 2.0 * card_padding_y()
+}
+
+/// A small gap between the card and the grid's right edge (the bookmarks' bars lie beyond
+/// that edge, in the gutter: see `bookmarks::paint`).
+fn edge_room() -> f32 {
+    dim::space_xs()
+}
+
+/// Top of the card for a block whose prompt is on `row` (rows `cell_height` high): centred
+/// on that row, so a card taller than a row reaches as little into the output below as into
+/// the line above; never above the grid.
+fn card_top(row: usize, cell_height: f32) -> f32 {
+    (row as f32 * cell_height + (cell_height - card_height()) / 2.0).max(0.0)
 }
 
 /// The header as a layer over the terminal area: the card at the right end of row `info.row`
 /// (rows `cell_height` high) of the grid, which is `grid_width` wide from the left edge (the
-/// area can be a little wider), clear of the bookmarks' bars there.
+/// area can be a little wider).
 pub fn layer<'a>(
     info: &HeaderInfo,
     zone: ClockZone,
@@ -145,8 +162,8 @@ pub fn layer<'a>(
 ) -> Element<'a, Op> {
     let grid = container(row![space::horizontal(), card(info, zone)])
         .padding(Padding {
-            top: info.row as f32 * cell_height,
-            right: bookmark_room(),
+            top: card_top(info.row, cell_height),
+            right: edge_room(),
             ..Padding::ZERO
         })
         .width(Length::Fixed(grid_width.max(0.0)))
@@ -210,7 +227,7 @@ mod tests {
         set_language(Lang::De);
         assert_eq!(
             summary(&info(State::Finished, Some(2), Some(AT)), utc),
-            "03:15:07 · 3.4 s · Exit 2"
+            "03:15:07 · 3,4 s · Exit 2"
         );
         assert_eq!(
             summary(&info(State::Running, None, Some(AT)), utc),
@@ -220,11 +237,28 @@ mod tests {
 
     #[test]
     fn the_card_keeps_clear_of_the_bookmark_bars() {
-        // The bars are at most 4 px wide at the grid's right edge (`bookmarks::paint`).
+        // The card ends before the grid's right edge, the bars begin after it.
         for percent in [100, 150, 200] {
-            let room = theme::dim::with_ui_scale(percent, bookmark_room);
-            assert!(room > 4.0, "{percent} %");
+            theme::dim::with_ui_scale(percent, || {
+                assert!(edge_room() > 0.0, "{percent} %");
+                let (left, _) = crate::bookmarks::bar_span(800.0);
+                assert!(left > 800.0, "{percent} %");
+            });
         }
+    }
+
+    #[test]
+    fn the_card_is_centred_on_the_prompt_row() {
+        let height = card_height();
+        // A row lower than the card: as much above the row as below it.
+        let top = card_top(3, 18.0);
+        assert!((top + height / 2.0 - (3.0 * 18.0 + 9.0)).abs() < 0.01);
+        assert!(top < 3.0 * 18.0 && top + height > 4.0 * 18.0);
+        // A taller row: the card lies inside it.
+        let top = card_top(2, 40.0);
+        assert!(top > 80.0 && top + height < 120.0);
+        // On the first row the card never sticks out above the grid.
+        assert_eq!(card_top(0, 18.0), 0.0);
     }
 
     #[test]
