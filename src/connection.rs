@@ -149,10 +149,18 @@ pub fn bar<'a>(
     width: f32,
 ) -> Option<Element<'a, Msg>> {
     let t = theme::tokens();
+    // A message that does not fit gives way to its short form ("Connection ended", without
+    // the exit code) before it is cut.
+    let mut short = None;
     let (message, mut actions): (String, Vec<(&'static str, Msg, bool)>) = match status {
         Status::Running => return None,
         Status::Ended { code } => (
-            ended_text(code),
+            {
+                if code.is_some() {
+                    short = Some(ended_text(None));
+                }
+                ended_text(code)
+            },
             vec![
                 (tr("Reconnect (R)"), Msg::Reconnect(id), true),
                 (tr("Close (Enter)"), Msg::Close(id), false),
@@ -172,7 +180,7 @@ pub fn bar<'a>(
     if actions.len() > 1 && message_room(&labels(&actions), width) < theme::dim::scaled(60.0) {
         actions.retain(|(_, _, primary)| *primary);
     }
-    let shown = fitted(&message, &labels(&actions), width);
+    let shown = fitted(&message, short.as_deref(), &labels(&actions), width);
     let ended = matches!(status, Status::Ended { .. });
     let label = text(shown)
         .size(theme::dim::font_ui())
@@ -207,11 +215,16 @@ fn message_room(labels: &[&str], width: f32) -> f32 {
     width - 2.0 * dim::space_l() - 2.0 * dim::border_width() - buttons
 }
 
-/// The message as it fits beside the buttons `labels` in a bar `width` px wide
-/// (one line, "…" when cut).
-fn fitted(message: &str, labels: &[&str], width: f32) -> String {
+/// The message as it fits beside the buttons `labels` in a bar `width` px wide (one line,
+/// "…" when cut). When it would be cut, its `short` form is used, cut in turn if needed.
+fn fitted(message: &str, short: Option<&str>, labels: &[&str], width: f32) -> String {
     let room = message_room(labels, width).max(0.0);
-    titlebar::fit_title(message, room, theme::dim::font_ui())
+    let size = theme::dim::font_ui();
+    let full = titlebar::fit_title(message, room, size);
+    match short {
+        Some(short) if full != message => titlebar::fit_title(short, room, size),
+        _ => full,
+    }
 }
 
 /// A bar button: the primary one filled with the accent.
@@ -285,14 +298,36 @@ mod tests {
     fn the_message_fits_on_one_line() {
         let labels = ["Reconnect (R)", "Close (Enter)"];
         let long = "Connection ended (exit code 255)";
-        assert_eq!(fitted(long, &labels, 2000.0), long);
-        let cut = fitted(long, &labels, 360.0);
+        assert_eq!(fitted(long, None, &labels, 2000.0), long);
+        let cut = fitted(long, None, &labels, 360.0);
         assert!(cut.ends_with('…'), "{cut}");
         assert!(cut.chars().count() < long.chars().count());
         // No room at all: at most the ellipsis, never a panic.
-        let none = fitted(long, &labels, 120.0);
+        let none = fitted(long, None, &labels, 120.0);
         assert!(none.chars().count() <= 2, "{none}");
         assert!(message_room(&labels, 120.0) < message_room(&labels[..1], 120.0));
+    }
+
+    #[test]
+    fn a_message_that_does_not_fit_gives_way_to_its_short_form() {
+        let labels = ["Reconnect (R)"];
+        let long = "Verbindung beendet (Exit-Code 255)";
+        let short = "Verbindung beendet";
+        let mut seen_short = false;
+        for width in (100..900).step_by(5) {
+            let shown = fitted(long, Some(short), &labels, width as f32);
+            // The whole message, the short form, or the short form cut: never the long one cut.
+            let cut_short = shown
+                .strip_suffix('…')
+                .is_some_and(|start| short.starts_with(start.trim_end()));
+            assert!(
+                shown == long || shown == short || cut_short || shown.is_empty(),
+                "{width}: {shown}"
+            );
+            seen_short |= shown == short;
+        }
+        assert!(seen_short, "some width shows just the short form");
+        assert_eq!(fitted(long, Some(short), &labels, 2000.0), long);
     }
 
     #[test]

@@ -1547,12 +1547,12 @@ pub fn plan<'a>(
     plan
 }
 
-/// "3.4 s", "2 m 05 s", "1 h 02 m".
+/// "3.4 s" ("3,4 s" in German), "2 m 05 s", "1 h 02 m".
 pub fn format_duration(duration: Duration) -> String {
     let tenths = duration.as_millis() / 100;
     let secs = duration.as_secs();
     if secs < 60 {
-        format!("{}.{} s", tenths / 10, tenths % 10)
+        crate::i18n::decimal(format!("{}.{} s", tenths / 10, tenths % 10))
     } else if secs < 3600 {
         format!("{} m {:02} s", secs / 60, secs % 60)
     } else {
@@ -2504,6 +2504,11 @@ pub(crate) mod tests {
         assert_eq!(f(3_599_000), "59 m 59 s");
         assert_eq!(f(3_600_000), "1 h 00 m");
         assert_eq!(f(3_725_000), "1 h 02 m");
+        // German uses a decimal comma.
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = f(3450);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, "3,4 s");
     }
 
     #[test]

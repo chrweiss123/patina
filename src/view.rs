@@ -390,14 +390,18 @@ impl Program<ViewEvent> for TerminalView<'_> {
         }
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
-                let position = cursor.position_in(bounds)?;
-                // A click on the exit marker of a command block opens its menu.
-                if let Some(block) = self.marker_under(position) {
+                // A click on the exit marker of a command block (in the gutter left of the
+                // grid or on the strip at its left edge) opens its menu.
+                if let Some(block) = marker_position(bounds, cursor)
+                    .filter(|_| !self.owns_mouse(state))
+                    .and_then(|p| self.marker_under(p))
+                {
                     let position = cursor.position()?;
                     return Some(
                         Action::publish(ViewEvent::BlockMenu { block, position }).and_capture(),
                     );
                 }
+                let position = cursor.position_in(bounds)?;
                 // Ctrl+click on a URL opens it and does not start a selection. A link a
                 // program sent (OSC 8) comes first: its target, not its text, is what opens.
                 if state.ctrl {
@@ -611,7 +615,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         self.origin.set(Some(bounds.position()));
-        let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
+        // The frame reaches into the gutters left and right of the grid (exit markers,
+        // bookmarks); the cells and backgrounds stay inside the canvas.
+        let gutter = marker_gutter();
+        let area = Rectangle {
+            x: -gutter,
+            y: 0.0,
+            width: bounds.width + 2.0 * gutter,
+            height: bounds.height,
+        };
+        let geometry = self.cache.draw_with_bounds(renderer, area, |frame| {
             let term = self.lock_term();
             let plan = blocks::lock(self.blocks).plan_for(&term, self.stamps, self.selected_block);
             let tints = self.prompt.map_or_else(Vec::new, |prompt| {
@@ -619,6 +632,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             });
             paint(
                 frame,
+                bounds.size(),
                 &term,
                 self.metrics,
                 self.focused,
@@ -734,9 +748,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 })
         };
         let over_marker = || {
-            inside.is_some_and(|p| p.x < marker_hit_width())
-                && !self.owns_mouse(state)
-                && inside.is_some_and(|p| self.marker_under(p).is_some())
+            marker_position(bounds, cursor)
+                .is_some_and(|p| !self.owns_mouse(state) && self.marker_under(p).is_some())
         };
         if over_link() || over_marker() {
             mouse::Interaction::Pointer
@@ -950,9 +963,10 @@ impl TerminalView<'_> {
         }
     }
 
-    /// The command block whose exit marker is under a position in the canvas.
+    /// The command block whose exit marker is under a position in the canvas (negative x:
+    /// in the gutter left of the grid, where the marker is drawn).
     fn marker_under(&self, position: Point) -> Option<BlockId> {
-        if position.x < 0.0 || position.x >= marker_hit_width() || position.y < 0.0 {
+        if position.x < -marker_gutter() || position.x >= marker_hit_width() || position.y < 0.0 {
             return None;
         }
         let term = self.lock_term();
@@ -1353,6 +1367,32 @@ fn marker_width() -> f32 {
     theme::dim::scaled(2.0)
 }
 
+/// Room left and right of the grid, inside the pane's padding, in which the canvas draws:
+/// the exit markers left of the first column and the bookmarks right of the last, so they
+/// never cover text.
+pub(crate) fn marker_gutter() -> f32 {
+    theme::dim::scaled(8.0)
+}
+
+/// Left edge of the exit marker: in the gutter, a small gap before the first column.
+fn marker_x() -> f32 {
+    -(theme::dim::scaled(3.0) + marker_width())
+}
+
+/// The pointer's position relative to the canvas when it is over the strip in which a click
+/// hits an exit marker: the gutter left of the grid and the first pixels of the grid.
+fn marker_position(bounds: Rectangle, cursor: mouse::Cursor) -> Option<Point> {
+    let gutter = marker_gutter();
+    let strip = Rectangle {
+        x: bounds.x - gutter,
+        width: gutter + marker_hit_width(),
+        ..bounds
+    };
+    cursor
+        .position_in(strip)
+        .map(|p| Point::new(p.x - gutter, p.y))
+}
+
 /// Separators and bars of the command blocks: a hairline above each prompt (dashed and
 /// lighter for a guessed block, verdigris for the selected one), a fine red bar along a
 /// failed block and a verdigris bar along the selected one; successful blocks get no bar.
@@ -1408,7 +1448,7 @@ fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetric
         let top = marker.first_row as f32 * metrics.height + inset;
         let bottom = (marker.last_row + 1) as f32 * metrics.height - inset;
         frame.fill_rectangle(
-            Point::new(0.0, top),
+            Point::new(marker_x(), top),
             Size::new(marker_width(), (bottom - top).max(1.0)),
             color,
         );
@@ -1507,6 +1547,7 @@ fn paint_durations(
 )]
 fn paint(
     frame: &mut Frame,
+    size: Size,
     term: &Term<Listener>,
     metrics: CellMetrics,
     focused: bool,
@@ -1544,9 +1585,9 @@ fn paint(
     // canvas only paints a background a program set (OSC 11), with the same alpha.
     let alpha = theme::surface::alpha();
     if alpha >= 1.0 {
-        frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
+        frame.fill_rectangle(Point::ORIGIN, size, base);
     } else if !excluded && default_bg != palette.background {
-        frame.fill_rectangle(Point::ORIGIN, frame.size(), theme::with_alpha(base, alpha));
+        frame.fill_rectangle(Point::ORIGIN, size, theme::with_alpha(base, alpha));
     }
     if !plan.is_empty() {
         paint_block_lines(frame, plan, metrics, term.columns());
@@ -2907,22 +2948,32 @@ mod tests {
         let pane = pane_with_block();
         let id = first_block(&pane);
         let mut state = state();
-        // The strip at the left edge, on a row of the finished block (cells are 10 x 20).
-        for y in [5.0, 30.0, 50.0] {
+        // The marker in the gutter left of the grid and the strip at the grid's left edge,
+        // on a row of the finished block (cells are 10 x 20).
+        for (x, y) in [(3.0, 5.0), (3.0, 30.0), (3.0, 50.0), (-4.0, 30.0)] {
             let result = mouse_event(
                 &pane,
                 &mut state,
                 true,
                 press(mouse::Button::Left),
-                at(3.0, y),
+                at(x, y),
             );
             let Some((Some(ViewEvent::BlockMenu { block, position }), true)) = result else {
-                panic!("y {y}: {result:?}");
+                panic!("({x}, {y}): {result:?}");
             };
             assert_eq!(block, id);
-            assert_eq!(position, Point::new(BOUNDS.x + 3.0, BOUNDS.y + y));
+            assert_eq!(position, Point::new(BOUNDS.x + x, BOUNDS.y + y));
             assert!(!state.dragging, "no selection starts");
         }
+        // Left of the gutter (the pane's border): nothing for the canvas.
+        let result = mouse_event(
+            &pane,
+            &mut state,
+            true,
+            press(mouse::Button::Left),
+            at(-marker_gutter() - 1.0, 30.0),
+        );
+        assert!(result.is_none(), "{result:?}");
         // Beside the strip, below the block (the prompt waiting) and outside the grid: the usual selection.
         for (x, y) in [(20.0, 30.0), (3.0, 70.0), (3.0, 300.0)] {
             let result = mouse_event(
@@ -2939,6 +2990,26 @@ mod tests {
                 ),
                 "({x}, {y}): {result:?}"
             );
+        }
+    }
+
+    #[test]
+    fn markers_and_bookmarks_stay_in_the_gutters_beside_the_grid() {
+        for percent in [100, 150, 200] {
+            theme::dim::with_ui_scale(percent, || {
+                let gutter = marker_gutter();
+                // Inside the pane's padding, which also holds the border.
+                assert!(
+                    gutter < theme::dim::pane_padding_x() - theme::dim::border_width(),
+                    "{percent} %"
+                );
+                // The exit marker: left of the first column, a gap before it.
+                assert!(marker_x() >= -gutter, "{percent} %");
+                assert!(marker_x() + marker_width() < 0.0, "{percent} %");
+                // A bookmark bar: right of the last column, inside the gutter.
+                let (left, bar) = crate::bookmarks::bar_span(800.0);
+                assert!(left > 800.0 && left + bar <= 800.0 + gutter, "{percent} %");
+            });
         }
     }
 
