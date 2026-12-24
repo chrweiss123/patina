@@ -21,6 +21,7 @@ use iced::futures::Stream;
 use iced::Subscription;
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::i18n::{fill, tr};
 
@@ -621,29 +622,36 @@ fn pacman_repo(root: &Path) -> bool {
 // Downloading and verifying
 // ---------------------------------------------------------------------------
 
+/// How long the steps of one request may take (the updater and the plugin requests, `plugin_net`).
 #[derive(Clone, Copy, Debug)]
-struct Timeouts {
+pub struct Timeouts {
     /// Name lookup and connection setup including TLS, each.
-    connect: Duration,
+    pub connect: Duration,
     /// Waiting for the response headers, and every single read.
-    read: Duration,
+    pub read: Duration,
     /// The whole exchange including the body.
-    total: Duration,
+    pub total: Duration,
 }
 
-fn agent(https_only: bool, timeouts: Timeouts) -> Result<ureq::Agent, String> {
-    // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough for the update query.
+/// The TLS settings of every HTTPS client in Patina (the updater and `plugin_net`): rustls with
+/// ring, certificates checked against `roots`.
+pub fn tls_config(roots: RootCerts) -> TlsConfig {
+    // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough here.
     #[allow(
         deprecated,
         reason = "rustls deprecates ring for lacking post-quantum key exchange; see above"
     )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
+    TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
         .unversioned_rustls_crypto_provider(provider)
-        .build();
+        .root_certs(roots)
+        .build()
+}
+
+fn agent(https_only: bool, timeouts: Timeouts) -> Result<ureq::Agent, String> {
     Ok(ureq::Agent::config_builder()
-        .tls_config(tls)
+        .tls_config(tls_config(RootCerts::WebPki))
         .https_only(https_only)
         .timeout_resolve(Some(timeouts.connect))
         .timeout_connect(Some(timeouts.connect))
