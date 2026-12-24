@@ -198,11 +198,16 @@ impl Harness {
                         let Some(event) = crate::term_event(event) else {
                             continue;
                         };
-                        let title_event = matches!(event, TermEvent::Title(_));
-                        let output_title = matches!(
-                            &event,
-                            TermEvent::Title(title) if !title.starts_with(MARKER)
-                        );
+                        let mut title_event = false;
+                        let mut output_title = false;
+                        if let TermEvent::Title(title) = &event {
+                            title_event = true;
+                            if title.starts_with(MARKER) {
+                                self.markers.insert(title.clone());
+                            } else {
+                                output_title = true;
+                            }
+                        }
                         finished |= done(&self.app, Some((id, &event)));
                         let _ = self.app.update(Message::Term(id, event));
                         // Titles are coalesced (see `session::Listener`): the pane took the

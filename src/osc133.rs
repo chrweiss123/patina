@@ -944,7 +944,8 @@ mod tests {
             scanner.scan_found(&stream),
             Some((stream.len(), Found::Mark(Mark::PromptStart)))
         );
-        assert_eq!(scanner.dropped(), [2 + MAX_OSC..bel].as_slice());
+        assert_eq!(scanner.dropped().len(), 1);
+        assert_eq!(scanner.dropped()[0], 2 + MAX_OSC..bel);
         // In pieces of any size the same bytes are dropped.
         for size in [1, 7, 1000, MAX_OSC] {
             let mut scanner = Scanner::new();
@@ -955,9 +956,12 @@ mod tests {
                 loop {
                     let found = scanner.scan_found(&piece[offset..]);
                     let base = index * size + offset;
-                    dropped.extend(scanner.dropped().iter().flat_map(|range| {
-                        (range.start + base..range.end + base).collect::<Vec<_>>()
-                    }));
+                    dropped.extend(
+                        scanner
+                            .dropped()
+                            .iter()
+                            .flat_map(|range| range.start + base..range.end + base),
+                    );
                     let Some((end, found)) = found else { break };
                     marks.push(found);
                     offset += end;
