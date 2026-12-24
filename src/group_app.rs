@@ -320,29 +320,16 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use alacritty_terminal::tty::Shell;
-    use iced::keyboard;
-    use iced::keyboard::key::{NativeCode, Physical};
     use iced::widget::pane_grid;
 
     use super::*;
     use crate::session::GridSize;
     use crate::{group, hosts, session_state, tabmenu, Tab, TermEvent};
 
-    fn app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
+    use crate::test_env::app;
 
     fn press(named: Named) -> Message {
-        let key = Key::Named(named);
-        Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: keyboard::Location::Standard,
-            modifiers: Modifiers::empty(),
-            text: None,
-            repeat: false,
-        })
+        crate::test_env::key_press(Key::Named(named), Modifiers::empty(), None)
     }
 
     /// Host launches start `sh -c script` instead of ssh (after the usual validation).

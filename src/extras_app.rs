@@ -450,13 +450,9 @@ mod tests {
     use crate::{App, Message};
     use alacritty_terminal::tty::Shell;
 
-    fn test_app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
-
     #[test]
     fn a_hint_shows_and_goes_by_itself_or_by_a_click() {
-        let mut app = test_app();
+        let mut app = crate::test_env::app();
         app.show_toast("hello".into());
         assert_eq!(app.w.toast.as_ref().map(|t| t.text.as_str()), Some("hello"));
         let _ = app.update(Message::ToastTick);
@@ -470,7 +466,7 @@ mod tests {
 
     #[test]
     fn pasted_text_is_cleaned_before_the_live_guard_looks_at_it() {
-        let mut app = test_app();
+        let mut app = crate::test_env::app();
         let id = app.focused().id;
         {
             let pane = app.pane_mut(id).expect("pane");
@@ -595,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_tab_is_named_after_its_ssh_host_while_nobody_named_it() {
-        let mut app = test_app();
+        let mut app = crate::test_env::app();
         let id = app.focused().id;
         app.pane_mut(id).expect("pane").title = "user@laptop: ~".into();
         let label = |app: &App| App::tab_label(app.tab(), app.settings.extras.tab_name_from_host);
@@ -629,7 +625,7 @@ mod tests {
 
     #[test]
     fn a_clicked_host_only_fills_the_quick_connect() {
-        let mut app = test_app();
+        let mut app = crate::test_env::app();
         let panes = app.w.tabs.iter().map(|tab| tab.panes.len()).sum::<usize>();
         // Off: nothing happens.
         let _ = app.open_host_link("web01.example.com");
@@ -678,7 +674,7 @@ mod tests {
 
     /// An app with a real `/bin/sh` and its recordings below `dir`.
     fn shell_app(dir: &std::path::Path) -> App {
-        let mut app = test_app();
+        let mut app = crate::test_env::app();
         app.recording_env = crate::recorder::Env {
             home: Some(dir.join("home")),
             xdg_config_home: Some(dir.join("config")),

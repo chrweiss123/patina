@@ -1040,10 +1040,7 @@ impl Win {
 mod tests {
     use super::*;
 
-    fn app() -> App {
-        let shell = crate::test_env::shell();
-        App::with_shell(Some(shell)).0
-    }
+    use crate::test_env::app;
 
     #[test]
     fn a_message_of_another_window_is_dropped() {

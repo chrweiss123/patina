@@ -383,9 +383,7 @@ mod tests {
     use crate::transfer::imported::plugin_hash;
     use crate::transfer::merge::tests::{current, imported};
 
-    fn app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
+    use crate::test_env::app;
 
     fn page(app: &App) -> &settings_transfer::State {
         &app.settings_dialog.as_ref().expect("the dialog").transfer

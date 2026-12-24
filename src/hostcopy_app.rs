@@ -113,9 +113,7 @@ mod tests {
         broadcast_menu, connection, group, hosts, palette_entries, session_state, tabmenu, Tab,
     };
 
-    fn app() -> App {
-        App::with_shell(Some(crate::test_env::shell())).0
-    }
+    use crate::test_env::app;
 
     fn set_host(app: &mut App, id: PaneId, host: &str) {
         app.any_pane_mut(id).expect("pane").host = Some(host.to_owned());

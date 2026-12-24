@@ -12,8 +12,11 @@
 //!   `i18n`, `colors`, `theme::dim`), and the desktop is never asked for its colour scheme or
 //!   animation setting (see `colors`, `portal`), so tests neither follow the machine nor
 //!   disturb each other.
+//! * [`app`] and [`key_press`] are the application and the key presses most tests use.
 
 use alacritty_terminal::tty::Shell;
+use iced::keyboard::key::{NativeCode, Physical};
+use iced::keyboard::{self, Key, Modifiers};
 
 /// The variable that names another POSIX shell for the tests.
 const SH_VAR: &str = "PATINA_TEST_SH";
@@ -32,6 +35,24 @@ pub fn sh() -> String {
 /// [`sh`] as the program of a pane, without arguments.
 pub fn shell() -> Shell {
     Shell::new(sh(), Vec::new())
+}
+
+/// The application of a test, its pane running [`shell`].
+pub fn app() -> crate::App {
+    crate::App::with_shell(Some(shell())).0
+}
+
+/// A first press of `key` with `modifiers`, typing `text`, as the application gets it.
+pub fn key_press(key: Key, modifiers: Modifiers, text: Option<&str>) -> crate::Message {
+    crate::Message::Key(keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: Physical::Unidentified(NativeCode::Unidentified),
+        location: keyboard::Location::Standard,
+        modifiers,
+        text: text.map(Into::into),
+        repeat: false,
+    })
 }
 
 /// The fixed environment of a program started in a PTY by a test (before the test's own).

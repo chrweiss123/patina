@@ -2606,8 +2606,7 @@ mod tests {
     /// An app with the plugin `net`, every server approved, the network requests going to
     /// `fetcher`.
     fn net_app(fetcher: Arc<dyn Fetcher>) -> App {
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.plugins = Plugins::with_fetcher(
             vec![fixtures::installed_from(NET)],
             Arc::new(Fake::default()),
@@ -2638,8 +2637,7 @@ mod tests {
     }
 
     fn app_with(rights: &[&str]) -> App {
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.plugins = Plugins::with(
             vec![fixtures::installed("demo", rights, &["go"])],
             Arc::new(Fake::default()),
@@ -2678,8 +2676,7 @@ mod tests {
 
     #[test]
     fn without_plugins_no_runtime_starts() {
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         assert!(!app.plugins.running());
         // Tests have no data folder: nothing is read, nothing starts.
         let _ = app.start_plugins(false);
@@ -3434,8 +3431,7 @@ mod tests {
 
     #[test]
     fn channels_carry_what_a_plugin_publishes_to_the_plugins_allowed_to_read_it() {
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         let fake = Arc::new(Fake::default());
         app.plugins = Plugins::with(
             vec![
@@ -3559,8 +3555,7 @@ mod tests {
     #[test]
     fn an_update_keeps_revoked_channels_off_and_reads_new_ones() {
         let dir = crate::test_dir::TempDir::new();
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         let mut hint = fixtures::installed_from(HINT);
         hint.grants.reads.remove("feed.alarms");
         hint.grants.limit_to(&hint.manifest);
@@ -3658,8 +3653,7 @@ mod tests {
         use crate::settings_ui::{Category, Message as UiMessage};
         let store = Arc::new(MemoryStore::default());
         let echo = Arc::new(Echo::default());
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.plugins = Plugins::with_fetcher(
             vec![fixtures::installed_from(&format!("{NET}{TOKEN}"))],
             Arc::new(Fake::default()),
@@ -3826,8 +3820,7 @@ mod tests {
         use crate::plugin::install::Review;
         use crate::plugin::trust::Trust;
         let dir = crate::test_dir::TempDir::new();
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.plugins = Plugins::with(
             vec![fixtures::installed_from(&format!("{NET}{TOKEN}"))],
             Arc::new(Fake::default()),
@@ -3999,8 +3992,7 @@ mod tests {
         use crate::settings_plugins::TokenStatus;
         use crate::settings_ui::{Category, Message as UiMessage};
         let dir = crate::test_dir::TempDir::new();
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.plugins = Plugins::with(Vec::new(), Arc::new(Fake::default()));
         app.plugins.data_dir = Some(dir.path().to_owned());
         // The page shows while no plugin asks for a token: nothing to ask the keyring.
@@ -4107,8 +4099,7 @@ mod tests {
         }
         // Screen reading and an approved server: the command names that, not typing.
         let manifest = NET.replace("\"status\"", "\"screen.read\"");
-        let shell = crate::test_env::shell();
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.plugins = Plugins::with(
             vec![fixtures::installed_from(&manifest)],
             Arc::new(Fake::default()),

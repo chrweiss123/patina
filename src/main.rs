@@ -9509,22 +9509,9 @@ mod tests {
     use super::*;
     use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
-    fn app() -> App {
-        let shell = crate::test_env::shell();
-        App::with_shell(Some(shell)).0
-    }
+    use crate::test_env::app;
 
-    fn press(key: Key, modifiers: Modifiers, text: Option<&str>) -> Message {
-        Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: Location::Standard,
-            modifiers,
-            text: text.map(Into::into),
-            repeat: false,
-        })
-    }
+    use crate::test_env::key_press as press;
 
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
@@ -9969,7 +9956,7 @@ mod tests {
 
     #[test]
     fn hosts_with_invalid_names_are_never_started() {
-        let (mut app, _) = App::with_shell(sh());
+        let mut app = app();
         let host = |name: &str| hosts::Host {
             name: name.to_owned(),
             user: None,
@@ -18670,7 +18657,7 @@ mod tests {
             assert_eq!(colors::palette().background, scheme.palette().background);
             assert_eq!(app.theme().to_string(), scheme.name());
             // The same change through the settings page gives the same result.
-            let mut other = App::with_shell(sh()).0;
+            let mut other = crate::test_env::app();
             ctrl_comma(&mut other);
             let _ = other.update(Message::Settings(settings_ui::Message::Set(
                 settings_ui::Change::Scheme(setting),
