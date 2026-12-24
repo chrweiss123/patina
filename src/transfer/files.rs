@@ -107,9 +107,7 @@ fn gather(
     };
     // "{count} …" when something was left out.
     let counted = |template: &str, count: usize, notices: &mut Vec<String>| {
-        if count > 0 {
-            notices.push(fill(template, &[("count", &count.to_string())]));
-        }
+        notices.extend(merge::count_notice(template, count));
     };
     for area in areas {
         match area {
