@@ -336,10 +336,8 @@ impl Form {
                 .parsed
                 .valid
                 .iter()
-                .map(|parsed| ListHost {
-                    host: parsed.host.clone(),
-                    user: parsed.user.clone(),
-                })
+                .cloned()
+                .map(ListHost::from)
                 .collect(),
             // A list it replaces keeps its mark (see `lists::add_list_keeping_mark`).
             device_only: false,
@@ -418,12 +416,7 @@ impl State {
 
     /// The dialog filled with a saved host list (opening it still needs "Open").
     pub fn with_list(existing: Vec<String>, list: &HostList) -> Self {
-        let text = list
-            .hosts
-            .iter()
-            .map(|entry| entry.entry())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = list.hosts_text();
         let mut state = Self::new(existing);
         state.content = text_editor::Content::with_text(&text);
         state.form.set_text(text);

@@ -111,14 +111,7 @@ pub struct ParsedHosts {
 pub fn parse_hosts(text: &str) -> ParsedHosts {
     let parsed = hosts::parse_list(text);
     ParsedHosts {
-        valid: parsed
-            .valid
-            .into_iter()
-            .map(|host| ListHost {
-                host: host.host,
-                user: host.user,
-            })
-            .collect(),
+        valid: parsed.valid.into_iter().map(ListHost::from).collect(),
         invalid: parsed.invalid,
     }
 }
@@ -727,12 +720,7 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
 
 impl ListEditor {
     fn new(original: Option<String>, list: &HostList) -> Self {
-        let text = list
-            .hosts
-            .iter()
-            .map(|entry| entry.entry())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = list.hosts_text();
         Self {
             original,
             name: list.name.clone(),
