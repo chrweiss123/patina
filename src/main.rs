@@ -13883,11 +13883,11 @@ mod tests {
         let mut line = cursor.point.line;
         let mut text = row_text(line, end);
         while line > grid.topmost_line()
-            && grid[line - 1][Column(grid.columns() - 1)]
+            && grid[Line(line.0 - 1)][Column(grid.columns() - 1)]
                 .flags
                 .contains(Flags::WRAPLINE)
         {
-            line -= 1;
+            line.0 -= 1;
             text.insert_str(0, &row_text(line, grid.columns()));
         }
         text
