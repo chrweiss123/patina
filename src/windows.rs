@@ -22,7 +22,7 @@ const TARGET_TITLE_CHARS: usize = 28;
 
 /// Names a window for as long as it exists (unlike its `iced::window::Id`, which a window that
 /// is closed and opened again would change). Windows are numbered in the order of their keys.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub(crate) struct WinKey(pub(crate) u64);
 
 /// How long a tab released outside its window waits for the window it was dropped on to show
@@ -378,9 +378,7 @@ impl App {
         let size = grid_size_of(&self.focused().session);
         let pane = self.spawn_profile(size, cwd, None, true, false)?;
         let (panes, focus) = pane_grid::State::new(pane);
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
-        Some(Tab::new(id, panes, focus))
+        Some(self.new_tab_of(panes, focus))
     }
 
     pub(crate) fn too_many_windows(&mut self) -> Task<Message> {

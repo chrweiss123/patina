@@ -898,10 +898,7 @@ pub fn footer(ended: u64, offset: i32) -> String {
 
 /// A name or host as one safe line of the header.
 fn one_line(text: &str) -> String {
-    text.chars()
-        .filter(|c| !crate::cleantext::is_hidden(*c))
-        .take(120)
-        .collect()
+    crate::cleantext::strip_hidden(text).take(120).collect()
 }
 
 // ---------------------------------------------------------------------------

@@ -49,6 +49,11 @@ pub fn one_line_max(raw: &str, max: usize) -> String {
     ellipsize_after(&one_line(raw), max)
 }
 
+/// The characters of `text` without the [`is_hidden`] ones.
+pub fn strip_hidden(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|c| !is_hidden(*c))
+}
+
 /// The first `max` characters of `text`, followed by '…' when there were more.
 pub fn ellipsize_after(text: &str, max: usize) -> String {
     let mut shown: String = text.chars().take(max).collect();
@@ -200,6 +205,12 @@ mod tests {
             all_invisible().chars().count(),
             3 + 5 + 4 + 1 + 3 + 6 + 6 + 1
         );
+    }
+
+    #[test]
+    fn strip_hidden_keeps_everything_else() {
+        let text = format!("a{}b\t\u{1b}c dé", all_invisible());
+        assert_eq!(strip_hidden(&text).collect::<String>(), "abc dé");
     }
 
     #[test]

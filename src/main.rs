@@ -605,6 +605,7 @@ impl Tab {
 
 /// One window: its tabs and everything shown on top of them (menus, cards, confirmations).
 /// Only the settings dialog is shared by all windows (see `App::settings_dialog`).
+#[derive(Default)]
 struct Win {
     /// Stays the same while the window exists (orders the windows: "Window 2").
     key: WinKey,
@@ -716,58 +717,13 @@ struct Win {
 impl Win {
     /// A window without tabs yet (the caller adds the first one), of the initial size.
     fn new(key: WinKey) -> Self {
+        let size = scaled_size(INITIAL_SIZE);
         Self {
             key,
-            window: None,
-            dropdown: false,
-            serial: 0,
-            tabs: Vec::new(),
-            active: 0,
-            menu: None,
-            profile_menu: None,
-            broadcast_menu: None,
-            broadcast_pick: None,
-            broadcast_card: None,
-            hovered_tab: None,
-            tab_drag: None,
-            tab_menu: None,
-            tab_rename: None,
-            pending_close: None,
-            pending_group: None,
-            pane_drag: None,
-            window_width: scaled_size(INITIAL_SIZE).width,
-            normal_size: None,
-            size_before: None,
-            window_height: scaled_size(INITIAL_SIZE).height,
-            maximized: false,
-            last_bar_press: None,
-            tab_scroll: 0.0,
-            snippet_card: None,
-            pending_paste: None,
-            pending_run: None,
-            link_confirm: None,
-            snippet_scope_confirm: None,
-            snippets_show_hidden: false,
-            input_line_focused: false,
-            host_dialog: None,
-            menu_highlight: None,
-            bar_focus: None,
-            confirm_focus: focus::Ring::default(),
-            picker: None,
-            palette: None,
-            all_search: None,
-            whats_new: None,
-            failures: None,
-            anims: anim::Anims::new(false),
-            anim_seen: AnimSeen::default(),
+            window_width: size.width,
+            window_height: size.height,
             focused: true,
-            meter_items: Vec::new(),
-            plugin_hint: None,
-            meter_card: false,
-            minimised: false,
-            toast: None,
-            hover_focus: None,
-            selecting: false,
+            ..Self::default()
         }
     }
 }
@@ -1628,9 +1584,8 @@ impl App {
             };
             let (panes, focus) = pane_grid::State::new(pane);
             // The restored tabs of other windows (a lone dropdown) already hold ids.
-            let id = app.next_tab_id;
-            app.next_tab_id += 1;
-            app.w.tabs.push(Tab::new(id, panes, focus));
+            let tab = app.new_tab_of(panes, focus);
+            app.w.tabs.push(tab);
         }
         // Nothing animates at startup; later changes are compared with this state.
         app.w.anim_seen.active = app.tab().id;
@@ -1700,9 +1655,7 @@ impl App {
             if index == snapshot.active {
                 self.w.active = self.w.tabs.len();
             }
-            let id = self.next_tab_id;
-            self.next_tab_id += 1;
-            let mut tab = Tab::new(id, panes, focus);
+            let mut tab = self.new_tab_of(panes, focus);
             tab.title = saved.title.clone();
             tab.group = groups.get(&index).cloned();
             tab.set_options(saved.options.clone());
@@ -2126,21 +2079,7 @@ impl App {
     /// Splits the focused pane; the new shell starts in the same directory.
     fn split_focused(&mut self, axis: Axis) {
         let focused = self.focused();
-        let current = focused.session.window_size();
-        let (columns, lines) = (
-            usize::from(current.num_cols),
-            usize::from(current.num_lines),
-        );
-        let size = match axis {
-            Axis::Horizontal => GridSize {
-                columns,
-                lines: (lines / 2).max(MIN_LINES),
-            },
-            Axis::Vertical => GridSize {
-                columns: (columns / 2).max(MIN_COLUMNS),
-                lines,
-            },
-        };
+        let size = half_grid(&focused.session, axis);
         let cwd = focused.session.working_directory();
         // The new shell starts like the one it is split from: same profile, same directory.
         let profile = focused.profile.clone();
@@ -2329,10 +2268,16 @@ impl App {
             return;
         };
         let (panes, focus) = pane_grid::State::new(pane);
+        let tab = self.new_tab_of(panes, focus);
+        self.w.tabs.push(tab);
+        self.select_tab(self.w.tabs.len() - 1);
+    }
+
+    /// A tab of `panes` with a fresh id (not part of any window yet).
+    fn new_tab_of(&mut self, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Tab {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.w.tabs.push(Tab::new(id, panes, focus));
-        self.select_tab(self.w.tabs.len() - 1);
+        Tab::new(id, panes, focus)
     }
 
     fn select_tab(&mut self, index: usize) {
@@ -3152,9 +3097,7 @@ impl App {
             }) => {
                 self.modifiers = modifiers;
                 self.restart_blink();
-                let help = keyhelp::is_help_chord(&modified_key, modifiers);
-                let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
-                let key = if help { Key::Named(Named::Help) } else { key };
+                let key = pressed_key(key, modified_key, physical_key, location, modifiers);
                 // A held Enter or Space never presses the buttons of a dialog again and again
                 // (a confirmation that appeared under the finger would be answered at once).
                 if repeat
@@ -3196,9 +3139,7 @@ impl App {
                 ..
             }) => {
                 self.modifiers = modifiers;
-                let help = keyhelp::is_help_chord(&modified_key, modifiers);
-                let key = keys::effective_key(key, modified_key, physical_key, location, modifiers);
-                let key = if help { Key::Named(Named::Help) } else { key };
+                let key = pressed_key(key, modified_key, physical_key, location, modifiers);
                 // Escape drops a pane that is being moved or a dragged tab (nothing changes).
                 if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
                     return Task::none();
@@ -3996,9 +3937,7 @@ impl App {
                 .cloned()
                 .unwrap_or_else(|| tr("local").to_owned()),
             target,
-            lists: hosts::lists::default_path()
-                .and_then(|path| hosts::lists::load(&path).ok())
-                .unwrap_or_default(),
+            lists: saved_host_lists(),
         }
     }
 
@@ -5026,17 +4965,7 @@ impl App {
         match event {
             ViewEvent::Resized(size) => {
                 pane.area = size;
-                let metrics = pane.metrics(metrics);
-                let grid = grid_size(size, metrics);
-                let current = pane.session.window_size();
-                if (grid.columns, grid.lines)
-                    != (
-                        usize::from(current.num_cols),
-                        usize::from(current.num_lines),
-                    )
-                {
-                    pane.resize_grid(grid, metrics);
-                }
+                pane.fit_grid(pane.metrics(metrics));
                 pane.cache.clear();
             }
             ViewEvent::Scroll(lines) => {
@@ -6255,12 +6184,19 @@ fn color_answer(
     format(colors::rgb_for_index_in(palette, index, overrides))
 }
 
-/// Names of the saved host lists (an unreadable file: none).
-fn saved_list_names() -> Vec<String> {
+/// The saved host lists (an unreadable file: none).
+fn saved_host_lists() -> Vec<hosts::lists::HostList> {
     hosts::lists::default_path()
         .and_then(|path| hosts::lists::load(&path).ok())
-        .map(|lists| lists.into_iter().map(|list| list.name).collect())
         .unwrap_or_default()
+}
+
+/// Names of the saved host lists (an unreadable file: none).
+fn saved_list_names() -> Vec<String> {
+    saved_host_lists()
+        .into_iter()
+        .map(|list| list.name)
+        .collect()
 }
 
 /// The "Open hosts" dialog.
@@ -6285,9 +6221,9 @@ impl App {
     /// hosts are only opened when the user presses "Open"; a list that is gone or
     /// unreadable opens the empty dialog.
     fn open_host_dialog_with_list(&mut self, name: &str) -> Task<Message> {
-        let list = hosts::lists::default_path()
-            .and_then(|path| hosts::lists::load(&path).ok())
-            .and_then(|lists| lists.into_iter().find(|list| list.name == name));
+        let list = saved_host_lists()
+            .into_iter()
+            .find(|list| list.name == name);
         let Some(list) = list else {
             return self.open_host_dialog();
         };
@@ -6846,9 +6782,7 @@ impl App {
             let Some(focus) = session_state::leaf_handles(panes.layout()).first().copied() else {
                 continue;
             };
-            let id = self.next_tab_id;
-            self.next_tab_id += 1;
-            let mut tab = Tab::new(id, panes, focus);
+            let mut tab = self.new_tab_of(panes, focus);
             tab.group = Some(tag.clone());
             tab.title = Some(group::tab_title(&name, index, count));
             self.w.tabs.push(tab);
@@ -6950,21 +6884,7 @@ impl App {
 
     /// Splits the focused pane and starts `member` in the new half.
     fn split_with_member(&mut self, axis: Axis, member: group::Member) {
-        let current = self.focused().session.window_size();
-        let (columns, lines) = (
-            usize::from(current.num_cols),
-            usize::from(current.num_lines),
-        );
-        let size = match axis {
-            Axis::Horizontal => GridSize {
-                columns,
-                lines: (lines / 2).max(MIN_LINES),
-            },
-            Axis::Vertical => GridSize {
-                columns: (columns / 2).max(MIN_COLUMNS),
-                lines,
-            },
-        };
+        let size = half_grid(&self.focused().session, axis);
         let Some(pane) = self.spawn_member(size, member) else {
             return;
         };
@@ -8004,9 +7924,8 @@ impl App {
                 active: index == self.w.active,
             })
             .collect();
-        let host_lists = hosts::lists::default_path()
-            .and_then(|path| hosts::lists::load(&path).ok())
-            .unwrap_or_default();
+        let host_lists = saved_host_lists();
+        let plugin_snippets = self.plugin_snippets();
         // The panes a snippet would reach, looked at once (not once per snippet), and only if
         // a snippet has a scope.
         let reached = if self
@@ -8015,8 +7934,7 @@ impl App {
             .list
             .iter()
             .any(|snippet| !snippet.scope.is_everywhere())
-            || self
-                .plugin_snippets()
+            || plugin_snippets
                 .iter()
                 .any(|(_, _, snippet)| !snippet.scope.is_everywhere())
         {
@@ -8024,45 +7942,30 @@ impl App {
         } else {
             Vec::new()
         };
+        let info = |snippet: &snippets::Snippet, plugin: Option<(String, String)>| {
+            let everywhere = snippet.scope.is_everywhere();
+            palette_entries::SnippetInfo {
+                name: snippet.name.clone(),
+                hint: snippets::hint_of(snippet),
+                scope: (!everywhere).then(|| snippet.scope.describe()),
+                misses: if everywhere {
+                    Vec::new()
+                } else {
+                    Self::scope_misses(&snippet.scope, &reached, &host_lists)
+                },
+                panes: reached.len(),
+                plugin,
+            }
+        };
         let snippets = self
             .settings
             .snippets
             .list
             .iter()
-            .map(|snippet| {
-                let everywhere = snippet.scope.is_everywhere();
-                palette_entries::SnippetInfo {
-                    name: snippet.name.clone(),
-                    hint: snippets::hint_of(snippet),
-                    scope: (!everywhere).then(|| snippet.scope.describe()),
-                    misses: if everywhere {
-                        Vec::new()
-                    } else {
-                        Self::scope_misses(&snippet.scope, &reached, &host_lists)
-                    },
-                    panes: reached.len(),
-                    plugin: None,
-                }
-            })
-            .chain(
-                self.plugin_snippets()
-                    .into_iter()
-                    .map(|(plugin, title, snippet)| {
-                        let everywhere = snippet.scope.is_everywhere();
-                        palette_entries::SnippetInfo {
-                            name: snippet.name.clone(),
-                            hint: snippets::hint_of(snippet),
-                            scope: (!everywhere).then(|| snippet.scope.describe()),
-                            misses: if everywhere {
-                                Vec::new()
-                            } else {
-                                Self::scope_misses(&snippet.scope, &reached, &host_lists)
-                            },
-                            panes: reached.len(),
-                            plugin: Some((plugin.to_owned(), title.to_owned())),
-                        }
-                    }),
-            )
+            .map(|snippet| info(snippet, None))
+            .chain(plugin_snippets.iter().map(|(plugin, title, snippet)| {
+                info(snippet, Some(((*plugin).to_owned(), (*title).to_owned())))
+            }))
             .collect();
         let lists = host_lists
             .into_iter()
@@ -8552,9 +8455,7 @@ impl App {
         // Meant for other panes: asked first (the panes are looked at again, they may have changed).
         if !snippet.scope.is_everywhere() {
             let reached = self.snippet_targets();
-            let host_lists = hosts::lists::default_path()
-                .and_then(|path| hosts::lists::load(&path).ok())
-                .unwrap_or_default();
+            let host_lists = saved_host_lists();
             let misses = Self::scope_misses(&snippet.scope, &reached, &host_lists);
             if !misses.is_empty() {
                 self.w.menu = None;
@@ -8975,9 +8876,7 @@ impl App {
 
 /// Text for a notice: control characters and those that reorder or hide text removed.
 fn printable(text: &str) -> String {
-    text.chars()
-        .filter(|c| !crate::cleantext::is_hidden(*c))
-        .collect()
+    crate::cleantext::strip_hidden(text).collect()
 }
 
 /// The reasons the recorder gives, in the current language (others as they are).
@@ -9529,6 +9428,12 @@ impl Pane {
             -panename::strip_height()
         };
         self.area.height = (self.area.height + delta).max(1.0);
+        self.fit_grid(metrics);
+    }
+
+    /// Resizes the grid (and tells the shell) when the pane's area at `metrics` (the pane's own,
+    /// see `Pane::metrics`) holds another grid than the session has.
+    fn fit_grid(&mut self, metrics: CellMetrics) {
         let grid = grid_size(self.area, metrics);
         let current = self.session.window_size();
         if (grid.columns, grid.lines)
@@ -9685,6 +9590,41 @@ enum FileSave {
     Reloaded,
     /// It could not be written (a notice says why).
     Failed,
+}
+
+/// The key a press stands for (see `keys::effective_key`); Ctrl+Shift+? is the Help key
+/// (see `keyhelp::is_help_chord`).
+fn pressed_key(
+    key: Key,
+    modified_key: Key,
+    physical: keyboard::key::Physical,
+    location: keyboard::Location,
+    modifiers: Modifiers,
+) -> Key {
+    if keyhelp::is_help_chord(&modified_key, modifiers) {
+        return Key::Named(Named::Help);
+    }
+    keys::effective_key(key, modified_key, physical, location, modifiers)
+}
+
+/// Half the grid of `session` along `axis` (at least the smallest grid), for the pane a split
+/// adds beside it.
+fn half_grid(session: &Session, axis: Axis) -> GridSize {
+    let current = session.window_size();
+    let (columns, lines) = (
+        usize::from(current.num_cols),
+        usize::from(current.num_lines),
+    );
+    match axis {
+        Axis::Horizontal => GridSize {
+            columns,
+            lines: (lines / 2).max(MIN_LINES),
+        },
+        Axis::Vertical => GridSize {
+            columns: (columns / 2).max(MIN_COLUMNS),
+            lines,
+        },
+    }
 }
 
 /// The grid size of `session` (at least the smallest grid), for panes that start beside it.
