@@ -816,6 +816,18 @@ mod tests {
         rc: &[(&str, &str)],
         name: &str,
     ) -> (crate::test_dir::TempDir, Files, Session) {
+        start_with(kind, program, rc, None, name)
+    }
+
+    /// Like [`start_in`]; `zdotdir`: a folder in the home that Patina's own environment
+    /// names as `ZDOTDIR` (zsh only).
+    fn start_with(
+        kind: Kind,
+        program: &str,
+        rc: &[(&str, &str)],
+        zdotdir: Option<&str>,
+        name: &str,
+    ) -> (crate::test_dir::TempDir, Files, Session) {
         let temp = crate::test_dir::TempDir::sub(name);
         let base = temp.path();
         let home = base.join("home");
@@ -834,7 +846,8 @@ mod tests {
                 runtime: false,
             })
             .unwrap();
-        let plan = plan(kind, program, &files, None);
+        let user_zdotdir = zdotdir.map(|dir| home.join(dir).to_str().unwrap().to_owned());
+        let plan = plan(kind, program, &files, user_zdotdir.as_deref());
         let mut env = plan.env.clone();
         let home_text = home.to_str().unwrap().to_owned();
         env.push(("HOME".to_owned(), home_text.clone()));
@@ -843,6 +856,11 @@ mod tests {
             "XDG_DATA_HOME".to_owned(),
             format!("{home_text}/.local/share"),
         ));
+        env.push((
+            "XDG_STATE_HOME".to_owned(),
+            format!("{home_text}/.local/state"),
+        ));
+        env.push(("XDG_CACHE_HOME".to_owned(), format!("{home_text}/.cache")));
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize {
             columns: 100,
@@ -1155,6 +1173,252 @@ mod tests {
             "function fish_prompt\n    printf 'PROMPT> '\nend\nset -g fish_greeting\n",
         )];
         run_commands_in(Kind::Fish, &fish, &rc, "echo status=$status", "fish");
+    }
+
+    /// Every file below `home` (relative path → content); folders are followed, links are not.
+    fn home_files(home: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut pending = vec![home.to_owned()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+                let path = entry.path();
+                let kind = entry.file_type().unwrap();
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file() {
+                    let relative = path
+                        .strip_prefix(home)
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .to_owned();
+                    found.insert(relative, fs::read(&path).unwrap());
+                }
+            }
+        }
+        found
+    }
+
+    /// Starts `kind` with the integration and the user's own startup files `rc`, runs `checks`
+    /// (command, first line of its output) and makes sure that
+    /// * what the user's files define (aliases, functions, variables, prompt) still works,
+    /// * nothing of the integration is left in the environment the user's commands see,
+    /// * every mark still arrives (one finished block per command, exit 0),
+    /// * the home holds exactly the user's files afterwards, unchanged; only files below
+    ///   `shell_owned` (the shell's own history or variables) may have been added.
+    fn user_config_keeps_working(
+        kind: Kind,
+        program: &str,
+        rc: &[(&str, &str)],
+        zdotdir: Option<&str>,
+        checks: &[(&str, &str)],
+        shell_owned: &[&str],
+        name: &str,
+    ) {
+        let (temp, files, session) = start_with(kind, program, rc, zdotdir, name);
+        let home = temp.path().join("home");
+        for (n, (command, _)) in checks.iter().enumerate() {
+            session.write(format!("{command}\n").into_bytes());
+            wait_until(&session, command, |s| finished_blocks(s) > n);
+        }
+        let finished = session.take_finished();
+        assert_eq!(finished.len(), checks.len());
+        for (block, (command, expected)) in finished.iter().zip(checks) {
+            let (output, _) = session
+                .block_output(block.block.id, blocks::MAX_TEXT_BYTES)
+                .unwrap();
+            let expected = expected.replace("{home}", home.to_str().unwrap());
+            assert_eq!(
+                (block.command.as_str(), output.lines().next(), block.exit),
+                (*command, Some(expected.as_str()), Some(0)),
+                "screen:\n{}",
+                session.visible_text()
+            );
+        }
+        // Nothing points to the generated files any more (also checked by a command above).
+        assert!(files.dir.starts_with(temp.path()));
+        drop(session);
+        // The shell gets a hang-up; give it a moment to write what it writes on exit.
+        std::thread::sleep(Duration::from_millis(300));
+        let after = home_files(&home);
+        for (path, content) in rc {
+            assert_eq!(
+                after.get(*path).map(Vec::as_slice),
+                Some(content.as_bytes()),
+                "{path} changed"
+            );
+        }
+        let added: Vec<_> = after
+            .keys()
+            .filter(|path| !rc.iter().any(|(own, _)| own == path))
+            .filter(|path| !shell_owned.iter().any(|prefix| path.starts_with(prefix)))
+            .collect();
+        assert!(added.is_empty(), "written into the home: {added:?}");
+    }
+
+    /// A command (bash and zsh syntax) that prints how many environment variables mention the
+    /// integration: the zsh hand-over variable or the folder of the generated files.
+    fn leak_check(files: &str) -> String {
+        format!("echo leaks=$(env | grep -c -F -e PATINA_USER_ZDOTDIR -e {files})")
+    }
+
+    #[test]
+    fn bash_keeps_the_users_aliases_functions_and_variables() {
+        let Some(bash) = installed("bash") else {
+            return;
+        };
+        let rc = [(
+            ".bashrc",
+            "PS1='PROMPT> '\nHISTFILE=/dev/null\nalias hi='echo user-alias-ok'\n\
+             f() { echo user-func-ok; }\nexport USER_VAR=from-bashrc\n",
+        )];
+        // The folder of the generated files is below the temporary directory, named
+        // `integration` (see `start_with`).
+        let leaks = leak_check("/integration/");
+        let checks = [
+            ("hi", "user-alias-ok"),
+            ("f", "user-func-ok"),
+            ("echo var=$USER_VAR", "var=from-bashrc"),
+            (leaks.as_str(), "leaks=0"),
+        ];
+        user_config_keeps_working(
+            Kind::Bash,
+            &bash,
+            &rc,
+            None,
+            &checks,
+            &[],
+            "bash-user-config",
+        );
+    }
+
+    #[test]
+    fn zsh_keeps_the_users_startup_files() {
+        let Some(zsh) = installed("zsh") else {
+            return;
+        };
+        let rc = [
+            (".zshenv", "unsetopt GLOBAL_RCS\nexport ZENV_OK=1\n"),
+            (
+                ".zshrc",
+                "PROMPT='PROMPT> '\nHISTFILE=/dev/null\nalias hi='echo user-alias-ok'\n\
+                 f() { echo user-func-ok; }\n",
+            ),
+        ];
+        let leaks = leak_check("/integration/");
+        let checks = [
+            ("hi", "user-alias-ok"),
+            ("f", "user-func-ok"),
+            ("echo zenv=$ZENV_OK", "zenv=1"),
+            // ZDOTDIR is given back: unset, as it was.
+            ("print -r -- zdotdir=$ZDOTDIR", "zdotdir="),
+            (leaks.as_str(), "leaks=0"),
+        ];
+        user_config_keeps_working(Kind::Zsh, &zsh, &rc, None, &checks, &[], "zsh-user-config");
+    }
+
+    #[test]
+    fn zsh_keeps_a_zdotdir_the_users_zshenv_sets() {
+        let Some(zsh) = installed("zsh") else {
+            return;
+        };
+        // ~/.zshenv moves the configuration to ~/.config/zsh (a common setup).
+        let rc = [
+            (
+                ".zshenv",
+                "unsetopt GLOBAL_RCS\nexport ZDOTDIR=$HOME/.config/zsh\n",
+            ),
+            (
+                ".config/zsh/.zshrc",
+                "PROMPT='PROMPT> '\nHISTFILE=/dev/null\nalias hi='echo user-alias-ok'\n",
+            ),
+        ];
+        let leaks = leak_check("/integration/");
+        let checks = [
+            ("hi", "user-alias-ok"),
+            ("print -r -- zdotdir=$ZDOTDIR", "zdotdir={home}/.config/zsh"),
+            (leaks.as_str(), "leaks=0"),
+        ];
+        user_config_keeps_working(
+            Kind::Zsh,
+            &zsh,
+            &rc,
+            None,
+            &checks,
+            &[],
+            "zsh-zdotdir-zshenv",
+        );
+    }
+
+    #[test]
+    fn zsh_keeps_a_zdotdir_patina_was_started_with() {
+        let Some(zsh) = installed("zsh") else {
+            return;
+        };
+        // Patina itself runs with ZDOTDIR=~/.config/zsh; there is no ~/.zshenv.
+        let rc = [
+            (
+                ".config/zsh/.zshenv",
+                "unsetopt GLOBAL_RCS\nexport ZENV_OK=1\n",
+            ),
+            (
+                ".config/zsh/.zshrc",
+                "PROMPT='PROMPT> '\nHISTFILE=/dev/null\nalias hi='echo user-alias-ok'\n",
+            ),
+        ];
+        let leaks = leak_check("/integration/");
+        let checks = [
+            ("hi", "user-alias-ok"),
+            ("echo zenv=$ZENV_OK", "zenv=1"),
+            ("print -r -- zdotdir=$ZDOTDIR", "zdotdir={home}/.config/zsh"),
+            (leaks.as_str(), "leaks=0"),
+        ];
+        user_config_keeps_working(
+            Kind::Zsh,
+            &zsh,
+            &rc,
+            Some(".config/zsh"),
+            &checks,
+            &[],
+            "zsh-zdotdir-env",
+        );
+    }
+
+    #[test]
+    fn fish_keeps_the_users_functions_and_conf_d() {
+        let Some(fish) = installed("fish") else {
+            return;
+        };
+        let rc = [
+            (
+                ".config/fish/config.fish",
+                "function fish_prompt\n    printf 'PROMPT> '\nend\nset -g fish_greeting\n\
+                 set -g fish_history ''\nfunction hi\n    echo user-func-ok\nend\n",
+            ),
+            (".config/fish/conf.d/user.fish", "set -gx CONFD_OK 1\n"),
+        ];
+        let checks = [
+            ("hi", "user-func-ok"),
+            ("echo confd=$CONFD_OK", "confd=1"),
+            (
+                "echo leaks=(env | grep -c -F -e PATINA_USER_ZDOTDIR -e /integration/)",
+                "leaks=0",
+            ),
+        ];
+        // fish keeps its universal variables and history below its own folders.
+        user_config_keeps_working(
+            Kind::Fish,
+            &fish,
+            &rc,
+            None,
+            &checks,
+            &[
+                ".config/fish/fish_variables",
+                ".local/share/fish/",
+                ".cache/fish/",
+            ],
+            "fish-user-config",
+        );
     }
 
     #[test]
