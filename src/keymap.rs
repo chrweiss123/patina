@@ -882,11 +882,9 @@ impl Default for Keymap {
     }
 }
 
+/// The position of `action` in `Action::ALL` (the enum is declared in that order; a test checks it).
 fn index(action: Action) -> usize {
-    Action::ALL
-        .iter()
-        .position(|a| *a == action)
-        .expect("every action is in ALL")
+    action as usize
 }
 
 impl Keymap {
@@ -1047,6 +1045,14 @@ impl Keymap {
 
     /// Only the non-default entries, as stored in the config: a removed shortcut is an empty
     /// value; an action without a chord for another reason has no entry.
+    /// Whether `overrides()` would name anything, without building its strings.
+    pub fn has_overrides(&self) -> bool {
+        Action::ALL.into_iter().any(|action| {
+            !self.is_default(action)
+                && (self.removed[index(action)] || self.chord(action).is_some())
+        })
+    }
+
     pub fn overrides(&self) -> BTreeMap<String, String> {
         Action::ALL
             .into_iter()
@@ -1103,6 +1109,13 @@ mod tests {
     }
 
     const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
+
+    #[test]
+    fn index_is_the_position_in_all() {
+        for (position, action) in Action::ALL.into_iter().enumerate() {
+            assert_eq!(index(action), position, "{action:?}");
+        }
+    }
 
     #[test]
     fn parse_and_format_round_trip() {
@@ -1651,11 +1664,13 @@ mod tests {
                 ("search".to_owned(), "alt+f".to_owned()),
             ])
         );
+        assert!(keymap.has_overrides());
         keymap.reset(Action::Copy);
         assert!(keymap.is_default(Action::Copy));
         assert_eq!(keymap.overrides().len(), 1);
         keymap.reset_all();
         assert_eq!(keymap, Keymap::default());
+        assert!(!keymap.has_overrides());
 
         // Resetting an action whose default chord is held by another one resets that one too.
         keymap.set(Action::Copy, chord("ctrl+shift+j")).unwrap();
@@ -1684,6 +1699,7 @@ mod tests {
         let mut keymap = Keymap::default();
         let menu_key = Action::ContextMenu.default_chord();
         keymap.remove(Action::ContextMenu);
+        assert!(keymap.has_overrides());
         assert_eq!(keymap.chord(Action::ContextMenu), None);
         assert!(!keymap.is_default(Action::ContextMenu));
         assert_eq!(keymap.shortcut_label(Action::ContextMenu), "");

@@ -208,7 +208,7 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
         },
         Msg::Scrolled,
     );
-    let any_override = !keymap.overrides().is_empty();
+    let any_override = keymap.has_overrides();
     let reset_all = focus::control(
         overlay::compact_action(
             tr("Reset all shortcuts"),

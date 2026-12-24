@@ -4524,7 +4524,7 @@ impl App {
     }
 
     /// The settings page shows the settings as they are now.
-    fn dialog_reload(&mut self) {
+    pub(crate) fn dialog_reload(&mut self) {
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.settings_reloaded(&self.settings);
         }
@@ -4610,9 +4610,7 @@ impl App {
         }
         if changed {
             self.apply_settings();
-            if let Some(dialog) = &mut self.settings_dialog {
-                dialog.settings_reloaded(&self.settings);
-            }
+            self.dialog_reload();
         }
     }
 
@@ -4666,9 +4664,7 @@ impl App {
                 }
                 self.apply_settings();
                 self.apply_extras(&old.extras, old.meter.clock);
-                if let Some(dialog) = &mut self.settings_dialog {
-                    dialog.settings_reloaded(&self.settings);
-                }
+                self.dialog_reload();
             }
         }
     }
@@ -4732,9 +4728,7 @@ impl App {
                 if loaded.snippets != self.settings.snippets {
                     self.settings.snippets = loaded.snippets;
                     self.snippets_changed();
-                    if let Some(dialog) = &mut self.settings_dialog {
-                        dialog.settings_reloaded(&self.settings);
-                    }
+                    self.dialog_reload();
                 }
             }
         }
@@ -4799,9 +4793,7 @@ impl App {
                 layouts::keep_ids(&self.settings.layouts.list, &mut loaded.list);
                 if loaded.list != self.settings.layouts.list {
                     self.settings.layouts.list = loaded.list;
-                    if let Some(dialog) = &mut self.settings_dialog {
-                        dialog.settings_reloaded(&self.settings);
-                    }
+                    self.dialog_reload();
                 }
             }
         }
