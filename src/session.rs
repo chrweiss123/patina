@@ -505,9 +505,16 @@ impl Session {
 
     /// Enter at a prompt the shell integration did not mark (found by its `user@host`): the
     /// guessed block of that prompt starts its command now (see `Blocks::record_estimated`).
-    pub fn estimate_command_start(&self, at: std::time::Instant) {
+    /// Returns whether it did.
+    pub fn estimate_command_start(&self, at: std::time::Instant) -> bool {
         let term = self.term.lock();
-        blocks::lock(&self.blocks).record_estimated(&term, blocks::Estimate::Command, at);
+        blocks::lock(&self.blocks).record_estimated(&term, blocks::Estimate::Command, at)
+    }
+
+    /// Enter at the newest prompt: the line the line buffer knows for sure was submitted
+    /// (see `Blocks::note_submitted`).
+    pub fn note_submitted(&self, line: Option<&str>) {
+        blocks::lock(&self.blocks).note_submitted(line);
     }
 
     /// Whether the keys that jump between prompts apply: marks exist and no
@@ -601,8 +608,18 @@ impl Session {
 
     /// The command of a block as typed (read from the grid).
     pub fn block_command(&self, id: BlockId) -> Option<String> {
+        self.block_typed(id).map(|typed| typed.text)
+    }
+
+    /// The command of a block as typed and whether that is known for sure (see `blocks::Typed`).
+    pub fn block_typed(&self, id: BlockId) -> Option<blocks::Typed> {
         let term = self.term.lock();
-        blocks::lock(&self.blocks).command_text(&term, id)
+        blocks::lock(&self.blocks).typed(&term, id)
+    }
+
+    /// Whether a finished block has output that is still in the grid (its output entries).
+    pub fn block_has_output(&self, id: BlockId) -> bool {
+        self.block_output(id, 1).is_some()
     }
 
     /// The plain output of a finished block, and whether it was cut at `cap` bytes.

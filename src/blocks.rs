@@ -100,6 +100,22 @@ pub struct Block {
     /// Found without the shell integration: guessed from a `user@host` prompt at the
     /// cursor and Enter (see [`Blocks::record_estimated`]). The exit code is never known.
     pub estimated: bool,
+    /// The command as typed, read from the grid when it started (`C`; a guessed block: when
+    /// it ended), so that it is still known once its lines have scrolled away or the blocks
+    /// were dropped (see [`read_command`]).
+    pub typed: Option<Typed>,
+}
+
+/// The command of a block as read from the grid (see [`read_command`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Typed {
+    /// Trimmed, possibly cut to a sane length; empty if unknown.
+    pub text: String,
+    /// The text is known to be the whole command and nothing else: the line the user typed
+    /// matched the grid, or nothing had to be cut from the end of its line. `false` when a
+    /// right prompt (zsh's `RPROMPT`, fish's right prompt) was guessed and cut off, or part of
+    /// the command had left the grid: "Run again" refuses such a command.
+    pub certain: bool,
 }
 
 impl Block {
@@ -116,6 +132,7 @@ impl Block {
             started_wall: None,
             finished_at: None,
             estimated,
+            typed: None,
         }
     }
 
@@ -175,6 +192,14 @@ impl Block {
             |end| end - 1,
         )
     }
+}
+
+/// A program in the main screen asked for the mouse (fzf, a pager) and the view shows its
+/// screen: the pointer is the program's, so no block header shows over what it drew (see
+/// `mouse_report::program_owns_mouse`, which the pane's view applies with Shift and the
+/// pane's state too).
+pub fn program_has_mouse<T>(term: &Term<T>) -> bool {
+    term.mode().intersects(TermMode::MOUSE_MODE) && term.grid().display_offset() == 0
 }
 
 /// What the prompt detection without the shell integration saw (see [`Blocks::record_estimated`]).
@@ -284,6 +309,14 @@ pub struct Blocks {
     failed: bool,
     /// Most blocks kept (`MAX_BLOCKS`; smaller in tests).
     max_blocks: usize,
+    /// The line the user submitted at the newest prompt, as the app's line buffer knows it
+    /// for sure (see [`Blocks::note_submitted`]): it tells where the command ends in the grid.
+    submitted: Option<String>,
+    /// The running command's block after the blocks were dropped (a resize that reflowed,
+    /// cleared history, more output than the history keeps between two looks): its end still
+    /// comes (`D`, or the next prompt) and is reported with its exit code and duration, so the
+    /// done notice does not get lost. Its positions mean nothing any more.
+    detached: Option<Block>,
 }
 
 impl Default for Blocks {
@@ -297,6 +330,8 @@ impl Default for Blocks {
             unreported: VecDeque::new(),
             failed: false,
             max_blocks: MAX_BLOCKS,
+            submitted: None,
+            detached: None,
         }
     }
 }
@@ -310,9 +345,39 @@ impl Blocks {
         self.history_cap = lines;
         self.enabled = lines > 0;
         if !self.enabled || shrunk {
-            self.list.clear();
-            self.tracker.reset();
+            self.drop_all();
         }
+        if !self.enabled {
+            // Nothing is recorded any more: no end would ever come.
+            self.detached = None;
+            self.submitted = None;
+        }
+    }
+
+    /// Drops all blocks (their positions cannot be trusted any more); the running command's
+    /// block is kept apart so that its end is still reported (see `detached`).
+    fn drop_all(&mut self) {
+        if let Some(block) = self.list.pop_back() {
+            self.detach(block);
+        }
+        self.list.clear();
+        self.tracker.reset();
+    }
+
+    /// Keeps `block` apart if its command runs (see `detached`); others just go.
+    fn detach(&mut self, mut block: Block) {
+        if block.state() != State::Running {
+            return;
+        }
+        if block.typed.is_none() {
+            // A guessed block reads its command when it ends; its lines are gone now. What the
+            // line buffer saw submitted is the best there is (for the notice only).
+            block.typed = self.submitted.take().map(|line| Typed {
+                text: shorten(&line.replace(|c: char| c.is_control(), " ")),
+                certain: false,
+            });
+        }
+        self.detached = Some(block);
     }
 
     /// Gives up on the pane's blocks after a failure: nothing is kept or recorded any more.
@@ -321,6 +386,8 @@ impl Blocks {
         self.list.clear();
         self.unreported.clear();
         self.tracker.reset();
+        self.detached = None;
+        self.submitted = None;
     }
 
     pub fn is_empty(&self) -> bool {
@@ -395,9 +462,8 @@ impl Blocks {
         let col = cursor.column.0;
         if mark != Mark::PromptStart && self.contradicts(mark, line) {
             // Any other mark above what the newest block covers cannot be explained:
-            // what is known can no longer be trusted.
-            self.list.clear();
-            self.tracker.reset();
+            // what is known can no longer be trusted (a running command's end still counts).
+            self.drop_all();
             return self.record(term, mark, at);
         }
         // Marks after a prompt are for a marked one; a guessed block only ends at a real
@@ -416,6 +482,8 @@ impl Blocks {
                 }
             }
             Mark::OutputStart => {
+                let submitted = self.submitted.take();
+                let scrolled = self.tracker.scrolled;
                 if let Some(block) = self
                     .list
                     .back_mut()
@@ -426,6 +494,13 @@ impl Blocks {
                     block.output_start = Some(if col > 0 { line + 1 } else { line });
                     block.started_at = Some(at);
                     block.started_wall = SystemTime::now().checked_sub(at.elapsed());
+                    // The command is read now, while its lines are surely in the grid.
+                    block.typed = Some(read_command(
+                        term.grid(),
+                        scrolled,
+                        block,
+                        submitted.as_deref(),
+                    ));
                 }
             }
             Mark::Finished(code) => {
@@ -435,6 +510,8 @@ impl Blocks {
                     .is_some_and(|block| !block.estimated && block.state() == State::Running)
                 {
                     self.finish_last(line, col, code, at, term);
+                } else if self.detached.as_ref().is_some_and(|block| !block.estimated) {
+                    self.finish_detached(code, at);
                 }
             }
         }
@@ -446,22 +523,24 @@ impl Blocks {
     /// `userhost.rs`): a new `user@host` prompt waiting at the cursor, or Enter at it. Such
     /// blocks are marked `estimated`; they are never made while a marked prompt waits or a
     /// marked command runs (an `ssh` typed into an integrated shell stays one block).
-    pub fn record_estimated<T>(&mut self, term: &Term<T>, estimate: Estimate, at: Instant) {
+    /// Returns whether it was recorded (a guessed block started, or its command did).
+    pub fn record_estimated<T>(&mut self, term: &Term<T>, estimate: Estimate, at: Instant) -> bool {
         if !self.enabled || self.failed || term.mode().contains(TermMode::ALT_SCREEN) {
-            return;
+            return false;
         }
         self.sync(term);
         if self
             .list
             .back()
             .is_some_and(|block| !block.estimated && block.state() != State::Finished)
+            || self.detached.as_ref().is_some_and(|block| !block.estimated)
         {
-            return;
+            return false;
         }
         let cursor = term.grid().cursor.point;
         let line = self.tracker.scrolled + i64::from(cursor.line.0);
         let col = cursor.column.0;
-        match estimate {
+        let recorded = match estimate {
             Estimate::Prompt => {
                 // The detection only accepts prompts that start their row, and the cursor
                 // waits right after them: the command is typed from there.
@@ -472,20 +551,42 @@ impl Blocks {
                         col,
                     });
                 }
+                true
             }
             Estimate::Command => {
-                if let Some(block) = self.list.back_mut().filter(|block| {
+                match self.list.back_mut().filter(|block| {
                     block.estimated && block.state() == State::Prompt && line >= block.prompt_line
                 }) {
-                    // Enter ends the typed line; the output begins below it.
-                    block.output_start = Some(line + 1);
-                    block.started_at = Some(at);
-                    block.started_wall = SystemTime::now().checked_sub(at.elapsed());
+                    Some(block) => {
+                        // Enter ends the typed line; the output begins below it. The command
+                        // is read when it ends (a remote echo may still be on its way), with
+                        // the submitted line kept for then.
+                        block.output_start = Some(line + 1);
+                        block.started_at = Some(at);
+                        block.started_wall = SystemTime::now().checked_sub(at.elapsed());
+                        true
+                    }
+                    None => false,
                 }
             }
-        }
+        };
         let newest = self.list.back().map(|block| block.prompt_line);
         self.tracker.ensure(term, newest);
+        recorded
+    }
+
+    /// Enter at the newest prompt while it waits for a command: `line` is the line the app's
+    /// line buffer submitted if it knows it for sure (`None`: it does not). It is only a hint
+    /// for where the command ends in the grid (see [`read_command`]); input while a command
+    /// runs changes nothing.
+    pub fn note_submitted(&mut self, line: Option<&str>) {
+        if self
+            .list
+            .back()
+            .is_some_and(|block| block.state() == State::Prompt)
+        {
+            self.submitted = line.map(str::to_owned);
+        }
     }
 
     /// A new prompt at absolute `line`/`col`. A prompt that is redrawn (resize, a multi-line
@@ -512,7 +613,10 @@ impl Blocks {
             .back()
             .is_some_and(|block| block.prompt_line >= line || block.last_line() > line)
         {
-            self.list.pop_back();
+            if let Some(block) = self.list.pop_back() {
+                // A command still running under it is closed below (`close_open_block`).
+                self.detach(block);
+            }
         }
         let line = match self.rebase_if_empty(line - self.tracker.scrolled) {
             Some(line) => line,
@@ -525,6 +629,8 @@ impl Blocks {
             }
         };
         self.close_open_block(line, col, at, term);
+        // What was submitted at an earlier prompt says nothing about this one.
+        self.submitted = None;
         let id = self.next_id;
         self.next_id += 1;
         self.list.push_back(Block::new(id, line, col, estimated));
@@ -560,6 +666,10 @@ impl Blocks {
     /// A new prompt: an earlier prompt that never ran anything is dropped (an empty
     /// Enter, Ctrl+C); a command that never reported its end is closed.
     fn close_open_block<T>(&mut self, line: i64, col: usize, at: Instant, term: &Term<T>) {
+        // A command whose blocks were dropped while it ran ends here too.
+        if self.detached.is_some() {
+            self.finish_detached(None, at);
+        }
         match self.list.back().map(Block::state) {
             Some(State::Prompt) => {
                 self.list.pop_back();
@@ -579,18 +689,47 @@ impl Blocks {
         term: &Term<T>,
     ) {
         let scrolled = self.tracker.scrolled;
+        let submitted = self.submitted.take();
         let Some(block) = self.list.back_mut() else {
             return;
         };
         block.output_end = Some(if col > 0 { line + 1 } else { line });
         block.exit = code;
         block.finished_at = Some(at);
+        if block.typed.is_none() {
+            // A guessed block: its command is read now that its echo surely arrived.
+            block.typed = Some(read_command(
+                term.grid(),
+                scrolled,
+                block,
+                submitted.as_deref(),
+            ));
+        }
         let block = block.clone();
-        let command = command_text(term.grid(), scrolled, &block);
+        self.report(block);
+    }
+
+    /// Ends the block kept apart (see `detached`) with exit code `code` (only a marked one has
+    /// one) and reports it.
+    fn finish_detached(&mut self, code: Option<i32>, at: Instant) {
+        let Some(mut block) = self.detached.take() else {
+            return;
+        };
+        block.exit = code.filter(|_| !block.estimated);
+        block.finished_at = Some(at);
+        self.report(block);
+    }
+
+    /// Hands a finished block to the app (`take_finished`).
+    fn report(&mut self, block: Block) {
         self.unreported.push_back(FinishedBlock {
             exit: block.exit,
             duration: block.duration(),
-            command,
+            command: block
+                .typed
+                .as_ref()
+                .map(|typed| typed.text.clone())
+                .unwrap_or_default(),
             block,
         });
         while self.unreported.len() > MAX_UNREPORTED {
@@ -611,17 +750,14 @@ impl Blocks {
         }
         let newest = self.list.back().map(|block| block.prompt_line);
         match self.tracker.advance(term, newest, self.history_cap) {
-            Advance::Lost => {
-                self.list.clear();
-                self.tracker.reset();
-            }
+            Advance::Lost => self.drop_all(),
             Advance::Kept => {
                 let first_kept = self.tracker.scrolled - term.history_size() as i64;
-                while self
-                    .list
-                    .front()
-                    .is_some_and(|block| block.last_line() < first_kept)
-                {
+                // The running command's block stays however much output pushed its start out of
+                // the history: its end is still to be reported (only the newest block can run).
+                while self.list.front().is_some_and(|block| {
+                    block.state() != State::Running && block.last_line() < first_kept
+                }) {
                     self.list.pop_front();
                 }
                 if self.list.is_empty() {
@@ -692,10 +828,11 @@ impl Blocks {
 
     /// What the header of a block shows, and the viewport row it goes on: the prompt's row,
     /// or the first row while the prompt is scrolled above it. `None` for a block that is gone,
-    /// waits for a command, is below or above the viewport, or over a full-screen program.
+    /// waits for a command, is below or above the viewport, over a full-screen program or while
+    /// a program has the mouse (see [`program_has_mouse`]).
     pub fn header_info<T>(&mut self, term: &Term<T>, id: BlockId) -> Option<HeaderInfo> {
         self.sync(term);
-        if term.mode().contains(TermMode::ALT_SCREEN) {
+        if term.mode().contains(TermMode::ALT_SCREEN) || program_has_mouse(term) {
             return None;
         }
         let top = self.viewport_top(term);
@@ -757,11 +894,26 @@ impl Blocks {
         abs - self.tracker.scrolled
     }
 
-    /// The command as typed.
+    /// The command as typed (see [`Blocks::typed`]).
+    #[cfg(any(test, fuzzing))]
     pub fn command_text<T>(&mut self, term: &Term<T>, id: BlockId) -> Option<String> {
+        self.typed(term, id).map(|typed| typed.text)
+    }
+
+    /// The command of a block as typed and whether that is known for sure (see [`Typed`]).
+    /// `None` for a block that is gone, and over a full-screen program (no block action
+    /// applies there).
+    pub fn typed<T>(&mut self, term: &Term<T>, id: BlockId) -> Option<Typed> {
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
         self.sync(term);
-        let block = self.get(id)?.clone();
-        Some(command_text(term.grid(), self.tracker.scrolled, &block))
+        let block = self.get(id)?;
+        Some(match &block.typed {
+            Some(typed) => typed.clone(),
+            // A guessed block whose command still runs.
+            None => read_command(term.grid(), self.tracker.scrolled, block, None),
+        })
     }
 
     /// The plain text of a finished block's output without trailing blanks, and
@@ -797,8 +949,12 @@ impl Blocks {
     }
 
     /// First and last grid line of a finished block's output, limited to what is still in the grid.
-    /// `None` when it has no output or all of it is gone.
+    /// `None` when it has no output or all of it is gone, and over a full-screen program.
     fn output_lines<T>(&self, term: &Term<T>, id: BlockId) -> Option<(i32, i32)> {
+        // The grid is the full-screen program's then, not the one the block is in.
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
         let block = self
             .get(id)
             .filter(|block| block.state() == State::Finished)?;
@@ -907,6 +1063,15 @@ impl Blocks {
                 || (block.state() != State::Finished && block.exit.is_some());
             if bad {
                 return Err(format!("inconsistent block: {block:?}"));
+            }
+        }
+        if let Some(block) = &self.detached {
+            // Kept apart only while its command runs, and only until the next prompt.
+            if block.state() != State::Running || !self.list.is_empty() {
+                return Err(format!(
+                    "a block kept apart beside {} blocks: {block:?}",
+                    self.list.len()
+                ));
             }
         }
         Ok(())
@@ -1174,25 +1339,94 @@ fn text_between(
     (out, false)
 }
 
-/// The command of a block as typed: the grid text from the end of the prompt to
-/// the start of the output, trimmed and cut to a sane length. Empty if unknown.
-fn command_text(grid: &Grid<Cell>, scrolled: i64, block: &Block) -> String {
+/// The command of a block as typed: the grid text from the end of the prompt to the start of
+/// the output, trimmed and cut to a sane length (empty if unknown). `submitted`: the line the
+/// app's line buffer knows was submitted there. Where the grid shows exactly it (followed by
+/// nothing or by blanks and more text on the same row), it is the command and a right prompt
+/// after it is left out. Else a right prompt on the command's first row is guessed (see
+/// [`right_prompt_start`]) and cut off; the result is then not certain.
+fn read_command(grid: &Grid<Cell>, scrolled: i64, block: &Block, submitted: Option<&str>) -> Typed {
     let (Some(start), Some(output)) = (block.cmd_start, block.output_start) else {
-        return String::new();
+        return Typed::default();
     };
     let top = i64::from(grid.topmost_line().0);
     let (first, last) = (start.line - scrolled, output - 1 - scrolled);
     if last < first || last < top {
-        return String::new();
+        return Typed::default();
     }
-    let (text, _) = text_between(
-        grid,
-        (first as i32, start.col),
-        last as i32,
-        grid.columns(),
-        MAX_COMMAND_CHARS * 4,
-    );
+    let (first, last) = (first as i32, last as i32);
+    let cap = MAX_COMMAND_CHARS * 4;
+    let columns = grid.columns();
+    let (text, _) = text_between(grid, (first, start.col), last, columns, cap);
+    let complete = i64::from(first) >= top;
+    if let Some(line) = submitted
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty() && !line.contains('\n'))
+    {
+        let rest = text
+            .strip_prefix(line)
+            .filter(|rest| rest.is_empty() || (rest.starts_with(' ') && !rest.contains('\n')));
+        if rest.is_some() && complete {
+            return Typed {
+                text: shorten(line),
+                certain: true,
+            };
+        }
+    }
+    let cut = complete
+        .then(|| right_prompt_start(grid, first, start.col))
+        .flatten();
+    let Some(cut) = cut else {
+        return Typed {
+            text: shorten(&text),
+            certain: complete,
+        };
+    };
+    let (mut text, _) = text_between(grid, (first, start.col), first, cut, cap);
+    if last > first {
+        let (rest, _) = text_between(grid, (first + 1, 0), last, columns, cap);
+        text = format!("{}\n{rest}", text.trim_end());
+    }
+    Typed {
+        text: shorten(&text),
+        certain: false,
+    }
+}
+
+/// A command text trimmed and cut to `MAX_COMMAND_CHARS`.
+fn shorten(text: &str) -> String {
     text.trim().chars().take(MAX_COMMAND_CHARS).collect()
+}
+
+/// Where a right prompt (zsh's `RPROMPT`, fish's right prompt) seems to start on grid line
+/// `line`, whose command begins at column `from`: the last text of the row ends in one of its
+/// last two columns (zsh keeps one column free by default) and is set apart from what comes
+/// before it by at least two blanks. `None` for a row that wraps on (a right prompt goes when
+/// the command reaches it) or without such a segment. A guess: a command that itself has two
+/// blanks and text at the end of the row looks the same.
+fn right_prompt_start(grid: &Grid<Cell>, line: i32, from: usize) -> Option<usize> {
+    let columns = grid.columns();
+    if columns < 4 || from >= columns {
+        return None;
+    }
+    let row = &grid[Line(line)];
+    if row[Column(columns - 1)].flags.contains(Flags::WRAPLINE) {
+        return None;
+    }
+    let blank = |col: usize| {
+        let cell = &row[Column(col)];
+        let spacer = cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
+        !spacer && (matches!(cell.c, ' ' | '\0') || cell.flags.contains(Flags::HIDDEN))
+    };
+    let end = (from..columns).rev().find(|&col| !blank(col))?;
+    if end + 2 < columns {
+        return None;
+    }
+    (from + 1..end)
+        .rev()
+        .find(|&col| blank(col) && blank(col - 1))
 }
 
 // ---------------------------------------------------------------------------
@@ -2408,5 +2642,335 @@ pub(crate) mod tests {
                 (None, false)
             ]
         );
+    }
+
+    /// The start of a command whose output comes next (`A`, `B`, the command, `C`).
+    fn start(h: &mut Harness, command: &str) {
+        h.feed(&format!(
+            "\x1b]133;A\x07$ \x1b]133;B\x07{command}\r\n\x1b]133;C\x07"
+        ));
+    }
+
+    #[test]
+    fn a_running_command_survives_output_that_pushes_its_start_out_of_the_history() {
+        let mut h = Harness::new(5, 20, 10);
+        h.run("one", "x\r\n", 0, 10);
+        start(&mut h, "make");
+        // The GUI looks after every bit of output; far more than the history keeps.
+        for n in 0..40 {
+            h.feed(&format!("line {n}\r\n"));
+            h.blocks.sync(&h.term);
+        }
+        let running: Vec<_> = h.blocks.iter().map(Block::state).collect();
+        assert_eq!(
+            running,
+            [State::Running],
+            "the finished one went, not the running one"
+        );
+        h.blocks.check().unwrap();
+        let id = h.blocks.iter().next().unwrap().id;
+        // Its command is still known (read when it started) and nothing in view is lost.
+        assert_eq!(h.blocks.command_text(&h.term, id).as_deref(), Some("make"));
+        assert!(h.blocks.plan_for(&h.term, None, None).markers.is_empty());
+        h.tick(5000);
+        h.feed("\x1b]133;D;2\x07");
+        let finished = h.blocks.take_finished();
+        let last = finished.last().expect("reported");
+        assert_eq!(
+            (last.command.as_str(), last.exit, last.duration),
+            ("make", Some(2), Some(Duration::from_millis(5000)))
+        );
+        h.prompt();
+        h.blocks.check().unwrap();
+    }
+
+    #[test]
+    fn the_end_of_a_command_is_reported_after_its_blocks_were_dropped() {
+        // A resize that reflows, cleared history, a reset: each drops the blocks while the
+        // command runs. Its end still comes with its exit code and duration.
+        type Dropping = fn(&mut Harness);
+        let drops: [(&str, Dropping); 3] = [
+            ("reflow", |h| {
+                h.term.resize(crate::search::tests::Size::new(5, 12));
+            }),
+            ("clear history", |h| h.feed("\x1b[3J")),
+            ("reset", |h| h.feed("\x1bc")),
+        ];
+        for (what, drop) in drops {
+            let mut h = Harness::new(5, 20, 100);
+            for n in 0..4 {
+                h.run(&format!("c{n}"), "a rather long line of output\r\n", 0, 10);
+            }
+            let _ = h.blocks.take_finished();
+            start(&mut h, "sleep 9");
+            h.feed("still a rather long line\r\n");
+            h.blocks.sync(&h.term);
+            drop(&mut h);
+            h.blocks.sync(&h.term);
+            assert!(h.blocks.is_empty(), "{what}: the blocks went");
+            h.tick(9000);
+            h.feed("\x1b]133;D;1\x07");
+            let finished = h.blocks.take_finished();
+            assert_eq!(finished.len(), 1, "{what}");
+            assert_eq!(
+                (finished[0].command.as_str(), finished[0].exit),
+                ("sleep 9", Some(1)),
+                "{what}"
+            );
+            assert_eq!(finished[0].duration, Some(Duration::from_millis(9000)));
+            // Reported once; the next prompt starts afresh.
+            h.prompt();
+            assert!(h.blocks.take_finished().is_empty(), "{what}");
+            assert_eq!(h.blocks.len(), 1);
+            h.blocks.check().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_dropped_command_without_an_end_mark_ends_at_the_next_prompt() {
+        let mut h = Harness::new(5, 20, 100);
+        h.run("c", "a rather long line of output\r\n", 0, 10);
+        let _ = h.blocks.take_finished();
+        start(&mut h, "vi");
+        h.term.resize(crate::search::tests::Size::new(5, 12));
+        h.blocks.sync(&h.term);
+        assert!(h.blocks.is_empty());
+        h.tick(700);
+        h.prompt();
+        let finished = h.blocks.take_finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(
+            (finished[0].command.as_str(), finished[0].exit),
+            ("vi", None)
+        );
+        assert_eq!(finished[0].duration, Some(Duration::from_millis(700)));
+    }
+
+    #[test]
+    fn clear_while_a_command_runs_still_reports_its_end() {
+        // `clear` puts the cursor home: its end mark comes above where its output started.
+        let mut h = Harness::new(5, 20, 100);
+        h.prompt();
+        h.feed("\r\n\r\n\r\n");
+        start(&mut h, "clear");
+        h.feed("\x1b[H\x1b[2J\x1b[3J\x1b]133;D;0\x07");
+        let finished = h.blocks.take_finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(
+            (finished[0].command.as_str(), finished[0].exit),
+            ("clear", Some(0))
+        );
+    }
+
+    #[test]
+    fn a_dropped_guessed_command_ends_at_the_next_guessed_prompt() {
+        let mut h = Harness::new(5, 20, 100);
+        h.feed("me@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        h.blocks.note_submitted(Some("make all"));
+        h.feed("make all");
+        assert!(h
+            .blocks
+            .record_estimated(&h.term, Estimate::Command, h.clock));
+        h.feed("\r\na rather long line of output\r\n");
+        h.term.resize(crate::search::tests::Size::new(5, 12));
+        h.blocks.sync(&h.term);
+        assert!(h.blocks.is_empty());
+        h.tick(3000);
+        h.feed("me@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        let finished = h.blocks.take_finished();
+        assert_eq!(finished.len(), 1);
+        let done = &finished[0];
+        assert!(done.block.estimated);
+        assert_eq!(
+            (done.command.as_str(), done.exit, done.duration),
+            ("make all", None, Some(Duration::from_millis(3000)))
+        );
+    }
+
+    #[test]
+    fn record_estimated_says_whether_it_recorded() {
+        let mut h = Harness::new(10, 40, 100);
+        // Enter without a guessed prompt: nothing.
+        assert!(!h
+            .blocks
+            .record_estimated(&h.term, Estimate::Command, h.clock));
+        // While a marked command runs nothing is guessed (an `ssh` inside it).
+        start(&mut h, "ssh web");
+        h.feed("admin@web:~$ ");
+        assert!(!h
+            .blocks
+            .record_estimated(&h.term, Estimate::Prompt, h.clock));
+        assert!(!h
+            .blocks
+            .record_estimated(&h.term, Estimate::Command, h.clock));
+        h.feed("\x1b]133;D;0\x07\r\n");
+        h.feed("me@box:~$ ");
+        assert!(h
+            .blocks
+            .record_estimated(&h.term, Estimate::Prompt, h.clock));
+        h.feed("ls");
+        assert!(h
+            .blocks
+            .record_estimated(&h.term, Estimate::Command, h.clock));
+        // Twice: the command already runs.
+        assert!(!h
+            .blocks
+            .record_estimated(&h.term, Estimate::Command, h.clock));
+    }
+
+    /// A zsh-like prompt on a row 40 wide with a right prompt `~/projects` ending one column
+    /// before the edge, then `command` typed after the prompt.
+    fn with_right_prompt(h: &mut Harness, command: &str) {
+        h.feed("\x1b]133;A\x07% \x1b]133;B\x07\x1b[30G~/projects\x1b[3G");
+        h.feed(command);
+    }
+
+    fn typed_of_first(h: &mut Harness) -> Typed {
+        let id = h.blocks.iter().next().unwrap().id;
+        h.blocks.typed(&h.term, id).expect("a block")
+    }
+
+    #[test]
+    fn a_right_prompt_is_no_part_of_the_command() {
+        // The line buffer knows what was submitted: it ends the command, for sure.
+        let mut h = Harness::new(6, 40, 100);
+        with_right_prompt(&mut h, "rm -rf build");
+        h.blocks.note_submitted(Some("rm -rf build"));
+        h.feed("\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+        assert_eq!(
+            typed_of_first(&mut h),
+            Typed {
+                text: "rm -rf build".into(),
+                certain: true
+            }
+        );
+        assert_eq!(h.blocks.take_finished()[0].command, "rm -rf build");
+        // Without it (history recall, completion): a right prompt is guessed and cut off, but
+        // the command is not certain (Run again refuses it).
+        let mut h = Harness::new(6, 40, 100);
+        with_right_prompt(&mut h, "rm -rf build");
+        h.feed("\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+        assert_eq!(
+            typed_of_first(&mut h),
+            Typed {
+                text: "rm -rf build".into(),
+                certain: false
+            }
+        );
+        // A submitted line the grid does not show (the shell expanded an abbreviation): the
+        // grid counts.
+        let mut h = Harness::new(6, 40, 100);
+        with_right_prompt(&mut h, "git checkout");
+        h.blocks.note_submitted(Some("gco"));
+        h.feed("\r\n\x1b]133;C\x07");
+        assert_eq!(
+            typed_of_first(&mut h),
+            Typed {
+                text: "git checkout".into(),
+                certain: false
+            }
+        );
+        // The right prompt at the very last column (`ZLE_RPROMPT_INDENT=0`) too.
+        let mut h = Harness::new(6, 40, 100);
+        h.feed("\x1b]133;A\x07% \x1b]133;B\x07\x1b[36G12:00\x1b[3Gls");
+        h.feed("\r\n\x1b]133;C\x07");
+        assert_eq!(typed_of_first(&mut h).text, "ls");
+    }
+
+    #[test]
+    fn without_a_right_prompt_the_whole_line_is_the_command() {
+        for (line, wanted) in [
+            // Blanks inside a command that does not reach the edge stay.
+            ("echo a    b", "echo a    b"),
+            // A single long word up to the edge is the command, not a right prompt.
+            (
+                "echo 0123456789012345678901234567890xy",
+                "echo 0123456789012345678901234567890xy",
+            ),
+        ] {
+            let mut h = Harness::new(6, 40, 100);
+            h.feed(&format!(
+                "\x1b]133;A\x07$ \x1b]133;B\x07{line}\r\n\x1b]133;C\x07"
+            ));
+            assert_eq!(
+                typed_of_first(&mut h),
+                Typed {
+                    text: wanted.into(),
+                    certain: true
+                },
+                "{line}"
+            );
+        }
+        // A command that wraps onto the next row: no right prompt is guessed on it.
+        let mut h = Harness::new(6, 20, 100);
+        h.feed("\x1b]133;A\x07$ \x1b]133;B\x07echo aa  bb cc dd ee ff\r\n\x1b]133;C\x07");
+        assert_eq!(
+            typed_of_first(&mut h),
+            Typed {
+                text: "echo aa  bb cc dd ee ff".into(),
+                certain: true
+            }
+        );
+        // The submitted line matches the grid: also certain, the same text.
+        let mut h = Harness::new(6, 40, 100);
+        h.prompt();
+        h.blocks.note_submitted(Some("ls -l "));
+        h.feed("ls -l\r\n\x1b]133;C\x07");
+        assert_eq!(
+            typed_of_first(&mut h),
+            Typed {
+                text: "ls -l".into(),
+                certain: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_submitted_line_only_counts_for_the_prompt_it_was_typed_at() {
+        let mut h = Harness::new(6, 40, 100);
+        // Typed while a command runs (an answer to its question): no hint for anything.
+        start(&mut h, "make");
+        h.blocks.note_submitted(Some("y"));
+        h.feed("\x1b]133;D;0\x07");
+        // A prompt that came after it forgets it too.
+        h.prompt();
+        h.blocks.note_submitted(Some("ls"));
+        h.feed("\r\n");
+        with_right_prompt(&mut h, "ls");
+        h.feed("\r\n\x1b]133;C\x07");
+        let newest = h.blocks.iter().last().unwrap().id;
+        assert!(!h.blocks.typed(&h.term, newest).unwrap().certain);
+    }
+
+    #[test]
+    fn no_block_text_over_a_full_screen_program() {
+        let mut h = Harness::new(6, 40, 100);
+        h.run("ls", "a\r\nb\r\n", 0, 10);
+        h.prompt();
+        let id = h.blocks.iter().next().unwrap().id;
+        h.feed("\x1b[?1049h");
+        assert_eq!(h.blocks.command_text(&h.term, id), None);
+        assert_eq!(h.blocks.typed(&h.term, id), None);
+        assert_eq!(h.blocks.output_text(&h.term, id, MAX_TEXT_BYTES), None);
+        assert!(!h.blocks.select_output(&mut h.term, id));
+        assert!(h.term.selection.is_none());
+        h.feed("\x1b[?1049l");
+        assert_eq!(h.blocks.command_text(&h.term, id).as_deref(), Some("ls"));
+        assert!(h.blocks.select_output(&mut h.term, id));
+    }
+
+    #[test]
+    fn no_header_while_a_program_has_the_mouse() {
+        let mut h = Harness::new(6, 40, 100);
+        h.run("ls", "a\r\n", 0, 10);
+        let id = h.blocks.iter().next().unwrap().id;
+        assert!(h.blocks.header_info(&h.term, id).is_some());
+        h.feed("\x1b[?1000h");
+        assert!(program_has_mouse(&h.term));
+        assert!(h.blocks.header_info(&h.term, id).is_none());
+        h.feed("\x1b[?1000l");
+        assert!(h.blocks.header_info(&h.term, id).is_some());
     }
 }

@@ -43,6 +43,24 @@ pub enum Message {
     Block(BlockOp, BlockRef),
     /// "Copy as Markdown": the pane's selection as a Markdown code block.
     CopyMarkdown(PaneId),
+    /// "Save scrollback to a file" for the pane.
+    SaveScrollback(PaneId),
+    /// "Open scrollback in a new pane" for the pane.
+    ViewScrollback(PaneId),
+    /// "Toggle bookmark" in the pane: on this grid line (`None`: where its shortcut puts it).
+    ToggleBookmark(PaneId, Option<i32>),
+}
+
+/// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
+/// program has its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scrollback {
+    pub pane: PaneId,
+    /// A viewer for "Open scrollback in a new pane" exists (`$EDITOR` or `less`).
+    pub viewer: bool,
+    /// The grid line that was clicked: a bookmark goes there (`None`: the keyboard opened the
+    /// menu, the bookmark goes where its shortcut puts it).
+    pub line: Option<i32>,
 }
 
 /// What the menu can do with a command block.
@@ -111,6 +129,10 @@ pub struct State {
     pub copy_extras: Option<(PaneId, CopyExtras)>,
     /// The block's command can go into the shell's command line now ("Run again").
     pub rerun: bool,
+    /// The block has output in the grid: its output entries are offered.
+    pub block_output: bool,
+    /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
+    pub scrollback: Option<Scrollback>,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
@@ -129,7 +151,12 @@ pub fn extras(state: &State) -> Vec<Extra> {
     if let Some(block) = state.block {
         for (label, glyph, op, shown) in [
             ("Copy command", Glyph::Copy, BlockOp::CopyCommand, true),
-            ("Copy output", Glyph::Copy, BlockOp::CopyOutput, true),
+            (
+                "Copy output",
+                Glyph::Copy,
+                BlockOp::CopyOutput,
+                state.block_output,
+            ),
             (
                 "Copy command and output",
                 Glyph::Copy,
@@ -141,13 +168,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 "Select output",
                 Glyph::SelectAll,
                 BlockOp::SelectOutput,
-                true,
+                state.block_output,
             ),
             (
                 "Save output to file",
                 Glyph::Disk,
                 BlockOp::SaveOutput,
-                true,
+                state.block_output,
             ),
             ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
         ] {
@@ -191,6 +218,27 @@ pub fn extras(state: &State) -> Vec<Extra> {
             },
             glyph: Glyph::List,
             message: Message::ToggleRecording(pane),
+        });
+    }
+    // Over a command block its entries take their place (the menu stays short enough).
+    if let (Some(scrollback), None) = (state.scrollback, state.block) {
+        let pane = scrollback.pane;
+        extras.push(Extra {
+            label: "Save scrollback to a file",
+            glyph: Glyph::Disk,
+            message: Message::SaveScrollback(pane),
+        });
+        if scrollback.viewer {
+            extras.push(Extra {
+                label: "Open scrollback in a new pane",
+                glyph: Glyph::List,
+                message: Message::ViewScrollback(pane),
+            });
+        }
+        extras.push(Extra {
+            label: "Toggle bookmark",
+            glyph: Glyph::Pin,
+            message: Message::ToggleBookmark(pane, scrollback.line),
         });
     }
     extras
@@ -526,6 +574,8 @@ mod tests {
             block_only: false,
             copy_extras: None,
             rerun: false,
+            block_output: false,
+            scrollback: None,
         }
     }
 
@@ -671,6 +721,8 @@ mod tests {
             block_only: false,
             copy_extras: None,
             rerun: false,
+            block_output: false,
+            scrollback: None,
         };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
@@ -702,6 +754,8 @@ mod tests {
             block_only: false,
             copy_extras: None,
             rerun: false,
+            block_output: false,
+            scrollback: None,
         };
         assert!(
             extras(&state(None, None)).is_empty(),
@@ -749,6 +803,8 @@ mod tests {
             block_only: false,
             copy_extras: None,
             rerun: false,
+            block_output: true,
+            scrollback: None,
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(
@@ -792,6 +848,8 @@ mod tests {
             block_only: true,
             copy_extras: None,
             rerun: false,
+            block_output: true,
+            scrollback: None,
         };
         assert!(state_items(&state, &Keymap::default()).is_empty());
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
@@ -829,6 +887,96 @@ mod tests {
             state_items(&full, &Keymap::default()).len(),
             items(true, &Keymap::default()).len()
         );
+    }
+
+    #[test]
+    fn a_block_without_output_offers_no_output_entries() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State {
+            block: Some(target),
+            block_only: true,
+            block_output: false,
+            ..state(false)
+        };
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Copy command", "Copy as Markdown"]);
+    }
+
+    #[test]
+    fn the_scrollback_entries_follow_the_pane() {
+        let scrollback = Scrollback {
+            pane: 5,
+            viewer: true,
+            line: Some(-3),
+        };
+        let state = State {
+            scrollback: Some(scrollback),
+            ..state(false)
+        };
+        assert_eq!(
+            extras(&state),
+            [
+                Extra {
+                    label: "Save scrollback to a file",
+                    glyph: Glyph::Disk,
+                    message: Message::SaveScrollback(5)
+                },
+                Extra {
+                    label: "Open scrollback in a new pane",
+                    glyph: Glyph::List,
+                    message: Message::ViewScrollback(5)
+                },
+                Extra {
+                    label: "Toggle bookmark",
+                    glyph: Glyph::Pin,
+                    message: Message::ToggleBookmark(5, Some(-3))
+                },
+            ]
+        );
+        // Without a viewer the scrollback cannot be opened; they come after the recording.
+        let state = State {
+            scrollback: Some(Scrollback {
+                viewer: false,
+                line: None,
+                ..scrollback
+            }),
+            recording: Some((5, false)),
+            ..state
+        };
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Record output",
+                "Save scrollback to a file",
+                "Toggle bookmark"
+            ]
+        );
+        assert_eq!(
+            extras(&state).last().map(|extra| extra.message),
+            Some(Message::ToggleBookmark(5, None))
+        );
+        // Not over a command block (its entries are there), nor in its exit marker's menu.
+        for block_only in [false, true] {
+            let over_block = State {
+                block: Some(BlockRef { pane: 5, block: 1 }),
+                block_only,
+                ..state
+            };
+            assert!(extras(&over_block).iter().all(|extra| !matches!(
+                extra.message,
+                Message::SaveScrollback(_)
+                    | Message::ViewScrollback(_)
+                    | Message::ToggleBookmark(..)
+            )));
+        }
+        for label in [
+            "Save scrollback to a file",
+            "Open scrollback in a new pane",
+            "Toggle bookmark",
+        ] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
+        }
     }
 
     #[test]

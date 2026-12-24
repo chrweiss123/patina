@@ -551,6 +551,8 @@ mod tests {
             block_only: false,
             copy_extras: copy,
             rerun: false,
+            block_output: true,
+            scrollback: None,
         };
         let labels = |state: &crate::menu::State| -> Vec<&'static str> {
             crate::menu::extras(state).iter().map(|e| e.label).collect()

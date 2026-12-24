@@ -73,12 +73,23 @@ struct FileOut<'a> {
 /// lowercase; `None` if it is no valid host name.
 pub fn clean_host(raw: &str) -> Option<String> {
     let host = raw.trim();
-    let host = host.rsplit('@').next().unwrap_or(host);
-    let host = host
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(host);
-    let host = host.strip_suffix('.').unwrap_or(host).to_lowercase();
+    let mut host = host.rsplit('@').next().unwrap_or(host);
+    // Brackets and a trailing dot in any order (`[fe00::1].`), until none is left: a cleaned
+    // host stays the same when it is cleaned again (the file reads back the same).
+    loop {
+        let next = host
+            .strip_suffix('.')
+            .or_else(|| {
+                host.strip_prefix('[')
+                    .and_then(|inner| inner.strip_suffix(']'))
+            })
+            .unwrap_or(host);
+        if next == host {
+            break;
+        }
+        host = next;
+    }
+    let host = host.to_lowercase();
     crate::hosts::validate_host(&host).then_some(host)
 }
 
@@ -615,6 +626,21 @@ mod tests {
         assert_eq!(selection.summary(), "0 hosts · 1 pattern");
         let selection = from_texts("x", "web01", "a* b*").unwrap();
         assert_eq!(selection.summary(), "1 host · 2 patterns");
+    }
+
+    #[test]
+    fn a_cleaned_host_stays_the_same_when_cleaned_again() {
+        for (raw, clean) in [
+            ("root@[FE00::1]", "fe00::1"),
+            ("[fe00::1].", "fe00::1"),
+            ("[fe00::1.]", "fe00::1"),
+            ("Web-01.example.", "web-01.example"),
+        ] {
+            assert_eq!(clean_host(raw).as_deref(), Some(clean), "{raw}");
+            assert_eq!(clean_host(clean).as_deref(), Some(clean), "{raw} again");
+        }
+        assert_eq!(clean_host("[[fe00::1]]").as_deref(), Some("fe00::1"));
+        assert_eq!(clean_host("[]"), None);
     }
 
     #[test]

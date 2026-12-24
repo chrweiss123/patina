@@ -281,9 +281,11 @@ impl App {
     // Saving and opening the scrollback
     // ---------------------------------------------------------------------------------------
 
-    /// The recording folder, created and made private, with the same notices as a recording;
-    /// `None` (with a notice) when there is none or it cannot be used.
-    fn recording_folder_checked(&mut self) -> Option<PathBuf> {
+    /// The recording folder, created and made private, for everything that writes files there
+    /// (recordings, saved scrollback and command output). The notices about the setting and
+    /// the folder are given here. `Err(None)`: there is no folder (a notice said so);
+    /// `Err(Some(err))`: it cannot be used, the caller says why in its own words.
+    pub(crate) fn recording_folder_checked(&mut self) -> Result<PathBuf, Option<std::io::Error>> {
         let (folder, problem) =
             recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
         if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
@@ -296,7 +298,7 @@ impl App {
             self.add_notice(
                 tr("No folder for recordings could be found (no home folder).").to_owned(),
             );
-            return None;
+            return Err(None);
         };
         match recorder::prepare_folder(&folder) {
             Ok(true) => self.add_notice(fill(
@@ -310,12 +312,9 @@ impl App {
                 )],
             )),
             Ok(false) => {}
-            Err(err) => {
-                self.scrollback_failed(&err, true);
-                return None;
-            }
+            Err(err) => return Err(Some(err)),
         }
-        Some(folder)
+        Ok(folder)
     }
 
     /// Says that saving (`save`) or opening the scrollback failed, and why (never a path).
@@ -361,8 +360,14 @@ impl App {
         let Some((text, cut)) = self.scrollback_of(id) else {
             return Task::none();
         };
-        let Some(folder) = self.recording_folder_checked() else {
-            return Task::none();
+        let folder = match self.recording_folder_checked() {
+            Ok(folder) => folder,
+            Err(err) => {
+                if let Some(err) = err {
+                    self.scrollback_failed(&err, true);
+                }
+                return Task::none();
+            }
         };
         let name = scrollback_io::save_name(&label, logging::now_secs());
         let (mut file, path) = match recorder::create_file(&folder, &name) {
@@ -465,8 +470,16 @@ impl App {
     /// Sets a bookmark on the line of the focused pane where the selection starts (else the
     /// first visible row when scrolled back, else the cursor's row), or removes the one there.
     fn toggle_bookmark(&mut self) -> Task<Message> {
+        self.toggle_bookmark_at(self.focused().id, None)
+    }
+
+    /// Sets or removes a bookmark in pane `id`: on grid line `line` (the context menu's clicked
+    /// row), else as `toggle_bookmark` does.
+    pub(crate) fn toggle_bookmark_at(&mut self, id: PaneId, line: Option<i32>) -> Task<Message> {
         let cap = self.fx.options.scrollback_lines;
-        let pane = self.focused();
+        let Some(pane) = self.pane_by_id(id) else {
+            return Task::none();
+        };
         if in_full_screen(pane) {
             return Task::none();
         }
@@ -474,7 +487,10 @@ impl App {
             let term = pane.session.term.lock();
             let mut marks = pane.bookmarks.borrow_mut();
             marks.set_scrollback(cap);
-            marks.toggle(&term, bookmarks::line_to_mark(&term))
+            marks.toggle(
+                &term,
+                line.unwrap_or_else(|| bookmarks::line_to_mark(&term)),
+            )
         };
         pane.cache.clear();
         match toggled {

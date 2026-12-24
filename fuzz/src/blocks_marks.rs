@@ -8,7 +8,7 @@
 //! cut.
 //!
 //! Input: three bytes for the grid (lines, columns, history), then the stream. Bytes
-//! `0xF0..=0xFB` are steps instead of output:
+//! `0xF0..=0xFC` are steps instead of output:
 //!
 //! | byte | step |
 //! |---|---|
@@ -21,6 +21,7 @@
 //! | F9 n | the clock moves on n × 100 ms |
 //! | FA | the queries |
 //! | FB | the stream is cut here (the scanner keeps its state) |
+//! | FC | Enter: the output since the last step is the line the user submitted |
 
 use std::time::{Duration, Instant};
 
@@ -216,10 +217,11 @@ pub fn blocks(data: &[u8]) {
     let mut pending: Vec<u8> = Vec::new();
     let mut bytes = rest.iter().copied();
     while let Some(byte) = bytes.next() {
-        if !(0xF0..=0xFB).contains(&byte) {
+        if !(0xF0..=0xFC).contains(&byte) {
             pending.push(byte);
             continue;
         }
+        let typed = String::from_utf8_lossy(&pending).into_owned();
         h.output(&std::mem::take(&mut pending));
         match byte {
             0xF0 => h.output(b"\x1b]133;A\x07"),
@@ -254,6 +256,7 @@ pub fn blocks(data: &[u8]) {
                 h.clock += Duration::from_millis(tenths * 100);
             }
             0xFA => h.queries(),
+            0xFC => h.blocks.note_submitted(Some(&typed)),
             // 0xFB: only the cut.
             _ => {}
         }

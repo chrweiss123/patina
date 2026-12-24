@@ -378,6 +378,7 @@ pub(crate) mod tests {
                 started_wall: None,
                 finished_at: None,
                 estimated: false,
+                typed: None,
             },
             command: command.to_owned(),
             exit,
