@@ -15,7 +15,8 @@
 //!   shown are summed up into one notice, so a broadcast to many hidden panes does not flicker;
 //! * a mark on the pane's tab while that tab is in the background;
 //! * a desktop notification (`notify.rs`) only when switched on (off by default), only for a
-//!   local pane with the shell integration, and only when nobody looks at the pane.
+//!   local pane with the shell integration (no ssh or tsh in its foreground), and only when
+//!   nobody looks at the pane.
 //!
 //! The notice's text is Patina's own: the pane's name the user gave it, the host it was
 //! opened for, the checked `user@host` of its prompt or its tab's number; never a command,
@@ -74,7 +75,8 @@ pub(crate) struct Seen {
     pub(crate) window_current: bool,
     /// Its window has the keyboard focus.
     pub(crate) window_focused: bool,
-    /// It shows a remote host (opened through the host picker or a group).
+    /// It shows a remote host (opened through the host picker or a group). A local pane with
+    /// ssh or tsh in its foreground is checked after the decision (`ssh_in_foreground`).
     pub(crate) remote: bool,
 }
 
@@ -222,6 +224,15 @@ impl Batch {
     }
 }
 
+/// Whether ssh or tsh runs in the foreground of `pane` (the rule of images and of copying
+/// host names).
+fn ssh_in_foreground(pane: &crate::Pane) -> bool {
+    pane.session
+        .foreground_command()
+        .and_then(|argv| crate::picker::seen_connection(&argv))
+        .is_some()
+}
+
 impl App {
     /// A long command may have ended in pane `id` (`info`: what the shell integration saw;
     /// `None` for a prompt coming back): marks its tab, shows the notice and sends the desktop
@@ -263,7 +274,12 @@ impl App {
             remote: pane.launch.is_some(),
         };
         let name = pane.name.clone();
-        let tell = decide(&self.settings.notifications, ended, &seen);
+        let mut tell = decide(&self.settings.notifications, ended, &seen);
+        // ssh or tsh typed into a local pane: the marks may come from the other host. Looked
+        // up (two small /proc reads) only when a notification would go out.
+        if tell.desktop && ssh_in_foreground(pane) {
+            tell.desktop = false;
+        }
         if let Some(mark) = tell.mark {
             let tab = &mut self.w.tabs[index];
             tab.finished = Some(TabMark::merged(tab.finished, mark));
@@ -748,6 +764,44 @@ mod tests {
         app.new_tab();
         finish(&mut app, local, Some(0), 99);
         assert_eq!(recorder.sent().len(), 1);
+    }
+
+    /// ssh typed by hand into a local pane: the remote shell's marks never reach the desktop.
+    /// (The pane runs bash under the name `ssh`; nothing connects anywhere.)
+    #[test]
+    fn a_local_pane_running_ssh_sends_no_desktop_notification() {
+        let fake_ssh = ["bash", "-c", "exec -a ssh bash -c 'read -r _' db1"];
+        let shell = Shell::new(
+            "/usr/bin/env".to_owned(),
+            fake_ssh.map(str::to_owned).to_vec(),
+        );
+        let mut app = App::with_shell(Some(shell)).0;
+        app.w.window = Some(iced::window::Id::unique());
+        let recorder = Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        app.settings.notifications.desktop = true;
+        let pane = app.focused().id;
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut argv = None;
+        while Instant::now() < end {
+            argv = app.focused().session.foreground_command();
+            if argv
+                .as_ref()
+                .and_then(|argv| argv.first())
+                .is_some_and(|arg0| arg0 == "ssh")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let argv = argv.expect("a foreground program");
+        assert!(crate::picker::seen_connection(&argv).is_some(), "{argv:?}");
+        assert!(app.focused().launch.is_none(), "a local pane");
+        app.new_tab();
+        finish(&mut app, pane, Some(1), 99);
+        assert!(notice(&app).is_some(), "the notice still shows");
+        assert_eq!(app.w.tabs[0].finished, Some(TabMark::Failure));
+        assert!(recorder.sent().is_empty(), "no desktop notification");
     }
 
     #[test]
