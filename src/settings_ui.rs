@@ -43,6 +43,7 @@ use crate::settings_snippets;
 use crate::settings_transfer;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
+use crate::update_check::ManualCheck;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
@@ -390,8 +391,6 @@ pub struct State {
     pub selections: settings_selections::State,
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
-    /// "Check for updates now" on the General page, as the application reports it.
-    pub update_check: crate::update_check::ManualCheck,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
 }
@@ -419,7 +418,6 @@ impl State {
             plugins: settings_plugins::State::default(),
             selections: settings_selections::State::default(),
             transfer: settings_transfer::State::default(),
-            update_check: crate::update_check::ManualCheck::Idle,
             reveal: None,
         }
     }
@@ -684,18 +682,20 @@ impl State {
         ])
     }
 
-    /// The modal dialog over the whole window.
+    /// The modal dialog over the whole window; `update_check` is the state of "Check for
+    /// updates now" on the General page, as the application reports it.
     pub fn view<'a>(
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
         anim: f32,
     ) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
             overlay::modal(
-                self.panel(settings, keymap, size, anim),
+                self.panel(settings, keymap, update_check, size, anim),
                 Place::Center,
                 Some(Message::Close),
                 anim,
@@ -778,6 +778,7 @@ impl State {
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
         size: Size,
         anim: f32,
     ) -> Element<'a, Message> {
@@ -786,7 +787,7 @@ impl State {
         focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
             let page: Element<'a, Message> = match self.category {
-                Category::General => settings_pages::general(settings, &self.update_check),
+                Category::General => settings_pages::general(settings, update_check),
                 Category::Appearance => {
                     settings_pages::appearance(settings, &self.edits, &self.fonts)
                 }
@@ -884,7 +885,8 @@ impl State {
     /// view builds lazily inside `responsive`, which the tests do not lay out).
     #[cfg(test)]
     pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
-        let _ = self.panel(settings, keymap, preferred_size(), 1.0);
+        let idle = ManualCheck::Idle;
+        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0);
     }
 
     /// The id of the scrollable that holds the current page.
@@ -1482,12 +1484,11 @@ mod tests {
         // The page shows what the application reports, built in every state.
         let settings = Settings::default();
         for check in [
-            crate::update_check::ManualCheck::Checking,
-            crate::update_check::ManualCheck::UpToDate,
-            crate::update_check::ManualCheck::Failed("offline".into()),
+            ManualCheck::Checking,
+            ManualCheck::UpToDate,
+            ManualCheck::Failed("offline".into()),
         ] {
-            state.update_check = check;
-            state.rebuild(&settings, &Keymap::default());
+            let _ = state.panel(&settings, &Keymap::default(), &check, preferred_size(), 1.0);
         }
         focus::clear(Scope::Settings);
     }
@@ -2146,7 +2147,7 @@ mod tests {
         for scheme in schemes::BUILT_IN {
             crate::colors::set_scheme(scheme);
             state.rebuild(&settings, &Keymap::default());
-            let _ = state.view(&settings, &Keymap::default(), 1.0);
+            let _ = state.view(&settings, &Keymap::default(), &ManualCheck::Idle, 1.0);
         }
         crate::colors::set_scheme(crate::colors::Scheme::PatinaDark);
         schemes::set_custom(Vec::new());
@@ -2167,7 +2168,8 @@ mod tests {
                         for index in [0, slots.len() / 2, slots.len() - 1] {
                             state.focus.set(index, &slots);
                             state.rebuild(&settings, &Keymap::default());
-                            let _ = state.view(&settings, &Keymap::default(), 1.0);
+                            let _ =
+                                state.view(&settings, &Keymap::default(), &ManualCheck::Idle, 1.0);
                         }
                     }
                 });
@@ -2209,15 +2211,27 @@ mod tests {
             let mut state = State::new();
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap, 1.0);
-                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                let _ = state.panel(
+                    &settings,
+                    &keymap,
+                    &ManualCheck::Idle,
+                    preferred_size(),
+                    1.0,
+                );
             }
             state.edits = Edits {
                 font_size: Some("x".into()),
                 scrollback: Some("-1".into()),
                 ui_scale: Some("5".into()),
             };
-            let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+            let _ = state.panel(
+                &settings,
+                &keymap,
+                &ManualCheck::Idle,
+                preferred_size(),
+                1.0,
+            );
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
@@ -2242,8 +2256,14 @@ mod tests {
             let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap, 1.0);
-                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                let _ = state.panel(
+                    &settings,
+                    &keymap,
+                    &ManualCheck::Idle,
+                    preferred_size(),
+                    1.0,
+                );
             }
         }
         colors::set_scheme(Scheme::PatinaDark);

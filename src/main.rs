@@ -3844,7 +3844,6 @@ impl App {
         let context = self.snippet_context();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
-            dialog.update_check = self.update_check.clone();
         }
         self.plugin_page_refresh();
     }
@@ -3856,7 +3855,7 @@ impl App {
         if !allowed || self.update_check == update_check::ManualCheck::Checking {
             return Task::none();
         }
-        self.set_update_check(update_check::ManualCheck::Checking);
+        self.update_check = update_check::ManualCheck::Checking;
         Task::perform(
             async {
                 updater::blocking(updater::check)
@@ -3883,7 +3882,7 @@ impl App {
                 self.update = UpdateState::Available(available.clone());
             }
         }
-        self.set_update_check(check);
+        self.update_check = check;
         self.update_check_follow_banner();
     }
 
@@ -3894,20 +3893,9 @@ impl App {
             UpdateState::Available(available) => Some(available),
             _ => None,
         };
-        let check = self
+        self.update_check = self
             .update_check
             .follow_banner(offered, self.update_installed.as_deref());
-        if check != self.update_check {
-            self.set_update_check(check);
-        }
-    }
-
-    /// The state of the manual check, also in the open settings dialog.
-    fn set_update_check(&mut self, check: update_check::ManualCheck) {
-        if let Some(dialog) = &mut self.settings_dialog {
-            dialog.update_check = check.clone();
-        }
-        self.update_check = check;
     }
 
     /// The focused pane for the preview "Matches the current pane" on the snippets page.
@@ -5581,7 +5569,12 @@ impl App {
         {
             layers.push(
                 dialog
-                    .view(&self.settings, &self.keymap, appear(anim::Key::Settings))
+                    .view(
+                        &self.settings,
+                        &self.keymap,
+                        &self.update_check,
+                        appear(anim::Key::Settings),
+                    )
                     .map(Message::Settings),
             );
         }
@@ -9797,7 +9790,7 @@ mod tests {
         let shown = |app: &App| {
             app.settings_dialog
                 .as_ref()
-                .map(|dialog| dialog.update_check.clone())
+                .map(|_| app.update_check.clone())
         };
         let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
         assert_eq!(app.update_check, ManualCheck::Idle);
