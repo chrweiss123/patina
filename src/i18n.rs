@@ -24,6 +24,7 @@ mod de_fixes;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
+mod de_hostlists;
 mod de_hosts;
 mod de_images;
 mod de_keymap;
@@ -49,7 +50,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 38] = [
+const TABLES: [&[(&str, &str)]; 39] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -64,6 +65,7 @@ const TABLES: [&[(&str, &str)]; 38] = [
     de_broadcast_menu::ENTRIES,
     de_hosts::ENTRIES,
     de_hostdialog::ENTRIES,
+    de_hostlists::ENTRIES,
     de_picker::ENTRIES,
     de_guard::ENTRIES,
     de_connection::ENTRIES,

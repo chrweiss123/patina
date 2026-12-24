@@ -174,6 +174,16 @@ pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
     selected: T,
     change: impl Fn(T) -> Change + 'a,
 ) -> Element<'a, Message> {
+    segmented_of(options, selected, move |value| Message::Set(change(value)))
+}
+
+/// [`segmented`] for any message: `on` gives the message that chooses a value (dialogs and
+/// editors outside the settings changes).
+pub(crate) fn segmented_of<'a, T: Copy + PartialEq + 'a, M: Clone + 'static>(
+    options: Vec<(T, String)>,
+    selected: T,
+    on: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
     let states = segment_states(&options, &selected);
     let group = focus::new_group();
     let buttons = options
@@ -185,7 +195,7 @@ pub(crate) fn segmented<'a, T: Copy + PartialEq + 'a>(
             } else {
                 fonts::UI_FONT
             };
-            let message = Message::Set(change(value));
+            let message = on(value);
             let segment = button(text(label).size(dim::font_ui()).font(font))
                 .padding([dim::scaled(5.0), dim::space_l()])
                 .on_press(message.clone())
