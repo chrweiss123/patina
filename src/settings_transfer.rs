@@ -754,17 +754,13 @@ mod tests {
 
     #[test]
     fn every_text_is_translated() {
-        use crate::i18n::tests::{has_german, join_call_lines};
+        use crate::i18n::tests::assert_translated;
         for source in [
             include_str!("settings_transfer.rs"),
             include_str!("transfer_app.rs"),
             include_str!("transfer/files.rs"),
         ] {
-            let source = join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(has_german(key), "missing German text: {key}");
-            }
+            assert_translated(source);
         }
     }
 }

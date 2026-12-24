@@ -860,14 +860,7 @@ mod tests {
             include_str!("compare_card.rs"),
             include_str!("compare.rs"),
         ] {
-            let source = crate::i18n::tests::join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(
-                    crate::i18n::tests::has_german(key),
-                    "missing German text: {key}"
-                );
-            }
+            crate::i18n::tests::assert_translated(source);
         }
     }
 }

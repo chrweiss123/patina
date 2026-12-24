@@ -734,18 +734,14 @@ mod tests {
 
     #[test]
     fn group_texts_have_german_translations() {
-        use crate::i18n::tests::{has_german, join_call_lines};
+        use crate::i18n::tests::{assert_translated, has_german};
         for source in [
             include_str!("group.rs"),
             include_str!("group_app.rs"),
             include_str!("failures.rs"),
             include_str!("tabmenu.rs"),
         ] {
-            let source = join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(has_german(key), "missing German text: {key}");
-            }
+            assert_translated(source);
         }
         for key in [
             "Reconnect all",
