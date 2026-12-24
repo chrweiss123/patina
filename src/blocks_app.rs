@@ -7,16 +7,19 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use alacritty_terminal::term::Term;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::term::{Term, TermMode};
 use iced::widget::stack;
 use iced::{Element, Point, Task};
 
 use crate::block_header::{self, Op};
 use crate::blocks::{self, BlockId, Estimate, HeaderInfo};
+use crate::broadcast::Origin;
 use crate::clock::ClockZone;
 use crate::i18n::{self, tr};
+use crate::palette_entries::Command;
 use crate::session::PaneId;
-use crate::view::ViewEvent;
+use crate::view::{CellMetrics, ViewEvent};
 use crate::{done_notice, logging, menu, recorder, snippets, updater, userhost};
 use crate::{App, Message, Pane};
 
@@ -36,11 +39,11 @@ pub(crate) struct PaneBlocks {
 }
 
 /// The terminal area of `pane` with the header of its hovered (else selected) block over it,
-/// if that block is in view. `cell_height`: the pane's row height; `zone`: for the times.
+/// if that block is in view. `metrics`: the pane's cells; `zone`: for the times.
 pub(crate) fn with_header<'a>(
     canvas: Element<'a, Message>,
     pane: &'a Pane,
-    cell_height: f32,
+    metrics: CellMetrics,
     zone: ClockZone,
 ) -> Element<'a, Message> {
     let state = &pane.blocks;
@@ -59,12 +62,15 @@ pub(crate) fn with_header<'a>(
         return canvas;
     };
     let id = pane.id;
-    let header =
-        block_header::layer(&info, zone, cell_height).map(move |op| Message::BlockHeader {
+    // The card ends at the grid's right edge (where the bookmarks are), not the area's.
+    let grid_width = f32::from(pane.session.window_size().num_cols) * metrics.width;
+    let header = block_header::layer(&info, zone, metrics.height, grid_width).map(move |op| {
+        Message::BlockHeader {
             pane: id,
             block: target,
             op,
-        });
+        }
+    });
     stack![canvas, header].into()
 }
 
@@ -137,7 +143,7 @@ impl App {
     }
 
     /// Folder, file name and text for saving the output of `target` (notices say what is
-    /// wrong with the folder setting); `None` when there is nothing to save or no folder.
+    /// wrong with the folder); `None` when there is nothing to save or no usable folder.
     pub(crate) fn output_save(
         &mut self,
         target: menu::BlockRef,
@@ -190,8 +196,10 @@ impl App {
     }
 
     /// "Run again": the block's command goes into the shell's command line like a snippet
-    /// that does not press Enter (bracketed paste, broadcast, confirmations; the live-host
-    /// guard asks when the user presses Enter). A notice says why when it cannot.
+    /// that does not press Enter (bracketed paste; the live-host guard asks when the user
+    /// presses Enter). Only into the block's own pane, never to the other panes of a broadcast:
+    /// whether their shells wait with an empty command line was not checked. A notice says
+    /// why when it cannot.
     pub(crate) fn rerun_block(&mut self, target: menu::BlockRef) -> Task<Message> {
         let Some((index, handle)) = self.w.locate(target.pane) else {
             return Task::none();
@@ -209,7 +217,16 @@ impl App {
         if index == self.w.active {
             self.set_focus(handle);
         }
-        self.paste_with(target.pane, command, Some(false))
+        let origin = Origin::Snippet(target.pane, false);
+        let targets = [target.pane];
+        if self.w.pending_run.is_some()
+            || self.held_elsewhere(&targets)
+            || self.guard_hold(&targets, command.as_bytes(), origin)
+        {
+            return Task::none();
+        }
+        self.deliver(&targets, command.as_bytes(), origin);
+        Task::none()
     }
 
     /// An entry of the palette for a command block: the focused pane's selected block, else
@@ -224,6 +241,22 @@ impl App {
             block,
         };
         self.block_action(op, target)
+    }
+
+    /// The scrollback entries of the context menu (see `comfort_app.rs`). Saving and opening
+    /// act on the focused pane, the one the menu was opened for.
+    pub(crate) fn scrollback_menu(&mut self, message: menu::Message) -> Task<Message> {
+        let focused = self.focused().id;
+        match message {
+            menu::Message::SaveScrollback(pane) if pane == focused => {
+                self.run_comfort_command(Command::SaveScrollback)
+            }
+            menu::Message::ViewScrollback(pane) if pane == focused => {
+                self.run_comfort_command(Command::ViewScrollback)
+            }
+            menu::Message::ToggleBookmark(pane, line) => self.toggle_bookmark_at(pane, line),
+            _ => Task::none(),
+        }
     }
 
     /// Makes `block` the selected block of `pane` (`None`: none).
@@ -247,9 +280,12 @@ impl Pane {
     }
 
     /// The selected block if it still exists and its command ran (the keyboard's context
-    /// menu acts on it).
+    /// menu acts on it); none over a full-screen program.
     pub(crate) fn selected_finished_block(&self) -> Option<BlockId> {
         let id = self.blocks.selected?;
+        if self.session.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
         blocks::lock(self.session.blocks())
             .get(id)
             .filter(|block| block.state() == blocks::State::Finished)
@@ -277,15 +313,19 @@ impl Pane {
         if self.line.uncertain() || !self.line.line().is_empty() {
             return Err("Clear the command line first.");
         }
-        let command = self.session.block_command(id).unwrap_or_default();
-        if command.contains('\n') {
+        let typed = self.session.block_typed(id).unwrap_or_default();
+        if typed.text.contains('\n') {
             return Err("Only a single-line command can be run again.");
         }
         // A tab the program wrote stays in the grid as one; typed into a shell it would
         // complete instead.
-        let command = snippets::clean_text(&command).replace('\t', " ");
+        let command = snippets::clean_text(&typed.text).replace('\t', " ");
         if command.trim().is_empty() {
             return Err("Only a single-line command can be run again.");
+        }
+        // A right prompt was cut off by a guess: what is left may not be the command.
+        if !typed.certain {
+            return Err("Where this command ends could not be told for sure; copy it instead.");
         }
         Ok(command)
     }
@@ -331,12 +371,44 @@ impl Pane {
         }
         // A command typed at a `user@host` prompt without marks: its guessed block starts.
         // (An empty Enter starts nothing; the next prompt replaces the empty one.)
+        // What the line buffer knows was submitted tells where the command ends in the grid
+        // (a right prompt after it is no part of it).
+        self.session
+            .note_submitted(submitted.filter(|_| !uncertain));
         let typed = submitted.is_some_and(|line| uncertain || !line.trim().is_empty());
-        if !marked && typed && self.prompt.unmarked_prompt().is_some() {
-            self.session.estimate_command_start(now);
+        if !marked
+            && typed
+            && self.prompt.unmarked_prompt().is_some()
+            && self.session.estimate_command_start(now)
+        {
             self.blocks.estimating = true;
         }
     }
+}
+
+/// The scrollback entries of the context menu for `pane` (`viewer`: a viewer for opening it
+/// exists); none while a full-screen program has its screen. `click`: where the menu was opened
+/// (window coordinates) and the pane's row height: a bookmark goes on that row.
+pub(crate) fn scrollback_entries(
+    pane: &Pane,
+    viewer: bool,
+    click: Option<(Point, f32)>,
+) -> Option<menu::Scrollback> {
+    let term = pane.session.term.lock();
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return None;
+    }
+    let line = click.and_then(|(position, height)| {
+        let origin = pane.origin.get()?;
+        let row = ((position.y - origin.y) / height).floor();
+        (row >= 0.0 && (row as usize) < term.screen_lines())
+            .then(|| row as i32 - term.grid().display_offset() as i32)
+    });
+    Some(menu::Scrollback {
+        pane: pane.id,
+        viewer,
+        line,
+    })
 }
 
 /// After a look at the prompt (see `Pane::look_at_prompt`): a new `user@host` prompt the
@@ -390,7 +462,6 @@ pub(crate) fn write_output(
 mod tests {
     use super::*;
     use crate::blocks::State;
-    use crate::broadcast::Origin;
     use alacritty_terminal::tty::Shell;
     use std::time::Duration;
 
@@ -751,5 +822,231 @@ mod tests {
                 "No folder for recordings could be found (no home folder)."
             )]
         );
+    }
+
+    #[test]
+    fn run_again_goes_only_into_its_own_pane_even_in_a_broadcast() {
+        let (mut app, pane, ids) = app_with_failures();
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let other = app.focused().id;
+        assert_ne!(other, pane);
+        app.start_ring(&[pane, other], true);
+        let _ = app.rerun_block(menu::BlockRef {
+            pane,
+            block: ids[1],
+        });
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        assert!(
+            app.w.pending_paste.is_none(),
+            "nothing to confirm for one pane"
+        );
+        assert_eq!(app.focused().id, pane, "the block's pane has the focus");
+        assert_eq!(app.any_pane(pane).expect("pane").line.line(), "b");
+        assert_eq!(
+            app.any_pane(other).expect("pane").line.line(),
+            "",
+            "never into the other panes of the broadcast"
+        );
+    }
+
+    /// A zsh-like prompt with the right prompt `~/projects` ending one column before the edge
+    /// of the focused pane; the cursor waits after `% `.
+    fn right_prompt(app: &App) -> String {
+        let columns = app.focused().session.window_size().num_cols;
+        format!(
+            "\x1b]133;A\x07% \x1b]133;B\x07\x1b[{}G~/projects\x1b[3G",
+            columns - 10
+        )
+    }
+
+    #[test]
+    fn run_again_refuses_a_command_whose_end_is_a_guess() {
+        let mut app = app();
+        let pane = app.focused().id;
+        // A zsh-like right prompt on the command's row, and the command not typed in Patina
+        // (recalled from the history): where it ends is a guess.
+        let text = format!(
+            "{}rm -rf build\r\n\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07",
+            right_prompt(&app)
+        );
+        feed(&mut app, pane, &text);
+        let id = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .next()
+            .unwrap()
+            .id;
+        let typed = app.focused().session.block_typed(id).expect("a block");
+        assert_eq!(
+            (typed.text.as_str(), typed.certain),
+            ("rm -rf build", false)
+        );
+        assert_eq!(
+            app.focused().rerun_command(id),
+            Err("Where this command ends could not be told for sure; copy it instead.")
+        );
+        let _ = app.rerun_block(menu::BlockRef { pane, block: id });
+        assert_eq!(
+            app.notices,
+            [tr(
+                "Where this command ends could not be told for sure; copy it instead."
+            )]
+        );
+        assert_eq!(app.focused().line.line(), "");
+        // Copying gives the command without the right prompt.
+        assert_eq!(
+            app.focused().session.block_command(id).as_deref(),
+            Some("rm -rf build")
+        );
+    }
+
+    #[test]
+    fn the_line_typed_in_patina_tells_where_the_command_ends() {
+        let mut app = app();
+        let pane = app.focused().id;
+        let text = right_prompt(&app);
+        feed(&mut app, pane, &text);
+        app.deliver(&[pane], b"ls -la", Origin::Typed(pane));
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        // The terminal echoes the line and the Enter; then the shell's marks.
+        wait_for_echo(&app, pane, "% ls -la");
+        std::thread::sleep(Duration::from_millis(300));
+        feed(
+            &mut app,
+            pane,
+            "\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07",
+        );
+        let id = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .next()
+            .unwrap()
+            .id;
+        let typed = app.focused().session.block_typed(id).expect("a block");
+        assert_eq!((typed.text.as_str(), typed.certain), ("ls -la", true));
+        assert_eq!(app.focused().rerun_command(id).as_deref(), Ok("ls -la"));
+    }
+
+    #[test]
+    fn no_block_actions_over_a_full_screen_program() {
+        let (mut app, pane, ids) = app_with_failures();
+        app.select_block(pane, Some(ids[1]));
+        assert_eq!(app.focused().selected_finished_block(), Some(ids[1]));
+        feed(&mut app, pane, "\x1b[?1049h");
+        assert_eq!(app.focused().selected_finished_block(), None);
+        assert_eq!(app.focused().palette_block(), None);
+        assert_eq!(app.focused().session.block_command(ids[1]), None);
+        // The keyboard's context menu has no block entries then.
+        let _ = app.run_action(crate::keymap::Action::ContextMenu);
+        assert!(app.w.menu.is_some_and(|menu| menu.block.is_none()));
+        // Copying the output does nothing.
+        let task = app.update(Message::Menu(menu::Message::Block(
+            menu::BlockOp::CopyOutput,
+            menu::BlockRef {
+                pane,
+                block: ids[1],
+            },
+        )));
+        assert_eq!(task.units(), 0);
+    }
+
+    #[test]
+    fn enter_starts_no_guess_while_a_marked_command_runs() {
+        let mut app = app();
+        let pane = app.focused().id;
+        // An `ssh` typed into an integrated shell: the remote prompt is not marked.
+        feed(
+            &mut app,
+            pane,
+            "\x1b]133;A\x07$ \x1b]133;B\x07ssh web\r\n\x1b]133;C\x07admin@web-01:~$ ",
+        );
+        app.deliver(&[pane], b"ls\r", Origin::Typed(pane));
+        assert_eq!(blocks_of(&app, pane), [(false, State::Running)]);
+        assert!(
+            !app.focused().blocks.estimating,
+            "no guessed block started, so nothing is followed for it"
+        );
+    }
+
+    #[test]
+    fn a_block_without_output_has_no_output_entries_in_its_menu() {
+        let mut app = app();
+        let pane = app.focused().id;
+        let mut text = blocks::tests::command_output("true", "", 0);
+        text.push_str("\x1b]133;A\x07$ \x1b]133;B\x07");
+        feed(&mut app, pane, &text);
+        let id = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .next()
+            .unwrap()
+            .id;
+        let _ = app.update(Message::View(
+            pane,
+            ViewEvent::BlockMenu {
+                block: id,
+                position: Point::ORIGIN,
+            },
+        ));
+        let state = app.w.menu.expect("the block's menu");
+        assert!(!state.block_output);
+        let labels: Vec<_> = menu::extras(&state).iter().map(|e| e.label).collect();
+        assert!(
+            !labels.contains(&"Save output to file") && !labels.contains(&"Copy output"),
+            "{labels:?}"
+        );
+        assert!(labels.contains(&"Copy command"));
+    }
+
+    #[test]
+    fn the_context_menu_saves_and_bookmarks_the_scrollback() {
+        let dir = crate::test_dir::TempDir::sub("block-menu-scrollback");
+        let (mut app, pane, _) = app_with_failures();
+        app.settings.recording.folder = dir.path().join("rec").display().to_string();
+        // A right click on the third row of the pane (rows are the pane's cell height).
+        let height = app.focused().metrics(app.metrics).height;
+        app.focused().origin.set(Some(Point::new(0.0, 100.0)));
+        let position = Point::new(50.0, 100.0 + 2.5 * height);
+        let _ = app.update(Message::View(
+            pane,
+            ViewEvent::ContextMenu {
+                position,
+                block: None,
+            },
+        ));
+        let state = app.w.menu.expect("the menu");
+        let scrollback = state.scrollback.expect("scrollback entries");
+        assert_eq!((scrollback.pane, scrollback.line), (pane, Some(2)));
+        let labels: Vec<_> = menu::extras(&state).iter().map(|e| e.label).collect();
+        assert!(labels.contains(&"Save scrollback to a file"), "{labels:?}");
+        // The bookmark goes on the clicked row; again there removes it.
+        let toggle = menu::Message::ToggleBookmark(pane, Some(2));
+        let _ = app.update(Message::Menu(toggle));
+        assert_eq!(app.focused().bookmarks.borrow().len(), 1);
+        {
+            let pane = app.focused();
+            let term = pane.session.term.lock();
+            assert_eq!(pane.bookmarks.borrow_mut().rows_in_view(&term), [2]);
+        }
+        let _ = app.update(Message::Menu(toggle));
+        assert!(app.focused().bookmarks.borrow().is_empty());
+        // Saving writes the scrollback into the recording folder.
+        let _ = app.update(Message::Menu(menu::Message::SaveScrollback(pane)));
+        let saved: Vec<_> = std::fs::read_dir(dir.path().join("rec"))
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            saved.len() == 1 && saved[0].contains("-scrollback-"),
+            "{saved:?}"
+        );
+        // Over a full-screen program there are none.
+        feed(&mut app, pane, "\x1b[?1049h");
+        let _ = app.update(Message::View(
+            pane,
+            ViewEvent::ContextMenu {
+                position,
+                block: None,
+            },
+        ));
+        assert!(app.w.menu.is_some_and(|menu| menu.scrollback.is_none()));
     }
 }

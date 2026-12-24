@@ -51,6 +51,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur einzeilige Befehle können erneut ausgeführt werden.",
     ),
     ("Close the full-screen program first.", "Beende zuerst das Vollbildprogramm."),
+    (
+        "Where this command ends could not be told for sure; copy it instead.",
+        "Wo dieser Befehl endet, ließ sich nicht sicher erkennen; kopiere ihn stattdessen.",
+    ),
     ("Command block: copy output", "Befehlsblock: Ausgabe kopieren"),
     ("Command block: copy command", "Befehlsblock: Befehl kopieren"),
     ("Command block: copy as Markdown", "Befehlsblock: als Markdown kopieren"),

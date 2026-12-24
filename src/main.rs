@@ -3519,6 +3519,9 @@ impl App {
             menu::Message::ToggleRecording(id) => self.toggle_recording(id),
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
+            menu::Message::SaveScrollback(_)
+            | menu::Message::ViewScrollback(_)
+            | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
             menu::Message::Close => Task::none(),
         }
     }
@@ -3643,7 +3646,15 @@ impl App {
             pane: pane.id,
             block,
         });
-        let mut state = Self::pane_menu(pane, iced::Point::ORIGIN, block, self.menu_copy_extras());
+        let scrollback =
+            blocks_app::scrollback_entries(pane, self.view_env.viewer_name().is_some(), None);
+        let mut state = Self::pane_menu(
+            pane,
+            iced::Point::ORIGIN,
+            block,
+            self.menu_copy_extras(),
+            scrollback,
+        );
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
@@ -3660,6 +3671,7 @@ impl App {
         position: iced::Point,
         block: Option<menu::BlockRef>,
         copy: Option<menu::CopyExtras>,
+        scrollback: Option<menu::Scrollback>,
     ) -> menu::State {
         let id = pane.id;
         menu::State {
@@ -3671,6 +3683,8 @@ impl App {
             block_only: false,
             copy_extras: copy.map(|copy| (id, copy)),
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
+            block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
+            scrollback,
         }
     }
 
@@ -5018,6 +5032,8 @@ impl App {
         let copy_on_select = self.copy_on_select();
         let strip = self.strip_prompts();
         let copy_extras = self.menu_copy_extras();
+        let viewer =
+            matches!(event, ViewEvent::ContextMenu { .. }) && self.view_env.viewer_name().is_some();
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -5101,7 +5117,15 @@ impl App {
             ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                self.w.menu = Some(Self::pane_menu(pane, position, block, copy_extras));
+                let click = Some((position, pane.metrics(metrics).height));
+                let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
+                self.w.menu = Some(Self::pane_menu(
+                    pane,
+                    position,
+                    block,
+                    copy_extras,
+                    scrollback,
+                ));
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -5113,6 +5137,7 @@ impl App {
                     pane.cache.clear();
                 }
                 let rerun = pane.rerun_command(block).is_ok();
+                let block_output = pane.session.block_has_output(block);
                 let block = Some(menu::BlockRef { pane: id, block });
                 self.w.menu = Some(menu::State {
                     position,
@@ -5123,6 +5148,8 @@ impl App {
                     block_only: true,
                     copy_extras: copy_extras.map(|copy| (id, copy)),
                     rerun,
+                    block_output,
+                    scrollback: None,
                 });
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
@@ -5212,7 +5239,7 @@ impl App {
             let canvas = blocks_app::with_header(
                 canvas,
                 pane,
-                pane.metrics(self.metrics).height,
+                pane.metrics(self.metrics),
                 self.settings.meter.clock,
             );
             // The header row (pills, name) only exists with a name, a live mark, a
@@ -10773,6 +10800,8 @@ mod tests {
                 block_only: false,
                 copy_extras: None,
                 rerun: false,
+                block_output: false,
+                scrollback: None,
             });
             let _ = app.update(Message::AnimTick);
             assert!(!app.w.anims.is_active(), "case {case}");
@@ -10872,6 +10901,8 @@ mod tests {
                 block_only: false,
                 copy_extras: None,
                 rerun: false,
+                block_output: false,
+                scrollback: None,
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
@@ -11008,7 +11039,9 @@ mod tests {
                 block: Some(target),
                 block_only: true,
                 copy_extras: None,
-                rerun: app.focused().rerun_command(block).is_ok()
+                rerun: app.focused().rerun_command(block).is_ok(),
+                block_output: true,
+                scrollback: None,
             })
         );
         let _ = app.view();
@@ -11103,7 +11136,13 @@ mod tests {
                 block: None,
                 block_only: false,
                 copy_extras: None,
-                rerun: false
+                rerun: false,
+                block_output: false,
+                scrollback: Some(menu::Scrollback {
+                    pane: first_id,
+                    viewer: app.view_env.viewer_name().is_some(),
+                    line: None,
+                }),
             })
         );
 
@@ -17089,15 +17128,18 @@ mod tests {
         };
         open(&mut app);
         assert_eq!(app.w.menu_highlight, None);
-        // Down skips "Copy" (no selection) and lands on "Paste"; Up from there wraps to the last row (the recording entry).
+        // The last row: after the recording entry come the scrollback's ("Toggle bookmark" last).
+        let rows = menu::choices(&app.w.menu.expect("open"), &app.keymap).len();
+        assert!(rows > 12, "{rows}");
+        // Down skips "Copy" (no selection) and lands on "Paste"; Up from there wraps to the last row.
         named_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(app.w.menu_highlight, Some(1));
         named_key(&mut app, Named::ArrowUp, Modifiers::empty());
-        assert_eq!(app.w.menu_highlight, Some(11));
+        assert_eq!(app.w.menu_highlight, Some(rows - 1));
         named_key(&mut app, Named::Home, Modifiers::empty());
         assert_eq!(app.w.menu_highlight, Some(1));
         named_key(&mut app, Named::End, Modifiers::empty());
-        assert_eq!(app.w.menu_highlight, Some(11));
+        assert_eq!(app.w.menu_highlight, Some(rows - 1));
         assert!(app.w.menu.is_some());
         // Escape only closes the menu.
         escape(&mut app);
@@ -17639,9 +17681,15 @@ mod tests {
         ));
         let state = app.w.menu.expect("menu");
         assert_eq!(state.recording, Some((id, false)));
+        let labels: Vec<_> = menu::extras(&state)
+            .iter()
+            .map(|extra| extra.label)
+            .collect();
+        let record = labels.iter().position(|label| *label == "Record output");
         assert_eq!(
-            menu::extras(&state).last().map(|extra| extra.label),
-            Some("Record output")
+            record.map(|at| labels[at + 1]),
+            Some("Save scrollback to a file"),
+            "{labels:?}"
         );
         let _ = app.update(Message::Menu(menu::Message::ToggleRecording(id)));
         assert!(app.w.menu.is_none());
@@ -17699,12 +17747,9 @@ mod tests {
                 block: None,
             },
         ));
-        assert_eq!(
-            menu::extras(&app.w.menu.unwrap())
-                .last()
-                .map(|extra| extra.label),
-            Some("Stop recording")
-        );
+        assert!(menu::extras(&app.w.menu.unwrap())
+            .iter()
+            .any(|extra| extra.label == "Stop recording"));
         app.w.menu = None;
 
         type_text(&mut app, "echo recorded-$((6*7))");

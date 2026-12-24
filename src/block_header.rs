@@ -128,15 +128,30 @@ pub fn card<'a>(info: &HeaderInfo, zone: ClockZone) -> Element<'a, Op> {
         .into()
 }
 
-/// The header as a layer the size of the terminal area: the card at the right end of row
-/// `info.row` (rows `cell_height` high).
-pub fn layer<'a>(info: &HeaderInfo, zone: ClockZone, cell_height: f32) -> Element<'a, Op> {
-    container(row![space::horizontal(), card(info, zone)])
+/// Room kept free at the right edge of the grid for the bookmarks' bars (see
+/// `bookmarks::paint`: at most 4 px wide), and a small gap before them.
+fn bookmark_room() -> f32 {
+    4.0 + dim::space_xs()
+}
+
+/// The header as a layer over the terminal area: the card at the right end of row `info.row`
+/// (rows `cell_height` high) of the grid, which is `grid_width` wide from the left edge (the
+/// area can be a little wider), clear of the bookmarks' bars there.
+pub fn layer<'a>(
+    info: &HeaderInfo,
+    zone: ClockZone,
+    cell_height: f32,
+    grid_width: f32,
+) -> Element<'a, Op> {
+    let grid = container(row![space::horizontal(), card(info, zone)])
         .padding(Padding {
             top: info.row as f32 * cell_height,
-            right: dim::space_xs(),
+            right: bookmark_room(),
             ..Padding::ZERO
         })
+        .width(Length::Fixed(grid_width.max(0.0)))
+        .height(Length::Fill);
+    container(grid)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -204,6 +219,15 @@ mod tests {
     }
 
     #[test]
+    fn the_card_keeps_clear_of_the_bookmark_bars() {
+        // The bars are at most 4 px wide at the grid's right edge (`bookmarks::paint`).
+        for percent in [100, 150, 200] {
+            let room = theme::dim::with_ui_scale(percent, bookmark_room);
+            assert!(room > 4.0, "{percent} %");
+        }
+    }
+
+    #[test]
     fn the_header_builds_in_both_languages() {
         struct Reset;
         impl Drop for Reset {
@@ -216,10 +240,10 @@ mod tests {
             set_language(lang);
             for state in [State::Finished, State::Running] {
                 let mut header = info(state, Some(1), Some(AT));
-                let _: Element<'_, Op> = layer(&header, ClockZone::Utc, 18.0);
+                let _: Element<'_, Op> = layer(&header, ClockZone::Utc, 18.0, 800.0);
                 header.estimated = true;
                 header.has_output = false;
-                let _: Element<'_, Op> = layer(&header, ClockZone::Local, 18.0);
+                let _: Element<'_, Op> = layer(&header, ClockZone::Local, 18.0, 0.0);
             }
         }
     }

@@ -895,6 +895,7 @@ impl Blocks {
     }
 
     /// The command as typed (see [`Blocks::typed`]).
+    #[cfg(any(test, fuzzing))]
     pub fn command_text<T>(&mut self, term: &Term<T>, id: BlockId) -> Option<String> {
         self.typed(term, id).map(|typed| typed.text)
     }
@@ -2687,7 +2688,8 @@ pub(crate) mod tests {
     fn the_end_of_a_command_is_reported_after_its_blocks_were_dropped() {
         // A resize that reflows, cleared history, a reset: each drops the blocks while the
         // command runs. Its end still comes with its exit code and duration.
-        let drops: [(&str, fn(&mut Harness)); 3] = [
+        type Dropping = fn(&mut Harness);
+        let drops: [(&str, Dropping); 3] = [
             ("reflow", |h| {
                 h.term.resize(crate::search::tests::Size::new(5, 12));
             }),

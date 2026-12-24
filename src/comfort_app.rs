@@ -449,8 +449,16 @@ impl App {
     /// Sets a bookmark on the line of the focused pane where the selection starts (else the
     /// first visible row when scrolled back, else the cursor's row), or removes the one there.
     fn toggle_bookmark(&mut self) -> Task<Message> {
+        self.toggle_bookmark_at(self.focused().id, None)
+    }
+
+    /// Sets or removes a bookmark in pane `id`: on grid line `line` (the context menu's clicked
+    /// row), else as `toggle_bookmark` does.
+    pub(crate) fn toggle_bookmark_at(&mut self, id: PaneId, line: Option<i32>) -> Task<Message> {
         let cap = self.fx.options.scrollback_lines;
-        let pane = self.focused();
+        let Some(pane) = self.pane_by_id(id) else {
+            return Task::none();
+        };
         if in_full_screen(pane) {
             return Task::none();
         }
@@ -458,7 +466,10 @@ impl App {
             let term = pane.session.term.lock();
             let mut marks = pane.bookmarks.borrow_mut();
             marks.set_scrollback(cap);
-            marks.toggle(&term, bookmarks::line_to_mark(&term))
+            marks.toggle(
+                &term,
+                line.unwrap_or_else(|| bookmarks::line_to_mark(&term)),
+            )
         };
         pane.cache.clear();
         match toggled {
