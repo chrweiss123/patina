@@ -11,19 +11,19 @@
 
 use std::time::Instant;
 
-use iced::widget::{button, column, container, row, space, text, text_editor};
+use iced::widget::{column, container, row, space, text, text_editor};
 use iced::{Element, Length, Subscription};
 
 use crate::config::Settings;
-use crate::focus::{self, Spec};
+use crate::focus;
 use crate::i18n::{fill, tr};
-use crate::overlay;
 use crate::profiles::{self, Profile, Profiles};
 use crate::settings_pages::{
-    button_of, error_hint, field, page, profile_scheme_pick, section, setting, SaveTimer,
+    after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row, muted,
+    note_hint, page, profile_scheme_pick, section, setting, text_area, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
-use crate::theme::{self, dim, ButtonKind};
+use crate::theme::{dim, ButtonKind};
 
 const FIELD_WIDTH: f32 = 260.0;
 const ENV_HEIGHT: f32 = 110.0;
@@ -72,6 +72,8 @@ pub struct State {
     pub args: String,
     pub cwd: String,
     pub env: text_editor::Content,
+    /// The lines of `env` that cannot be used, checked after every change of its text.
+    env_problems: Vec<profiles::LineProblem>,
     edited: Edited,
     /// When the text edits are applied.
     pub save: SaveTimer,
@@ -90,6 +92,7 @@ impl State {
             args: String::new(),
             cwd: String::new(),
             env: text_editor::Content::new(),
+            env_problems: Vec::new(),
             edited: Edited::default(),
             save: SaveTimer::default(),
             shell_found: true,
@@ -120,10 +123,15 @@ impl State {
         self.args = profiles::join_args(&profile.args);
         self.cwd = profile.cwd.clone();
         self.env = text_editor::Content::with_text(&profiles::env_to_text(&profile.env));
+        self.check_env();
         self.edited = Edited::default();
         self.save.clear();
         self.confirm_delete = false;
         self.check_paths();
+    }
+
+    fn check_env(&mut self) {
+        self.env_problems = profiles::env_from_text(&self.env.text()).1;
     }
 
     fn check_paths(&mut self) {
@@ -138,12 +146,7 @@ impl State {
         if self.save.pending() {
             return;
         }
-        if self
-            .selected
-            .is_some_and(|index| index >= settings.profiles.list.len())
-        {
-            self.selected = settings.profiles.list.len().checked_sub(1);
-        }
+        self.selected = clamp_selected(self.selected, settings.profiles.list.len());
         self.load(settings);
     }
 
@@ -248,12 +251,7 @@ impl State {
                 if let Some(index) = self.selected.filter(|_| self.confirm_delete) {
                     settings.profiles.remove(index);
                     // The profile that moved up takes its place, else the one before; none left: the built-in one.
-                    let left = settings.profiles.list.len();
-                    self.selected = if left == 0 {
-                        None
-                    } else {
-                        Some(index.min(left - 1))
-                    };
+                    self.selected = after_remove(index, settings.profiles.list.len());
                 }
                 self.load(&settings);
                 (settings != *current).then_some(settings)
@@ -290,6 +288,7 @@ impl State {
                 let edit = action.is_edit();
                 self.env.perform(action);
                 if edit {
+                    self.check_env();
                     self.edit(|edited| edited.env = true);
                 }
                 None
@@ -334,23 +333,12 @@ fn msg(msg: Msg) -> Message {
     Message::Profiles(msg)
 }
 
-fn muted<'a>(content: String) -> Element<'a, Message> {
-    overlay::hint(content)
-}
-
 fn action_button<'a>(
     label: &'static str,
     on_press: Option<Msg>,
     kind: ButtonKind,
 ) -> Element<'a, Message> {
     button_of(tr(label), kind, on_press.map(msg))
-}
-
-fn editor_control<'a>(
-    id: &'static str,
-    editor: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
@@ -364,7 +352,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
                 .map(|profile| (index, profile))
         }) {
             Some((index, profile)) => editor_section(state, &settings.profiles, index, profile),
-            None => builtin_section(state, &settings.profiles),
+            None => builtin_section(&settings.profiles),
         },
     );
     page(sections)
@@ -374,12 +362,13 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
     let profiles = &settings.profiles;
     let default = profiles.default_name();
     let group = focus::new_group();
+    let badge = |is_default: bool| is_default.then(|| tr("default"));
     let mut rows: Vec<Element<'a, Message>> = vec![list_row(
         group,
-        None,
+        msg(Msg::Select(None)),
         profiles::builtin_label().to_owned(),
+        badge(default == profiles::BUILTIN_NAME),
         tr("Your usual shell").to_owned(),
-        default == profiles::BUILTIN_NAME,
         state.selected.is_none(),
     )];
     for (index, profile) in profiles.list.iter().enumerate() {
@@ -390,24 +379,22 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
         };
         rows.push(list_row(
             group,
-            Some(index),
+            msg(Msg::Select(Some(index))),
             profile.name.clone(),
+            badge(profile.name == default),
             detail,
-            profile.name == default,
             state.selected == Some(index),
         ));
     }
     let can_edit = state.selected.is_some();
     let can_add = profiles.list.len() < profiles::MAX_PROFILES;
     let delete: Element<'a, Message> = if state.confirm_delete {
-        row![
-            text(tr("Delete this profile?")).size(dim::font_ui()),
-            action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
-            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
-        ]
-        .spacing(dim::space_m())
-        .align_y(iced::Alignment::Center)
-        .into()
+        confirm_row(
+            tr("Delete this profile?"),
+            msg(Msg::DeleteCancel),
+            tr("Delete"),
+            msg(Msg::DeleteConfirm),
+        )
     } else {
         action_button(
             "Delete",
@@ -445,54 +432,9 @@ fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
     )
 }
 
-fn list_row<'a>(
-    group: u32,
-    index: Option<usize>,
-    name: String,
-    detail: String,
-    is_default: bool,
-    selected: bool,
-) -> Element<'a, Message> {
-    let t = theme::tokens();
-    let mut texts = row![text(name)
-        .size(dim::font_ui())
-        .wrapping(text::Wrapping::None)]
-    .spacing(dim::space_m())
-    .align_y(iced::Alignment::Center);
-    if is_default {
-        texts = texts.push(
-            text(tr("default"))
-                .size(dim::font_caption())
-                .color(t.verdigris_text),
-        );
-    }
-    let content = row![
-        container(texts).width(Length::FillPortion(1)),
-        container(
-            text(detail)
-                .size(dim::font_caption())
-                .color(t.text_weak)
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Length::FillPortion(1)),
-    ]
-    .spacing(dim::space_l())
-    .align_y(iced::Alignment::Center);
-    let message = msg(Msg::Select(index));
-    let radius = dim::radius_button();
-    let item = button(container(content).center_y(Length::Fill))
-        .on_press(message.clone())
-        .width(Length::Fill)
-        .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
-        .style(overlay::row_style(selected, radius));
-    focus::control(item, Spec::list_row(group, Some(message)), radius)
-}
-
 /// What to show for the built-in profile: it cannot be edited, only made the default.
-fn builtin_section<'a>(state: &'a State, profiles: &'a Profiles) -> Element<'a, Message> {
+fn builtin_section<'a>(profiles: &'a Profiles) -> Element<'a, Message> {
     let is_default = profiles.default_profile().is_none();
-    let _ = state;
     section(
         Some(profiles::builtin_label()),
         vec![
@@ -583,21 +525,13 @@ fn editor_section<'a>(
     ));
 
     // Environment.
-    let (_, problems) = profiles::env_from_text(&state.env.text());
+    let problems = &state.env_problems;
     let mut env = column![
         text(tr("Environment variables")).size(dim::font_ui()),
-        error_hint_colored_note(tr("One NAME=value per line. Do not put secrets here — they are stored in plain text in the config file.").to_owned()),
-        editor_control(
-            "profile-env",
-            text_editor(&state.env)
-                .id("profile-env")
-                .placeholder("EDITOR=vim")
-                .on_action(|action| msg(Msg::Env(action)))
-                .size(dim::font_ui())
-                .padding(dim::space_m() + dim::space_xxs())
-                .height(Length::Fixed(dim::scaled(ENV_HEIGHT)))
-                .style(overlay::editor_style(dim::radius_button_large())),
-        ),
+        note_hint(tr("One NAME=value per line. Do not put secrets here — they are stored in plain text in the config file.").to_owned()),
+        text_area("profile-env", &state.env, Some("EDITOR=vim"), ENV_HEIGHT, |action| msg(
+            Msg::Env(action)
+        )),
     ]
     .spacing(dim::space_s());
     for (line, problem) in problems.iter().take(5) {
@@ -629,11 +563,6 @@ fn editor_section<'a>(
     );
     let title = fill(tr("Profile “{name}”"), &[("name", &profile.name)]);
     section(Some(&title), rows)
-}
-
-/// The note below the environment label (a plain hint; it warns about secrets).
-fn error_hint_colored_note<'a>(note: String) -> Element<'a, Message> {
-    overlay::hint_colored(note, theme::tokens().copper_text)
 }
 
 /// Why the name in the field cannot be applied, if it cannot.
@@ -994,7 +923,7 @@ mod tests {
             for scheme in crate::schemes::BUILT_IN {
                 colors::set_scheme(scheme);
                 for scale in [70, 200] {
-                    theme::dim::with_ui_scale(scale, || {
+                    dim::with_ui_scale(scale, || {
                         let mut state = State::new();
                         for selected in [None, Some(0), Some(1)] {
                             state.open(&settings);

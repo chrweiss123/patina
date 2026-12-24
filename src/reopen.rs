@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 
 use crate::i18n::{count_text, tr};
 use crate::palette_entries::ClosedInfo;
-use crate::session_state::{Layout, PaneSnap, TabSnap};
+use crate::session_state::{PaneSnap, TabSnap};
 
 /// How many closed tabs and panes are kept.
 pub const MAX_CLOSED: usize = 10;
@@ -108,17 +108,9 @@ pub fn worth_keeping(host: bool, launched: bool, exited: bool) -> bool {
     host || (!launched && !exited)
 }
 
-/// The number of panes of a saved tab layout.
-pub fn pane_count(layout: &Layout) -> usize {
-    match layout {
-        Layout::Pane { .. } => 1,
-        Layout::Split { a, b, .. } => pane_count(a) + pane_count(b),
-    }
-}
-
 /// What a tab held: "3 panes", or for a single pane what `pane_detail` says.
 pub fn tab_detail(tab: &TabSnap) -> String {
-    let count = pane_count(&tab.layout);
+    let count = tab.layout.leaf_count();
     if count == 1 {
         if let Some(detail) = pane_detail(&tab.layout.pane()) {
             return detail;
@@ -148,7 +140,7 @@ mod tests {
     use super::*;
     use crate::hosts::Connect;
     use crate::i18n::{set_language, Lang};
-    use crate::session_state::{LaunchSnap, SplitAxis, TabOptions};
+    use crate::session_state::{LaunchSnap, Layout, SplitAxis, TabOptions};
 
     fn shell_pane(cwd: &str) -> PaneSnap {
         PaneSnap {
@@ -219,7 +211,7 @@ mod tests {
                 b: Box::new(shell_pane("/").into()),
             }),
         };
-        assert_eq!(pane_count(&split), 3);
+        assert_eq!(split.leaf_count(), 3);
         assert_eq!(tab_detail(&tab_of(split)), "3 panes");
         assert_eq!(tab_detail(&tab_of(shell_pane("/home/u/src").into())), "src");
         let host = PaneSnap {

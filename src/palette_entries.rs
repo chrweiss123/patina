@@ -525,17 +525,14 @@ fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     if !(snapshot.copy_markdown && snapshot.has_selection) {
         return;
     }
-    let english = "Copy selection as Markdown";
-    out.push(PaletteEntry {
-        dimmed: false,
-        id: "copy:markdown".to_owned(),
-        kind: Kind::Action,
-        title: tr(english).to_owned(),
-        alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
-        hint: None,
-        shortcut: None,
-        command: Command::CopyAsMarkdown,
-    });
+    out.push(bilingual_entry(
+        "copy:markdown".to_owned(),
+        Kind::Action,
+        "Copy selection as Markdown",
+        None,
+        None,
+        Command::CopyAsMarkdown,
+    ));
 }
 
 /// The entries for the focused pane's selected (else newest finished) command block.
@@ -583,16 +580,14 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         ),
     ] {
         if shown {
-            out.push(PaletteEntry {
-                dimmed: false,
-                id: format!("block:{id}"),
-                kind: Kind::Action,
-                title: tr(english).to_owned(),
-                alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
-                hint: None,
-                shortcut: None,
-                command: Command::Block(op),
-            });
+            out.push(bilingual_entry(
+                format!("block:{id}"),
+                Kind::Action,
+                english,
+                None,
+                None,
+                Command::Block(op),
+            ));
         }
     }
 }
@@ -602,17 +597,14 @@ fn reset_pane_zoom(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     if !snapshot.pane_zoomed {
         return;
     }
-    let english = "Reset pane zoom";
-    out.push(PaletteEntry {
-        dimmed: false,
-        id: "pane:reset-zoom".to_owned(),
-        kind: Kind::Action,
-        title: tr(english).to_owned(),
-        alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
-        hint: None,
-        shortcut: None,
-        command: Command::ResetPaneZoom,
-    });
+    out.push(bilingual_entry(
+        "pane:reset-zoom".to_owned(),
+        Kind::Action,
+        "Reset pane zoom",
+        None,
+        None,
+        Command::ResetPaneZoom,
+    ));
 }
 
 /// What the menu of the visible tab offers besides renaming and closing (those are actions
@@ -739,17 +731,14 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     } else {
         "Record output"
     };
-    let other = i18n::other_language();
-    out.push(PaletteEntry {
-        dimmed: false,
-        id: "recording:toggle".to_owned(),
-        kind: Kind::Recording,
-        title: tr(english).to_owned(),
-        alt_title: Some(tr_in(other, english).to_owned()),
-        hint: None,
-        shortcut: None,
-        command: Command::ToggleRecording,
-    });
+    out.push(bilingual_entry(
+        "recording:toggle".to_owned(),
+        Kind::Recording,
+        english,
+        None,
+        None,
+        Command::ToggleRecording,
+    ));
 }
 
 /// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
@@ -791,56 +780,35 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Choice::CopyHosts,
         ));
     }
-    let other = i18n::other_language();
     for (id, english, choice) in offered {
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: id.to_owned(),
-            kind: Kind::Broadcast,
-            title: tr(english).to_owned(),
-            alt_title: Some(tr_in(other, english).to_owned()),
-            hint: None,
-            shortcut: None,
-            command: Command::Broadcast(choice),
-        });
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Broadcast,
+            english,
+            None,
+            None,
+            Command::Broadcast(choice),
+        ));
     }
     for selection in &snapshot.saved_selections {
-        let name = plain(&selection.name);
-        let title = |language| {
-            i18n::fill(
-                tr_in(language, "Broadcast selection: {name}"),
-                &[("name", &name)],
-            )
-        };
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: format!("broadcast:sel:{}", selection.name),
-            kind: Kind::Broadcast,
-            title: title(i18n::language()),
-            alt_title: Some(title(other)),
-            hint: Some(selection.summary.clone()),
-            shortcut: None,
-            command: Command::BroadcastSelection(selection.name.clone()),
-        });
+        out.push(bilingual_entry(
+            format!("broadcast:sel:{}", selection.name),
+            Kind::Broadcast,
+            "Broadcast selection: {name}",
+            Some(("name", &plain(&selection.name))),
+            Some(selection.summary.clone()),
+            Command::BroadcastSelection(selection.name.clone()),
+        ));
     }
     for entry in &snapshot.broadcast_history {
-        let command = plain(&entry.command);
-        let title = |language| {
-            i18n::fill(
-                tr_in(language, "Broadcast history: {command}"),
-                &[("command", &command)],
-            )
-        };
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: format!("{HISTORY_ID_PREFIX}{}", entry.seq),
-            kind: Kind::Broadcast,
-            title: title(i18n::language()),
-            alt_title: Some(title(other)),
-            hint: Some(entry.detail.clone()),
-            shortcut: None,
-            command: Command::Broadcast(crate::broadcast_menu::Choice::Recall(entry.seq)),
-        });
+        out.push(bilingual_entry(
+            format!("{HISTORY_ID_PREFIX}{}", entry.seq),
+            Kind::Broadcast,
+            "Broadcast history: {command}",
+            Some(("command", &plain(&entry.command))),
+            Some(entry.detail.clone()),
+            Command::Broadcast(crate::broadcast_menu::Choice::Recall(entry.seq)),
+        ));
     }
 }
 
@@ -1014,25 +982,19 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 
 /// "Open layout: <name>" per saved layout, then "Save tab as layout…" and "Save window as layout…".
 fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let other = i18n::other_language();
     for layout in snapshot.layouts.iter().take(MAX_LAYOUTS) {
         let name = plain(&layout.name);
         if name.is_empty() {
             continue;
         }
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: format!("layout:open:{}", layout.name),
-            kind: Kind::Layout,
-            title: fill(tr("Open layout: {name}"), &[("name", &name)]),
-            alt_title: Some(fill(
-                tr_in(other, "Open layout: {name}"),
-                &[("name", &name)],
-            )),
-            hint: Some(plain(&layout.hint)).filter(|hint| !hint.is_empty()),
-            shortcut: None,
-            command: Command::OpenLayout(layout.name.clone()),
-        });
+        out.push(bilingual_entry(
+            format!("layout:open:{}", layout.name),
+            Kind::Layout,
+            "Open layout: {name}",
+            Some(("name", &name)),
+            Some(plain(&layout.hint)).filter(|hint| !hint.is_empty()),
+            Command::OpenLayout(layout.name.clone()),
+        ));
     }
     for (id, english, command) in [
         (
@@ -1054,16 +1016,14 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         if command == Command::SaveAllWindowsAsLayout && !snapshot.several_windows {
             continue;
         }
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: id.to_owned(),
-            kind: Kind::Layout,
-            title: tr(english).to_owned(),
-            alt_title: Some(tr_in(other, english).to_owned()),
-            hint: None,
-            shortcut: None,
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Layout,
+            english,
+            None,
+            None,
             command,
-        });
+        ));
     }
 }
 
@@ -1114,26 +1074,20 @@ fn settings_pages(out: &mut Vec<PaletteEntry>) {
 }
 
 fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let other = i18n::other_language();
     for list in snapshot.lists.iter().take(MAX_LISTS) {
         let name = plain(&list.name);
         if name.is_empty() {
             continue;
         }
         let hint = i18n::count_text(list.hosts, "1 host", "{count} hosts");
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: format!("list:{}", list.name),
-            kind: Kind::HostList,
-            title: fill(tr("Open host list: {name}"), &[("name", &name)]),
-            alt_title: Some(fill(
-                tr_in(other, "Open host list: {name}"),
-                &[("name", &name)],
-            )),
-            hint: Some(hint),
-            shortcut: None,
-            command: Command::OpenHostList(list.name.clone()),
-        });
+        out.push(bilingual_entry(
+            format!("list:{}", list.name),
+            Kind::HostList,
+            "Open host list: {name}",
+            Some(("name", &name)),
+            Some(hint),
+            Command::OpenHostList(list.name.clone()),
+        ));
     }
 }
 
@@ -1166,39 +1120,36 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 
 /// "What's new" and the failed connections: always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
-    out.push(PaletteEntry {
-        dimmed: false,
-        id: "info:whats_new".to_owned(),
-        kind: Kind::Info,
-        title: tr("What's new").to_owned(),
-        alt_title: Some(tr_in(i18n::other_language(), "What's new").to_owned()),
-        hint: None,
-        shortcut: None,
-        command: Command::WhatsNew,
-    });
-    out.push(PaletteEntry {
-        dimmed: false,
-        id: "info:failed_connections".to_owned(),
-        kind: Kind::Info,
-        title: tr("Failed connections").to_owned(),
-        alt_title: Some(tr_in(i18n::other_language(), "Failed connections").to_owned()),
-        hint: None,
-        shortcut: None,
-        command: Command::Failures,
-    });
+    out.push(bilingual_entry(
+        "info:whats_new".to_owned(),
+        Kind::Info,
+        "What's new",
+        None,
+        None,
+        Command::WhatsNew,
+    ));
+    out.push(bilingual_entry(
+        "info:failed_connections".to_owned(),
+        Kind::Info,
+        "Failed connections",
+        None,
+        None,
+        Command::Failures,
+    ));
 }
 
-/// An entry of the comfort features: a title in both languages (`{name}` filled with `name`).
-fn comfort_entry(
+/// An entry with its title in both languages; `value` fills one placeholder of the title:
+/// `(key, value)` puts `value` in place of `{key}`.
+fn bilingual_entry(
     id: String,
     kind: Kind,
     english: &'static str,
-    name: Option<&str>,
+    value: Option<(&str, &str)>,
     hint: Option<String>,
     command: Command,
 ) -> PaletteEntry {
-    let title = |language| match name {
-        Some(name) => fill(tr_in(language, english), &[("name", name)]),
+    let title = |language| match value {
+        Some((key, value)) => fill(tr_in(language, english), &[(key, value)]),
         None => tr_in(language, english).to_owned(),
     };
     PaletteEntry {
@@ -1219,7 +1170,7 @@ fn scrollback(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     if !snapshot.comfort.scrollback {
         return;
     }
-    out.push(comfort_entry(
+    out.push(bilingual_entry(
         "scrollback:save".to_owned(),
         Kind::Action,
         "Save scrollback to a file",
@@ -1228,7 +1179,7 @@ fn scrollback(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         Command::SaveScrollback,
     ));
     if let Some(viewer) = &snapshot.comfort.viewer {
-        out.push(comfort_entry(
+        out.push(bilingual_entry(
             "scrollback:view".to_owned(),
             Kind::Action,
             "Open scrollback in a new pane",
@@ -1242,11 +1193,11 @@ fn scrollback(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 /// "Reopen: <name>" for each of the last closed tabs and panes, newest first.
 fn reopen(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for closed in &snapshot.comfort.closed {
-        out.push(comfort_entry(
+        out.push(bilingual_entry(
             format!("reopen:{}", closed.seq),
             Kind::Reopen,
             "Reopen: {name}",
-            Some(&plain(&closed.title)),
+            Some(("name", &plain(&closed.title))),
             Some(plain(&closed.hint)),
             Command::Reopen(closed.seq),
         ));
@@ -1261,16 +1212,16 @@ fn bookmarks(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         return;
     }
     for mark in marks {
-        out.push(comfort_entry(
+        out.push(bilingual_entry(
             format!("bookmark:{}", mark.id),
             Kind::Bookmark,
             "Bookmark: {name}",
-            Some(&plain(&mark.label)),
+            Some(("name", &plain(&mark.label))),
             Some(plain(&mark.hint)),
             Command::JumpBookmark(mark.id),
         ));
     }
-    out.push(comfort_entry(
+    out.push(bilingual_entry(
         "bookmarks:show".to_owned(),
         Kind::Bookmark,
         "Show bookmarks",
@@ -1278,7 +1229,7 @@ fn bookmarks(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Command::ShowBookmarks,
     ));
-    out.push(comfort_entry(
+    out.push(bilingual_entry(
         "bookmarks:clear".to_owned(),
         Kind::Bookmark,
         "Remove all bookmarks",

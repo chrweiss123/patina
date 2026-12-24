@@ -6,7 +6,6 @@
 
 use std::time::Instant;
 
-use iced::widget::{container, text};
 use iced::{Element, Length, Subscription};
 
 use crate::clock::ClockZone;
@@ -14,7 +13,8 @@ use crate::config::Settings;
 use crate::extras::{valid_separators, Extras, WordBoundaries, DIM_MAX, DIM_MIN, MAX_SEPARATORS};
 use crate::i18n::{fill, tr};
 use crate::settings_pages::{
-    error_hint, field, page, section, segmented, setting, step_targets, stepper, switch, SaveTimer,
+    error_hint, field, page, section, segmented, setting, step_targets, stepper, stepper_value,
+    switch, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::dim;
@@ -97,7 +97,47 @@ struct Switch {
     label: &'static str,
     hint: &'static str,
     get: fn(&Extras) -> bool,
-    set: fn(&mut Extras, bool),
+    flag: ExtraFlag,
+}
+
+/// An extra that is on or off: what one switch of the page changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtraFlag {
+    CopyMarkdown,
+    CopyWithoutPrompt,
+    CleanPaste,
+    PuttyMode,
+    CtrlClickHosts,
+    TabNameFromHost,
+    DimInactivePanes,
+    BlockTimestamps,
+    TabProgress,
+    VisualBell,
+    FocusFollowsMouse,
+    PaneZoom,
+    ConfirmCloseRunning,
+}
+
+impl ExtraFlag {
+    /// Turns the extra on or off in `extras`.
+    pub fn set(self, extras: &mut Extras, on: bool) {
+        let slot = match self {
+            ExtraFlag::CopyMarkdown => &mut extras.copy_markdown,
+            ExtraFlag::CopyWithoutPrompt => &mut extras.copy_without_prompt,
+            ExtraFlag::CleanPaste => &mut extras.clean_paste,
+            ExtraFlag::PuttyMode => &mut extras.putty_mode,
+            ExtraFlag::CtrlClickHosts => &mut extras.ctrl_click_hosts,
+            ExtraFlag::TabNameFromHost => &mut extras.tab_name_from_host,
+            ExtraFlag::DimInactivePanes => &mut extras.dim_inactive_panes,
+            ExtraFlag::BlockTimestamps => &mut extras.block_timestamps,
+            ExtraFlag::TabProgress => &mut extras.tab_progress,
+            ExtraFlag::VisualBell => &mut extras.visual_bell,
+            ExtraFlag::FocusFollowsMouse => &mut extras.focus_follows_mouse,
+            ExtraFlag::PaneZoom => &mut extras.pane_zoom,
+            ExtraFlag::ConfirmCloseRunning => &mut extras.confirm_close_running,
+        };
+        *slot = on;
+    }
 }
 
 const COPY_SWITCHES: [Switch; 4] = [
@@ -105,25 +145,25 @@ const COPY_SWITCHES: [Switch; 4] = [
         label: "Copy as Markdown",
         hint: "Adds “Copy as Markdown” to the menus and the palette: the selection or a command block as a Markdown code block.",
         get: |e| e.copy_markdown,
-        set: |e, on| e.copy_markdown = on,
+        flag: ExtraFlag::CopyMarkdown,
     },
     Switch {
         label: "Copy without prompts",
         hint: "Copying across command blocks leaves out the prompts and the spaces at line ends; adds “Copy command and output” to the block menu. Needs the shell integration.",
         get: |e| e.copy_without_prompt,
-        set: |e, on| e.copy_without_prompt = on,
+        flag: ExtraFlag::CopyWithoutPrompt,
     },
     Switch {
         label: "Clean up pasted text",
         hint: "Typographic quotes, dashes, special spaces and invisible characters become plain ones before pasting; a short hint says how many.",
         get: |e| e.clean_paste,
-        set: |e, on| e.clean_paste = on,
+        flag: ExtraFlag::CleanPaste,
     },
     Switch {
         label: "PuTTY mode",
         hint: "Selecting copies to the clipboard at once, a right click pastes, Shift+right click opens the menu. Includes copy on select.",
         get: |e| e.putty_mode,
-        set: |e, on| e.putty_mode = on,
+        flag: ExtraFlag::PuttyMode,
     },
 ];
 
@@ -132,7 +172,7 @@ const HOST_SWITCHES: [Switch; 1] = [
         label: "Ctrl+click on host names",
         hint: "Ctrl+click on a host name or IP address in the output opens the quick connect with it filled in; it never connects by itself. Links come first.",
         get: |e| e.ctrl_click_hosts,
-        set: |e, on| e.ctrl_click_hosts = on,
+        flag: ExtraFlag::CtrlClickHosts,
     },
 ];
 
@@ -140,21 +180,21 @@ const TAB_NAME_SWITCH: Switch = Switch {
     label: "Name tabs after the ssh host",
     hint: "A tab without a name of its own shows the host its pane is connected to (checked every few seconds).",
     get: |e| e.tab_name_from_host,
-    set: |e, on| e.tab_name_from_host = on,
+    flag: ExtraFlag::TabNameFromHost,
 };
 
 const DIM_SWITCH: Switch = Switch {
     label: "Dim inactive panes",
     hint: "In a tab with several panes, the text of the panes without the focus is dimmed.",
     get: |e| e.dim_inactive_panes,
-    set: |e, on| e.dim_inactive_panes = on,
+    flag: ExtraFlag::DimInactivePanes,
 };
 
 const TIMESTAMP_SWITCH: Switch = Switch {
     label: "Start time at command blocks",
     hint: "Shows when each command started at the right end of its prompt line, in the time zone below (the same as the performance meter's clock). Needs the shell integration.",
     get: |e| e.block_timestamps,
-    set: |e, on| e.block_timestamps = on,
+    flag: ExtraFlag::BlockTimestamps,
 };
 
 const DISPLAY_SWITCHES: [Switch; 5] = [
@@ -162,31 +202,31 @@ const DISPLAY_SWITCHES: [Switch; 5] = [
         label: "Progress in the tab",
         hint: "Programs that report their progress (OSC 9;4) show it as a thin bar in their tab.",
         get: |e| e.tab_progress,
-        set: |e, on| e.tab_progress = on,
+        flag: ExtraFlag::TabProgress,
     },
     Switch {
         label: "Visual bell",
         hint: "The bell makes the pane light up briefly (at most once a second) and marks its tab while it is in the background. No sound.",
         get: |e| e.visual_bell,
-        set: |e, on| e.visual_bell = on,
+        flag: ExtraFlag::VisualBell,
     },
     Switch {
         label: "Focus follows the mouse",
         hint: "The pane under the pointer gets the keyboard focus after a short pause.",
         get: |e| e.focus_follows_mouse,
-        set: |e, on| e.focus_follows_mouse = on,
+        flag: ExtraFlag::FocusFollowsMouse,
     },
     Switch {
         label: "Zoom panes with Ctrl+mouse wheel",
         hint: "Changes the text size of the pane under the pointer only; “Reset pane zoom” in the palette goes back.",
         get: |e| e.pane_zoom,
-        set: |e, on| e.pane_zoom = on,
+        flag: ExtraFlag::PaneZoom,
     },
     Switch {
         label: "Ask before closing running programs",
         hint: "Closing a pane, tab or window asks first when a program other than the shell still runs there.",
         get: |e| e.confirm_close_running,
-        set: |e, on| e.confirm_close_running = on,
+        flag: ExtraFlag::ConfirmCloseRunning,
     },
 ];
 
@@ -195,16 +235,12 @@ const DIM_STEP: f32 = 10.0;
 
 impl Switch {
     /// The row: label, hint and the switch.
-    fn row<'a>(&self, extras: &'a Extras) -> Element<'a, Message> {
-        let set = self.set;
+    fn row<'a>(&self, extras: &Extras) -> Element<'a, Message> {
+        let flag = self.flag;
         setting(
             tr(self.label).to_owned(),
             Some(tr(self.hint).to_owned()),
-            switch((self.get)(extras), move |on| {
-                let mut next = extras.clone();
-                set(&mut next, on);
-                Change::Extras(next)
-            }),
+            switch((self.get)(extras), move |on| Change::Extra(flag, on)),
         )
     }
 }
@@ -235,11 +271,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     hosts.push(setting(
         tr("Word boundaries for double click").to_owned(),
         Some(boundaries_hint(extras.word_boundaries).to_owned()),
-        segmented(modes, extras.word_boundaries, move |mode| {
-            let mut next = extras.clone();
-            next.word_boundaries = mode;
-            Change::Extras(next)
-        }),
+        segmented(modes, extras.word_boundaries, Change::WordBoundaries),
     ));
     if extras.word_boundaries == WordBoundaries::Custom {
         let typed = state.separators_text(extras);
@@ -251,7 +283,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
                 ",;:@=/",
                 typed,
                 |text| Message::Extras(Msg::Separators(text)),
-                Length::Fixed(crate::theme::dim::scaled(180.0)),
+                Length::Fixed(dim::scaled(180.0)),
             ),
         ));
         if !valid_separators(typed) {
@@ -276,18 +308,12 @@ fn display(settings: &Settings) -> Vec<Element<'_, Message>> {
     if extras.dim_inactive_panes {
         let strength = extras.dim_strength.clamp(DIM_MIN, DIM_MAX);
         let (down, up) = step_targets(strength as f32, DIM_STEP, DIM_MIN as f32, DIM_MAX as f32);
-        let set = move |value: f32| {
-            let mut next = extras.clone();
-            next.dim_strength = value as u32;
-            Message::Set(Change::Extras(next))
-        };
+        let set = |value: f32| Message::Set(Change::DimStrength(value as u32));
         rows.push(setting(
             tr("Strength").to_owned(),
             None,
             stepper(
-                container(text(strength.to_string()).size(dim::font_ui()))
-                    .center_x(Length::Fixed(dim::scaled(34.0)))
-                    .into(),
+                stepper_value(strength.to_string(), 34.0),
                 Some("%"),
                 down.map(set),
                 up.map(set),
@@ -359,9 +385,9 @@ mod tests {
             .chain(&DISPLAY_SWITCHES);
         for switch in switches {
             let mut extras = Extras::default();
-            (switch.set)(&mut extras, true);
+            switch.flag.set(&mut extras, true);
             assert!((switch.get)(&extras), "{}", switch.label);
-            (switch.set)(&mut extras, false);
+            switch.flag.set(&mut extras, false);
             assert_eq!(extras, Extras::default(), "{}", switch.label);
         }
     }

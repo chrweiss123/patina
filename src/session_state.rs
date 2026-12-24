@@ -577,7 +577,7 @@ impl Layout {
         }
     }
 
-    #[cfg(test)]
+    /// The number of panes of the layout.
     pub fn leaf_count(&self) -> usize {
         match self {
             Self::Pane { .. } => 1,

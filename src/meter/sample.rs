@@ -174,11 +174,12 @@ pub fn parse_net_dev(text: &str) -> Vec<(String, u64, u64)> {
 pub fn parse_diskstats(text: &str) -> Vec<(String, u64, u64)> {
     text.lines()
         .filter_map(|line| {
-            let fields: Vec<&str> = line.split_ascii_whitespace().collect();
-            let name = fields.get(2)?;
-            let read = fields.get(5)?.parse().ok()?;
-            let written = fields.get(9)?.parse().ok()?;
-            Some(((*name).to_owned(), read, written))
+            // Fields 2 (name), 5 (sectors read) and 9 (sectors written).
+            let mut fields = line.split_ascii_whitespace();
+            let name = fields.nth(2)?;
+            let read = fields.nth(2)?.parse().ok()?;
+            let written = fields.nth(3)?.parse().ok()?;
+            Some((name.to_owned(), read, written))
         })
         .collect()
 }
@@ -211,14 +212,19 @@ pub fn parse_pid_stat(text: &str) -> Option<PidStat> {
         return None;
     }
     let comm = text[open + 1..close].to_owned();
-    // After the name: state (index 0 here), ppid, … utime is field 14 of the line, index 11.
-    let fields: Vec<&str> = text[close + 1..].split_ascii_whitespace().collect();
-    let number = |index: usize| fields.get(index)?.parse::<u64>().ok();
+    // After the name: state (index 0 here), ppid, … utime is field 14 of the line, index 11;
+    // then stime (12), starttime (19) and rss (21). `nth` counts from the field after the last.
+    let mut fields = text[close + 1..].split_ascii_whitespace();
+    let mut number = |skip: usize| fields.nth(skip)?.parse::<u64>().ok();
+    let utime = number(11)?;
+    let stime = number(0)?;
+    let start = number(6)?;
+    let rss_pages = number(1)?;
     Some(PidStat {
         comm,
-        ticks: number(11)?.saturating_add(number(12)?),
-        start: number(19)?,
-        rss_pages: number(21)?,
+        ticks: utime.saturating_add(stime),
+        start,
+        rss_pages,
     })
 }
 

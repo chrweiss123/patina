@@ -223,12 +223,10 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 .iter()
                 .filter(|list| list.device_only)
                 .count();
-            if local_only > 0 {
-                preview.notices.push(fill(
-                    tr("{count} lists marked “Only on this device” stay as they are."),
-                    &[("count", &local_only.to_string())],
-                ));
-            }
+            preview.notices.extend(super::merge::count_notice(
+                tr("{count} lists marked “Only on this device” stay as they are."),
+                local_only,
+            ));
             if let Some(hosts) = &merged.hosts {
                 diff_named(
                     &current.hosts.lists,

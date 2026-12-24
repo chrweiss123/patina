@@ -26,7 +26,9 @@ fn within_limits(h: &mut Harness, pane: PaneId, what: &str) -> Result<(), String
     let until = Instant::now() + Duration::from_secs(5);
     h.pump(Duration::from_secs(6), |app, _| {
         Instant::now() >= until
-            || super::find(app, pane).is_some_and(|pane| pane.session.images().bytes() > 0)
+            || app
+                .any_pane(pane)
+                .is_some_and(|pane| pane.session.images().bytes() > 0)
     })?;
     let images = h.pane(pane).ok_or("the pane is gone")?.session.images();
     let limits = images.limits();

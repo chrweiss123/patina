@@ -25,7 +25,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Typografische Anführungszeichen, Gedankenstriche, besondere Leerzeichen und unsichtbare Zeichen werden vor dem Einfügen zu normalen Zeichen; ein kurzer Hinweis nennt die Anzahl.",
     ),
     ("1 character replaced while pasting", "1 Zeichen beim Einfügen ersetzt"),
-    ("{n} characters replaced while pasting", "{n} Zeichen beim Einfügen ersetzt"),
+    ("{count} characters replaced while pasting", "{count} Zeichen beim Einfügen ersetzt"),
     ("PuTTY mode", "PuTTY-Modus"),
     (
         "Selecting copies to the clipboard at once, a right click pastes, Shift+right click opens the menu. Includes copy on select.",

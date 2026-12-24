@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use iced::widget::{column, row, space, text};
+use iced::widget::{column, row, space};
 use iced::{Element, Length, Subscription};
 
 use crate::config::{OnStart, Settings};
@@ -19,8 +19,8 @@ use crate::i18n::{fill, tr};
 use crate::layouts::{self, LayoutId, Layouts};
 use crate::listwindow;
 use crate::settings_pages::{
-    button_of, error_hint, field, list_row, list_row_stop, muted, page, section, segmented,
-    setting, switch_with, SaveTimer,
+    after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row,
+    list_row_stop, muted, page, section, segmented, setting, switch_with, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{dim, ButtonKind};
@@ -47,6 +47,7 @@ pub enum Msg {
     ListScrolled(listwindow::View),
 }
 
+#[derive(Default)]
 pub struct State {
     /// The layout being edited: an index into the list.
     pub selected: Option<usize>,
@@ -54,9 +55,7 @@ pub struct State {
     /// goes to this layout even when the list changed meanwhile.
     editing: Option<LayoutId>,
     pub name: String,
-    /// The name field holds an edit that is not applied yet.
-    edited: bool,
-    /// When the name edit is applied.
+    /// When the name edit is applied (an edit waits while it is pending).
     pub save: SaveTimer,
     pub confirm_delete: bool,
     /// Where the box of a long list is scrolled to.
@@ -65,15 +64,7 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        Self {
-            selected: None,
-            editing: None,
-            name: String::new(),
-            edited: false,
-            save: SaveTimer::default(),
-            confirm_delete: false,
-            list_view: listwindow::View::default(),
-        }
+        Self::default()
     }
 
     /// The list box's id and the offset that shows the selected layout, if it is out of
@@ -102,7 +93,6 @@ impl State {
             .and_then(|index| settings.layouts.list.get(index));
         self.editing = layout.map(|layout| layout.id);
         self.name = layout.map(|layout| layout.name.clone()).unwrap_or_default();
-        self.edited = false;
         self.save.clear();
         self.confirm_delete = false;
     }
@@ -119,18 +109,13 @@ impl State {
                 None => self.selected = None,
             }
         }
-        if self
-            .selected
-            .is_some_and(|index| index >= settings.layouts.list.len())
-        {
-            self.selected = settings.layouts.list.len().checked_sub(1);
-        }
+        self.selected = clamp_selected(self.selected, settings.layouts.list.len());
         self.load(settings);
     }
 
     /// The settings with the pending name edit, if there is one (and it changes something).
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        if !self.save.take() || !std::mem::take(&mut self.edited) {
+        if !self.save.take() {
             return None;
         }
         let index = self.editing.and_then(|id| current.layouts.index_of(id))?;
@@ -172,15 +157,13 @@ impl State {
                 if let Some(index) = self.selected.filter(|_| self.confirm_delete) {
                     settings.layouts.remove(index);
                     // The layout that moved up takes its place, else the one before.
-                    let left = settings.layouts.list.len();
-                    self.selected = left.checked_sub(1).map(|last| index.min(last));
+                    self.selected = after_remove(index, settings.layouts.list.len());
                 }
                 self.load(&settings);
                 (settings != *current).then_some(settings)
             }
             Msg::Name(text) => {
                 self.name = text;
-                self.edited = true;
                 self.save.touch();
                 None
             }
@@ -304,6 +287,7 @@ fn list_section<'a>(state: &'a State, layouts: &'a Layouts) -> Element<'a, Messa
                 group,
                 msg(Msg::Select(index)),
                 layout.name.clone(),
+                None,
                 hint,
                 state.selected == Some(index),
             )
@@ -313,14 +297,12 @@ fn list_section<'a>(state: &'a State, layouts: &'a Layouts) -> Element<'a, Messa
     );
     let selected = state.selected.filter(|index| *index < layouts.list.len());
     let delete: Element<'a, Message> = if state.confirm_delete {
-        row![
-            text(tr("Delete this layout?")).size(dim::font_ui()),
-            action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
-            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
-        ]
-        .spacing(dim::space_m())
-        .align_y(iced::Alignment::Center)
-        .into()
+        confirm_row(
+            tr("Delete this layout?"),
+            msg(Msg::DeleteCancel),
+            tr("Delete"),
+            msg(Msg::DeleteConfirm),
+        )
     } else {
         action_button("Delete", selected.map(|_| Msg::Delete), ButtonKind::Danger)
     };

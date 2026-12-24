@@ -135,12 +135,7 @@ jobs:
             RUSTUP_INIT_SHA256="$RUSTUP_INIT_SHA256" RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
             LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 LANGUAGE=de RUSTFLAGS='-D warnings' \
             bash -euo pipefail -c '
-              curl --proto "=https" --tlsv1.2 -fsSL -o /tmp/rustup-init \
-                "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
-              echo "$RUSTUP_INIT_SHA256  /tmp/rustup-init" | sha256sum -c -
-              chmod +x /tmp/rustup-init
-              /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
-              rm /tmp/rustup-init
+              bash ci/install-rust.sh
               export PATH="$CARGO_HOME/bin:$PATH"
               cargo test --locked -- --test-threads=2
             '
@@ -167,13 +162,9 @@ jobs:
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component llvm-tools-preview && rustup default "$RUST_TOOLCHAIN"
       - name: Install cargo-llvm-cov (pinned version, verified checksum)
         run: |
-          curl -fsSL -o cov.tar.gz \
-            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz"
-          echo "$CARGO_LLVM_COV_SHA256  cov.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/tools"
-          tar -xzf cov.tar.gz -C "$RUNNER_TEMP/tools" cargo-llvm-cov
-          rm cov.tar.gz
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          bash ci/fetch-tool.sh \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz" \
+            "$CARGO_LLVM_COV_SHA256" cargo-llvm-cov
       - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run the tests with coverage
@@ -292,13 +283,9 @@ jobs:
       - name: Install cargo-deny (pinned version, verified checksum)
         run: |
           name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
-          curl -fsSL -o cargo-deny.tar.gz \
-            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${name}.tar.gz"
-          echo "$CARGO_DENY_SHA256  cargo-deny.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/tools"
-          tar -xzf cargo-deny.tar.gz -C "$RUNNER_TEMP/tools" --strip-components=1 "${name}/cargo-deny"
-          rm cargo-deny.tar.gz
-          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          bash ci/fetch-tool.sh \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${name}.tar.gz" \
+            "$CARGO_DENY_SHA256" "${name}/cargo-deny" 1
       - name: Check dependencies
         run: cargo deny --locked check
       - name: Check the dependencies of the plugin SDK and examples (permissive licences only)
@@ -317,12 +304,9 @@ jobs:
       - name: Install cargo-audit (pinned version, verified checksum)
         run: |
           name="cargo-audit-x86_64-unknown-linux-musl-v${CARGO_AUDIT_VERSION}"
-          curl -fsSL -o cargo-audit.tgz \
-            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/${name}.tgz"
-          echo "$CARGO_AUDIT_SHA256  cargo-audit.tgz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/tools"
-          tar -xzf cargo-audit.tgz -C "$RUNNER_TEMP/tools" --strip-components=1 "${name}/cargo-audit"
-          rm cargo-audit.tgz
+          bash ci/fetch-tool.sh \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv${CARGO_AUDIT_VERSION}/${name}.tgz" \
+            "$CARGO_AUDIT_SHA256" "${name}/cargo-audit" 1
       - name: Check Cargo.lock against the RustSec advisory database
         run: '"$RUNNER_TEMP/tools/cargo-audit" audit'
 
@@ -341,12 +325,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Rust (pinned rustup-init, verified checksum)
         run: |
-          curl --proto '=https' --tlsv1.2 -fsSL -o rustup-init \
-            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
-          echo "$RUSTUP_INIT_SHA256  rustup-init" | sha256sum -c -
-          chmod +x rustup-init
-          ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
-          rm rustup-init
+          bash ci/install-rust.sh
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # No cache for tag builds: a release is built from a clean tree only.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -495,6 +474,9 @@ jobs:
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: build
     runs-on: ubuntu-latest
+    outputs:
+      # Checked against the tag; the jobs after this one take it from here.
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -552,6 +534,8 @@ jobs:
     # Official image with makepkg and fakeroot (base-devel), pinned by digest like the build
     # container (archlinux:base-devel of 2026-12-22; update the digest on purpose).
     container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -564,14 +548,13 @@ jobs:
           path: packages
       - name: Build the packages (makepkg as an unprivileged user)
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           chmod +x bin/patina packaging/*.sh
           chmod -R a+rX .
           useradd -m builder
           mkdir -p out aur
-          cp packages/PKGBUILD "packages/patina-$version-x86_64-linux.tar.gz" aur/
+          cp packages/PKGBUILD "packages/patina-$VERSION-x86_64-linux.tar.gz" aur/
           chown builder out aur
-          runuser -u builder -- packaging/build-arch.sh "$version" bin/patina out
+          runuser -u builder -- packaging/build-arch.sh "$VERSION" bin/patina out
           # The AUR package from the release tarball (found next to the PKGBUILD, not downloaded).
           runuser -u builder -- sh -c 'cd aur && PKGDEST="$PWD" makepkg --nodeps --noconfirm --clean'
           for file in out/*.pkg.tar.zst aur/*.pkg.tar.zst; do
@@ -586,11 +569,10 @@ jobs:
         # repo-add needs pacman, so it runs here; without --include-sigs (pacman fetches
         # <package>.sig from the server). The symlinks patina.db and patina.files stay behind.
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           mkdir -p out-repo
           chown builder out-repo
           runuser -u builder -- repo-add -q out-repo/patina.db.tar.zst \
-            "out/patina-$version-1-x86_64.pkg.tar.zst"
+            "out/patina-$VERSION-1-x86_64.pkg.tar.zst"
           ls -la out-repo
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -701,7 +683,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             apt-utils createrepo-c rpm gnupg minisign shellcheck
       - name: Check the scripts
-        run: shellcheck packaging/repo/*.sh
+        run: shellcheck packaging/repo/*.sh ci/*.sh
       - name: The README shows the fingerprint of the repository key
         run: |
           GNUPGHOME=$(mktemp -d)
@@ -717,8 +699,9 @@ jobs:
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          version="$VERSION"
           GNUPGHOME=$(mktemp -d)
           export GNUPGHOME
           trap 'gpgconf --kill all' EXIT

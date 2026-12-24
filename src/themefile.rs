@@ -216,12 +216,7 @@ fn parse_rgb(text: &str) -> Option<Rgb> {
     if digits.len() != 6 {
         return None;
     }
-    let color = parse_hex(text)?;
-    Some(Rgb {
-        r: (color.r * 255.0).round() as u8,
-        g: (color.g * 255.0).round() as u8,
-        b: (color.b * 255.0).round() as u8,
-    })
+    parse_hex(text).map(schemes::rgb_of)
 }
 
 macro_rules! token_keys {
@@ -578,11 +573,7 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
         }
     }
     // The terminal background is the pane, the text and the cursor follow the UI unless set.
-    let opaque = |c: Color| Rgb {
-        r: (c.r * 255.0).round() as u8,
-        g: (c.g * 255.0).round() as u8,
-        b: (c.b * 255.0).round() as u8,
-    };
+    let opaque = schemes::rgb_of;
     if !terminal_set.contains("background") {
         palette.background = opaque(tokens.pane);
     }

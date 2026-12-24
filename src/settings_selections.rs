@@ -9,14 +9,16 @@
 //! settings (`broadcast.compare_outputs`, `broadcast.history_file`); clearing the history is
 //! a [`Request::ClearHistory`].
 
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, row, space, text};
 use iced::{Element, Length};
 
 use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::i18n::tr;
 use crate::overlay;
-use crate::settings_pages::{button_of, error_hint, field, muted, section, setting, switch};
+use crate::settings_pages::{
+    button_of, card_row, error_hint, field, muted, section, setting, switch,
+};
 use crate::settings_ui::{Change, Message};
 use crate::theme::{dim, ButtonKind};
 
@@ -288,11 +290,7 @@ fn selections_view(state: &State) -> Element<'_, Message> {
 }
 
 fn selection_row<'a>(state: &'a State, selection: &'a Selection) -> Element<'a, Message> {
-    let texts = column![
-        text(crate::hosts::printable(&selection.name)).size(dim::font_ui()),
-        muted(selection.summary())
-    ]
-    .spacing(dim::space_xxs());
+    let name = text(crate::hosts::printable(&selection.name)).size(dim::font_ui());
     let mut controls = row![]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
@@ -323,14 +321,7 @@ fn selection_row<'a>(state: &'a State, selection: &'a Selection) -> Element<'a, 
                 idle.then(|| msg(Msg::Delete(selection.name.clone()))),
             ));
     }
-    overlay::inset(
-        row![container(texts).width(Length::Fill), controls]
-            .spacing(dim::space_l())
-            .align_y(iced::Alignment::Center),
-    )
-    .padding([dim::scaled(10.0), dim::space_l()])
-    .width(Length::Fill)
-    .into()
+    card_row(name, selection.summary(), controls)
 }
 
 fn editor_view(editor: &Editor) -> Element<'_, Message> {

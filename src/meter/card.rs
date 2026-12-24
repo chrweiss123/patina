@@ -9,7 +9,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
-use super::history::{Point as Sample, SPAN_MS};
+use super::history::{Ring, SPAN_MS};
 use super::view::{color, glyph, label};
 use super::{sample, thresholds, Item, Proc, Shown, Snapshot};
 use crate::config::MeterSettings;
@@ -111,7 +111,7 @@ pub fn overlay<'a, M: Clone + 'a>(
 }
 
 fn content<'a, M: 'a>(
-    snapshot: &Snapshot,
+    snapshot: &'a Snapshot,
     items: &[Item],
     settings: &MeterSettings,
 ) -> Element<'a, M> {
@@ -145,7 +145,7 @@ fn content<'a, M: 'a>(
                 });
                 column![
                     Canvas::new(Sparkline {
-                        points: ring.points().copied().collect(),
+                        ring,
                         now_ms: card.now_ms,
                         fixed: percent_scale(*item),
                         limits: thresholds(settings, *item),
@@ -229,22 +229,22 @@ fn top_list<'a, M: 'a>(
 }
 
 /// The values of the last minutes as a line with the area below it.
-struct Sparkline {
-    points: Vec<Sample>,
+struct Sparkline<'a> {
+    ring: &'a Ring,
     now_ms: u32,
     /// 0 to 100 (percent); else 0 to the largest value.
     fixed: bool,
     limits: Option<(f32, f32)>,
 }
 
-impl Sparkline {
+impl Sparkline<'_> {
     fn top(&self) -> f32 {
         if self.fixed {
             return 100.0;
         }
         let ring_max = self
-            .points
-            .iter()
+            .ring
+            .points()
             .flat_map(|p| [p.value, p.second])
             .filter(|v| v.is_finite())
             .fold(0.0f32, f32::max);
@@ -252,7 +252,7 @@ impl Sparkline {
     }
 }
 
-impl<M> Program<M> for Sparkline {
+impl<M> Program<M> for Sparkline<'_> {
     type State = ();
 
     fn draw(
@@ -287,8 +287,8 @@ impl<M> Program<M> for Sparkline {
             }
         }
         let series = |second: bool| -> Vec<Point> {
-            self.points
-                .iter()
+            self.ring
+                .points()
                 .map(|p| (p.t_ms, if second { p.second } else { p.value }))
                 .filter(|(_, v)| v.is_finite())
                 .map(|(t_ms, v)| Point::new(x(t_ms), y(v)))
@@ -331,7 +331,6 @@ impl<M> Program<M> for Sparkline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::meter::history::Ring;
     use crate::meter::{CardData, Readings};
 
     /// The ring's newest value.
@@ -361,7 +360,7 @@ mod tests {
         ring.push(1000, 20.0, None);
         assert_eq!(newest(&ring), Some(20.0));
         let line = Sparkline {
-            points: ring.points().copied().collect(),
+            ring: &ring,
             now_ms: 1000,
             fixed: false,
             limits: None,

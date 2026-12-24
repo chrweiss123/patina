@@ -788,7 +788,7 @@ fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event
             .size(dim::font_ui())
             .padding([dim::scaled(1.0), dim::space_xs()])
             .width(Length::Fill)
-            .style(rename_style)
+            .style(crate::overlay::rename_input_style(dim::radius_small()))
             .into(),
         None => container(label).width(Length::Fill).clip(true).into(),
     };
@@ -994,23 +994,6 @@ fn color_mark(color: crate::session_state::TabColor, width: f32) -> Element<'sta
             ..Padding::ZERO
         })
         .into()
-}
-
-fn rename_style(_: &Theme, status: text_input::Status) -> text_input::Style {
-    let t = theme::tokens();
-    let focused = matches!(status, text_input::Status::Focused { .. });
-    text_input::Style {
-        background: Background::Color(t.fill_faint),
-        border: Border {
-            color: if focused { t.verdigris_border } else { t.line },
-            width: dim::border_width(),
-            radius: dim::radius_small().into(),
-        },
-        icon: t.text_tertiary,
-        placeholder: t.text_weak,
-        value: t.text,
-        selection: t.verdigris_soft_strong,
-    }
 }
 
 /// How far (design pixels) a dragged tab is lifted above the strip.

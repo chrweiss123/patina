@@ -161,10 +161,7 @@ pub fn lang_from_locale(locale: &str) -> Lang {
 
 /// Translates an English UI text; unknown texts and English mode return it unchanged.
 pub fn tr(text: &'static str) -> &'static str {
-    if language() == Lang::En {
-        return text;
-    }
-    german().get(text).copied().unwrap_or(text)
+    tr_in(language(), text)
 }
 
 /// The other language than the current one.

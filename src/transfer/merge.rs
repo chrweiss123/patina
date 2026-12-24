@@ -137,6 +137,30 @@ fn merge_list<T: Clone>(
     }
 }
 
+/// `base` with each of `incoming` put in place of the first entry with the same `key`, or
+/// appended when there is none.
+fn upsert_by<T>(
+    mut base: Vec<T>,
+    incoming: impl IntoIterator<Item = T>,
+    key: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (index, item) in base.iter().enumerate() {
+        at.entry(key(item)).or_insert(index);
+    }
+    for item in incoming {
+        let item_key = key(&item);
+        match at.get(&item_key) {
+            Some(&index) => base[index] = item,
+            None => {
+                at.insert(item_key, base.len());
+                base.push(item);
+            }
+        }
+    }
+    base
+}
+
 /// `template` (translated, with `{count}`) filled in, or nothing for a count of 0.
 pub(crate) fn count_notice(template: &str, count: usize) -> Option<String> {
     (count > 0).then(|| fill(template, &[("count", &count.to_string())]))
@@ -516,41 +540,14 @@ fn merge_hosts(
         .iter()
         .filter(|note| !private.contains(&lists::note_key(&note.host)));
     match mode {
-        Mode::Merge => {
-            let mut all = current.lists.clone();
-            let mut at: HashMap<String, usize> = HashMap::new();
-            for (index, list) in all.iter().enumerate() {
-                at.entry(list.name.clone()).or_insert(index);
-            }
-            for list in incoming {
-                match at.get(&list.name) {
-                    Some(&index) => all[index] = list,
-                    None => {
-                        at.insert(list.name.clone(), all.len());
-                        all.push(list);
-                    }
-                }
-            }
-            let mut notes = current.notes.clone();
-            let mut at: HashMap<String, usize> = HashMap::new();
-            for (index, note) in notes.iter().enumerate() {
-                at.entry(lists::note_key(&note.host)).or_insert(index);
-            }
-            for note in file_notes {
-                let key = lists::note_key(&note.host);
-                match at.get(&key) {
-                    Some(&index) => notes[index] = note.clone(),
-                    None => {
-                        at.insert(key, notes.len());
-                        notes.push(note.clone());
-                    }
-                }
-            }
-            HostsFile {
-                lists: all,
-                notes: lists::clean_notes(notes),
-            }
-        }
+        Mode::Merge => HostsFile {
+            lists: upsert_by(current.lists.clone(), incoming, |list| list.name.clone()),
+            notes: lists::clean_notes(upsert_by(
+                current.notes.clone(),
+                file_notes.cloned(),
+                |note| lists::note_key(&note.host),
+            )),
+        },
         Mode::Replace => {
             let mut all = incoming;
             all.extend(

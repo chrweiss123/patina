@@ -866,6 +866,16 @@ pub fn rgb_color(color: Rgb) -> Color {
     Color::from_rgb8(color.r, color.g, color.b)
 }
 
+/// An iced colour as a terminal colour (the alpha is dropped).
+pub fn rgb_of(color: Color) -> Rgb {
+    let byte = |channel: f32| (channel * 255.0).round() as u8;
+    Rgb {
+        r: byte(color.r),
+        g: byte(color.g),
+        b: byte(color.b),
+    }
+}
+
 /// Which of the contrast rules a pair of colours of a scheme breaks. Used by the tests of the
 /// built-ins and for the warning about a custom scheme (names only, no values). `ansi_to_check` selects the
 /// ANSI colours to look at (a custom scheme is only held to the ones it changed).
@@ -877,33 +887,26 @@ pub fn low_contrast(
 ) -> Vec<&'static str> {
     let mut low = Vec::new();
     let surfaces = [
-        ("window", tokens.window),
-        ("pane", tokens.pane),
-        ("card", tokens.card),
+        ("text on window", tokens.window),
+        ("text on pane", tokens.pane),
+        ("text on card", tokens.card),
     ];
     for (name, surface) in surfaces {
         if contrast_ratio(tokens.text, surface) < 4.5 {
-            low.push(match name {
-                "window" => "text on window",
-                "pane" => "text on pane",
-                _ => "text on card",
-            });
+            low.push(name);
         }
     }
-    if contrast_ratio(tokens.text_secondary, tokens.pane) < 4.5
-        || contrast_ratio(tokens.text_secondary, tokens.card) < 4.5
-    {
-        low.push("secondary text");
-    }
-    if contrast_ratio(tokens.verdigris_text, tokens.pane) < 4.5
-        || contrast_ratio(tokens.verdigris_text, tokens.card) < 4.5
-    {
-        low.push("accent text");
-    }
-    if contrast_ratio(tokens.live_text, tokens.pane) < 4.5
-        || contrast_ratio(tokens.live_text, tokens.card) < 4.5
-    {
-        low.push("warning text");
+    let fails_on_pane_or_card = |color: Color| {
+        contrast_ratio(color, tokens.pane) < 4.5 || contrast_ratio(color, tokens.card) < 4.5
+    };
+    for (name, color) in [
+        ("secondary text", tokens.text_secondary),
+        ("accent text", tokens.verdigris_text),
+        ("warning text", tokens.live_text),
+    ] {
+        if fails_on_pane_or_card(color) {
+            low.push(name);
+        }
     }
     let background = rgb_color(palette.background);
     if contrast_ratio(rgb_color(palette.foreground), background) < 4.5 {

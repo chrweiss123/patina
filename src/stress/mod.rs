@@ -314,7 +314,7 @@ impl Harness {
                 |app, event| match event {
                     Some((_, TermEvent::Title(title))) => title.starts_with(MARKER),
                     Some((id, TermEvent::Exit(_))) => id == pane,
-                    _ => find(app, pane).is_none() || Instant::now() >= until,
+                    _ => app.any_pane(pane).is_none() || Instant::now() >= until,
                 },
             )?;
         }
@@ -419,23 +419,73 @@ impl Harness {
 
     /// The pane `id`, in whichever window it is.
     pub fn pane(&self, id: PaneId) -> Option<&crate::Pane> {
-        find(&self.app, id)
+        self.app.any_pane(id)
     }
 
     /// The focused pane of the acting window.
     pub fn focused(&self) -> PaneId {
         self.app.focused().id
     }
+
+    /// The terminals (grid and scrollback: most of the memory) of the panes `ids`, held
+    /// weakly, to see that they are freed once their panes close (see [`Harness::terms_freed`]).
+    pub fn terms(&self, ids: &[PaneId]) -> Vec<(PaneId, WeakTerm)> {
+        ids.iter()
+            .filter_map(|id| {
+                self.pane(*id)
+                    .map(|pane| (*id, Arc::downgrade(&pane.session.term)))
+            })
+            .collect()
+    }
+
+    /// Closes tabs, then panes, until the acting window has one tab with one pane.
+    pub fn close_to_one_pane(&mut self) -> Result<(), String> {
+        while self.app.w.tabs.len() > 1 {
+            let before = self.app.w.tabs.len();
+            self.action(Action::CloseTab);
+            if self.app.w.tabs.len() >= before {
+                return Err("a tab did not close (a question?)".into());
+            }
+        }
+        while self.app.tab().panes.len() > 1 {
+            let before = self.app.tab().panes.len();
+            self.action(Action::ClosePane);
+            if self.app.tab().panes.len() >= before {
+                return Err("a pane did not close (a question?)".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Every closed pane's terminal of `terms` is freed within `limit` once its reader thread
+    /// has ended (a leak here would be ~25 MiB per pane, whatever the allocator keeps).
+    pub fn terms_freed(
+        &mut self,
+        terms: &[(PaneId, WeakTerm)],
+        limit: Duration,
+    ) -> Result<(), String> {
+        let kept = self.panes();
+        let until = Instant::now() + limit;
+        loop {
+            let alive = terms
+                .iter()
+                .filter(|(id, term)| !kept.contains(id) && term.strong_count() > 0)
+                .count();
+            if alive == 0 {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(format!("{alive} closed pane(s) keep their terminal alive"));
+            }
+            self.idle(Duration::from_millis(50))?;
+        }
+    }
 }
 
-/// The pane `id` of `app`, in whichever window it is.
-pub(crate) fn find(app: &App, id: PaneId) -> Option<&crate::Pane> {
-    app.windows()
-        .flat_map(|win| win.tabs.iter())
-        .flat_map(|tab| tab.panes.iter())
-        .map(|(_, pane)| pane)
-        .find(|pane| pane.id == id)
-}
+/// The terminal of a pane, held weakly.
+pub type WeakTerm = std::sync::Weak<
+    alacritty_terminal::sync::FairMutex<alacritty_terminal::term::Term<crate::session::Listener>>,
+>;
 
 /// A panic hook.
 type Hook = dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send;

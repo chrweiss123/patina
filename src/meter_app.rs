@@ -108,19 +108,8 @@ mod tests {
     use iced::keyboard::{key::Named, Key, Modifiers};
 
     use crate::test_dir::TempDir;
-    use crate::{config, meter, App, Message};
-
-    fn temp_dir(name: &str) -> TempDir {
-        TempDir::sub(name)
-    }
-
-    /// An app whose settings live in a fresh temporary config file.
-    fn app_with_config(dir: &std::path::Path) -> App {
-        let shell = crate::test_env::shell();
-        let path = dir.join("patina").join("config.toml");
-        let report = config::load_from(&path);
-        App::build(Some(shell), Some(path), report, None, true).0
-    }
+    use crate::test_env::app_with_config;
+    use crate::{meter, App, Message};
 
     fn press_escape(app: &mut App) {
         let _ = app.update(crate::test_env::key_press(
@@ -138,7 +127,7 @@ mod tests {
 
     #[test]
     fn the_meter_follows_the_setting() {
-        let dir = temp_dir("meter-setting");
+        let dir = TempDir::sub("meter-setting");
         let mut app = app_with_config(&dir);
         assert!(app.meter.is_none(), "off by default");
         assert!(app.w.meter_items.is_empty());
@@ -155,12 +144,11 @@ mod tests {
         assert!(app.meter.is_none() && !app.w.meter_card);
         assert!(app.w.meter_items.is_empty());
         assert_eq!(app.meter_cadence(), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn minimised_and_unfocused_windows_slow_down_or_pause_the_meter() {
-        let dir = temp_dir("meter-cadence");
+        let dir = TempDir::sub("meter-cadence");
         let mut app = app_with_config(&dir);
         enable(&mut app, true);
         app.w.window = Some(iced::window::Id::unique());
@@ -179,12 +167,11 @@ mod tests {
         assert_eq!(app.meter_cadence(), None);
         let _ = app.update(Message::Minimised(None));
         assert_eq!(app.meter_cadence(), None, "no answer changes nothing");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_card_opens_and_closes() {
-        let dir = temp_dir("meter-card");
+        let dir = TempDir::sub("meter-card");
         let mut app = app_with_config(&dir);
         // Off: the event does nothing.
         let _ = app.update(Message::Title(crate::titlebar::Event::OpenMeter));
@@ -201,12 +188,11 @@ mod tests {
         let _ = app.update(Message::Title(crate::titlebar::Event::OpenMeter));
         press_escape(&mut app);
         assert!(!app.w.meter_card, "Escape closes it");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn equal_values_change_nothing_and_the_tab_strip_makes_room() {
-        let dir = temp_dir("meter-values");
+        let dir = TempDir::sub("meter-values");
         let mut app = app_with_config(&dir);
         let before = app.w.strip().viewport;
         enable(&mut app, true);
@@ -227,6 +213,5 @@ mod tests {
         assert!(app.w.strip().viewport <= before);
         let space = crate::titlebar::meter_space(&app.w.meter_items, app.w.window_width);
         assert!(space > 0.0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

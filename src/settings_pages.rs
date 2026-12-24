@@ -3,9 +3,13 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
+use std::borrow::Cow;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::{button, column, container, pick_list, row, space, text, text_input};
+use iced::widget::{
+    button, column, container, pick_list, row, space, text, text_editor, text_input, Row,
+};
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription};
 
 use crate::colors::Scheme;
@@ -95,6 +99,24 @@ impl SaveTimer {
 }
 
 // ---------------------------------------------------------------------------
+// Selection of the list editors (profiles, snippets, layouts)
+// ---------------------------------------------------------------------------
+
+/// The selection after the entry at `index` was removed and `left` entries remain: the one that
+/// moved up takes its place, else the one before; none when the list is empty.
+pub(crate) fn after_remove(index: usize, left: usize) -> Option<usize> {
+    left.checked_sub(1).map(|last| index.min(last))
+}
+
+/// The selection once the list has `len` entries: one past the end becomes the last entry.
+pub(crate) fn clamp_selected(selected: Option<usize>, len: usize) -> Option<usize> {
+    match selected {
+        Some(index) if index >= len => len.checked_sub(1),
+        other => other,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Building blocks
 // ---------------------------------------------------------------------------
 
@@ -146,6 +168,11 @@ pub(crate) fn page<'a>(sections: Vec<Element<'a, Message>>) -> Element<'a, Messa
 
 pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
     overlay::hint_colored(message, theme::tokens().live_text)
+}
+
+/// A note in copper: not an error, but worth a second look (secrets, a scope that does not fit).
+pub(crate) fn note_hint<'a>(note: String) -> Element<'a, Message> {
+    overlay::hint_colored(note, theme::tokens().copper_text)
 }
 
 pub(crate) fn switch<'a>(on: bool, change: impl Fn(bool) -> Change + 'a) -> Element<'a, Message> {
@@ -346,6 +373,13 @@ pub(crate) fn value_input<'a>(
     value_input_with_submit(id, shown, on_input, Message::FieldSubmitted, width)
 }
 
+/// A read-only stepper value: `shown` centred in a slot `width` wide.
+pub(crate) fn stepper_value<'a>(shown: String, width: f32) -> Element<'a, Message> {
+    container(text(shown).size(dim::font_ui()).color(theme::tokens().text))
+        .center_x(Length::Fixed(dim::scaled(width)))
+        .into()
+}
+
 /// Like [`value_input`], with the message Enter sends.
 fn value_input_with_submit<'a>(
     id: &'static str,
@@ -385,6 +419,28 @@ pub(crate) fn field<'a>(
     focus::control(input, Spec::text(id.into()), dim::radius_button_large())
 }
 
+/// A multi-line editor `height` high (the keyboard stop `id`; Tab moves on, it never inserts
+/// a tab).
+pub(crate) fn text_area<'a>(
+    id: &'static str,
+    content: &'a text_editor::Content,
+    placeholder: Option<&'a str>,
+    height: f32,
+    on_action: impl Fn(text_editor::Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    let mut editor = text_editor(content)
+        .id(id)
+        .on_action(on_action)
+        .size(dim::font_ui())
+        .padding(dim::space_m() + dim::space_xxs())
+        .height(Length::Fixed(dim::scaled(height)))
+        .style(overlay::editor_style(dim::radius_button_large()));
+    if let Some(placeholder) = placeholder {
+        editor = editor.placeholder(placeholder);
+    }
+    focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
+}
+
 /// A dialog-sized button for settings rows.
 pub(crate) fn button_of<'a>(
     label: &str,
@@ -396,6 +452,23 @@ pub(crate) fn button_of<'a>(
         Spec::press(on_press),
         dim::radius_button(),
     )
+}
+
+/// "Question?  [Cancel] [confirm]": a delete, clear or remove that waits for its confirmation.
+pub(crate) fn confirm_row<'a>(
+    question: &str,
+    cancel: Message,
+    confirm_label: &str,
+    confirm: Message,
+) -> Element<'a, Message> {
+    row![
+        text(question.to_owned()).size(dim::font_ui()),
+        button_of(tr("Cancel"), ButtonKind::Secondary, Some(cancel)),
+        button_of(confirm_label, ButtonKind::Danger, Some(confirm)),
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// A hint line in the weak colour.
@@ -452,23 +525,32 @@ pub(crate) fn path_row<'a>(
         .into()
 }
 
-/// A row of a list on a settings page (snippets, layouts): the name, a hint at the right in
-/// the weak colour. A keyboard stop of `group`; pressing it sends `message`.
+/// A row of a list on a settings page (profiles, snippets, layouts): the name with an optional
+/// `badge` after it, a hint at the right in the weak colour. A keyboard stop of `group`;
+/// pressing it sends `message`.
 pub(crate) fn list_row<'a>(
     group: u32,
     message: Message,
     name: String,
+    badge: Option<&str>,
     hint: String,
     selected: bool,
 ) -> Element<'a, Message> {
     let t = theme::tokens();
+    let mut name = row![text(name)
+        .size(dim::font_ui())
+        .wrapping(text::Wrapping::None)]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    if let Some(badge) = badge {
+        name = name.push(
+            text(badge.to_owned())
+                .size(dim::font_caption())
+                .color(t.verdigris_text),
+        );
+    }
     let content = row![
-        container(
-            text(name)
-                .size(dim::font_ui())
-                .wrapping(text::Wrapping::None)
-        )
-        .width(Length::FillPortion(1)),
+        container(name).width(Length::FillPortion(1)),
         container(
             text(hint)
                 .size(dim::font_caption())
@@ -487,6 +569,27 @@ pub(crate) fn list_row<'a>(
         .padding([0.0, dim::scaled(10.0)])
         .style(overlay::row_style(selected, radius));
     focus::control(item, Spec::list_row(group, Some(message)), radius)
+}
+
+/// A row on an inset card (host lists, broadcast selections): the name with its details below
+/// in the weak colour, the controls at the right.
+pub(crate) fn card_row<'a>(
+    name: impl Into<Element<'a, Message>>,
+    details: String,
+    controls: Row<'a, Message>,
+) -> Element<'a, Message> {
+    overlay::inset(
+        row![
+            container(column![name.into(), muted(details)].spacing(dim::space_xxs()))
+                .width(Length::Fill),
+            controls
+        ]
+        .spacing(dim::space_l())
+        .align_y(Alignment::Center),
+    )
+    .padding([dim::scaled(10.0), dim::space_l()])
+    .width(Length::Fill)
+    .into()
 }
 
 /// The keyboard stop of a [`list_row`] that is not built (a long list, see `listwindow`).
@@ -510,6 +613,43 @@ impl<T> std::fmt::Display for Choice<T> {
 // ---------------------------------------------------------------------------
 // General
 // ---------------------------------------------------------------------------
+
+/// What the environment says about some settings, read once when the dialog opens (nothing
+/// changes these variables while Patina runs).
+pub struct Environment {
+    /// `PATINA_NO_UPDATE` switches the update check off.
+    no_update: bool,
+    /// `PATINA_NO_ANIMATIONS` switches the animations off.
+    no_animations: bool,
+    /// The log level `PATINA_LOG` forces, if any.
+    log_override: Option<LogLevelSetting>,
+    wayland: bool,
+    /// See [`blur_offered`].
+    blur_offered: bool,
+    config_path: Option<PathBuf>,
+    home: Option<PathBuf>,
+}
+
+impl Environment {
+    pub fn read() -> Self {
+        Self {
+            no_update: update_check_overridden(std::env::var("PATINA_NO_UPDATE").ok().as_deref()),
+            no_animations: crate::anim::env_disabled(
+                std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref(),
+            ),
+            log_override: crate::logging::env_overrides(),
+            wayland: crate::startup::on_wayland(),
+            blur_offered: blur_offered(),
+            config_path: crate::config::config_path(),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+        }
+    }
+
+    /// The config file as the footer of the dialog shows it.
+    pub fn config_location(&self) -> String {
+        crate::settings_ui::config_location(self.config_path.as_deref(), self.home.as_deref())
+    }
+}
 
 /// True if the environment switches the update check off no matter what the setting says.
 pub fn update_check_overridden(variable: Option<&str>) -> bool {
@@ -551,9 +691,11 @@ fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
 
 /// The row "Check for updates now": the installed version, the result of the last check (or
 /// why the button cannot be used) and the button. Usable also with the automatic check off.
-fn update_check_row<'a>(check: &crate::update_check::ManualCheck) -> Element<'a, Message> {
+fn update_check_row<'a>(
+    check: &crate::update_check::ManualCheck,
+    env_off: bool,
+) -> Element<'a, Message> {
     use crate::update_check::{blocked_hint, ManualCheck};
-    let env_off = update_check_overridden(std::env::var("PATINA_NO_UPDATE").ok().as_deref());
     let checking = *check == ManualCheck::Checking;
     let label = if checking {
         tr("Checking…")
@@ -576,6 +718,7 @@ fn update_check_row<'a>(check: &crate::update_check::ManualCheck) -> Element<'a,
 pub fn general<'a>(
     settings: &'a Settings,
     check: &crate::update_check::ManualCheck,
+    env: &Environment,
 ) -> Element<'a, Message> {
     // Language names are shown in their own language.
     let languages = vec![
@@ -583,11 +726,9 @@ pub fn general<'a>(
         (LanguageSetting::English, "English".to_owned()),
         (LanguageSetting::German, "Deutsch".to_owned()),
     ];
-    let updates_hint = update_check_overridden(std::env::var("PATINA_NO_UPDATE").ok().as_deref())
-        .then(|| {
-            tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.")
-                .to_owned()
-        });
+    let updates_hint = env.no_update.then(|| {
+        tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.").to_owned()
+    });
     page(vec![section(
         None,
         vec![
@@ -601,7 +742,7 @@ pub fn general<'a>(
                 updates_hint,
                 switch(settings.general.check_updates, Change::CheckUpdates),
             ),
-            update_check_row(check),
+            update_check_row(check, env.no_update),
             setting(
                 tr("Restore session at startup").to_owned(),
                 Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
@@ -614,19 +755,17 @@ pub fn general<'a>(
             ),
             setting(
                 tr("Animations").to_owned(),
-                animations_hint(crate::anim::env_disabled(
-                    std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref(),
-                )),
+                animations_hint(env.no_animations),
                 switch(settings.general.animations, Change::Animations),
             ),
             setting(
                 tr("Log level").to_owned(),
-                Some(log_level_hint(crate::logging::env_overrides())),
+                Some(log_level_hint(env.log_override)),
                 segmented(log_levels(), settings.general.log_level, Change::LogLevel),
             ),
         ],
     ),
-    section(Some(tr("Dropdown window")), dropdown_rows(&settings.dropdown, crate::startup::on_wayland()))])
+    section(Some(tr("Dropdown window")), dropdown_rows(&settings.dropdown, env.wayland))])
 }
 
 /// The steps of the dropdown window's height and width, in percent.
@@ -639,10 +778,7 @@ fn dropdown_rows(dropdown: &crate::config::Dropdown, wayland: bool) -> Vec<Eleme
     let percent = |value: u32, range: (u32, u32), change: fn(u32) -> Change| {
         let (down, up) = step_targets(value as f32, DROPDOWN_STEP, range.0 as f32, range.1 as f32);
         stepper(
-            container(text(value.to_string()).size(dim::font_ui()))
-                .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
-                .center_x(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
-                .into(),
+            stepper_value(value.to_string(), VALUE_WIDTH - 20.0),
             Some("%"),
             down.map(|value| Message::Set(change(value as u32))),
             up.map(|value| Message::Set(change(value as u32))),
@@ -752,6 +888,36 @@ fn font_choices(fonts: &[String], configured: Option<&str>) -> Vec<Choice<Option
             label: name.to_owned(),
         }))
         .collect()
+}
+
+/// The installed monospace fonts (read when the dialog opens) and the font list made of them.
+pub struct FontList {
+    names: Vec<String>,
+    /// `font_choices(names, None)`, built once; see [`FontList::choices`].
+    choices: Vec<Choice<Option<String>>>,
+}
+
+impl FontList {
+    pub fn new(names: Vec<String>) -> Self {
+        let choices = font_choices(&names, None);
+        Self { names, choices }
+    }
+
+    /// `font_choices(names, configured)`: the list built once, unless the configured family
+    /// is not installed (it is added) or the language changed since.
+    fn choices(&self, configured: Option<&str>) -> Cow<'_, [Choice<Option<String>>]> {
+        let missing = configured
+            .is_some_and(|name| name != BUNDLED_FAMILY && !self.names.iter().any(|n| n == name));
+        let relabelled = self
+            .choices
+            .first()
+            .is_none_or(|default| default.label != tr("Default (JetBrains Mono)"));
+        if missing || relabelled {
+            Cow::Owned(font_choices(&self.names, configured))
+        } else {
+            Cow::Borrowed(&self.choices)
+        }
+    }
 }
 
 /// The entry that shows the configured family. The bundled family written out
@@ -1031,7 +1197,7 @@ pub(crate) fn profile_scheme_pick<'a>(
     let current = choices.get(position).cloned();
     let on_change = change.clone();
     let list = pick_list(
-        choices.clone(),
+        choices,
         current,
         move |choice: Choice<Option<SchemeSetting>>| Message::Set(on_change(choice.value)),
     )
@@ -1073,13 +1239,14 @@ fn scheme_grid<'a>(group: u32, current: SchemeSetting) -> Element<'a, Message> {
 pub fn appearance<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
-    fonts: &'a [String],
+    fonts: &'a FontList,
+    env: &Environment,
 ) -> Element<'a, Message> {
     let current = settings.appearance.scheme;
     let group = focus::new_group();
     let cards = scheme_grid(group, current);
 
-    let choices = font_choices(fonts, settings.appearance.font_family.as_deref());
+    let choices = fonts.choices(settings.appearance.font_family.as_deref());
     let selected = selected_font(&choices, settings.appearance.font_family.as_deref());
     // The drop-down list needs the mouse; with the keyboard the arrow keys step through the fonts.
     let (previous, next) = font_neighbors(&choices, selected.as_ref());
@@ -1145,7 +1312,7 @@ pub fn appearance<'a>(
         ))
         .spacing(dim::space_s())
         .into(),
-        column(transparency_rows(settings))
+        column(transparency_rows(settings, env.blur_offered))
             .spacing(dim::space_s())
             .into(),
     ])
@@ -1156,7 +1323,7 @@ const OPACITY_STEP: u32 = 5;
 
 /// The "Transparency" section: the opacity of the terminal area, blur behind it, what this
 /// desktop offers, and a note while a change waits for a restart (see `theme::surface`).
-fn transparency_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
+fn transparency_rows(settings: &Settings, blur_offered: bool) -> Vec<Element<'_, Message>> {
     let percent = settings.appearance.background_opacity;
     let (down, up) = step_targets(
         percent as f32,
@@ -1164,15 +1331,8 @@ fn transparency_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
         MIN_OPACITY as f32,
         MAX_OPACITY as f32,
     );
-    let shown = container(
-        text(percent.to_string())
-            .size(dim::font_ui())
-            .align_x(Alignment::Center)
-            .width(Length::Fill),
-    )
-    .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)));
     let opacity = stepper(
-        shown.into(),
+        stepper_value(percent.to_string(), VALUE_WIDTH - 20.0),
         Some("%"),
         down.map(|value| Message::Set(Change::Opacity(value as u32))),
         up.map(|value| Message::Set(Change::Opacity(value as u32))),
@@ -1188,7 +1348,7 @@ fn transparency_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
         setting(
             tr("Blur behind the terminal").to_owned(),
             Some(
-                if blur_offered() {
+                if blur_offered {
                     tr("Available on this desktop.")
                 } else {
                     tr("Not offered by this desktop (for example GNOME or X11); only KDE Plasma on Wayland offers it.")
@@ -1445,15 +1605,8 @@ pub(crate) fn notify_steps(secs: u32) -> (Option<u32>, Option<u32>) {
 fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
     let secs = settings.notifications.finished_after_secs;
     let (down, up) = notify_steps(secs);
-    let value = container(
-        text(secs.to_string())
-            .size(dim::font_ui())
-            .color(theme::tokens().text),
-    )
-    .width(Length::Fixed(dim::scaled(VALUE_WIDTH - 20.0)))
-    .align_x(iced::alignment::Horizontal::Center);
     let delay = stepper(
-        value.into(),
+        stepper_value(secs.to_string(), VALUE_WIDTH - 20.0),
         Some("s"),
         down.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
         up.map(|value| Message::Set(Change::NotifyAfterSecs(value))),

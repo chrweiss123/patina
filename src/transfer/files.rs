@@ -264,12 +264,10 @@ fn usable_themes(dir: &Path) -> (Vec<LocalTheme>, usize) {
 /// The color scheme files to export, with a notice when some are left out.
 fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
     let (themes, left_out) = usable_themes(dir);
-    if left_out > 0 {
-        notices.push(fill(
-            tr("{count} color scheme files cannot be used and are left out."),
-            &[("count", &left_out.to_string())],
-        ));
-    }
+    notices.extend(merge::count_notice(
+        tr("{count} color scheme files cannot be used and are left out."),
+        left_out,
+    ));
     themes
 }
 
@@ -785,58 +783,10 @@ pub fn apply(
         .get(&Area::Themes)
         .cloned()
         .unwrap_or_default();
-    let mut themes = false;
-    if let (Some(changes), Some(dir)) = (&merged.themes, &sources.themes) {
-        // Only files the backup holds are written over or removed. A file of the folder that
-        // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
-        // 32, a second file of a stem) stays as it is: the merge leaves those out already;
-        // this is the last guard (the folder may have changed since).
-        let held: HashSet<&str> = held_themes.iter().map(String::as_str).collect();
-        let not_held = |file: &str| {
-            fill(
-                tr("{file} was not changed: the backup before the import does not hold it."),
-                &[("file", &shown(&dir.join(file)))],
-            )
-        };
-        let mut kept_stems: HashSet<&str> = HashSet::new();
-        for (stem, text) in &changes.write {
-            let file = format!("{stem}.toml");
-            let path = dir.join(&file);
-            if fs::symlink_metadata(&path).is_ok() && !held.contains(file.as_str()) {
-                notices.push(not_held(file.as_str()));
-                kept_stems.insert(stem.as_str());
-                continue;
-            }
-            match crate::config::write_atomic(&path, |out| out.write_all(text.as_bytes())) {
-                Ok(()) => themes = true,
-                Err(error) => notices.push(fill(
-                    tr("Could not write {file}: {error}"),
-                    &[("file", &shown(&path)), ("error", &error.to_string())],
-                )),
-            }
-        }
-        for file in &changes.remove {
-            if !held.contains(file.as_str()) {
-                notices.push(not_held(file.as_str()));
-                continue;
-            }
-            // The other ending of a stem whose file was not written stays too.
-            let stem = file.get(..file.len().saturating_sub(".toml".len()));
-            if stem.is_some_and(|stem| kept_stems.contains(stem)) {
-                continue;
-            }
-            // A file of the folder as it was just read; a link is removed, never followed.
-            let path = dir.join(file);
-            match fs::remove_file(&path) {
-                Ok(()) => themes = true,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => notices.push(fill(
-                    tr("Could not remove {file}: {error}"),
-                    &[("file", &shown(&path)), ("error", &error.to_string())],
-                )),
-            }
-        }
-    }
+    let themes = match (&merged.themes, &sources.themes) {
+        (Some(changes), Some(dir)) => write_themes(changes, dir, &held_themes, &mut notices),
+        _ => false,
+    };
     let mut hosts = None;
     if let (Some(file), Some(path)) = (merged.hosts, &sources.hosts) {
         if lists::serialize(&file).len() as u64 > lists::MAX_FILE_BYTES {
@@ -872,6 +822,67 @@ pub fn apply(
         config_copy,
         notices,
     })
+}
+
+/// Writes and removes the color scheme files of an import in `dir`; `true` if a file changed.
+/// Problems go to `notices`.
+fn write_themes(
+    changes: &merge::ThemeChanges,
+    dir: &Path,
+    held: &[String],
+    notices: &mut Vec<String>,
+) -> bool {
+    let mut changed = false;
+    // Only files the backup holds are written over or removed. A file of the folder that
+    // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
+    // 32, a second file of a stem) stays as it is: the merge leaves those out already;
+    // this is the last guard (the folder may have changed since).
+    let held: HashSet<&str> = held.iter().map(String::as_str).collect();
+    let not_held = |file: &str| {
+        fill(
+            tr("{file} was not changed: the backup before the import does not hold it."),
+            &[("file", &shown(&dir.join(file)))],
+        )
+    };
+    let mut kept_stems: HashSet<&str> = HashSet::new();
+    for (stem, text) in &changes.write {
+        let file = format!("{stem}.toml");
+        let path = dir.join(&file);
+        if fs::symlink_metadata(&path).is_ok() && !held.contains(file.as_str()) {
+            notices.push(not_held(file.as_str()));
+            kept_stems.insert(stem.as_str());
+            continue;
+        }
+        match crate::config::write_atomic(&path, |out| out.write_all(text.as_bytes())) {
+            Ok(()) => changed = true,
+            Err(error) => notices.push(fill(
+                tr("Could not write {file}: {error}"),
+                &[("file", &shown(&path)), ("error", &error.to_string())],
+            )),
+        }
+    }
+    for file in &changes.remove {
+        if !held.contains(file.as_str()) {
+            notices.push(not_held(file.as_str()));
+            continue;
+        }
+        // The other ending of a stem whose file was not written stays too.
+        let stem = file.get(..file.len().saturating_sub(".toml".len()));
+        if stem.is_some_and(|stem| kept_stems.contains(stem)) {
+            continue;
+        }
+        // A file of the folder as it was just read; a link is removed, never followed.
+        let path = dir.join(file);
+        match fs::remove_file(&path) {
+            Ok(()) => changed = true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => notices.push(fill(
+                tr("Could not remove {file}: {error}"),
+                &[("file", &shown(&path)), ("error", &error.to_string())],
+            )),
+        }
+    }
+    changed
 }
 
 #[cfg(test)]

@@ -29,8 +29,9 @@ use crate::i18n::{count_text, fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, page, range_hint, section, segmented, segmented_of, setting,
-    step_targets, stepper, switch, switch_with, value_input, SaveTimer,
+    button_of, card_row, confirm_row, error_hint, field, muted, page, range_hint, section,
+    segmented, segmented_of, setting, step_targets, stepper, stepper_value, switch, switch_with,
+    text_area, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
@@ -235,6 +236,10 @@ pub struct State {
     commands_edited: bool,
     pub sample: String,
     pub commands: text_editor::Content,
+    /// The commands editor parsed after every change of its text (see `commands_from_text`),
+    /// and whether that is the default list.
+    commands_parsed: (Vec<String>, bool),
+    commands_default: bool,
     /// When the pattern, folder and command edits are applied.
     pub save: SaveTimer,
     /// `Ok(entries)`, or the error of reading the history.
@@ -283,6 +288,8 @@ impl State {
             commands_edited: false,
             sample: SAMPLE_HOST.to_owned(),
             commands: text_editor::Content::new(),
+            commands_parsed: (Vec::new(), false),
+            commands_default: config::default_confirm_commands().is_empty(),
             save: SaveTimer::default(),
             history_count: Ok(0),
             confirm_clear: false,
@@ -302,6 +309,12 @@ impl State {
         }
     }
 
+    /// Parses the commands editor anew (after every change of its text).
+    fn parse_commands(&mut self) {
+        self.commands_parsed = commands_from_text(&self.commands.text());
+        self.commands_default = self.commands_parsed.0 == config::default_confirm_commands();
+    }
+
     /// `hosts.toml` (`None` in tests).
     pub fn lists_path(&self) -> Option<&Path> {
         self.lists_path.as_deref()
@@ -316,6 +329,7 @@ impl State {
         self.pattern = settings.broadcast.live_pattern.clone();
         self.commands =
             text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
+        self.parse_commands();
         self.confirm_clear = false;
         self.history_cleared = false;
         self.history_error = None;
@@ -361,6 +375,7 @@ impl State {
             self.commands = text_editor::Content::with_text(&commands_text(
                 &settings.broadcast.confirm_commands,
             ));
+            self.parse_commands();
         }
     }
 
@@ -429,6 +444,7 @@ impl State {
                 let edit = action.is_edit();
                 self.commands.perform(action);
                 if edit {
+                    self.parse_commands();
                     self.commands_edited = true;
                     self.save.touch();
                 }
@@ -438,6 +454,7 @@ impl State {
                 self.commands = text_editor::Content::with_text(&commands_text(
                     &config::default_confirm_commands(),
                 ));
+                self.parse_commands();
                 self.commands_edited = true;
                 self.save.touch();
                 self.flush(current)
@@ -738,10 +755,6 @@ impl ListEditor {
 // View
 // ---------------------------------------------------------------------------
 
-fn muted<'a>(content: String) -> Element<'a, Message> {
-    overlay::hint(content)
-}
-
 fn msg(msg: Msg) -> Message {
     Message::Hosts(msg)
 }
@@ -753,14 +766,6 @@ fn action_button<'a>(
     kind: ButtonKind,
 ) -> Element<'a, Message> {
     button_of(tr(label), kind, on_press.map(msg))
-}
-
-/// A multi-line editor as a control of the keyboard focus (Tab moves on, it never inserts a tab).
-fn editor_control<'a>(
-    id: &'static str,
-    editor: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
@@ -902,9 +907,6 @@ pub(crate) fn recording_rows<'a>(
     } else {
         days.to_string()
     };
-    let value = container(text(shown).size(dim::font_ui()).color(theme::tokens().text))
-        .width(Length::Fixed(dim::scaled(KEEP_DAYS_VALUE_WIDTH)))
-        .align_x(iced::alignment::Horizontal::Center);
     rows.push(setting(
         tr("Delete recordings after").to_owned(),
         Some(
@@ -912,7 +914,7 @@ pub(crate) fn recording_rows<'a>(
                 .to_owned(),
         ),
         stepper(
-            value.into(),
+            stepper_value(shown, KEEP_DAYS_VALUE_WIDTH),
             (days > 0).then(|| tr("days")),
             down.map(|value| Message::Set(Change::RecordingKeepDays(value))),
             up.map(|value| Message::Set(Change::RecordingKeepDays(value))),
@@ -982,8 +984,8 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
         tester.into(),
     ));
 
-    let (commands, too_long) = commands_from_text(&state.commands.text());
-    let is_default = commands == config::default_confirm_commands();
+    let (commands, too_long) = (&state.commands_parsed.0, state.commands_parsed.1);
+    let is_default = state.commands_default;
     let status = if commands.is_empty() {
         tr("No confirmation on live hosts.").to_owned()
     } else {
@@ -995,15 +997,12 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
             tr("One per line. Options may come in any order; sudo and the like are ignored.")
                 .to_owned()
         ),
-        editor_control(
+        text_area(
             "commands",
-            text_editor(&state.commands)
-                .id("commands")
-                .on_action(|action| msg(Msg::Commands(action)))
-                .size(dim::font_ui())
-                .padding(dim::space_m() + dim::space_xxs())
-                .height(Length::Fixed(dim::scaled(COMMANDS_HEIGHT)))
-                .style(overlay::editor_style(dim::radius_button_large())),
+            &state.commands,
+            None,
+            COMMANDS_HEIGHT,
+            |action| msg(Msg::Commands(action))
         ),
         row![
             muted(status),
@@ -1050,18 +1049,12 @@ fn history_section<'a>(state: &'a State) -> Element<'a, Message> {
             Ok(count) => count_text(*count, "Clear 1 entry?", "Clear {count} entries?"),
             Err(_) => tr("Clear the history?").to_owned(),
         };
-        row![
-            text(question).size(dim::font_ui()),
-            action_button(
-                "Cancel",
-                Some(Msg::ClearHistoryCancel),
-                ButtonKind::Secondary
-            ),
-            action_button("Clear", Some(Msg::ClearHistoryConfirm), ButtonKind::Danger),
-        ]
-        .spacing(dim::space_m())
-        .align_y(iced::Alignment::Center)
-        .into()
+        confirm_row(
+            &question,
+            msg(Msg::ClearHistoryCancel),
+            tr("Clear"),
+            msg(Msg::ClearHistoryConfirm),
+        )
     } else {
         let empty = state.history_count == Ok(0);
         action_button(
@@ -1212,7 +1205,6 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
     if list.device_only {
         name = name.push(overlay::tag(tr("This device"), theme::PillKind::Neutral));
     }
-    let texts = column![name, muted(details)].spacing(dim::space_xxs());
     let mut controls = row![]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
@@ -1222,14 +1214,7 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
     for (label, on_press, kind) in list_row_actions(state, list) {
         controls = controls.push(action_button(label, on_press, kind));
     }
-    overlay::inset(
-        row![container(texts).width(Length::Fill), controls]
-            .spacing(dim::space_l())
-            .align_y(iced::Alignment::Center),
-    )
-    .padding([dim::scaled(10.0), dim::space_l()])
-    .width(Length::Fill)
-    .into()
+    card_row(name, details, controls)
 }
 
 /// The user of a list: no user, the own login name or a name (the field, inert otherwise).
@@ -1280,18 +1265,14 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
             list_user_control(editor, own)
         ),
         text(tr("Hosts")).size(dim::font_ui()),
-        editor_control(
+        text_area(
             "list-hosts",
-            text_editor(&editor.hosts)
-                .id("list-hosts")
-                .placeholder(tr(
-                    "One per line, or separated by spaces or commas; user@host gives a host its own user"
-                ))
-                .on_action(|action| msg(Msg::EditorHosts(action)))
-                .size(dim::font_ui())
-                .padding(dim::space_m() + dim::space_xxs())
-                .height(Length::Fixed(dim::scaled(LIST_HOSTS_HEIGHT)))
-                .style(overlay::editor_style(dim::radius_button_large())),
+            &editor.hosts,
+            Some(tr(
+                "One per line, or separated by spaces or commas; user@host gives a host its own user"
+            )),
+            LIST_HOSTS_HEIGHT,
+            |action| msg(Msg::EditorHosts(action)),
         ),
         muted(fill(
             tr("Valid hosts: {count}"),
@@ -1362,16 +1343,12 @@ fn notes_section<'a>(state: &'a State) -> Element<'a, Message> {
             tr("One note per line: the host name, then the note (at most 120 characters). It is shown beside the host.")
                 .to_owned(),
         ),
-        editor_control(
+        text_area(
             "host-notes",
-            text_editor(&state.notes)
-                .id("host-notes")
-                .placeholder(tr("web01 Primary web server"))
-                .on_action(|action| msg(Msg::NotesEdit(action)))
-                .size(dim::font_ui())
-                .padding(dim::space_m() + dim::space_xxs())
-                .height(Length::Fixed(dim::scaled(NOTES_HEIGHT)))
-                .style(overlay::editor_style(dim::radius_button_large())),
+            &state.notes,
+            Some(tr("web01 Primary web server")),
+            NOTES_HEIGHT,
+            |action| msg(Msg::NotesEdit(action)),
         ),
     ];
     let parsed = &state.notes_parsed;

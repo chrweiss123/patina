@@ -27,8 +27,8 @@ use crate::plugin::secret::{SecretError, SecretText};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::settings_pages::{
-    button_of, error_hint, field_button, muted, page, path_field_padding_y, path_row, section,
-    setting, switch, switch_with,
+    button_of, confirm_row, error_hint, field_button, muted, page, path_field_padding_y, path_row,
+    section, setting, switch, switch_with,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -1230,14 +1230,12 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
         tr("Remove this plugin?")
     };
     let remove: Element<'a, Message> = if state.confirm_remove {
-        row![
-            text(question.to_owned()).size(dim::font_ui()),
-            action_button(tr("Cancel"), Some(Msg::RemoveCancel), ButtonKind::Secondary),
-            action_button(tr("Remove"), Some(Msg::RemoveConfirm), ButtonKind::Danger),
-        ]
-        .spacing(dim::space_m())
-        .align_y(Alignment::Center)
-        .into()
+        confirm_row(
+            question,
+            msg(Msg::RemoveCancel),
+            tr("Remove"),
+            msg(Msg::RemoveConfirm),
+        )
     } else {
         action_button(tr("Remove"), Some(Msg::Remove), ButtonKind::Danger)
     };
@@ -1343,22 +1341,12 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
         );
     } else if matches!(secret.status, TokenStatus::Set | TokenStatus::Locked) {
         let remove: Element<'a, Message> = if state.confirm_token_remove {
-            row![
-                text(tr("Remove the token from the keyring?").to_owned()).size(dim::font_ui()),
-                action_button(
-                    tr("Cancel"),
-                    Some(Msg::TokenRemoveCancel),
-                    ButtonKind::Secondary
-                ),
-                action_button(
-                    tr("Remove token"),
-                    Some(Msg::TokenRemoveConfirm),
-                    ButtonKind::Danger
-                ),
-            ]
-            .spacing(dim::space_m())
-            .align_y(Alignment::Center)
-            .into()
+            confirm_row(
+                tr("Remove the token from the keyring?"),
+                msg(Msg::TokenRemoveCancel),
+                tr("Remove token"),
+                msg(Msg::TokenRemoveConfirm),
+            )
         } else {
             action_button(
                 tr("Remove token"),

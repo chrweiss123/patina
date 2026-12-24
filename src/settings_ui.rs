@@ -204,8 +204,12 @@ pub enum Change {
     SnippetLocal(usize, bool),
     /// What the first window opens at start.
     OnStart(crate::config::OnStart),
-    /// All extras at once (each switch sends the whole set with its one change).
-    Extras(crate::extras::Extras),
+    /// One on/off extra.
+    Extra(settings_extras::ExtraFlag, bool),
+    /// How a double click finds the ends of a word.
+    WordBoundaries(crate::extras::WordBoundaries),
+    /// How much the panes without the focus are dimmed, in percent.
+    DimStrength(u32),
     /// The master switch of the plugins.
     PluginsEnabled(bool),
 }
@@ -274,7 +278,9 @@ impl Change {
                 }
             }
             Change::OnStart(value) => settings.general.on_start = value,
-            Change::Extras(value) => settings.extras = value,
+            Change::Extra(flag, on) => flag.set(&mut settings.extras, on),
+            Change::WordBoundaries(value) => settings.extras.word_boundaries = value,
+            Change::DimStrength(value) => settings.extras.dim_strength = value,
             Change::PluginsEnabled(value) => settings.plugins.enabled = value,
         }
         settings.clamped()
@@ -369,7 +375,9 @@ pub struct State {
     pub focus: focus::Ring,
     pub edits: Edits,
     /// Installed monospace fonts (read when the dialog opens).
-    pub fonts: Vec<String>,
+    pub fonts: settings_pages::FontList,
+    /// What the environment says about some settings (read when the dialog opens).
+    env: settings_pages::Environment,
     /// State of the shortcut editor page (capture mode, last error).
     pub keys: settings_keys::State,
     /// State of the "Hosts & Broadcast" page (text being edited, host lists, history).
@@ -407,7 +415,8 @@ impl State {
             // The category list has the focus first; the ring shows after the first key.
             focus: focus::Ring::starting_at(0),
             edits: Edits::default(),
-            fonts: crate::fonts::installed_monospace(),
+            fonts: settings_pages::FontList::new(crate::fonts::installed_monospace()),
+            env: settings_pages::Environment::read(),
             keys: settings_keys::State::default(),
             hosts,
             profiles: settings_profiles::State::new(),
@@ -425,24 +434,25 @@ impl State {
     /// The settings with the text edits of the pages that are still pending (the hosts page's,
     /// then the profiles page's, the snippets page's and the layouts page's), if any.
     fn flush_pending(&mut self, current: &Settings) -> Option<Settings> {
-        let hosts = self.hosts.flush(current);
-        let profiles = self.profiles.flush(hosts.as_ref().unwrap_or(current));
-        let base = profiles.as_ref().or(hosts.as_ref()).unwrap_or(current);
-        let snippets = self.snippets.flush(base);
-        let base = snippets.as_ref().unwrap_or(base);
-        let layouts = self.layouts.flush(base);
-        let base = layouts.as_ref().unwrap_or(base);
-        let meter = self.meter.flush(base);
-        let base = meter.as_ref().unwrap_or(base);
-        let extras = self.extras.flush(base);
-        let pages = extras
-            .or(meter)
-            .or(layouts)
-            .or(snippets)
-            .or(profiles)
-            .or(hosts);
-        let scale = self.commit_ui_scale(pages.as_ref().unwrap_or(current));
-        scale.or(pages)
+        /// One flush on top of the previous ones: it sees their result, the latest one wins.
+        fn step(
+            out: &mut Option<Settings>,
+            current: &Settings,
+            flush: impl FnOnce(&Settings) -> Option<Settings>,
+        ) {
+            if let Some(next) = flush(out.as_ref().unwrap_or(current)) {
+                *out = Some(next);
+            }
+        }
+        let mut out = None;
+        step(&mut out, current, |s| self.hosts.flush(s));
+        step(&mut out, current, |s| self.profiles.flush(s));
+        step(&mut out, current, |s| self.snippets.flush(s));
+        step(&mut out, current, |s| self.layouts.flush(s));
+        step(&mut out, current, |s| self.meter.flush(s));
+        step(&mut out, current, |s| self.extras.flush(s));
+        step(&mut out, current, |s| self.commit_ui_scale(s));
+        out
     }
 
     /// Applies the number typed into the interface size field, if any: the settings with it, or
@@ -512,27 +522,19 @@ impl State {
                 if changed {
                     // Leaving the shortcut page ends a running key capture.
                     self.keys = settings_keys::State::default();
-                    if category == Category::Hosts {
-                        self.hosts.open(flushed.as_ref().unwrap_or(current));
-                        self.selections.reopen();
-                    }
-                    if category == Category::Profiles {
-                        self.profiles.open(flushed.as_ref().unwrap_or(current));
-                    }
-                    if category == Category::Snippets {
-                        self.snippets.open(flushed.as_ref().unwrap_or(current));
-                    }
-                    if category == Category::Layouts {
-                        self.layouts.open(flushed.as_ref().unwrap_or(current));
-                    }
-                    if category == Category::Meter {
-                        self.meter.open(flushed.as_ref().unwrap_or(current));
-                    }
-                    if category == Category::Extras {
-                        self.extras.open();
-                    }
-                    if category == Category::Transfer {
-                        self.transfer.open(self.hosts.lists_path());
+                    let base = flushed.as_ref().unwrap_or(current);
+                    match category {
+                        Category::Hosts => {
+                            self.hosts.open(base);
+                            self.selections.reopen();
+                        }
+                        Category::Profiles => self.profiles.open(base),
+                        Category::Snippets => self.snippets.open(base),
+                        Category::Layouts => self.layouts.open(base),
+                        Category::Meter => self.meter.open(base),
+                        Category::Extras => self.extras.open(),
+                        Category::Transfer => self.transfer.open(self.hosts.lists_path()),
+                        _ => {}
                     }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
@@ -548,18 +550,7 @@ impl State {
                 }
                 // Pending text edits go along, so this change does not undo them.
                 let base = self.flush_pending(current);
-                let base = base.as_ref().unwrap_or(current);
-                let change = match change {
-                    // The extras controls send all extras as the page showed them; the word
-                    // separators being typed (just flushed into `base`) are not in that copy.
-                    Change::Extras(mut next) => {
-                        next.word_separators
-                            .clone_from(&base.extras.word_separators);
-                        Change::Extras(next)
-                    }
-                    change => change,
-                };
-                Outcome::Apply(change.applied_to(base))
+                Outcome::Apply(change.applied_to(base.as_ref().unwrap_or(current)))
             }
             Message::Hosts(msg) => self
                 .hosts
@@ -787,9 +778,9 @@ impl State {
         focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
             let page: Element<'a, Message> = match self.category {
-                Category::General => settings_pages::general(settings, update_check),
+                Category::General => settings_pages::general(settings, update_check, &self.env),
                 Category::Appearance => {
-                    settings_pages::appearance(settings, &self.edits, &self.fonts)
+                    settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
                 }
                 Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
                 Category::Meter => settings_meter::view(&self.meter, settings),
@@ -860,13 +851,7 @@ impl State {
             .align_y(Alignment::Center);
             let footer = overlay::hint(fill(
                 tr("Changes apply immediately and are saved to {path}"),
-                &[(
-                    "path",
-                    &config_location(
-                        crate::config::config_path().as_deref(),
-                        std::env::var_os("HOME").as_deref().map(Path::new),
-                    ),
-                )],
+                &[("path", &self.env.config_location())],
             ));
             let content = column![title, body, footer]
                 .spacing(dim::space_xxl())
@@ -1078,18 +1063,15 @@ mod tests {
         let mut state = State::new();
         let mut current = Settings::default();
         current.extras.word_boundaries = crate::extras::WordBoundaries::Custom;
-        // Typed, and within the pause a switch of the same page (its copy has the old text).
+        // Typed, and within the pause a switch of the same page.
         let typed = state.update(
             Message::Extras(settings_extras::Msg::Separators(",;".into())),
             &current,
             &Keymap::default(),
         );
         assert!(matches!(typed, Outcome::Nothing), "{typed:?}");
-        let switched = crate::extras::Extras {
-            visual_bell: true,
-            ..current.extras.clone()
-        };
-        let applied = apply(&mut state, Message::Set(Change::Extras(switched)), &current);
+        let switched = Change::Extra(settings_extras::ExtraFlag::VisualBell, true);
+        let applied = apply(&mut state, Message::Set(switched), &current);
         assert_eq!(applied.extras.word_separators, ",;");
         assert!(applied.extras.visual_bell);
     }
@@ -1267,11 +1249,16 @@ mod tests {
                 Box::new(|s| s.broadcast.compare_outputs = false),
             ),
             (
-                Change::Extras(crate::extras::Extras {
-                    putty_mode: true,
-                    ..crate::extras::Extras::default()
-                }),
+                Change::Extra(settings_extras::ExtraFlag::PuttyMode, true),
                 Box::new(|s| s.extras.putty_mode = true),
+            ),
+            (
+                Change::WordBoundaries(crate::extras::WordBoundaries::Hosts),
+                Box::new(|s| s.extras.word_boundaries = crate::extras::WordBoundaries::Hosts),
+            ),
+            (
+                Change::DimStrength(70),
+                Box::new(|s| s.extras.dim_strength = 70),
             ),
         ];
         for (change, expected) in cases {
