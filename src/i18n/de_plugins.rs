@@ -374,8 +374,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("pane {id}", "Pane {id}"),
     ("{count}×", "{count}×"),
     (
-        "What plugins did and what was refused, without any content: no text, no screen, no host names. Times in UTC.",
-        "Was Plugins getan haben und was abgelehnt wurde, ohne Inhalte: kein Text, kein Bildschirm, keine Hostnamen. Zeiten in UTC.",
+        "What plugins did and what was refused, without any content: no text, no screen, no ssh hosts; network requests with server, status and size. Times in UTC.",
+        "Was Plugins getan haben und was abgelehnt wurde, ohne Inhalte: kein Text, kein Bildschirm, keine ssh-Hosts; Netzwerkanfragen mit Server, Status und Größe. Zeiten in UTC.",
     ),
     ("Nothing yet.", "Noch nichts."),
     ("Activity", "Aktivität"),

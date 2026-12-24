@@ -255,6 +255,18 @@ pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<
         .into()
 }
 
+/// A small round label in the caption size ("Running", "Powerful plugin", "Check").
+pub fn pill<'a, M: 'a>(label: &str, kind: PillKind) -> Element<'a, M> {
+    container(
+        text(label.to_owned())
+            .size(dim::font_caption())
+            .font(fonts::UI_SEMIBOLD),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(kind))
+    .into()
+}
+
 /// A square-ish source tag at the end of a list row ("List", "History").
 pub fn tag<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
     container(text(label).size(dim::font_caption()))
@@ -619,6 +631,45 @@ pub fn labeled<'a, M: 'a>(
         field.into()
     ]
     .spacing(dim::space_xs())
+    .into()
+}
+
+/// A pill that is a button (the broadcast pill of a pane, a pane's chip or mark of the
+/// comparison): hovering strengthens its fill a little, so it reads as a button.
+pub fn pill_button<'a, M: Clone + 'a>(
+    label: impl IntoFragment<'a>,
+    kind: PillKind,
+    message: M,
+) -> Element<'a, M> {
+    button(
+        text(label)
+            .size(dim::font_caption())
+            .font(fonts::UI_SEMIBOLD)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding(theme::pill_padding())
+    .on_press(message)
+    .style(move |_theme, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (background, text_color) = theme::pill_colors(kind);
+        let background = if hovered {
+            Color {
+                a: (background.a * 1.7).min(1.0),
+                ..background
+            }
+        } else {
+            background
+        };
+        button::Style {
+            background: Some(Background::Color(background)),
+            text_color,
+            border: Border {
+                radius: dim::radius_pill().into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    })
     .into()
 }
 

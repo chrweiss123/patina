@@ -1,0 +1,14 @@
+# A consumer plugin: reads the channel "alarms" of the example "alarm-feed", shows the open
+# alarms as a hint in the header and offers their hosts in quick connect. It needs neither the
+# network nor a token: the user approves the channel it reads.
+api = 2
+name = "alarm-hint"
+version = "0.1.0"
+title = "Alarm hint"
+title_de = "Alarm-Hinweis"
+author = "Patina examples"
+description = "Shows the open alarms that alarm-feed publishes as a hint in the header and offers their hosts in quick connect."
+description_de = "Zeigt die offenen Alarme, die alarm-feed veröffentlicht, als Hinweis in der Kopfzeile und bietet ihre Hosts in der Schnellwahl an."
+rights = ["channel.read", "status", "hosts"]
+reads = ["alarm-feed.alarms"]
+status_interval = 30

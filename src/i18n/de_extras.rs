@@ -31,16 +31,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Selecting copies to the clipboard at once, a right click pastes, Shift+right click opens the menu. Includes copy on select.",
         "Markieren kopiert sofort in die Zwischenablage, Rechtsklick fügt ein, Umschalt+Rechtsklick öffnet das Menü. Schließt „Beim Markieren kopieren“ ein.",
     ),
-    // Hosts and groups
-    ("Copy host names of a group", "Hostnamen einer Gruppe kopieren"),
-    (
-        "Adds “Copy host names” to the menu of a group's tabs: one per line, without the panes left out of the broadcast.",
-        "Ergänzt „Hostnamen kopieren“ im Menü der Tabs einer Gruppe: einer pro Zeile, ohne die vom Broadcast ausgenommenen Panes.",
-    ),
-    ("Copy host names", "Hostnamen kopieren"),
-    ("Host names copied: {n}", "{n} Hostnamen kopiert"),
-    ("Host name copied", "1 Hostname kopiert"),
-    ("No host names to copy", "Keine Hostnamen zum Kopieren"),
+    // Hosts
     ("Ctrl+click on host names", "Strg+Klick auf Hostnamen"),
     (
         "Ctrl+click on a host name or IP address in the output opens the quick connect with it filled in; it never connects by itself. Links come first.",

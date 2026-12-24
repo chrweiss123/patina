@@ -60,7 +60,7 @@ pub const MAX_CONFIRM_COMMANDS: usize = 100;
 /// Larger files are not read at all.
 pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
 /// Limits that keep a hostile or broken file from blowing up memory or the notice bar.
-const MAX_KEY_ENTRIES: usize = 256;
+pub(crate) const MAX_KEY_ENTRIES: usize = 256;
 pub(crate) const MAX_TEXT_LEN: usize = 200;
 const MAX_NOTICES: usize = 20;
 /// How often the file is checked for outside changes.
@@ -226,6 +226,10 @@ pub struct MeterSettings {
     pub clock: crate::clock::ClockZone,
     /// Patterns (`*`, `?`) of the interfaces that count as VPN.
     pub vpn_interfaces: Vec<String>,
+    /// Also count tun/tap and WireGuard interfaces as VPN, whatever their name.
+    pub vpn_by_type: bool,
+    /// Display names of VPN tunnels (this computer only, never exported).
+    pub vpn_names: Vec<VpnName>,
     /// Patterns of the interfaces the network value adds up (empty: the physical ones).
     pub net_interfaces: Vec<String>,
     /// The disk of the disk rate (`nvme0n1`; empty: all physical disks).
@@ -270,6 +274,8 @@ impl Default for MeterSettings {
             items: crate::meter::DEFAULT_ITEMS.map(String::from).to_vec(),
             clock: crate::clock::ClockZone::Utc,
             vpn_interfaces: DEFAULT_VPN_INTERFACES.map(String::from).to_vec(),
+            vpn_by_type: true,
+            vpn_names: Vec::new(),
             net_interfaces: Vec::new(),
             disk_device: String::new(),
             mount: "/".to_owned(),
@@ -287,9 +293,59 @@ impl MeterSettings {
         self.items.truncate(crate::meter::MAX_ITEMS);
         self.vpn_interfaces.truncate(MAX_METER_PATTERNS);
         self.net_interfaces.truncate(MAX_METER_PATTERNS);
+        self.vpn_names.retain(VpnName::usable);
+        self.vpn_names.truncate(MAX_VPN_NAMES);
         self.thresholds.truncate(crate::meter::Item::ALL.len());
         self
     }
+}
+
+/// The most VPN display names, and the most characters of one.
+pub const MAX_VPN_NAMES: usize = 16;
+pub const MAX_VPN_NAME_CHARS: usize = 16;
+
+/// A display name of VPN tunnels: the meter shows interfaces matching `pattern` as `name`
+/// (`meter.vpn_names = ["wg0=Firma"]`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct VpnName {
+    /// An interface name, or a pattern with `*` and `?`.
+    pub pattern: String,
+    pub name: String,
+}
+
+impl VpnName {
+    /// `pattern=name` (split at the first `=`, both parts trimmed); `None` if a part cannot be
+    /// used.
+    pub fn parse(entry: &str) -> Option<Self> {
+        let (pattern, name) = entry.split_once('=')?;
+        let entry = Self {
+            pattern: pattern.trim().to_owned(),
+            name: name.trim().to_owned(),
+        };
+        entry.usable().then_some(entry)
+    }
+
+    /// Both parts are usable as they are.
+    fn usable(&self) -> bool {
+        vpn_pattern_ok(&self.pattern) && vpn_name_ok(&self.name) && self.name.trim() == self.name
+    }
+}
+
+/// An interface name or pattern for a display name: interface characters, `*` and `?`.
+pub(crate) fn vpn_pattern_ok(pattern: &str) -> bool {
+    !pattern.is_empty()
+        && pattern.len() <= MAX_METER_NAME
+        && pattern
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'*' | b'?'))
+}
+
+/// A display name the meter can show: 1 to [`MAX_VPN_NAME_CHARS`] characters after trimming,
+/// none that is a control character or hides or reorders text.
+pub(crate) fn vpn_name_ok(name: &str) -> bool {
+    let name = name.trim();
+    (1..=MAX_VPN_NAME_CHARS).contains(&name.chars().count())
+        && !name.chars().any(crate::cleantext::is_hidden)
 }
 
 /// A name the meter may use as an interface pattern, device, sensor or card: short, no
@@ -298,11 +354,13 @@ pub(crate) fn meter_name_ok(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_METER_NAME && !text.chars().any(char::is_control)
 }
 
-/// Desktop notifications for long commands that finish out of sight (see `notify.rs`).
+/// Notices for long commands that finish out of sight (see `notify.rs` and `done_notice.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notifications {
-    /// Notify when a long command finishes while its pane is not visible or the window is not focused.
+    /// A notice in Patina and a tab mark when a long command finishes where it cannot be seen.
     pub enabled: bool,
+    /// Also a desktop notification (`notify-send`); only acts while `enabled` is on. Off by default.
+    pub desktop: bool,
     /// A command counts as long when it ran at least this many seconds
     /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
     pub finished_after_secs: u32,
@@ -312,6 +370,7 @@ impl Default for Notifications {
     fn default() -> Self {
         Self {
             enabled: true,
+            desktop: false,
             finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
         }
     }
@@ -413,6 +472,12 @@ pub struct Broadcast {
     /// Command prefixes that need a confirmation on live hosts (see `guard::dangerous`).
     /// Empty: no confirmation.
     pub confirm_commands: Vec<String>,
+    /// The commands of the broadcast input line are also kept in a file (see
+    /// `broadcast_history`), so the history survives a restart. Off: memory only.
+    pub history_file: bool,
+    /// After a command of the broadcast input line to two panes or more, their outputs are
+    /// collected (in memory) and compared (see `compare.rs`).
+    pub compare_outputs: bool,
 }
 
 /// How the panes of an opened group are arranged.
@@ -609,6 +674,8 @@ impl Default for Broadcast {
             groups_default: true,
             live_pattern: DEFAULT_LIVE_PATTERN.to_owned(),
             confirm_commands: default_confirm_commands(),
+            history_file: false,
+            compare_outputs: true,
         }
     }
 }
@@ -1102,8 +1169,13 @@ fn shown_name(text: &str) -> String {
 
 /// Where invalid values take their fallback from: `base`.
 fn parse_onto(text: &str, base: &Settings) -> Parsed {
+    parse_from(text, base, Settings::default())
+}
+
+/// [`parse_onto`], with `out` as the settings that keys the text does not have keep.
+fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
     let mut reader = Reader {
-        out: Settings::default(),
+        out,
         base,
         notices: Vec::new(),
         seen: HashSet::new(),
@@ -1530,6 +1602,11 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.notifications.enabled);
                 true
             }
+            ("notifications", "desktop") => {
+                self.out.notifications.desktop =
+                    self.boolean(&name, &value, base.notifications.desktop);
+                true
+            }
             ("notifications", "finished_after_secs") => {
                 self.out.notifications.finished_after_secs = match value {
                     Value::Int(secs) => {
@@ -1663,6 +1740,16 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.broadcast.groups_default);
                 true
             }
+            ("broadcast", "compare_outputs") => {
+                self.out.broadcast.compare_outputs =
+                    self.boolean(&name, &value, base.broadcast.compare_outputs);
+                true
+            }
+            ("broadcast", "history_file") => {
+                self.out.broadcast.history_file =
+                    self.boolean(&name, &value, base.broadcast.history_file);
+                true
+            }
             ("broadcast", "live_pattern") => {
                 self.out.broadcast.live_pattern = match &value {
                     Value::Str(pattern) if usable_text(pattern) => pattern.trim().to_owned(),
@@ -1741,6 +1828,10 @@ impl Reader<'_> {
                 }
             };
             true
+        } else if key == "copy_group_hosts" {
+            // Retired in 0.9.0: the tab menu always offers "Copy host names". Accepted and
+            // ignored, so an older file or export gives no notice and no backup.
+            true
         } else if key == "word_separators" {
             self.out.extras.word_separators = match &value {
                 Value::Str(text) if valid_separators(text) => text.clone(),
@@ -1813,6 +1904,16 @@ impl Reader<'_> {
             "clock" => {
                 let zone = self.choice(name, &value, crate::clock::ClockZone::from_id, base.clock);
                 self.out.meter.clock = zone;
+                true
+            }
+            "vpn_by_type" => {
+                let on = self.boolean(name, &value, base.vpn_by_type);
+                self.out.meter.vpn_by_type = on;
+                true
+            }
+            "vpn_names" => {
+                let names = self.vpn_names(name, value, &base.vpn_names);
+                self.out.meter.vpn_names = names;
                 true
             }
             "vpn_interfaces" | "net_interfaces" => {
@@ -1900,6 +2001,45 @@ impl Reader<'_> {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
         }
+    }
+
+    /// The VPN display names (`pattern=name`): unusable entries and repeated patterns are left
+    /// out with one notice, more than [`MAX_VPN_NAMES`] are cut; `fallback` for a value that is
+    /// not a list.
+    fn vpn_names(&mut self, name: &str, value: Value, fallback: &[VpnName]) -> Vec<VpnName> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut names: Vec<VpnName> = Vec::new();
+        let mut unusable = 0usize;
+        for item in items
+            .iter()
+            .map(|item| item.trim())
+            .filter(|item| !item.is_empty())
+        {
+            match VpnName::parse(item) {
+                Some(entry) if !names.iter().any(|known| known.pattern == entry.pattern) => {
+                    names.push(entry);
+                }
+                _ => unusable += 1,
+            }
+        }
+        if unusable > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &unusable.to_string())],
+            ));
+        }
+        if names.len() > MAX_VPN_NAMES {
+            names.truncate(MAX_VPN_NAMES);
+            self.dropped += 1;
+            self.notice(fill(
+                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
+                &[("name", name), ("count", &MAX_VPN_NAMES.to_string())],
+            ));
+        }
+        names
     }
 
     /// A list of short names (meter settings): trimmed, empty entries dropped, at most `max`;
@@ -2235,7 +2375,6 @@ fn extras_flag<'a>(extras: &'a mut crate::extras::Extras, key: &str) -> Option<&
         "copy_without_prompt" => &mut extras.copy_without_prompt,
         "clean_paste" => &mut extras.clean_paste,
         "putty_mode" => &mut extras.putty_mode,
-        "copy_group_hosts" => &mut extras.copy_group_hosts,
         "ctrl_click_hosts" => &mut extras.ctrl_click_hosts,
         "tab_name_from_host" => &mut extras.tab_name_from_host,
         "dim_inactive_panes" => &mut extras.dim_inactive_panes,
@@ -2353,6 +2492,7 @@ pub fn serialize(settings: &Settings) -> String {
     let notifications = &settings.notifications;
     out.push_str("[notifications]\n");
     out.push_str(&format!("enabled = {}\n", notifications.enabled));
+    out.push_str(&format!("desktop = {}\n", notifications.desktop));
     out.push_str(&format!(
         "finished_after_secs = {}\n\n",
         notifications
@@ -2391,6 +2531,13 @@ pub fn serialize(settings: &Settings) -> String {
         "vpn_interfaces = {}\n",
         array(&meter.vpn_interfaces)
     ));
+    out.push_str(&format!("vpn_by_type = {}\n", meter.vpn_by_type));
+    let vpn_names: Vec<String> = meter
+        .vpn_names
+        .iter()
+        .map(|entry| format!("{}={}", entry.pattern, entry.name))
+        .collect();
+    out.push_str(&format!("vpn_names = {}\n", array(&vpn_names)));
     out.push_str(&format!(
         "net_interfaces = {}\n",
         array(&meter.net_interfaces)
@@ -2432,6 +2579,11 @@ pub fn serialize(settings: &Settings) -> String {
     let commands =
         &broadcast.confirm_commands[..broadcast.confirm_commands.len().min(MAX_CONFIRM_COMMANDS)];
     out.push_str(&format!("confirm_commands = {}\n", array(commands)));
+    out.push_str(&format!("history_file = {}\n", broadcast.history_file));
+    out.push_str(&format!(
+        "compare_outputs = {}\n",
+        broadcast.compare_outputs
+    ));
 
     let extras = &settings.extras;
     out.push_str("\n[extras]\n");
@@ -2440,7 +2592,6 @@ pub fn serialize(settings: &Settings) -> String {
         ("copy_without_prompt", extras.copy_without_prompt),
         ("clean_paste", extras.clean_paste),
         ("putty_mode", extras.putty_mode),
-        ("copy_group_hosts", extras.copy_group_hosts),
         ("ctrl_click_hosts", extras.ctrl_click_hosts),
     ] {
         out.push_str(&format!("{key} = {on}\n"));
@@ -2554,6 +2705,190 @@ pub(crate) fn quote(text: &str) -> String {
     }
     out.push('"');
     out
+}
+
+// ---------------------------------------------------------------------------
+// Portable settings (export and import, see `transfer/`)
+// ---------------------------------------------------------------------------
+
+/// Keys of config.toml that belong to this machine or its desktop: never exported, never
+/// imported. `"profile.env"` stands for the `env` key of every `[[profile]]` (it may hold
+/// tokens). A new key is portable unless it is listed here. Each comes with how its value is
+/// copied from one `Settings` (the second) to another (see [`with_device_values`]).
+pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
+    ("general.log_level", |to, from| {
+        to.general.log_level = from.general.log_level;
+    }),
+    ("appearance.font_size", |to, from| {
+        to.appearance.font_size = from.appearance.font_size;
+    }),
+    ("appearance.ui_scale", |to, from| {
+        to.appearance.ui_scale = from.appearance.ui_scale;
+    }),
+    ("appearance.blur", |to, from| {
+        to.appearance.blur = from.appearance.blur;
+    }),
+    ("recording.folder", |to, from| {
+        to.recording.folder.clone_from(&from.recording.folder);
+    }),
+    ("dropdown.screen", |to, from| {
+        to.dropdown.screen = from.dropdown.screen;
+    }),
+    ("meter.vpn_interfaces", |to, from| {
+        to.meter
+            .vpn_interfaces
+            .clone_from(&from.meter.vpn_interfaces);
+    }),
+    ("meter.vpn_names", |to, from| {
+        to.meter.vpn_names.clone_from(&from.meter.vpn_names);
+    }),
+    ("meter.net_interfaces", |to, from| {
+        to.meter
+            .net_interfaces
+            .clone_from(&from.meter.net_interfaces);
+    }),
+    ("meter.disk_device", |to, from| {
+        to.meter.disk_device.clone_from(&from.meter.disk_device);
+    }),
+    ("meter.mount", |to, from| {
+        to.meter.mount.clone_from(&from.meter.mount);
+    }),
+    ("meter.temp_sensor", |to, from| {
+        to.meter.temp_sensor.clone_from(&from.meter.temp_sensor);
+    }),
+    ("meter.gpu_card", |to, from| {
+        to.meter.gpu_card.clone_from(&from.meter.gpu_card);
+    }),
+    ("profile.env", |to, from| {
+        for profile in &mut to.profiles.list {
+            profile.env = from
+                .profiles
+                .get(&profile.name)
+                .map(|known| known.env.clone())
+                .unwrap_or_default();
+        }
+    }),
+];
+
+/// Copies the value of one setting from the second `Settings` to the first.
+pub type CopyValue = fn(&mut Settings, &Settings);
+
+/// Whether `name` (as in [`DEVICE_KEYS`]) is a setting of this device.
+pub fn is_device_key(name: &str) -> bool {
+    DEVICE_KEYS.iter().any(|(key, _)| *key == name)
+}
+
+/// Walks the lines of a config text and calls `visit(setting, lines)` for each line or array:
+/// `setting` is `Some((name, value))` for a setting, with `name` as in [`DEVICE_KEYS`]
+/// (`section.key`, `profile.key` inside a `[[profile]]` entry, `key` at the top), else `None`
+/// (headers, comments, blank lines, lines that are not understood); `lines` are the lines it
+/// takes (more than one for an array over several lines).
+fn walk<'a>(text: &'a str, mut visit: impl FnMut(Option<(&str, &Value)>, &[&'a str])) {
+    let lines: Vec<&str> = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .collect();
+    let mut section = String::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let start = index;
+        let parsed = parse_line(lines[index]);
+        index += 1;
+        let pair = match parsed {
+            Some(Line::Table(name) | Line::TableArray(name)) => {
+                section = name;
+                None
+            }
+            Some(Line::Pair(key, value)) => Some((key, value)),
+            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
+                Ok((items, used)) => {
+                    index += used;
+                    Some((key, Value::Array(items)))
+                }
+                Err(skip) => {
+                    index += skip;
+                    None
+                }
+            },
+            Some(Line::Blank) => None,
+            None => {
+                if is_header_line(lines[start]) {
+                    // An unknown table: no key after it matches a known name.
+                    section = "\0".to_owned();
+                }
+                None
+            }
+        };
+        let name = pair.as_ref().map(|(key, _)| {
+            if section.is_empty() {
+                key.clone()
+            } else {
+                format!("{section}.{key}")
+            }
+        });
+        let setting = name.as_deref().zip(pair.as_ref().map(|(_, value)| value));
+        visit(setting, &lines[start..index]);
+    }
+}
+
+/// The settings of a config text as `(name, value)` in file order, named as in
+/// [`DEVICE_KEYS`]. Lines that are not understood are left out.
+pub(crate) fn entries(text: &str) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    walk(text, |setting, _| {
+        if let Some((name, value)) = setting {
+            out.push((name.to_owned(), value.clone()));
+        }
+    });
+    out
+}
+
+/// `text` without the settings of [`DEVICE_KEYS`] (arrays over several lines included); every
+/// other line stays as it is. A foreign file may hold them, so the import strips them too.
+pub fn strip_device_keys(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    walk(text, |setting, lines| {
+        if setting.is_some_and(|(name, _)| is_device_key(name)) {
+            return;
+        }
+        for line in lines {
+            out.push_str(line);
+            out.push('\n');
+        }
+    });
+    out
+}
+
+/// `serialize(settings)` without the [`DEVICE_KEYS`] (the export).
+pub fn serialize_portable(settings: &Settings) -> String {
+    strip_device_keys(&serialize(settings))
+}
+
+/// Reads an exported config text over `base`: the [`DEVICE_KEYS`] are stripped first and keep
+/// the values of `base`, like every other key the text does not have, and an invalid value
+/// falls back to that of `base`. Profiles and shortcuts are only those of the text; the three
+/// keys Patina writes only when they are set (`general.start_layout`,
+/// `general.default_profile`, `appearance.font_family`) mean "not set" when missing. Snippets
+/// and layouts (not part of config.toml) are those of `base`.
+pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
+    let mut start = base.clone();
+    start.profiles.list.clear();
+    start.profiles.default.clear();
+    start.keys.clear();
+    start.appearance.font_family = None;
+    start.layouts.start.clear();
+    parse_from(&strip_device_keys(text), base, start).report
+}
+
+/// `target` with the values of the [`DEVICE_KEYS`] of `from`; each profile of `target` gets
+/// the environment of the profile of `from` with the same name (none if `from` has no such
+/// profile).
+pub fn with_device_values(mut target: Settings, from: &Settings) -> Settings {
+    for (_, copy) in DEVICE_KEYS {
+        copy(&mut target, from);
+    }
+    target
 }
 
 // Protecting a file Patina did not fully understand
@@ -2956,6 +3291,7 @@ mod tests {
         settings.terminal.images_ssh = true;
         settings.notifications = Notifications {
             enabled: false,
+            desktop: true,
             finished_after_secs: 75,
         };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
@@ -2988,6 +3324,8 @@ mod tests {
                 "say \"hi\" # not a comment".to_owned(),
                 "a, b ] c".to_owned(),
             ],
+            history_file: true,
+            compare_outputs: false,
         };
         settings
     }
@@ -3128,6 +3466,21 @@ mod tests {
         settings.broadcast.confirm_commands.clear();
         assert_eq!(parse(&serialize(&settings)).settings, settings);
         assert!(serialize(&settings).contains("confirm_commands = []\n"));
+        // The broadcast history stays in memory unless asked otherwise.
+        assert!(!Settings::default().broadcast.history_file);
+        assert!(serialize(&Settings::default()).contains("history_file = false\n"));
+        let report = parse("[broadcast]\nhistory_file = true\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(report.settings.broadcast.history_file);
+        let report = parse("[broadcast]\nhistory_file = \"yes\"\n");
+        assert_eq!(report.notices.len(), 1);
+        assert!(!report.settings.broadcast.history_file);
+        // Comparing outputs is on unless switched off.
+        assert!(Settings::default().broadcast.compare_outputs);
+        assert!(serialize(&Settings::default()).contains("compare_outputs = true\n"));
+        let report = parse("[broadcast]\ncompare_outputs = false\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(!report.settings.broadcast.compare_outputs);
     }
 
     #[test]
@@ -3375,6 +3728,55 @@ mod tests {
     }
 
     #[test]
+    fn vpn_names_are_read_checked_and_written() {
+        let long = "a".repeat(MAX_VPN_NAME_CHARS + 1);
+        let report = parse(&format!(
+            "[meter]\nvpn_names = [\"wg0 = Firma\", \"tun*=Privat\", \"bad\", \"x=\", \"eth/0=Y\", \"a={long}\", \"wg0=Again\", \"b=\u{202E}x\"]\n"
+        ));
+        let named = |pattern: &str, name: &str| VpnName {
+            pattern: pattern.into(),
+            name: name.into(),
+        };
+        assert_eq!(
+            report.settings.meter.vpn_names,
+            vec![named("wg0", "Firma"), named("tun*", "Privat")]
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("(6)"), "{:?}", report.notices);
+        // Written and read back the same; a name may hold "=" and quotes.
+        let mut settings = report.settings.clone();
+        settings.meter.vpn_names.push(named("ppp0", "a=\"b\" c"));
+        let written = serialize(&settings);
+        assert!(
+            written.contains("vpn_names = [\n    \"wg0=Firma\",\n"),
+            "{written}"
+        );
+        let again = parse(&written);
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        assert_eq!(again.settings.meter.vpn_names, settings.meter.vpn_names);
+        // Too many are cut; not a list keeps the old value.
+        let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}=T{i}\"")).collect();
+        let report = parse(&format!("[meter]\nvpn_names = [{}]\n", many.join(", ")));
+        assert_eq!(report.settings.meter.vpn_names.len(), MAX_VPN_NAMES);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        let report = parse("[meter]\nvpn_names = \"wg0=Firma\"\n");
+        assert!(report.settings.meter.vpn_names.is_empty());
+        assert_eq!(report.notices.len(), 1);
+        // The checks themselves.
+        assert!(vpn_name_ok("Firma VPN") && vpn_name_ok(" x ") && vpn_name_ok("Büro ✓"));
+        assert!(!vpn_name_ok("") && !vpn_name_ok("  ") && !vpn_name_ok(&long));
+        assert!(!vpn_name_ok("a\tb") && !vpn_name_ok("a\u{200B}b"));
+        assert!(vpn_pattern_ok("wg0") && vpn_pattern_ok("tun?*") && !vpn_pattern_ok("a b"));
+        // Settings from the interface: unusable entries are not written.
+        let mut odd = Settings::default();
+        odd.meter.vpn_names = vec![named("wg0", "\u{202E}x"), named("tun0", "T")];
+        assert_eq!(
+            parse(&serialize(&odd)).settings.meter.vpn_names,
+            vec![named("tun0", "T")]
+        );
+    }
+
+    #[test]
     fn meter_settings_are_read_checked_and_written() {
         let defaults = MeterSettings::default();
         assert!(!defaults.enabled);
@@ -3384,12 +3786,13 @@ mod tests {
             ["cpu", "load1", "ram", "net", "vpn", "clock"]
         );
         assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "vpn*", "wg*"]);
+        assert!(defaults.vpn_by_type);
         assert_eq!(defaults.clock, crate::clock::ClockZone::Utc);
         assert_eq!(defaults.mount, "/");
         assert_eq!(parse("").settings.meter, defaults);
         let report = parse(
             "[meter]\nenabled = true\ninterval_ms = 500\nitems = [\"ram\", \"net:wlan0\", \"ram\", \"clock_other\"]\n\
-             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
+             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nvpn_by_type = false\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
              mount = \"/home\"\ntemp_sensor = \"coretemp/Package id 0\"\ngpu_card = \"card1\"\n\
              thresholds = [\"cpu=60,85\", \"battery=25,10\"]\n",
         );
@@ -3404,6 +3807,7 @@ mod tests {
         );
         assert_eq!(meter.clock, crate::clock::ClockZone::Local);
         assert_eq!(meter.vpn_interfaces, ["wg*"]);
+        assert!(!meter.vpn_by_type);
         assert_eq!(meter.net_interfaces, ["en*"]);
         assert_eq!(
             (meter.disk_device.as_str(), meter.mount.as_str()),
@@ -3425,7 +3829,7 @@ mod tests {
         // Out of range, unknown and wrong values: one notice each, the rest is kept.
         let report = parse(
             "[meter]\ninterval_ms = 10\nitems = [\"cpu\", \"bogus\"]\nclock = \"mars\"\nmount = \"relative\"\n\
-             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nwhat = 1\n",
+             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nvpn_by_type = \"yes\"\nwhat = 1\n",
         );
         let meter = &report.settings.meter;
         assert_eq!(meter.interval_ms, 500);
@@ -3434,8 +3838,13 @@ mod tests {
         assert_eq!(meter.mount, "/");
         assert_eq!(meter.thresholds, vec![("ram".to_owned(), 50.0, 60.0)]);
         assert_eq!(meter.vpn_interfaces, defaults.vpn_interfaces);
-        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, what.
-        assert_eq!(report.notices.len(), 8, "{:?}", report.notices);
+        assert!(meter.vpn_by_type, "a wrong type keeps the default");
+        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, vpn_by_type, what.
+        assert_eq!(report.notices.len(), 9, "{:?}", report.notices);
+        assert!(report
+            .notices
+            .iter()
+            .any(|n| n.contains("meter.vpn_by_type")));
         assert!(report.notices.iter().any(|n| n.contains("meter.what")));
         // Too many patterns are cut.
         let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}\"")).collect();
@@ -3466,7 +3875,7 @@ mod tests {
         assert_eq!(parse("").settings.extras, Extras::default());
         let report = parse(
             "[extras]\ncopy_markdown = true\ncopy_without_prompt = true\nclean_paste = true\n\
-             putty_mode = true\ncopy_group_hosts = true\nctrl_click_hosts = true\n\
+             putty_mode = true\nctrl_click_hosts = true\n\
              word_boundaries = \"custom\"\nword_separators = \",;\\\"\\\\@\"\ntab_name_from_host = true\n\
              dim_inactive_panes = true\ndim_strength = 50\nblock_timestamps = true\ntab_progress = true\n\
              visual_bell = true\nfocus_follows_mouse = true\npane_zoom = true\nconfirm_close_running = true\n",
@@ -3480,7 +3889,6 @@ mod tests {
                 copy_without_prompt: true,
                 clean_paste: true,
                 putty_mode: true,
-                copy_group_hosts: true,
                 ctrl_click_hosts: true,
                 word_boundaries: WordBoundaries::Custom,
                 word_separators: ",;\"\\@".into(),
@@ -3500,6 +3908,19 @@ mod tests {
         let again = parse(&text);
         assert!(again.notices.is_empty(), "{:?}", again.notices);
         assert_eq!(again.settings.extras, *extras, "{text}");
+        // The retired switch of 0.8 is accepted silently, without a backup, and never written.
+        let old = "[extras]\ncopy_group_hosts = true\nclean_paste = true\n";
+        let parsed = parse_onto(old, &Settings::default());
+        assert!(
+            parsed.report.notices.is_empty(),
+            "{:?}",
+            parsed.report.notices
+        );
+        assert_eq!(parsed.dropped, 0);
+        assert!(parsed.report.settings.extras.clean_paste);
+        assert!(!serialize(&parsed.report.settings).contains("copy_group_hosts"));
+        let imported = parse_over(old, &Settings::default());
+        assert!(imported.notices.is_empty(), "{:?}", imported.notices);
         // Wrong values keep the default, one notice each; unknown keys are reported.
         let long = "x".repeat(crate::extras::MAX_SEPARATORS + 1);
         let report = parse(
@@ -3680,7 +4101,21 @@ mod tests {
     fn notification_settings_are_read_limited_and_round_trip() {
         let default = parse("").settings.notifications;
         assert!(default.enabled);
+        assert!(!default.desktop, "desktop notifications are off by default");
         assert_eq!(default.finished_after_secs, 10);
+        // A file from before the switch existed (it always held `enabled = true`): the notice
+        // and the tab mark stay on, the desktop part is off.
+        let old = parse("[notifications]\nenabled = true\nfinished_after_secs = 10\n");
+        assert!(old.notices.is_empty(), "{:?}", old.notices);
+        assert!(old.settings.notifications.enabled);
+        assert!(!old.settings.notifications.desktop);
+        let on = parse("[notifications]\ndesktop = true\n");
+        assert!(on.notices.is_empty(), "{:?}", on.notices);
+        assert!(on.settings.notifications.desktop);
+        let wrong = parse("[notifications]\ndesktop = \"yes\"\n");
+        assert!(!wrong.settings.notifications.desktop);
+        assert_eq!(wrong.notices.len(), 1, "{:?}", wrong.notices);
+        assert!(wrong.notices[0].contains("notifications.desktop"));
         let report = parse("[notifications]\nenabled = false\nfinished_after_secs = 45\n");
         assert!(report.notices.is_empty(), "{:?}", report.notices);
         assert!(!report.settings.notifications.enabled);
@@ -3707,12 +4142,15 @@ mod tests {
         let mut settings = Settings {
             notifications: Notifications {
                 enabled: false,
+                desktop: true,
                 finished_after_secs: 90,
             },
             ..Settings::default()
         };
         let text = serialize(&settings);
-        assert!(text.contains("[notifications]\nenabled = false\nfinished_after_secs = 90\n"));
+        assert!(text.contains(
+            "[notifications]\nenabled = false\ndesktop = true\nfinished_after_secs = 90\n"
+        ));
         let report = parse(&text);
         assert_eq!(report.settings, settings);
         assert!(report.notices.is_empty(), "{:?}", report.notices);
@@ -5219,5 +5657,174 @@ env = [
         assert!(saved.notice(SavedFile::Config).is_some());
         assert!(backup_path(&path).exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// [`custom`] with a profile, a default profile and a start layout (every optional key set).
+    fn portable_full() -> Settings {
+        let mut settings = custom();
+        settings.profiles.list.push(Profile {
+            name: "Work".into(),
+            shell: "/usr/bin/zsh".into(),
+            args: vec!["-l".into()],
+            cwd: "~/work".into(),
+            scheme: Some(SchemeSetting::PatinaLight),
+            env: vec![("EDITOR".into(), "vim".into())],
+        });
+        settings.profiles.default = "Work".into();
+        settings.layouts.start = "Morning".into();
+        settings.dropdown.screen = DropdownScreen::Number(2);
+        settings.meter.disk_device = "nvme0n1".into();
+        settings.meter.gpu_card = "card0".into();
+        settings.meter.vpn_by_type = false;
+        settings.meter.vpn_names = vec![VpnName {
+            pattern: "wg0".into(),
+            name: "Firma".into(),
+        }];
+        settings
+    }
+
+    /// Other values for every device key (and another environment for "Work").
+    fn other_device() -> Settings {
+        let mut settings = Settings::default();
+        settings.general.language = LanguageSetting::English;
+        settings.general.log_level = LogLevelSetting::Trace;
+        settings.appearance.font_size = 20.0;
+        settings.appearance.ui_scale = 150;
+        settings.appearance.blur = false;
+        settings.recording.folder = "/elsewhere".into();
+        settings.dropdown.screen = DropdownScreen::Primary;
+        settings.meter.vpn_interfaces = vec!["ppp*".into()];
+        settings.meter.vpn_names = vec![VpnName {
+            pattern: "tun0".into(),
+            name: "Privat".into(),
+        }];
+        settings.meter.net_interfaces = vec!["eth*".into()];
+        settings.meter.disk_device = "sda".into();
+        settings.meter.mount = "/data".into();
+        settings.meter.temp_sensor = "k10temp/Tctl".into();
+        settings.meter.gpu_card = "card1".into();
+        settings.appearance.font_family = Some("Other Mono".into());
+        settings.profiles.list.push(Profile {
+            name: "Work".into(),
+            env: vec![("TOKEN".into(), "secret".into())],
+            ..Profile::default()
+        });
+        settings
+    }
+
+    #[test]
+    fn every_device_key_is_written() {
+        let names: Vec<String> = entries(&serialize(&portable_full()))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        for (key, _) in DEVICE_KEYS {
+            assert!(names.iter().any(|name| name == key), "{key} not written");
+        }
+        assert!(is_device_key("meter.mount") && !is_device_key("general.language"));
+    }
+
+    #[test]
+    fn the_portable_text_keeps_everything_but_the_device_keys() {
+        let full = portable_full();
+        let all = entries(&serialize(&full));
+        let portable = entries(&serialize_portable(&full));
+        let expected: Vec<_> = all
+            .into_iter()
+            .filter(|(name, _)| !is_device_key(name))
+            .collect();
+        assert_eq!(portable, expected);
+        let text = serialize_portable(&full);
+        assert!(
+            !text.contains("EDITOR") && !text.contains("nvme0n1") && !text.contains("Firma"),
+            "{text}"
+        );
+        assert!(
+            text.contains("vpn_by_type = false"),
+            "a portable preference: {text}"
+        );
+        assert!(text.contains("[keys]") && text.contains("Work"), "{text}");
+    }
+
+    #[test]
+    fn parse_over_keeps_the_device_values_of_the_base() {
+        let full = portable_full();
+        let base = other_device();
+        let report = parse_over(&serialize_portable(&full), &base);
+        assert_eq!(report.notices, Vec::<String>::new());
+        let read = report.settings;
+        assert_eq!(read.general.log_level, LogLevelSetting::Trace);
+        assert_eq!(read.appearance.font_size, 20.0);
+        assert_eq!(read.meter.mount, "/data");
+        assert_eq!(
+            read.meter.vpn_names, base.meter.vpn_names,
+            "the names of this computer"
+        );
+        assert!(!read.meter.vpn_by_type, "the file's preference");
+        assert_eq!(read.general.language, full.general.language);
+        assert_eq!(read.keys, full.keys);
+        assert_eq!(read.profiles.default, "Work");
+        assert_eq!(read.profiles.list.len(), 1);
+        assert!(
+            read.profiles.list[0].env.is_empty(),
+            "no environment in the file"
+        );
+        assert_eq!(
+            with_device_values(read, &base),
+            with_device_values(full.clone(), &base)
+        );
+        // With the file's own values for the device keys, it is the file again.
+        let same = parse_over(&serialize_portable(&full), &full).settings;
+        assert_eq!(with_device_values(same, &full), full);
+    }
+
+    #[test]
+    fn parse_over_keeps_missing_keys_but_not_the_optional_ones() {
+        let base = portable_full();
+        let read = parse_over("[terminal]\ncursor_blink = false\n", &base).settings;
+        assert!(!read.terminal.cursor_blink);
+        assert_eq!(read.general.language, base.general.language);
+        assert_eq!(read.broadcast, base.broadcast);
+        assert_eq!(read.appearance.font_family, None);
+        assert_eq!(read.layouts.start, "");
+        assert_eq!(read.profiles.default, "");
+        assert!(read.profiles.list.is_empty() && read.keys.is_empty());
+        // An invalid value keeps the base's.
+        let read = parse_over("[general]\nlanguage = \"klingon\"\n", &base);
+        assert_eq!(read.settings.general.language, base.general.language);
+        assert_eq!(read.notices.len(), 1);
+        // Device keys in the text do not count, even when valid.
+        let read = parse_over("[appearance]\nfont_size = 30\n", &base).settings;
+        assert_eq!(read.appearance.font_size, base.appearance.font_size);
+    }
+
+    #[test]
+    fn device_keys_are_stripped_from_a_foreign_file() {
+        let text = "\u{feff}version = 1\n[general]\nlog_level = \"trace\" # mine\nlanguage = \"de\"\n\
+                    [meter]\nvpn_interfaces = [\n    \"tun*\",\n    \"wg*\", # two\n]\nenabled = true\n\
+                    [[profile]]\nname = \"Work\"\nenv = [\"TOKEN=secret\"]\nargs = [\n  \"-l\",\n]\n\
+                    [terminal]\nlog_level = 1\n[broken\nfont_size = 3\n";
+        assert_eq!(
+            strip_device_keys(text),
+            "version = 1\n[general]\nlanguage = \"de\"\n[meter]\nenabled = true\n\
+             [[profile]]\nname = \"Work\"\nargs = [\n  \"-l\",\n]\n[terminal]\nlog_level = 1\n\
+             [broken\nfont_size = 3\n"
+        );
+        assert_eq!(strip_device_keys(""), "");
+    }
+
+    #[test]
+    fn entries_name_the_settings_like_the_device_keys() {
+        let text = "version = 1\n[general]\nlanguage = \"de\"\n[[profile]]\nname = \"W\"\n\
+                    args = [\n \"-l\",\n]\nnot understood\n";
+        assert_eq!(
+            entries(text),
+            vec![
+                ("version".to_owned(), Value::Int(1)),
+                ("general.language".to_owned(), Value::Str("de".into())),
+                ("profile.name".to_owned(), Value::Str("W".into())),
+                ("profile.args".to_owned(), Value::Array(vec!["-l".into()])),
+            ]
+        );
     }
 }

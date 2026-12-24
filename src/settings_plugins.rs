@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
-//! review of what it asks for, the installed plugins with their rights, and the action log.
+//! review of what it asks for, the installed plugins with their rights and the servers they may
+//! contact (each approved on its own, off at first), their API tokens (entered here, kept in the
+//! system keyring), the data channels they publish and the ones of other plugins they read (each
+//! approved on its own, on at first), and the action log.
 //!
 //! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
 //! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
@@ -20,16 +23,20 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::actlog::Entry;
+use crate::plugin::secret::{SecretError, SecretText};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::settings_pages::{
-    button_of, error_hint, muted, page, section, setting, switch, switch_with,
+    button_of, error_hint, field_button, muted, page, path_field_padding_y, path_row, section,
+    setting, switch, switch_with,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
 /// The id of the path field.
 pub const PATH_FIELD: &str = "plugins-path";
+/// The id of the token field.
+pub const TOKEN_FIELD: &str = "plugins-token";
 /// The file name ending of plugin files (a dropped file must have it).
 pub const EXTENSION: &str = "patina-plugin";
 /// Entries of the action log the page shows (newest first).
@@ -40,16 +47,28 @@ pub const LOG_SHOWN: usize = 200;
 pub enum Request {
     /// Read and check this plugin file for the install review.
     Inspect(PathBuf),
-    /// Install the reviewed plugin with these rights. `acknowledged`: the user ticked "I trust
+    /// Install the reviewed plugin with these rights, approved servers (`HostEntry::id`) and
+    /// approved channels to read (`<plugin>.<channel>`). `acknowledged`: the user ticked "I trust
     /// this plugin" (needed when it is not signed or its key changed).
     Install {
         rights: BTreeSet<Right>,
+        hosts: BTreeSet<String>,
+        reads: BTreeSet<String>,
         acknowledged: bool,
     },
     /// Drop the review.
     CancelReview,
     SetEnabled(String, bool),
     SetRight(String, Right, bool),
+    /// Approve or revoke a server of a plugin (plugin, server).
+    SetHost(String, String, bool),
+    /// Approve or revoke a channel a plugin reads (plugin, channel).
+    SetRead(String, String, bool),
+    /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one).
+    SetToken(String, SecretText),
+    RemoveToken(String),
+    /// Ask the keyring to unlock (for the token of a plugin).
+    UnlockToken(String),
     Remove(String),
     ClearLog,
 }
@@ -62,6 +81,10 @@ pub enum Msg {
     Load,
     /// A right switched in the review.
     ReviewRight(Right, bool),
+    /// A server switched in the review.
+    ReviewHost(String, bool),
+    /// A channel to read switched in the review.
+    ReviewRead(String, bool),
     /// "I trust this plugin" ticked or not.
     ReviewTrust(bool),
     ReviewInstall,
@@ -72,6 +95,21 @@ pub enum Msg {
     Enabled(String, bool),
     /// A right of the selected plugin switched.
     Right(String, Right, bool),
+    /// A server of the selected plugin switched (plugin, server).
+    Host(String, String, bool),
+    /// A channel the selected plugin reads switched (plugin, channel).
+    Read(String, String, bool),
+    /// "Set…" or "Change…": the token field of the selected plugin opens.
+    TokenEdit,
+    TokenInput(SecretText),
+    /// "Save in keyring" (or Enter in the token field).
+    TokenSave,
+    TokenCancel,
+    /// "Remove token", then the answer.
+    TokenRemove,
+    TokenRemoveConfirm,
+    TokenRemoveCancel,
+    TokenUnlock,
     /// "Remove", then the answer to "Remove this plugin?".
     Remove,
     RemoveConfirm,
@@ -108,6 +146,51 @@ pub struct Row {
     /// The rights the manifest asks for, in its order.
     pub requested: Vec<Right>,
     pub granted: BTreeSet<Right>,
+    /// The servers of the manifest (`HostEntry::id`), in its order.
+    pub hosts: Vec<String>,
+    /// The approved ones.
+    pub approved: BTreeSet<String>,
+    /// Its API token, if the manifest asks for one.
+    pub secret: Option<SecretRow>,
+    /// The channels it publishes: full name and description.
+    pub publishes: Vec<(String, String)>,
+    /// The channels of other plugins it reads, in the manifest's order.
+    pub reads: Vec<ReadRow>,
+    /// The approved ones (full names).
+    pub approved_reads: BTreeSet<String>,
+}
+
+/// A channel of another plugin that a plugin reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadRow {
+    /// `<plugin>.<channel>`.
+    pub channel: String,
+    /// The name of the plugin that publishes it, and its title if it is installed.
+    pub publisher: String,
+    pub title: Option<String>,
+}
+
+/// The token a plugin asks for, and where it stands in the keyring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretRow {
+    pub label: String,
+    /// The servers it goes to (`HostEntry::id`).
+    pub hosts: Vec<String>,
+    pub status: TokenStatus,
+}
+
+/// Where a token stands, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TokenStatus {
+    /// Not asked yet (the keyring is asked in the background).
+    Checking,
+    Set,
+    NotSet,
+    Locked,
+    /// No Secret Service: nothing can be saved.
+    NoKeyring,
+    /// The keyring failed; what it said.
+    Failed(String),
 }
 
 impl Row {
@@ -133,6 +216,38 @@ pub struct ReviewInfo {
     pub rights: Vec<Right>,
     /// The rights that are on before the user changes anything.
     pub defaults: BTreeSet<Right>,
+    /// The servers of the manifest (`HostEntry::id`), in its order.
+    pub hosts: Vec<String>,
+    /// The servers approved before the user changes anything (an update signed with the same key
+    /// keeps the approvals of the installed version; otherwise none).
+    pub default_hosts: BTreeSet<String>,
+    /// The token it asks for: its label and the servers it goes to.
+    pub secret: Option<(String, Vec<String>)>,
+    /// The token saved for the installed version stays (an update signed with the same key that
+    /// sends it the same way to the same servers); otherwise it is removed and entered anew.
+    pub token_kept: bool,
+    /// The channels it publishes: full name and description.
+    pub publishes: Vec<(String, String)>,
+    /// The channels of other plugins it reads.
+    pub reads: Vec<ReadRow>,
+    /// The channels approved before the user changes anything (all of them; an update keeps
+    /// the ones revoked for the installed version off).
+    pub default_reads: BTreeSet<String>,
+    /// From an export file (`None`: a plugin file).
+    pub imported: Option<ImportInfo>,
+}
+
+/// A plugin of an export file under review.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImportInfo {
+    /// How many plugins of the import wait for the review after this one.
+    pub waiting: usize,
+    /// The rights the other device allowed (none of them is granted from this).
+    pub granted: BTreeSet<Right>,
+    /// The servers the other device approved (a hint; none is approved from this).
+    pub hosts: BTreeSet<String>,
+    /// The channels the other device let it read.
+    pub reads: BTreeSet<String>,
 }
 
 /// Why no plugin runs at all.
@@ -168,20 +283,35 @@ pub struct State {
     pub path: String,
     /// The rights the user chose in the review (`None`: the defaults of the review).
     granted: Option<BTreeSet<Right>>,
+    /// The servers the user approved in the review (`None`: the defaults of the review).
+    granted_hosts: Option<BTreeSet<String>>,
+    /// The channels the user approved in the review (`None`: the defaults of the review).
+    granted_reads: Option<BTreeSet<String>>,
     /// "I trust this plugin" is ticked.
     acknowledged: bool,
     /// The plugin whose details are shown (by name: survives reloading the list).
     pub selected: Option<String>,
     pub confirm_remove: bool,
+    /// The token field of the selected plugin, while it is open.
+    pub token_form: Option<SecretText>,
+    /// "Save in keyring" found no valid token in the field.
+    token_error: bool,
+    pub confirm_token_remove: bool,
     /// Why "Load" did nothing (an empty or relative path).
     pub path_error: Option<String>,
     pub data: Snapshot,
 }
 
+/// The review's choices when there is no review.
+static NO_RIGHTS: BTreeSet<Right> = BTreeSet::new();
+static NO_NAMES: BTreeSet<String> = BTreeSet::new();
+
 impl State {
     /// A new review arrived: its defaults apply, nothing is acknowledged.
     pub fn review_opened(&mut self) {
         self.granted = None;
+        self.granted_hosts = None;
+        self.granted_reads = None;
         self.acknowledged = false;
     }
 
@@ -200,6 +330,7 @@ impl State {
         {
             self.selected = None;
             self.confirm_remove = false;
+            self.close_token();
         }
         if data.review.is_none() {
             self.review_opened();
@@ -208,12 +339,45 @@ impl State {
     }
 
     /// The rights switched on in the review.
-    pub fn review_rights(&self) -> BTreeSet<Right> {
+    pub fn review_rights(&self) -> &BTreeSet<Right> {
         match (&self.granted, &self.data.review) {
-            (Some(granted), _) => granted.clone(),
-            (None, Some(review)) => review.defaults.clone(),
-            (None, None) => BTreeSet::new(),
+            (Some(granted), _) => granted,
+            (None, Some(review)) => &review.defaults,
+            (None, None) => &NO_RIGHTS,
         }
+    }
+
+    /// The servers approved in the review.
+    pub fn review_hosts(&self) -> &BTreeSet<String> {
+        match (&self.granted_hosts, &self.data.review) {
+            (Some(hosts), _) => hosts,
+            (None, Some(review)) => &review.default_hosts,
+            (None, None) => &NO_NAMES,
+        }
+    }
+
+    /// The channels to read approved in the review.
+    pub fn review_reads(&self) -> &BTreeSet<String> {
+        match (&self.granted_reads, &self.data.review) {
+            (Some(reads), _) => reads,
+            (None, Some(review)) => &review.default_reads,
+            (None, None) => &NO_NAMES,
+        }
+    }
+
+    /// What the plugin of the review could do with the choices so far (the network right with
+    /// any approved server, the right to read channels with any approved channel).
+    fn review_effective(&self) -> BTreeSet<Right> {
+        let mut rights = self.review_rights().clone();
+        rights.remove(&Right::Network);
+        rights.remove(&Right::ChannelRead);
+        if !self.review_hosts().is_empty() {
+            rights.insert(Right::Network);
+        }
+        if !self.review_reads().is_empty() {
+            rights.insert(Right::ChannelRead);
+        }
+        rights
     }
 
     /// Whether "Install" may be pressed: a danger (unsigned, changed key) needs the box ticked.
@@ -229,6 +393,19 @@ impl State {
         self.data.rows.iter().find(|row| row.name == *name)
     }
 
+    /// The selected plugin's name, if it has a token.
+    fn token_plugin(&self) -> Option<String> {
+        let row = self.selected_row()?;
+        row.secret.as_ref().map(|_| row.name.clone())
+    }
+
+    /// Closes the token field and its question; what was typed is dropped.
+    fn close_token(&mut self) {
+        self.token_form = None;
+        self.token_error = false;
+        self.confirm_token_remove = false;
+    }
+
     /// Handles a page message; returns what the application has to do, if anything.
     pub fn update(&mut self, msg: Msg) -> Option<Request> {
         match msg {
@@ -239,7 +416,7 @@ impl State {
             }
             Msg::Load => {
                 let home = std::env::var_os("HOME").map(PathBuf::from);
-                match file_path(&self.path, home.as_deref()) {
+                match crate::profiles::typed_path(&self.path, home.as_deref()) {
                     Some(path) => {
                         self.path_error = None;
                         Some(Request::Inspect(path))
@@ -253,16 +430,26 @@ impl State {
             }
             Msg::ReviewRight(right, on) => {
                 let review = self.data.review.as_ref()?;
-                if on && !(right.available() && review.rights.contains(&right)) {
+                if on && !(switchable(right) && review.rights.contains(&right)) {
                     return None;
                 }
-                let mut granted = self.review_rights();
-                if on {
-                    granted.insert(right);
-                } else {
-                    granted.remove(&right);
+                self.granted = Some(toggled(self.review_rights(), right, on));
+                None
+            }
+            Msg::ReviewHost(host, on) => {
+                let review = self.data.review.as_ref()?;
+                if on && !review.hosts.contains(&host) {
+                    return None;
                 }
-                self.granted = Some(granted);
+                self.granted_hosts = Some(toggled(self.review_hosts(), host, on));
+                None
+            }
+            Msg::ReviewRead(channel, on) => {
+                let review = self.data.review.as_ref()?;
+                if on && !review.reads.iter().any(|read| read.channel == channel) {
+                    return None;
+                }
+                self.granted_reads = Some(toggled(self.review_reads(), channel, on));
                 None
             }
             Msg::ReviewTrust(on) => {
@@ -275,7 +462,9 @@ impl State {
                 }
                 let name = self.data.review.as_ref().map(|review| review.name.clone());
                 let request = Request::Install {
-                    rights: self.review_rights(),
+                    rights: self.review_rights().clone(),
+                    hosts: self.review_hosts().clone(),
+                    reads: self.review_reads().clone(),
                     acknowledged: self.acknowledged,
                 };
                 self.review_opened();
@@ -290,17 +479,85 @@ impl State {
             Msg::Select(name) => {
                 if self.selected.as_ref() != Some(&name) {
                     self.confirm_remove = false;
+                    self.close_token();
                 }
                 self.selected = Some(name);
                 None
             }
             Msg::Enabled(name, on) => Some(Request::SetEnabled(name, on)),
             Msg::Right(name, right, on) => {
-                if on && !right.available() {
+                if on && !switchable(right) {
                     return None;
                 }
                 Some(Request::SetRight(name, right, on))
             }
+            Msg::Host(name, host, on) => {
+                let row = self.data.rows.iter().find(|row| row.name == name)?;
+                if on && !row.hosts.contains(&host) {
+                    return None;
+                }
+                Some(Request::SetHost(name, host, on))
+            }
+            Msg::Read(name, channel, on) => {
+                let row = self.data.rows.iter().find(|row| row.name == name)?;
+                if on && !row.reads.iter().any(|read| read.channel == channel) {
+                    return None;
+                }
+                Some(Request::SetRead(name, channel, on))
+            }
+            Msg::TokenEdit => {
+                let row = self.selected_row()?;
+                // Without a keyring there is nowhere to save it.
+                if row
+                    .secret
+                    .as_ref()
+                    .is_none_or(|secret| secret.status == TokenStatus::NoKeyring)
+                {
+                    return None;
+                }
+                self.close_token();
+                self.token_form = Some(SecretText::default());
+                None
+            }
+            Msg::TokenInput(text) => {
+                if self.token_form.is_some() {
+                    self.token_form = Some(text);
+                    self.token_error = false;
+                }
+                None
+            }
+            Msg::TokenSave => {
+                let name = self.token_plugin()?;
+                let text = self.token_form.as_ref()?;
+                if text.token().is_none() {
+                    self.token_error = true;
+                    return None;
+                }
+                let text = text.clone();
+                self.close_token();
+                Some(Request::SetToken(name, text))
+            }
+            Msg::TokenCancel => {
+                self.close_token();
+                None
+            }
+            Msg::TokenRemove => {
+                self.token_form = None;
+                self.confirm_token_remove = self.token_plugin().is_some();
+                None
+            }
+            Msg::TokenRemoveCancel => {
+                self.confirm_token_remove = false;
+                None
+            }
+            Msg::TokenRemoveConfirm => {
+                if !self.confirm_token_remove {
+                    return None;
+                }
+                self.confirm_token_remove = false;
+                self.token_plugin().map(Request::RemoveToken)
+            }
+            Msg::TokenUnlock => self.token_plugin().map(Request::UnlockToken),
             Msg::Remove => {
                 self.confirm_remove = self.selected_row().is_some();
                 None
@@ -316,6 +573,7 @@ impl State {
                 self.confirm_remove = false;
                 let name = self.selected_row()?.name.clone();
                 self.selected = None;
+                self.close_token();
                 Some(Request::Remove(name))
             }
             Msg::ClearLog => Some(Request::ClearLog),
@@ -323,14 +581,15 @@ impl State {
     }
 }
 
-/// The plugin file the path field names: `~/` is the home folder, other relative paths are
-/// refused (the working folder of a terminal emulator means nothing to the user).
-pub fn file_path(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return None;
+/// `set` with `item` switched on or off.
+fn toggled<T: Ord + Clone>(set: &BTreeSet<T>, item: T, on: bool) -> BTreeSet<T> {
+    let mut set = set.clone();
+    if on {
+        set.insert(item);
+    } else {
+        set.remove(&item);
     }
-    crate::profiles::expand_home(typed, home)
+    set
 }
 
 /// Whether a dropped file is a plugin file (by its name).
@@ -359,40 +618,9 @@ fn action_button<'a>(label: &str, on_press: Option<Msg>, kind: ButtonKind) -> El
     button_of(label, kind, on_press.map(msg))
 }
 
-/// Line height of a text input as a multiple of its font size (iced's default).
-const INPUT_LINE_HEIGHT: f32 = 1.3;
-
-/// Vertical padding of the path field, so that it is exactly as high as the button next to it
-/// (`dim::control_height()`).
-fn path_field_padding_y() -> f32 {
-    ((dim::control_height() - dim::font_ui() * INPUT_LINE_HEIGHT) / 2.0).max(0.0)
-}
-
-/// The button next to the path field: as high as the field and with its corner radius.
-fn field_button<'a>(label: &str, on_press: Option<Msg>) -> Element<'a, Message> {
-    let on_press = on_press.map(msg);
-    focus::control(
-        overlay::action(label.to_owned(), ButtonKind::Secondary, on_press.clone()),
-        Spec::press(on_press),
-        dim::radius_button_large(),
-    )
-}
-
-/// A small round label.
-fn pill<'a>(label: &str, kind: PillKind) -> Element<'a, Message> {
-    container(
-        text(label.to_owned())
-            .size(dim::font_caption())
-            .font(fonts::UI_SEMIBOLD),
-    )
-    .padding(theme::pill_padding())
-    .style(theme::pill_style(kind))
-    .into()
-}
-
-/// The "Powerful plugin" mark: reads the screen and types into panes.
+/// The "Powerful plugin" mark: reads the screen and types into panes or uses the network.
 fn powerful_pill<'a>() -> Element<'a, Message> {
-    pill(tr("Powerful plugin"), PillKind::Live)
+    overlay::pill(tr("Powerful plugin"), PillKind::Live)
 }
 
 /// A key line in the terminal font (it is compared character by character).
@@ -441,9 +669,16 @@ fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element
     focus::control(item, Spec::press(Some(flipped)), radius)
 }
 
+/// Whether a right has a switch of its own: one this version can grant, except the network
+/// right and the right to read channels (they follow the servers and channels the user
+/// approves).
+fn switchable(right: Right) -> bool {
+    right.available() && !matches!(right, Right::Network | Right::ChannelRead)
+}
+
 /// What a right allows, with a word on the sensitive ones.
 fn right_hint(right: Right) -> Option<String> {
-    if !right.available() {
+    if !switchable(right) {
         return Some(tr("Not available in this version").to_owned());
     }
     match right {
@@ -454,14 +689,53 @@ fn right_hint(right: Right) -> Option<String> {
         Right::PaneSend => {
             Some(tr("Typed like a snippet. A live pane or several panes ask you first.").to_owned())
         }
+        Right::ChannelPublish => Some(
+            tr("Kept in memory only; other plugins read it only where you allow it.").to_owned(),
+        ),
         _ => None,
     }
 }
 
-/// One row per right: a switch for the ones this version can grant, a note for the others.
+/// "Allowed on the other device: …" for a plugin of an import: the rights of its manifest (in
+/// that order) the other device had granted; `None` if it granted none of them. Shown so the
+/// user knows what the plugin used there; nothing is switched on from it.
+pub fn allowed_there(rights: &[Right], granted: &BTreeSet<Right>) -> Option<String> {
+    let names: Vec<&str> = rights
+        .iter()
+        .filter(|right| granted.contains(right))
+        .map(|right| right.label())
+        .collect();
+    (!names.is_empty()).then(|| {
+        fill(
+            tr("Allowed on the other device: {rights}"),
+            &[("rights", &names.join(", "))],
+        )
+    })
+}
+
+/// "Servers approved on the other device: …" (or channels, by `template`) for a plugin of an
+/// import: the entries of its manifest (`listed`, in that order) the other device approved;
+/// `None` if it approved none of them. A hint only: nothing is switched on from it.
+pub fn approved_there(
+    listed: impl IntoIterator<Item = impl AsRef<str>>,
+    approved: &BTreeSet<String>,
+    template: &str,
+) -> Option<String> {
+    let listed: Vec<_> = listed
+        .into_iter()
+        .filter(|name| approved.contains(AsRef::<str>::as_ref(name)))
+        .collect();
+    let names: Vec<&str> = listed.iter().map(AsRef::<str>::as_ref).collect();
+    (!names.is_empty()).then(|| fill(template, &[("names", &names.join(", "))]))
+}
+
+/// One row per right: a switch for the ones this version can grant, a note for the others. With
+/// `servers`, the network right is left out (the servers have the switches); the right to read
+/// channels always is (the channels have them).
 fn right_rows<'a>(
     rights: &[Right],
     granted: &BTreeSet<Right>,
+    servers: bool,
     message: impl Fn(Right, bool) -> Message + Clone + 'a,
 ) -> Vec<Element<'a, Message>> {
     if rights.is_empty() {
@@ -469,17 +743,113 @@ fn right_rows<'a>(
     }
     rights
         .iter()
+        .filter(|right| !(servers && **right == Right::Network) && **right != Right::ChannelRead)
         .map(|right| {
             let right = *right;
-            let control: Element<'a, Message> = if right.available() {
+            let control: Element<'a, Message> = if switchable(right) {
                 let message = message.clone();
                 switch_with(granted.contains(&right), move |on| message(right, on))
             } else {
-                pill(tr("Refused"), PillKind::Neutral)
+                overlay::pill(tr("Refused"), PillKind::Neutral)
             };
             setting(right.label().to_owned(), right_hint(right), control)
         })
         .collect()
+}
+
+/// The servers a plugin may contact, one switch each (marked when the token goes there), and
+/// what holds for every request.
+fn host_rows<'a>(
+    hosts: &[String],
+    approved: &BTreeSet<String>,
+    token_hosts: &[String],
+    message: impl Fn(String, bool) -> Message + Clone + 'a,
+) -> Vec<Element<'a, Message>> {
+    if hosts.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![overlay::section_label(tr("Servers it may contact"))];
+    for host in hosts {
+        let message = message.clone();
+        let id = host.clone();
+        rows.push(setting(
+            host.clone(),
+            token_hosts
+                .contains(host)
+                .then(|| tr("Gets the token").to_owned()),
+            switch_with(approved.contains(host), move |on| message(id.clone(), on)),
+        ));
+    }
+    rows.push(muted(
+        tr("HTTPS only, certificate checked, no redirects to other servers, at most 10 requests a minute. Every request is logged (server, status, size).")
+            .to_owned(),
+    ));
+    rows
+}
+
+/// The channels a plugin publishes: full name and description.
+fn publish_rows<'a>(publishes: &[(String, String)]) -> Vec<Element<'a, Message>> {
+    if publishes.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![overlay::section_label(tr("Publishes for other plugins"))];
+    for (channel, description) in publishes {
+        rows.push(muted(format!("{channel} – {description}")));
+    }
+    rows
+}
+
+/// The channels of other plugins a plugin reads, one switch each, with the plugin that
+/// publishes them.
+fn read_rows<'a>(
+    reads: &[ReadRow],
+    approved: &BTreeSet<String>,
+    message: impl Fn(String, bool) -> Message + Clone + 'a,
+) -> Vec<Element<'a, Message>> {
+    if reads.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![overlay::section_label(tr("Reads from other plugins"))];
+    for read in reads {
+        let message = message.clone();
+        let id = read.channel.clone();
+        let hint = match &read.title {
+            Some(title) => fill(tr("From “{plugin}”"), &[("plugin", title)]),
+            None => fill(
+                tr("Plugin “{plugin}” is not installed."),
+                &[("plugin", &read.publisher)],
+            ),
+        };
+        rows.push(setting(
+            read.channel.clone(),
+            Some(hint),
+            switch_with(approved.contains(&read.channel), move |on| {
+                message(id.clone(), on)
+            }),
+        ));
+    }
+    rows
+}
+
+/// Why the rights together make a plugin powerful.
+fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
+    let mut rows = Vec::new();
+    if !rights.contains(&Right::ScreenRead) {
+        return rows;
+    }
+    if rights.contains(&Right::PaneSend) {
+        rows.push(error_hint(
+            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
+                .to_owned(),
+        ));
+    }
+    if rights.contains(&Right::Network) {
+        rows.push(error_hint(
+            tr("With screen reading and network access on, this plugin can send what a pane shows to its servers.")
+                .to_owned(),
+        ));
+    }
+    rows
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
@@ -517,30 +887,19 @@ fn install_section(state: &State) -> Element<'_, Message> {
         ));
         return section(Some(tr("Install from file")), rows);
     }
-    let input = text_input(tr("/path/to/plugin.patina-plugin"), &state.path)
-        .id(PATH_FIELD)
-        .on_input(|text| msg(Msg::Path(text)))
-        .on_submit(msg(Msg::Load))
-        .size(dim::font_ui())
-        .padding([path_field_padding_y(), dim::space_l()])
-        .width(Length::Fill)
-        .style(overlay::input_style(dim::radius_button_large()));
-    let input = focus::control(
-        input,
-        Spec::text(PATH_FIELD.into()),
-        dim::radius_button_large(),
-    );
     let load = if state.data.inspecting {
-        field_button(tr("Checking…"), None)
+        field_button(tr("Checking…"), ButtonKind::Secondary, None)
     } else {
-        field_button(tr("Load"), Some(Msg::Load))
+        field_button(tr("Load"), ButtonKind::Secondary, Some(msg(Msg::Load)))
     };
-    rows.push(
-        row![input, load]
-            .spacing(dim::space_m())
-            .align_y(Alignment::Center)
-            .into(),
-    );
+    rows.push(path_row(
+        PATH_FIELD,
+        tr("/path/to/plugin.patina-plugin"),
+        &state.path,
+        |text| msg(Msg::Path(text)),
+        Some(msg(Msg::Load)),
+        load,
+    ));
     rows.push(muted(
         tr("Or drop the file on the window (X11 only). Nothing is installed before you confirm.")
             .to_owned(),
@@ -608,8 +967,19 @@ fn trust_rows<'a>(state: &'a State, trust: &'a Trust) -> Vec<Element<'a, Message
     }
 }
 
+/// What the review says about the token labelled `label` that goes to `hosts`: that the saved
+/// one stays (`kept`), or that it is entered after installing.
+fn token_text(label: &str, hosts: &[String], kept: bool) -> String {
+    let text = if kept {
+        tr("Keeps the saved token (“{label}”) and sends it only to: {hosts}.")
+    } else {
+        tr("Asks for a token (“{label}”). You enter it after installing; Patina keeps it in the system keyring and sends it only to: {hosts}.")
+    };
+    fill(text, &[("label", label), ("hosts", &hosts.join(", "))])
+}
+
 fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, Message> {
-    let granted = state.review_rights();
+    let granted = state.review_effective();
     let mut head = row![text(format!("{} {}", review.title, review.version))
         .size(dim::font_ui())
         .font(fonts::UI_SEMIBOLD)]
@@ -631,17 +1001,66 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         )));
     }
     rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
-    rows.extend(trust_rows(state, &review.trust));
-    rows.push(overlay::section_label(tr("What it may do")));
-    rows.extend(right_rows(&review.rights, &granted, |right, on| {
-        msg(Msg::ReviewRight(right, on))
-    }));
-    if plugin::powerful(&granted) {
-        rows.push(error_hint(
-            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
+    if let Some(imported) = &review.imported {
+        rows.push(muted(
+            tr("From the import: its rights are asked for again. Only those on by default that the other device allowed are on.")
                 .to_owned(),
         ));
+        if let Some(allowed) = allowed_there(&review.rights, &imported.granted) {
+            rows.push(muted(allowed));
+        }
+        rows.extend(
+            approved_there(
+                &review.hosts,
+                &imported.hosts,
+                tr("Servers approved on the other device: {names}"),
+            )
+            .map(muted),
+        );
+        rows.extend(
+            approved_there(
+                review.reads.iter().map(|row| row.channel.as_str()),
+                &imported.reads,
+                tr("Channels approved on the other device: {names}"),
+            )
+            .map(muted),
+        );
+        if imported.waiting > 0 {
+            rows.push(muted(fill(
+                tr("More plugins from the import wait for your review: {count}"),
+                &[("count", &imported.waiting.to_string())],
+            )));
+        }
     }
+    rows.extend(trust_rows(state, &review.trust));
+    rows.push(overlay::section_label(tr("What it may do")));
+    let servers = !review.hosts.is_empty();
+    rows.extend(right_rows(
+        &review.rights,
+        &granted,
+        servers,
+        |right, on| msg(Msg::ReviewRight(right, on)),
+    ));
+    let token_hosts = review
+        .secret
+        .as_ref()
+        .map_or(&[][..], |(_, hosts)| hosts.as_slice());
+    rows.extend(host_rows(
+        &review.hosts,
+        state.review_hosts(),
+        token_hosts,
+        |host, on| msg(Msg::ReviewHost(host, on)),
+    ));
+    if let Some((label, hosts)) = &review.secret {
+        rows.push(muted(token_text(label, hosts, review.token_kept)));
+    }
+    rows.extend(publish_rows(&review.publishes));
+    rows.extend(read_rows(
+        &review.reads,
+        state.review_reads(),
+        |channel, on| msg(Msg::ReviewRead(channel, on)),
+    ));
+    rows.extend(powerful_hints(&granted));
     let (label, kind) = match (&review.trust, review.trust.is_danger()) {
         (Trust::Changed { .. }, _) => (tr("Install with new key"), ButtonKind::Danger),
         (_, true) => (tr("Install anyway"), ButtonKind::Danger),
@@ -672,10 +1091,10 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
 /// The state of a plugin as a pill.
 fn state_pill<'a>(row: &Row) -> Element<'a, Message> {
     match &row.state {
-        RowState::Running => pill(tr("Running"), PillKind::Verdigris),
-        RowState::Off => pill(tr("Off"), PillKind::Neutral),
-        RowState::Failed(_) => pill(tr("Failed"), PillKind::Live),
-        RowState::Suspended => pill(tr("Suspended"), PillKind::Copper),
+        RowState::Running => overlay::pill(tr("Running"), PillKind::Verdigris),
+        RowState::Off => overlay::pill(tr("Off"), PillKind::Neutral),
+        RowState::Failed(_) => overlay::pill(tr("Failed"), PillKind::Live),
+        RowState::Suspended => overlay::pill(tr("Suspended"), PillKind::Copper),
     }
 }
 
@@ -706,7 +1125,7 @@ fn list_section(state: &State) -> Element<'_, Message> {
             line = line.push(powerful_pill());
         }
         if row.key.is_none() {
-            line = line.push(pill(tr("Unsigned"), PillKind::Copper));
+            line = line.push(overlay::pill(tr("Unsigned"), PillKind::Copper));
         }
         line = line.push(state_pill(row));
         let select = msg(Msg::Select(row.name.clone()));
@@ -769,17 +1188,39 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
     rows.extend(right_rows(
         &row.requested,
         &row.granted,
+        !row.hosts.is_empty(),
         move |right, on| msg(Msg::Right(name.clone(), right, on)),
     ));
-    if row.powerful() {
-        rows.push(error_hint(
-            tr("With both rights on, this plugin can read what a pane shows and type into panes.")
-                .to_owned(),
-        ));
+    let name = row.name.clone();
+    let token_hosts = row
+        .secret
+        .as_ref()
+        .map_or(&[][..], |secret| secret.hosts.as_slice());
+    rows.extend(host_rows(
+        &row.hosts,
+        &row.approved,
+        token_hosts,
+        move |host, on| msg(Msg::Host(name.clone(), host, on)),
+    ));
+    if let Some(secret) = &row.secret {
+        rows.extend(token_rows(state, secret));
     }
+    rows.extend(publish_rows(&row.publishes));
+    let name = row.name.clone();
+    rows.extend(read_rows(
+        &row.reads,
+        &row.approved_reads,
+        move |channel, on| msg(Msg::Read(name.clone(), channel, on)),
+    ));
+    rows.extend(powerful_hints(&row.granted));
+    let question = if row.secret.is_some() {
+        tr("Remove this plugin and its token?")
+    } else {
+        tr("Remove this plugin?")
+    };
     let remove: Element<'a, Message> = if state.confirm_remove {
         row![
-            text(tr("Remove this plugin?").to_owned()).size(dim::font_ui()),
+            text(question.to_owned()).size(dim::font_ui()),
             action_button(tr("Cancel"), Some(Msg::RemoveCancel), ButtonKind::Secondary),
             action_button(tr("Remove"), Some(Msg::RemoveConfirm), ButtonKind::Danger),
         ]
@@ -806,6 +1247,120 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
     )
 }
 
+/// The token of a plugin: where it stands in the keyring, and setting, changing, removing or
+/// unlocking it. The field hides what is typed; the text goes nowhere but the keyring.
+fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Message>> {
+    let (status, kind) = match &secret.status {
+        TokenStatus::Checking => (tr("Checking…"), PillKind::Neutral),
+        TokenStatus::Set => (tr("Set"), PillKind::Verdigris),
+        TokenStatus::NotSet => (tr("Not set"), PillKind::Neutral),
+        TokenStatus::Locked => (tr("Locked"), PillKind::Copper),
+        TokenStatus::NoKeyring => (tr("No keyring"), PillKind::Live),
+        TokenStatus::Failed(_) => (tr("Failed"), PillKind::Live),
+    };
+    let mut head = row![
+        text(secret.label.clone()).size(dim::font_ui()),
+        overlay::pill(status, kind),
+        space::horizontal()
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    // Without a keyring "Set…" stays off; while the field is open it is not needed.
+    let edit = match (&secret.status, state.token_form.is_some()) {
+        (_, true) => None,
+        (TokenStatus::NoKeyring, false) => Some((tr("Set…"), None)),
+        (TokenStatus::Set, false) => Some((tr("Change…"), Some(Msg::TokenEdit))),
+        (_, false) => Some((tr("Set…"), Some(Msg::TokenEdit))),
+    };
+    if let Some((label, on_press)) = edit {
+        head = head.push(action_button(label, on_press, ButtonKind::Secondary));
+    }
+    let mut rows: Vec<Element<'a, Message>> =
+        vec![overlay::section_label(tr("Token")), head.into()];
+    match &secret.status {
+        TokenStatus::NoKeyring => rows.push(error_hint(SecretError::Unavailable.message())),
+        TokenStatus::Failed(error) => rows.push(error_hint(error.clone())),
+        TokenStatus::Locked => rows.push(
+            row![
+                muted(SecretError::Locked.message()),
+                space::horizontal(),
+                action_button(tr("Unlock"), Some(Msg::TokenUnlock), ButtonKind::Secondary)
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+        _ => {}
+    }
+    if let Some(form) = &state.token_form {
+        let input = text_input(tr("Token"), form.as_str())
+            .id(TOKEN_FIELD)
+            .secure(true)
+            .on_input(|typed| msg(Msg::TokenInput(SecretText::new(typed))))
+            .on_submit(msg(Msg::TokenSave))
+            .size(dim::font_ui())
+            .padding([path_field_padding_y(), dim::space_l()])
+            .width(Length::Fill)
+            .style(overlay::input_style(dim::radius_button_large()));
+        let input = focus::control(
+            input,
+            Spec::text(TOKEN_FIELD.into()),
+            dim::radius_button_large(),
+        );
+        rows.push(input);
+        if state.token_error {
+            rows.push(error_hint(
+                tr("A token is 1 to 4096 visible ASCII characters, without spaces.").to_owned(),
+            ));
+        }
+        rows.push(
+            row![
+                muted(fill(
+                    tr("Sent only to: {hosts}"),
+                    &[("hosts", &secret.hosts.join(", "))]
+                )),
+                space::horizontal(),
+                action_button(tr("Cancel"), Some(Msg::TokenCancel), ButtonKind::Secondary),
+                action_button(
+                    tr("Save in keyring"),
+                    Some(Msg::TokenSave),
+                    ButtonKind::Primary
+                ),
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into(),
+        );
+    } else if matches!(secret.status, TokenStatus::Set | TokenStatus::Locked) {
+        let remove: Element<'a, Message> = if state.confirm_token_remove {
+            row![
+                text(tr("Remove the token from the keyring?").to_owned()).size(dim::font_ui()),
+                action_button(
+                    tr("Cancel"),
+                    Some(Msg::TokenRemoveCancel),
+                    ButtonKind::Secondary
+                ),
+                action_button(
+                    tr("Remove token"),
+                    Some(Msg::TokenRemoveConfirm),
+                    ButtonKind::Danger
+                ),
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            action_button(
+                tr("Remove token"),
+                Some(Msg::TokenRemove),
+                ButtonKind::Secondary,
+            )
+        };
+        rows.push(row![space::horizontal(), remove].into());
+    }
+    rows
+}
+
 /// One line of the action log: time, plugin, right, pane, outcome and count.
 pub fn log_line(entry: &Entry) -> String {
     let time = crate::logging::iso_time(entry.time)
@@ -816,6 +1371,16 @@ pub fn log_line(entry: &Entry) -> String {
     if let Some(pane) = entry.pane {
         parts.push(fill(tr("pane {id}"), &[("id", &pane.to_string())]));
     }
+    if let Some(net) = &entry.net {
+        parts.extend(net.host.clone());
+        if let Some(status) = net.status {
+            parts.push(status.to_string());
+            parts.push(size_text(net.bytes));
+        }
+        if net.token {
+            parts.push(tr("with token").to_owned());
+        }
+    }
     parts.push(entry.outcome.label().to_owned());
     if let Some(count) = entry.count {
         parts.push(fill(tr("{count}×"), &[("count", &count.to_string())]));
@@ -823,9 +1388,18 @@ pub fn log_line(entry: &Entry) -> String {
     parts.join(" · ")
 }
 
+/// The size of a response for the log: bytes below 1 KiB, then KiB with one decimal.
+fn size_text(bytes: u32) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else {
+        format!("{:.1} KiB", f64::from(bytes) / 1024.0)
+    }
+}
+
 fn log_section(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = vec![muted(
-        tr("What plugins did and what was refused, without any content: no text, no screen, no host names. Times in UTC.")
+        tr("What plugins did and what was refused, without any content: no text, no screen, no ssh hosts; network requests with server, status and size. Times in UTC.")
             .to_owned(),
     )];
     if state.data.log.is_empty() {
@@ -863,9 +1437,15 @@ mod tests {
     use crate::plugin::actlog::Outcome;
 
     #[test]
-    fn the_path_field_is_as_high_as_the_load_button() {
-        let field = dim::font_ui() * INPUT_LINE_HEIGHT + 2.0 * path_field_padding_y();
-        assert!((field - dim::control_height()).abs() < 0.01, "{field}");
+    fn the_review_says_whether_the_saved_token_stays() {
+        let hosts = ["alarms.example.com".to_owned(), "x.test:8443".to_owned()];
+        assert_eq!(
+            token_text("API token", &hosts, true),
+            "Keeps the saved token (“API token”) and sends it only to: alarms.example.com, x.test:8443."
+        );
+        let new = token_text("API token", &hosts, false);
+        assert!(new.contains("You enter it after installing"), "{new}");
+        assert!(new.ends_with("alarms.example.com, x.test:8443."), "{new}");
     }
 
     fn review(trust: Trust) -> ReviewInfo {
@@ -885,6 +1465,14 @@ mod tests {
                 Right::Network,
             ],
             defaults: [Right::Palette].into(),
+            hosts: Vec::new(),
+            default_hosts: BTreeSet::new(),
+            secret: None,
+            token_kept: false,
+            publishes: Vec::new(),
+            reads: Vec::new(),
+            default_reads: BTreeSet::new(),
+            imported: None,
         }
     }
 
@@ -901,6 +1489,12 @@ mod tests {
             state: RowState::Running,
             requested: vec![Right::Palette, Right::ScreenRead, Right::PaneSend],
             granted: [Right::Palette].into(),
+            hosts: Vec::new(),
+            approved: BTreeSet::new(),
+            secret: None,
+            publishes: Vec::new(),
+            reads: Vec::new(),
+            approved_reads: BTreeSet::new(),
         }
     }
 
@@ -918,20 +1512,218 @@ mod tests {
     #[test]
     fn the_review_starts_with_the_low_risk_rights_and_never_grants_refused_ones() {
         let mut state = with_review(Trust::NewKey { key: "K".into() });
-        assert_eq!(state.review_rights(), [Right::Palette].into());
+        assert_eq!(*state.review_rights(), [Right::Palette].into());
         assert_eq!(state.update(Msg::ReviewRight(Right::Network, true)), None);
         assert_eq!(state.update(Msg::ReviewRight(Right::Hosts, true)), None);
-        assert_eq!(state.review_rights(), [Right::Palette].into());
+        assert_eq!(*state.review_rights(), [Right::Palette].into());
         let _ = state.update(Msg::ReviewRight(Right::ScreenRead, true));
         let _ = state.update(Msg::ReviewRight(Right::Palette, false));
         assert_eq!(
             state.update(Msg::ReviewInstall),
             Some(Request::Install {
                 rights: [Right::ScreenRead].into(),
+                hosts: BTreeSet::new(),
+                reads: BTreeSet::new(),
                 acknowledged: false
             })
         );
         assert_eq!(state.selected.as_deref(), Some("demo"));
+    }
+
+    fn network_review(default_hosts: &[&str]) -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(ReviewInfo {
+                rights: vec![Right::Status, Right::ScreenRead, Right::Network],
+                defaults: [Right::Status].into(),
+                hosts: vec!["alarms.example.com".into(), "x.test:8443".into()],
+                default_hosts: default_hosts.iter().map(|h| (*h).to_owned()).collect(),
+                ..review(Trust::Known { key: "K".into() })
+            }),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        state
+    }
+
+    #[test]
+    fn toggled_switches_one_item_and_keeps_the_rest() {
+        let set: BTreeSet<u8> = [1, 2].into();
+        assert_eq!(toggled(&set, 3, true), [1, 2, 3].into());
+        assert_eq!(toggled(&set, 1, false), [2].into());
+        assert_eq!(toggled(&set, 2, true), set);
+        assert_eq!(toggled(&set, 4, false), set);
+    }
+
+    #[test]
+    fn servers_are_approved_one_by_one_and_off_at_first() {
+        let mut state = network_review(&[]);
+        assert!(state.review_hosts().is_empty());
+        assert!(!state.review_effective().contains(&Right::Network));
+        // Only servers of the manifest.
+        assert_eq!(
+            state.update(Msg::ReviewHost("evil.example".into(), true)),
+            None
+        );
+        assert!(state.review_hosts().is_empty());
+        let _ = state.update(Msg::ReviewHost("x.test:8443".into(), true));
+        let _ = state.update(Msg::ReviewRight(Right::ScreenRead, true));
+        let effective = state.review_effective();
+        assert!(effective.contains(&Right::Network));
+        assert!(plugin::powerful(&effective), "screen and network");
+        assert_eq!(
+            state.update(Msg::ReviewInstall),
+            Some(Request::Install {
+                rights: [Right::Status, Right::ScreenRead].into(),
+                hosts: ["x.test:8443".to_owned()].into(),
+                reads: BTreeSet::new(),
+                acknowledged: false
+            })
+        );
+        // An update keeps what was approved for the installed version; it can be revoked.
+        let mut state = network_review(&["alarms.example.com"]);
+        assert_eq!(
+            *state.review_hosts(),
+            ["alarms.example.com".to_owned()].into()
+        );
+        let _ = state.update(Msg::ReviewHost("alarms.example.com".into(), false));
+        assert!(state.review_hosts().is_empty());
+        // The details switch servers of the installed plugin.
+        let mut state = State::default();
+        let mut feed = row("feed");
+        feed.hosts = vec!["alarms.example.com".into()];
+        state.set_data(Snapshot {
+            rows: vec![feed],
+            ..Snapshot::default()
+        });
+        assert_eq!(
+            state.update(Msg::Host("feed".into(), "alarms.example.com".into(), true)),
+            Some(Request::SetHost(
+                "feed".into(),
+                "alarms.example.com".into(),
+                true
+            ))
+        );
+        assert_eq!(
+            state.update(Msg::Host("feed".into(), "evil.example".into(), true)),
+            None
+        );
+        assert_eq!(
+            state.update(Msg::Host("feed".into(), "evil.example".into(), false)),
+            Some(Request::SetHost(
+                "feed".into(),
+                "evil.example".into(),
+                false
+            )),
+            "revoking is always allowed"
+        );
+    }
+
+    fn read(channel: &str, title: Option<&str>) -> ReadRow {
+        ReadRow {
+            channel: channel.into(),
+            publisher: channel.split('.').next().unwrap().into(),
+            title: title.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn channels_to_read_are_on_at_first_and_switched_one_by_one() {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(ReviewInfo {
+                rights: vec![Right::Status, Right::ChannelRead, Right::ChannelPublish],
+                defaults: [Right::Status, Right::ChannelRead, Right::ChannelPublish].into(),
+                publishes: vec![("hint.seen".into(), "Seen alarms".into())],
+                reads: vec![read("feed.alarms", Some("Feed")), read("other.data", None)],
+                default_reads: ["feed.alarms".to_owned(), "other.data".to_owned()].into(),
+                ..review(Trust::Known { key: "K".into() })
+            }),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        assert!(state.review_effective().contains(&Right::ChannelRead));
+        // The right to read has no switch of its own; only channels of the manifest.
+        assert!(!switchable(Right::ChannelRead) && switchable(Right::ChannelPublish));
+        assert_eq!(
+            state.update(Msg::ReviewRead("evil.data".into(), true)),
+            None
+        );
+        let _ = state.update(Msg::ReviewRead("other.data".into(), false));
+        assert_eq!(
+            state.update(Msg::ReviewInstall),
+            Some(Request::Install {
+                rights: [Right::Status, Right::ChannelRead, Right::ChannelPublish].into(),
+                hosts: BTreeSet::new(),
+                reads: ["feed.alarms".to_owned()].into(),
+                acknowledged: false
+            })
+        );
+        // Without any channel the plugin cannot read.
+        let _ = state.update(Msg::ReviewRead("feed.alarms".into(), false));
+        let _ = state.update(Msg::ReviewRead("other.data".into(), false));
+        assert!(!state.review_effective().contains(&Right::ChannelRead));
+        // The details switch the channels of the installed plugin.
+        let mut hint = row("hint");
+        hint.reads = vec![read("feed.alarms", Some("Feed"))];
+        state.set_data(Snapshot {
+            rows: vec![hint],
+            ..Snapshot::default()
+        });
+        assert_eq!(
+            state.update(Msg::Read("hint".into(), "feed.alarms".into(), false)),
+            Some(Request::SetRead("hint".into(), "feed.alarms".into(), false))
+        );
+        assert_eq!(
+            state.update(Msg::Read("hint".into(), "evil.data".into(), true)),
+            None
+        );
+    }
+
+    #[test]
+    fn an_imported_plugin_names_what_the_other_device_allowed() {
+        let rights = [Right::Palette, Right::ScreenRead, Right::PaneSend];
+        assert_eq!(allowed_there(&rights, &BTreeSet::new()), None);
+        assert_eq!(
+            allowed_there(&rights, &[Right::Hosts].into()),
+            None,
+            "not asked for"
+        );
+        let text = allowed_there(&rights, &[Right::PaneSend, Right::ScreenRead].into())
+            .expect("two of them");
+        // In the order of the manifest.
+        let screen = text.find(Right::ScreenRead.label()).expect("screen");
+        let send = text.find(Right::PaneSend.label()).expect("send");
+        assert!(screen < send, "{text}");
+        assert!(!text.contains(Right::Palette.label()), "{text}");
+        // Servers and channels: those of the manifest the other device approved, in its order.
+        let listed = ["b.example".to_owned(), "a.example".to_owned()];
+        assert_eq!(approved_there(&listed, &BTreeSet::new(), "{names}"), None);
+        let approved: BTreeSet<String> = ["a.example", "b.example", "c.example"]
+            .map(str::to_owned)
+            .into();
+        assert_eq!(
+            approved_there(&listed, &approved, "Servers: {names}").as_deref(),
+            Some("Servers: b.example, a.example")
+        );
+        // The review shows it; nothing is switched on from it.
+        let mut info = review(Trust::Unsigned { was_signed: false });
+        info.imported = Some(ImportInfo {
+            waiting: 2,
+            granted: [Right::ScreenRead, Right::PaneSend].into(),
+            ..ImportInfo::default()
+        });
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            review: Some(info),
+            ..Snapshot::default()
+        });
+        state.review_opened();
+        let _ = view(&state, &Settings::default());
+        assert_eq!(*state.review_rights(), [Right::Palette].into());
     }
 
     #[test]
@@ -953,6 +1745,8 @@ mod tests {
                 state.update(Msg::ReviewInstall),
                 Some(Request::Install {
                     rights: [Right::Palette].into(),
+                    hosts: BTreeSet::new(),
+                    reads: BTreeSet::new(),
                     acknowledged: true
                 })
             );
@@ -983,11 +1777,6 @@ mod tests {
             state.update(Msg::Load),
             Some(Request::Inspect("/tmp/x.patina-plugin".into()))
         );
-        assert_eq!(
-            file_path("~/p/x.patina-plugin", Some(Path::new("/home/a"))),
-            Some(PathBuf::from("/home/a/p/x.patina-plugin"))
-        );
-        assert_eq!(file_path("~/x", None), None);
     }
 
     #[test]
@@ -1041,6 +1830,7 @@ mod tests {
             pane: Some(3),
             outcome: Outcome::Sent,
             count: Some(2),
+            net: None,
         };
         assert_eq!(
             log_line(&entry),
@@ -1055,6 +1845,37 @@ mod tests {
             log_line(&entry),
             "1970-01-01 00:00:00 · demo · pane.send · sent"
         );
+        let request = Entry {
+            right: Right::Network,
+            outcome: Outcome::Ok,
+            net: Some(crate::plugin::actlog::NetInfo {
+                host: Some("alarms.example.com".into()),
+                status: Some(200),
+                bytes: 5321,
+                token: true,
+            }),
+            ..entry
+        };
+        assert_eq!(
+            log_line(&request),
+            "1970-01-01 00:00:00 · demo · network · alarms.example.com · 200 · 5.2 KiB · with token · done"
+        );
+        let refused = Entry {
+            outcome: Outcome::Refused,
+            net: Some(crate::plugin::actlog::NetInfo {
+                host: None,
+                status: None,
+                bytes: 0,
+                token: false,
+            }),
+            ..request
+        };
+        assert_eq!(
+            log_line(&refused),
+            "1970-01-01 00:00:00 · demo · network · refused"
+        );
+        assert_eq!(size_text(1023), "1023 B");
+        assert_eq!(size_text(64 << 10), "64.0 KiB");
     }
 
     #[test]
@@ -1086,7 +1907,13 @@ mod tests {
         failed.key = Some("RWQ".into());
         let mut suspended = row("c");
         suspended.state = RowState::Suspended;
-        suspended.granted = [Right::ScreenRead, Right::PaneSend].into();
+        suspended.granted = [Right::ScreenRead, Right::PaneSend, Right::Network].into();
+        suspended.requested = vec![Right::ScreenRead, Right::PaneSend, Right::Network];
+        suspended.hosts = vec!["alarms.example.com".into(), "x.test:8443".into()];
+        suspended.approved = ["x.test:8443".to_owned()].into();
+        suspended.publishes = vec![("c.alarms".into(), "Open alarms".into())];
+        suspended.reads = vec![read("feed.alarms", Some("Feed")), read("other.data", None)];
+        suspended.approved_reads = ["feed.alarms".to_owned()].into();
         for trust in [
             Trust::Unsigned { was_signed: true },
             Trust::NewKey { key: "K".into() },
@@ -1111,6 +1938,7 @@ mod tests {
                     pane: None,
                     outcome: Outcome::Ok,
                     count: None,
+                    net: None,
                 }],
             });
             for name in ["a", "b", "c"] {
@@ -1119,7 +1947,123 @@ mod tests {
                 let _ = view(&state, &settings);
             }
         }
+        let mut review = network_review(&["x.test:8443"]).data.review;
+        if let Some(review) = &mut review {
+            review.secret = Some(("API token".into(), vec!["alarms.example.com".into()]));
+            review.publishes = vec![("demo.alarms".into(), "Open alarms".into())];
+            review.reads = vec![read("feed.alarms", None)];
+            review.default_reads = ["feed.alarms".to_owned()].into();
+        }
+        state.set_data(Snapshot {
+            review,
+            ..Snapshot::default()
+        });
+        let _ = view(&state, &settings);
+        // The token row in each state, with its field and questions.
+        for status in [
+            TokenStatus::Checking,
+            TokenStatus::Set,
+            TokenStatus::NotSet,
+            TokenStatus::Locked,
+            TokenStatus::NoKeyring,
+            TokenStatus::Failed("broken".into()),
+        ] {
+            state.set_data(Snapshot {
+                rows: vec![token_row(status)],
+                ..Snapshot::default()
+            });
+            state.selected = Some("feed".into());
+            for (form, confirm) in [
+                (None, false),
+                (Some(SecretText::default()), false),
+                (None, true),
+            ] {
+                state.token_form = form;
+                state.confirm_token_remove = confirm;
+                state.confirm_remove = confirm;
+                let _ = view(&state, &settings);
+            }
+        }
         state.set_data(Snapshot::default());
         let _ = view(&state, &settings);
+    }
+
+    fn token_row(status: TokenStatus) -> Row {
+        let mut feed = row("feed");
+        feed.requested = vec![Right::Network, Right::Status];
+        feed.hosts = vec!["alarms.example.com".into(), "other.example".into()];
+        feed.approved = ["alarms.example.com".to_owned()].into();
+        feed.secret = Some(SecretRow {
+            label: "API token".into(),
+            hosts: vec!["alarms.example.com".into()],
+            status,
+        });
+        feed
+    }
+
+    fn token_page(status: TokenStatus) -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![token_row(status), row("plain")],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::Select("feed".into()));
+        state
+    }
+
+    #[test]
+    fn a_token_is_typed_checked_and_sent_to_the_keyring_once() {
+        let mut state = token_page(TokenStatus::NotSet);
+        assert_eq!(state.update(Msg::TokenSave), None, "no field open");
+        let _ = state.update(Msg::TokenEdit);
+        assert_eq!(state.token_form, Some(SecretText::default()));
+        // Not a token: the field stays, with a hint.
+        let _ = state.update(Msg::TokenInput(SecretText::new("two words".into())));
+        assert_eq!(state.update(Msg::TokenSave), None);
+        assert!(state.token_error && state.token_form.is_some());
+        let _ = state.update(Msg::TokenInput(SecretText::new(" tok3n ".into())));
+        assert!(!state.token_error);
+        assert_eq!(
+            state.update(Msg::TokenSave),
+            Some(Request::SetToken(
+                "feed".into(),
+                SecretText::new(" tok3n ".into())
+            ))
+        );
+        assert_eq!(state.token_form, None, "the text is dropped after saving");
+        // Cancel drops it too, and so does choosing another plugin.
+        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenInput(SecretText::new("abc".into())));
+        let _ = state.update(Msg::TokenCancel);
+        assert_eq!(state.token_form, None);
+        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::Select("plain".into()));
+        assert_eq!(state.token_form, None);
+        // A plugin without a token has no field.
+        let _ = state.update(Msg::TokenEdit);
+        assert_eq!(state.token_form, None);
+        assert_eq!(state.update(Msg::TokenUnlock), None);
+    }
+
+    #[test]
+    fn without_a_keyring_nothing_can_be_typed_and_removing_asks_first() {
+        let mut state = token_page(TokenStatus::NoKeyring);
+        let _ = state.update(Msg::TokenEdit);
+        assert_eq!(state.token_form, None, "\"Set…\" is off without a keyring");
+        let mut state = token_page(TokenStatus::Set);
+        assert_eq!(state.update(Msg::TokenRemoveConfirm), None, "not asked yet");
+        let _ = state.update(Msg::TokenRemove);
+        assert!(state.confirm_token_remove);
+        let _ = state.update(Msg::TokenRemoveCancel);
+        assert!(!state.confirm_token_remove);
+        let _ = state.update(Msg::TokenRemove);
+        assert_eq!(
+            state.update(Msg::TokenRemoveConfirm),
+            Some(Request::RemoveToken("feed".into()))
+        );
+        assert_eq!(
+            state.update(Msg::TokenUnlock),
+            Some(Request::UnlockToken("feed".into()))
+        );
     }
 }

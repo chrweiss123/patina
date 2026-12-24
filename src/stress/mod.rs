@@ -18,6 +18,7 @@
 //! debug build: `PATINA_STRESS_SCALE=0.05 cargo test stress:: -- --ignored --test-threads=1`.
 //! `PATINA_STRESS_REPORT=<file>` appends one JSON line per scenario.
 
+mod broadcast;
 mod draw;
 mod images;
 mod mem;
@@ -36,7 +37,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::Event;
-use alacritty_terminal::tty::Shell;
 use iced::futures::channel::mpsc::{TryRecvError, UnboundedReceiver};
 use iced::Size;
 
@@ -48,12 +48,14 @@ use crate::{config, App, Message, TermEvent};
 use mem::Mem;
 
 /// A scenario: its name, how many rounds, how long it may take, the highest resident memory
-/// it may reach (MiB) and its settings.
+/// it may reach (MiB), the growth of heap and stacks it may show without a leak (MiB, see
+/// `mem::verdict`; 0 for the plain rule) and its settings.
 pub(crate) struct Spec {
     pub name: &'static str,
     pub rounds: usize,
     pub budget: Duration,
     pub hwm_cap_mib: u64,
+    pub heap_noise_mib: u64,
     pub settings: fn() -> config::Settings,
 }
 
@@ -132,7 +134,7 @@ impl Harness {
             std::fs::create_dir_all(&path).expect("temporary folder");
             std::env::set_var(name, path);
         }
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let (mut app, rx) = App::with_events(Some(shell), (spec.settings)());
         let _ = app.update(Message::WindowResized(WINDOW));
         let now = Instant::now();
@@ -552,7 +554,7 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
     let base = base.unwrap_or(last);
     let seen = mem::sustained(before_last.as_ref(), &last);
     let result = result
-        .and_then(|()| mem::verdict(&base, &seen, spec.hwm_cap_mib))
+        .and_then(|()| mem::verdict(&base, &seen, spec.hwm_cap_mib, spec.heap_noise_mib))
         .and_then(|()| {
             let panics = PANICS.load(Ordering::SeqCst) - panics_before;
             if panics > 0 {
@@ -599,6 +601,7 @@ fn report(
         "anon_last_mib": last.anon_mib(),
         "hwm_mib": last.hwm_mib(),
         "hwm_cap_mib": spec.hwm_cap_mib,
+        "heap_noise_mib": spec.heap_noise_mib,
         "fds_base": base.fds,
         "fds_last": last.fds,
         "threads_base": base.threads,
@@ -650,14 +653,13 @@ stress_test!(many_windows, windows);
 stress_test!(image_flood, images);
 stress_test!(plugin_load, plugins);
 stress_test!(meter_half_second, meter);
+stress_test!(broadcast_many, broadcast);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
-
-    use alacritty_terminal::tty::Shell;
 
     use super::{draw, settings, WINDOW};
     use crate::App;
@@ -666,7 +668,7 @@ mod tests {
     /// laid out at infinity (invisible; an overflow panic with overflow checks).
     #[test]
     fn right_to_left_text_is_drawn() {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let (app, _events) = App::with_events(Some(shell), settings());
         let until = Instant::now() + Duration::from_secs(5);
         while !app.focused().session.visible_text().contains('$') && Instant::now() < until {

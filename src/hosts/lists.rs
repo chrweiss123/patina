@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The user's own host lists: named groups with an optional user.
+//! The user's own host lists (named groups with an optional user) and host notes.
 //!
 //! File: `$XDG_CONFIG_HOME/patina/hosts.toml` (default
 //! `~/.config/patina/hosts.toml`), mode 600 in a directory of mode 700, written
@@ -8,9 +8,25 @@
 //! ```toml
 //! [[list]]
 //! name = "DNS live"
-//! user = "root"          # optional
-//! hosts = ["dns-live-01", "dns-live-02"]
+//! user = "root"          # optional: the user of every host without its own
+//! # own_user = true      # instead of `user`: your login name on each computer
+//! device_only = true     # optional (default false): never exported
+//! hosts = ["dns-live-01", "admin@dns-live-02"]   # user@host: this host's own user
+//!
+//! [[note]]
+//! host = "dns-live-01"
+//! text = "Primary resolver – reboot only on Sundays"
 //! ```
+//!
+//! A list's user is [`ListUser`]: none (ssh decides), "own" (the local login name, looked up on
+//! the computer the list is opened on, so an exported list works elsewhere) or a given name.
+//! A host's own `user@host` always wins over it. With both `own_user = true` and `user`,
+//! `own_user` counts (and a rewrite backs the file up first, see below).
+//!
+//! A note belongs to a host name as written (looked up without regard to case, see
+//! [`Notes`]); it is one plain line of at most `MAX_NOTE_CHARS` characters. Notes with an
+//! invalid host or no text, and later notes for a host that has one, are dropped when the file
+//! is read (see [`clean_notes`]): the file can be edited by hand.
 //!
 //! Strings are basic (`"…"` with `\" \\ \n \t \r \b \f \uXXXX \UXXXXXXXX`) or
 //! literal (`'…'`). Arrays may span lines and end with a comma. Comments start
@@ -34,26 +50,230 @@ use crate::i18n::{fill, tr};
 const FILE_NAME: &str = "hosts.toml";
 /// The first line of the file as Patina writes it.
 const HEADER: &str = "# Patina host lists. Written by Patina; comments are not kept.";
-const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Longest list name, in characters.
 pub const MAX_NAME_CHARS: usize = 100;
 /// Most hosts in one list.
 pub const MAX_HOSTS: usize = 10_000;
+/// Longest host note, in characters.
+pub const MAX_NOTE_CHARS: usize = 120;
+/// Most host notes in the file (later ones are dropped).
+pub const MAX_NOTES: usize = 10_000;
+
+/// The user of every host of a list that has no user of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ListUser {
+    /// No user: ssh/tsh decide (`~/.ssh/config`, the Teleport profile, the local name).
+    #[default]
+    Unset,
+    /// The login name of the person on the computer the list is opened on (resolved on each
+    /// device: a list exported on one computer and imported on another uses the other's name).
+    Own,
+    /// This user.
+    Other(String),
+}
+
+impl ListUser {
+    /// The name of an `Other` user.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Other(name) => Some(name),
+            Self::Unset | Self::Own => None,
+        }
+    }
+
+    /// The login for a host without its own user; `own` is the local login name
+    /// (`launch::own_user`).
+    pub fn resolve<'a>(&'a self, own: Option<&'a str>) -> Option<&'a str> {
+        match self {
+            Self::Unset => None,
+            Self::Own => own,
+            Self::Other(name) => Some(name),
+        }
+    }
+}
+
+/// One entry of a list: a host, optionally with its own user (`user@host` in the file).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ListHost {
+    pub host: String,
+    /// The host's own user; it wins over the list's.
+    pub user: Option<String>,
+}
+
+impl ListHost {
+    /// The entry as written: split at the last `@` (as pasted text is), so `"@x"` has the user
+    /// `""` and `"a@"` the host `""`. Lossless: `from_entry(e).entry() == e`.
+    pub fn from_entry(entry: &str) -> Self {
+        match entry.rsplit_once('@') {
+            Some((user, host)) => Self {
+                host: host.to_owned(),
+                user: Some(user.to_owned()),
+            },
+            None => Self {
+                host: entry.to_owned(),
+                user: None,
+            },
+        }
+    }
+
+    /// `user@host`, or `host` without a user of its own.
+    pub fn entry(&self) -> String {
+        match &self.user {
+            Some(user) => format!("{user}@{}", self.host),
+            None => self.host.clone(),
+        }
+    }
+
+    /// The login passed for this entry: its own user, else the list's (`own`: the local login
+    /// name).
+    pub fn login<'a>(&'a self, list: &'a ListUser, own: Option<&'a str>) -> Option<&'a str> {
+        self.user.as_deref().or_else(|| list.resolve(own))
+    }
+}
+
+impl From<super::paste::ParsedHost> for ListHost {
+    fn from(parsed: super::paste::ParsedHost) -> Self {
+        Self {
+            host: parsed.host,
+            user: parsed.user,
+        }
+    }
+}
+
+impl From<&str> for ListHost {
+    fn from(entry: &str) -> Self {
+        Self::from_entry(entry)
+    }
+}
+
+impl From<String> for ListHost {
+    fn from(entry: String) -> Self {
+        Self::from_entry(&entry)
+    }
+}
+
+/// An entry equals the text it is written as (`user@host` or `host`).
+impl PartialEq<&str> for ListHost {
+    fn eq(&self, other: &&str) -> bool {
+        match &self.user {
+            Some(user) => {
+                other
+                    .strip_prefix(user.as_str())
+                    .and_then(|rest| rest.strip_prefix('@'))
+                    == Some(self.host.as_str())
+            }
+            None => *other == self.host,
+        }
+    }
+}
 
 /// A named group of hosts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostList {
     pub name: String,
-    /// User for all hosts of the list; `None` leaves it to ssh.
-    pub user: Option<String>,
-    pub hosts: Vec<String>,
+    /// The user of the hosts without their own.
+    pub user: ListUser,
+    pub hosts: Vec<ListHost>,
+    /// Kept on this device only: an export of the settings leaves the list out.
+    pub device_only: bool,
+}
+
+/// A short note about a host, shown beside it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostNote {
+    pub host: String,
+    pub text: String,
+}
+
+/// Everything `hosts.toml` holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostsFile {
+    pub lists: Vec<HostList>,
+    pub notes: Vec<HostNote>,
+}
+
+/// A note text as Patina keeps it: one plain line (white space collapsed, control and
+/// invisible characters removed) of at most `MAX_NOTE_CHARS` characters; `None` if nothing
+/// is left.
+pub fn sanitize_note(raw: &str) -> Option<String> {
+    crate::cleantext::name(raw, MAX_NOTE_CHARS)
+}
+
+/// The key a note is found by: the host name without regard to case (an IPv6 address with or
+/// without its brackets).
+pub fn note_key(host: &str) -> String {
+    super::host_key(host)
+}
+
+/// The notes by host, for showing them beside the host (see `note_key`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notes(std::collections::HashMap<String, String>);
+
+impl Notes {
+    /// The notes as `clean_notes` keeps them (of two for one host, the first counts).
+    pub fn new(notes: &[HostNote]) -> Self {
+        let mut map = std::collections::HashMap::new();
+        for note in clean_notes(notes.to_vec()) {
+            map.entry(note_key(&note.host)).or_insert(note.text);
+        }
+        Self(map)
+    }
+
+    /// The note of `host` (a host name without a user).
+    pub fn get(&self, host: &str) -> Option<&str> {
+        self.0.get(&note_key(host)).map(String::as_str)
+    }
+}
+
+/// `text` cut to `max` characters for a narrow place, with "…" when something is left out
+/// (the whole text is then shown as its tooltip).
+pub fn shown_note(text: &str, max: usize) -> (String, bool) {
+    if text.chars().count() <= max {
+        return (text.to_owned(), false);
+    }
+    let mut shown: String = text.chars().take(max.saturating_sub(1)).collect();
+    shown.truncate(shown.trim_end().len());
+    shown.push('…');
+    (shown, true)
+}
+
+/// The notes as Patina keeps them: the host must be a valid host name (without a user) and
+/// the text is cleaned (`sanitize_note`); notes without either are dropped, so are later notes
+/// for a host that has one, and those beyond `MAX_NOTES`. The order stays.
+pub fn clean_notes(notes: Vec<HostNote>) -> Vec<HostNote> {
+    let mut seen = std::collections::HashSet::new();
+    notes
+        .into_iter()
+        .filter_map(|note| {
+            if !validate_host(&note.host) {
+                return None;
+            }
+            let text = sanitize_note(&note.text)?;
+            seen.insert(note_key(&note.host)).then_some(HostNote {
+                host: note.host,
+                text,
+            })
+        })
+        .take(MAX_NOTES)
+        .collect()
 }
 
 impl HostList {
+    /// The hosts as the text of an editor: one entry (see [`ListHost::entry`]) per line.
+    pub fn hosts_text(&self) -> String {
+        self.hosts
+            .iter()
+            .map(ListHost::entry)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Checks and tidies a list before it is saved: the name is trimmed and must
-    /// be 1 to 100 printable characters; a blank user becomes `None`, any other
-    /// must be valid; every host must be valid (duplicates are removed, case-
-    /// insensitively, keeping the first). Errors are texts for the user.
+    /// be 1 to 100 printable characters; an `Other` user is trimmed (blank becomes
+    /// `Unset`) and must be valid; every host and every host's own user must be valid.
+    /// Duplicates (same host by `host_key` with the same own user) are removed, keeping
+    /// the first. Errors are texts for the user.
     pub fn normalized(mut self) -> Result<Self, String> {
         self.name = self.name.trim().to_owned();
         if self.name.is_empty()
@@ -62,32 +282,43 @@ impl HostList {
         {
             return Err(tr("The list name must be 1 to 100 characters long.").to_owned());
         }
-        self.user = self
-            .user
-            .map(|user| user.trim().to_owned())
-            .filter(|user| !user.is_empty());
-        if let Some(user) = &self.user {
-            if !validate_user(user) {
-                return Err(fill(
-                    tr("Invalid user name: {user}"),
-                    &[("user", &super::printable(user))],
-                ));
+        if let ListUser::Other(user) = &self.user {
+            let user = user.trim().to_owned();
+            if user.is_empty() {
+                self.user = ListUser::Unset;
+            } else if validate_user(&user) {
+                self.user = ListUser::Other(user);
+            } else {
+                return Err(invalid_user(&user));
             }
         }
-        if let Some(bad) = self.hosts.iter().find(|host| !validate_host(host)) {
-            return Err(fill(
-                tr("Invalid host name: {host}"),
-                &[("host", &super::printable(bad))],
-            ));
+        for entry in &self.hosts {
+            if !validate_host(&entry.host) {
+                return Err(fill(
+                    tr("Invalid host name: {host}"),
+                    &[("host", &super::printable(&entry.host))],
+                ));
+            }
+            if let Some(user) = entry.user.as_deref().filter(|user| !validate_user(user)) {
+                return Err(invalid_user(user));
+            }
         }
         let mut seen = std::collections::HashSet::new();
         self.hosts
-            .retain(|host| seen.insert(host.to_ascii_lowercase()));
+            .retain(|entry| seen.insert((super::host_key(&entry.host), entry.user.clone())));
         if self.hosts.len() > MAX_HOSTS {
             return Err(tr("A list can hold at most 10000 hosts.").to_owned());
         }
         Ok(self)
     }
+}
+
+/// "Invalid user name: {user}" with a printable user.
+fn invalid_user(user: &str) -> String {
+    fill(
+        tr("Invalid user name: {user}"),
+        &[("user", &super::printable(user))],
+    )
 }
 
 /// The real file. In tests: `None`.
@@ -96,16 +327,30 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// Reads all lists. A missing file means no lists. Lists without a name and
-/// later lists with an already used name are dropped; hosts are kept as written
+/// later lists with an already used name are dropped; entries are kept as written
 /// (the source filters invalid ones).
 pub fn load(path: &Path) -> Result<Vec<HostList>, String> {
+    load_file(path).map(|file| file.lists)
+}
+
+/// Reads the lists (as `load` does) and the notes (cleaned, see `clean_notes`). A missing file
+/// holds nothing.
+pub fn load_file(path: &Path) -> Result<HostsFile, String> {
     let text = match super::files::read_bounded(path, MAX_FILE_BYTES) {
         Ok(Some(text)) => text,
-        Ok(None) => return Ok(Vec::new()),
+        Ok(None) => return Ok(HostsFile::default()),
         Err(err) => return Err(super::read_error(path, err)),
     };
-    let lists = parse(&text).map_err(|err| super::read_error(path, err))?;
-    Ok(named_once(lists))
+    let file = parse_file(&text).map_err(|err| super::read_error(path, err))?;
+    Ok(kept(file))
+}
+
+/// What Patina keeps of a file as it was read.
+pub fn kept(file: HostsFile) -> HostsFile {
+    HostsFile {
+        lists: named_once(file.lists),
+        notes: clean_notes(file.notes),
+    }
 }
 
 /// The lists without those that have no name or a name used before.
@@ -119,29 +364,29 @@ fn named_once(mut lists: Vec<HostList>) -> Vec<HostList> {
 /// keys and tables Patina does not know, or comments of the user's own. (A file that cannot be
 /// read at all is never rewritten: `load` refuses it first.)
 fn loses(text: &str) -> bool {
-    let Ok((lists, ignored)) = parse_counting(text) else {
+    let Ok((file, ignored)) = parse_counting(text) else {
         return true;
     };
-    let count = lists.len();
-    let kept = named_once(lists);
+    let kept = kept(file.clone());
     ignored > 0
-        || kept.len() != count
+        || kept.lists.len() != file.lists.len()
+        || kept.notes != file.notes
         || config::has_own_comments(text, &serialize(&kept), &[HEADER])
 }
 
 /// Backups of host list files written by this process (see `config::save_protected`).
 static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
 
-/// Writes all lists (atomic, mode 600). A file with content the rewrite would drop is backed up
-/// first: `Ok(Some(notice))` then says where.
-pub fn save(path: &Path, lists: &[HostList]) -> Result<Option<String>, String> {
+/// Writes the lists and notes (atomic, mode 600). A file with content the rewrite would drop is
+/// backed up first: `Ok(Some(notice))` then says where.
+pub fn save(path: &Path, file: &HostsFile) -> Result<Option<String>, String> {
     let mut backups = BACKUPS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // The whole path, as in the settings notice (a cut one could not be found).
     let shown = |backup: &Path| backup.display().to_string();
-    match config::save_protected(path, &mut backups, MAX_FILE_BYTES, loses, |file| {
-        file.write_all(serialize(lists).as_bytes())
+    match config::save_protected(path, &mut backups, MAX_FILE_BYTES, loses, |out| {
+        out.write_all(serialize(file).as_bytes())
     }) {
         Ok(config::Saved::Written) => Ok(None),
         Ok(config::Saved::BackedUp(backup)) => Ok(Some(fill(
@@ -157,28 +402,51 @@ pub fn save(path: &Path, lists: &[HostList]) -> Result<Option<String>, String> {
 }
 
 /// Adds a list, or replaces the one with the same name (in place). The list is
-/// normalized first. Refuses to touch a file that cannot be read. `Ok(Some(notice))`:
-/// the old file was backed up (see `save`).
+/// normalized first; the notes stay. Refuses to touch a file that cannot be read.
+/// `Ok(Some(notice))`: the old file was backed up (see `save`).
 pub fn add_list(path: &Path, list: HostList) -> Result<Option<String>, String> {
-    let list = list.normalized()?;
-    let mut lists = load(path)?;
-    match lists.iter_mut().find(|known| known.name == list.name) {
-        Some(known) => *known = list,
-        None => lists.push(list),
+    put_list(path, list, false)
+}
+
+/// `add_list` for a list from a place that does not show "Only on this device" (the "Open
+/// hosts" dialog): a list it replaces keeps that mark.
+pub fn add_list_keeping_mark(path: &Path, list: HostList) -> Result<Option<String>, String> {
+    put_list(path, list, true)
+}
+
+fn put_list(path: &Path, list: HostList, keep_mark: bool) -> Result<Option<String>, String> {
+    let mut list = list.normalized()?;
+    let mut file = load_file(path)?;
+    match file.lists.iter_mut().find(|known| known.name == list.name) {
+        Some(known) => {
+            if keep_mark {
+                list.device_only = known.device_only;
+            }
+            *known = list;
+        }
+        None => file.lists.push(list),
     }
-    save(path, &lists)
+    save(path, &file)
 }
 
 /// Removes the list with this name, if there is one (otherwise the file is left alone).
 /// `Ok(Some(notice))`: the old file was backed up (see `save`).
 pub fn remove_list(path: &Path, name: &str) -> Result<Option<String>, String> {
-    let mut lists = load(path)?;
-    let before = lists.len();
-    lists.retain(|list| list.name != name);
-    if lists.len() == before {
+    let mut file = load_file(path)?;
+    let before = file.lists.len();
+    file.lists.retain(|list| list.name != name);
+    if file.lists.len() == before {
         return Ok(None);
     }
-    save(path, &lists)
+    save(path, &file)
+}
+
+/// Replaces all notes (cleaned, see `clean_notes`); the lists stay. Refuses to touch a file
+/// that cannot be read. `Ok(Some(notice))`: the old file was backed up (see `save`).
+pub fn set_notes(path: &Path, notes: Vec<HostNote>) -> Result<Option<String>, String> {
+    let mut file = load_file(path)?;
+    file.notes = clean_notes(notes);
+    save(path, &file)
 }
 
 /// All lists as hosts; each list is its own source (`SourceId::List(name)`).
@@ -212,13 +480,22 @@ impl HostSource for ListsSource {
         let Some(path) = &self.path else {
             return Ok(Vec::new());
         };
+        let own = super::launch::own_user();
         let mut hosts = Vec::new();
         for list in load(path)? {
-            let user = list.user.filter(|user| validate_user(user));
-            for name in list.hosts.into_iter().filter(|host| validate_host(host)) {
+            // The list's user for hosts without their own; an invalid one counts as none.
+            let list_user = match list.user.resolve(own) {
+                Some(user) if !validate_user(user) => ListUser::Unset,
+                _ => list.user.clone(),
+            };
+            let valid = |entry: &ListHost| {
+                validate_host(&entry.host) && entry.user.as_deref().is_none_or(validate_user)
+            };
+            for entry in list.hosts.into_iter().filter(valid) {
+                let user = entry.login(&list_user, own).map(str::to_owned);
                 hosts.push(Host {
-                    name,
-                    user: user.clone(),
+                    user,
+                    name: entry.host,
                     source: SourceId::List(list.name.clone()),
                     connect: Connect::Ssh,
                 });
@@ -232,25 +509,37 @@ impl HostSource for ListsSource {
 // Writing
 // ---------------------------------------------------------------------------
 
-/// The file content for `lists`. `parse` reads it back unchanged.
-pub fn serialize(lists: &[HostList]) -> String {
+/// The file content for `file`. `parse_file` reads it back unchanged.
+pub fn serialize(file: &HostsFile) -> String {
     use crate::config::quote;
     let mut out = format!("{HEADER}\n");
-    for list in lists {
+    for list in &file.lists {
         out.push_str("\n[[list]]\n");
         out.push_str(&format!("name = {}\n", quote(&list.name)));
-        if let Some(user) = &list.user {
-            out.push_str(&format!("user = {}\n", quote(user)));
+        match &list.user {
+            ListUser::Other(user) if !user.is_empty() => {
+                out.push_str(&format!("user = {}\n", quote(user)));
+            }
+            ListUser::Own => out.push_str("own_user = true\n"),
+            ListUser::Other(_) | ListUser::Unset => {}
+        }
+        if list.device_only {
+            out.push_str("device_only = true\n");
         }
         if list.hosts.is_empty() {
             out.push_str("hosts = []\n");
         } else {
             out.push_str("hosts = [\n");
-            for host in &list.hosts {
-                out.push_str(&format!("    {},\n", quote(host)));
+            for entry in &list.hosts {
+                out.push_str(&format!("    {},\n", quote(&entry.entry())));
             }
             out.push_str("]\n");
         }
+    }
+    for note in &file.notes {
+        out.push_str("\n[[note]]\n");
+        out.push_str(&format!("host = {}\n", quote(&note.host)));
+        out.push_str(&format!("text = {}\n", quote(&note.text)));
     }
     out
 }
@@ -263,25 +552,33 @@ pub fn serialize(lists: &[HostList]) -> String {
 enum Value {
     Str(String),
     Array(Vec<String>),
-    /// Something else on one line (number, boolean, …): only allowed for unknown keys.
+    /// `true` or `false`.
+    Bool(bool),
+    /// Something else on one line (number, date, …): only allowed for unknown keys.
     Other,
 }
 
-/// Parses the file content. Errors name the line.
+/// Parses the lists of the file content. Errors name the line.
+#[cfg(test)]
 pub fn parse(text: &str) -> Result<Vec<HostList>, String> {
-    parse_counting(text).map(|(lists, _)| lists)
+    parse_file(text).map(|file| file.lists)
 }
 
-/// `parse`, with the number of keys and tables that were ignored (unknown ones).
-fn parse_counting(text: &str) -> Result<(Vec<HostList>, usize), String> {
+/// Parses the file content: the lists and notes as written (not cleaned). Errors name the line.
+pub fn parse_file(text: &str) -> Result<HostsFile, String> {
+    parse_counting(text).map(|(file, _)| file)
+}
+
+/// `parse_file`, with the number of keys and tables that were ignored (unknown ones).
+fn parse_counting(text: &str) -> Result<(HostsFile, usize), String> {
     let mut parser = Parser {
         chars: text.chars().collect(),
         pos: 0,
         line: 1,
         ignored: 0,
     };
-    let lists = parser.file()?;
-    Ok((lists, parser.ignored))
+    let file = parser.file()?;
+    Ok((file, parser.ignored))
 }
 
 struct Parser {
@@ -292,10 +589,11 @@ struct Parser {
     ignored: usize,
 }
 
-/// Where the parser is: before any table, in a `[[list]]`, or in another table.
+/// Where the parser is: before any table, in a `[[list]]`, in a `[[note]]`, or in another table.
 enum Table {
     Root,
     List,
+    Note,
     Other,
 }
 
@@ -369,17 +667,37 @@ impl Parser {
         }
     }
 
-    fn file(&mut self) -> Result<Vec<HostList>, String> {
-        let mut lists: Vec<HostList> = Vec::new();
+    fn file(&mut self) -> Result<HostsFile, String> {
+        let mut file = HostsFile::default();
+        // Per list: the `user` key and whether `own_user = true` (resolved at the end).
+        let mut users: Vec<(Option<String>, bool)> = Vec::new();
         let mut table = Table::Root;
         loop {
             self.skip_space();
             match self.peek() {
-                None => return Ok(lists),
+                None => {
+                    for (list, (user, own)) in file.lists.iter_mut().zip(users) {
+                        let user = user.filter(|user| !user.is_empty());
+                        list.user = if own {
+                            // `own_user` wins; the user a rewrite drops counts as ignored.
+                            if user.is_some() {
+                                self.ignored += 1;
+                            }
+                            ListUser::Own
+                        } else {
+                            user.map_or(ListUser::Unset, ListUser::Other)
+                        };
+                    }
+                    return Ok(file);
+                }
                 Some('[') => {
                     table = self.header()?;
                     match table {
-                        Table::List => lists.push(HostList::default()),
+                        Table::List => {
+                            file.lists.push(HostList::default());
+                            users.push((None, false));
+                        }
+                        Table::Note => file.notes.push(HostNote::default()),
                         Table::Other => self.ignored += 1,
                         Table::Root => {}
                     }
@@ -395,14 +713,27 @@ impl Parser {
                     let value = self.value()?;
                     let value_line = self.line;
                     self.end_of_line()?;
-                    if let (Table::List, Some(list)) = (&table, lists.last_mut()) {
+                    if let (Table::List, Some(list), Some((user, own))) =
+                        (&table, file.lists.last_mut(), users.last_mut())
+                    {
                         match (key.as_str(), value) {
                             ("name", Value::Str(name)) => list.name = name,
-                            ("user", Value::Str(user)) => {
-                                list.user = Some(user).filter(|user| !user.is_empty())
+                            ("user", Value::Str(name)) => *user = Some(name),
+                            ("own_user", Value::Bool(on)) => *own = on,
+                            ("hosts", Value::Array(hosts)) => {
+                                list.hosts = hosts.iter().map(|e| ListHost::from_entry(e)).collect()
                             }
-                            ("hosts", Value::Array(hosts)) => list.hosts = hosts,
-                            ("name" | "user" | "hosts", _) => {
+                            ("device_only", Value::Bool(on)) => list.device_only = on,
+                            ("name" | "user" | "own_user" | "hosts" | "device_only", _) => {
+                                return Err(self.error_at(value_line, tr("unexpected value type")))
+                            }
+                            _ => self.ignored += 1,
+                        }
+                    } else if let (Table::Note, Some(note)) = (&table, file.notes.last_mut()) {
+                        match (key.as_str(), value) {
+                            ("host", Value::Str(host)) => note.host = host,
+                            ("text", Value::Str(text)) => note.text = text,
+                            ("host" | "text", _) => {
                                 return Err(self.error_at(value_line, tr("unexpected value type")))
                             }
                             _ => self.ignored += 1,
@@ -416,7 +747,7 @@ impl Parser {
         }
     }
 
-    /// `[[list]]`, `[[other]]` or `[other]`.
+    /// `[[list]]`, `[[note]]`, `[[other]]` or `[other]`.
     fn header(&mut self) -> Result<Table, String> {
         self.bump();
         let double = self.peek() == Some('[');
@@ -433,10 +764,10 @@ impl Parser {
             self.pos += 1;
         }
         self.end_of_line()?;
-        Ok(if double && name == "list" {
-            Table::List
-        } else {
-            Table::Other
+        Ok(match (double, name.as_str()) {
+            (true, "list") => Table::List,
+            (true, "note") => Table::Note,
+            _ => Table::Other,
         })
     }
 
@@ -467,10 +798,16 @@ impl Parser {
             Some('\'') => self.literal_string().map(Value::Str),
             Some('[') => self.array().map(Value::Array),
             Some(c) if c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.') => {
+                let start = self.pos;
                 while self.peek().is_some_and(|c| !matches!(c, '\n' | '#')) {
                     self.pos += 1;
                 }
-                Ok(Value::Other)
+                let scalar: String = self.chars[start..self.pos].iter().collect();
+                Ok(match scalar.trim_end() {
+                    "true" => Value::Bool(true),
+                    "false" => Value::Bool(false),
+                    _ => Value::Other,
+                })
             }
             _ => Err(self.error(tr("expected a value"))),
         }
@@ -570,8 +907,23 @@ mod tests {
     fn list(name: &str, user: Option<&str>, hosts: &[&str]) -> HostList {
         HostList {
             name: name.to_owned(),
-            user: user.map(str::to_owned),
-            hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
+            user: user.map_or(ListUser::Unset, |user| ListUser::Other(user.to_owned())),
+            hosts: hosts.iter().map(|h| ListHost::from_entry(h)).collect(),
+            device_only: false,
+        }
+    }
+
+    fn only(lists: Vec<HostList>) -> HostsFile {
+        HostsFile {
+            lists,
+            notes: Vec::new(),
+        }
+    }
+
+    fn note(host: &str, text: &str) -> HostNote {
+        HostNote {
+            host: host.to_owned(),
+            text: text.to_owned(),
         }
     }
 
@@ -643,10 +995,10 @@ hosts = [
             list("odd \"name\" \\ with\ttab\nnewline \u{1} ✓", None, &[]),
             list("x", Some("u"), &["a"]),
         ];
-        assert_eq!(parse(&serialize(&lists)).unwrap(), lists);
+        assert_eq!(parse(&serialize(&only(lists.clone()))).unwrap(), lists);
 
         // Pseudo-random strings from a small alphabet with all special characters.
-        let alphabet: Vec<char> = "ab \"\\'\n\t\r#[]=,\u{0}\u{7f}ä😀".chars().collect();
+        let alphabet: Vec<char> = "ab@ \"\\'\n\t\r#[]=,\u{0}\u{7f}ä😀".chars().collect();
         let mut state: u64 = 0x2545_f491_4f6c_dd1d;
         let mut next = |n: usize| {
             state = state
@@ -662,13 +1014,32 @@ hosts = [
             };
             let name = text(8);
             let user = text(3);
-            let hosts = vec![text(5), text(0)];
-            let lists = vec![HostList {
-                name,
-                user: Some(user).filter(|u| !u.is_empty()),
-                hosts,
-            }];
-            assert_eq!(parse(&serialize(&lists)).unwrap(), lists);
+            let hosts = vec![
+                ListHost::from_entry(&text(5)),
+                ListHost::from_entry(&text(0)),
+            ];
+            let notes = vec![
+                HostNote {
+                    host: text(4),
+                    text: text(9),
+                },
+                HostNote::default(),
+            ];
+            let user = match next(3) {
+                0 => ListUser::Own,
+                1 if !user.is_empty() => ListUser::Other(user),
+                _ => ListUser::Unset,
+            };
+            let file = HostsFile {
+                lists: vec![HostList {
+                    name,
+                    user,
+                    hosts,
+                    device_only: next(2) == 0,
+                }],
+                notes,
+            };
+            assert_eq!(parse_file(&serialize(&file)).unwrap(), file);
         }
     }
 
@@ -759,7 +1130,11 @@ hosts = [
         assert_eq!(remove_list(&path, "db"), Ok(None));
 
         // What else counts: comments, unknown keys and tables, lists without a name.
-        assert!(!loses(&serialize(&[list("a #1", Some("u"), &["h"])])));
+        assert!(!loses(&serialize(&only(vec![list(
+            "a #1",
+            Some("u"),
+            &["h"]
+        )]))));
         assert!(!loses("[[list]]\nname = 'a'\nhosts = [ \"h\" , ]\n"));
         for text in [
             "# mine\n[[list]]\nname = \"a\"\nhosts = []\n",
@@ -822,5 +1197,296 @@ hosts = [
             ]
         );
         assert!(ListsSource::new().load().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reads_notes_and_lists_kept_on_this_device() {
+        let text = "\
+[[list]]
+name = \"DNS live\"
+device_only = true   # never exported
+hosts = [\"dns-live-01\"]
+
+[[list]]
+name = \"web\"
+device_only = false
+hosts = []
+
+[[note]]
+host = \"dns-live-01\"
+text = \"Primary resolver\"
+color = \"red\"
+
+[[note]]
+text = 'no host'
+";
+        let file = parse_file(text).unwrap();
+        let mut dns = list("DNS live", None, &["dns-live-01"]);
+        dns.device_only = true;
+        assert_eq!(file.lists, [dns, list("web", None, &[])]);
+        assert_eq!(
+            file.notes,
+            [note("dns-live-01", "Primary resolver"), note("", "no host")]
+        );
+        // The note without a host is dropped, the unknown key too: a rewrite backs up first.
+        assert_eq!(
+            kept(file.clone()).notes,
+            [note("dns-live-01", "Primary resolver")]
+        );
+        assert!(loses(text));
+        assert!(!loses(&serialize(&kept(file))));
+        for (text, line) in [
+            ("[[list]]\ndevice_only = \"yes\"\n", 2),
+            ("[[list]]\ndevice_only = 1\n", 2),
+            ("[[note]]\nhost = [\"a\"]\n", 2),
+            ("[[note]]\n\ntext = true\n", 3),
+        ] {
+            let err = parse(text).unwrap_err();
+            assert!(
+                err.starts_with(&format!("line {line}:")),
+                "{text:?} → {err}"
+            );
+        }
+        // An older file reads as before; `true` is a value of its own only as a whole word.
+        assert_eq!(
+            parse("[[list]]\nname = \"a\"\nenabled = trueish\nhosts = []\n").unwrap(),
+            [list("a", None, &[])]
+        );
+    }
+
+    #[test]
+    fn notes_are_cleaned_when_read_and_written() {
+        let long = "x".repeat(MAX_NOTE_CHARS + 30);
+        let cleaned = clean_notes(vec![
+            note("web01", "  Primary\tweb\nserver \u{202e}  "),
+            note("WEB01", "a later note of the same host"),
+            note("root@db1", "a user is no host"),
+            note("-bad", "no host name"),
+            note("db1", " \u{7} "),
+            note("[2001:db8::1]", &long),
+        ]);
+        assert_eq!(
+            cleaned,
+            [
+                note("web01", "Primary web server"),
+                note("[2001:db8::1]", &"x".repeat(MAX_NOTE_CHARS)),
+            ]
+        );
+        assert_eq!(sanitize_note("  "), None);
+        assert_eq!(note_key("Web01.Example"), "web01.example");
+        let many: Vec<HostNote> = (0..MAX_NOTES + 5)
+            .map(|n| note(&format!("h{n}"), "x"))
+            .collect();
+        assert_eq!(clean_notes(many).len(), MAX_NOTES);
+    }
+
+    #[test]
+    fn notes_are_found_by_host_without_regard_to_case() {
+        let notes = Notes::new(&[
+            note("Web01", "primary"),
+            note("web01", "a second one"),
+            note("[2001:db8::1]", "v6"),
+            note("-bad", "dropped"),
+            note("db1", " \u{202e}cut\nline "),
+        ]);
+        assert_eq!(notes.get("WEB01"), Some("primary"));
+        assert_eq!(notes.get("2001:DB8::1"), Some("v6"));
+        assert_eq!(notes.get("[2001:db8::1]"), Some("v6"));
+        assert_eq!(notes.get("db1"), Some("cut line"));
+        assert_eq!(notes.get("-bad"), None);
+        assert_eq!(notes.get("web02"), None);
+        assert_eq!(Notes::default().get("web01"), None);
+        assert_eq!(shown_note("short", 10), ("short".to_owned(), false));
+        assert_eq!(shown_note("abcd efgh", 6), ("abcd…".to_owned(), true));
+        assert_eq!(shown_note("äöüäöü", 6), ("äöüäöü".to_owned(), false));
+        assert_eq!(shown_note("äöüäöüx", 6), ("äöüäö…".to_owned(), true));
+    }
+
+    #[test]
+    fn lists_and_notes_keep_each_other() {
+        let temp = TempDir::new();
+        let path = temp.0.join("patina").join("hosts.toml");
+        assert_eq!(load_file(&path).unwrap(), HostsFile::default());
+        add_list(&path, list("A", None, &["a1"])).unwrap();
+        assert_eq!(
+            set_notes(&path, vec![note("a1", "first"), note("b1", " second ")]),
+            Ok(None)
+        );
+        let mut device = list("B", Some("root"), &["b1"]);
+        device.device_only = true;
+        add_list(&path, device.clone()).unwrap();
+        remove_list(&path, "A").unwrap();
+        let file = load_file(&path).unwrap();
+        assert_eq!(file.lists, [device]);
+        assert_eq!(file.notes, [note("a1", "first"), note("b1", "second")]);
+        assert_eq!(mode(&path), 0o600);
+        set_notes(&path, Vec::new()).unwrap();
+        assert!(load_file(&path).unwrap().notes.is_empty());
+        assert_eq!(load(&path).unwrap().len(), 1);
+        // The "Open hosts" dialog saves without the mark: the list keeps it; the settings change it.
+        add_list_keeping_mark(&path, list("B", None, &["b2"])).unwrap();
+        assert!(load(&path).unwrap()[0].device_only);
+        add_list(&path, list("B", None, &["b2"])).unwrap();
+        assert!(!load(&path).unwrap()[0].device_only);
+        add_list_keeping_mark(&path, list("C", None, &["c1"])).unwrap();
+        assert!(!load(&path).unwrap()[1].device_only);
+        // Patina's own file never needs a backup.
+        assert!(!path.with_file_name("hosts.toml.bak").exists());
+        // A file that cannot be read keeps its notes too.
+        std::fs::write(&path, "[[note]]\nhost = \"x\n").unwrap();
+        assert!(set_notes(&path, vec![note("a1", "x")]).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[[note]]\nhost = \"x\n"
+        );
+    }
+
+    #[test]
+    fn entries_are_kept_as_written() {
+        for entry in [
+            "web01",
+            "admin@web01",
+            "@x",
+            "a@",
+            "a@b@c",
+            "@",
+            "",
+            "[::1]",
+        ] {
+            assert_eq!(ListHost::from_entry(entry).entry(), entry);
+            assert_eq!(ListHost::from_entry(entry), entry);
+        }
+        let odd = ListHost::from_entry("a@b@c");
+        assert_eq!((odd.user.as_deref(), odd.host.as_str()), (Some("a@b"), "c"));
+        assert_eq!(ListHost::from_entry("@x").user.as_deref(), Some(""));
+        assert_eq!(ListHost::from_entry("a@").host, "");
+        assert_ne!(ListHost::from_entry("root@web"), "admin@web");
+        assert_ne!(ListHost::from_entry("web"), "x@web");
+    }
+
+    #[test]
+    fn list_users_and_hosts_with_their_own_user() {
+        let text = "\
+[[list]]
+name = \"DNS live\"
+user = \"root\"
+hosts = [\"dns-live-01\", \"admin@dns-live-02\"]
+
+[[list]]
+name = \"mine\"
+own_user = true
+hosts = [\"a\"]
+
+[[list]]
+name = \"none\"
+own_user = false
+user = \"\"
+hosts = []
+";
+        let lists = parse(text).unwrap();
+        assert_eq!(lists[0].user, ListUser::Other("root".into()));
+        assert_eq!(lists[0].hosts, ["dns-live-01", "admin@dns-live-02"]);
+        assert_eq!(lists[0].hosts[1].user.as_deref(), Some("admin"));
+        assert_eq!(lists[1].user, ListUser::Own);
+        assert_eq!(lists[2].user, ListUser::Unset);
+        // Written back: the same lists, without the keys that say nothing.
+        let written = serialize(&only(lists.clone()));
+        assert!(written.contains("own_user = true\n"), "{written}");
+        assert_eq!(written.matches("own_user").count(), 1, "{written}");
+        assert_eq!(parse(&written).unwrap(), lists);
+        assert!(!loses(&written));
+
+        // An older file is written exactly as before.
+        let old = serialize(&only(vec![list("A", Some("root"), &["a1", "a2"])]));
+        assert_eq!(
+            old,
+            format!("{HEADER}\n\n[[list]]\nname = \"A\"\nuser = \"root\"\nhosts = [\n    \"a1\",\n    \"a2\",\n]\n")
+        );
+        assert_eq!(parse(&old).unwrap()[0].user, ListUser::Other("root".into()));
+
+        // Both: the own user counts, the other is dropped by a rewrite (so it backs up first).
+        let both = "[[list]]\nname = \"a\"\nuser = \"root\"\nown_user = true\nhosts = []\n";
+        assert_eq!(parse(both).unwrap()[0].user, ListUser::Own);
+        assert!(loses(both));
+        for (text, line) in [
+            ("[[list]]\nown_user = \"yes\"\n", 2),
+            ("[[list]]\n\nown_user = 1\n", 3),
+        ] {
+            let err = parse(text).unwrap_err();
+            assert!(
+                err.starts_with(&format!("line {line}:")),
+                "{text:?} → {err}"
+            );
+        }
+        assert_eq!(ListUser::Other("x".into()).name(), Some("x"));
+        assert_eq!(ListUser::Own.name(), None);
+        assert_eq!(ListUser::Own.resolve(Some("me")), Some("me"));
+        assert_eq!(ListUser::Own.resolve(None), None);
+        assert_eq!(ListUser::Unset.resolve(Some("me")), None);
+    }
+
+    #[test]
+    fn normalizing_hosts_with_their_own_user() {
+        let ok = list(
+            "n",
+            Some("deploy"),
+            &[
+                "web01",
+                "admin@web01",
+                "WEB01",
+                "admin@Web01",
+                "[::1]",
+                "::1",
+            ],
+        )
+        .normalized()
+        .unwrap();
+        assert_eq!(ok.hosts, ["web01", "admin@web01", "[::1]"]);
+        assert_eq!(ok.user, ListUser::Other("deploy".into()));
+        for bad in ["-x@web", "@web", "web@-h", "a@b@c", "root@"] {
+            assert!(list("n", None, &[bad]).normalized().is_err(), "{bad}");
+        }
+        let mut own = list("n", None, &["a"]);
+        own.user = ListUser::Own;
+        assert_eq!(own.clone().normalized().unwrap().user, ListUser::Own);
+        own.user = ListUser::Other(" ".into());
+        assert_eq!(own.normalized().unwrap().user, ListUser::Unset);
+    }
+
+    #[test]
+    fn the_source_gives_each_host_its_login() {
+        let temp = TempDir::new();
+        let path = temp.0.join("hosts.toml");
+        std::fs::write(
+            &path,
+            "[[list]]\nname=\"O\"\nuser=\"deploy\"\nhosts=[\"a\",\"root@b\",\"-x@c\",\"@d\"]\n\
+             [[list]]\nname=\"M\"\nown_user=true\nhosts=[\"e\",\"admin@f\"]\n\
+             [[list]]\nname=\"U\"\nhosts=[\"g\",\"ops@h\"]\n",
+        )
+        .unwrap();
+        let logins: Vec<(String, Option<String>)> = ListsSource::with_path(path)
+            .load()
+            .unwrap()
+            .into_iter()
+            .map(|host| (host.name, host.user))
+            .collect();
+        let expect = |name: &str, user: Option<&str>| (name.to_owned(), user.map(str::to_owned));
+        assert_eq!(
+            logins,
+            [
+                expect("a", Some("deploy")),
+                expect("b", Some("root")),
+                expect("e", Some("tester")),
+                expect("f", Some("admin")),
+                expect("g", None),
+                expect("h", Some("ops")),
+            ]
+        );
+        let entry = ListHost::from_entry("web");
+        assert_eq!(entry.login(&ListUser::Own, None), None);
+        assert_eq!(
+            ListHost::from_entry("x@web").login(&ListUser::Own, Some("me")),
+            Some("x")
+        );
     }
 }

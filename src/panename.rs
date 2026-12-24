@@ -73,14 +73,21 @@ pub struct Strip<'a, M> {
     /// the pane cannot be moved (it is maximised, or alone in its tab).
     pub drag: Option<M>,
     /// The `user@host` of the newest prompt (see `userhost.rs`) and its pill colours.
-    /// Only shown, never clickable.
     pub user_host: Option<(String, theme::PillKind)>,
+    /// A click on the `user@host` pill sends this message (it copies the host name); `None`:
+    /// the pill is only shown.
+    pub copy_host: Option<M>,
+    /// The user's note about the pane's host (Settings → Hosts & Broadcast), shown last.
+    pub note: Option<&'a str>,
 }
 
+/// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
+pub const NOTE_CHARS: usize = 40;
+
 /// The header row above the terminal: pills first (broadcast, live, recording, maximised), then the
-/// name, then the prompt's `user@host`. Without pills the name itself is a pill (verdigris when
-/// focused); next to pills it is plain text, as in the drafts. While renaming, the input
-/// field takes the name's place. The row keeps its height either way.
+/// name, then the prompt's `user@host`, then the host's note. Without pills the name itself is a
+/// pill (verdigris when focused); next to pills it is plain text, as in the drafts. While
+/// renaming, the input field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(
     strip: Strip<'a, M>,
     on_rename: impl Fn(RenameMsg) -> M + 'a,
@@ -95,6 +102,8 @@ pub fn strip<'a, M: Clone + 'a>(
         maximised,
         drag,
         user_host,
+        copy_host,
+        note,
     } = strip;
     let with_pills = live
         || broadcast.is_some()
@@ -158,16 +167,35 @@ pub fn strip<'a, M: Clone + 'a>(
     }
     items.extend(name_element);
     if let Some((label, kind)) = user_host {
-        items.push(
-            container(
-                text(label)
-                    .size(theme::dim::font_caption())
-                    .font(crate::fonts::UI_SEMIBOLD),
-            )
-            .padding(theme::pill_padding())
-            .style(theme::pill_style(kind))
-            .into(),
-        );
+        let pill = container(
+            text(label)
+                .size(theme::dim::font_caption())
+                .font(crate::fonts::UI_SEMIBOLD),
+        )
+        .padding(theme::pill_padding())
+        .style(theme::pill_style(kind));
+        items.push(match copy_host {
+            Some(copy) => crate::tip::tip(
+                mouse_area(pill)
+                    .on_press(copy)
+                    .interaction(iced::mouse::Interaction::Pointer),
+                tr("Click to copy the host name"),
+                crate::tip::Position::Bottom,
+            ),
+            None => pill.into(),
+        });
+    }
+    if let Some(note) = note {
+        let (shown, cut) = crate::hosts::lists::shown_note(note, NOTE_CHARS);
+        let label = text(shown)
+            .size(theme::dim::font_caption())
+            .color(theme::tokens().text_tertiary)
+            .wrapping(text::Wrapping::None);
+        items.push(if cut {
+            crate::tip::tip(label, note.to_owned(), crate::tip::Position::Bottom)
+        } else {
+            label.into()
+        });
     }
     container(
         row(items)
@@ -252,5 +280,31 @@ mod tests {
             sanitize_name(&"y".repeat(500)).unwrap().chars().count(),
             MAX_NAME_CHARS
         );
+    }
+
+    #[test]
+    fn the_strip_builds_with_and_without_a_clickable_label() {
+        let _ = crate::view::measure_cell(14.0);
+        let rename = RenameState::new(Some("web"));
+        for copy_host in [None, Some(7_u8)] {
+            for (live, renaming) in [(false, false), (true, false), (false, true), (true, true)] {
+                let _ = strip(
+                    Strip {
+                        name: Some("web"),
+                        rename: renaming.then_some(&rename),
+                        live,
+                        focused: true,
+                        broadcast: None,
+                        recording: live.then_some(1),
+                        maximised: None,
+                        drag: Some(2),
+                        user_host: Some(("admin@web-01".to_owned(), theme::PillKind::Verdigris)),
+                        copy_host,
+                        note: Some("rack 4"),
+                    },
+                    |_| 0,
+                );
+            }
+        }
     }
 }

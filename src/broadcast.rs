@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Broadcast: input typed or pasted into one pane goes to several panes at once
-//! (like cssh). Broadcast is switched per tab; for a host group it spans all
-//! tabs of the group. Single panes can be excluded.
+//! (like cssh). The panes that take part in one broadcast form a ring (`Ring`): all
+//! panes of a tab, of a host group, or panes picked from any tab and window. Several
+//! rings can exist at the same time; a pane belongs to at most one. Single members
+//! can be excluded (they stay members, muted).
 //!
 //! This module holds the pure rules (who receives input, when a paste needs a
 //! confirmation, what the input line sends) and the small widgets (badge,
-//! border, input line, paste confirmation). `main.rs` keeps the state.
+//! border, input line, paste confirmation). `main.rs` keeps the state; the ring
+//! bookkeeping across windows is in `broadcast_app.rs`.
 
-use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Background, Border, Color, Element, Length, Padding};
+use iced::widget::{column, container, row, text, text_input};
+use iced::{Element, Length, Padding};
 
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
@@ -19,6 +22,19 @@ use crate::overlay::{CardKind, Place};
 use crate::session::PaneId;
 use crate::theme::{self, ButtonKind, PillKind, Surface};
 use crate::titlebar::TabId;
+
+/// Names one broadcast for as long as it runs (unique while Patina runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RingId(pub u64);
+
+/// The broadcast a pane takes part in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ring {
+    pub id: RingId,
+    /// Started for all panes of a tab or a group: a pane split off a member joins too. A ring
+    /// of picked panes never grows by itself.
+    pub whole: bool,
+}
 
 /// Where input that is about to be sent comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +63,8 @@ pub enum Msg {
     Input(String),
     /// Enter in the input line: send it to all participating panes.
     Submit,
+    /// The comparison's button in the input bar: show its result.
+    ShowResult,
     /// Answer of the paste confirmation.
     ConfirmPaste,
     CancelPaste,
@@ -93,10 +111,9 @@ impl PendingPaste {
     }
 }
 
-/// The panes that receive input. `scope` lists every pane of the tab (or of all
-/// tabs of its group) with its "excluded" flag, in display order; `active` is
-/// whether broadcast is on for that scope. `source` is the pane typed or pasted
-/// in, `None` for the input line.
+/// The panes that receive input. `scope` lists every member of the ring with its
+/// "excluded" flag, in display order; `active` is whether there is a ring at all.
+/// `source` is the pane typed or pasted in, `None` for the input line.
 ///
 /// Typing in an excluded pane, or with broadcast off, reaches only that pane.
 /// The input line reaches all included panes, and nothing with broadcast off.
@@ -173,42 +190,27 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
     } else {
         PillKind::Copper
     };
-    button(
-        text(label)
-            .size(theme::dim::font_caption())
-            .font(fonts::UI_SEMIBOLD),
-    )
-    .padding(theme::pill_padding())
-    .on_press(Msg::TogglePane(pane))
-    .style(move |_theme, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (background, text_color) = theme::pill_colors(kind);
-        // Hovering strengthens the fill a little, so the pill reads as a button.
-        let background = if hovered {
-            Color {
-                a: (background.a * 1.7).min(1.0),
-                ..background
-            }
-        } else {
-            background
-        };
-        button::Style {
-            background: Some(Background::Color(background)),
-            text_color,
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: theme::dim::radius_pill().into(),
-            },
-            ..button::Style::default()
-        }
-    })
-    .into()
+    overlay::pill_button(label, kind, Msg::TogglePane(pane))
 }
 
 /// The input line row at the bottom of a broadcasting tab: a copper-bordered
-/// card with the broadcast icon, the field, the number of target panes and "Send".
-pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
+/// card with the broadcast icon, the field, the number of target panes, how many of them
+/// are live (in red, when any is) and "Send".
+/// What the input bar says about the comparison of the last command's outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarStatus {
+    /// "Comparing… 2/6" (collecting, then comparing).
+    Collecting { done: usize, total: usize },
+    /// Done: a button with the number of groups ("Same output" for one).
+    Groups(usize),
+}
+
+pub fn input_bar(
+    line: &InputLine,
+    panes: usize,
+    live: usize,
+    status: Option<BarStatus>,
+) -> Element<'_, Msg> {
     let t = theme::tokens();
     let count = panes.to_string();
     let placeholder = fill(tr("Send to {panes} panes"), &[("panes", &count)]);
@@ -221,14 +223,50 @@ pub fn input_bar(line: &InputLine, panes: usize) -> Element<'_, Msg> {
         .padding(0)
         .width(Length::Fill)
         .style(overlay::bare_input_style);
+    // Live hosts among the targets (also in hidden tabs and other windows) are named here.
+    let live = (live > 0).then(|| {
+        Element::from(
+            text(fill(tr("{count} live"), &[("count", &live.to_string())]))
+                .size(theme::dim::font_small())
+                .font(fonts::UI_SEMIBOLD)
+                .color(t.live_text),
+        )
+    });
     let content = row![
         icons::icon(Glyph::Broadcast, t.copper_text, theme::dim::scaled(16.0)),
         field,
         text(fill(tr("to {panes} panes"), &[("panes", &count)]))
             .size(theme::dim::font_small())
             .color(t.text_tertiary),
-        overlay::action(tr("Send"), ButtonKind::Copper, Some(Msg::Submit)),
     ]
+    .extend(live)
+    .extend(status.map(|status| {
+        match status {
+            BarStatus::Collecting { done, total } => Element::from(
+                text(fill(
+                    tr("Comparing… {done}/{total}"),
+                    &[("done", &done.to_string()), ("total", &total.to_string())],
+                ))
+                .size(theme::dim::font_small())
+                .color(t.text_tertiary),
+            ),
+            BarStatus::Groups(groups) => {
+                let label = if groups == 0 {
+                    tr("Show last result").to_owned()
+                } else if groups == 1 {
+                    tr("Same output").to_owned()
+                } else {
+                    fill(tr("{count} groups"), &[("count", &groups.to_string())])
+                };
+                overlay::compact_action(label, ButtonKind::Soft, Some(Msg::ShowResult))
+            }
+        }
+    }))
+    .push(overlay::action(
+        tr("Send"),
+        ButtonKind::Copper,
+        Some(Msg::Submit),
+    ))
     .spacing(theme::dim::scaled(10.0))
     .align_y(iced::Alignment::Center);
     container(content)
@@ -291,6 +329,21 @@ pub fn confirm_dialog(pending: &PendingPaste, anim: f32, shown: Option<usize>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_input_bar_shows_the_comparison() {
+        let _ = crate::view::measure_cell(14.0);
+        let line = InputLine::new();
+        for status in [
+            None,
+            Some(BarStatus::Collecting { done: 1, total: 3 }),
+            Some(BarStatus::Groups(0)),
+            Some(BarStatus::Groups(1)),
+            Some(BarStatus::Groups(4)),
+        ] {
+            let _ = input_bar(&line, 3, 1, status);
+        }
+    }
 
     #[test]
     fn fan_out_reaches_included_panes_only() {

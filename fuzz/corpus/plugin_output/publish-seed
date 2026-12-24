@@ -1,0 +1,1 @@
+{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"]}}},{"status":{"text":"2 open alarms","secs":35}}]}

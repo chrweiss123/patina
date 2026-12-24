@@ -118,8 +118,16 @@ pub enum Key {
     SnippetScopeConfirm,
     /// The question before protected tabs are closed.
     CloseConfirm,
+    /// The question before a group action ends running connections.
+    GroupConfirm,
+    /// The overview of failed connections.
+    Failures,
     WhatsNew,
     SnippetCard,
+    /// The card that chooses the panes of a broadcast.
+    BroadcastPick,
+    /// A card of the broadcast ("Save selection…").
+    BroadcastCard,
     Menu,
     /// The search bar of a pane.
     Search(u64),

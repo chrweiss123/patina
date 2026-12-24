@@ -19,7 +19,7 @@
 // The UI is added in a later step; until then most of this is used by tests only.
 
 pub mod detect;
-mod files;
+pub mod files;
 pub mod fuzzy;
 pub mod history;
 pub mod launch;
@@ -241,6 +241,15 @@ impl Registry {
         }
         loaded
     }
+}
+
+/// The key two host names are compared by: ASCII lowercase, the brackets of an IPv6 address
+/// ignored (`[::1]` and `::1` are one host).
+pub fn host_key(host: &str) -> String {
+    host.strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(host)
+        .to_ascii_lowercase()
 }
 
 /// Makes text from files or other programs safe for a one-line notice:

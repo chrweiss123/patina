@@ -20,6 +20,7 @@ pub(crate) const SPEC: Spec = Spec {
     rounds: 4,
     budget: Duration::from_secs(120),
     hwm_cap_mib: 1024,
+    heap_noise_mib: 0,
     settings,
 };
 
@@ -63,7 +64,7 @@ fn runtime() -> Result<Arc<Runtime>, String> {
 
 /// The sandbox stops what misbehaves and keeps serving the others.
 fn misbehaving(runtime: &Runtime) -> Result<(), String> {
-    let request = api::request_json(&Call::Status, crate::i18n::language());
+    let request = api::request_json(&Call::Status, 1, crate::i18n::language());
     for plugin in ["endless", "greedy"] {
         let started = Instant::now();
         match runtime.call(plugin, request.clone(), Duration::from_secs(20)) {
@@ -82,7 +83,7 @@ fn misbehaving(runtime: &Runtime) -> Result<(), String> {
             Err(_) => {}
         }
     }
-    let hosts = api::request_json(&Call::Hosts, crate::i18n::language());
+    let hosts = api::request_json(&Call::Hosts, 1, crate::i18n::language());
     runtime
         .call(&name(0), hosts, Duration::from_secs(10))
         .map(|_| ())

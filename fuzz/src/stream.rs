@@ -425,7 +425,8 @@ fn strip_splits(parsed: &[u8], stream: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The image stamps on the grid name placements inside the grid, and memory stays in bounds.
+/// The image stamps on the grid name placements inside the grid, every image is drawn over
+/// all of its cells, and memory stays in bounds.
 fn check_images<T>(images: &graphics::Shared, term: &Term<T>, size: GridSize) {
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
@@ -438,13 +439,19 @@ fn check_images<T>(images: &graphics::Shared, term: &Term<T>, size: GridSize) {
     assert!(store.image_count() <= IMAGE_LIMITS.max_images);
     assert!(store.placement_count() <= IMAGE_LIMITS.max_placements);
     let grid = term.grid();
+    // What drawing collects (`view.rs`).
+    let mut runs = graphics::paint::Runs::default();
     for line in 0..size.lines as i32 {
         for col in 0..grid.columns() {
-            let Some(link) = grid[Line(line)][Column(col)].hyperlink() else {
+            let cell = &grid[Line(line)][Column(col)];
+            runs.cell(line, col, cell);
+            let Some(link) = cell.hyperlink() else {
                 continue;
             };
-            if let Some((placement, row, col0)) = graphics::parse_uri(link.uri()) {
-                assert!(col0 <= col, "an image cell left of its start");
+            // The start column a stamp names may lie right of the cell: the terminal moves
+            // cells sideways without telling (deleting or inserting characters), and the
+            // drawing follows them (checked below).
+            if let Some((placement, row, _)) = graphics::parse_uri(link.uri()) {
                 if let Some((placement, image)) = store.lookup(placement) {
                     assert!(row <= IMAGE_LIMITS.max_rows);
                     assert!(
@@ -455,5 +462,12 @@ fn check_images<T>(images: &graphics::Shared, term: &Term<T>, size: GridSize) {
                 }
             }
         }
+    }
+    for rect in runs.rects_for(&store) {
+        assert!(
+            rect.column <= rect.first,
+            "an image cell left of where its image is drawn"
+        );
+        assert!(rect.first < rect.end && rect.end <= grid.columns());
     }
 }

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Template: packaging/repo/build-repos.sh fills in the fingerprint and the versions. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patina package repositories</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem;
+         line-height: 1.5; color: #222; background: #fafaf7; }
+  h1 { font-size: 1.6rem; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  pre { background: #f0efe9; border: 1px solid #ddd; padding: 0.8rem; overflow-x: auto; }
+  code { font-family: ui-monospace, monospace; font-size: 0.92em; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #ddd; background: #1d1f21; }
+    pre { background: #26292c; border-color: #3a3d40; }
+    a { color: #8ab4f8; }
+  }
+</style>
+</head>
+<body>
+<h1>Patina package repositories</h1>
+<p>Package repositories for <a href="https://github.com/chrweiss123/patina">Patina</a>, the lean
+terminal for Linux, for apt (Ubuntu, Debian), dnf (Fedora, AlmaLinux, RHEL) and pacman (Arch,
+CachyOS). The repositories hold the packages of the
+<a href="https://github.com/chrweiss123/patina/releases">GitHub releases</a> and are signed with
+a key of their own.</p>
+<p>Versions: @VERSIONS@</p>
+
+<h2>Repository key</h2>
+<p><a href="patina-repo.asc">patina-repo.asc</a>, fingerprint:</p>
+<pre><code>@FINGERPRINT@</code></pre>
+<p>The same fingerprint is in the README of the GitHub repository: compare before you trust the key.</p>
+
+<h2>Ubuntu 22.04+, Debian 12+</h2>
+<pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://chrweiss123.github.io/patina/patina-repo.asc | sudo tee /etc/apt/keyrings/patina.asc &gt;/dev/null
+sudo tee /etc/apt/sources.list.d/patina.sources &gt;/dev/null &lt;&lt;'EOF'
+Types: deb
+URIs: https://chrweiss123.github.io/patina/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/patina.asc
+EOF
+sudo apt update &amp;&amp; sudo apt install patina</code></pre>
+
+<h2>Fedora, AlmaLinux 9+, RHEL</h2>
+<pre><code>sudo tee /etc/yum.repos.d/patina.repo &gt;/dev/null &lt;&lt;'EOF'
+[patina]
+name=Patina
+baseurl=https://chrweiss123.github.io/patina/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://chrweiss123.github.io/patina/patina-repo.asc
+metadata_expire=1d
+EOF
+sudo dnf install patina</code></pre>
+<p>dnf asks to import the key and shows its fingerprint: compare it with the one above.</p>
+
+<h2>Arch Linux, CachyOS</h2>
+<pre><code>curl -fsSLO https://chrweiss123.github.io/patina/patina-repo.asc
+sudo pacman-key --add patina-repo.asc
+sudo pacman-key --lsign-key @FINGERPRINT@
+printf '\n[patina]\nSigLevel = Required\nServer = https://chrweiss123.github.io/patina/arch/$arch\n' \
+  | sudo tee -a /etc/pacman.conf &gt;/dev/null
+sudo pacman -Syu patina</code></pre>
+<p>The package <code>patina</code> conflicts with the AUR package <code>patina-bin</code>: pacman offers to remove it.</p>
+
+<p>Installed from one of these repositories, Patina only points to the package manager for
+updates.</p>
+</body>
+</html>

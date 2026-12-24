@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -222,6 +223,10 @@ pub struct Session {
 struct Io {
     notifier: Notifier,
     child_pid: u32,
+    /// A second handle on the PTY's master side, only to read the terminal modes (see
+    /// `echo_hidden`). Closed once the event loop has ended, so it never keeps the PTY open
+    /// after the child (programs that still hold the other side then see the hang-up).
+    master: Mutex<Option<std::fs::File>>,
 }
 
 impl Session {
@@ -274,6 +279,11 @@ impl Session {
             ("WINDOWID".to_owned(), String::new()),
             ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
         ]);
+        // Tests: a fixed shell and environment, never the machine's (see `test_env.rs`).
+        #[cfg(test)]
+        let shell = shell.or_else(|| Some(crate::test_env::shell()));
+        #[cfg(test)]
+        env.extend(crate::test_env::child_env());
         env.extend(extra_env.iter().cloned());
         let pty_options = Options {
             shell,
@@ -284,6 +294,8 @@ impl Session {
         let window_size = window_size(size, cell);
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
+        // Without the handle a password prompt is only recognised by its text.
+        let master = pty.file().try_clone().ok();
         images.set_child(child_pid);
         images.set_cell(cell.0, cell.1);
 
@@ -317,6 +329,7 @@ impl Session {
             io: Some(Io {
                 notifier,
                 child_pid,
+                master: Mutex::new(master),
             }),
             wakeup_pending,
             window_size,
@@ -442,6 +455,11 @@ impl Session {
             alt_screen,
         )?);
         Ok(())
+    }
+
+    /// The output capture of the broadcast comparison (see `capture.rs`).
+    pub fn capture(&self) -> &crate::capture::Tap {
+        &self.recorder_slot.capture
     }
 
     /// The recording ended by itself (disk full, output too fast): why. The recording is still to be stopped.
@@ -575,6 +593,48 @@ impl Session {
         // before that wake-up (such as `loop_ended`), even when that wake-up was not sent
         // because an earlier one was still pending.
         self.wakeup_pending.swap(false, Ordering::AcqRel);
+        // The loop's end sends a wake-up: the second handle on the PTY goes with it.
+        if self
+            .loop_ended
+            .as_ref()
+            .is_some_and(|ended| ended.load(Ordering::Acquire))
+        {
+            if let Some(io) = &self.io {
+                io.master
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+            }
+        }
+    }
+
+    /// Whether the program in the pane reads a line without showing it, as `sudo`, `su`,
+    /// `passwd` and ssh's own password prompt do: the PTY's modes have echo off but line
+    /// editing (canonical mode) on. A shell with line editing (readline) or a program in raw
+    /// mode (ssh while connected, vim) has both off; for a password prompt on the far side of
+    /// ssh only the prompt's text can tell (see `cursor_row_text`). `false` when the modes
+    /// cannot be read (an idle session, the process ended).
+    pub fn echo_hidden(&self) -> bool {
+        let Some(io) = &self.io else {
+            return false;
+        };
+        let master = io
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(file) = master.as_ref() else {
+            return false;
+        };
+        let mut modes = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: `tcgetattr` on a file descriptor `file` owns and keeps open for the call; it
+        // writes a whole `termios` into `modes` when it returns 0 (on Linux the master side
+        // reports the modes of the PTY).
+        if unsafe { libc::tcgetattr(file.as_raw_fd(), modes.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        // SAFETY: initialised by the successful call above.
+        let modes = unsafe { modes.assume_init() };
+        modes.c_lflag & libc::ECHO == 0 && modes.c_lflag & libc::ICANON != 0
     }
 
     /// The GUI has handled the last bell; the next one may be reported again.
@@ -708,6 +768,34 @@ impl Session {
         (row < grid.screen_lines()).then_some((row, point.column.0))
     }
 
+    /// The text of the row above the text cursor (also in the scrollback), without trailing
+    /// blanks; hidden cells as blanks. The first line of a two-line prompt while the shell waits.
+    pub fn row_above_cursor(&self) -> Option<String> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let line = grid.cursor.point.line - 1;
+        if line < grid.topmost_line() {
+            return None;
+        }
+        Some(
+            row_text(&grid[line], grid.columns(), false)
+                .trim_end()
+                .to_owned(),
+        )
+    }
+
+    /// The text of the cursor's row up to the cursor, without blanks at either end; hidden
+    /// cells as blanks. What a program waiting for input asked ("Password: ").
+    pub fn cursor_row_text(&self) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let point = grid.cursor.point;
+        let columns = point.column.0.min(grid.columns());
+        row_text(&grid[point.line], columns, false)
+            .trim()
+            .to_owned()
+    }
+
     /// Selected text, `None` if the selection is empty. Hidden cells (SGR 8) are copied as
     /// blanks (see `selection_text.rs`).
     #[cfg(test)]
@@ -731,27 +819,12 @@ impl Session {
     /// (without trailing blanks), hidden text (SGR 8) and image cells as blanks, at most `max`
     /// bytes (cut at a line end; a line that alone is longer is cut at a character).
     pub fn screen_text(&self, max: usize) -> String {
-        use alacritty_terminal::term::cell::Flags;
-
         let term = self.term.lock();
         let grid = term.grid();
         let mut out = String::new();
         let offset = grid.display_offset() as i32;
         for line in 0..grid.screen_lines() {
-            let row = &grid[Line(line as i32 - offset)];
-            let mut text = String::new();
-            for col in 0..grid.columns() {
-                let cell = &row[Column(col)];
-                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    continue;
-                }
-                let hidden = cell.flags.contains(Flags::HIDDEN) || crate::search::under_image(cell);
-                text.push(if hidden || cell.c == '\0' {
-                    ' '
-                } else {
-                    cell.c
-                });
-            }
+            let text = row_text(&grid[Line(line as i32 - offset)], grid.columns(), true);
             let text = text.trim_end();
             if out.len() + text.len() + 1 > max {
                 if out.is_empty() {
@@ -763,6 +836,36 @@ impl Session {
             out.push('\n');
         }
         out
+    }
+
+    /// The last rows of output as text, top to bottom: at most `max` rows up to the text cursor
+    /// (rows below it are empty after a program ended), from the scrollback too, whatever is
+    /// scrolled into view. Blank rows just above the cursor are skipped (at most a screen of
+    /// them); trailing blanks are trimmed, hidden text (SGR 8) and image cells read as blanks.
+    /// The rows are not cleaned (see `failures::clean_tail`).
+    pub fn tail_lines(&self, max: usize) -> Vec<String> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let top = grid.topmost_line().0;
+        let bottom = grid.bottommost_line().0;
+        let mut line = grid.cursor.point.line.0.min(bottom);
+        let mut blanks = grid.screen_lines();
+        let mut rows = Vec::new();
+        while line >= top && rows.len() < max {
+            let text = row_text(&grid[Line(line)], grid.columns(), true);
+            let text = text.trim_end();
+            line -= 1;
+            if rows.is_empty() && text.is_empty() {
+                if blanks == 0 {
+                    break;
+                }
+                blanks -= 1;
+                continue;
+            }
+            rows.push(text.to_owned());
+        }
+        rows.reverse();
+        rows
     }
 
     /// Visible content as text (one line per grid row, without trailing whitespace).
@@ -788,6 +891,30 @@ impl Session {
         }
         out
     }
+}
+
+/// The first `columns` cells of `row` as text (the halves of wide characters once, hidden and
+/// empty cells as blanks; with `blank_images` also the cells an image covers).
+fn row_text(
+    row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>,
+    columns: usize,
+    blank_images: bool,
+) -> String {
+    use alacritty_terminal::term::cell::Flags;
+
+    (0..columns)
+        .map(|column| &row[Column(column)])
+        .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+        .map(|cell| {
+            let hidden = cell.flags.contains(Flags::HIDDEN)
+                || (blank_images && crate::search::under_image(cell));
+            if hidden || cell.c == '\0' {
+                ' '
+            } else {
+                cell.c
+            }
+        })
+        .collect()
 }
 
 impl Drop for Session {
@@ -1106,6 +1233,83 @@ mod tests {
         );
     }
 
+    /// bash with bracketed paste (its default since 5.1) holds a multi-line paste back until
+    /// Enter, then runs every line: the paste is wrapped as the program asked, and nothing in it
+    /// acts as Enter. (The other tests turn bracketed paste off, see `test_env.rs`.)
+    #[test]
+    fn bash_with_bracketed_paste_runs_a_multi_line_paste_on_enter() {
+        let Some(bash) = ["/bin/bash", "/usr/bin/bash"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+        else {
+            return;
+        };
+        let dir = crate::test_dir::TempDir::new();
+        let inputrc = dir.join("inputrc");
+        std::fs::write(&inputrc, "set enable-bracketed-paste on\n").unwrap();
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 60,
+            lines: 12,
+        };
+        let shell = Shell::new(
+            bash.to_owned(),
+            vec!["--norc".into(), "--noprofile".into(), "-i".into()],
+        );
+        let env = [("INPUTRC".to_owned(), inputrc.to_str().unwrap().to_owned())];
+        let session = Session::start(
+            9,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+            &env,
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !session.mode().contains(TermMode::BRACKETED_PASTE) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            session.mode().contains(TermMode::BRACKETED_PASTE),
+            "{}",
+            session.visible_text()
+        );
+        let output = |session: &Session, line: &str| {
+            session
+                .visible_text()
+                .lines()
+                .any(|row| row.trim_end() == line)
+        };
+        session.write(crate::keys::prepare_paste(
+            "echo p-one\necho p-two\n",
+            session.mode(),
+        ));
+        assert!(
+            wait_for(&session, "echo p-two"),
+            "{}",
+            session.visible_text()
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            !output(&session, "p-one") && !output(&session, "p-two"),
+            "held back until Enter: {}",
+            session.visible_text()
+        );
+        session.write(b"\r".as_slice());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !(output(&session, "p-one") && output(&session, "p-two")) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            output(&session, "p-one") && output(&session, "p-two"),
+            "{}",
+            session.visible_text()
+        );
+    }
+
     #[test]
     fn shell_runs_commands_and_gets_resized() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
@@ -1113,7 +1317,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut session = Session::new(
             1,
             Some(shell),
@@ -1153,7 +1357,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             5,
             Some(shell),
@@ -1188,7 +1392,7 @@ mod tests {
             .chain(&APPIMAGE_ENV)
             .all(|name| std::env::var_os(name).is_none()));
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             6,
             Some(shell),
@@ -1217,7 +1421,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             4,
             Some(shell),
@@ -1243,7 +1447,7 @@ mod tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             2,
             Some(shell),
@@ -1273,7 +1477,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             3,
             Some(shell),
@@ -1404,7 +1608,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             5,
             Some(shell),
@@ -1508,7 +1712,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let options = TermOptions {
             scrollback_lines: 100,
             ..TermOptions::default()
@@ -1579,7 +1783,7 @@ mod tests {
             lines: 5,
         };
         let program = Shell::new(
-            "/bin/sh".to_owned(),
+            crate::test_env::sh(),
             vec!["-c".to_owned(), "echo bye-$((6*7)); exit 3".to_owned()],
         );
         let session = Session::new(
@@ -1616,7 +1820,7 @@ mod tests {
             columns: 40,
             lines: 5,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let options = TermOptions {
             default_cursor_shape: CursorShape::Beam,
             ..TermOptions::default()
@@ -1680,7 +1884,7 @@ mod foreground_tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             1,
             Some(shell),
@@ -1779,7 +1983,7 @@ mod foreground_tests {
             columns: 80,
             lines: 24,
         };
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let session = Session::new(
             1,
             Some(shell),

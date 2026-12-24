@@ -74,3 +74,55 @@ src/hostlinks.rs 97
 src/progress.rs 97
 # The signal handler itself only runs on a real signal; the tests cover the pipe around it.
 src/quit_signal.rs 62
+
+# Files new in 0.9.0: measured in CI run 51499384162 (version 0.9.0) minus 2 points, rounded down.
+
+# Broadcast 2.0: selection, menu, history, saved selections (0.9)
+src/broadcast_app.rs 93
+src/broadcast_filter.rs 98
+src/broadcast_history.rs 91
+src/broadcast_menu.rs 77  # measured 79.4 %: the rest is the menu's view, not drawn in tests
+src/broadcast_pick.rs 89
+src/broadcast_save.rs 59  # measured 61.1 %: the rest is the save card's view, not drawn in tests
+src/broadcast_saved.rs 94
+src/settings_selections.rs 93
+
+# Output comparison (0.9)
+src/capture.rs 95
+src/compare.rs 97
+src/compare_app.rs 91
+src/compare_card.rs 84
+
+# Hosts: group actions, failed connections, notes, find and replace, copying host names (0.9)
+src/group_app.rs 95
+src/failures.rs 95
+src/notes_app.rs 94
+src/hostedit.rs 98
+src/hostcopy.rs 98
+src/hostcopy_app.rs 96
+
+# Done notice and VPN detection (0.9)
+src/done_notice.rs 96
+src/meter/vpn.rs 97
+
+# Plugin network, tokens and channels (0.9)
+src/plugin/net.rs 97
+src/plugin/exchange.rs 96
+src/plugin/secret.rs 97
+src/plugin/channels.rs 97
+src/plugin_net.rs 96
+src/keyring.rs 89
+
+# Export and import (0.9)
+src/ustar.rs 95
+src/transfer/mod.rs 95
+src/transfer/bundle.rs 91
+src/transfer/imported.rs 88
+src/transfer/merge.rs 96
+src/transfer/preview.rs 93
+src/transfer/files.rs 90
+src/transfer_app.rs 91
+src/settings_transfer.rs 95
+
+# Update check now (0.9)
+src/update_check.rs 98

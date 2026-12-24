@@ -23,6 +23,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::cleantext::same_name;
 use crate::config::{self, Line, Value};
 use crate::i18n::{fill, tr};
 
@@ -191,10 +192,6 @@ impl NameProblem {
             NameProblem::Taken => tr("Another snippet already has this name."),
         }
     }
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
 }
 
 /// A line of plain text: control and bidirectional formatting characters removed, white

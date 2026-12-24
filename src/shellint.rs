@@ -1174,7 +1174,7 @@ mod tests {
         let script = "i=0; while [ $i -lt 1500 ]; do printf '\\033]133;A\\007$ \\033]133;B\\007c\\r\\n\\033]133;C\\007o\\r\\n\\033]133;D;0\\007'; i=$((i+1)); done; echo burst-finished; sleep 5";
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let shell = Shell::new(
-            "/bin/sh".to_owned(),
+            crate::test_env::sh(),
             vec!["-c".to_owned(), script.to_owned()],
         );
         let size = GridSize {
@@ -1230,7 +1230,7 @@ mod tests {
         let script = "i=0; while [ $i -lt 3000 ]; do printf '%080d\\r\\n' 0; i=$((i+1)); done; printf '\\033]133;A\\007PROMPT-AFTER-BURST \\033]133;B\\007'; sleep 20";
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let shell = Shell::new(
-            "/bin/sh".to_owned(),
+            crate::test_env::sh(),
             vec!["-c".to_owned(), script.to_owned()],
         );
         let size = GridSize {

@@ -1,0 +1,25 @@
+api = 2
+name = "broken"
+version = "1"
+author = "x"
+description = "Token for a server it may not contact, a channel twice, its own channel to read."
+rights = ["network", "channel.publish", "channel.read"]
+refresh_interval = 29
+reads = ["broken.alarms", "a.b", "a.b"]
+
+[network]
+hosts = ["alarms.example.com", "ALARMS.example.com:443", "10.0.0.1", "*.example.com"]
+
+[secret]
+label = "API token"
+header = "Cookie"
+prefix = "Bearer "
+hosts = ["evil.example"]
+
+[[channel]]
+name = "alarms"
+description = "Open alarms"
+
+[[channel]]
+name = "alarms"
+description = ""

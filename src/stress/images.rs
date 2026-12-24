@@ -15,6 +15,7 @@ pub(crate) const SPEC: Spec = Spec {
     rounds: 4,
     budget: Duration::from_secs(180),
     hwm_cap_mib: 1229,
+    heap_noise_mib: 0,
     settings,
 };
 

@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Drawing the images of a pane: the view collects the cells stamped with an image link
-//! while it paints the grid ([`Runs::cell`]), merges them into rectangles ([`Runs::rects`])
+//! while it paints the grid ([`Runs::cell`]), merges them into rectangles ([`Runs::rects_for`])
 //! and draws each with one image, clipped to the cells that are still there ([`draw`]).
+//!
+//! A row of a placement is drawn where its cells are. Its link names the column the row was
+//! placed at, but the terminal core moves cells sideways on its own (deleting or inserting
+//! characters, insert mode) and all cells of a row share one link, so that column can be stale:
+//! a row whose cells on a screen row lie left of it starts at its leftmost cell, and one whose
+//! cells reach past its width ends at its rightmost cell ([`drawn_start`]).
 
 use std::collections::HashMap;
 
@@ -10,7 +16,7 @@ use iced::advanced::image::{FilterMethod, Image};
 use iced::widget::canvas::Frame;
 use iced::{Point, Rectangle, Size};
 
-use super::{parse_uri, Store};
+use super::{parse_uri, Placement, Store};
 
 /// Cells of one row of a placement on one screen row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +36,7 @@ struct Run {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub placement: u64,
+    /// The screen column the placement's first column is drawn at.
     pub column: usize,
     pub top: i32,
     /// The placement's row at `top`.
@@ -94,17 +101,44 @@ impl Runs {
         self.runs.is_empty()
     }
 
-    /// The runs merged into rectangles: the same placement and columns on consecutive
-    /// screen rows that are consecutive rows of the placement. Linear in the number of runs:
-    /// each open rectangle is found by the run that would continue it.
+    /// The rectangles to draw for the placements of `store` (see [`Runs::rects_in`]).
+    pub fn rects_for(&self, store: &Store) -> Vec<Rect> {
+        self.rects_in(|placement| store.placements.get(&placement).map(Placement::columns))
+    }
+
+    /// The rectangles for placements of unknown width.
+    #[cfg(test)]
     pub fn rects(&self) -> Vec<Rect> {
+        self.rects_in(|_| None)
+    }
+
+    /// The runs merged into rectangles: the same placement and columns on consecutive
+    /// screen rows that are consecutive rows of the placement, each row drawn where its cells
+    /// are (see the module documentation). `width`: the whole cells a placement covers, if it
+    /// is known. Linear in the number of runs: each open rectangle is found by the run that
+    /// would continue it.
+    fn rects_in(&self, mut width: impl FnMut(u64) -> Option<usize>) -> Vec<Rect> {
+        // The leftmost cell and the end of the cells of each placement row on each screen row.
+        let mut spans: HashMap<(u64, u32, i32), (usize, usize)> = HashMap::new();
+        for run in &self.runs {
+            let span = spans
+                .entry((run.placement, run.image_row, run.screen_row))
+                .or_insert((run.first, run.end));
+            span.0 = span.0.min(run.first);
+            span.1 = span.1.max(run.end);
+        }
         let mut rects: Vec<Rect> = Vec::new();
         // (placement, column, first, end, next screen row, next placement row) -> rectangle.
         let mut open: HashMap<(u64, usize, usize, usize, i32, u32), usize> = HashMap::new();
         for run in &self.runs {
+            let (first, end) = spans
+                .get(&(run.placement, run.image_row, run.screen_row))
+                .copied()
+                .unwrap_or((run.first, run.end));
+            let column = drawn_start(run.column, first, end, width(run.placement));
             let key = (
                 run.placement,
-                run.column,
+                column,
                 run.first,
                 run.end,
                 run.screen_row,
@@ -118,7 +152,7 @@ impl Runs {
                 None => {
                     rects.push(Rect {
                         placement: run.placement,
-                        column: run.column,
+                        column,
                         top: run.screen_row,
                         image_row: run.image_row,
                         rows: 1,
@@ -134,7 +168,7 @@ impl Runs {
                 open.insert(
                     (
                         run.placement,
-                        run.column,
+                        column,
                         run.first,
                         run.end,
                         screen_row,
@@ -146,6 +180,17 @@ impl Runs {
         }
         rects
     }
+}
+
+/// The screen column a row of a placement is drawn from: `placed`, the column its link names,
+/// unless its cells on the screen row (`first` up to `end`, exclusive) were moved sideways out
+/// of the area from there: left of it (the row then starts at its leftmost cell), or past its
+/// `width` when that is known (the row then ends at its rightmost cell). Cells overwritten or
+/// erased only leave gaps and move nothing. Never right of `first`: every cell of the row is
+/// covered by the image.
+fn drawn_start(placed: usize, first: usize, end: usize, width: Option<usize>) -> usize {
+    let moved_right = width.map_or(placed, |width| placed.max(end.saturating_sub(width)));
+    moved_right.min(first)
 }
 
 /// Most pieces of image rows collected for one frame.
@@ -176,7 +221,7 @@ pub fn geometry(rect: &Rect, size: (f32, f32), cell: Size) -> (Rectangle, Rectan
 /// Draws the images of `runs` over the cells (half transparent for a pane left out of a
 /// broadcast, like its text).
 pub fn draw(frame: &mut Frame, runs: &Runs, store: &mut Store, cell: Size, dimmed: bool) {
-    for rect in runs.rects() {
+    for rect in runs.rects_for(store) {
         let Some((placement, image)) = store.lookup(rect.placement) else {
             continue;
         };
@@ -184,7 +229,7 @@ pub fn draw(frame: &mut Frame, runs: &Runs, store: &mut Store, cell: Size, dimme
         let picture = Image::new(image.handle.clone())
             .filter_method(FilterMethod::Linear)
             .snap(true)
-            .opacity(if dimmed { 0.5 } else { 1.0 });
+            .opacity(if dimmed { 0.5_f32 } else { 1.0_f32 });
         if shown.contains(bounds.position())
             && shown.x + shown.width >= bounds.x + bounds.width
             && shown.y + shown.height >= bounds.y + bounds.height
@@ -297,6 +342,38 @@ mod tests {
         assert_eq!(rects.len(), 3);
         let (image, _) = geometry(&rects[0], (1.0, 1.0), Size::new(8.0, 16.0));
         assert!(image.y < 0.0);
+    }
+
+    #[test]
+    fn rows_moved_sideways_are_drawn_where_their_cells_are() {
+        // Each row was placed at column 4 and is 3 cells wide.
+        let mut runs = Runs::default();
+        // Moved left by two (characters deleted before it).
+        for col in 2..5 {
+            runs.cell(0, col, &cell_with(1, 0, 4));
+        }
+        // Moved right by two (characters inserted before it).
+        for col in 6..9 {
+            runs.cell(1, col, &cell_with(1, 1, 4));
+        }
+        // Its first cell overwritten: nothing moved.
+        for col in 5..7 {
+            runs.cell(2, col, &cell_with(1, 2, 4));
+        }
+        // Its middle cell overwritten: two pieces, nothing moved.
+        runs.cell(3, 4, &cell_with(1, 3, 4));
+        runs.cell(3, 6, &cell_with(1, 3, 4));
+        // Moved left by six with its first two cells deleted: drawn from the cell that is left.
+        runs.cell(4, 0, &cell_with(1, 4, 4));
+        let columns = |rects: Vec<Rect>| rects.iter().map(|rect| rect.column).collect::<Vec<_>>();
+        assert_eq!(columns(runs.rects_in(|_| Some(3))), [2, 6, 4, 4, 4, 0]);
+        // Without the width only a move to the left shows.
+        assert_eq!(columns(runs.rects()), [2, 4, 4, 4, 4, 0]);
+        // Every rectangle starts at or left of its first cell.
+        assert!(runs
+            .rects_in(|_| Some(3))
+            .iter()
+            .all(|rect| rect.column <= rect.first));
     }
 
     #[test]

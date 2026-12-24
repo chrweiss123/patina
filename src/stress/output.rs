@@ -14,6 +14,7 @@ pub(crate) const SPEC: Spec = Spec {
     rounds: 4,
     budget: Duration::from_secs(120),
     hwm_cap_mib: 1024,
+    heap_noise_mib: 0,
     settings,
 };
 
@@ -45,6 +46,7 @@ pub(crate) mod binary {
         rounds: 4,
         budget: Duration::from_secs(120),
         hwm_cap_mib: 1024,
+        heap_noise_mib: 0,
         settings,
     };
 
@@ -67,6 +69,7 @@ pub(crate) mod structured {
         rounds: 4,
         budget: Duration::from_secs(120),
         hwm_cap_mib: 1024,
+        heap_noise_mib: 0,
         settings,
     };
 
@@ -96,6 +99,7 @@ pub(crate) mod long {
         rounds: 4,
         budget: Duration::from_secs(120),
         hwm_cap_mib: 1024,
+        heap_noise_mib: 0,
         settings,
     };
 

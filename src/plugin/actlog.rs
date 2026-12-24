@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The plugin action log: one line per thing a plugin did or tried (time, plugin, right, pane,
-//! outcome, a count), never any content: no text, no screen data, no host names.
+//! outcome, a count), never any content: no text, no screen data, no ssh host names. A network
+//! request adds the approved server it went to, the status and the size of the response and
+//! whether the plugin's token went with it; never a path, a query, a header or a body.
 //!
 //! `$XDG_STATE_HOME/patina/plugins.log` (and `.1`), 256 KiB each, mode 600; the newest
 //! [`KEEP`] entries are also kept in memory for the settings page.
@@ -9,6 +11,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::net::parse_host_entry;
 use super::{valid_name, Right};
 use crate::i18n::tr;
 use crate::logging::Rotator;
@@ -94,9 +97,26 @@ pub struct Entry {
     pub outcome: Outcome,
     /// How many (hosts, snippets, panes, dropped entries), if it matters.
     pub count: Option<u32>,
+    /// A network request (right `network`; `count` is not used then).
+    pub net: Option<NetInfo>,
 }
 
-/// One line of the file (with its line break): `<iso time>\t<plugin>\t<right>\t<pane or ->\t<outcome>[\t<count>]`.
+/// What the log keeps of a network request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetInfo {
+    /// The approved server (`HostEntry::id`); `None` for a name the plugin made up (that is
+    /// content).
+    pub host: Option<String>,
+    /// The response status, if a response came.
+    pub status: Option<u16>,
+    /// The size of the response body.
+    pub bytes: u32,
+    /// Whether the plugin's token was added.
+    pub token: bool,
+}
+
+/// One line of the file (with its line break): `<iso time>\t<plugin>\t<right>\t<pane or ->\t<outcome>[\t<count>]`,
+/// or for a network request `…\t<outcome>\t<bytes>\t<server or ->\t<status or ->\t<token or ->`.
 pub fn format_line(entry: &Entry) -> String {
     let pane = entry
         .pane
@@ -109,11 +129,53 @@ pub fn format_line(entry: &Entry) -> String {
         pane,
         entry.outcome.id()
     );
-    if let Some(count) = entry.count {
+    if let Some(net) = &entry.net {
+        let status = net
+            .status
+            .map_or_else(|| "-".to_owned(), |status| status.to_string());
+        line.push_str(&format!(
+            "\t{}\t{}\t{}\t{}",
+            net.bytes,
+            net.host.as_deref().unwrap_or("-"),
+            status,
+            if net.token { "token" } else { "-" }
+        ));
+    } else if let Some(count) = entry.count {
         line.push_str(&format!("\t{count}"));
     }
     line.push('\n');
     line
+}
+
+/// The four fields of a network line after the outcome.
+fn parse_net(fields: &[&str]) -> Option<NetInfo> {
+    let [bytes, host, status, token] = fields else {
+        return None;
+    };
+    let host = match *host {
+        "-" => None,
+        id => Some(parse_host_entry(id).filter(|entry| entry.id() == id)?.id()),
+    };
+    let status = match *status {
+        "-" => None,
+        number => Some(
+            number
+                .parse::<u16>()
+                .ok()
+                .filter(|n| (100..=999).contains(n))?,
+        ),
+    };
+    let token = match *token {
+        "token" => true,
+        "-" => false,
+        _ => return None,
+    };
+    Some(NetInfo {
+        host,
+        status,
+        bytes: bytes.parse().ok()?,
+        token,
+    })
 }
 
 /// Reads a line written by [`format_line`]; anything else is `None`.
@@ -130,13 +192,13 @@ pub fn parse_line(line: &str) -> Option<Entry> {
         number => Some(number.parse().ok()?),
     };
     let outcome = Outcome::from_id(fields.next()?)?;
-    let count = match fields.next() {
-        None => None,
-        Some(number) => Some(number.parse().ok()?),
+    let rest: Vec<&str> = fields.collect();
+    let (count, net) = match rest.as_slice() {
+        [] => (None, None),
+        [number] => (Some(number.parse().ok()?), None),
+        net if right == Right::Network => (None, Some(parse_net(net)?)),
+        _ => return None,
     };
-    if fields.next().is_some() {
-        return None;
-    }
     Some(Entry {
         time,
         plugin: plugin.to_owned(),
@@ -144,6 +206,7 @@ pub fn parse_line(line: &str) -> Option<Entry> {
         pane,
         outcome,
         count,
+        net,
     })
 }
 
@@ -267,6 +330,7 @@ mod tests {
             pane,
             outcome,
             count,
+            net: None,
         }
     }
 
@@ -297,6 +361,75 @@ mod tests {
         }
         assert_eq!(parse_iso("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_iso("2000-03-01T12:00:00Z"), Some(951_912_000));
+    }
+
+    fn request(outcome: Outcome, net: NetInfo) -> Entry {
+        Entry {
+            time: 1_766_400_000,
+            plugin: "alarm-feed".into(),
+            right: Right::Network,
+            pane: None,
+            outcome,
+            count: None,
+            net: Some(net),
+        }
+    }
+
+    #[test]
+    fn network_lines_name_the_server_status_and_size_only() {
+        let done = request(
+            Outcome::Ok,
+            NetInfo {
+                host: Some("alarms.example.com".into()),
+                status: Some(200),
+                bytes: 5321,
+                token: true,
+            },
+        );
+        let line = format_line(&done);
+        assert_eq!(
+            line,
+            "2025-12-22T10:40:00Z\talarm-feed\tnetwork\t-\tok\t5321\talarms.example.com\t200\ttoken\n"
+        );
+        assert_eq!(parse_line(&line), Some(done));
+        let refused = request(
+            Outcome::Refused,
+            NetInfo {
+                host: None,
+                status: None,
+                bytes: 0,
+                token: false,
+            },
+        );
+        let line = format_line(&refused);
+        assert_eq!(line.matches('\t').count(), 8);
+        assert_eq!(parse_line(&line), Some(refused));
+        let port = request(
+            Outcome::Failed,
+            NetInfo {
+                host: Some("x.test:8443".into()),
+                status: None,
+                bytes: 0,
+                token: false,
+            },
+        );
+        assert_eq!(parse_line(&format_line(&port)), Some(port));
+        // Old lines of the network right (a refusal without a request) still read.
+        let old = "2025-12-22T10:40:00Z\talarm-feed\tnetwork\t-\trefused";
+        assert_eq!(parse_line(old).map(|entry| entry.net), Some(None));
+        for bad in [
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\tx.test\t200",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\tx.test\t200\ttoken\t1",
+            "2025-12-22T10:40:00Z\ta\tstatus\t-\tok\t1\tx.test\t200\ttoken",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\tmany\tx.test\t200\ttoken",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\tX.test\t200\ttoken",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\tx.test:443\t200\ttoken",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\thttps://x.test/a\t200\ttoken",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\tx.test\t99\ttoken",
+            "2025-12-22T10:40:00Z\ta\tnetwork\t-\tok\t1\tx.test\t200\tyes",
+        ] {
+            assert_eq!(parse_line(bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -248,7 +248,7 @@ impl Action {
             Action::RenamePane => "Rename pane",
             Action::OpenSettings => "Settings",
             Action::OpenHostList => "Open host list…",
-            Action::ToggleBroadcast => "Toggle broadcast",
+            Action::ToggleBroadcast => "Broadcast menu",
             Action::ToggleBroadcastInput => "Toggle broadcast input line",
             Action::ConnectToHost => "Connect to host",
             Action::PrevPrompt => "Previous prompt",

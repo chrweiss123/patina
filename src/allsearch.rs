@@ -721,8 +721,6 @@ impl crate::App {
 
     /// Every pane of every window (the hidden dropdown's too), those of this window first.
     pub(crate) fn all_search_targets(&self) -> Vec<Target<crate::session::Listener>> {
-        let shown = self.shown_keys();
-        let numbered = shown.len() > 1;
         let mut keys = self.window_keys();
         keys.sort_by_key(|key| *key != self.w.key);
         let mut targets = Vec::new();
@@ -730,18 +728,7 @@ impl crate::App {
             let Some(win) = self.win(key) else {
                 continue;
             };
-            let window = if win.dropdown {
-                Some(tr("Dropdown").to_owned())
-            } else if numbered {
-                shown.iter().position(|shown| *shown == key).map(|index| {
-                    fill(
-                        tr("Window {number}"),
-                        &[("number", &(index + 1).to_string())],
-                    )
-                })
-            } else {
-                None
-            };
+            let window = self.window_name(key);
             let tabs = win.tabs.len();
             for (number, tab) in win.tabs.iter().enumerate() {
                 let tab_label = if tabs > 1 {
@@ -813,47 +800,10 @@ impl crate::App {
             hit.spot.clone(),
         );
         self.w.all_search = None;
-        let from = self.w.key;
-        let Some(owner) = self.owner_of(pane) else {
+        let Some(mut revealed) = self.reveal_pane(pane) else {
             self.add_notice(tr("The pane of this match is closed.").to_owned());
             return self.focus_search();
         };
-        let mut tasks = Vec::new();
-        if owner != from {
-            if self.win(owner).is_some_and(crate::Win::hidden) {
-                tasks.push(self.show_dropdown(owner, None));
-            } else {
-                self.make_acting(owner);
-                if let Some(id) = self.w.window {
-                    if crate::startup::on_wayland() {
-                        // Wayland gives the focus to another window only with a token of the
-                        // desktop: the window asks for attention instead.
-                        tasks.push(iced::window::request_user_attention(
-                            id,
-                            Some(iced::window::UserAttention::Informational),
-                        ));
-                        self.add_notice(tr("The match is in another Patina window.").to_owned());
-                    } else {
-                        tasks.push(iced::window::gain_focus(id));
-                        self.focus_new_window(owner);
-                    }
-                }
-            }
-        }
-        let Some((tab, handle)) = self.locate(pane) else {
-            self.make_acting(from);
-            return Task::batch(tasks);
-        };
-        if tab != self.w.active {
-            self.select_tab(tab);
-            self.tab_shown();
-        }
-        self.set_focus(handle);
-        self.finish_tab_rename(true);
-        self.w.input_line_focused = false;
-        if self.focused().rename.is_some() {
-            self.cancel_rename(pane);
-        }
         let pane = self.focused_mut();
         let mut term = pane.session.term.lock();
         let search = pane
@@ -863,13 +813,8 @@ impl crate::App {
         let field = search.id.clone();
         drop(term);
         pane.cache.clear();
-        tasks.push(iced::widget::operation::focus(field));
-        if owner != from {
-            // The update ends in the window it began in; this one's strip shows the tab now.
-            tasks.push(self.scroll_active_tab_into_view());
-            self.make_acting(from);
-        }
-        Task::batch(tasks)
+        revealed.tasks.push(iced::widget::operation::focus(field));
+        self.finish_reveal(revealed)
     }
 }
 
@@ -1035,12 +980,10 @@ mod tests {
         use crate::keymap::Action;
         use crate::windows::WinKey;
         use crate::App;
-        use alacritty_terminal::tty::Shell;
         use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
 
         fn app() -> App {
-            let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-            let mut app = App::with_shell(Some(shell)).0;
+            let mut app = crate::test_env::app();
             app.w.window = Some(iced::window::Id::unique());
             app
         }

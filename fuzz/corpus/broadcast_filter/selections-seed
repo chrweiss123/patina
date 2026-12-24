@@ -1,0 +1,1 @@
+{"version": 1, "selections": [{"name": "DNS live", "hosts": ["dns-live-01", "Root@WEB01."], "patterns": ["dns-*", "DNS-*"]}, {"name": "Web", "patterns": ["web*"]}, {"name": "web", "hosts": ["web02"]}, {"name": "bad", "hosts": ["web 01"]}, {"name": "  Mixed\tname ", "hosts": ["[fe80::1]"]}]}

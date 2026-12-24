@@ -80,6 +80,68 @@ pub fn validate_user(user: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
+/// The login name of this process' user (what ssh uses without `-l`), if it is known and a
+/// valid user name (`validate_user`). Looked up once. In tests always `tester`, so they do
+/// not depend on the machine.
+pub fn own_user() -> Option<&'static str> {
+    #[cfg(test)]
+    {
+        Some("tester")
+    }
+    #[cfg(not(test))]
+    {
+        static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        OWN.get_or_init(lookup_own_user).as_deref()
+    }
+}
+
+/// The name of the effective user from the user database, else `$USER`, else `$LOGNAME`;
+/// only a valid user name counts.
+fn lookup_own_user() -> Option<String> {
+    passwd_name()
+        .filter(|name| validate_user(name))
+        .or_else(|| {
+            ["USER", "LOGNAME"]
+                .into_iter()
+                .filter_map(|key| std::env::var(key).ok())
+                .find(|name| validate_user(name))
+        })
+}
+
+/// `pw_name` of the effective user (`getpwuid_r`), as UTF-8.
+fn passwd_name() -> Option<String> {
+    let mut size = 1024;
+    while size <= 64 * 1024 {
+        let mut buffer = vec![0 as libc::c_char; size];
+        // SAFETY: an all-zero `passwd` is a valid value (null pointers and zero ids).
+        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: every pointer is valid for the call: `entry` and `found` are locals and
+        // `buffer` holds `size` bytes, its length as passed. The strings `entry` points to
+        // live in `buffer`, which outlives their use below.
+        let result = unsafe {
+            libc::getpwuid_r(
+                libc::geteuid(),
+                &mut entry,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut found,
+            )
+        };
+        if result == libc::ERANGE {
+            size *= 2;
+            continue;
+        }
+        if result != 0 || found.is_null() || entry.pw_name.is_null() {
+            return None;
+        }
+        // SAFETY: `pw_name` is non-null and points to a NUL-terminated string in `buffer`.
+        let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) };
+        return name.to_str().ok().map(str::to_owned);
+    }
+    None
+}
+
 /// Program and arguments that connect to `host`:
 /// - `Connect::Ssh`: `ssh [-l user] -- host`
 /// - `Connect::Tsh`: `tsh ssh [-l user] -- host` (`-l` is `tsh ssh`'s short form
@@ -315,5 +377,15 @@ mod tests {
         // The message is printable.
         let h = host("a\x1b[2Jb", None, SourceId::History, Connect::Ssh);
         assert!(!command(&h, None).unwrap_err().contains('\x1b'));
+    }
+
+    #[test]
+    fn the_own_login_name() {
+        // Tests never depend on the machine they run on.
+        assert_eq!(own_user(), Some("tester"));
+        // What the lookup finds (if anything) can be passed to ssh.
+        if let Some(name) = lookup_own_user() {
+            assert!(validate_user(&name), "{name:?}");
+        }
     }
 }

@@ -38,9 +38,12 @@ use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
 use crate::settings_profiles;
+use crate::settings_selections;
 use crate::settings_snippets;
+use crate::settings_transfer;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
+use crate::update_check::ManualCheck;
 
 /// Id of the scrollable around a page.
 const PAGE_SCROLL: &str = "settings-page";
@@ -72,10 +75,11 @@ pub enum Category {
     Extras,
     Keys,
     Plugins,
+    Transfer,
 }
 
 impl Category {
-    pub const ALL: [Category; 11] = [
+    pub const ALL: [Category; 12] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -87,6 +91,7 @@ impl Category {
         Category::Extras,
         Category::Keys,
         Category::Plugins,
+        Category::Transfer,
     ];
 
     /// English name of the page (the translation key).
@@ -103,6 +108,7 @@ impl Category {
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Plugins => "Plugins",
+            Category::Transfer => "Export & Import",
         }
     }
 
@@ -125,6 +131,7 @@ impl Category {
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Plugins => Glyph::Bolt,
+            Category::Transfer => Glyph::Swap,
         }
     }
 }
@@ -165,6 +172,8 @@ pub enum Change {
     HighlightUserHost(bool),
     ShellIntegration(bool),
     NotifyEnabled(bool),
+    /// Also a desktop notification.
+    NotifyDesktop(bool),
     /// Seconds a command must run to notify.
     NotifyAfterSecs(u32),
     /// Folder for recordings (empty: the default).
@@ -181,6 +190,10 @@ pub enum Change {
     BroadcastGroupsDefault(bool),
     LivePattern(String),
     ConfirmCommands(Vec<String>),
+    /// Keep the broadcast history in a file too.
+    BroadcastHistoryFile(bool),
+    /// Compare the outputs of broadcast input-line commands.
+    BroadcastCompareOutputs(bool),
     /// Replaces all shortcut overrides (action ID → chord).
     Keys(std::collections::BTreeMap<String, String>),
     /// The colour scheme of the profile at this index of the list (`None`: the global one).
@@ -228,6 +241,7 @@ impl Change {
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
+            Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
@@ -241,6 +255,8 @@ impl Change {
             Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
+            Change::BroadcastHistoryFile(value) => settings.broadcast.history_file = value,
+            Change::BroadcastCompareOutputs(value) => settings.broadcast.compare_outputs = value,
             Change::Keys(value) => settings.keys = value,
             Change::ProfileScheme(index, value) => {
                 if let Some(profile) = settings.profiles.list.get_mut(index) {
@@ -280,6 +296,8 @@ pub enum Message {
     FieldBlurred,
     /// A control changed a setting.
     Set(Change),
+    /// "Check for updates now" on the General page.
+    CheckUpdatesNow,
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
@@ -304,6 +322,10 @@ pub enum Message {
     Extras(settings_extras::Msg),
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
+    /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
+    Selections(settings_selections::Msg),
+    /// A message of the "Export & Import" page.
+    Transfer(settings_transfer::Msg),
 }
 
 /// What the application has to do after a dialog message.
@@ -317,9 +339,16 @@ pub enum Outcome {
     Close,
     /// Feed these settings into `Message::SettingsChanged`.
     Apply(Settings),
+    /// "Check for updates now": the application runs one check and shows its result here.
+    CheckUpdates,
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
+    /// Something for the broadcast (the saved selections changed): its file is the
+    /// application's.
+    Broadcast(settings_selections::Request),
+    /// Something for the export or import (the files are the application's).
+    Transfer(settings_transfer::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -357,6 +386,11 @@ pub struct State {
     pub extras: settings_extras::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
+    /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
+    /// application fills in its list).
+    pub selections: settings_selections::State,
+    /// State of the "Export & Import" page (the areas and paths, what the application shows).
+    pub transfer: settings_transfer::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
 }
@@ -382,6 +416,8 @@ impl State {
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
             plugins: settings_plugins::State::default(),
+            selections: settings_selections::State::default(),
+            transfer: settings_transfer::State::default(),
             reveal: None,
         }
     }
@@ -430,6 +466,7 @@ impl State {
         match message {
             Message::Close => Outcome::Close,
             Message::FieldSubmitted => Outcome::Nothing,
+            Message::CheckUpdatesNow => Outcome::CheckUpdates,
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
                 if let Some(index) = slots
@@ -477,6 +514,7 @@ impl State {
                     self.keys = settings_keys::State::default();
                     if category == Category::Hosts {
                         self.hosts.open(flushed.as_ref().unwrap_or(current));
+                        self.selections.reopen();
                     }
                     if category == Category::Profiles {
                         self.profiles.open(flushed.as_ref().unwrap_or(current));
@@ -492,6 +530,9 @@ impl State {
                     }
                     if category == Category::Extras {
                         self.extras.open();
+                    }
+                    if category == Category::Transfer {
+                        self.transfer.open(self.hosts.lists_path());
                     }
                 }
                 flushed.map_or(Outcome::Nothing, Outcome::Apply)
@@ -555,10 +596,18 @@ impl State {
                 .extras
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Selections(msg) => self
+                .selections
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Broadcast),
             Message::Plugins(msg) => self
                 .plugins
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Plugins),
+            Message::Transfer(msg) => self
+                .transfer
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Transfer),
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -633,18 +682,20 @@ impl State {
         ])
     }
 
-    /// The modal dialog over the whole window.
+    /// The modal dialog over the whole window; `update_check` is the state of "Check for
+    /// updates now" on the General page, as the application reports it.
     pub fn view<'a>(
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
         anim: f32,
     ) -> Element<'a, Message> {
         responsive(move |window| {
             let size = panel_size(window);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
             overlay::modal(
-                self.panel(settings, keymap, size, anim),
+                self.panel(settings, keymap, update_check, size, anim),
                 Place::Center,
                 Some(Message::Close),
                 anim,
@@ -727,6 +778,7 @@ impl State {
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
         size: Size,
         anim: f32,
     ) -> Element<'a, Message> {
@@ -735,7 +787,7 @@ impl State {
         focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
             let page: Element<'a, Message> = match self.category {
-                Category::General => settings_pages::general(settings),
+                Category::General => settings_pages::general(settings, update_check),
                 Category::Appearance => {
                     settings_pages::appearance(settings, &self.edits, &self.fonts)
                 }
@@ -744,10 +796,17 @@ impl State {
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
                 Category::Layouts => settings_layouts::view(&self.layouts, settings),
-                Category::Hosts => settings_hosts::view(&self.hosts, settings),
+                Category::Hosts => column![
+                    settings_hosts::view(&self.hosts, settings),
+                    settings_selections::view(&self.selections, settings),
+                ]
+                .spacing(dim::space_xxl())
+                .width(Length::Fill)
+                .into(),
                 Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
                 Category::Plugins => settings_plugins::view(&self.plugins, settings),
+                Category::Transfer => settings_transfer::view(&self.transfer),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {
@@ -826,7 +885,8 @@ impl State {
     /// view builds lazily inside `responsive`, which the tests do not lay out).
     #[cfg(test)]
     pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
-        let _ = self.panel(settings, keymap, preferred_size(), 1.0);
+        let idle = ManualCheck::Idle;
+        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0);
     }
 
     /// The id of the scrollable that holds the current page.
@@ -1146,6 +1206,10 @@ mod tests {
                 Box::new(|s| s.notifications.enabled = false),
             ),
             (
+                Change::NotifyDesktop(true),
+                Box::new(|s| s.notifications.desktop = true),
+            ),
+            (
                 Change::NotifyAfterSecs(90),
                 Box::new(|s| s.notifications.finished_after_secs = 90),
             ),
@@ -1193,6 +1257,14 @@ mod tests {
             (
                 Change::ConfirmCommands(vec!["dd".into()]),
                 Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()]),
+            ),
+            (
+                Change::BroadcastHistoryFile(true),
+                Box::new(|s| s.broadcast.history_file = true),
+            ),
+            (
+                Change::BroadcastCompareOutputs(false),
+                Box::new(|s| s.broadcast.compare_outputs = false),
             ),
             (
                 Change::Extras(crate::extras::Extras {
@@ -1396,6 +1468,29 @@ mod tests {
         );
         assert_eq!(state.finish(&toggled), None);
         assert_eq!(state.subscription().units(), 0);
+    }
+
+    #[test]
+    fn the_update_check_button_asks_the_application() {
+        let mut state = State::new();
+        assert_eq!(
+            state.update(
+                Message::CheckUpdatesNow,
+                &Settings::default(),
+                &Keymap::default()
+            ),
+            Outcome::CheckUpdates
+        );
+        // The page shows what the application reports, built in every state.
+        let settings = Settings::default();
+        for check in [
+            ManualCheck::Checking,
+            ManualCheck::UpToDate,
+            ManualCheck::Failed("offline".into()),
+        ] {
+            let _ = state.panel(&settings, &Keymap::default(), &check, preferred_size(), 1.0);
+        }
+        focus::clear(Scope::Settings);
     }
 
     #[test]
@@ -1784,8 +1879,8 @@ mod tests {
         state.hosts.lists = (0..3000)
             .map(|n| crate::hosts::lists::HostList {
                 name: format!("list {n}"),
-                user: None,
                 hosts: vec!["web-01".into()],
+                ..Default::default()
             })
             .collect();
         let slots = slots_of(&mut state, Category::Hosts, &settings);
@@ -1817,8 +1912,8 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            6 + 1,
-            "six switches and the close button"
+            6 + 1 + 1,
+            "six switches, \"Check for updates now\" and the close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
@@ -2052,7 +2147,7 @@ mod tests {
         for scheme in schemes::BUILT_IN {
             crate::colors::set_scheme(scheme);
             state.rebuild(&settings, &Keymap::default());
-            let _ = state.view(&settings, &Keymap::default(), 1.0);
+            let _ = state.view(&settings, &Keymap::default(), &ManualCheck::Idle, 1.0);
         }
         crate::colors::set_scheme(crate::colors::Scheme::PatinaDark);
         schemes::set_custom(Vec::new());
@@ -2073,7 +2168,8 @@ mod tests {
                         for index in [0, slots.len() / 2, slots.len() - 1] {
                             state.focus.set(index, &slots);
                             state.rebuild(&settings, &Keymap::default());
-                            let _ = state.view(&settings, &Keymap::default(), 1.0);
+                            let _ =
+                                state.view(&settings, &Keymap::default(), &ManualCheck::Idle, 1.0);
                         }
                     }
                 });
@@ -2098,7 +2194,8 @@ mod tests {
                 "Hosts & Broadcast",
                 "Extras",
                 "Keyboard shortcuts",
-                "Plugins"
+                "Plugins",
+                "Export & Import"
             ]
         );
     }
@@ -2114,15 +2211,27 @@ mod tests {
             let mut state = State::new();
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap, 1.0);
-                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                let _ = state.panel(
+                    &settings,
+                    &keymap,
+                    &ManualCheck::Idle,
+                    preferred_size(),
+                    1.0,
+                );
             }
             state.edits = Edits {
                 font_size: Some("x".into()),
                 scrollback: Some("-1".into()),
                 ui_scale: Some("5".into()),
             };
-            let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+            let _ = state.panel(
+                &settings,
+                &keymap,
+                &ManualCheck::Idle,
+                preferred_size(),
+                1.0,
+            );
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
@@ -2147,8 +2256,14 @@ mod tests {
             let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap, 1.0);
-                let _ = state.panel(&settings, &keymap, preferred_size(), 1.0);
+                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                let _ = state.panel(
+                    &settings,
+                    &keymap,
+                    &ManualCheck::Idle,
+                    preferred_size(),
+                    1.0,
+                );
             }
         }
         colors::set_scheme(Scheme::PatinaDark);

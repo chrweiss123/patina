@@ -1,17 +1,153 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Plugin files: the `.patina-plugin` archive (ustar subset) with the manifest inside it, and
-//! `manifest.toml` on its own. Accepted input keeps every limit the program relies on.
+//! `manifest.toml` on its own. Accepted input keeps every limit the program relies on. Also the
+//! answers of plugins: what they ask Patina to do, and the requests Patina makes for them.
 
 use std::collections::BTreeSet;
 
 use crate::plugin::archive::{self, Archive};
 use crate::plugin::manifest::{self, Manifest};
+use crate::plugin::net::{self, HostEntry, RawRequest, TokenRule};
 use crate::plugin::{valid_name, Right};
+
+/// Headers a token may never go in (as the manifest's rules say).
+const FORBIDDEN_SECRET_HEADERS: &[&str] = &[
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "upgrade",
+    "cookie",
+    "proxy-authorization",
+    "proxy-connection",
+    "user-agent",
+    "accept",
+    "accept-encoding",
+];
+
+/// A one-line text of a manifest: not empty, no white space around it, no hidden characters,
+/// at most `max` characters.
+fn check_text(text: &str, max: usize) {
+    assert!(!text.is_empty() && text.trim() == text, "{text:?}");
+    assert!(
+        !text.chars().any(crate::cleantext::is_hidden),
+        "hidden: {text:?}"
+    );
+    assert!(text.chars().count() <= max, "{text:?}");
+}
+
+/// A plain GET request of the server `host`, with or without the token.
+fn request_to(host: &HostEntry, secret: bool) -> RawRequest {
+    RawRequest {
+        id: "check".into(),
+        method: None,
+        url: format!("https://{}/", host.id()),
+        headers: Vec::new(),
+        body: None,
+        secret,
+    }
+}
 
 /// What every accepted manifest promises.
 fn check_manifest(manifest: &Manifest) {
     assert!(valid_name(&manifest.name), "name {:?}", manifest.name);
-    assert_eq!(manifest.api, manifest::API);
+    assert!((1..=manifest::API).contains(&manifest.api));
+    // API 1 has none of the stage-2 parts.
+    if manifest.api == 1 {
+        assert!(manifest.network.is_empty() && manifest.refresh_interval == 0);
+        assert!(manifest.secret.is_none());
+        assert!(manifest.channels.is_empty() && manifest.reads.is_empty());
+        assert!(!manifest.rights.contains(&Right::ChannelPublish));
+        assert!(!manifest.rights.contains(&Right::ChannelRead));
+    } else {
+        // A right comes with what it needs, and the other way round.
+        let has = |right| manifest.rights.contains(&right);
+        assert_eq!(has(Right::Network), !manifest.network.is_empty());
+        assert_eq!(has(Right::ChannelPublish), !manifest.channels.is_empty());
+        assert_eq!(has(Right::ChannelRead), !manifest.reads.is_empty());
+    }
+    // The servers are few, valid DNS names with a port, each once, and a plain request to each
+    // of them passes the check of the requests.
+    assert!(manifest.network.len() <= net::MAX_HOSTS);
+    for (at, host) in manifest.network.iter().enumerate() {
+        assert_eq!(net::parse_host_entry(&host.id()).as_ref(), Some(host));
+        assert!(!manifest.network[..at].contains(host), "a server twice");
+        assert!(host.port != 0);
+        assert!(
+            !host
+                .id()
+                .chars()
+                .any(|c| "*@/?#%\\".contains(c) || c.is_whitespace() || c.is_control()),
+            "{host:?}"
+        );
+        assert!(
+            net::plan(&manifest.network, &request_to(host, false), None).is_ok(),
+            "{host:?}"
+        );
+    }
+    // The token goes in an allowed header, only to servers of [network].
+    if let Some(spec) = &manifest.secret {
+        assert!(!manifest.network.is_empty());
+        check_text(&spec.label, manifest::MAX_SECRET_LABEL);
+        if let Some(label) = &spec.label_de {
+            check_text(label, manifest::MAX_SECRET_LABEL);
+        }
+        assert!(!spec.header.is_empty() && spec.header.len() <= net::MAX_HEADER_NAME);
+        assert!(spec
+            .header
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+        assert!(
+            !FORBIDDEN_SECRET_HEADERS.contains(&spec.header.to_ascii_lowercase().as_str()),
+            "{:?}",
+            spec.header
+        );
+        assert!(spec.prefix.len() <= manifest::MAX_SECRET_PREFIX);
+        assert!(spec.prefix.bytes().all(|b| (0x20..=0x7e).contains(&b)));
+        assert!(!spec.hosts.is_empty());
+        let rule = TokenRule {
+            header: &spec.header,
+            hosts: &spec.hosts,
+        };
+        for (at, host) in spec.hosts.iter().enumerate() {
+            assert!(manifest.network.contains(host), "{host:?}");
+            assert!(!spec.hosts[..at].contains(host), "a token server twice");
+            assert!(net::plan(&manifest.network, &request_to(host, true), Some(rule)).is_ok());
+        }
+    }
+    // Channels: few, named like plugins, each once, with a description.
+    assert!(manifest.channels.len() <= manifest::MAX_CHANNELS);
+    for (at, def) in manifest.channels.iter().enumerate() {
+        assert!(valid_name(&def.name), "{:?}", def.name);
+        assert!(!manifest.channels[..at]
+            .iter()
+            .any(|known| known.name == def.name));
+        check_text(&def.description, manifest::MAX_CHANNEL_DESCRIPTION);
+        if let Some(text) = &def.description_de {
+            check_text(text, manifest::MAX_CHANNEL_DESCRIPTION);
+        }
+        let id = manifest.channel_id(def);
+        assert_eq!(
+            id.split_once('.'),
+            Some((manifest.name.as_str(), def.name.as_str()))
+        );
+    }
+    // Channels to read: few, `<plugin>.<channel>` of other plugins, each once.
+    assert!(manifest.reads.len() <= manifest::MAX_READS);
+    for (at, id) in manifest.reads.iter().enumerate() {
+        let (plugin, channel) = id.split_once('.').expect("<plugin>.<channel>");
+        assert!(valid_name(plugin) && valid_name(channel), "{id:?}");
+        assert_ne!(plugin, manifest.name, "its own channel");
+        assert!(!manifest.reads[..at].contains(id), "a channel twice");
+    }
+    assert!(
+        manifest.refresh_interval == 0
+            || manifest::REFRESH_INTERVAL.contains(&manifest.refresh_interval)
+    );
     assert!(manifest.commands.len() <= manifest::MAX_COMMANDS);
     let mut ids = BTreeSet::new();
     for command in &manifest.commands {
@@ -89,6 +225,82 @@ pub fn plugin_manifest(data: &[u8]) {
     }
 }
 
+/// A fetch answer of a plugin (API 2) and the requests Patina makes for it, for two approved
+/// servers and a token for one of them: each request goes to an approved server, as HTTPS, with
+/// allowed headers only (never the token's header from the plugin), and a token goes only where
+/// it may. The token never survives in a response the plugin gets.
+pub fn plugin_fetch(data: &[u8]) {
+    use crate::plugin::api;
+    const TOKEN: &str = "tok3n-XYZ";
+    let text = String::from_utf8_lossy(data);
+    assert!(!net::scrub(&text, TOKEN).contains(TOKEN));
+    let approved = [
+        net::parse_host_entry("alarms.example.com").expect("a host"),
+        net::parse_host_entry("x.test:8443").expect("a host"),
+    ];
+    let token_hosts = [approved[0].clone()];
+    let rule = TokenRule {
+        header: "Authorization",
+        hosts: &token_hosts,
+    };
+    let Ok(Some(fetch)) = api::parse_fetch(data) else {
+        return;
+    };
+    assert!(!fetch.requests.is_empty() && fetch.requests.len() <= net::MAX_FETCHES);
+    if let Some(state) = &fetch.state {
+        assert!(state.len() <= net::MAX_STATE);
+    }
+    for (at, raw) in fetch.requests.iter().enumerate() {
+        assert!(valid_name(&raw.id), "{:?}", raw.id);
+        assert!(!fetch.requests[..at].iter().any(|known| known.id == raw.id));
+        let Ok(plan) = net::plan(&approved, raw, Some(rule)) else {
+            continue;
+        };
+        let url = plan.url();
+        let rest = url.strip_prefix("https://").expect("HTTPS");
+        let authority = rest.split('/').next().unwrap_or_default();
+        assert!(approved.contains(&plan.host), "{url}");
+        assert_eq!(authority, plan.host.id(), "{url}");
+        assert!(
+            plan.path.starts_with('/') && plan.path.len() <= net::MAX_URL,
+            "{url}"
+        );
+        assert!(
+            !url.contains(['\\', '#']) && !url.chars().any(|c| c.is_whitespace() || c.is_control()),
+            "{url}"
+        );
+        match plan.method {
+            net::Method::Get => assert!(plan.body.is_none()),
+            net::Method::Post => assert!(plan
+                .body
+                .as_ref()
+                .is_some_and(|body| body.len() <= net::MAX_REQUEST_BODY)),
+        }
+        assert!(plan.headers.len() <= net::MAX_HEADERS);
+        for (at, (name, value)) in plan.headers.iter().enumerate() {
+            let allowed = matches!(
+                name.as_str(),
+                "accept"
+                    | "accept-language"
+                    | "content-type"
+                    | "if-none-match"
+                    | "if-modified-since"
+            ) || (name.starts_with("x-") && name.len() > 2);
+            assert!(allowed && name != "authorization", "{name:?}");
+            assert_eq!(*name, name.to_ascii_lowercase());
+            assert!(value.len() <= net::MAX_HEADER_VALUE);
+            assert!(
+                value.bytes().all(|b| (0x20..=0x7e).contains(&b)),
+                "{value:?}"
+            );
+            assert!(!plan.headers[..at].iter().any(|(known, _)| known == name));
+        }
+        if plan.secret {
+            assert!(token_hosts.contains(&plan.host), "{url}");
+        }
+    }
+}
+
 /// A plugin's answer, for every kind of call: what is accepted keeps the rules the app relies on
 /// (valid ssh targets, snippets that never press Enter, few actions, harmless text to send).
 pub fn plugin_output(data: &[u8]) {
@@ -101,6 +313,7 @@ pub fn plugin_output(data: &[u8]) {
         Call::Hosts,
         Call::Snippets,
         Call::Status,
+        Call::Refresh,
     ];
     for call in &calls {
         let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
@@ -131,7 +344,7 @@ pub fn plugin_output(data: &[u8]) {
                 for action in &actions {
                     match action {
                         Action::Send { text, .. } => {
-                            assert!(*call != Call::Status, "a status call sends text");
+                            assert!(call.may_send(), "a background call sends text");
                             assert!(api::send_text_ok(text));
                             assert!(text.len() <= api::MAX_SEND);
                             assert!(!text
@@ -144,6 +357,12 @@ pub fn plugin_output(data: &[u8]) {
                             );
                             assert!(!text.chars().any(crate::cleantext::is_hidden));
                             assert!(api::STATUS_SECS.contains(secs));
+                        }
+                        Action::Publish { channel, data } => {
+                            assert!(call.may_publish(), "a command publishes");
+                            assert!(crate::plugin::valid_name(channel), "{channel:?}");
+                            let json = serde_json::to_vec(data).unwrap();
+                            assert!(json.len() <= crate::plugin::channels::MAX_DATA);
                         }
                     }
                 }

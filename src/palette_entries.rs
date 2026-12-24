@@ -12,11 +12,12 @@
 //! the confirmations and the host checks apply unchanged).
 
 use crate::config::SchemeSetting;
+use crate::group::GroupAction;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
 use crate::session_state::TabColor;
 use crate::settings_ui::Category;
-use crate::tabmenu::Choice;
+use crate::tabmenu::{Choice, HostActions};
 use crate::titlebar::TabId;
 
 /// Longest title, hint or list name shown, in characters.
@@ -36,6 +37,8 @@ const MAX_LAYOUTS: usize = crate::layouts::MAX_LAYOUTS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Action,
+    /// Start or stop a broadcast (the broadcast menu's choices).
+    Broadcast,
     /// Start or stop recording the output of the focused pane.
     Recording,
     /// Open a new tab with a profile.
@@ -60,6 +63,7 @@ impl Kind {
     pub fn tag(self) -> Option<&'static str> {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Broadcast => Some(tr("Broadcast")),
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
@@ -74,6 +78,7 @@ impl Kind {
     fn english_tag(self) -> Option<&'static str> {
         match self {
             Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Broadcast => Some("Broadcast"),
             Kind::Snippet => Some("Snippet"),
             Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
@@ -98,6 +103,8 @@ pub enum Command {
     SwitchTab(TabId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
+    /// The overview of failed host connections (all of them).
+    Failures,
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
@@ -129,6 +136,10 @@ pub enum Command {
     CopyAsMarkdown,
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
+    /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
+    Broadcast(crate::broadcast_menu::Choice),
+    /// Start a broadcast over the open panes of the saved selection of this name.
+    BroadcastSelection(String),
 }
 
 /// One line of the palette.
@@ -195,8 +206,39 @@ pub struct PluginCommandInfo {
     pub plugin_title: String,
     pub id: String,
     pub title: String,
-    /// The plugin may read the screen and send text ("powerful").
-    pub powerful: bool,
+    /// What makes the plugin powerful, if anything.
+    pub powerful: Powerful,
+}
+
+/// Why a plugin is powerful (its commands say so in the palette).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Powerful {
+    No,
+    /// It may read the screen and type into panes.
+    Sends,
+    /// It may read the screen and reach its servers (it could send what it read there).
+    Network,
+    /// Both.
+    SendsAndNetwork,
+}
+
+impl Powerful {
+    /// From the rights the plugin was granted.
+    pub fn of(rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
+        use crate::plugin::Right;
+        if !rights.contains(&Right::ScreenRead) {
+            return Powerful::No;
+        }
+        match (
+            rights.contains(&Right::PaneSend),
+            rights.contains(&Right::Network),
+        ) {
+            (true, true) => Powerful::SendsAndNetwork,
+            (true, false) => Powerful::Sends,
+            (false, true) => Powerful::Network,
+            (false, false) => Powerful::No,
+        }
+    }
 }
 
 /// A saved layout as the palette sees it.
@@ -253,6 +295,45 @@ pub struct Snapshot<'a> {
     pub scheme: SchemeSetting,
     /// The visible tab's options, for its entries (pin or unpin, ...).
     pub tab: TabState,
+    /// The visible tab's broadcast, for the broadcast entries.
+    pub broadcast: BroadcastState,
+    /// The saved broadcast selections, in the user's order.
+    pub saved_selections: Vec<SelectionInfo>,
+    /// The broadcast history, newest first.
+    pub broadcast_history: Vec<HistoryInfo>,
+}
+
+/// A command of the broadcast history as its palette entry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryInfo {
+    /// The entry's number (see `broadcast_history::Entry::seq`).
+    pub seq: u64,
+    pub command: String,
+    /// "19:49 · 6 hosts".
+    pub detail: String,
+}
+
+/// The ID prefix of the broadcast history's entries: they are left out of the "recently
+/// used" order (the history has its own).
+pub const HISTORY_ID_PREFIX: &str = "broadcast:history:";
+
+/// A saved broadcast selection as its palette entry shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionInfo {
+    pub name: String,
+    /// "3 hosts · 1 pattern".
+    pub summary: String,
+}
+
+/// The visible tab's broadcast as its palette entries need it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BroadcastState {
+    /// The tab shows a broadcast (it can be stopped).
+    pub on: bool,
+    /// The tab belongs to a host group.
+    pub grouped: bool,
+    /// Its broadcast has a comparison of outputs to show.
+    pub result: bool,
 }
 
 /// The visible tab as its palette entries need it.
@@ -263,19 +344,14 @@ pub struct TabState {
     pub color: Option<TabColor>,
     /// There are tabs to the right of it.
     pub right: bool,
-    /// "Copy host names" is offered (the extra is on and the tab belongs to a group).
-    pub group_hosts: bool,
+    /// The host actions offered ("Copy host names", the group actions).
+    pub hosts: HostActions,
 }
 
 /// Text made harmless for a single line: control and bidirectional formatting
 /// characters removed, white space collapsed, at most 80 characters.
 pub fn plain(raw: &str) -> String {
-    let joined = crate::cleantext::one_line(raw);
-    let mut shown: String = joined.chars().take(MAX_SHOWN_CHARS).collect();
-    if joined.chars().count() > MAX_SHOWN_CHARS {
-        shown.push('…');
-    }
-    shown
+    crate::cleantext::one_line_max(raw, MAX_SHOWN_CHARS)
 }
 
 /// Why an action is not offered right now, as a rule on the snapshot.
@@ -326,6 +402,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     copy_markdown(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
+    broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
@@ -438,13 +515,32 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Choice::Duplicate,
     );
-    if state.group_hosts {
+    if state.hosts.copy {
         push(
             "tab-option:copy-hosts".into(),
             "Copy host names",
             None,
             Choice::CopyHosts,
         );
+    }
+    // The tab menu's enabled group actions; the failed connections have an entry elsewhere.
+    for (choice, _) in crate::tabmenu::group_rows(&state.hosts)
+        .into_iter()
+        .filter(|(_, enabled)| *enabled)
+    {
+        let (id, label) = match choice {
+            Choice::Group(GroupAction::ReconnectAll) => {
+                ("tab-option:reconnect-all", "Reconnect all")
+            }
+            Choice::Group(GroupAction::ReconnectEnded) => {
+                ("tab-option:reconnect-ended", "Reconnect ended connections")
+            }
+            Choice::Group(GroupAction::DisconnectAll) => {
+                ("tab-option:disconnect-all", "Disconnect all")
+            }
+            _ => continue,
+        };
+        push(id.into(), label, None, choice);
     }
     for color in TabColor::ALL
         .into_iter()
@@ -510,6 +606,98 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         shortcut: None,
         command: Command::ToggleRecording,
     });
+}
+
+/// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
+/// stop it while it has one.
+fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    use crate::broadcast_menu::Choice;
+    let state = snapshot.broadcast;
+    let mut offered: Vec<(&str, &'static str, Choice)> = Vec::new();
+    if state.on {
+        offered.push(("broadcast:stop", "Stop broadcast", Choice::Stop));
+    } else {
+        offered.push((
+            "broadcast:tab",
+            "Broadcast to all panes in this tab",
+            Choice::AllInTab,
+        ));
+        if state.grouped {
+            offered.push((
+                "broadcast:group",
+                "Broadcast to all panes of the group",
+                Choice::AllInGroup,
+            ));
+        }
+    }
+    // With a broadcast on, the card opens pre-checked with its members.
+    offered.push(("broadcast:pick", "Broadcast: choose panes…", Choice::Pick));
+    offered.push(("broadcast:click", "Broadcast: click panes…", Choice::Click));
+    if state.on && state.result {
+        offered.push((
+            "broadcast:result",
+            "Broadcast: show last result",
+            Choice::ShowResult,
+        ));
+    }
+    if state.on {
+        offered.push((
+            "broadcast:copy-hosts",
+            "Broadcast: copy host names",
+            Choice::CopyHosts,
+        ));
+    }
+    let other = i18n::other_language();
+    for (id, english, choice) in offered {
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: id.to_owned(),
+            kind: Kind::Broadcast,
+            title: tr(english).to_owned(),
+            alt_title: Some(tr_in(other, english).to_owned()),
+            hint: None,
+            shortcut: None,
+            command: Command::Broadcast(choice),
+        });
+    }
+    for selection in &snapshot.saved_selections {
+        let name = plain(&selection.name);
+        let title = |language| {
+            i18n::fill(
+                tr_in(language, "Broadcast selection: {name}"),
+                &[("name", &name)],
+            )
+        };
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: format!("broadcast:sel:{}", selection.name),
+            kind: Kind::Broadcast,
+            title: title(i18n::language()),
+            alt_title: Some(title(other)),
+            hint: Some(selection.summary.clone()),
+            shortcut: None,
+            command: Command::BroadcastSelection(selection.name.clone()),
+        });
+    }
+    for entry in &snapshot.broadcast_history {
+        let command = plain(&entry.command);
+        let title = |language| {
+            i18n::fill(
+                tr_in(language, "Broadcast history: {command}"),
+                &[("command", &command)],
+            )
+        };
+        out.push(PaletteEntry {
+            dimmed: false,
+            id: format!("{HISTORY_ID_PREFIX}{}", entry.seq),
+            kind: Kind::Broadcast,
+            title: title(i18n::language()),
+            alt_title: Some(title(other)),
+            hint: Some(entry.detail.clone()),
+            shortcut: None,
+            command: Command::Broadcast(crate::broadcast_menu::Choice::Recall(entry.seq)),
+        });
+    }
 }
 
 /// "New tab: <profile>" for every profile, the built-in one included; the default one says so.
@@ -651,14 +839,19 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         let plugin = plain(&command.plugin_title);
-        let hint = if command.powerful {
-            fill(
-                tr("Plugin: {plugin} · reads the screen and sends text"),
-                &[("plugin", &plugin)],
-            )
-        } else {
-            fill(tr("Plugin: {plugin}"), &[("plugin", &plugin)])
-        };
+        let hint = fill(
+            match command.powerful {
+                Powerful::No => tr("Plugin: {plugin}"),
+                Powerful::Sends => tr("Plugin: {plugin} · reads the screen and sends text"),
+                Powerful::Network => {
+                    tr("Plugin: {plugin} · reads the screen and can send it to its servers")
+                }
+                Powerful::SendsAndNetwork => tr(
+                    "Plugin: {plugin} · reads the screen, sends text and can send it to its servers",
+                ),
+            },
+            &[("plugin", &plugin)],
+        );
         out.push(PaletteEntry {
             dimmed: false,
             id: format!("plugin:{}:{}", command.plugin, command.id),
@@ -783,10 +976,7 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         if name.is_empty() {
             continue;
         }
-        let hint = match list.hosts {
-            1 => tr("1 host").to_owned(),
-            count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
-        };
+        let hint = i18n::count_text(list.hosts, "1 host", "{count} hosts");
         out.push(PaletteEntry {
             dimmed: false,
             id: format!("list:{}", list.name),
@@ -830,7 +1020,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "What's new": always offered.
+/// "What's new" and the failed connections: always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(PaletteEntry {
         dimmed: false,
@@ -841,6 +1031,16 @@ fn info(out: &mut Vec<PaletteEntry>) {
         hint: None,
         shortcut: None,
         command: Command::WhatsNew,
+    });
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: "info:failed_connections".to_owned(),
+        kind: Kind::Info,
+        title: tr("Failed connections").to_owned(),
+        alt_title: Some(tr_in(i18n::other_language(), "Failed connections").to_owned()),
+        hint: None,
+        shortcut: None,
+        command: Command::Failures,
     });
 }
 
@@ -933,6 +1133,9 @@ mod tests {
             }],
             scheme: SchemeSetting::PatinaDark,
             tab: TabState::default(),
+            broadcast: BroadcastState::default(),
+            saved_selections: Vec::new(),
+            broadcast_history: Vec::new(),
         }
     }
 
@@ -955,19 +1158,26 @@ mod tests {
         }
         assert!(!has(&entries, "tab-option:close-right"));
         assert!(!has(&entries, "tab-option:color:none"));
-        assert!(!has(&entries, "tab-option:copy-hosts"), "not a group tab");
+        assert!(
+            !has(&entries, "tab-option:copy-hosts"),
+            "no pane with a host"
+        );
         let pin = entries
             .iter()
             .find(|entry| entry.id == "tab-option:pin")
             .unwrap();
         assert_eq!(pin.title, "Pin tab");
         assert_eq!(pin.command, Command::TabChoice(Choice::TogglePin));
+        assert!(!has(&entries, "tab-option:reconnect-all"), "no host panes");
         state.tab = TabState {
             pinned: true,
             protected: true,
             color: Some(TabColor::Copper),
             right: true,
-            group_hosts: true,
+            hosts: HostActions {
+                copy: true,
+                ..HostActions::default()
+            },
         };
         state.tabs.truncate(1);
         let entries = build(&state);
@@ -990,6 +1200,33 @@ mod tests {
         assert!(!has(&entries, "tab-option:close-others"), "a single tab");
         assert!(has(&entries, "tab-option:close-right"));
         assert_eq!(title("tab-option:copy-hosts"), "Copy host names");
+        assert!(!has(&entries, "tab-option:reconnect-all"));
+        // A tab with host panes offers the group actions that do something now.
+        state.tab.hosts.group = true;
+        state.tab.hosts.running = true;
+        let entries = build(&state);
+        let command = |id: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.command.clone())
+        };
+        assert_eq!(
+            command("tab-option:reconnect-all"),
+            Some(Command::TabChoice(Choice::Group(GroupAction::ReconnectAll)))
+        );
+        assert_eq!(
+            command("tab-option:disconnect-all"),
+            Some(Command::TabChoice(Choice::Group(
+                GroupAction::DisconnectAll
+            )))
+        );
+        assert_eq!(command("tab-option:reconnect-ended"), None, "nothing ended");
+        state.tab.hosts.running = false;
+        state.tab.hosts.stopped = true;
+        let entries = build(&state);
+        assert!(has(&entries, "tab-option:reconnect-ended"));
+        assert!(!has(&entries, "tab-option:disconnect-all"), "nothing runs");
     }
 
     fn ids(entries: &[PaletteEntry]) -> Vec<&str> {
@@ -1223,6 +1460,119 @@ mod tests {
             .unwrap();
         assert_eq!(tab.title, "xy");
         assert_eq!(tab.hint.as_deref(), Some("host"));
+    }
+
+    #[test]
+    fn broadcast_is_offered_as_start_or_stop_depending_on_the_tab() {
+        use crate::broadcast_menu::Choice;
+        let keymap = Keymap::default();
+        let offered = |on: bool, grouped: bool| {
+            build(&Snapshot {
+                broadcast: BroadcastState {
+                    on,
+                    grouped,
+                    result: false,
+                },
+                ..snapshot(&keymap)
+            })
+            .into_iter()
+            .filter(|entry| entry.kind == Kind::Broadcast)
+            .map(|entry| (entry.id, entry.title, entry.command))
+            .collect::<Vec<_>>()
+        };
+        let pick = (
+            "broadcast:pick".to_owned(),
+            "Broadcast: choose panes…".to_owned(),
+            Command::Broadcast(Choice::Pick),
+        );
+        let click = (
+            "broadcast:click".to_owned(),
+            "Broadcast: click panes…".to_owned(),
+            Command::Broadcast(Choice::Click),
+        );
+        assert_eq!(
+            offered(false, false),
+            [
+                (
+                    "broadcast:tab".to_owned(),
+                    "Broadcast to all panes in this tab".to_owned(),
+                    Command::Broadcast(Choice::AllInTab)
+                ),
+                pick.clone(),
+                click.clone()
+            ]
+        );
+        let grouped = offered(false, true);
+        assert_eq!(grouped.len(), 4);
+        assert_eq!(grouped[1].2, Command::Broadcast(Choice::AllInGroup));
+        assert_eq!(
+            offered(true, true),
+            [
+                (
+                    "broadcast:stop".to_owned(),
+                    "Stop broadcast".to_owned(),
+                    Command::Broadcast(Choice::Stop)
+                ),
+                pick,
+                click,
+                (
+                    "broadcast:copy-hosts".to_owned(),
+                    "Broadcast: copy host names".to_owned(),
+                    Command::Broadcast(Choice::CopyHosts)
+                ),
+            ]
+        );
+        assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));
+        // The last comparison's result while the broadcast is on.
+        let entries = build(&Snapshot {
+            broadcast: BroadcastState {
+                on: true,
+                grouped: false,
+                result: true,
+            },
+            ..snapshot(&keymap)
+        });
+        let result = entries
+            .iter()
+            .find(|entry| entry.id == "broadcast:result")
+            .expect("the result's entry");
+        assert_eq!(result.title, "Broadcast: show last result");
+        assert_eq!(result.command, Command::Broadcast(Choice::ShowResult));
+        // One entry per saved selection, with its summary.
+        let entries = build(&Snapshot {
+            saved_selections: vec![SelectionInfo {
+                name: "DNS live".into(),
+                summary: "2 hosts · 1 pattern".into(),
+            }],
+            ..snapshot(&keymap)
+        });
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == "broadcast:sel:DNS live")
+            .expect("the selection's entry");
+        assert_eq!(entry.title, "Broadcast selection: DNS live");
+        assert_eq!(entry.hint.as_deref(), Some("2 hosts · 1 pattern"));
+        assert_eq!(
+            entry.command,
+            Command::BroadcastSelection("DNS live".into())
+        );
+        // One entry per command of the broadcast history: it fills the input line again.
+        let entries = build(&Snapshot {
+            broadcast_history: vec![HistoryInfo {
+                seq: 7,
+                command: "systemctl status\nnginx".into(),
+                detail: "19:49 · 6 hosts".into(),
+            }],
+            ..snapshot(&keymap)
+        });
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == "broadcast:history:7")
+            .expect("the history's entry");
+        assert!(entry.id.starts_with(HISTORY_ID_PREFIX));
+        assert_eq!(entry.title, "Broadcast history: systemctl status nginx");
+        assert_eq!(entry.hint.as_deref(), Some("19:49 · 6 hosts"));
+        assert_eq!(entry.command, Command::Broadcast(Choice::Recall(7)));
     }
 
     #[test]

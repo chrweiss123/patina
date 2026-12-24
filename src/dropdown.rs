@@ -237,11 +237,15 @@ impl App {
         win.menu = None;
         win.menu_highlight = None;
         win.profile_menu = None;
+        win.broadcast_menu = None;
+        win.broadcast_pick = None;
+        win.broadcast_card = None;
         win.tab_menu = None;
         win.tab_drag = None;
         win.pane_drag = None;
         win.hovered_tab = None;
         win.pending_paste = None;
+        win.pending_group = None;
         win.link_confirm = None;
         win.snippet_scope_confirm = None;
         win.snippet_card = None;
@@ -250,6 +254,7 @@ impl App {
         win.palette = None;
         win.all_search = None;
         win.whats_new = None;
+        win.failures = None;
         win.bar_focus = None;
         self.finish_tab_rename(true);
         if self
@@ -380,11 +385,9 @@ impl App {
 mod tests {
     use super::*;
     use crate::windows::in_window;
-    use alacritty_terminal::tty::Shell;
 
     fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        let mut app = App::with_shell(Some(shell)).0;
+        let mut app = crate::test_env::app();
         app.w.window = Some(iced::window::Id::unique());
         app
     }
@@ -491,6 +494,44 @@ mod tests {
     }
 
     #[test]
+    fn hiding_closes_the_broadcast_menu_and_cards() {
+        use crate::broadcast_menu::Choice;
+        let mut app = app();
+        toggle(&mut app);
+        let key = dropdown(&app).key;
+        assert!(app.make_acting(key));
+        app.set_broadcast(app.w.active, true);
+        let open = |app: &mut App, what: usize| {
+            assert!(app.make_acting(key));
+            let _ = match what {
+                0 => app.open_broadcast_menu(),
+                1 => app.open_broadcast_pick(None),
+                _ => app.broadcast_choice(Choice::Save),
+            };
+        };
+        for what in 0..3 {
+            open(&mut app, what);
+            let win = dropdown(&app);
+            assert!(
+                win.broadcast_menu.is_some()
+                    || win.broadcast_pick.is_some()
+                    || win.broadcast_card.is_some(),
+                "{what} opened"
+            );
+            toggle(&mut app);
+            assert!(dropdown(&app).hidden());
+            toggle(&mut app);
+            let win = dropdown(&app);
+            assert!(
+                win.broadcast_menu.is_none()
+                    && win.broadcast_pick.is_none()
+                    && win.broadcast_card.is_none(),
+                "{what} closed"
+            );
+        }
+    }
+
+    #[test]
     fn its_close_button_hides_it_and_its_last_tab_ends_it() {
         let mut app = app();
         toggle(&mut app);
@@ -571,7 +612,7 @@ mod tests {
     fn the_session_keeps_the_dropdown_window_and_opens_it_hidden() {
         let dir = crate::test_dir::TempDir::sub("dropdown-session");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         toggle(&mut app);
@@ -599,7 +640,7 @@ mod tests {
     fn a_session_of_the_dropdown_alone_gives_every_tab_its_own_id() {
         let dir = crate::test_dir::TempDir::sub("dropdown-alone");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         let first = app.w.key;
@@ -679,7 +720,7 @@ mod tests {
     /// A Patina without the instance socket (single instance off, `--new-instance`, no
     /// runtime folder), with its first window on the screen.
     fn unreachable(state_file: Option<std::path::PathBuf>) -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let mut app = App::unreachable_with_state(Some(shell), state_file).0;
         app.w.window = Some(iced::window::Id::unique());
         app
@@ -726,7 +767,7 @@ mod tests {
     fn without_the_socket_a_saved_dropdown_window_opens_as_a_normal_one() {
         let dir = crate::test_dir::TempDir::sub("dropdown-unreachable");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         toggle(&mut app);

@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! What Patina sends a plugin and what it accepts back (JSON, API version 1).
+//! What Patina sends a plugin and what it accepts back (JSON, API versions 1 and 2).
 //!
-//! Requests: `{"api":1,"call":"command"|"hosts"|"snippets"|"status","lang":"en"|"de", …}`; a
-//! command call of a plugin with the right to read the screen also carries `pane`, `screen` and
-//! `selection`. Answers are checked here, before anything reaches the app: hosts must be valid
-//! ssh targets, snippets get the same limits as the user's own (and never press Enter), text to
-//! send has no control characters except line breaks and tabs, and there are only a few actions
-//! per call. An answer with an unknown action, or a send from a background call, is refused whole.
+//! Requests: `{"api":1,"call":"command"|"hosts"|"snippets"|"status","lang":"en"|"de", …}` (`api`
+//! is the plugin's own); a command call of a plugin with the right to read the screen also
+//! carries `pane`, `screen` and `selection`. API 2 adds the periodic `refresh` call and the fetch
+//! exchange: an answer to `command`, `status`, `refresh` or `fetched` may ask for HTTPS requests
+//! instead (`{"fetch":[…],"state":…}`, [`parse_fetch`]), which Patina checks and makes, and the
+//! plugin gets the responses in a `fetched` call. An API 2 plugin also gets the data channels it
+//! may read (`channels`, in every request but `fetched`), and the answer to a `status` or
+//! `refresh` call may publish to its own channels.
+//!
+//! Answers are checked here, before anything reaches the app: hosts must be valid ssh targets,
+//! snippets get the same limits as the user's own (and never press Enter), text to send has no
+//! control characters except line breaks and tabs, channel data is small, and there are only a
+//! few actions per call. An answer with an unknown action, a send from a background call or a
+//! publish from a command is refused whole.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::channels::{self, Channels};
+use super::net::{self, FetchError, RawRequest};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr, Lang};
 use crate::snippet_scope::Scope;
@@ -31,6 +43,9 @@ pub const STATUS_SECS: std::ops::RangeInclusive<u32> = 1..=300;
 const DEFAULT_STATUS_SECS: u32 = 10;
 /// The largest answer that is parsed (as `plugin_rt::MAX_OUTPUT`).
 pub const MAX_OUTPUT: usize = 256 << 10;
+/// The largest request that is sent (`plugin_rt::MAX_INPUT`): two screen-sized texts, or two
+/// response bodies with the state of a fetch exchange.
+pub const MAX_INPUT: usize = 256 << 10;
 
 /// What the active pane shows, for a command of a plugin allowed to read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +54,43 @@ pub struct Context {
     pub selection: Option<String>,
     pub live: bool,
     pub host: Option<String>,
+}
+
+/// The calls whose answers may ask for requests (API 2); a `fetched` call continues one of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchFor {
+    Command,
+    Status,
+    Refresh,
+}
+
+impl FetchFor {
+    pub fn id(self) -> &'static str {
+        match self {
+            FetchFor::Command => "command",
+            FetchFor::Status => "status",
+            FetchFor::Refresh => "refresh",
+        }
+    }
+}
+
+/// What came back for one request of a fetch answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    /// The request's `id`.
+    pub id: String,
+    pub result: Result<Reply, FetchError>,
+}
+
+/// A response from the server, cleaned for the plugin (any status: errors and redirects too).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub status: u16,
+    /// Visible ASCII, at most `net::MAX_TYPE` bytes; empty when the server sent none.
+    pub content_type: String,
+    /// The target of a redirect (3xx only), visible ASCII, at most `net::MAX_URL` bytes.
+    pub location: Option<String>,
+    pub body: String,
 }
 
 /// One call into a plugin.
@@ -51,6 +103,16 @@ pub enum Call {
     Hosts,
     Snippets,
     Status,
+    /// The periodic call of API 2 (`refresh_interval`): like `status`, it may not type anything.
+    Refresh,
+    /// The responses to the requests an answer asked for (API 2). `command`: the command's id
+    /// when `origin` is a command; `state`: what the plugin asked to get back.
+    Fetched {
+        origin: FetchFor,
+        command: Option<String>,
+        state: Option<String>,
+        responses: Vec<Response>,
+    },
 }
 
 impl Call {
@@ -60,7 +122,45 @@ impl Call {
             Call::Hosts => "hosts",
             Call::Snippets => "snippets",
             Call::Status => "status",
+            Call::Refresh => "refresh",
+            Call::Fetched { .. } => "fetched",
         }
+    }
+
+    /// The calls whose answers may ask for requests (API 2): commands, status and refresh.
+    pub fn fetch_origin(&self) -> Option<FetchFor> {
+        match self {
+            Call::Command { .. } => Some(FetchFor::Command),
+            Call::Status => Some(FetchFor::Status),
+            Call::Refresh => Some(FetchFor::Refresh),
+            Call::Hosts | Call::Snippets | Call::Fetched { .. } => None,
+        }
+    }
+
+    /// Whether an answer may type into a pane: only a command's (also after its requests).
+    pub fn may_send(&self) -> bool {
+        matches!(
+            self,
+            Call::Command { .. }
+                | Call::Fetched {
+                    origin: FetchFor::Command,
+                    ..
+                }
+        )
+    }
+
+    /// Whether an answer may publish to the plugin's channels: a status or refresh call's (also
+    /// after its requests), never a command's (it may be built from what a pane shows).
+    pub fn may_publish(&self) -> bool {
+        matches!(
+            self,
+            Call::Status
+                | Call::Refresh
+                | Call::Fetched {
+                    origin: FetchFor::Status | FetchFor::Refresh,
+                    ..
+                }
+        )
     }
 }
 
@@ -77,6 +177,61 @@ struct Request<'a> {
     screen: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     selection: Option<Option<&'a str>>,
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    origin: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    responses: Option<Vec<ResponseJson<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channels: Option<BTreeMap<&'a str, ChannelJson<'a>>>,
+}
+
+/// A channel as the plugin reads it: its data and when it was published (Unix seconds).
+#[derive(Serialize)]
+struct ChannelJson<'a> {
+    data: &'a serde_json::Value,
+    updated: u64,
+}
+
+/// A [`Response`] as the plugin reads it: `status`, `type`, `location` (3xx) and `body`, or
+/// `error`.
+#[derive(Serialize)]
+struct ResponseJson<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<u16>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    content_type: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'static str>,
+}
+
+impl<'a> ResponseJson<'a> {
+    fn of(response: &'a Response) -> Self {
+        let mut json = ResponseJson {
+            id: &response.id,
+            status: None,
+            content_type: None,
+            location: None,
+            body: None,
+            error: None,
+        };
+        match &response.result {
+            Ok(reply) => {
+                json.status = Some(reply.status);
+                json.content_type = Some(&reply.content_type);
+                json.location = reply.location.as_deref();
+                json.body = Some(&reply.body);
+            }
+            Err(error) => json.error = Some(error.id()),
+        }
+        json
+    }
 }
 
 #[derive(Serialize)]
@@ -97,14 +252,34 @@ pub fn cut(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// The request for `call` as JSON.
-pub fn request_json(call: &Call, lang: Lang) -> Vec<u8> {
+/// The request for `call` to a plugin of manifest API `api`, as JSON.
+pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
+    request_json_with(call, api, lang, &Channels::new())
+}
+
+/// [`request_json`] with the data `channels` the plugin may read (only API 2 plugins get them,
+/// and never in a `fetched` call).
+pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
+        Call::Fetched { command, .. } => (command.as_deref(), None),
         _ => (None, None),
     };
+    let (origin, state, responses) = match call {
+        Call::Fetched {
+            origin,
+            state,
+            responses,
+            ..
+        } => (
+            Some(origin.id()),
+            state.as_deref(),
+            Some(responses.iter().map(ResponseJson::of).collect()),
+        ),
+        _ => (None, None, None),
+    };
     let request = Request {
-        api: super::manifest::API,
+        api,
         call: call.name(),
         lang: match lang {
             Lang::De => "de",
@@ -122,8 +297,53 @@ pub fn request_json(call: &Call, lang: Lang) -> Vec<u8> {
                 .as_deref()
                 .map(|text| cut(text, MAX_SCREEN))
         }),
+        origin,
+        state,
+        responses,
+        channels: (api >= 2 && !channels.is_empty() && !matches!(call, Call::Fetched { .. })).then(
+            || {
+                channels
+                    .iter()
+                    .map(|(id, value)| {
+                        (
+                            id.as_str(),
+                            ChannelJson {
+                                data: value.data.as_ref(),
+                                updated: value.updated,
+                            },
+                        )
+                    })
+                    .collect()
+            },
+        ),
     };
     serde_json::to_vec(&request).unwrap_or_default()
+}
+
+/// [`request_json_with`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
+/// channel is left out (the screen of a command goes first).
+pub fn request_fitted(call: &Call, api: u32, lang: Lang, channels: Channels) -> Vec<u8> {
+    fit(call, api, lang, channels, MAX_INPUT)
+}
+
+fn fit(call: &Call, api: u32, lang: Lang, mut channels: Channels, limit: usize) -> Vec<u8> {
+    loop {
+        let request = request_json_with(call, api, lang, &channels);
+        if request.len() <= limit {
+            return request;
+        }
+        let largest = channels
+            .iter()
+            .max_by_key(|(_, value)| value.bytes)
+            .map(|(id, _)| id.clone());
+        match largest {
+            Some(id) => {
+                channels.remove(&id);
+            }
+            // Nothing left to drop: the runtime refuses the request as too large.
+            None => return request,
+        }
+    }
 }
 
 /// Where a send action types.
@@ -145,6 +365,12 @@ pub enum Action {
     Status {
         text: String,
         secs: u32,
+    },
+    /// Data for the plugin's channel `channel` (its short name; at most `channels::MAX_DATA`
+    /// bytes of JSON).
+    Publish {
+        channel: String,
+        data: serde_json::Value,
     },
 }
 
@@ -196,6 +422,96 @@ struct RawOutput {
     actions: Option<Vec<RawAction>>,
 }
 
+/// The parts of an answer that tell whether it asks for requests.
+#[derive(Deserialize)]
+struct RawFetchAnswer {
+    #[serde(default)]
+    fetch: Option<serde_json::Value>,
+    #[serde(default)]
+    state: Option<serde_json::Value>,
+    #[serde(default)]
+    error: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    hosts: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    snippets: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    actions: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct RawFetch {
+    id: String,
+    #[serde(default)]
+    method: Option<String>,
+    url: String,
+    #[serde(default)]
+    headers: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    secret: bool,
+}
+
+/// An answer that asks Patina for requests (API 2): what to fetch, and what the plugin gets back
+/// with the responses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetch {
+    /// 1 to `net::MAX_FETCHES`, with unique ids; not checked against the servers yet
+    /// (`net::plan`).
+    pub requests: Vec<RawRequest>,
+    /// At most `net::MAX_STATE` bytes.
+    pub state: Option<String>,
+}
+
+/// Reads an answer as a fetch answer: `None` when it asks for no requests (it is then an
+/// ordinary answer for [`parse_output`]). A fetch answer holds nothing else, at most
+/// `net::MAX_FETCHES` requests with unique names as ids, and a short `state`; anything else
+/// refuses it. Which requests are allowed is `net::plan`'s part.
+pub fn parse_fetch(bytes: &[u8]) -> Result<Option<Fetch>, OutputError> {
+    if bytes.len() > MAX_OUTPUT {
+        return Ok(None);
+    }
+    let Ok(raw) = serde_json::from_slice::<RawFetchAnswer>(bytes) else {
+        return Ok(None);
+    };
+    // `"fetch": null` reads as no field at all.
+    let Some(fetch) = raw.fetch else {
+        return Ok(None);
+    };
+    if raw.error.is_some() || raw.hosts.is_some() || raw.snippets.is_some() || raw.actions.is_some()
+    {
+        return Err(invalid(
+            "an answer that asks for requests may hold nothing else",
+        ));
+    }
+    let list: Vec<RawFetch> = serde_json::from_value(fetch)
+        .map_err(|_| invalid("the requests are not in the format of the plugin API"))?;
+    if list.is_empty() || list.len() > net::MAX_FETCHES {
+        return Err(invalid("an answer may ask for one or two requests"));
+    }
+    let mut requests: Vec<RawRequest> = Vec::with_capacity(list.len());
+    for entry in list {
+        if !super::valid_name(&entry.id) || requests.iter().any(|known| known.id == entry.id) {
+            return Err(invalid("every request needs its own id"));
+        }
+        requests.push(RawRequest {
+            id: entry.id,
+            method: entry.method,
+            url: entry.url,
+            headers: entry.headers.into_iter().collect(),
+            body: entry.body,
+            secret: entry.secret,
+        });
+    }
+    let state = match raw.state {
+        None => None,
+        Some(serde_json::Value::String(state)) if state.len() <= net::MAX_STATE => Some(state),
+        Some(_) => return Err(invalid("the state is not text of at most 8 KiB")),
+    };
+    Ok(Some(Fetch { requests, state }))
+}
+
 #[derive(Deserialize)]
 struct RawHost {
     name: String,
@@ -226,6 +542,13 @@ struct RawSnippet {
 enum RawAction {
     Send(RawSend),
     Status(RawStatus),
+    Publish(RawPublish),
+}
+
+#[derive(Deserialize)]
+struct RawPublish {
+    channel: String,
+    data: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -280,7 +603,7 @@ pub fn parse_output(
     match call {
         Call::Hosts => Ok(hosts_of(raw.hosts.unwrap_or_default(), plugin, label)),
         Call::Snippets => Ok(snippets_of(raw.snippets.unwrap_or_default())),
-        Call::Command { .. } | Call::Status => {
+        Call::Command { .. } | Call::Status | Call::Refresh | Call::Fetched { .. } => {
             let raw_actions = raw.actions.unwrap_or_default();
             if raw_actions.len() > MAX_ACTIONS {
                 return Err(invalid("too many actions"));
@@ -290,7 +613,7 @@ pub fn parse_output(
                 actions.push(match action {
                     RawAction::Send(send) => {
                         // Background calls never type anything.
-                        if *call == Call::Status {
+                        if !call.may_send() {
                             return Err(invalid("a status call may not send text"));
                         }
                         let to = match send.to.as_str() {
@@ -319,6 +642,24 @@ pub fn parse_output(
                             .unwrap_or(DEFAULT_STATUS_SECS)
                             .clamp(*STATUS_SECS.start(), *STATUS_SECS.end());
                         Action::Status { text, secs }
+                    }
+                    RawAction::Publish(publish) => {
+                        // What a command answers may come from the screen.
+                        if !call.may_publish() {
+                            return Err(invalid("a command may not publish"));
+                        }
+                        if !super::valid_name(&publish.channel) {
+                            return Err(invalid("the name of a channel is not valid"));
+                        }
+                        let bytes =
+                            serde_json::to_vec(&publish.data).map_or(usize::MAX, |json| json.len());
+                        if bytes > channels::MAX_DATA {
+                            return Err(invalid("the data of a channel is larger than 16 KiB"));
+                        }
+                        Action::Publish {
+                            channel: publish.channel,
+                            data: publish.data,
+                        }
                     }
                 });
             }
@@ -427,6 +768,11 @@ fn snippets_of(raw: Vec<serde_json::Value>) -> Output {
 #[path = "../../examples/plugins/sdk/src/hidden.rs"]
 mod sdk_hidden;
 
+/// The SDK's copy of the limits (examples/plugins/sdk), checked below.
+#[cfg(test)]
+#[path = "../../examples/plugins/sdk/src/limits.rs"]
+mod sdk_limits;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,6 +791,30 @@ mod tests {
         }
     }
 
+    /// A plugin built with the SDK keeps to the SDK's limits: they must be this version's.
+    #[test]
+    fn the_sdk_knows_the_limits_of_this_version() {
+        use super::sdk_limits as sdk;
+        assert_eq!(sdk::MAX_ACTIONS, MAX_ACTIONS);
+        assert_eq!(sdk::MAX_SEND, MAX_SEND);
+        assert_eq!(sdk::MAX_HOSTS, MAX_HOSTS);
+        assert_eq!(sdk::MAX_SNIPPETS, MAX_SNIPPETS);
+        assert_eq!(sdk::MAX_STATUS_CHARS, MAX_STATUS_CHARS);
+        assert_eq!(sdk::MAX_OUTPUT, MAX_OUTPUT);
+        assert_eq!(sdk::MAX_INPUT, MAX_INPUT);
+        assert_eq!(sdk::MAX_FETCHES, net::MAX_FETCHES);
+        assert_eq!(sdk::MAX_ROUNDS, net::MAX_ROUNDS);
+        assert_eq!(sdk::MAX_REQUESTS_PER_MINUTE, net::RATE_MAX);
+        assert_eq!(net::RATE_WINDOW, std::time::Duration::from_secs(60));
+        assert_eq!(sdk::MAX_URL, net::MAX_URL);
+        assert_eq!(sdk::MAX_REQUEST_BODY, net::MAX_REQUEST_BODY);
+        assert_eq!(sdk::MAX_HEADERS, net::MAX_HEADERS);
+        assert_eq!(sdk::MAX_BODY, net::MAX_BODY);
+        assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
+        assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
+        assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
+    }
+
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {
         parse_output(call, json.as_bytes(), "demo", "Demo")
     }
@@ -459,13 +829,13 @@ mod tests {
     #[test]
     fn requests_carry_only_what_the_call_needs() {
         let hosts: serde_json::Value =
-            serde_json::from_slice(&request_json(&Call::Hosts, Lang::De)).unwrap();
+            serde_json::from_slice(&request_json(&Call::Hosts, 1, Lang::De)).unwrap();
         assert_eq!(
             hosts,
             serde_json::json!({"api": 1, "call": "hosts", "lang": "de"})
         );
         let plain: serde_json::Value =
-            serde_json::from_slice(&request_json(&command(), Lang::En)).unwrap();
+            serde_json::from_slice(&request_json(&command(), 1, Lang::En)).unwrap();
         assert_eq!(
             plain,
             serde_json::json!({"api": 1, "call": "command", "lang": "en", "command": "x"})
@@ -481,7 +851,8 @@ mod tests {
             }),
         };
         let json: serde_json::Value =
-            serde_json::from_slice(&request_json(&call, Lang::En)).unwrap();
+            serde_json::from_slice(&request_json(&call, 2, Lang::En)).unwrap();
+        assert_eq!(json["api"], 2, "the plugin's own API");
         assert_eq!(
             json["pane"],
             serde_json::json!({"live": true, "host": "db1"})
@@ -613,6 +984,274 @@ mod tests {
             r#"{"actions":[{"send":{"to":"active","text":"x"}}]}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_refresh_call_may_not_send_text_but_a_command_after_its_requests_may() {
+        let send = r#"{"actions":[{"send":{"to":"active","text":"x"}}]}"#;
+        let hint = r#"{"actions":[{"status":{"text":"ok"}}]}"#;
+        assert!(parse(&Call::Refresh, hint).is_ok());
+        assert!(parse(&Call::Refresh, send).is_err());
+        let fetched = |origin| Call::Fetched {
+            origin,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        assert!(parse(&fetched(FetchFor::Command), send).is_ok());
+        assert!(parse(&fetched(FetchFor::Status), send).is_err());
+        assert!(parse(&fetched(FetchFor::Refresh), send).is_err());
+        assert!(parse(&fetched(FetchFor::Refresh), hint).is_ok());
+        // Calls that cannot fetch ignore the field.
+        let hosts = r#"{"fetch":[{"id":"a","url":"https://a.example/"}]}"#;
+        assert_eq!(
+            parse(&Call::Hosts, hosts),
+            Ok(Output::Hosts {
+                hosts: Vec::new(),
+                dropped: 0
+            })
+        );
+    }
+
+    #[test]
+    fn fetch_answers_are_read_and_checked() {
+        let answer = r#"{"fetch":[
+            {"id":"alarms","url":"https://alarms.example.com/a?x=1",
+             "headers":{"Accept":"application/json"},"secret":true},
+            {"id":"post","method":"post","url":"https://alarms.example.com/b","body":"{}"}
+        ],"state":"page 2","unknown":1}"#;
+        let fetch = parse_fetch(answer.as_bytes()).unwrap().unwrap();
+        assert_eq!(fetch.state.as_deref(), Some("page 2"));
+        assert_eq!(
+            fetch.requests[0],
+            RawRequest {
+                id: "alarms".into(),
+                method: None,
+                url: "https://alarms.example.com/a?x=1".into(),
+                headers: vec![("Accept".into(), "application/json".into())],
+                body: None,
+                secret: true,
+            }
+        );
+        assert_eq!(fetch.requests[1].method.as_deref(), Some("post"));
+        assert_eq!(fetch.requests[1].body.as_deref(), Some("{}"));
+        // Ordinary answers (and what parse_output refuses anyway) ask for nothing.
+        for plain in [
+            r#"{"actions":[]}"#,
+            r#"{"fetch":null,"actions":[]}"#,
+            "{}",
+            "not json",
+            r#"{"hosts":5}"#,
+        ] {
+            assert_eq!(parse_fetch(plain.as_bytes()), Ok(None), "{plain}");
+        }
+        let request = r#"{"id":"a","url":"https://a.example/"}"#;
+        let long_state = format!(
+            r#"{{"fetch":[{request}],"state":"{}"}}"#,
+            "s".repeat(net::MAX_STATE + 1)
+        );
+        for bad in [
+            format!(r#"{{"fetch":[{request}],"actions":[]}}"#),
+            format!(r#"{{"fetch":[{request}],"error":"x"}}"#),
+            format!(r#"{{"fetch":[{request}],"hosts":[]}}"#),
+            format!(r#"{{"fetch":[{request}],"snippets":[]}}"#),
+            r#"{"fetch":[]}"#.to_owned(),
+            r#"{"fetch":5}"#.to_owned(),
+            format!(r#"{{"fetch":[{request},{request}]}}"#),
+            r#"{"fetch":[{"id":"a","url":"x"},{"id":"b","url":"x"},{"id":"c","url":"x"}]}"#
+                .to_owned(),
+            r#"{"fetch":[{"id":"Not A Name","url":"https://a.example/"}]}"#.to_owned(),
+            r#"{"fetch":[{"id":"a"}]}"#.to_owned(),
+            r#"{"fetch":[{"id":"a","url":"https://a.example/","headers":{"x-a":1}}]}"#.to_owned(),
+            r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":"yes"}]}"#.to_owned(),
+            format!(r#"{{"fetch":[{request}],"state":7}}"#),
+            long_state,
+        ] {
+            assert!(
+                matches!(parse_fetch(bad.as_bytes()), Err(OutputError::Invalid(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fetched_call_carries_the_responses_and_the_state() {
+        let call = Call::Fetched {
+            origin: FetchFor::Refresh,
+            command: None,
+            state: Some("page 2".into()),
+            responses: vec![
+                Response {
+                    id: "alarms".into(),
+                    result: Ok(Reply {
+                        status: 200,
+                        content_type: "application/json".into(),
+                        location: None,
+                        body: "{\"open\":2}".into(),
+                    }),
+                },
+                Response {
+                    id: "moved".into(),
+                    result: Ok(Reply {
+                        status: 302,
+                        content_type: String::new(),
+                        location: Some("https://alarms.example.com/v2".into()),
+                        body: String::new(),
+                    }),
+                },
+                Response {
+                    id: "slow".into(),
+                    result: Err(FetchError::Timeout),
+                },
+            ],
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&call, 2, Lang::En)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "api": 2, "call": "fetched", "for": "refresh", "lang": "en", "state": "page 2",
+                "responses": [
+                    {"id": "alarms", "status": 200, "type": "application/json",
+                     "body": "{\"open\":2}"},
+                    {"id": "moved", "status": 302, "type": "",
+                     "location": "https://alarms.example.com/v2", "body": ""},
+                    {"id": "slow", "error": "timeout"}
+                ]
+            })
+        );
+        let command = Call::Fetched {
+            origin: FetchFor::Command,
+            command: Some("check".into()),
+            state: None,
+            responses: Vec::new(),
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&command, 2, Lang::De)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"api": 2, "call": "fetched", "for": "command", "lang": "de",
+                "command": "check", "responses": []})
+        );
+        let refresh: serde_json::Value =
+            serde_json::from_slice(&request_json(&Call::Refresh, 2, Lang::En)).unwrap();
+        assert_eq!(
+            refresh,
+            serde_json::json!({"api": 2, "call": "refresh", "lang": "en"})
+        );
+    }
+
+    #[test]
+    fn status_and_refresh_answers_may_publish_and_commands_may_not() {
+        let publish = r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2}}}]}"#;
+        let fetched = |origin| Call::Fetched {
+            origin,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        let expected = Ok(Output::Actions(vec![Action::Publish {
+            channel: "alarms".into(),
+            data: serde_json::json!({"count": 2}),
+        }]));
+        for call in [
+            Call::Status,
+            Call::Refresh,
+            fetched(FetchFor::Status),
+            fetched(FetchFor::Refresh),
+        ] {
+            assert_eq!(parse(&call, publish), expected, "{call:?}");
+        }
+        for call in [command(), fetched(FetchFor::Command)] {
+            assert!(
+                matches!(parse(&call, publish), Err(OutputError::Invalid(_))),
+                "{call:?}"
+            );
+        }
+        let big = serde_json::json!({
+            "actions": [{"publish": {"channel": "alarms", "data": "x".repeat(channels::MAX_DATA - 1)}}]
+        })
+        .to_string();
+        let fits = big.replace(
+            &"x".repeat(channels::MAX_DATA - 1),
+            &"x".repeat(channels::MAX_DATA - 2),
+        );
+        assert!(parse(&Call::Status, &fits).is_ok());
+        for bad in [
+            big,
+            r#"{"actions":[{"publish":{"channel":"feed.alarms","data":1}}]}"#.to_owned(),
+            r#"{"actions":[{"publish":{"channel":"","data":1}}]}"#.to_owned(),
+            r#"{"actions":[{"publish":{"channel":"alarms"}}]}"#.to_owned(),
+        ] {
+            assert!(
+                matches!(parse(&Call::Status, &bad), Err(OutputError::Invalid(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    fn channel(data: serde_json::Value, updated: u64) -> channels::ChannelValue {
+        let bytes = serde_json::to_vec(&data).unwrap().len();
+        channels::ChannelValue {
+            data: std::sync::Arc::new(data),
+            updated,
+            bytes,
+        }
+    }
+
+    #[test]
+    fn requests_of_api_two_carry_the_channels_but_fetched_calls_do_not() {
+        let mut list = Channels::new();
+        list.insert(
+            "feed.alarms".into(),
+            channel(serde_json::json!({"count": 2}), 1_766_500_000),
+        );
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json_with(&Call::Status, 2, Lang::En, &list)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"api": 2, "call": "status", "lang": "en", "channels": {
+                "feed.alarms": {"data": {"count": 2}, "updated": 1_766_500_000u64}
+            }})
+        );
+        // API 1 plugins, fetched calls and empty lists: no field at all.
+        let fetched = Call::Fetched {
+            origin: FetchFor::Status,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        for (call, api) in [(&Call::Status, 1), (&fetched, 2)] {
+            let json: serde_json::Value =
+                serde_json::from_slice(&request_json_with(call, api, Lang::En, &list)).unwrap();
+            assert!(json.get("channels").is_none(), "{json}");
+        }
+        assert_eq!(
+            request_json_with(&Call::Hosts, 2, Lang::En, &Channels::new()),
+            request_json(&Call::Hosts, 2, Lang::En)
+        );
+    }
+
+    #[test]
+    fn a_request_too_large_leaves_out_its_largest_channels() {
+        let mut list = Channels::new();
+        list.insert(
+            "a.big".into(),
+            channel(serde_json::json!("x".repeat(500)), 1),
+        );
+        list.insert("a.small".into(), channel(serde_json::json!(1), 1));
+        let all = request_json_with(&Call::Status, 2, Lang::En, &list);
+        let fitted = fit(&Call::Status, 2, Lang::En, list.clone(), all.len() - 1);
+        let json: serde_json::Value = serde_json::from_slice(&fitted).unwrap();
+        assert!(json["channels"].get("a.big").is_none());
+        assert!(json["channels"].get("a.small").is_some());
+        let bare = fit(&Call::Status, 2, Lang::En, list.clone(), 10);
+        assert_eq!(
+            bare,
+            request_json(&Call::Status, 2, Lang::En),
+            "nothing left to drop"
+        );
+        assert_eq!(request_fitted(&Call::Status, 2, Lang::En, list), all);
     }
 
     #[test]

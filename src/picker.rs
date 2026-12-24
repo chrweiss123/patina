@@ -12,6 +12,7 @@
 //! history entry (`seen_connection`, `connection_to_record`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::key::Named;
@@ -38,6 +39,8 @@ const PAGE_ROWS: isize = 10;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Source id of the row offered for a typed host name.
 pub const SOURCE_TYPED: &str = "typed";
+/// Longest host note shown in a row (cut with "…").
+const NOTE_CHARS: usize = 50;
 
 /// Height of the panel (the list scrolls), its distance from the top edge and the
 /// room kept at the other window edges (design pixels).
@@ -144,6 +147,8 @@ pub struct Picker {
     last_click: Option<(usize, Instant)>,
     /// Scroll offset and visible height of the list.
     viewport: (f32, f32),
+    /// The user's host notes, shown in the rows (not searched).
+    notes: Arc<hosts::lists::Notes>,
 }
 
 /// Ids for the background loads.
@@ -166,6 +171,7 @@ impl Picker {
             selected: Vec::new(),
             last_click: None,
             viewport: (0.0, 10.0 * row_height()),
+            notes: Arc::default(),
         };
         picker.refilter();
         picker
@@ -173,6 +179,24 @@ impl Picker {
 
     pub fn loading(&self) -> bool {
         self.hosts.is_none()
+    }
+
+    /// The host notes the rows show.
+    pub fn set_notes(&mut self, notes: Arc<hosts::lists::Notes>) {
+        self.notes = notes;
+    }
+
+    #[cfg(test)]
+    pub fn notes(&self) -> &Arc<hosts::lists::Notes> {
+        &self.notes
+    }
+
+    /// The note shown in the row of `host` (none for the typed host).
+    fn note_of(&self, index: usize, host: &Host) -> Option<&str> {
+        if self.has_typed_row() && index == 0 {
+            return None;
+        }
+        self.notes.get(&host.name)
     }
 
     /// The shown rows.
@@ -553,6 +577,15 @@ impl Picker {
                     .color(t.text_weak),
             );
         }
+        if let Some(note) = self.note_of(index, host) {
+            let (shown, _) = hosts::lists::shown_note(note, NOTE_CHARS);
+            line = line.push(
+                text(format!("· {shown}"))
+                    .size(dim::font_small())
+                    .color(t.text_weak)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
@@ -796,6 +829,34 @@ mod tests {
         failed.loaded(id, Err("aborted".into()));
         assert!(!failed.loading() && failed.rows().is_empty());
         assert_eq!(failed.errors, ["aborted"]);
+    }
+
+    #[test]
+    fn rows_show_the_note_of_their_host() {
+        let _ = crate::view::measure_cell(14.0);
+        let mut picker = loaded_picker(sample());
+        assert_eq!(picker.note_of(0, &picker.rows()[0]), None);
+        let note = |host: &str, text: &str| hosts::lists::HostNote {
+            host: host.into(),
+            text: text.into(),
+        };
+        picker.set_notes(Arc::new(hosts::lists::Notes::new(&[
+            note("WEB01", "Primary web server"),
+            note("dns", "a host no source knows"),
+            note("mail", "long ".repeat(30).as_str()),
+        ])));
+        let rows = picker.rows().to_vec();
+        assert_eq!(picker.note_of(0, &rows[0]), Some("Primary web server"));
+        assert_eq!(picker.note_of(1, &rows[1]), None);
+        let _ = picker.row_view(4, &rows[4]);
+        // The row offered for a typed host shows no note.
+        picker.set_query("dns".into());
+        assert!(picker.has_typed_row());
+        let typed = picker.rows()[0].clone();
+        assert_eq!(picker.note_of(0, &typed), None);
+        for (index, host) in picker.rows().iter().enumerate() {
+            let _ = picker.row_view(index, host);
+        }
     }
 
     #[test]

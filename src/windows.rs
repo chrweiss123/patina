@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use iced::{Element, Point, Size, Task, Theme};
 
-use crate::broadcast::{self, Origin};
 use crate::i18n::{self, tr};
 use crate::session::PaneId;
 use crate::titlebar::{self, TabId};
@@ -67,10 +66,15 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::LinkCard(_)
             | Message::SnippetScope(_)
             | Message::WhatsNew(_)
+            | Message::Failures(_)
             | Message::Menu(_)
             | Message::TabMenu(_)
             | Message::ProfileMenu(_)
+            | Message::BroadcastMenu(_)
+            | Message::BroadcastPick(_)
+            | Message::BroadcastCard(_)
             | Message::CloseConfirm(_)
+            | Message::GroupConfirm(_)
     );
     if own {
         Message::For(key, Box::new(message))
@@ -98,6 +102,14 @@ pub(crate) fn all_tabs_mut<'a>(
         .flat_map(|win| win.tabs.iter_mut())
 }
 
+/// A pane `App::reveal_pane` showed: its window acts until `App::finish_reveal`.
+pub(crate) struct Revealed {
+    from: WinKey,
+    owner: WinKey,
+    /// Window tasks (focus, attention, dropdown); add more before `finish_reveal`.
+    pub(crate) tasks: Vec<Task<Message>>,
+}
+
 /// Which windows exist and which one a message is for. The app acts on one window at a time:
 /// `App::w`. The others wait in `App::parked`; a message of one of them swaps it in first
 /// (`make_acting`), and after the message the current window is swapped back in.
@@ -105,6 +117,24 @@ impl App {
     /// Every window, the acting one first.
     pub(crate) fn windows(&self) -> impl Iterator<Item = &Win> {
         std::iter::once(&self.w).chain(&self.parked)
+    }
+
+    /// Every window, mutable, the acting one first.
+    pub(crate) fn windows_mut(&mut self) -> impl Iterator<Item = &mut Win> {
+        std::iter::once(&mut self.w).chain(self.parked.iter_mut())
+    }
+
+    /// Every pane of every window in display order (windows in the order they were opened,
+    /// tabs in strip order, panes in layout order), with its window and tab.
+    pub(crate) fn panes_in_display_order(&self) -> impl Iterator<Item = (WinKey, &Tab, &Pane)> {
+        self.window_keys()
+            .into_iter()
+            .filter_map(move |key| self.win(key))
+            .flat_map(|win| {
+                win.tabs
+                    .iter()
+                    .flat_map(move |tab| tab.ordered_panes().map(move |pane| (win.key, tab, pane)))
+            })
     }
 
     pub(crate) fn window_count(&self) -> usize {
@@ -123,10 +153,8 @@ impl App {
         self.windows().find(|win| win.key == key)
     }
 
-    fn win_mut(&mut self, key: WinKey) -> Option<&mut Win> {
-        std::iter::once(&mut self.w)
-            .chain(self.parked.iter_mut())
-            .find(|win| win.key == key)
+    pub(crate) fn win_mut(&mut self, key: WinKey) -> Option<&mut Win> {
+        self.windows_mut().find(|win| win.key == key)
     }
 
     /// The window with the `iced` id `id`.
@@ -146,6 +174,91 @@ impl App {
     /// A pane of any window.
     pub(crate) fn any_pane(&self, id: PaneId) -> Option<&Pane> {
         self.windows().find_map(|win| win.pane_by_id(id))
+    }
+
+    /// A pane of any window, mutable.
+    pub(crate) fn any_pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.windows_mut().find_map(|win| {
+            let (index, handle) = win.locate(id)?;
+            win.tabs[index].panes.get_mut(handle)
+        })
+    }
+
+    /// The pane `id` and its tab, in any window.
+    pub(crate) fn tab_and_pane(&self, id: PaneId) -> Option<(&Tab, &Pane)> {
+        self.windows().find_map(|win| {
+            let (index, handle) = win.locate(id)?;
+            let tab = &win.tabs[index];
+            Some((tab, tab.panes.get(handle)?))
+        })
+    }
+
+    /// The tab `id` of any window (tab ids are unique across windows).
+    pub(crate) fn any_tab(&self, id: TabId) -> Option<&Tab> {
+        self.windows()
+            .flat_map(|win| win.tabs.iter())
+            .find(|tab| tab.id == id)
+    }
+
+    /// Shows the pane `id` wherever it is: its window comes forward (a hidden dropdown opens; on
+    /// Wayland the window asks for attention, with a notice), its tab is selected and the pane
+    /// gets the focus. The pane's window is the acting one until `finish_reveal`, so the caller
+    /// can work on `focused_mut()`. None, with nothing changed, when the pane is gone.
+    pub(crate) fn reveal_pane(&mut self, id: PaneId) -> Option<Revealed> {
+        let from = self.w.key;
+        let owner = self.owner_of(id)?;
+        let mut tasks = Vec::new();
+        if owner != from {
+            if self.win(owner).is_some_and(Win::hidden) {
+                tasks.push(self.show_dropdown(owner, None));
+            } else {
+                self.make_acting(owner);
+                if let Some(window) = self.w.window {
+                    if crate::startup::on_wayland() {
+                        // Wayland gives the focus to another window only with a token of the
+                        // desktop: the window asks for attention instead.
+                        tasks.push(iced::window::request_user_attention(
+                            window,
+                            Some(iced::window::UserAttention::Informational),
+                        ));
+                        self.add_notice(tr("The pane is in another Patina window.").to_owned());
+                    } else {
+                        tasks.push(iced::window::gain_focus(window));
+                        self.focus_new_window(owner);
+                    }
+                }
+            }
+        }
+        let Some((tab, handle)) = self.locate(id) else {
+            self.make_acting(from);
+            return None;
+        };
+        if tab != self.w.active {
+            self.select_tab(tab);
+            self.tab_shown();
+        }
+        self.set_focus(handle);
+        self.finish_tab_rename(true);
+        self.w.input_line_focused = false;
+        if self.focused().rename.is_some() {
+            self.cancel_rename(id);
+        }
+        Some(Revealed { from, owner, tasks })
+    }
+
+    /// Ends a `reveal_pane`: the update ends in the window it began in, whose strip now shows
+    /// the pane's tab when it is the same window.
+    pub(crate) fn finish_reveal(&mut self, revealed: Revealed) -> Task<Message> {
+        let Revealed {
+            from,
+            owner,
+            mut tasks,
+        } = revealed;
+        if owner != from {
+            tasks.push(self.scroll_active_tab_into_view());
+            self.make_acting(from);
+        }
+        Task::batch(tasks)
     }
 
     /// Makes the window `key` the acting one (`self.w`); false if there is no such window.
@@ -521,8 +634,9 @@ impl App {
         focus::set_window(self.w.key.0);
         log::info!("window closed ({} left)", self.window_count());
         let close = closed.window.map_or_else(Task::none, iced::window::close);
-        // Its tabs go with it: their shells end.
+        // Its tabs go with it: their shells end (and broadcasts only they took part in).
         drop(closed);
+        self.prune_input_lines();
         Task::batch([settings, close])
     }
 
@@ -543,6 +657,25 @@ impl App {
             .into_iter()
             .filter(|key| self.win(*key).is_some_and(|win| !win.hidden()))
             .collect()
+    }
+
+    /// How labels name the window `key` beside a pane or tab: "Dropdown" for the dropdown
+    /// window, "Window N" (counted among `shown_keys`) while more than one window is on the
+    /// screen; `None` otherwise.
+    pub(crate) fn window_name(&self, key: WinKey) -> Option<String> {
+        if self.win(key)?.dropdown {
+            return Some(tr("Dropdown").to_owned());
+        }
+        let shown = self.shown_keys();
+        if shown.len() < 2 {
+            return None;
+        }
+        shown.iter().position(|shown| *shown == key).map(|index| {
+            i18n::fill(
+                tr("Window {number}"),
+                &[("number", &(index + 1).to_string())],
+            )
+        })
     }
 
     /// The other windows as the tab menu of `win` names them: number and visible tab.
@@ -570,9 +703,9 @@ impl App {
 
     /// Moves the tab `id` of the acting window into another window (`to`: `None` for a new one;
     /// `at`: where in its strip, `None`: at the end). Its panes keep running, recordings
-    /// included. It leaves its host group and its broadcast goes off: input never goes to the
-    /// panes of a window out of sight. The window it leaves closes when it has no tab left; the
-    /// window it goes to becomes the current one.
+    /// included. It leaves its host group and its panes leave their broadcasts (a broadcast
+    /// across windows is made on purpose, by choosing its panes). The window it leaves closes
+    /// when it has no tab left; the window it goes to becomes the current one.
     pub(crate) fn move_tab_to(
         &mut self,
         id: TabId,
@@ -594,8 +727,9 @@ impl App {
         if tab.group.take().is_some() {
             self.add_notice(tr("The tab left its host group.").to_owned());
         }
-        tab.broadcast = false;
+        crate::broadcast_app::leave_rings(&mut tab, self.metrics);
         tab.input_line = None;
+        self.prune_input_lines();
         tab.finished = None;
         tab.bell = false;
         for (_, pane) in tab.panes.iter() {
@@ -704,6 +838,7 @@ impl App {
     pub(crate) fn refocus_target(&self) -> Option<iced::widget::Id> {
         let modal = self.dialog_open()
             || self.w.picker.is_some()
+            || self.w.broadcast_pick.is_some()
             || self.w.palette.is_some()
             || self.w.all_search.is_some();
         if modal {
@@ -869,50 +1004,6 @@ impl Win {
         }
     }
 
-    /// Every pane in the broadcast scope of tab `index` with its "excluded" flag, in display order.
-    pub(crate) fn broadcast_scope(&self, index: usize) -> Vec<(PaneId, bool)> {
-        self.scope_tabs(index)
-            .into_iter()
-            .flat_map(|i| {
-                let panes = &self.tabs[i].panes;
-                session_state::leaf_handles(panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| panes.get(handle))
-                    .map(|pane| (pane.id, pane.broadcast_excluded))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
-    /// The panes input from `origin` goes to (see `broadcast::targets`).
-    pub(crate) fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
-        let (index, source) = match origin {
-            Origin::Typed(id)
-            | Origin::Paste(id)
-            | Origin::Snippet(id, _)
-            | Origin::Plugin(id, _) => match self.locate(id) {
-                Some((index, _)) => (index, Some(id)),
-                None => return Vec::new(),
-            },
-            Origin::InputLine(tab) => match self.tab_index(tab) {
-                Some(index) => (index, None),
-                None => return Vec::new(),
-            },
-        };
-        // Ended and disconnected panes have no process to write to.
-        broadcast::targets(
-            source,
-            self.tabs[index].broadcast,
-            &self.broadcast_scope(index),
-        )
-        .into_iter()
-        .filter(|id| {
-            self.pane_by_id(*id)
-                .is_some_and(|pane| pane.status.is_running())
-        })
-        .collect()
-    }
-
     /// A pane in any tab, by ID.
     pub(crate) fn pane_by_id(&self, id: PaneId) -> Option<&Pane> {
         let (index, handle) = self.locate(id)?;
@@ -948,12 +1039,8 @@ impl Win {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alacritty_terminal::tty::Shell;
 
-    fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        App::with_shell(Some(shell)).0
-    }
+    use crate::test_env::app;
 
     #[test]
     fn a_message_of_another_window_is_dropped() {
@@ -1217,7 +1304,7 @@ mod tests {
     fn a_session_with_several_windows_opens_them_again() {
         let dir = crate::test_dir::TempDir::sub("windows-session");
         let file = dir.join("session.json");
-        let shell = || Some(Shell::new("/bin/sh".to_owned(), Vec::new()));
+        let shell = || Some(crate::test_env::shell());
         let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
         app.w.window = Some(iced::window::Id::unique());
         let first = app.w.key;
@@ -1381,12 +1468,12 @@ mod tests {
             name: "web".into(),
         });
         app.w.tabs[1].title = Some("web (1/2)".into());
-        app.w.tabs[1].broadcast = true;
+        app.set_broadcast(1, true);
         app.w.tabs[1].pinned = true;
         let _ = app.move_tab_to(moved, Some(second), Some(1));
         let win = app.win(second).unwrap();
         let tab = win.tabs.iter().find(|tab| tab.id == moved).unwrap();
-        assert!(tab.group.is_none() && !tab.broadcast);
+        assert!(tab.group.is_none() && !tab.broadcasting());
         assert_eq!(tab.title.as_deref(), Some("web (1/2)"));
         // A pinned tab goes among the pinned tabs, before the others.
         assert_eq!(win.tabs[0].id, moved);
@@ -1523,7 +1610,7 @@ mod tests {
         app.make_current(first);
         app.make_acting(first);
         let _ = app.run_action(crate::keymap::Action::SplitBeside);
-        app.w.tabs[0].broadcast = true;
+        app.set_broadcast(0, true);
         let _ = app.run_action(crate::keymap::Action::NewTab);
         let moved = app.w.tabs[1].id;
         let _ = app.move_tab_to(moved, Some(second), None);

@@ -3,7 +3,7 @@
 # (cargo build --release --target wasm32-unknown-unknown); see README.md. It is not part of
 # Patina's own build.
 [workspace]
-members = ["sdk", "hosts-list", "send-selection"]
+members = ["sdk", "hosts-list", "send-selection", "alarm-feed", "alarm-hint"]
 resolver = "2"
 
 [workspace.package]

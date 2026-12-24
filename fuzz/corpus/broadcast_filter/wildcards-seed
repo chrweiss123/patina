@@ -1,0 +1,6 @@
+prod-? web?? * DB-*.
+prod-1	prod-1
+prod-12	x
+root@prod-a	prod
+db-01.example.com	
+	no host

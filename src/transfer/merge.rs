@@ -1,0 +1,1182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Merging an import into the current state, per area (pure).
+//!
+//! | area | Merge | Replace |
+//! |------|-------|---------|
+//! | Settings & shortcuts | the file's values; shortcuts and profiles by name (the file wins, local ones stay) | the file's values, shortcuts and profiles |
+//! | Snippets, Layouts | by name (the file wins in place, new ones last), up to the limit | the file's list |
+//! | Host lists & notes | lists by name, notes by host (the file wins) | the file's lists and notes |
+//! | Saved broadcast selections | by name (the file wins in place, new ones last), up to the limit | the file's selections |
+//! | Own color schemes | the file's are written (the file wins) | ... and other local ones removed |
+//! | Plugins | new or different ones go to the install review | (not offered) |
+//!
+//! Always kept: the settings of this device (`config::DEVICE_KEYS`) and the environment of each
+//! profile (by name), host lists marked "Only on this device" (they also win a name clash) and
+//! the notes of hosts only they hold. An export also leaves those hosts out of the saved
+//! broadcast selections.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use super::imported::{Imported, PluginImport, ThemeImport};
+use super::{Area, Mode};
+use crate::broadcast_saved::{self, Selection};
+use crate::cleantext::same_name;
+use crate::config::{self, Settings};
+use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
+use crate::i18n::{fill, tr};
+use crate::layouts::SavedLayout;
+use crate::session_state::{LaunchSnap, Layout as Tree};
+use crate::snippets::Snippet;
+
+/// A valid color scheme file of this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalTheme {
+    pub stem: String,
+    /// Its name in the folder (`<stem>.toml`, the ending in any case).
+    pub file: String,
+    pub text: String,
+    /// The scheme's name.
+    pub name: String,
+}
+
+/// An installed plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalPlugin {
+    pub name: String,
+    pub version: String,
+    /// See `imported::plugin_hash`.
+    pub hash: u64,
+}
+
+/// The state an import is merged into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Current {
+    /// With the snippets and layouts.
+    pub settings: Settings,
+    pub hosts: HostsFile,
+    pub selections: Vec<Selection>,
+    /// The usable color scheme files (one per stem, as the backup before an import holds them).
+    pub themes: Vec<LocalTheme>,
+    /// Stems whose `<stem>.toml` is in the folder but is not one of `themes` (a link, a file
+    /// Patina cannot use, past the first 32, a second file of a stem): an import never writes
+    /// over these.
+    pub blocked_themes: BTreeSet<String>,
+    pub plugins: Vec<LocalPlugin>,
+}
+
+/// What happens to the color scheme files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThemeChanges {
+    /// Written as `<stem>.toml`: stem and text.
+    pub write: Vec<(String, String)>,
+    /// File names removed from the folder.
+    pub remove: Vec<String>,
+}
+
+/// The result of merging the chosen areas.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Merged {
+    /// The new settings (with snippets and layouts) when one of these areas is imported.
+    pub settings: Option<Settings>,
+    pub hosts: Option<HostsFile>,
+    /// The saved broadcast selections when they are imported.
+    pub selections: Option<Vec<Selection>>,
+    pub themes: Option<ThemeChanges>,
+    /// Plugins that are new or differ from the installed ones (each goes through the review).
+    pub plugins: Vec<PluginImport>,
+    /// Hints of the merge (translated), by area.
+    pub notices: BTreeMap<Area, Vec<String>>,
+}
+
+impl Merged {
+    /// The hint that `count` entries of `area` did not fit (`template`: translated, with
+    /// `{count}`); nothing for 0.
+    fn left_out(&mut self, area: Area, template: &str, count: usize) {
+        if let Some(notice) = count_notice(template, count) {
+            self.notices.insert(area, vec![notice]);
+        }
+    }
+}
+
+/// `current` with the entries of `file`: an entry with the same name is replaced in place, a new
+/// one is added at the end while there is room for it (at most `max`). Also returns how many
+/// did not fit.
+fn by_name<T: Clone>(
+    current: &[T],
+    file: &[T],
+    name: impl Fn(&T) -> &str,
+    max: usize,
+) -> (Vec<T>, usize) {
+    let mut list = current.to_vec();
+    let mut left_out = 0;
+    for entry in file {
+        match list
+            .iter()
+            .position(|known| same_name(name(known), name(entry)))
+        {
+            Some(index) => list[index] = entry.clone(),
+            None if list.len() < max => list.push(entry.clone()),
+            None => left_out += 1,
+        }
+    }
+    (list, left_out)
+}
+
+/// A list area of the file in `mode`: merged by name (see [`by_name`]) or the file's list as it
+/// is. Also returns how many entries did not fit.
+fn merge_list<T: Clone>(
+    mode: Mode,
+    current: &[T],
+    file: &[T],
+    name: impl Fn(&T) -> &str,
+    max: usize,
+) -> (Vec<T>, usize) {
+    match mode {
+        Mode::Merge => by_name(current, file, name, max),
+        Mode::Replace => (file.to_vec(), 0),
+    }
+}
+
+/// `template` (translated, with `{count}`) filled in, or nothing for a count of 0.
+pub(crate) fn count_notice(template: &str, count: usize) -> Option<String> {
+    (count > 0).then(|| fill(template, &[("count", &count.to_string())]))
+}
+
+/// The hosts (by `lists::note_key`) that only lists marked "Only on this device" hold.
+pub fn private_hosts(file: &HostsFile) -> HashSet<String> {
+    let keys = |device_only: bool| {
+        file.lists
+            .iter()
+            .filter(move |list| list.device_only == device_only)
+            .flat_map(|list| list.hosts.iter().map(|entry| lists::note_key(&entry.host)))
+    };
+    let shared: HashSet<String> = keys(false).collect();
+    keys(true).filter(|key| !shared.contains(key)).collect()
+}
+
+/// The key a host pattern is checked against [`private_hosts`] by: trimmed, without a trailing
+/// dot, then as `lists::note_key`.
+fn pattern_key(pattern: &str) -> String {
+    let pattern = pattern.trim();
+    lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
+}
+
+/// What an export holds of `hosts.toml`: no list marked "Only on this device" and no note of a
+/// host only such lists hold.
+pub fn exported_hosts(file: &HostsFile) -> HostsFile {
+    let private = private_hosts(file);
+    HostsFile {
+        lists: file
+            .lists
+            .iter()
+            .filter(|list| !list.device_only)
+            .cloned()
+            .collect(),
+        notes: file
+            .notes
+            .iter()
+            .filter(|note| !private.contains(&lists::note_key(&note.host)))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// The saved broadcast selections an export holds: without the hosts that only lists marked
+/// "Only on this device" hold, and without a pattern that names such a host (compared as the
+/// filter compares: case, a `user@` and a trailing dot ignored; other patterns stay, they may
+/// match shared hosts too). A selection left with neither hosts nor patterns is left out. Also
+/// how many were changed and how many left out.
+pub fn exported_selections(
+    list: &[Selection],
+    hosts: &HostsFile,
+) -> (Vec<Selection>, usize, usize) {
+    let private = private_hosts(hosts);
+    let (mut kept, mut changed, mut left_out) = (Vec::new(), 0, 0);
+    for selection in list {
+        let mut shared = selection.clone();
+        shared
+            .hosts
+            .retain(|host| !private.contains(&lists::note_key(host)));
+        shared.patterns.retain(|pattern| {
+            let host = pattern.rsplit('@').next().unwrap_or(pattern.as_str());
+            !private.contains(&pattern_key(host))
+        });
+        if shared == *selection {
+            kept.push(shared);
+        } else if shared.hosts.is_empty() && shared.patterns.is_empty() {
+            left_out += 1;
+        } else {
+            changed += 1;
+            kept.push(shared);
+        }
+    }
+    (kept, changed, left_out)
+}
+
+/// What the backup before an import holds of `hosts.toml` (it stays on this device): the lists
+/// an import can change (never those marked "Only on this device") and every note. An import
+/// can put a private host into a shared list; going back then has to bring its note back too.
+pub fn backed_up_hosts(file: &HostsFile) -> HostsFile {
+    HostsFile {
+        lists: file
+            .lists
+            .iter()
+            .filter(|list| !list.device_only)
+            .cloned()
+            .collect(),
+        notes: file.notes.clone(),
+    }
+}
+
+/// The names (in lower case) of the lists marked "Only on this device".
+fn device_only_names(file: &HostsFile) -> HashSet<String> {
+    file.lists
+        .iter()
+        .filter(|list| list.device_only)
+        .map(|list| list.name.to_lowercase())
+        .collect()
+}
+
+/// The hosts the panes of a layout connect to.
+fn layout_hosts(layout: &SavedLayout) -> Vec<&str> {
+    let mut hosts = Vec::new();
+    for tab in &layout.tabs {
+        let mut stack = vec![&tab.tree];
+        while let Some(node) = stack.pop() {
+            match node {
+                Tree::Split { a, b, .. } => {
+                    stack.push(b);
+                    stack.push(a);
+                }
+                Tree::Pane { launch, .. } => hosts.extend(launch.as_ref().map(LaunchSnap::host)),
+            }
+        }
+    }
+    hosts
+}
+
+/// A tab name as a host group gives it ("name (1/2)", or just "name"), without the numbers.
+fn group_name(tab: &str) -> &str {
+    let numbered = |numbers: &str| {
+        numbers.split_once('/').is_some_and(|(index, total)| {
+            !index.is_empty()
+                && !total.is_empty()
+                && index
+                    .chars()
+                    .chain(total.chars())
+                    .all(|c| c.is_ascii_digit())
+        })
+    };
+    tab.strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(_, numbers)| numbered(numbers))
+        .map_or(tab, |(name, _)| name)
+}
+
+/// The layouts an export holds: none with a pane of a host that only lists marked "Only on
+/// this device" hold, nor with a tab named after such a list (a host group's tab keeps the
+/// list's name). Also how many are left out.
+pub fn exported_layouts(list: &[SavedLayout], hosts: &HostsFile) -> (Vec<SavedLayout>, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let mut kept = Vec::new();
+    let mut left_out = 0;
+    for layout in list {
+        let private_host = layout_hosts(layout)
+            .iter()
+            .any(|host| private.contains(&lists::note_key(host)));
+        let private_group = layout.tabs.iter().any(|tab| {
+            tab.options
+                .name
+                .as_deref()
+                .is_some_and(|name| names.contains(&group_name(name).to_lowercase()))
+        });
+        if private_host || private_group {
+            left_out += 1;
+        } else {
+            kept.push(layout.clone());
+        }
+    }
+    (kept, left_out)
+}
+
+/// The snippets an export holds. Their scopes lose the names of lists marked "Only on this
+/// device" and the host patterns that name a host only such lists hold. A snippet offered only
+/// there is left out (its scope would offer it everywhere otherwise). Also how many scopes
+/// were changed and how many snippets are left out.
+pub fn exported_snippets(list: &[Snippet], hosts: &HostsFile) -> (Vec<Snippet>, usize, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let mut kept = Vec::new();
+    let (mut changed, mut left_out) = (0, 0);
+    for snippet in list {
+        let mut scope = snippet.scope.clone();
+        scope
+            .host_lists
+            .retain(|name| !names.contains(&name.to_lowercase()));
+        scope
+            .hosts
+            .retain(|pattern| !private.contains(&pattern_key(pattern)));
+        if scope == snippet.scope {
+            kept.push(snippet.clone());
+        } else if scope.is_everywhere() {
+            left_out += 1;
+        } else {
+            changed += 1;
+            kept.push(Snippet {
+                scope,
+                ..snippet.clone()
+            });
+        }
+    }
+    (kept, changed, left_out)
+}
+
+/// Merges the chosen areas (`choices`) of `imported` into `current`. Areas the file does not
+/// hold, or cannot be imported, are left alone.
+pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mode>) -> Merged {
+    let mut merged = Merged::default();
+    let chosen = |area: Area| {
+        choices
+            .get(&area)
+            .copied()
+            .filter(|_| !imported.problems.contains_key(&area))
+    };
+    let mut settings: Option<Settings> = None;
+    if let (Some(mode), Some(text)) = (chosen(Area::Settings), &imported.settings) {
+        let (read, notices) = merge_settings(text, &current.settings, mode);
+        settings = Some(read);
+        merged.notices.insert(Area::Settings, notices);
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Snippets), &imported.snippets) {
+        let target = settings.get_or_insert_with(|| current.settings.clone());
+        let (list, left_out) = merge_list(
+            mode,
+            &current.settings.snippets.list,
+            &file.list,
+            |snippet| snippet.name.as_str(),
+            crate::snippets::MAX_SNIPPETS,
+        );
+        target.snippets.list = list;
+        merged.left_out(
+            Area::Snippets,
+            tr("{count} snippets do not fit and are left out."),
+            left_out,
+        );
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Layouts), &imported.layouts) {
+        let target = settings.get_or_insert_with(|| current.settings.clone());
+        let old = &current.settings.layouts.list;
+        let (mut list, left_out) = merge_list(
+            mode,
+            old,
+            file,
+            |layout| layout.name.as_str(),
+            crate::layouts::MAX_LAYOUTS,
+        );
+        crate::layouts::keep_ids(old, &mut list);
+        target.layouts.list = list;
+        merged.left_out(
+            Area::Layouts,
+            tr("{count} layouts do not fit and are left out."),
+            left_out,
+        );
+    }
+    merged.settings = settings;
+    if let (Some(mode), Some(file)) = (chosen(Area::Hosts), &imported.hosts) {
+        let mut notices = Vec::new();
+        merged.hosts = Some(merge_hosts(file, &current.hosts, mode, &mut notices));
+        merged.notices.insert(Area::Hosts, notices);
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Selections), &imported.selections) {
+        let (list, left_out) = merge_list(
+            mode,
+            &current.selections,
+            file,
+            |selection| selection.name.as_str(),
+            broadcast_saved::MAX_SELECTIONS,
+        );
+        merged.selections = Some(list);
+        merged.left_out(
+            Area::Selections,
+            tr("{count} saved broadcast selections do not fit and are left out."),
+            left_out,
+        );
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
+        let (changes, notices) = merge_themes(file, current, mode);
+        merged.themes = Some(changes);
+        if !notices.is_empty() {
+            merged.notices.insert(Area::Themes, notices);
+        }
+    }
+    if let (Some(_), Some(file)) = (chosen(Area::Plugins), &imported.plugins) {
+        merged.plugins = file
+            .iter()
+            .filter(|plugin| {
+                current
+                    .plugins
+                    .iter()
+                    .find(|local| local.name == plugin.name)
+                    .is_none_or(|local| local.hash != plugin.hash)
+            })
+            .cloned()
+            .collect();
+    }
+    merged
+}
+
+/// The settings of the file (`text`) merged into `current`, with the notices.
+fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<String>) {
+    let mut notices = Vec::new();
+    let read = match mode {
+        Mode::Merge => {
+            let mut read = config::parse_over(text, current).settings;
+            // Shortcuts: those of the file, then the local ones it does not have, up to the limit.
+            let mut keys = std::mem::take(&mut read.keys);
+            for (action, chord) in &current.keys {
+                if keys.len() >= config::MAX_KEY_ENTRIES {
+                    break;
+                }
+                keys.entry(action.clone()).or_insert_with(|| chord.clone());
+            }
+            read.keys = keys;
+            // Profiles by name: the file's replace local ones in place (keeping the local name,
+            // so its environment stays), new ones come last.
+            let mut list = current.profiles.list.clone();
+            let mut left_out = 0;
+            for profile in std::mem::take(&mut read.profiles.list) {
+                match list
+                    .iter()
+                    .position(|known| same_name(&known.name, &profile.name))
+                {
+                    Some(index) => {
+                        let name = std::mem::take(&mut list[index].name);
+                        list[index] = crate::profiles::Profile { name, ..profile };
+                    }
+                    None if list.len() < crate::profiles::MAX_PROFILES => list.push(profile),
+                    None => left_out += 1,
+                }
+            }
+            notices.extend(count_notice(
+                tr("{count} profiles do not fit and are left out."),
+                left_out,
+            ));
+            // The file's default profile (as named here) if there is one, else the local one.
+            let default = list
+                .iter()
+                .find(|profile| same_name(&profile.name, &read.profiles.default))
+                .map(|profile| profile.name.clone());
+            read.profiles.default = default.unwrap_or_else(|| current.profiles.default.clone());
+            read.profiles.list = list;
+            read
+        }
+        Mode::Replace => {
+            let base = config::with_device_values(Settings::default(), current);
+            let mut read = config::parse_over(text, &base).settings;
+            // Snippets and layouts are areas of their own.
+            read.snippets = current.snippets.clone();
+            read.layouts.list = current.layouts.list.clone();
+            read
+        }
+    };
+    // The settings of this device, and each profile's environment, stay.
+    (config::with_device_values(read, current), notices)
+}
+
+/// The host lists and notes of the file merged into `current`. The notes of hosts that only
+/// lists marked "Only on this device" hold stay as they are (they come first, so the limit of
+/// notes never drops them).
+fn merge_hosts(
+    file: &HostsFile,
+    current: &HostsFile,
+    mode: Mode,
+    notices: &mut Vec<String>,
+) -> HostsFile {
+    let local_only: HashSet<&str> = current
+        .lists
+        .iter()
+        .filter(|list| list.device_only)
+        .map(|list| list.name.as_str())
+        .collect();
+    let mut incoming: Vec<HostList> = Vec::new();
+    for list in file.lists.iter().filter(|list| !list.device_only) {
+        if local_only.contains(list.name.as_str()) {
+            notices.push(fill(
+                tr("“{name}” is marked “Only on this device” here; the list of that name in the file is left out."),
+                &[("name", &crate::hosts::printable(&list.name))],
+            ));
+        } else {
+            incoming.push(list.clone());
+        }
+    }
+    let private = private_hosts(current);
+    let file_notes = file
+        .notes
+        .iter()
+        .filter(|note| !private.contains(&lists::note_key(&note.host)));
+    match mode {
+        Mode::Merge => {
+            let mut all = current.lists.clone();
+            let mut at: HashMap<String, usize> = HashMap::new();
+            for (index, list) in all.iter().enumerate() {
+                at.entry(list.name.clone()).or_insert(index);
+            }
+            for list in incoming {
+                match at.get(&list.name) {
+                    Some(&index) => all[index] = list,
+                    None => {
+                        at.insert(list.name.clone(), all.len());
+                        all.push(list);
+                    }
+                }
+            }
+            let mut notes = current.notes.clone();
+            let mut at: HashMap<String, usize> = HashMap::new();
+            for (index, note) in notes.iter().enumerate() {
+                at.entry(lists::note_key(&note.host)).or_insert(index);
+            }
+            for note in file_notes {
+                let key = lists::note_key(&note.host);
+                match at.get(&key) {
+                    Some(&index) => notes[index] = note.clone(),
+                    None => {
+                        at.insert(key, notes.len());
+                        notes.push(note.clone());
+                    }
+                }
+            }
+            HostsFile {
+                lists: all,
+                notes: lists::clean_notes(notes),
+            }
+        }
+        Mode::Replace => {
+            let mut all = incoming;
+            all.extend(
+                current
+                    .lists
+                    .iter()
+                    .filter(|list| list.device_only)
+                    .cloned(),
+            );
+            let mut notes: Vec<HostNote> = current
+                .notes
+                .iter()
+                .filter(|note| private.contains(&lists::note_key(&note.host)))
+                .cloned()
+                .collect();
+            notes.extend(file_notes.cloned());
+            HostsFile {
+                lists: all,
+                notes: lists::clean_notes(notes),
+            }
+        }
+    }
+}
+
+/// The color scheme files to write and remove, and a notice for each file of the import that
+/// is not written because a file of that name here is not a usable color scheme. The other
+/// ending of such a stem (`.TOML`) stays too.
+fn merge_themes(
+    file: &[ThemeImport],
+    current: &Current,
+    mode: Mode,
+) -> (ThemeChanges, Vec<String>) {
+    let blocked = &current.blocked_themes;
+    let notices = file
+        .iter()
+        .filter(|theme| blocked.contains(&theme.stem))
+        .map(|theme| {
+            fill(
+                tr("{file} is not written: the file of that name here is not a color scheme Patina can use (a link, a file it cannot read, or past the first 32)."),
+                &[("file", &format!("{}.toml", theme.stem))],
+            )
+        })
+        .collect();
+    let write: Vec<(String, String)> = file
+        .iter()
+        .filter(|theme| !blocked.contains(&theme.stem))
+        .map(|theme| (theme.stem.clone(), theme.text.clone()))
+        .collect();
+    let remove = current
+        .themes
+        .iter()
+        .filter(|local| !blocked.contains(&local.stem))
+        .filter(
+            |local| match file.iter().find(|theme| theme.stem == local.stem) {
+                // The same stem with another ending (`.TOML`): the written file takes its place.
+                Some(theme) => local.file != format!("{}.toml", theme.stem),
+                None => mode == Mode::Replace,
+            },
+        )
+        .map(|local| local.file.clone())
+        .collect();
+    (ThemeChanges { write, remove }, notices)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::layouts::SavedTab;
+    use crate::profiles::Profile;
+    use crate::session_state::{SplitAxis, TabOptions};
+    use crate::snippet_scope::Scope;
+    use crate::transfer::bundle::{Bundle, Meta, PluginEntry, FORMAT};
+
+    pub(crate) fn list(name: &str, hosts: &[&str], device_only: bool) -> HostList {
+        HostList {
+            name: name.into(),
+            user: Default::default(),
+            hosts: hosts.iter().map(|host| (*host).into()).collect(),
+            device_only,
+        }
+    }
+
+    pub(crate) fn note(host: &str, text: &str) -> HostNote {
+        HostNote {
+            host: host.into(),
+            text: text.into(),
+        }
+    }
+
+    fn snippet(name: &str, text: &str) -> Snippet {
+        Snippet {
+            name: name.into(),
+            text: text.into(),
+            ..Snippet::default()
+        }
+    }
+
+    pub(crate) fn selection(name: &str, hosts: &[&str], patterns: &[&str]) -> Selection {
+        Selection {
+            name: name.into(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            patterns: patterns
+                .iter()
+                .map(|pattern| (*pattern).to_owned())
+                .collect(),
+        }
+    }
+
+    /// The state of this device: settings with a profile (and its environment), shortcuts, two
+    /// snippets, a shared and a device-only host list with notes, a color scheme, a plugin.
+    pub(crate) fn current() -> Current {
+        let mut settings = Settings::default();
+        settings.general.log_level = config::LogLevelSetting::Debug;
+        settings.appearance.font_size = 18.0;
+        settings.meter.disk_device = "sda".into();
+        settings.keys.insert("new_tab".into(), "ctrl+t".into());
+        settings.keys.insert("close_tab".into(), "ctrl+w".into());
+        settings.profiles.list.push(Profile {
+            name: "Work".into(),
+            shell: "/bin/bash".into(),
+            env: vec![("TOKEN".into(), "local-secret".into())],
+            ..Profile::default()
+        });
+        settings.profiles.default = "Work".into();
+        settings.snippets.list = vec![snippet("Disk", "df -h"), snippet("Load", "uptime")];
+        Current {
+            settings,
+            hosts: HostsFile {
+                lists: vec![
+                    list("web", &["web1", "web2"], false),
+                    list("lab", &["lab1", "web1"], true),
+                ],
+                notes: vec![note("web1", "front"), note("lab1", "my lab box")],
+            },
+            selections: vec![
+                selection("Web", &["web1", "web2"], &[]),
+                selection("Lab", &["lab1"], &[]),
+            ],
+            themes: vec![
+                LocalTheme {
+                    stem: "mine".into(),
+                    file: "mine.toml".into(),
+                    text: "name = \"Mine\"\n".into(),
+                    name: "Mine".into(),
+                },
+                LocalTheme {
+                    stem: "old".into(),
+                    file: "old.TOML".into(),
+                    text: "name = \"Old\"\n".into(),
+                    name: "Old".into(),
+                },
+            ],
+            blocked_themes: BTreeSet::new(),
+            plugins: vec![LocalPlugin {
+                name: "demo".into(),
+                version: "1.0.0".into(),
+                hash: 7,
+            }],
+        }
+    }
+
+    /// An import with every area, made from a bundle of the other device.
+    pub(crate) fn imported() -> Imported {
+        let config = "[general]\nlanguage = \"de\"\nlog_level = \"trace\"\ndefault_profile = \"work\"\n\
+                      [appearance]\nfont_size = 30.0\n[keys]\nnew_tab = \"ctrl+shift+t\"\nsplit = \"ctrl+s\"\n\
+                      [[profile]]\nname = \"work\"\nshell = \"/bin/zsh\"\n\n[[profile]]\nname = \"Ops\"\nshell = \"/bin/sh\"\n";
+        let bundle = Bundle {
+            meta: Meta {
+                format: FORMAT,
+                patina: "0.9.0".into(),
+                created: 1,
+                areas: Area::ALL.into_iter().collect(),
+            },
+            texts: [
+                (Area::Settings, config.to_owned()),
+                (
+                    Area::Snippets,
+                    "[[snippet]]\nname = \"disk\"\ntext = \"df -h /\"\n\n[[snippet]]\nname = \"Top\"\ntext = \"top\"\n"
+                        .to_owned(),
+                ),
+                (Area::Layouts, String::new()),
+                (
+                    Area::Hosts,
+                    "[[list]]\nname = \"web\"\nhosts = [\"web1\", \"web3\"]\n\n[[list]]\nname = \"lab\"\nhosts = [\"x\"]\n\n\
+                     [[list]]\nname = \"db\"\nhosts = [\"db1\"]\n\n[[note]]\nhost = \"WEB1\"\ntext = \"new front\"\n\n\
+                     [[note]]\nhost = \"db1\"\ntext = \"database\"\n"
+                        .to_owned(),
+                ),
+                (
+                    Area::Selections,
+                    r#"{"version": 1, "selections": [
+                        {"name": "web", "hosts": ["web1", "web3"]},
+                        {"name": "DB", "patterns": ["db-*"]}
+                    ]}"#
+                    .to_owned(),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            themes: vec![
+                ("mine".into(), "name = \"Mine 2\"\n".into()),
+                ("old".into(), "name = \"Old\"\n".into()),
+                ("new".into(), "name = \"New\"\n".into()),
+            ],
+            plugins: vec![PluginEntry {
+                name: "demo".into(),
+                archive: crate::plugin::fixtures::unsigned(
+                    crate::plugin::fixtures::MANIFEST,
+                    crate::plugin::fixtures::WASM,
+                ),
+                grants: None,
+            }],
+        };
+        Imported::from_bundle(bundle)
+    }
+
+    fn only(area: Area, mode: Mode) -> BTreeMap<Area, Mode> {
+        [(area, mode)].into_iter().collect()
+    }
+
+    #[test]
+    fn settings_merge_keeps_device_values_profiles_and_shortcuts() {
+        let current = current();
+        let merged = merge(&imported(), &current, &only(Area::Settings, Mode::Merge));
+        let settings = merged.settings.unwrap();
+        assert_eq!(settings.general.language, config::LanguageSetting::German);
+        // Device values stay, even though the file names them.
+        assert_eq!(settings.general.log_level, config::LogLevelSetting::Debug);
+        assert_eq!(settings.appearance.font_size, 18.0);
+        assert_eq!(settings.meter.disk_device, "sda");
+        // Shortcuts: the file wins, local ones stay.
+        assert_eq!(settings.keys["new_tab"], "ctrl+shift+t");
+        assert_eq!(settings.keys["split"], "ctrl+s");
+        assert_eq!(settings.keys["close_tab"], "ctrl+w");
+        // Profiles by name: "work" replaces "Work" (keeping the name and its environment).
+        let names: Vec<&str> = settings
+            .profiles
+            .list
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect();
+        assert_eq!(names, ["Work", "Ops"]);
+        assert_eq!(settings.profiles.list[0].shell, "/bin/zsh");
+        assert_eq!(
+            settings.profiles.list[0].env,
+            [("TOKEN".to_owned(), "local-secret".to_owned())]
+        );
+        assert!(settings.profiles.list[1].env.is_empty());
+        assert_eq!(settings.profiles.default, "Work");
+        // Snippets are another area.
+        assert_eq!(settings.snippets, current.settings.snippets);
+        assert!(merged.hosts.is_none() && merged.themes.is_none());
+    }
+
+    #[test]
+    fn settings_replace_takes_the_file_but_not_the_device_values() {
+        let current = current();
+        let merged = merge(&imported(), &current, &only(Area::Settings, Mode::Replace));
+        let settings = merged.settings.unwrap();
+        assert_eq!(settings.general.log_level, config::LogLevelSetting::Debug);
+        assert_eq!(settings.appearance.font_size, 18.0);
+        assert_eq!(settings.keys.len(), 2);
+        assert!(!settings.keys.contains_key("close_tab"));
+        let names: Vec<&str> = settings
+            .profiles
+            .list
+            .iter()
+            .map(|profile| profile.name.as_str())
+            .collect();
+        assert_eq!(names, ["work", "Ops"]);
+        // "work" is another name than "Work" here: no environment comes along.
+        assert!(settings.profiles.list[0].env.is_empty());
+        assert_eq!(settings.profiles.default, "work");
+        // Every other setting is the file's or the default.
+        assert_eq!(settings.terminal, Settings::default().terminal);
+        assert_eq!(settings.snippets, current.settings.snippets);
+    }
+
+    #[test]
+    fn snippets_merge_by_name_and_replace() {
+        let current = current();
+        let imported = imported();
+        let merged = merge(&imported, &current, &only(Area::Snippets, Mode::Merge));
+        let list = merged.settings.unwrap().snippets.list;
+        let names: Vec<&str> = list.iter().map(|snippet| snippet.name.as_str()).collect();
+        assert_eq!(names, ["disk", "Load", "Top"]);
+        assert_eq!(list[0].text, "df -h /");
+        let merged = merge(&imported, &current, &only(Area::Snippets, Mode::Replace));
+        let settings = merged.settings.unwrap();
+        assert_eq!(settings.snippets, imported.snippets.clone().unwrap());
+        // Only the snippets changed.
+        assert_eq!(settings.keys, current.settings.keys);
+        // Over the limit: the rest is left out with a notice.
+        let mut full = current.clone();
+        full.settings.snippets.list = (0..crate::snippets::MAX_SNIPPETS)
+            .map(|n| snippet(&format!("s{n}"), "x"))
+            .collect();
+        let merged = merge(&imported, &full, &only(Area::Snippets, Mode::Merge));
+        assert_eq!(
+            merged.settings.unwrap().snippets.list.len(),
+            crate::snippets::MAX_SNIPPETS
+        );
+        assert_eq!(merged.notices[&Area::Snippets].len(), 1);
+    }
+
+    #[test]
+    fn host_lists_keep_what_belongs_to_this_device() {
+        let current = current();
+        let imported = imported();
+        let merged = merge(&imported, &current, &only(Area::Hosts, Mode::Merge));
+        let hosts = merged.hosts.unwrap();
+        let names: Vec<&str> = hosts.lists.iter().map(|list| list.name.as_str()).collect();
+        assert_eq!(names, ["web", "lab", "db"]);
+        assert_eq!(hosts.lists[0].hosts, ["web1", "web3"]);
+        // The device-only "lab" wins the clash.
+        assert_eq!(hosts.lists[1], current.hosts.lists[1]);
+        assert_eq!(merged.notices[&Area::Hosts].len(), 1);
+        assert_eq!(
+            hosts.notes,
+            [
+                note("WEB1", "new front"),
+                note("lab1", "my lab box"),
+                note("db1", "database")
+            ]
+        );
+        let merged = merge(&imported, &current, &only(Area::Hosts, Mode::Replace));
+        let hosts = merged.hosts.unwrap();
+        let names: Vec<&str> = hosts.lists.iter().map(|list| list.name.as_str()).collect();
+        assert_eq!(names, ["web", "db", "lab"]);
+        assert!(hosts.lists[2].device_only);
+        // The note of the private host stays (first); others are the file's.
+        assert_eq!(
+            hosts.notes,
+            [
+                note("lab1", "my lab box"),
+                note("WEB1", "new front"),
+                note("db1", "database")
+            ]
+        );
+    }
+
+    #[test]
+    fn notes_of_private_hosts_stay() {
+        let current = current();
+        let mut imported = imported();
+        imported
+            .hosts
+            .as_mut()
+            .unwrap()
+            .notes
+            .push(note("LAB1", "from the other device"));
+        for mode in [Mode::Merge, Mode::Replace] {
+            let hosts = merge(&imported, &current, &only(Area::Hosts, mode))
+                .hosts
+                .unwrap();
+            assert!(
+                hosts.notes.contains(&note("lab1", "my lab box")),
+                "{mode:?}"
+            );
+            assert!(
+                !hosts
+                    .notes
+                    .iter()
+                    .any(|note| note.text == "from the other device"),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn private_hosts_are_left_out_of_an_export() {
+        let current = current();
+        assert_eq!(
+            private_hosts(&current.hosts),
+            ["lab1".to_owned()].into_iter().collect::<HashSet<String>>()
+        );
+        let exported = exported_hosts(&current.hosts);
+        assert_eq!(exported.lists, [current.hosts.lists[0].clone()]);
+        assert_eq!(exported.notes, [note("web1", "front")]);
+        // A host with its own user in a device-only list makes the host private.
+        let file = HostsFile {
+            lists: vec![
+                list("web", &["web1"], false),
+                list("home", &["admin@NAS", "root@web1"], true),
+            ],
+            notes: Vec::new(),
+        };
+        assert_eq!(
+            private_hosts(&file),
+            ["nas".to_owned()].into_iter().collect::<HashSet<String>>()
+        );
+    }
+
+    #[test]
+    fn color_schemes_are_written_and_replace_removes_the_rest() {
+        let mut current = current();
+        current.themes.push(LocalTheme {
+            stem: "gone".into(),
+            file: "gone.toml".into(),
+            text: "name = \"Gone\"\n".into(),
+            name: "Gone".into(),
+        });
+        let imported = imported();
+        let merged = merge(&imported, &current, &only(Area::Themes, Mode::Merge));
+        let themes = merged.themes.unwrap();
+        assert_eq!(themes.write.len(), 3);
+        assert_eq!(
+            themes.remove,
+            ["old.TOML"],
+            "the same stem with another ending"
+        );
+        let merged = merge(&imported, &current, &only(Area::Themes, Mode::Replace));
+        assert_eq!(merged.themes.unwrap().remove, ["old.TOML", "gone.toml"]);
+        // A stem whose `.toml` file here is not usable is neither written nor removed.
+        current.blocked_themes.insert("old".into());
+        let merged = merge(&imported, &current, &only(Area::Themes, Mode::Replace));
+        let themes = merged.themes.unwrap();
+        assert!(themes.write.iter().all(|(stem, _)| stem != "old"));
+        assert_eq!(themes.write.len(), 2);
+        assert_eq!(themes.remove, ["gone.toml"]);
+        assert!(merged.notices[&Area::Themes][0].contains("old.toml"));
+    }
+
+    #[test]
+    fn plugins_go_to_the_review_unless_they_are_the_same() {
+        let mut current = current();
+        let imported = imported();
+        let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
+        assert_eq!(merged.plugins.len(), 1, "another hash");
+        current.plugins[0].hash = imported.plugins.as_ref().unwrap()[0].hash;
+        let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
+        assert!(merged.plugins.is_empty(), "the same plugin");
+        current.plugins.clear();
+        let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
+        assert_eq!(merged.plugins.len(), 1, "a new plugin");
+    }
+
+    #[test]
+    fn the_backup_keeps_every_note() {
+        let current = current();
+        let backed = backed_up_hosts(&current.hosts);
+        assert_eq!(backed.lists, [current.hosts.lists[0].clone()]);
+        assert_eq!(backed.notes, current.hosts.notes);
+    }
+
+    fn host_pane(host: &str) -> Tree {
+        Tree::Pane {
+            cwd: None,
+            name: None,
+            launch: LaunchSnap::new(host, Some("root"), crate::hosts::Connect::Ssh),
+            excluded: false,
+            profile: None,
+        }
+    }
+
+    fn saved_layout(name: &str, tab: Option<&str>, tree: Tree) -> SavedLayout {
+        SavedLayout::new(
+            name.into(),
+            0,
+            vec![SavedTab {
+                options: TabOptions {
+                    name: tab.map(str::to_owned),
+                    ..TabOptions::default()
+                },
+                focus: 0,
+                tree,
+            }],
+        )
+    }
+
+    #[test]
+    fn group_tab_names_lose_their_numbers() {
+        assert_eq!(group_name("lab (2/3)"), "lab");
+        assert_eq!(group_name("lab"), "lab");
+        assert_eq!(group_name("a (b) (1/12)"), "a (b)");
+        assert_eq!(group_name("lab (x/3)"), "lab (x/3)");
+        assert_eq!(group_name("lab (/3)"), "lab (/3)");
+        assert_eq!(group_name("(1/2)"), "(1/2)");
+    }
+
+    #[test]
+    fn layouts_with_private_hosts_are_not_exported() {
+        // "lab1" is only in the device-only list "lab"; "web1" is in a shared list too.
+        let hosts = current().hosts;
+        let split = Tree::Split {
+            axis: SplitAxis::Vertical,
+            ratio: 0.5,
+            a: Box::new(host_pane("web2")),
+            b: Box::new(host_pane("LAB1")),
+        };
+        let list = vec![
+            saved_layout("Web", None, host_pane("web1")),
+            saved_layout("Lab", None, split),
+            saved_layout("Group", Some("lab (2/3)"), host_pane("web1")),
+            saved_layout("Other", Some("laboratory"), host_pane("web2")),
+        ];
+        let (kept, left_out) = exported_layouts(&list, &hosts);
+        let names: Vec<&str> = kept.iter().map(|layout| layout.name.as_str()).collect();
+        assert_eq!(names, ["Web", "Other"]);
+        assert_eq!(left_out, 2);
+        // Without private lists every layout goes.
+        let (kept, left_out) = exported_layouts(&list, &HostsFile::default());
+        assert_eq!((kept.len(), left_out), (4, 0));
+    }
+
+    #[test]
+    fn snippet_scopes_lose_private_names() {
+        let hosts = current().hosts;
+        let scoped = |name: &str, scope: Scope| Snippet {
+            name: name.into(),
+            text: "x".into(),
+            scope,
+            ..Snippet::default()
+        };
+        let list = vec![
+            scoped("Anywhere", Scope::default()),
+            scoped(
+                "Lab only",
+                Scope {
+                    host_lists: vec!["LAB".into()],
+                    ..Scope::default()
+                },
+            ),
+            scoped(
+                "Lab and web",
+                Scope {
+                    host_lists: vec!["lab".into(), "web".into()],
+                    ..Scope::default()
+                },
+            ),
+            scoped(
+                "Lab host",
+                Scope {
+                    hosts: vec!["lab1.".into(), "db*".into()],
+                    ..Scope::default()
+                },
+            ),
+            scoped(
+                "Web host",
+                Scope {
+                    hosts: vec!["web1".into()],
+                    ..Scope::default()
+                },
+            ),
+        ];
+        let (kept, changed, left_out) = exported_snippets(&list, &hosts);
+        let names: Vec<&str> = kept.iter().map(|snippet| snippet.name.as_str()).collect();
+        assert_eq!(names, ["Anywhere", "Lab and web", "Lab host", "Web host"]);
+        assert_eq!((changed, left_out), (2, 1));
+        assert_eq!(kept[1].scope.host_lists, ["web"]);
+        assert_eq!(kept[2].scope.hosts, ["db*"]);
+        assert_eq!(kept[3], list[4]);
+    }
+
+    #[test]
+    fn saved_broadcast_selections_by_name_or_replaced() {
+        let current = current();
+        let merged = merge(&imported(), &current, &only(Area::Selections, Mode::Merge));
+        // "web" replaces "Web" in place, "DB" is new, "Lab" stays.
+        assert_eq!(
+            merged.selections.unwrap(),
+            [
+                selection("web", &["web1", "web3"], &[]),
+                selection("Lab", &["lab1"], &[]),
+                selection("DB", &[], &["db-*"]),
+            ]
+        );
+        let merged = merge(
+            &imported(),
+            &current,
+            &only(Area::Selections, Mode::Replace),
+        );
+        let names: Vec<String> = merged
+            .selections
+            .unwrap()
+            .into_iter()
+            .map(|selection| selection.name)
+            .collect();
+        assert_eq!(names, ["web", "DB"]);
+        assert!(merged.settings.is_none() && merged.hosts.is_none());
+        // Full: what does not fit is counted.
+        let mut full = current.clone();
+        full.selections = (0..broadcast_saved::MAX_SELECTIONS)
+            .map(|n| selection(&format!("s{n}"), &["h"], &[]))
+            .collect();
+        let merged = merge(&imported(), &full, &only(Area::Selections, Mode::Merge));
+        assert_eq!(
+            merged.selections.map(|list| list.len()),
+            Some(broadcast_saved::MAX_SELECTIONS)
+        );
+        assert!(merged.notices[&Area::Selections][0].starts_with('2'));
+    }
+
+    #[test]
+    fn exported_selections_leave_private_hosts_out() {
+        let hosts = current().hosts;
+        let list = [
+            selection("Mixed", &["web1", "lab1"], &[]),
+            selection("Lab only", &["lab1"], &[]),
+            selection("Lab and pattern", &["lab1"], &["lab*"]),
+            selection("Shared", &["web2"], &[]),
+            // A pattern that names a private host is a host name too.
+            selection("Lab pattern", &[], &["root@LAB1."]),
+            selection("Web and lab pattern", &["web1"], &["lab1", "web*"]),
+        ];
+        let (kept, changed, left_out) = exported_selections(&list, &hosts);
+        assert_eq!(
+            kept,
+            [
+                selection("Mixed", &["web1"], &[]),
+                selection("Lab and pattern", &[], &["lab*"]),
+                selection("Shared", &["web2"], &[]),
+                selection("Web and lab pattern", &["web1"], &["web*"]),
+            ]
+        );
+        assert_eq!((changed, left_out), (3, 2));
+    }
+
+    #[test]
+    fn areas_not_chosen_or_unusable_stay() {
+        let current = current();
+        let mut imported = imported();
+        let merged = merge(&imported, &current, &BTreeMap::new());
+        assert_eq!(merged, Merged::default());
+        imported.problems.insert(Area::Hosts, "broken".into());
+        let merged = merge(&imported, &current, &only(Area::Hosts, Mode::Replace));
+        assert!(merged.hosts.is_none());
+    }
+}

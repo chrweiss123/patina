@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The limits Patina keeps to. Patina's own tests read this file, too, and check every value
+//! against its own, so the two stay equal. Patina checks everything again on its side: the
+//! limits are here to help a plugin stay within them, not to be trusted.
+
+/// The most actions one answer may hold.
+pub const MAX_ACTIONS: usize = 4;
+/// The longest text one send action may type, in bytes.
+pub const MAX_SEND: usize = 4096;
+/// The most hosts Patina takes from one plugin.
+pub const MAX_HOSTS: usize = 1000;
+/// The most snippets Patina takes from one plugin.
+pub const MAX_SNIPPETS: usize = 50;
+/// The longest status hint Patina shows, in characters.
+pub const MAX_STATUS_CHARS: usize = 80;
+/// The largest answer Patina reads, in bytes.
+pub const MAX_OUTPUT: usize = 256 << 10;
+/// The largest request Patina writes, in bytes (it leaves out the largest channels first).
+pub const MAX_INPUT: usize = 256 << 10;
+
+/// The most requests one answer may ask for (API 2).
+pub const MAX_FETCHES: usize = 2;
+/// The plugin's calls in one exchange: the first call and its `fetched` calls. The answer to the
+/// last one may not ask for requests, so there are at most two rounds of requests.
+pub const MAX_ROUNDS: usize = 3;
+/// The most requests one plugin makes in a minute (refused ones count too).
+pub const MAX_REQUESTS_PER_MINUTE: usize = 10;
+/// Path and query of a request, in bytes.
+pub const MAX_URL: usize = 2048;
+/// The body of a POST request, in bytes.
+pub const MAX_REQUEST_BODY: usize = 16 << 10;
+/// The most headers a request may set.
+pub const MAX_HEADERS: usize = 8;
+/// The most of a response body a plugin gets, in bytes.
+pub const MAX_BODY: usize = 64 << 10;
+/// What a plugin keeps between the rounds of one exchange (`state`), in bytes.
+pub const MAX_STATE: usize = 8 << 10;
+
+/// The largest value of a channel, as JSON, in bytes.
+pub const MAX_CHANNEL_DATA: usize = 16 << 10;
+/// A channel takes one value in this many seconds.
+pub const PUBLISH_SECONDS: u64 = 10;

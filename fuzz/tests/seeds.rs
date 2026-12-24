@@ -200,3 +200,23 @@ fn plugin_manifest() {
 fn plugin_output() {
     run("plugin_output", patina_fuzz::plugin_output);
 }
+
+#[test]
+fn compare_output() {
+    run("compare_output", patina_fuzz::compare_output);
+}
+
+#[test]
+fn broadcast_filter() {
+    run("broadcast_filter", patina_fuzz::broadcast_filter);
+}
+
+#[test]
+fn export_file() {
+    run("export_file", patina_fuzz::export_file);
+}
+
+#[test]
+fn plugin_fetch() {
+    run("plugin_fetch", patina_fuzz::plugin_fetch);
+}

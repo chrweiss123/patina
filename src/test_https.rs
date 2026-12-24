@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! A local HTTPS server for the tests of the plugin network right: 127.0.0.1 on a port of the
+//! system's choosing, certificates made in the test (a CA and a server certificate for
+//! `localhost`), never the real network. One thread answers one connection at a time; dropping
+//! the server stops and joins it.
+//!
+//! Paths: `/ok` (JSON), `/echo` (the request body), `/echo-auth` (the `Authorization` header it
+//! got), `/redirect` (302 to another server), `/big` (one byte over the plugin limit), `/binary`
+//! (not UTF-8), `/slow` (answers later than the tests' read timeout), `/status/500`.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+
+/// How long `/slow` waits before it answers.
+pub const SLOW: Duration = Duration::from_millis(1500);
+const MAX_HEAD: usize = 16 << 10;
+
+/// The certificate the server shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaf {
+    /// For `localhost`, by the CA the client trusts.
+    Trusted,
+    /// For `other.invalid`, by the trusted CA (the name does not match).
+    OtherName,
+    /// For `localhost`, by a CA the client does not know.
+    Untrusted,
+}
+
+/// A request as the server got it (header names in lower case).
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub method: String,
+    pub path: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+pub struct Server {
+    port: u16,
+    ca: Vec<u8>,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// A CA with its own name.
+fn ca(name: &str) -> (CertificateParams, KeyPair, Vec<u8>) {
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a CA key");
+    let mut params = CertificateParams::new(Vec::<String>::new()).expect("CA parameters");
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.distinguished_name.push(DnType::CommonName, name);
+    let cert = params.self_signed(&key).expect("a CA certificate");
+    (params, key, cert.der().to_vec())
+}
+
+/// The server's certificate for `name` by the CA, and its key (PKCS #8).
+fn leaf(name: &str, ca_params: CertificateParams, ca_key: &KeyPair) -> (Vec<u8>, Vec<u8>) {
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("a server key");
+    let params = CertificateParams::new(vec![name.to_owned()]).expect("server parameters");
+    let issuer = Issuer::new(ca_params, ca_key);
+    let cert = params
+        .signed_by(&key, &issuer)
+        .expect("a server certificate");
+    (cert.der().to_vec(), key.serialize_der())
+}
+
+impl Server {
+    /// Starts a server that shows `leaf`.
+    pub fn start(leaf_kind: Leaf) -> Server {
+        let (ca_params, ca_key, ca_der) = ca("Patina test CA");
+        let (cert, key) = match leaf_kind {
+            Leaf::Trusted => leaf("localhost", ca_params, &ca_key),
+            Leaf::OtherName => leaf("other.invalid", ca_params, &ca_key),
+            Leaf::Untrusted => {
+                let (other_params, other_key, _) = ca("Unknown test CA");
+                leaf("localhost", other_params, &other_key)
+            }
+        };
+        #[allow(
+            deprecated,
+            reason = "rustls deprecates ring for lacking post-quantum key exchange; tests use what the client uses"
+        )]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(cert)],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+            )
+            .expect("a server configuration");
+        let config = Arc::new(config);
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let port = listener.local_addr().expect("the port").port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (seen, stop) = (seen.clone(), stop.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if let Ok(stream) = stream {
+                        serve(stream, &config, &seen);
+                    }
+                }
+            })
+        };
+        Server {
+            port,
+            ca: ca_der,
+            seen,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The trusted CA's certificate (DER).
+    pub fn ca(&self) -> &[u8] {
+        &self.ca
+    }
+
+    /// The requests so far, oldest first.
+    pub fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // Wakes the thread up from `accept`.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// One connection: the TLS handshake, one request, one answer.
+fn serve(stream: TcpStream, config: &Arc<rustls::ServerConfig>, seen: &Mutex<Vec<Seen>>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let Ok(connection) = rustls::ServerConnection::new(config.clone()) else {
+        return;
+    };
+    let mut tls = rustls::StreamOwned::new(connection, stream);
+    // The client gives up on a certificate it does not accept: nothing arrives then.
+    let Some(head) = read_head(&mut tls) else {
+        return;
+    };
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let mut lines = text.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split(' ');
+    let method = first.next().unwrap_or_default().to_owned();
+    let path = first.next().unwrap_or_default().to_owned();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+        .collect();
+    let length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .and_then(|(_, value)| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(MAX_HEAD);
+    let mut body = vec![0; length];
+    if tls.read_exact(&mut body).is_err() {
+        return;
+    }
+    let auth = headers
+        .iter()
+        .find(|(name, _)| name == "authorization")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    seen.lock().unwrap().push(Seen {
+        method,
+        path: path.clone(),
+        headers,
+        body: body.clone(),
+    });
+    let route = path.split('?').next().unwrap_or_default();
+    let (status, extra, answer): (&str, &str, Vec<u8>) = match route {
+        "/ok" => (
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            br#"{"ok":true}"#.to_vec(),
+        ),
+        "/echo" => ("200 OK", "Content-Type: text/plain\r\n", body),
+        "/echo-auth" => ("200 OK", "Content-Type: text/plain\r\n", auth.into_bytes()),
+        "/redirect" => (
+            "302 Found",
+            "Location: https://other.invalid/x\r\n",
+            Vec::new(),
+        ),
+        "/big" => (
+            "200 OK",
+            "Content-Type: text/plain\r\n",
+            vec![b'x'; crate::plugin::net::MAX_BODY + 1],
+        ),
+        "/binary" => (
+            "200 OK",
+            "Content-Type: application/octet-stream\r\n",
+            vec![0xff, 0xfe, 0xfd],
+        ),
+        "/slow" => {
+            std::thread::sleep(SLOW);
+            ("200 OK", "", b"late".to_vec())
+        }
+        "/status/500" => ("500 Internal Server Error", "", b"oops".to_vec()),
+        _ => ("404 Not Found", "", Vec::new()),
+    };
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
+        answer.len()
+    );
+    let _ = tls.write_all(response.as_bytes());
+    let _ = tls.write_all(&answer);
+    tls.conn.send_close_notify();
+    let _ = tls.flush();
+}
+
+/// The request line and headers, up to the empty line.
+fn read_head(tls: &mut impl Read) -> Option<Vec<u8>> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > MAX_HEAD || tls.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        head.push(byte[0]);
+    }
+    Some(head)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_server_stops_when_dropped() {
+        let server = Server::start(Leaf::Trusted);
+        let port = server.port();
+        assert!(!server.ca().is_empty());
+        drop(server);
+        // Nobody accepts on the port any more (a refused or reset connection).
+        let connected = TcpStream::connect(("127.0.0.1", port));
+        if let Ok(mut stream) = connected {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut buf = [0u8; 1];
+            assert!(!matches!(stream.read(&mut buf), Ok(1)));
+        }
+    }
+}

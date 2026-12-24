@@ -191,3 +191,31 @@ path = "fuzz_targets/plugin_output.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "compare_output"
+path = "fuzz_targets/compare_output.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "broadcast_filter"
+path = "fuzz_targets/broadcast_filter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "export_file"
+path = "fuzz_targets/export_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_fetch"
+path = "fuzz_targets/plugin_fetch.rs"
+test = false
+doc = false
+bench = false

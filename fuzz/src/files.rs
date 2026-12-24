@@ -110,19 +110,71 @@ pub fn session_json(data: &[u8]) {
     }
 }
 
-/// `hosts.toml` (the host lists): parse, write, parse again.
+/// `hosts.toml` (the host lists and notes): parse, write, parse again; the notes as Patina
+/// keeps them are clean and stay so.
 pub fn hosts_toml(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
     };
-    let Ok(parsed) = lists::parse(text) else {
+    let Ok(parsed) = lists::parse_file(text) else {
         return;
     };
     let written = lists::serialize(&parsed);
     assert_eq!(
-        lists::parse(&written).as_ref(),
+        lists::parse_file(&written).as_ref(),
         Ok(&parsed),
         "the written host lists do not read back:\n{written}"
+    );
+    // What `normalized` accepts can be saved and opened: valid hosts and users, no duplicates,
+    // and every login gives a command line that ends in `--`, host.
+    for list in parsed.lists.iter().cloned() {
+        let Ok(list) = list.normalized() else {
+            continue;
+        };
+        let mut seen = std::collections::HashSet::new();
+        for entry in &list.hosts {
+            assert!(crate::hosts::validate_host(&entry.host), "{entry:?}");
+            assert!(
+                entry
+                    .user
+                    .as_deref()
+                    .is_none_or(crate::hosts::validate_user),
+                "{entry:?}"
+            );
+            assert!(
+                seen.insert((crate::hosts::host_key(&entry.host), entry.user.clone())),
+                "duplicate entry kept: {entry:?}"
+            );
+            let host = crate::hosts::Host {
+                name: entry.host.clone(),
+                user: entry.login(&list.user, Some("fuzz")).map(str::to_owned),
+                source: crate::hosts::SourceId::List(list.name.clone()),
+                connect: crate::hosts::Connect::Ssh,
+            };
+            let (_, args) = crate::hosts::command(&host, None).expect("a valid entry connects");
+            let name = entry
+                .host
+                .strip_prefix('[')
+                .and_then(|inner| inner.strip_suffix(']'))
+                .unwrap_or(&entry.host);
+            assert_eq!(args[args.len() - 2..], ["--", name], "{args:?}");
+        }
+        assert!(list.user.name().is_none_or(crate::hosts::validate_user));
+    }
+    let notes = lists::clean_notes(parsed.notes);
+    assert!(notes.len() <= lists::MAX_NOTES);
+    for note in &notes {
+        assert!(note.text.chars().count() <= lists::MAX_NOTE_CHARS);
+        assert!(
+            !note.text.chars().any(|c| c.is_control()),
+            "{:?}",
+            note.text
+        );
+    }
+    assert_eq!(
+        lists::clean_notes(notes.clone()),
+        notes,
+        "cleaning twice changes notes"
     );
 }
 

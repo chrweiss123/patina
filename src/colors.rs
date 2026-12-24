@@ -111,20 +111,39 @@ pub static PATINA_LIGHT: Palette = Palette {
     search_match_active: COPPER_LIGHT,
 };
 
+// The active scheme. Tests get one per thread (Patina Dark until a test sets another), so
+// parallel tests cannot disturb each other.
+#[cfg(not(test))]
 static CURRENT: RwLock<Scheme> = RwLock::new(Scheme::PatinaDark);
+#[cfg(test)]
+thread_local! {
+    static CURRENT: RwLock<Scheme> = const { RwLock::new(Scheme::PatinaDark) };
+}
+
+/// Runs `f` with the scheme cell.
+fn with_current<R>(f: impl FnOnce(&RwLock<Scheme>) -> R) -> R {
+    #[cfg(not(test))]
+    return f(&CURRENT);
+    #[cfg(test)]
+    CURRENT.with(f)
+}
 
 /// Sets the active scheme (takes effect on the next redraw).
 pub fn set_scheme(scheme: Scheme) {
-    if let Ok(mut current) = CURRENT.write() {
-        *current = scheme;
-    }
+    with_current(|current| {
+        if let Ok(mut current) = current.write() {
+            *current = scheme;
+        }
+    });
 }
 
 /// The active scheme.
 pub fn scheme() -> Scheme {
-    CURRENT
-        .read()
-        .map_or(Scheme::PatinaDark, |current| *current)
+    with_current(|current| {
+        current
+            .read()
+            .map_or(Scheme::PatinaDark, |current| *current)
+    })
 }
 
 /// The active palette.
@@ -155,6 +174,10 @@ pub const STARTUP_PORTAL_TIMEOUT: Duration = Duration::from_millis(400);
 /// [`scheme_from_known_hints`]). `None` if the desktop gave no usable answer, so that a slow or
 /// failing query never flips the scheme.
 pub fn system_scheme(ask: Ask) -> Option<Scheme> {
+    // Tests never follow the machine's desktop: no answer, as on a system without one.
+    if cfg!(test) {
+        return None;
+    }
     system_scheme_from(
         ask,
         crate::portal::read_color_scheme,
@@ -288,6 +311,10 @@ pub fn scheme_change(active: Scheme, detected: Option<Scheme>) -> Option<Scheme>
 /// than 256 bytes.
 pub(crate) fn gsettings_get(key: &str) -> Option<String> {
     const TIMEOUT: Duration = Duration::from_millis(500);
+    // Tests never ask the machine's desktop (colour scheme, animations).
+    if cfg!(test) {
+        return None;
+    }
     let mut command = Command::new("gsettings");
     command.args(["get", "org.gnome.desktop.interface", key]);
     crate::subprocess::stdout_of(&mut command, TIMEOUT, 256)

@@ -6,25 +6,42 @@ mod anim;
 mod blocks;
 mod boxdraw;
 mod broadcast;
+mod broadcast_app;
+mod broadcast_filter;
+mod broadcast_history;
+mod broadcast_menu;
+mod broadcast_pick;
+mod broadcast_save;
+mod broadcast_saved;
+mod capture;
 mod changelog;
 mod cleantext;
 mod clock;
 mod colors;
+mod compare;
+mod compare_app;
+mod compare_card;
 mod config;
 mod connection;
 mod copyfmt;
 mod crashlog;
 mod divider;
+mod done_notice;
 mod dropdown;
 mod envpath;
 mod extras;
 mod extras_app;
+mod failures;
 mod focus;
 mod fonts;
 mod graphics;
 mod group;
+mod group_app;
 mod guard;
+mod hostcopy;
+mod hostcopy_app;
 mod hostdialog;
+mod hostedit;
 mod hostlinks;
 mod hosts;
 mod hyperlinks;
@@ -32,6 +49,7 @@ mod i18n;
 mod icons;
 mod instance;
 mod keymap;
+mod keyring;
 mod keys;
 mod layouts;
 mod linkcard;
@@ -42,6 +60,7 @@ mod menu;
 mod meter;
 mod meter_app;
 mod mouse_report;
+mod notes_app;
 mod notify;
 mod osc133;
 mod overlay;
@@ -55,6 +74,7 @@ mod panename;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_net;
 mod plugin_rt;
 mod portal;
 mod profile_menu;
@@ -75,7 +95,9 @@ mod settings_meter;
 mod settings_pages;
 mod settings_plugins;
 mod settings_profiles;
+mod settings_selections;
 mod settings_snippets;
+mod settings_transfer;
 mod settings_ui;
 mod shellint;
 mod snippet_card;
@@ -91,15 +113,23 @@ mod tap;
 mod terminal_settings;
 #[cfg(test)]
 mod test_dir;
+#[cfg(test)]
+mod test_env;
+#[cfg(test)]
+mod test_https;
 mod theme;
 mod themefile;
 mod ticker;
 mod tip;
 mod titlebar;
 mod toast;
+mod transfer;
+mod transfer_app;
+mod update_check;
 mod updater;
 mod urlhost;
 mod userhost;
+mod ustar;
 mod view;
 mod whatsnew;
 mod windows;
@@ -424,10 +454,14 @@ struct Pane {
     /// Host the pane is connected to (opened through `open_hosts`; without the
     /// user). `live` is evaluated again from it when the live pattern changes.
     host: Option<String>,
+    /// The user's note about `host`, shown in the header row (see `notes_app.rs`).
+    note: Option<String>,
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
-    /// Left out of its tab's broadcast.
+    /// The broadcast it takes part in (see `broadcast_app.rs`); `None` at the start.
+    ring: Option<broadcast::Ring>,
+    /// Left out of its broadcast (still a member, muted).
     broadcast_excluded: bool,
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
     /// history once per connection).
@@ -443,6 +477,10 @@ struct Pane {
     /// terminal was busy, or the grid was resized): looked at when the tab is shown, and in
     /// the visible tab by a short timer that only runs while a pane is due (`PromptTick`).
     prompt_due: bool,
+    /// A command started with Enter at a prompt without the shell integration's marks: its
+    /// end is the next prompt (see `done_notice.rs`). Such a pane's prompt is followed in a
+    /// hidden tab too.
+    done_watch: Option<done_notice::Watch>,
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
@@ -473,8 +511,6 @@ struct Tab {
     group: Option<group::GroupTag>,
     /// Fixed title for the tab strip (group tabs: "name (1/2)"); otherwise the focused pane decides.
     title: Option<String>,
-    /// Input typed into a pane of this tab goes to all its panes (or all panes of its group).
-    broadcast: bool,
     /// The broadcast input line at the bottom of the tab while it is open.
     input_line: Option<broadcast::InputLine>,
     /// A long command ended here while the tab was in the background (cleared when it is shown).
@@ -495,10 +531,26 @@ struct Tab {
 }
 
 impl Tab {
-    /// Whether the header row of `handle` shows a pill because of the tab: its broadcast
-    /// pill, or the pill of the maximised pane.
-    fn pills_for(&self, handle: pane_grid::Pane) -> bool {
-        self.broadcast || self.panes.maximized() == Some(handle)
+    /// Whether a pane of the tab takes part in a broadcast.
+    fn broadcasting(&self) -> bool {
+        self.panes.iter().any(|(_, pane)| pane.ring.is_some())
+    }
+
+    /// The broadcast the tab shows (header button, input line): that of its focused pane,
+    /// else that of its first member.
+    fn ring(&self) -> Option<broadcast::RingId> {
+        self.panes
+            .get(self.focus)
+            .and_then(|pane| pane.ring)
+            .or_else(|| self.ordered_panes().find_map(|pane| pane.ring))
+            .map(|ring| ring.id)
+    }
+
+    /// The panes in layout order.
+    fn ordered_panes(&self) -> impl Iterator<Item = &Pane> {
+        session_state::leaf_handles(self.panes.layout())
+            .into_iter()
+            .filter_map(|handle| self.panes.get(handle))
     }
 
     fn new(id: TabId, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Self {
@@ -508,7 +560,6 @@ impl Tab {
             focus,
             group: None,
             title: None,
-            broadcast: false,
             input_line: None,
             finished: None,
             pinned: false,
@@ -559,6 +610,12 @@ struct Win {
     menu: Option<menu::State>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
+    /// The broadcast menu at the broadcast button while it is open.
+    broadcast_menu: Option<broadcast_menu::State>,
+    /// The card that chooses the panes of a broadcast, while it is open.
+    broadcast_pick: Option<broadcast_pick::State>,
+    /// A card of the broadcast ("Save selection…"), while it is open.
+    broadcast_card: Option<broadcast_app::Card>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
     /// A tab pressed or dragged with the mouse.
@@ -569,6 +626,8 @@ struct Win {
     tab_rename: Option<(TabId, RenameState)>,
     /// The question before protected tabs are closed.
     pending_close: Option<tabmenu::PendingClose>,
+    /// The question before a group action ends running connections (see `group_app.rs`).
+    pending_group: Option<group::PendingGroup>,
     /// A pane being moved by its name (pressed, or dragged past the threshold).
     pane_drag: Option<panedrag::Drag>,
     window_width: f32,
@@ -614,6 +673,8 @@ struct Win {
     all_search: Option<allsearch::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
+    /// The open overview of failed connections, otherwise `None`.
+    failures: Option<failures::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -650,11 +711,15 @@ impl Win {
             active: 0,
             menu: None,
             profile_menu: None,
+            broadcast_menu: None,
+            broadcast_pick: None,
+            broadcast_card: None,
             hovered_tab: None,
             tab_drag: None,
             tab_menu: None,
             tab_rename: None,
             pending_close: None,
+            pending_group: None,
             pane_drag: None,
             window_width: scaled_size(INITIAL_SIZE).width,
             normal_size: None,
@@ -678,6 +743,7 @@ impl Win {
             palette: None,
             all_search: None,
             whats_new: None,
+            failures: None,
             anims: anim::Anims::new(false),
             anim_seen: AnimSeen::default(),
             focused: true,
@@ -729,6 +795,8 @@ struct App {
     /// Version installed by this instance. The running binary still reports the
     /// old version, so offers not newer than this one are not shown again.
     update_installed: Option<String>,
+    /// "Check for updates now" in the settings (survives closing the dialog during a check).
+    update_check: update_check::ManualCheck,
     /// The desktop's scheme as last asked, for panes whose profile says "follow the system"
     /// while the window itself does not (`None`: not asked yet).
     system_scheme: Option<colors::Scheme>,
@@ -809,6 +877,18 @@ struct App {
     /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
     applied_keys: Option<std::collections::BTreeMap<String, String>>,
     next_group_id: group::GroupId,
+    /// The id of the next broadcast (see `broadcast_app.rs`).
+    next_ring: u64,
+    /// Click mode of the broadcast selection, in all windows (see `broadcast_pick.rs`).
+    pick_click: Option<broadcast_pick::Clicks>,
+    /// The saved broadcast selections and their file (see `broadcast_saved.rs`).
+    selections: broadcast_saved::Store,
+    /// The patterns typed for a broadcast in its selection, to prefill "Save selection…".
+    ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
+    /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
+    broadcast_history: broadcast_history::History,
+    /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
+    compare: compare_app::Compare,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -823,10 +903,18 @@ struct App {
     notifier: Arc<dyn notify::Runner>,
     /// When notifications were sent last.
     notify_rate: notify::RateState,
+    /// The endings the notice that a long command ended stands for (see `done_notice.rs`).
+    done_batch: Option<done_notice::Batch>,
     /// Tests only: the program started for a host launch instead of ssh/tsh,
     /// after the command was built and validated as usual.
     #[cfg(test)]
     launch_program: Option<Shell>,
+    /// The host connections that failed (memory only, see `failures.rs`).
+    failures: failures::Failures,
+    /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
+    host_notes: Arc<hosts::lists::Notes>,
+    /// Export and import of the settings (see `transfer_app.rs`).
+    transfer: transfer_app::State,
 }
 
 /// The state the animations were last started from.
@@ -870,6 +958,8 @@ enum Message {
     UpdateDismiss,
     /// Result of the installation (version or error text).
     UpdateFinished(Result<String, String>),
+    /// Result of "Check for updates now" in the settings.
+    UpdateCheckDone(Result<Option<updater::Available>, String>),
     /// Event from a session.
     Term(PaneId, TermEvent),
     /// Message from a view.
@@ -886,6 +976,14 @@ enum Message {
     Title(titlebar::Event),
     /// A choice in (or a click outside) the menu of profiles at the "+" button.
     ProfileMenu(profile_menu::Message),
+    /// A choice in (or a click outside) the broadcast menu at the broadcast button.
+    BroadcastMenu(broadcast_menu::Message),
+    /// A message of the card that chooses the panes of a broadcast.
+    BroadcastPick(broadcast_pick::Msg),
+    /// A message of a broadcast card ("Save selection…", the comparison's result).
+    BroadcastCard(broadcast_app::CardMsg),
+    /// The comparison of a broadcast command's outputs (ticks, the background result).
+    Compare(compare_app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -907,6 +1005,8 @@ enum Message {
     TabMenu(tabmenu::Message),
     /// The answer to the question before protected tabs are closed.
     CloseConfirm(tabmenu::CloseMsg),
+    /// The answer to the question before a group action ends running connections.
+    GroupConfirm(tabmenu::CloseMsg),
     /// A mouse button went down while a tab is renamed: did the field keep the focus?
     TabRenameClick,
     /// The text field that has the keyboard focus after that click.
@@ -923,6 +1023,8 @@ enum Message {
     PaneRestore,
     /// The "REC" pill of a pane was clicked: stop recording its output.
     RecordingStop(PaneId),
+    /// The `user@host` pill of a pane was clicked: copy its host name.
+    CopyPromptHost(PaneId),
     /// New window size.
     WindowResized(Size),
     /// Is the window maximised?
@@ -972,6 +1074,8 @@ enum Message {
     HostDialog(hostdialog::Msg),
     /// Message from the host quick picker.
     Picker(picker::Msg),
+    /// The host notes were read again (see `notes_app.rs`).
+    HostNotes(Arc<hosts::lists::Notes>),
     /// Message from the command palette.
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
@@ -989,10 +1093,14 @@ enum Message {
     SnippetScope(snippet_scope::Msg),
     /// Message from the "What's new" card.
     WhatsNew(whatsnew::Msg),
+    /// Message from the overview of failed connections.
+    Failures(failures::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
+    /// A finished export or import of the settings (see `transfer_app.rs`).
+    Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
     /// Frame tick while a transition is in flight.
@@ -1005,6 +1113,8 @@ enum Message {
     ToastTick,
     /// A click on the short hint of the window.
     ToastDismiss,
+    /// A click on the notice that a long command ended: shows its pane.
+    ToastJump(PaneId),
     /// Time to end the flashes of the visual bell that are over.
     BellTick,
     /// Time to look whether the pointer rested on a pane long enough to focus it.
@@ -1018,7 +1128,7 @@ enum Message {
     /// The system's animation setting (`None`: no answer).
     SystemAnimations(Option<bool>),
     /// A command finished in a pane (needs the shell integration): what ran, how it ended
-    /// and how long it took. Long ones out of sight notify (see `notify.rs`).
+    /// and how long it took. Long ones out of sight notify (see `done_notice.rs`).
     CommandFinished {
         pane: PaneId,
         info: blocks::FinishedBlock,
@@ -1308,6 +1418,8 @@ impl App {
             mut settings,
             mut notices,
         } = report;
+        // The config file had no problem: its settings are the user's, not defaults in its place.
+        let config_clean = notices.is_empty();
         // The snippets live in their own file next to the config file (none without one: tests).
         let snippets_path = config_path.as_deref().map(snippets::path_beside);
         let themes_dir = config_path.as_deref().map(themefile::beside);
@@ -1341,6 +1453,18 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
+        // The saved broadcast selections (their own file next to the config file).
+        let (selections, selection_notices) =
+            broadcast_saved::Store::open(broadcast_saved::default_path());
+        notices.extend(selection_notices);
+        // The broadcast history: in memory, from its file only if the setting asks for one.
+        let (broadcast_history, history_notices) = broadcast_history::History::open(
+            broadcast_history::default_path(),
+            settings.broadcast.history_file,
+            config_clean,
+        );
+        notices.extend(history_notices);
+        notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
@@ -1364,6 +1488,7 @@ impl App {
             update: UpdateState::Idle,
             update_dismissed: None,
             update_installed: None,
+            update_check: update_check::ManualCheck::Idle,
             system_scheme: None,
             // Tests must never write into the real documents folder: they set their own.
             recording_env: if cfg!(test) {
@@ -1408,6 +1533,12 @@ impl App {
             focus_reported: None,
             applied_keys: None,
             next_group_id: 1,
+            next_ring: 1,
+            pick_click: None,
+            selections,
+            ring_patterns: HashMap::new(),
+            broadcast_history,
+            compare: compare_app::Compare::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -1419,8 +1550,12 @@ impl App {
             #[cfg(test)]
             notifier: Arc::new(notify::tests::Recorder::default()),
             notify_rate: notify::RateState::default(),
+            done_batch: None,
             #[cfg(test)]
             launch_program: None,
+            failures: failures::Failures::default(),
+            host_notes: Arc::new(notes_app::read()),
+            transfer: transfer_app::State::new(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -1975,10 +2110,20 @@ impl App {
         let Some(pane) = self.spawn_profile(size, cwd, profile.as_deref(), false, false) else {
             return;
         };
+        self.split_in(axis, pane);
+    }
+
+    /// Puts `pane` beside the focused pane and focuses it. It joins the broadcast of the tab or
+    /// group the focused pane takes part in (never a ring of picked panes).
+    fn split_in(&mut self, axis: Axis, pane: Pane) {
+        let (id, ring) = (pane.id, self.focused().ring.filter(|ring| ring.whole));
         let tab = self.tab_mut();
         let focus = tab.focus;
         if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
             self.set_focus(handle);
+            if ring.is_some() {
+                self.set_ring(&[id], ring);
+            }
         }
     }
 
@@ -2044,6 +2189,8 @@ impl App {
                 tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
             }
         }
+        // Its tab may have lost its last broadcasting pane (and with it its input line).
+        self.prune_input_lines();
         Task::none()
     }
 
@@ -2054,7 +2201,7 @@ impl App {
         self.w.pane_drag = None;
         let metrics = self.metrics;
         let tab = self.tab_mut();
-        let (broadcasting, focus) = (tab.broadcast, tab.focus);
+        let focus = tab.focus;
         let before = tab.panes.maximized();
         if panelayout::toggle_maximise(&mut tab.panes, focus) == panelayout::Maximise::Unchanged {
             return;
@@ -2063,8 +2210,8 @@ impl App {
         // The "maximised" pill adds or removes the header row of unnamed panes.
         for handle in [before, after].into_iter().flatten() {
             if let Some(pane) = tab.panes.get_mut(handle) {
-                let had_strip = pane.has_strip(broadcasting || before == Some(handle));
-                pane.strip_changed(had_strip, broadcasting || after == Some(handle), metrics);
+                let had_strip = pane.has_strip(before == Some(handle));
+                pane.strip_changed(had_strip, after == Some(handle), metrics);
             }
         }
         tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
@@ -2165,46 +2312,6 @@ impl App {
         }
     }
 
-    /// A command ended in pane `id`: a long one that nobody sees marks its tab and sends a
-    /// notification (the pane is hidden by another tab or a maximised pane, or the window
-    /// has no focus).
-    fn command_finished(&mut self, id: PaneId, info: &blocks::FinishedBlock) {
-        let Some((index, handle)) = self.locate(id) else {
-            return;
-        };
-        let tab = &self.w.tabs[index];
-        // A pane that shows a remote host (ssh/tsh) gets neither notification nor tab marker: the remote
-        // program can send any OSC 133 sequence and so make up a "finished command" with a text of its
-        // own, which would reach the desktop. (Every pane that was started through the host picker counts.)
-        if tab
-            .panes
-            .get(handle)
-            .is_some_and(|pane| pane.launch.is_some())
-        {
-            return;
-        }
-        let settings = &self.settings.notifications;
-        let active = index == self.w.active;
-        let visible = active && tab.panes.maximized().is_none_or(|shown| shown == handle);
-        let name = tab.panes.get(handle).and_then(|pane| pane.name.as_deref());
-        let ctx = notify::Context {
-            pane: id,
-            pane_name: name,
-            pane_visible: visible,
-            window_focused: self.w.focused,
-            now: Instant::now(),
-        };
-        let mark = notify::tab_mark(settings, info, active);
-        let notification = notify::should_notify(settings, info, &ctx, &mut self.notify_rate);
-        if let Some(mark) = mark {
-            let tab = &mut self.w.tabs[index];
-            tab.finished = Some(notify::TabMark::merged(tab.finished, mark));
-        }
-        if let Some(notification) = notification {
-            self.notifier.send(notify::notify_argv(&notification));
-        }
-    }
-
     /// Switches cyclically by `delta` tabs.
     fn step_tab(&mut self, delta: isize) {
         let count = self.w.tabs.len() as isize;
@@ -2297,6 +2404,8 @@ impl App {
         }
         // Its shells end with it.
         drop(self.detach_tab(index));
+        // Broadcasts it alone took part in are forgotten.
+        self.prune_input_lines();
         Task::none()
     }
 
@@ -2389,7 +2498,7 @@ impl App {
             Bar::NewTab => self.new_tab(),
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
-            Bar::ToggleBroadcast => self.toggle_broadcast(self.w.active),
+            Bar::ToggleBroadcast => return self.open_broadcast_menu(),
             Bar::OpenSearch => return self.open_search(),
             Bar::BarPress => {
                 let now = Instant::now();
@@ -2490,6 +2599,29 @@ impl App {
         self.w.key == self.current
     }
 
+    /// Takes the keyboard focus from the text fields, when the acting window may (see
+    /// `takes_text_focus`): fields of a window in the background have no focus to give away.
+    fn release_if_text_focused(&self) -> Task<Message> {
+        if self.takes_text_focus() {
+            focus::release_text()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Before a card or question opens over the acting window: its menus, a tab drag, the tab
+    /// rename (applied), the palette, the search in all panes and the host picker close.
+    fn close_for_card(&mut self) {
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.tab_menu = None;
+        self.w.tab_drag = None;
+        self.finish_tab_rename(true);
+        self.w.palette = None;
+        self.w.all_search = None;
+        self.w.picker = None;
+    }
+
     /// The smallest window size follows the interface scale (the header bar needs
     /// its width); a changed scale also asks the window to grow if it became too small.
     fn sync_window_limits(&self, scale_before: f32) -> Task<Message> {
@@ -2542,6 +2674,9 @@ impl App {
         // The host picker is modal: its search field keeps the focus.
         if let Some(picker) = &self.w.picker {
             return Some(picker.search_id.clone());
+        }
+        if let Some(pick) = &self.w.broadcast_pick {
+            return Some(pick.filter_id.clone());
         }
         if let Some(palette) = &self.w.palette {
             return Some(palette.input_id.clone());
@@ -2598,6 +2733,7 @@ impl App {
                 self.w.toast = None;
                 return Task::none();
             }
+            Message::ToastJump(pane) => return self.toast_jump(pane),
             // Nothing to change: the redraw after it ends the flashes that are over (see
             // `extras_app::flashing`), and the timer stops with the last one.
             Message::BellTick => return Task::none(),
@@ -2665,12 +2801,14 @@ impl App {
             Message::Minimised(answer) => {
                 if let Some(minimised) = answer {
                     self.w.minimised = minimised && !self.w.focused;
+                    self.show_held_notice();
                 }
                 return Task::none();
             }
             Message::WindowFocus(focused) => {
                 if focused {
                     self.w.minimised = false;
+                    self.show_held_notice();
                 }
                 self.set_window_focus(focused);
                 // Switching to another app leaves everything as it is, without a fade; a tab
@@ -2721,14 +2859,17 @@ impl App {
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
+            Message::HostNotes(notes) => self.set_host_notes(&notes),
             Message::Palette(message) => return self.palette_message(message),
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
+            Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
+            Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
@@ -2737,6 +2878,7 @@ impl App {
                 self.reload_settings();
                 self.reload_snippets();
                 self.reload_layouts();
+                self.reload_selections();
                 return self.sync_plugins_setting();
             }
             Message::NoticesDismiss => {
@@ -2771,6 +2913,7 @@ impl App {
                     && !installed
                 {
                     self.update = UpdateState::Available(available);
+                    self.update_check_follow_banner();
                 }
                 return Task::none();
             }
@@ -2782,6 +2925,7 @@ impl App {
                     return Task::none();
                 }
                 self.update = UpdateState::Installing(available.clone());
+                self.update_check_follow_banner();
                 return Task::perform(
                     async move {
                         let version = available.version.clone();
@@ -2803,6 +2947,7 @@ impl App {
                     }
                     _ => self.update = UpdateState::Idle,
                 }
+                self.update_check_follow_banner();
                 return Task::none();
             }
             Message::UpdateFinished(result) => {
@@ -2813,6 +2958,11 @@ impl App {
                     }
                     Err(error) => UpdateState::Failed(error),
                 };
+                self.update_check_follow_banner();
+                return Task::none();
+            }
+            Message::UpdateCheckDone(result) => {
+                self.update_check_done(result);
                 return Task::none();
             }
             Message::Term(id, event) => {
@@ -2859,7 +3009,7 @@ impl App {
                 } else {
                     None
                 };
-                let pills = self.w.tabs[index].pills_for(handle);
+                let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
                 let show_user_host = self.settings.terminal.highlight_user_host;
                 let tab_progress = self.settings.extras.tab_progress;
                 let metrics = self.metrics;
@@ -2885,13 +3035,16 @@ impl App {
                         pane.session.set_remote(pane.launch.is_some());
                         // The prompt's user@host: it only colours and fills the header row.
                         // A hidden tab's panes catch up when it is shown (`tab_shown`).
+                        // (A pane that waits for a command's end follows it in a hidden tab
+                        // too, see `done_notice.rs`.)
                         if show_user_host {
-                            if index == self.w.active {
-                                pane.follow_prompt(pills, metrics);
+                            if index == self.w.active || pane.done_watch.is_some() {
+                                pane.follow_prompt(maximised, metrics);
                             } else {
                                 pane.prompt_due = true;
                             }
                         }
+                        let prompt_back = pane.prompt_back(Instant::now());
                         // A pane in a tab that is not shown is neither drawn nor searched now;
                         // `tab_shown` catches up when its tab comes back.
                         if index == self.w.active {
@@ -2919,6 +3072,9 @@ impl App {
                                 })
                             })
                             .collect();
+                        if let Some(duration) = prompt_back {
+                            self.prompt_ended(pane_id, duration);
+                        }
                         if !finished.is_empty() {
                             return Task::batch(finished);
                         }
@@ -3008,6 +3164,9 @@ impl App {
                 if self.w.pending_close.is_some() {
                     return self.close_confirm_key(&key, modifiers);
                 }
+                if self.w.pending_group.is_some() {
+                    return self.group_confirm_key(&key, modifiers);
+                }
                 // Input of the settings dialog's own fields (including the Escape that
                 // only leaves a field); nothing for the terminal behind it.
                 if self.settings_here() {
@@ -3030,6 +3189,9 @@ impl App {
                 if self.w.whats_new.is_some() {
                     return self.whats_new_key(&key, modifiers);
                 }
+                if self.w.failures.is_some() {
+                    return self.failures_key(&key, modifiers);
+                }
                 // The "Open hosts" dialog: its fields take the keys; Escape (which a text
                 // field captures) still cancels the dialog.
                 if self.w.host_dialog.is_some() {
@@ -3045,9 +3207,19 @@ impl App {
                     }
                     return Task::none();
                 }
+                // So are a broadcast card's (Enter saved already).
+                if self.w.broadcast_card.is_some() {
+                    return self.broadcast_card_key(&key, modifiers);
+                }
                 // Keys the picker's fields took (typing, Escape) never reach a shell.
                 if self.w.picker.is_some() {
                     return self.picker_key(&key, modifiers, text.as_deref(), true);
+                }
+                if self.w.broadcast_pick.is_some() {
+                    return self.broadcast_pick_key(&key, modifiers, text.as_deref(), true);
+                }
+                if self.pick_click.is_some() {
+                    return self.click_mode_key(&key, modifiers, text.as_deref());
                 }
                 if self.w.palette.is_some() {
                     return self.palette_key(&key, modifiers, text.as_deref(), true);
@@ -3058,9 +3230,15 @@ impl App {
                 if self.w.pending_paste.is_some() {
                     return self.paste_confirmation_key(&key, modifiers);
                 }
+                // The broadcast menu's own keys still choose and move, should a text field
+                // have kept the focus (its Enter does not send the input line meanwhile).
+                if let Some(task) = self.broadcast_menu_key(&key, modifiers) {
+                    return task;
+                }
                 // An open context menu closes first (Escape only closes the menu).
                 if self.w.menu.take().is_some()
                     || self.w.profile_menu.take().is_some()
+                    || self.w.broadcast_menu.take().is_some()
                     || self.w.tab_menu.take().is_some()
                 {
                     return Task::none();
@@ -3101,7 +3279,14 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
-                self.command_finished(pane, &info);
+                if let Some(duration) = info.duration {
+                    let ended = done_notice::Ended {
+                        exit: info.exit,
+                        duration,
+                        source: done_notice::Source::Marks,
+                    };
+                    self.long_command_ended(pane, ended, Some(&info));
+                }
             }
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
@@ -3121,13 +3306,18 @@ impl App {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
                 if self.w.picker.is_some()
+                    || self.w.broadcast_pick.is_some()
+                    || self.w.broadcast_card.is_some()
+                    || self.pick_click.is_some()
                     || self.w.palette.is_some()
                     || self.w.all_search.is_some()
                     || self.w.whats_new.is_some()
+                    || self.w.failures.is_some()
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
                     || self.w.pending_close.is_some()
+                    || self.w.pending_group.is_some()
                     || self.w.host_dialog.is_some()
                     || self.w.snippet_card.is_some()
                     || self.w.link_confirm.is_some()
@@ -3143,6 +3333,7 @@ impl App {
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
+            Message::GroupConfirm(answer) => return self.group_confirm_message(answer),
             Message::TabRenameClick => {
                 return iced::advanced::widget::operate(focus::focused_text_field())
                     .map(Message::TabRenameFocus);
@@ -3182,6 +3373,7 @@ impl App {
             }
             Message::PaneRestore => self.toggle_maximise(),
             Message::RecordingStop(id) => return self.stop_recording(id),
+            Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.w.window_width = size.width;
                 self.w.window_height = size.height;
@@ -3211,6 +3403,10 @@ impl App {
             }
             Message::Menu(message) => return self.menu_message(message),
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
+            Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
+            Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
+            Message::BroadcastCard(message) => return self.broadcast_card_message(message),
+            Message::Compare(message) => return self.compare_message(message),
         }
         Task::none()
     }
@@ -3343,7 +3539,7 @@ impl App {
             Action::OpenSettings => self.open_settings(),
             Action::OpenHostList => return self.open_host_dialog(),
             Action::OpenSnippets => return self.open_snippets(),
-            Action::ToggleBroadcast => self.toggle_broadcast(self.w.active),
+            Action::ToggleBroadcast => return self.open_broadcast_menu(),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
@@ -3370,7 +3566,6 @@ impl App {
         }
         let mut state = Self::pane_menu(
             self.focused(),
-            self.tab().broadcast,
             iced::Point::ORIGIN,
             None,
             self.menu_copy_extras(),
@@ -3379,15 +3574,15 @@ impl App {
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
         self.w.profile_menu = None;
+        self.w.broadcast_menu = None;
         self.w.tab_menu = None;
         Task::none()
     }
 
-    /// The context menu of `pane` (in a tab that is `broadcasting` or not) at `position`,
-    /// with the entries of the command `block` under the pointer, if any.
+    /// The context menu of `pane` at `position`, with the entries of the command `block` under
+    /// the pointer, if any. "Exclude from broadcast" is there for a member of a broadcast.
     fn pane_menu(
         pane: &Pane,
-        broadcasting: bool,
         position: iced::Point,
         block: Option<menu::BlockRef>,
         copy: Option<menu::CopyExtras>,
@@ -3396,7 +3591,7 @@ impl App {
         menu::State {
             position,
             can_copy: pane.session.has_copyable_selection(),
-            broadcast: broadcasting.then_some((id, pane.broadcast_excluded)),
+            broadcast: pane.ring.is_some().then_some((id, pane.broadcast_excluded)),
             recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
             block,
             block_only: false,
@@ -3453,11 +3648,13 @@ impl App {
     /// The open input field `refocus_open_field` gives the focus back to.
     fn open_field(&self) -> Option<&iced::widget::Id> {
         let pane = self.focused();
+        // Only a line that is shown: a tab that stopped broadcasting has none.
         let line = self
             .w
             .input_line_focused
-            .then(|| self.tab().input_line.as_ref().map(|line| &line.id))
-            .flatten();
+            .then(|| self.tab())
+            .filter(|tab| tab.broadcasting())
+            .and_then(|tab| tab.input_line.as_ref().map(|line| &line.id));
         self.w
             .tab_rename
             .as_ref()
@@ -3559,6 +3756,7 @@ impl App {
     /// Opens the menu of profiles below the "+" button.
     fn open_profile_menu(&mut self) {
         self.w.menu = None;
+        self.w.broadcast_menu = None;
         self.w.input_line_focused = false;
         let origin = titlebar::profile_menu_origin(&self.strip());
         self.w.profile_menu = Some(
@@ -3608,9 +3806,12 @@ impl App {
     fn dialog_open(&self) -> bool {
         self.settings_here()
             || self.w.pending_close.is_some()
+            || self.w.pending_group.is_some()
             || self.w.host_dialog.is_some()
             || self.w.snippet_card.is_some()
+            || self.w.broadcast_card.is_some()
             || self.w.whats_new.is_some()
+            || self.w.failures.is_some()
             || self.w.link_confirm.is_some()
             || self.w.snippet_scope_confirm.is_some()
             || self.w.pending_paste.is_some()
@@ -3635,7 +3836,10 @@ impl App {
         }
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
-            self.settings_dialog = Some(settings_ui::State::new());
+            let mut dialog = settings_ui::State::new();
+            dialog.selections.open(&self.selections.list);
+            self.settings_dialog = Some(dialog);
+            self.update_check = self.update_check.reopened();
         }
         let context = self.snippet_context();
         if let Some(dialog) = &mut self.settings_dialog {
@@ -3644,10 +3848,60 @@ impl App {
         self.plugin_page_refresh();
     }
 
+    /// "Check for updates now": one check, also with the automatic check switched off.
+    /// `allowed` is `updater::enabled()` (off in debug builds and with `PATINA_NO_UPDATE=1`).
+    /// The task only reaches the network when it runs.
+    fn start_update_check(&mut self, allowed: bool) -> Task<Message> {
+        if !allowed || self.update_check == update_check::ManualCheck::Checking {
+            return Task::none();
+        }
+        self.update_check = update_check::ManualCheck::Checking;
+        Task::perform(
+            async {
+                updater::blocking(updater::check)
+                    .await
+                    .and_then(|result| result)
+            },
+            Message::UpdateCheckDone,
+        )
+    }
+
+    /// The manual check is done: its result on the General page. A newer version also opens
+    /// the banner (the check was asked for): even after "Later" for it, and in place of a
+    /// failed update or an installed older version, but not while an update is being installed.
+    fn update_check_done(&mut self, result: Result<Option<updater::Available>, String>) {
+        let check = update_check::finished(result, self.update_installed.as_deref());
+        if let update_check::ManualCheck::Found(available) = &check {
+            let replace = match &self.update {
+                UpdateState::Installing(_) => false,
+                UpdateState::Installed(version) => updater::is_newer(&available.version, version),
+                UpdateState::Idle | UpdateState::Available(_) | UpdateState::Failed(_) => true,
+            };
+            if replace {
+                self.update_dismissed = None;
+                self.update = UpdateState::Available(available.clone());
+            }
+        }
+        self.update_check = check;
+        self.update_check_follow_banner();
+    }
+
+    /// The banner changed: the result line of the manual check points to "Update now" only
+    /// while the banner offers that version.
+    fn update_check_follow_banner(&mut self) {
+        let offered = match &self.update {
+            UpdateState::Available(available) => Some(available),
+            _ => None,
+        };
+        self.update_check = self
+            .update_check
+            .follow_banner(offered, self.update_installed.as_deref());
+    }
+
     /// The focused pane for the preview "Matches the current pane" on the snippets page.
     fn snippet_context(&self) -> settings_snippets::PaneContext {
         let pane = self.focused();
-        let target = self.scope_target(self.w.active, pane);
+        let target = self.scope_target(self.tab(), pane);
         settings_snippets::PaneContext {
             label: target
                 .hosts
@@ -3674,8 +3928,14 @@ impl App {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y },
             )
         });
-        // The Plugins page shows the application's plugins (after it was chosen, too).
+        let saved_notes = dialog.hosts.take_saved_notes();
+        // The Plugins page shows the application's plugins (after it was chosen, too), the
+        // Export & Import page what the application did.
         self.plugin_page_refresh();
+        self.transfer_page_refresh();
+        if let Some(notes) = saved_notes {
+            self.set_host_notes(&hosts::lists::Notes::new(&notes));
+        }
         let task = match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
             settings_ui::Outcome::Close => self.close_settings(),
@@ -3685,8 +3945,13 @@ impl App {
                 task
             }
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
+            settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
+            settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
         };
-        Task::batch([task, reveal])
+        // The Plugins page asks the keyring where the tokens stand when it shows up.
+        let tokens = self.plugin_token_check();
+        Task::batch([task, reveal, tokens])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -3817,6 +4082,10 @@ impl App {
         if self.w.pending_close.is_some() {
             return self.close_confirm_key(key, modifiers);
         }
+        // So is the question before a group action ends connections: Enter and Escape cancel.
+        if self.w.pending_group.is_some() {
+            return self.group_confirm_key(key, modifiers);
+        }
         if self.settings_here() {
             return self.dialog_key(key, modifiers, text);
         }
@@ -3836,6 +4105,10 @@ impl App {
         if self.w.whats_new.is_some() {
             return self.whats_new_key(key, modifiers);
         }
+        // So is the overview of failed connections: Esc closes it.
+        if self.w.failures.is_some() {
+            return self.failures_key(key, modifiers);
+        }
         if self.w.host_dialog.is_some() {
             return self.host_dialog_key(key, modifiers);
         }
@@ -3843,9 +4116,22 @@ impl App {
         if self.w.snippet_card.is_some() {
             return self.snippet_card_key(key, modifiers);
         }
+        // And a broadcast card: Escape cancels, Tab moves between its fields.
+        if self.w.broadcast_card.is_some() {
+            return self.broadcast_card_key(key, modifiers);
+        }
+        // Click mode of the broadcast selection: Enter applies, Escape cancels, the tabs can
+        // be switched; no key reaches a shell.
+        if self.pick_click.is_some() {
+            return self.click_mode_key(key, modifiers, text);
+        }
         // The host picker is modal as well: nothing reaches a shell.
         if self.w.picker.is_some() {
             return self.picker_key(key, modifiers, text, false);
+        }
+        // So is the card that chooses the panes of a broadcast.
+        if self.w.broadcast_pick.is_some() {
+            return self.broadcast_pick_key(key, modifiers, text, false);
         }
         // So is the command palette.
         if self.w.palette.is_some() {
@@ -3874,6 +4160,9 @@ impl App {
         if let Some(task) = self.profile_menu_key(key, modifiers) {
             return task;
         }
+        if let Some(task) = self.broadcast_menu_key(key, modifiers) {
+            return task;
+        }
         if let Some(task) = self.tab_menu_key(key, modifiers) {
             return task;
         }
@@ -3898,6 +4187,10 @@ impl App {
             && (self.w.profile_menu.take().is_some() || self.w.tab_menu.take().is_some())
         {
             return Task::none();
+        }
+        // The broadcast menu took the iced focus from the input line: the line gets it back.
+        if !is_modifier && self.w.broadcast_menu.take().is_some() {
+            return self.refocus_open_field().unwrap_or_else(Task::none);
         }
         // The name field of a tab: Enter keeps the name, Escape the old one.
         if let Some(task) = self.tab_rename_key(key) {
@@ -3994,6 +4287,7 @@ impl App {
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
         self.sync_meter();
+        self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
         let size = self.settings.appearance.font_size;
@@ -4259,6 +4553,11 @@ impl App {
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.layouts.list = layouts;
+                // A value the file lost to a problem falls back to its default: the history
+                // file then only stops being written (`apply_settings` changes nothing more).
+                if !self.config_notices.is_empty() {
+                    self.sync_history_file(false);
+                }
                 if self.follow_profile_renames(&old.profiles.list) {
                     let _ = self.save_layouts();
                 }
@@ -4505,15 +4804,13 @@ impl App {
             let _ = self.update_search(id, SearchMsg::Close);
         }
         let metrics = self.metrics;
-        let broadcasting = self.tab().pills_for(self.tab().focus);
-        let pane = self.focused_mut();
-        let had_strip = pane.has_strip(broadcasting);
-        let rename = pane
-            .rename
-            .get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
-        let focus = iced::widget::operation::focus(rename.id.clone());
-        pane.strip_changed(had_strip, broadcasting, metrics);
-        focus
+        let maximised = self.tab().panes.maximized() == Some(self.tab().focus);
+        self.focused_mut().change_strip(maximised, metrics, |pane| {
+            let rename = pane
+                .rename
+                .get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
+            iced::widget::operation::focus(rename.id.clone())
+        })
     }
 
     /// Keys of the rename input; `None` if the key does not belong to it.
@@ -4554,20 +4851,20 @@ impl App {
     /// (empty text clears the name).
     fn finish_rename(&mut self, id: PaneId, apply: bool) {
         let metrics = self.metrics;
-        let broadcasting = self
+        let maximised = self
             .locate(id)
-            .is_some_and(|(index, handle)| self.w.tabs[index].pills_for(handle));
+            .is_some_and(|(index, handle)| self.w.tabs[index].panes.maximized() == Some(handle));
         let Some(pane) = self.pane_mut(id) else {
             return;
         };
-        let had_strip = pane.has_strip(broadcasting);
+        let had_strip = pane.has_strip(maximised);
         let Some(rename) = pane.rename.take() else {
             return;
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
         }
-        pane.strip_changed(had_strip, broadcasting, metrics);
+        pane.strip_changed(had_strip, maximised, metrics);
     }
 
     /// The rename input only lives in the focused pane of the visible tab; it is applied
@@ -4591,6 +4888,10 @@ impl App {
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
         };
+        // In click mode a click chooses the pane: nothing of the mouse reaches it.
+        if self.pick_click.is_some() && !matches!(event, ViewEvent::Resized(_)) {
+            return Task::none();
+        }
         match event {
             ViewEvent::PointerEntered => {
                 self.pointer_entered(id);
@@ -4626,7 +4927,6 @@ impl App {
         let copy_on_select = self.copy_on_select();
         let strip = self.strip_prompts();
         let copy_extras = self.menu_copy_extras();
-        let broadcasting = self.w.tabs[index].broadcast;
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -4709,13 +5009,7 @@ impl App {
             ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
-                self.w.menu = Some(Self::pane_menu(
-                    pane,
-                    broadcasting,
-                    position,
-                    block,
-                    copy_extras,
-                ));
+                self.w.menu = Some(Self::pane_menu(pane, position, block, copy_extras));
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -4786,7 +5080,7 @@ impl App {
                     .search
                     .as_ref()
                     .map_or(search::Highlight::NONE, SearchState::highlight),
-                excluded: tab.broadcast && pane.broadcast_excluded,
+                excluded: pane.ring.is_some() && pane.broadcast_excluded,
                 running: pane.status.is_running(),
                 blocks: pane.session.blocks(),
                 images: pane.session.images(),
@@ -4816,10 +5110,18 @@ impl App {
             .map(move |event| Message::View(id, event));
             // The header row (pills, name) only exists with a name, a live mark, a
             // broadcast or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip(tab.broadcast || maximized) {
-                let broadcast = tab.broadcast.then(|| {
-                    Element::from(broadcast::badge(id, pane.broadcast_excluded))
-                        .map(Message::Broadcast)
+            let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
+                let broadcast = pane.ring.is_some().then(|| {
+                    let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
+                        .map(Message::Broadcast);
+                    // A pane whose output differed in the last comparison says so beside it.
+                    match self.compare_mark(id) {
+                        Some(mark) => iced::widget::row![badge, mark]
+                            .spacing(theme::dim::space_xs())
+                            .align_y(iced::Alignment::Center)
+                            .into(),
+                        None => badge,
+                    }
                 });
                 let strip = panename::strip(
                     panename::Strip {
@@ -4840,6 +5142,8 @@ impl App {
                             .prompt
                             .header(&self.settings.broadcast.live_pattern, pane.live)
                             .filter(|_| show_user_host),
+                        copy_host: Some(Message::CopyPromptHost(id)),
+                        note: pane.note.as_deref(),
                     },
                     move |msg| Message::Rename(id, msg),
                 );
@@ -4864,7 +5168,7 @@ impl App {
             // canvas out of the dividers' grab zones (see divider.rs). The border
             // and glow show the state: focused (verdigris), broadcasting (copper),
             // left out of a broadcast (dimmed). A lone pane has no focus frame.
-            let kind = if tab.broadcast {
+            let kind = if pane.ring.is_some() {
                 if pane.broadcast_excluded {
                     PaneKind::Excluded
                 } else if focused && !single {
@@ -4924,6 +5228,16 @@ impl App {
                 }
                 None => content,
             };
+            // Click mode of the broadcast selection: the click chooses the pane.
+            let content: Element<'_, Message> = match &self.pick_click {
+                Some(clicks) => {
+                    let chosen = clicks.chosen.contains(&id);
+                    let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
+                        .map(Message::BroadcastPick);
+                    stack![content, overlay].into()
+                }
+                None => content,
+            };
             pane_grid::Content::new(content)
         })
         .width(Length::Fill)
@@ -4979,10 +5293,29 @@ impl App {
         } else {
             grid
         };
-        let grid: Element<'_, Message> = match tab.input_line.as_ref().filter(|_| tab.broadcast) {
-            Some(line) => {
-                let panes = win.input_targets(Origin::InputLine(tab.id)).len();
-                let bar = Element::from(broadcast::input_bar(line, panes)).map(Message::Broadcast);
+        // The members of the visible tab's broadcast, walked once for the input line and the
+        // header bar.
+        let members: Option<Vec<&Pane>> = tab.ring().map(|ring| self.ring_members(ring).collect());
+        // The input line, or click mode's bar in its place.
+        let bar: Option<Element<'_, Message>> = match &self.pick_click {
+            Some(clicks) => Some(
+                Element::from(broadcast_pick::click_bar(self.click_count(clicks)))
+                    .map(Message::BroadcastPick),
+            ),
+            None => tab
+                .input_line
+                .as_ref()
+                .filter(|_| tab.broadcasting())
+                .map(|line| {
+                    let (targets, live) =
+                        self.input_line_counts(members.as_deref().unwrap_or_default());
+                    let status = self.compare.status(tab.ring());
+                    Element::from(broadcast::input_bar(line, targets, live, status))
+                        .map(Message::Broadcast)
+                }),
+        };
+        let grid: Element<'_, Message> = match bar {
+            Some(bar) => {
                 // The bar keeps the same gap to the window edge below it.
                 let bar = container(bar).padding(Padding {
                     top: 0.0,
@@ -5023,7 +5356,7 @@ impl App {
                 title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
-                broadcasting: tab.broadcast,
+                broadcast: broadcast_app::receiving(tab),
                 hover: win.anims.value(
                     anim::Key::TabHover(tab.id),
                     now,
@@ -5047,12 +5380,12 @@ impl App {
                 bell: tab.bell,
             })
             .collect();
-        let broadcast = tab.broadcast.then(|| {
-            let scope = win.broadcast_scope(win.active);
-            titlebar::BroadcastInfo {
-                targets: scope.iter().filter(|(_, excluded)| !excluded).count(),
-                total: scope.len(),
-            }
+        let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
+            targets: members
+                .iter()
+                .filter(|pane| !pane.broadcast_excluded)
+                .count(),
+            total: members.len(),
         });
         let bar = titlebar::view(
             &Bar {
@@ -5089,7 +5422,11 @@ impl App {
             vec![column![on_window(bar), body].into(), edges];
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(toast::view(hint, Message::ToastDismiss));
+            layers.push(toast::view(
+                hint,
+                Message::ToastDismiss,
+                hint.action.map(Message::ToastJump),
+            ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
@@ -5106,6 +5443,11 @@ impl App {
         if let Some(state) = &win.profile_menu {
             layers.push(
                 profile_menu::overlay(state, appear(anim::Key::Menu)).map(Message::ProfileMenu),
+            );
+        }
+        if let Some(state) = &win.broadcast_menu {
+            layers.push(
+                broadcast_menu::overlay(state, appear(anim::Key::Menu)).map(Message::BroadcastMenu),
             );
         }
         if let Some(card) = self.meter_card(win) {
@@ -5178,6 +5520,17 @@ impl App {
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
+        if let Some(pick) = &win.broadcast_pick {
+            layers.push(
+                pick.view(appear(anim::Key::BroadcastPick))
+                    .map(Message::BroadcastPick),
+            );
+        }
+        if let Some(layer) = win.broadcast_card.as_ref().and_then(|card| {
+            broadcast_app::card_view(card, &self.compare, appear(anim::Key::BroadcastCard))
+        }) {
+            layers.push(layer);
+        }
         if let Some(palette) = &win.palette {
             layers.push(
                 palette
@@ -5197,6 +5550,17 @@ impl App {
                     .map(Message::WhatsNew),
             );
         }
+        if let Some(card) = &win.failures {
+            layers.push(
+                failures::view(
+                    self.failure_rows(card.filter()),
+                    card,
+                    appear(anim::Key::Failures),
+                    card.focus.shown(),
+                )
+                .map(Message::Failures),
+            );
+        }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = self
             .settings_dialog
@@ -5205,8 +5569,23 @@ impl App {
         {
             layers.push(
                 dialog
-                    .view(&self.settings, &self.keymap, appear(anim::Key::Settings))
+                    .view(
+                        &self.settings,
+                        &self.keymap,
+                        &self.update_check,
+                        appear(anim::Key::Settings),
+                    )
                     .map(Message::Settings),
+            );
+        }
+        if let Some(pending) = &win.pending_group {
+            layers.push(
+                group::confirm_dialog(
+                    pending,
+                    appear(anim::Key::GroupConfirm),
+                    pending.focus.shown(),
+                )
+                .map(Message::GroupConfirm),
             );
         }
         // Except the question before protected tabs close: it can come at any time (the
@@ -5372,6 +5751,12 @@ impl App {
                     {
                         Some(Message::Plugin(plugin_app::Msg::Dropped(path)))
                     }
+                    // An export file opens the import with its preview.
+                    iced::Event::Window(iced::window::Event::FileDropped(path))
+                        if transfer::files::is_export_file(&path) =>
+                    {
+                        Some(Message::Transfer(transfer_app::Msg::Dropped(path)))
+                    }
                     _ => None,
                 };
                 message.map(|message| in_window(window, message))
@@ -5461,6 +5846,10 @@ impl App {
         if self.windows().any(|win| win.hover_focus.is_some()) {
             subscriptions.push(Subscription::run(extras_app::focus_follow_ticks));
         }
+        // The comparison of a broadcast command looks at its panes only while it collects.
+        if self.compare.run.is_some() {
+            subscriptions.push(Subscription::run(compare_app::ticks));
+        }
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
             subscriptions.push(Subscription::run(anim_ticks));
@@ -5498,6 +5887,7 @@ impl App {
             .iter()
             .chain(self.snippets_path.iter())
             .chain(self.layouts_path.iter())
+            .chain(self.selections.path.iter())
             .chain(self.themes_dir.iter())
             .cloned()
             .collect();
@@ -5507,13 +5897,17 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    /// Does a pane of the visible tab wait for a look at its prompt (see `Message::PromptTick`)?
+    /// Does a pane of the visible tab, or one that waits for a command's end, wait for a look
+    /// at its prompt (see `Message::PromptTick`)?
     fn prompt_retry_wanted(&self) -> bool {
         self.settings.terminal.highlight_user_host
-            && self
-                .windows()
-                .map(Win::tab)
-                .any(|tab| tab.panes.iter().any(|(_, pane)| pane.prompt_due))
+            && self.windows().any(|win| {
+                win.tabs.iter().enumerate().any(|(index, tab)| {
+                    tab.panes.iter().any(|(_, pane)| {
+                        pane.prompt_due && (index == win.active || pane.done_watch.is_some())
+                    })
+                })
+            })
     }
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
@@ -5657,24 +6051,31 @@ impl App {
         }
     }
 
-    /// Looks at the prompts of the visible tab's panes that had output nobody has looked at
-    /// yet (see `Pane::follow_prompt`).
+    /// Looks at the prompts of the visible tab's panes (and of panes that wait for a command's
+    /// end, in any tab) that had output nobody has looked at yet (see `Pane::follow_prompt`).
     fn catch_up_prompts(&mut self) {
         if !self.settings.terminal.highlight_user_host {
             return;
         }
         let metrics = self.metrics;
-        // The shown tab of every window.
+        let now = Instant::now();
+        let mut ended = Vec::new();
         for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
-            let Some(tab) = win.tabs.get_mut(win.active) else {
-                continue;
-            };
-            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
-            for (handle, pane) in tab.panes.iter_mut() {
-                if pane.prompt_due {
-                    pane.follow_prompt(broadcast || maximised == Some(*handle), metrics);
+            let active = win.active;
+            for (index, tab) in win.tabs.iter_mut().enumerate() {
+                let maximised = tab.panes.maximized();
+                for (handle, pane) in tab.panes.iter_mut() {
+                    if pane.prompt_due && (index == active || pane.done_watch.is_some()) {
+                        pane.follow_prompt(maximised == Some(*handle), metrics);
+                        if let Some(duration) = pane.prompt_back(now) {
+                            ended.push((pane.id, duration));
+                        }
+                    }
                 }
             }
+        }
+        for (pane, duration) in ended {
+            self.prompt_ended(pane, duration);
         }
     }
 
@@ -5778,7 +6179,7 @@ impl App {
     /// Handles a message of the dialog; "Open" saves the list if asked to and opens the hosts.
     /// Nothing while the question before closing covers it (its text stays as it was).
     fn host_dialog_message(&mut self, message: hostdialog::Msg) -> Task<Message> {
-        if self.w.pending_close.is_some() {
+        if self.w.pending_close.is_some() || self.w.pending_group.is_some() {
             return Task::none();
         }
         let Some(dialog) = &mut self.w.host_dialog else {
@@ -5794,12 +6195,13 @@ impl App {
                 self.w.host_dialog = None;
                 // A failed save (or the backup it made) is reported, the hosts are opened anyway.
                 if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
-                    match hosts::lists::add_list(&path, list) {
+                    match hosts::lists::add_list_keeping_mark(&path, list) {
                         Ok(None) => {}
                         Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
                 }
-                self.open_hosts(request.name, request.hosts, request.user)
+                // Each host carries its login (its own user@host, else the list's user).
+                self.open_hosts(request.name, request.hosts, None)
             }
         }
     }
@@ -5836,11 +6238,13 @@ impl App {
         };
         self.w.menu = None;
         self.w.profile_menu = None;
+        self.w.broadcast_menu = None;
         self.w.input_line_focused = false;
         self.finish_tab_rename(true);
         self.w.tab_drag = None;
         let layout = self.strip();
         let x = layout.slot_left(index) - self.w.tab_scroll - titlebar::strip_x(0.0, 0.0);
+        let hosts = self.host_actions(index);
         let tab = &self.w.tabs[index];
         self.w.tab_menu = Some(tabmenu::State {
             tab: id,
@@ -5854,7 +6258,7 @@ impl App {
             others: self.w.tabs.len() > 1,
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
-            group_hosts: self.settings.extras.copy_group_hosts && tab.group.is_some(),
+            hosts,
             targets: self.move_targets().len() as u8,
             highlight: None,
         });
@@ -5880,7 +6284,9 @@ impl App {
             Choice::TogglePin => self.set_pinned(index, !self.w.tabs[index].pinned),
             Choice::ToggleProtect => self.w.tabs[index].protected = !self.w.tabs[index].protected,
             Choice::Duplicate => self.duplicate_tab(index),
-            Choice::CopyHosts => return self.copy_group_hosts(index),
+            Choice::CopyHosts => return self.copy_tab_hosts(index),
+            Choice::Group(action) => return self.group_action(index, action),
+            Choice::Failures => return self.open_failures(Some(index)),
             Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
             Choice::MoveToWindow(target) => {
                 let key = self.move_targets().get(usize::from(target)).copied();
@@ -6115,14 +6521,7 @@ impl App {
     /// whose shell ended stay in the new one: with a shell that ended in a tab too it asks
     /// about all of them at once, else they get their new shell on its answer.
     fn ask_close(&mut self, mut pending: tabmenu::PendingClose) -> Task<Message> {
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         // The snippet card stays under the question with what was typed (like the host dialog).
         let settings = if self.settings_here() {
             self.close_settings()
@@ -6157,13 +6556,7 @@ impl App {
         // Cancel (the first button) has the focus; Enter keeps everything.
         self.w.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::CloseConfirm);
-        // Fields of a window in the background have no focus to give away.
-        let release = if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        };
-        Task::batch([release, settings])
+        Task::batch([self.release_if_text_focused(), settings])
     }
 
     fn close_confirm_message(&mut self, answer: tabmenu::CloseMsg) -> Task<Message> {
@@ -6333,11 +6726,13 @@ impl App {
             let mut tab = Tab::new(id, panes, focus);
             tab.group = Some(tag.clone());
             tab.title = Some(group::tab_title(&name, index, count));
-            tab.broadcast = broadcast;
             self.w.tabs.push(tab);
         }
         if self.w.tabs.len() > first {
             self.select_tab(first);
+            if broadcast {
+                self.set_broadcast(first, true);
+            }
         }
         Task::none()
     }
@@ -6448,11 +6843,7 @@ impl App {
         let Some(pane) = self.spawn_member(size, member) else {
             return;
         };
-        let tab = self.tab_mut();
-        let focus = tab.focus;
-        if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
-            self.set_focus(handle);
-        }
+        self.split_in(axis, pane);
     }
 
     /// Starts one group member in a fresh pane.
@@ -6465,6 +6856,7 @@ impl App {
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
+        pane.note = self.note_for(member.host.as_deref());
         pane.host = member.host;
         pane.launch = member.launch;
         Some(pane)
@@ -6474,11 +6866,6 @@ impl App {
     /// or the tab alone.
     fn scope_tabs(&self, index: usize) -> Vec<usize> {
         self.w.scope_tabs(index)
-    }
-
-    /// The panes input from `origin` goes to (see `broadcast::targets`).
-    fn input_targets(&self, origin: Origin) -> Vec<PaneId> {
-        self.w.input_targets(origin)
     }
 
     /// Keyboard input (encoded keys, word editing actions) for the focused pane;
@@ -6497,26 +6884,51 @@ impl App {
     /// The live host guard sits here: if a dangerous command (see
     /// `guard::dangerous`) would run on a live target, the whole input is held
     /// back and the confirmation opens instead (see `guard_hold`). Input that
-    /// arrives while the confirmation is open is dropped.
+    /// arrives while the confirmation is open is dropped, also from another window
+    /// for the panes it holds back.
     fn broadcast_send(&mut self, bytes: Vec<u8>, origin: Origin) -> Task<Message> {
-        if self.w.pending_run.is_some() {
-            return Task::none();
-        }
-        let targets = self.input_targets(origin);
-        if self.guard_hold(&targets, &bytes, origin) {
-            return Task::none();
-        }
-        self.deliver(&targets, &bytes, origin);
+        self.send_input(&bytes, origin);
         Task::none()
     }
 
-    /// Writes input to the given panes, without any checks. Each pane's line
+    /// [`App::broadcast_send`]; whether the input went out (it was not held back or dropped).
+    fn send_input(&mut self, bytes: &[u8], origin: Origin) -> bool {
+        if self.w.pending_run.is_some() {
+            return false;
+        }
+        let targets = self.input_targets(origin);
+        if self.held_elsewhere(&targets) || self.guard_hold(&targets, bytes, origin) {
+            return false;
+        }
+        self.deliver(&targets, bytes, origin);
+        true
+    }
+
+    /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
+        let input_line = matches!(origin, Origin::InputLine(_));
+        // Enter at a prompt without marks starts watching for the command's end.
+        let watch_prompts =
+            self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
+        let now = Instant::now();
+        // A line for a password prompt is the password: it is neither compared nor kept.
+        let secret = input_line && self.waits_for_secret(targets);
+        // The comparison of the outputs starts before anything is written.
+        if input_line && !secret {
+            self.start_compare(targets, bytes, origin);
+        }
+        let mut reached = Vec::new();
         for id in targets {
-            let Some(pane) = self.pane_mut(*id).filter(|pane| pane.status.is_running()) else {
+            let Some(pane) = self
+                .any_pane_mut(*id)
+                .filter(|pane| pane.status.is_running())
+            else {
                 continue;
             };
+            if input_line {
+                reached.push(*id);
+            }
             let data = match origin {
                 Origin::Paste(_) => {
                     keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode())
@@ -6546,10 +6958,25 @@ impl App {
                 pane.line.reset();
             } else {
                 pane.line.feed(&data);
+                // At a prompt that waits, a watch left from an earlier command is replaced; at
+                // a marked prompt the shell integration reports the end itself.
+                if watch_prompts && data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                    if pane.prompt.at_marked_prompt() {
+                        pane.done_watch = None;
+                    } else if let Some(watch) =
+                        done_notice::Watch::start(pane.prompt.unmarked_prompt(), now)
+                    {
+                        pane.done_watch = Some(watch);
+                    }
+                }
             }
             pane.session.scroll_to_bottom();
             pane.session.write(data);
             pane.cache.clear();
+        }
+        // The input line's commands go into the broadcast history once they really went out.
+        if input_line && !secret {
+            self.remember_command(&reached, bytes);
         }
     }
 
@@ -6577,8 +7004,8 @@ impl App {
     /// - a paste: the pane's line followed by the pasted lines up to the last
     ///   line break (text after it does not run until Enter, which is checked then).
     ///
-    /// Panes that are not live, and panes showing a full-screen program, are
-    /// never checked.
+    /// Panes the guard does not count as live (see `guard_live`: the same panes Patina shows
+    /// as live), and panes showing a full-screen program, never ask.
     fn live_warning(
         &self,
         targets: &[PaneId],
@@ -6594,14 +7021,13 @@ impl App {
         let mut hosts = Vec::new();
         let mut uncertain = false;
         for id in targets {
-            let Some(pane) = self.pane_by_id(*id) else {
+            let Some(pane) = self.any_pane(*id) else {
                 continue;
             };
-            if !pane.live
-                || pane
-                    .session
-                    .mode()
-                    .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+            if pane
+                .session
+                .mode()
+                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             {
                 continue;
             }
@@ -6638,6 +7064,10 @@ impl App {
             else {
                 continue;
             };
+            // Checked after the command: it may read the pane's processes.
+            if !self.guard_live(pane) {
+                continue;
+            }
             found.get_or_insert(hit);
             uncertain |= pane.line.uncertain() && !matches!(origin, Origin::InputLine(_));
             hosts.push(Self::pane_label(pane));
@@ -6759,14 +7189,26 @@ impl App {
     /// panes it was going to; "Cancel" drops all of it. For typing that is the
     /// key with the Enter, so the command stays unsent on the shell's line; the
     /// input line keeps its text.
+    ///
+    /// Other windows stay usable while the question is open: if one of its panes has left the
+    /// broadcast meanwhile (taken out, the broadcast stopped), the question no longer says
+    /// where the input would go, and "Run" cancels with a hint instead.
     fn guard_message(&mut self, message: guard::Msg) -> Task<Message> {
         let Some(pending) = self.w.pending_run.take() else {
             return Task::none();
         };
-        if message == guard::Msg::Run {
+        let mut run = message == guard::Msg::Run;
+        if run && self.targets_left(&pending) {
+            run = false;
+            self.show_toast(
+                tr("The broadcast changed while the question was open; nothing was sent.")
+                    .to_owned(),
+            );
+        }
+        if run {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
-        self.plugin_answered(&pending, message == guard::Msg::Run);
+        self.plugin_answered(&pending, run);
         let Origin::InputLine(tab) = pending.origin else {
             return Task::none();
         };
@@ -6776,7 +7218,7 @@ impl App {
         else {
             return Task::none();
         };
-        if message == guard::Msg::Run {
+        if run {
             line.value.clear();
         }
         let id = line.id.clone();
@@ -6787,23 +7229,33 @@ impl App {
         iced::widget::operation::focus(id)
     }
 
+    /// Whether a running pane the held input was going to would no longer get input from its
+    /// origin now (see `guard_message`). Panes that ended meanwhile do not count: nothing is
+    /// written to them anyway.
+    fn targets_left(&self, pending: &guard::PendingRun) -> bool {
+        let now = self.input_targets(pending.origin);
+        pending.targets.iter().any(|id| {
+            !now.contains(id)
+                && self
+                    .any_pane(*id)
+                    .is_some_and(|pane| pane.status.is_running())
+        })
+    }
+
     /// Evaluates `live` again for every pane with a host, after the live
     /// pattern may have changed. A pane that becomes live gets its label strip.
     fn reevaluate_live(&mut self) {
         let pattern = self.settings.broadcast.live_pattern.clone();
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
-            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = broadcast || maximised == Some(*handle);
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
                 let live = guard::is_live(host, &pattern);
                 if live != pane.live {
-                    let had_strip = pane.has_strip(broadcasting);
-                    pane.live = live;
-                    pane.strip_changed(had_strip, broadcasting, metrics);
+                    pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.live = live);
                 }
             }
         }
@@ -6817,19 +7269,20 @@ impl App {
         let enabled = self.settings.terminal.highlight_user_host;
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
-            let (broadcast, maximised) = (tab.broadcast, tab.panes.maximized());
+            let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = broadcast || maximised == Some(*handle);
+                let shown = maximised == Some(*handle);
                 if pane.prompt.has_tints() {
                     pane.cache.clear();
                 }
                 if enabled {
-                    pane.follow_prompt(broadcasting, metrics);
+                    pane.follow_prompt(shown, metrics);
                 } else {
-                    let had_strip = pane.has_strip(broadcasting);
+                    let had_strip = pane.has_strip(shown);
                     pane.prompt.clear();
-                    if had_strip != pane.has_strip(broadcasting) {
-                        pane.strip_changed(had_strip, broadcasting, metrics);
+                    pane.done_watch = None;
+                    if had_strip != pane.has_strip(shown) {
+                        pane.strip_changed(had_strip, shown, metrics);
                     }
                 }
             }
@@ -6862,7 +7315,7 @@ impl App {
             None => Origin::Paste(source),
         };
         let targets = self.input_targets(origin);
-        if self.guard_hold(&targets, text.as_bytes(), origin) {
+        if self.held_elsewhere(&targets) || self.guard_hold(&targets, text.as_bytes(), origin) {
             return Task::none();
         }
         let pending = broadcast::PendingPaste {
@@ -6902,37 +7355,6 @@ impl App {
         }
     }
 
-    /// Switches broadcast for tab `index` (and all tabs of its group).
-    fn toggle_broadcast(&mut self, index: usize) {
-        if let Some(tab) = self.w.tabs.get(index) {
-            let on = !tab.broadcast;
-            self.set_broadcast(index, on);
-        }
-    }
-
-    /// Turns broadcast on or off for tab `index` and all tabs of its group.
-    /// Turning it off closes the input lines; exclusions are kept.
-    fn set_broadcast(&mut self, index: usize, on: bool) {
-        let metrics = self.metrics;
-        for i in self.scope_tabs(index) {
-            let tab = &mut self.w.tabs[i];
-            // The broadcast pill adds or removes the header row of unnamed panes.
-            let (was, maximised) = (tab.broadcast, tab.panes.maximized());
-            for (handle, pane) in tab.panes.iter_mut() {
-                let shown = maximised == Some(*handle);
-                let had_strip = pane.has_strip(was || shown);
-                pane.strip_changed(had_strip, on || shown, metrics);
-            }
-            tab.broadcast = on;
-            if !on {
-                tab.input_line = None;
-            }
-        }
-        if !on {
-            self.w.input_line_focused = false;
-        }
-    }
-
     /// Opens or closes the input line of the visible tab. Opening it turns
     /// broadcast on, since the line only sends to participating panes.
     fn toggle_input_line(&mut self) -> Task<Message> {
@@ -6940,7 +7362,7 @@ impl App {
             self.w.input_line_focused = false;
             return Task::none();
         }
-        if !self.tab().broadcast {
+        if !self.tab().broadcasting() {
             self.set_broadcast(self.w.active, true);
         }
         let line = broadcast::InputLine::new();
@@ -6950,9 +7372,9 @@ impl App {
         iced::widget::operation::focus(id)
     }
 
-    /// Excludes a pane from its tab's broadcast or includes it again.
+    /// Excludes a pane from its broadcast or includes it again.
     fn toggle_excluded(&mut self, id: PaneId) {
-        if let Some(pane) = self.pane_mut(id) {
+        if let Some(pane) = self.any_pane_mut(id) {
             pane.broadcast_excluded = !pane.broadcast_excluded;
             pane.cache.clear();
         }
@@ -6961,10 +7383,15 @@ impl App {
     fn broadcast_message(&mut self, message: broadcast::Msg) -> Task<Message> {
         match message {
             broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
+            broadcast::Msg::ShowResult => return self.show_result(None),
             // The field keeps its text while the live host confirmation or the question before
-            // closing tabs is open (the Enter that answers the question never sends the line).
+            // closing tabs is open (the Enter that answers the question never sends the line),
+            // and while the broadcast menu has the keys (its Enter chooses a row).
             broadcast::Msg::Input(_) | broadcast::Msg::Submit
-                if self.w.pending_run.is_some() || self.w.pending_close.is_some() => {}
+                if self.w.pending_run.is_some()
+                    || self.w.pending_close.is_some()
+                    || self.w.pending_group.is_some()
+                    || self.w.broadcast_menu.is_some() => {}
             broadcast::Msg::Input(value) => {
                 self.w.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
@@ -6979,14 +7406,14 @@ impl App {
                     return Task::none();
                 };
                 let bytes = broadcast::input_line_bytes(&line.value);
-                let task = self.broadcast_send(bytes, Origin::InputLine(id));
-                // Held back for confirmation: the text stays until "Run".
-                if self.w.pending_run.is_none() {
+                // Held back for confirmation (the text stays until "Run") or by a question in
+                // another window (it stays to be sent again): only sent text leaves the line.
+                if self.send_input(&bytes, Origin::InputLine(id)) {
                     if let Some(line) = self.tab_mut().input_line.as_mut() {
                         line.value.clear();
                     }
                 }
-                return task;
+                return Task::none();
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
@@ -7033,29 +7460,48 @@ impl App {
         let last_protected = self.w.tabs[index].protected && self.w.tabs[index].panes.len() == 1;
         let tab_id = self.w.tabs[index].id;
         let tab_name = self.question_label(&self.w.tabs[index]);
+        let group = self.w.tabs[index]
+            .group
+            .as_ref()
+            .map(|tag| (tag.id, tag.name.clone()));
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
-        if pane.launch.is_some() {
+        if let Some(launch) = &pane.launch {
             // Late news from a session a reconnect has replaced: the current one still runs.
             let Some(recorded) = pane.session.exit() else {
                 return Task::none();
             };
             if !pane.status.is_running() {
                 // The plain `Exit` after `ChildExit` comes when the last output has been read:
-                // now it is all in the recording, which ends with it.
+                // now it is all in the recording, which ends with it, and in the failure.
                 let id = pane.id;
+                if matches!(pane.status, connection::Status::Ended { code } if code != Some(0)) {
+                    let tail = pane.session.tail_lines(failures::TAIL_LINES);
+                    self.failures.refresh_tail(id, failures::clean_tail(tail));
+                }
                 return if pane.session.is_recording() {
                     self.stop_recording(id)
                 } else {
                     Task::none()
                 };
             }
+            let code = code.or(recorded);
+            // Kept or not, a connection that failed is listed (with what it showed last).
+            if let Some(end) = failures::End::from_code(code) {
+                let tail = pane.session.tail_lines(failures::TAIL_LINES);
+                self.failures.record(failures::Failure {
+                    at: clock::now_secs(),
+                    pane: pane.id,
+                    target: hosts::printable(&launch.title()),
+                    end,
+                    tail: failures::clean_tail(tail),
+                    group,
+                });
+            }
             // A protected tab keeps its last host pane like this too (it can connect again).
             if keep || last_protected {
-                pane.status = connection::Status::Ended {
-                    code: code.or(recorded),
-                };
+                pane.status = connection::Status::Ended { code };
                 pane.line.reset();
                 pane.cache.clear();
                 // The recording goes on until the `Exit` that follows: the event loop reads
@@ -7151,13 +7597,23 @@ impl App {
         let session = match started {
             Ok(session) => session,
             Err(error) => {
+                let target = hosts::printable(&launch.title());
                 self.add_notice(i18n::fill(
                     tr("Could not connect to {host}: {error}"),
-                    &[
-                        ("host", &hosts::printable(&launch.title())),
-                        ("error", &error),
-                    ],
+                    &[("host", &target), ("error", &error)],
                 ));
+                let group = self.locate(id).and_then(|(index, _)| {
+                    let tag = self.w.tabs[index].group.as_ref()?;
+                    Some((tag.id, tag.name.clone()))
+                });
+                self.failures.record(failures::Failure {
+                    at: clock::now_secs(),
+                    pane: id,
+                    target,
+                    end: failures::End::not_started(&error),
+                    tail: Vec::new(),
+                    group,
+                });
                 return Task::none();
             }
         };
@@ -7175,6 +7631,7 @@ impl App {
         // The old session's prompts say nothing about the new one; the header row stays.
         pane.prompt.forget_session();
         pane.prompt_due = false;
+        pane.done_watch = None;
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
@@ -7206,30 +7663,17 @@ impl App {
             .or_else(|| panename::sanitize_name(&launch.title()));
         pane.launched = true;
         pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+        pane.note = self.note_for(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
         Some(pane)
     }
 
-    /// Connects every disconnected or ended pane in the broadcast scope of tab
-    /// `tab_index` (all tabs of its group, or the tab alone).
+    /// Connects every disconnected or ended host pane of tab `tab_index`, or of every tab of
+    /// its group in every window ("Reconnect ended connections", see `group_app.rs`).
     fn connect_group(&mut self, tab_index: usize) -> Task<Message> {
-        let ids: Vec<PaneId> = self
-            .scope_tabs(tab_index)
-            .into_iter()
-            .flat_map(|index| {
-                let panes = &self.w.tabs[index].panes;
-                session_state::leaf_handles(panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| panes.get(handle))
-                    .filter(|pane| pane.launch.is_some() && !pane.status.is_running())
-                    .map(|pane| pane.id)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let tasks: Vec<Task<Message>> = ids.into_iter().map(|id| self.connect_pane(id)).collect();
-        Task::batch(tasks)
+        self.group_action(tab_index, group::GroupAction::ReconnectEnded)
     }
 }
 
@@ -7252,6 +7696,7 @@ impl App {
         if let Some(query) = query {
             picker.set_query(query);
         }
+        picker.set_notes(Arc::clone(&self.host_notes));
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -7266,7 +7711,12 @@ impl App {
             updater::blocking(move || picker::load(ssh_config, lists, history, teleport, extra)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
-        Task::batch([iced::widget::operation::focus(search), load])
+        // A note edited by hand shows when the picker opens.
+        Task::batch([
+            iced::widget::operation::focus(search),
+            load,
+            notes_app::read_later(),
+        ])
     }
 
     /// Keys while the picker is open; none of them reaches a shell. `captured`:
@@ -7390,10 +7840,7 @@ impl App {
         let mut found = Vec::new();
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut().filter(|(_, pane)| !pane.launched) {
-                let current = pane
-                    .session
-                    .foreground_command()
-                    .and_then(|argv| picker::seen_connection(&argv));
+                let current = pane.foreground_connection();
                 found.extend(picker::connection_to_record(&mut pane.connection, current));
             }
         }
@@ -7501,6 +7948,7 @@ impl App {
                 name: list.name,
             })
             .collect();
+        let ring = self.tab().ring();
         palette_entries::Snapshot {
             keymap: &self.keymap,
             tabs,
@@ -7530,12 +7978,27 @@ impl App {
                 })
                 .collect(),
             scheme: self.settings.appearance.scheme,
+            broadcast: palette_entries::BroadcastState {
+                on: ring.is_some(),
+                grouped: self.tab().group.is_some(),
+                result: self.compare.has_result_for(ring),
+            },
+            saved_selections: self
+                .selections
+                .list
+                .iter()
+                .map(|selection| palette_entries::SelectionInfo {
+                    name: selection.name.clone(),
+                    summary: selection.summary(),
+                })
+                .collect(),
+            broadcast_history: self.palette_history(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
-                group_hosts: self.settings.extras.copy_group_hosts && self.tab().group.is_some(),
+                hosts: self.host_actions(self.w.active),
             },
         }
     }
@@ -7682,7 +8145,10 @@ impl App {
             self.w.palette = Some(state);
             return Task::batch([focus, top]);
         }
-        self.palette_mru.touch(&id);
+        // The broadcast history has its own order (newest first).
+        if !id.starts_with(palette_entries::HISTORY_ID_PREFIX) {
+            self.palette_mru.touch(&id);
+        }
         self.run_command(command)
     }
 
@@ -7698,6 +8164,7 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::Failures => self.open_failures(None),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
@@ -7728,6 +8195,11 @@ impl App {
             Command::ToggleRecording => {
                 let id = self.focused().id;
                 self.toggle_recording(id)
+            }
+            Command::Broadcast(choice) => self.broadcast_choice(choice),
+            Command::BroadcastSelection(name) => {
+                self.apply_selection(&name);
+                Task::none()
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::ResetPaneZoom => {
@@ -7998,9 +8470,8 @@ impl App {
         }
         ids.into_iter()
             .filter_map(|id| {
-                let (index, handle) = self.locate(id)?;
-                let pane = self.w.tabs[index].panes.get(handle)?;
-                Some((Self::pane_label(pane), self.scope_target(index, pane)))
+                let (tab, pane) = self.tab_and_pane(id)?;
+                Some((Self::pane_label(pane), self.scope_target(tab, pane)))
             })
             .collect()
     }
@@ -8008,28 +8479,19 @@ impl App {
     /// What a pane is for the scope of a snippet: its remote hosts (the one Patina connected
     /// it to or the ssh/tsh running in it, then the host its prompt shows unless that is this
     /// computer), its profile and its tab's group. A best guess, not a safety check.
-    fn scope_target(&self, index: usize, pane: &Pane) -> snippet_scope::Target {
+    fn scope_target(&self, tab: &Tab, pane: &Pane) -> snippet_scope::Target {
         let mut target = snippet_scope::Target {
             hosts: Vec::new(),
             profile: pane.profile.clone(),
-            group: self.w.tabs[index]
-                .group
-                .as_ref()
-                .map(|group| group.name.clone()),
+            group: tab.group.as_ref().map(|group| group.name.clone()),
         };
         if let Some(host) = &pane.host {
             target.add_host(host);
-        } else if let Some(seen) = pane
-            .session
-            .foreground_command()
-            .and_then(|argv| picker::seen_connection(&argv))
-        {
+        } else if let Some(seen) = pane.foreground_connection() {
             target.add_host(&seen.host);
         }
-        if let Some(identity) = pane.prompt.current() {
-            if !snippet_scope::is_local_name(&identity.host, snippet_scope::local_hostname()) {
-                target.add_host(&identity.host);
-            }
+        if let Some(host) = pane.prompt_remote_host() {
+            target.add_host(host);
         }
         target
     }
@@ -8087,7 +8549,7 @@ impl App {
 
     fn snippet_card_message(&mut self, message: snippet_card::Msg) -> Task<Message> {
         // Covered by the close question: the card takes nothing until it is answered.
-        if self.w.pending_close.is_some() {
+        if self.w.pending_close.is_some() || self.w.pending_group.is_some() {
             return Task::none();
         }
         let Some(card) = &mut self.w.snippet_card else {
@@ -8155,12 +8617,13 @@ impl App {
     ) -> Option<R> {
         let metrics = self.metrics;
         let (index, handle) = self.locate(id)?;
-        let broadcasting = self.w.tabs[index].pills_for(handle);
-        let pane = self.w.tabs[index].panes.get_mut(handle)?;
-        let had_strip = pane.has_strip(broadcasting);
-        let result = change(pane);
-        pane.strip_changed(had_strip, broadcasting, metrics);
-        Some(result)
+        let panes = &mut self.w.tabs[index].panes;
+        let maximised = panes.maximized() == Some(handle);
+        Some(
+            panes
+                .get_mut(handle)?
+                .change_strip(maximised, metrics, change),
+        )
     }
 
     fn toggle_recording(&mut self, id: PaneId) -> Task<Message> {
@@ -8547,10 +9010,14 @@ impl App {
         let mut keys = Vec::new();
         let flags = [
             (
-                self.w.menu.is_some() || self.w.profile_menu.is_some() || self.w.tab_menu.is_some(),
+                self.w.menu.is_some()
+                    || self.w.profile_menu.is_some()
+                    || self.w.broadcast_menu.is_some()
+                    || self.w.tab_menu.is_some(),
                 Key::Menu,
             ),
             (self.w.pending_close.is_some(), Key::CloseConfirm),
+            (self.w.pending_group.is_some(), Key::GroupConfirm),
             (self.w.pending_paste.is_some(), Key::PasteConfirm),
             (self.w.pending_run.is_some(), Key::RunConfirm),
             (self.w.link_confirm.is_some(), Key::LinkConfirm),
@@ -8561,9 +9028,12 @@ impl App {
             (self.w.host_dialog.is_some(), Key::HostDialog),
             (self.w.snippet_card.is_some(), Key::SnippetCard),
             (self.w.picker.is_some(), Key::Picker),
+            (self.w.broadcast_pick.is_some(), Key::BroadcastPick),
+            (self.w.broadcast_card.is_some(), Key::BroadcastCard),
             (self.w.palette.is_some(), Key::Palette),
             (self.w.all_search.is_some(), Key::AllSearch),
             (self.w.whats_new.is_some(), Key::WhatsNew),
+            (self.w.failures.is_some(), Key::Failures),
             (self.settings_here(), Key::Settings),
         ];
         keys.extend(
@@ -8758,6 +9228,22 @@ impl Pane {
             .filter(|host| !host.is_empty())
     }
 
+    /// The ssh/tsh connection its shell runs in the foreground right now (two small reads in
+    /// /proc).
+    fn foreground_connection(&self) -> Option<picker::Seen> {
+        self.session
+            .foreground_command()
+            .and_then(|argv| picker::seen_connection(&argv))
+    }
+
+    /// The host its newest prompt shows, unless that is this computer.
+    fn prompt_remote_host(&self) -> Option<&str> {
+        self.prompt
+            .current()
+            .map(|identity| identity.host.as_str())
+            .filter(|host| !snippet_scope::is_local_name(host, snippet_scope::local_hostname()))
+    }
+
     fn new(id: PaneId, session: Session) -> Self {
         Self {
             id,
@@ -8773,13 +9259,16 @@ impl Pane {
             status: connection::Status::Running,
             live: false,
             host: None,
+            note: None,
             line: guard::LineBuffer::new(),
+            ring: None,
             broadcast_excluded: false,
             connection: None,
             recording: None,
             profile: None,
             prompt: userhost::Tracker::default(),
             prompt_due: false,
+            done_watch: None,
             origin: std::cell::Cell::new(None),
             bell_at: None,
             progress: None,
@@ -8796,34 +9285,62 @@ impl Pane {
 
     /// Whether the header row above the canvas is shown: with a name or while
     /// renaming, for a live pane (its mark), while its output is recorded (the "REC"
-    /// pill), while its tab `broadcasting` (the broadcast pill), and once a prompt
-    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt).
-    fn has_strip(&self, broadcasting: bool) -> bool {
+    /// pill), while it takes part in a broadcast (the broadcast pill), while it is the
+    /// `maximised` pane of its tab (that pill), once a prompt showed a `user@host` (it
+    /// stays, so the terminal does not change size with every prompt), and while its host
+    /// has a note.
+    fn has_strip(&self, maximised: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
             || self.live
             || self.session.is_recording()
-            || broadcasting
+            || self.ring.is_some()
+            || maximised
             || self.prompt.header_row()
+            || self.note.is_some()
+    }
+
+    /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which
+    /// may add or remove its header row, and adapts the terminal's size to that.
+    fn change_strip<R>(
+        &mut self,
+        maximised: bool,
+        metrics: CellMetrics,
+        change: impl FnOnce(&mut Pane) -> R,
+    ) -> R {
+        let had_strip = self.has_strip(maximised);
+        let result = change(self);
+        self.strip_changed(had_strip, maximised, metrics);
+        result
     }
 
     /// Looks at the newest prompt after output (see `userhost.rs`); a changed label or pill
     /// redraws, and the first `user@host` brings the header row.
     /// The GUI never waits for the terminal here: while the PTY thread holds it, the look is
     /// left for later (`prompt_due`).
-    fn follow_prompt(&mut self, broadcasting: bool, metrics: CellMetrics) {
-        let had_strip = self.has_strip(broadcasting);
+    fn follow_prompt(&mut self, maximised: bool, metrics: CellMetrics) {
+        let had_strip = self.has_strip(maximised);
         if self.look_at_prompt() {
             self.cache.clear();
         }
-        if had_strip != self.has_strip(broadcasting) {
-            self.strip_changed(had_strip, broadcasting, metrics);
+        if had_strip != self.has_strip(maximised) {
+            self.strip_changed(had_strip, maximised, metrics);
             // The new row resized the grid (see `resize_grid`); a look the busy terminal
             // put off is made now.
             if self.prompt_due {
                 self.look_at_prompt();
             }
         }
+    }
+
+    /// The command of `done_watch` ended (its prompt came back): how long it ran. Ends the
+    /// watch.
+    fn prompt_back(&mut self, now: Instant) -> Option<Duration> {
+        let duration =
+            self.done_watch?
+                .ended(self.prompt.fresh(), self.prompt.prompt_count(), now)?;
+        self.done_watch = None;
+        Some(duration)
     }
 
     /// One look at the prompt (see `follow_prompt`): whether anything changed. A busy
@@ -8837,15 +9354,13 @@ impl Pane {
         self.prompt.refresh(&term, self.session.blocks())
     }
 
-    /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(broadcasting)`
+    /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(maximised)`
     /// says): the drawing area changes by its height. The canvas reports the exact size
     /// on the next draw; adapting right away keeps the shell's size correct without waiting for that.
-    fn strip_changed(&mut self, had_strip: bool, broadcasting: bool, metrics: CellMetrics) {
+    fn strip_changed(&mut self, had_strip: bool, maximised: bool, metrics: CellMetrics) {
         let metrics = self.metrics(metrics);
         self.cache.clear();
-        if had_strip == self.has_strip(broadcasting)
-            || self.area.width < 1.0
-            || self.area.height < 1.0
+        if had_strip == self.has_strip(maximised) || self.area.width < 1.0 || self.area.height < 1.0
         {
             return;
         }
@@ -8994,22 +9509,9 @@ mod tests {
     use super::*;
     use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
-    fn app() -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
-        App::with_shell(Some(shell)).0
-    }
+    use crate::test_env::app;
 
-    fn press(key: Key, modifiers: Modifiers, text: Option<&str>) -> Message {
-        Message::Key(keyboard::Event::KeyPressed {
-            key: key.clone(),
-            modified_key: key,
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
-            location: Location::Standard,
-            modifiers,
-            text: text.map(Into::into),
-            repeat: false,
-        })
-    }
+    use crate::test_env::key_press as press;
 
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
@@ -9032,6 +9534,18 @@ mod tests {
             Modifiers::CTRL | Modifiers::SHIFT,
             None,
         ));
+    }
+
+    /// Ctrl+Shift+B and Enter on the broadcast menu's default row: starts or stops the
+    /// broadcast of the tab (or its group), like the shortcut did before it had a menu.
+    fn toggle_broadcast(app: &mut App) {
+        chord(app, "B");
+        assert!(
+            app.w.broadcast_menu.is_some(),
+            "the shortcut opens the menu"
+        );
+        enter(app);
+        assert!(app.w.broadcast_menu.is_none());
     }
 
     fn alt_arrow(app: &mut App, named: Named) {
@@ -9119,6 +9633,16 @@ mod tests {
         assert_eq!(app.update, UpdateState::Available(arch));
         let _ = app.update(Message::UpdateDismiss);
 
+        // Installed from the Patina repository: the notice names the package manager.
+        let repo = offer(updater::InstallKind::Repo(updater::RepoTool::Apt), false);
+        app.update_dismissed = None;
+        let _ = app.update(Message::UpdateFound(repo.clone()));
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Available(repo.clone()));
+        assert!(repo.manual_hint().contains("apt"));
+        assert!(app.update_banner().is_some());
+        let _ = app.update(Message::UpdateDismiss);
+
         // The Arch package of the release offers "Update now" like a .deb.
         let pacman = offer(updater::InstallKind::Pacman, true);
         assert!(pacman.installable());
@@ -9165,6 +9689,112 @@ mod tests {
     }
 
     #[test]
+    fn manual_update_check_reports_inline_and_opens_the_banner() {
+        use update_check::ManualCheck;
+        let mut app = app();
+        // Not allowed (debug builds, PATINA_NO_UPDATE=1): nothing happens. The tasks below
+        // are never run: no network in tests.
+        let _ = app.start_update_check(false);
+        assert_eq!(app.update_check, ManualCheck::Idle);
+        let _ = app.start_update_check(true);
+        assert_eq!(app.update_check, ManualCheck::Checking);
+        let _ = app.start_update_check(true);
+        assert_eq!(app.update_check, ManualCheck::Checking, "one at a time");
+        let _ = app.update(Message::UpdateCheckDone(Ok(None)));
+        assert_eq!(app.update_check, ManualCheck::UpToDate);
+        assert_eq!(app.update, UpdateState::Idle);
+
+        // "Later" was chosen for a version: asking again shows it in the banner.
+        let deb = offer(updater::InstallKind::Deb, true);
+        let _ = app.update(Message::UpdateFound(deb.clone()));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Available(deb.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // "Later" closes the banner: the line no longer points to it.
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(app.update, UpdateState::Idle);
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // "Update now" (its task is never run): the banner shows the progress, the line no
+        // pointer. A failed update is replaced by the next offer the user asks for.
+        let _ = app.update(Message::UpdateAccept);
+        assert_eq!(app.update, UpdateState::Installing(deb.clone()));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateFinished(Err("broken".into())));
+        assert_eq!(app.update, UpdateState::Failed("broken".into()));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Available(deb.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(deb.clone()));
+        // While installing, the banner stays as it is and the line does not point to it.
+        app.update = UpdateState::Installing(deb.clone());
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert!(matches!(app.update, UpdateState::Installing(_)));
+        assert_eq!(
+            app.update_check,
+            ManualCheck::FoundWithoutBanner(deb.clone())
+        );
+        let status = app.update_check.status().unwrap_or_default();
+        assert!(!status.contains("Update now"), "{status}");
+        let _ = app.update(Message::UpdateCheckDone(Err("offline".into())));
+        assert_eq!(app.update_check, ManualCheck::Failed("offline".into()));
+        assert!(matches!(app.update, UpdateState::Installing(_)));
+        // The install finishes; a check for an even newer version replaces "Restart".
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        let _ = app.update(Message::UpdateFinished(Ok("9.9.9".into())));
+        assert_eq!(app.update_check, ManualCheck::Installed("9.9.9".into()));
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(deb.clone()))));
+        assert_eq!(app.update, UpdateState::Installed("9.9.9".into()));
+        assert_eq!(app.update_check, ManualCheck::Installed("9.9.9".into()));
+        let mut newer = deb;
+        newer.version = "9.10.0".into();
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(newer.clone()))));
+        assert_eq!(app.update, UpdateState::Available(newer.clone()));
+        assert_eq!(app.update_check, ManualCheck::Found(newer));
+        let _ = app.update(Message::UpdateDismiss);
+
+        // The dialog shows the state; opening it forgets a finished check.
+        let shown = |app: &App| {
+            app.settings_dialog
+                .as_ref()
+                .map(|_| app.update_check.clone())
+        };
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        assert_eq!(app.update_check, ManualCheck::Idle);
+        assert_eq!(shown(&app), Some(ManualCheck::Idle));
+        // The button of a debug build does nothing.
+        let _ = app.update(Message::Settings(settings_ui::Message::CheckUpdatesNow));
+        assert_eq!(shown(&app), Some(ManualCheck::Idle));
+        let _ = app.start_update_check(true);
+        assert_eq!(shown(&app), Some(ManualCheck::Checking));
+        // A running check survives closing and opening the dialog.
+        let _ = app.update(Message::Settings(settings_ui::Message::Close));
+        let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
+        assert_eq!(shown(&app), Some(ManualCheck::Checking));
+        let _ = app.update(Message::UpdateCheckDone(Ok(None)));
+        assert_eq!(shown(&app), Some(ManualCheck::UpToDate));
+        // The line in the open dialog follows the banner too (9.9.9 is installed above).
+        let mut later = offer(updater::InstallKind::Deb, true);
+        later.version = "9.11.0".into();
+        let _ = app.update(Message::UpdateCheckDone(Ok(Some(later.clone()))));
+        assert_eq!(shown(&app), Some(ManualCheck::Found(later.clone())));
+        let _ = app.update(Message::UpdateDismiss);
+        assert_eq!(shown(&app), Some(ManualCheck::FoundWithoutBanner(later)));
+    }
+
+    #[test]
     fn embedded_window_icon_decodes() {
         assert!(window_icon().is_some());
     }
@@ -9180,14 +9810,13 @@ mod tests {
     #[test]
     fn ctrl_c_interrupts_a_running_command() {
         let mut app = app();
+        // The Ctrl+C below must not reach a shell that is still starting.
+        wait_until_started(&app, &[app.focused().id]);
         type_text(&mut app, "sleep 30");
         enter(&mut app);
         std::thread::sleep(Duration::from_millis(300));
-        let _ = app.update(press(
-            Key::Character("c".into()),
-            Modifiers::CTRL,
-            Some("\u{3}"),
-        ));
+        // The shell is back with a fresh prompt.
+        ctrl_c(&mut app);
         type_text(&mut app, "echo after-ok");
         enter(&mut app);
         assert!(wait_for(&app, "after-ok"), "{}", screen(&app));
@@ -9327,7 +9956,7 @@ mod tests {
 
     #[test]
     fn hosts_with_invalid_names_are_never_started() {
-        let (mut app, _) = App::with_shell(sh());
+        let mut app = app();
         let host = |name: &str| hosts::Host {
             name: name.to_owned(),
             user: None,
@@ -10395,7 +11024,7 @@ mod tests {
 
     /// An app whose settings live in a fresh temporary config file.
     fn app_with_config(dir: &std::path::Path) -> App {
-        let shell = Shell::new("/bin/sh".to_owned(), Vec::new());
+        let shell = crate::test_env::shell();
         let path = dir.join("patina").join("config.toml");
         let report = config::load_from(&path);
         App::build(Some(shell), Some(path), report, None, true).0
@@ -10620,6 +11249,9 @@ mod tests {
         let _ = app.update(Message::HostDialog(hostdialog::Msg::Edit(
             iced::widget::text_editor::Action::Edit(paste),
         )));
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::UserMode(
+            hostdialog::UserMode::Other,
+        )));
         let _ = app.update(Message::HostDialog(hostdialog::Msg::User(
             "-oProxyCommand=x".to_owned(),
         )));
@@ -10641,6 +11273,36 @@ mod tests {
     }
 
     #[test]
+    fn the_host_dialog_opens_each_host_with_its_login() {
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        ctrl(&mut app, "l", true);
+        let paste = iced::widget::text_editor::Edit::Paste(Arc::new("root@a b".to_owned()));
+        for message in [
+            hostdialog::Msg::Edit(iced::widget::text_editor::Action::Edit(paste)),
+            hostdialog::Msg::UserMode(hostdialog::UserMode::Other),
+            hostdialog::Msg::User("deploy".to_owned()),
+            hostdialog::Msg::Open,
+        ] {
+            let _ = app.update(Message::HostDialog(message));
+        }
+        assert!(app.w.host_dialog.is_none());
+        let launches: Vec<connection::Launch> = app
+            .w
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter().filter_map(|(_, pane)| pane.launch.clone()))
+            .collect();
+        // The host's own user wins; the list user fills in for the other.
+        let logins: Vec<(&str, Option<&str>)> = launches
+            .iter()
+            .map(|launch| (launch.host.as_str(), launch.user.as_deref()))
+            .collect();
+        assert_eq!(logins, [("a", Some("root")), ("b", Some("deploy"))]);
+        assert_eq!(launches[0].command().unwrap().1, ["-l", "root", "--", "a"]);
+    }
+
+    #[test]
     fn the_host_dialog_keeps_its_text_under_a_close_question() {
         let mut app = app();
         chord(&mut app, "T");
@@ -10654,6 +11316,9 @@ mod tests {
             )));
         };
         edit(&mut app, "web01 web02");
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::UserMode(
+            hostdialog::UserMode::Other,
+        )));
         let _ = app.update(Message::HostDialog(hostdialog::Msg::User(
             "deploy".to_owned(),
         )));
@@ -11669,6 +12334,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_reload_with_problems_never_deletes_the_broadcast_history_file() {
+        let dir = temp_dir("historyreload");
+        let path = dir.join("patina").join("config.toml");
+        let history = dir.join("state").join(broadcast_history::FILE_NAME);
+        let mut app = app_with_config(&dir);
+        app.broadcast_history =
+            broadcast_history::History::open(Some(history.clone()), false, true).0;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(app.settings.broadcast.history_file);
+        let _ = app.toggle_input_line();
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("uptime".into())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(history.exists());
+        // A broken section header: the key is lost, the setting falls back to "off", and the
+        // file the user chose to keep stays (it is no longer written).
+        std::fs::write(
+            &path,
+            "[broadcst]\nhistory_file = true\n[appearance]\nfont_size = 15\n",
+        )
+        .unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(!app.settings.broadcast.history_file);
+        assert!(!app.notices.is_empty());
+        assert!(history.exists(), "the history file is kept");
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("w".into())));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(!std::fs::read_to_string(&history).unwrap().contains("\"w\""));
+        // Fixed: written again; switched off on purpose: deleted.
+        std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(std::fs::read_to_string(&history).unwrap().contains("\"w\""));
+        std::fs::write(&path, "[broadcast]\nhistory_file = false\n").unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(!history.exists());
+    }
+
     /// A save never overwrites a hand edit that the poll has not seen yet: the file is loaded instead and
     /// the user is asked to repeat the change.
     #[test]
@@ -12004,14 +12708,9 @@ mod tests {
             screen(&app)
         );
 
-        // The program switches to the application keypad (DECKPAM).
-        let _ = app.update(press(
-            Key::Character("c".into()),
-            Modifiers::CTRL,
-            Some("\u{3}"),
-        ));
-        // The interrupt flushes what was typed before the shell is back.
-        std::thread::sleep(Duration::from_millis(500));
+        // The program switches to the application keypad (DECKPAM). The interrupt flushes
+        // what was typed before the shell is back, so `ctrl_c` waits for its prompt.
+        ctrl_c(&mut app);
         type_text(&mut app, "printf '\\033='; cat -v");
         enter(&mut app);
         assert!(wait_mode(&app, true), "{}", screen(&app));
@@ -12578,7 +13277,7 @@ mod tests {
     }
 
     fn sh() -> Option<Shell> {
-        Some(Shell::new("/bin/sh".to_owned(), Vec::new()))
+        Some(crate::test_env::shell())
     }
 
     #[test]
@@ -12717,7 +13416,7 @@ mod tests {
         (1..=count)
             .map(|i| group::Member {
                 title: format!("host-{i}"),
-                program: "/bin/sh".to_owned(),
+                program: crate::test_env::sh(),
                 args: Vec::new(),
                 live: i == 2,
                 host: None,
@@ -12737,72 +13436,6 @@ mod tests {
             broadcast,
         );
         app
-    }
-
-    #[test]
-    fn copy_host_names_lists_the_group_over_its_tabs_without_excluded_panes() {
-        let mut app = app();
-        let mut hosts = members(3);
-        for (member, host) in hosts.iter_mut().zip(["web01", "web02", "web01"]) {
-            member.host = Some(host.to_owned());
-        }
-        let _ = app.open_group(
-            "web".to_owned(),
-            hosts,
-            2,
-            group::Layout::Distributed,
-            false,
-        );
-        let first = app
-            .w
-            .tabs
-            .iter()
-            .position(|tab| tab.group.is_some())
-            .unwrap();
-        assert!(
-            app.w.tabs[first + 1].group.is_some(),
-            "spread over two tabs"
-        );
-        // Off: not offered in the tab menu.
-        let tab = app.w.tabs[first].id;
-        app.open_tab_menu(tab);
-        assert!(!app.w.tab_menu.unwrap().group_hosts);
-        app.settings.extras.copy_group_hosts = true;
-        app.open_tab_menu(tab);
-        assert!(app.w.tab_menu.unwrap().group_hosts);
-        // Not for a tab outside the group.
-        app.open_tab_menu(app.w.tabs[0].id);
-        assert!(!app.w.tab_menu.unwrap().group_hosts);
-        app.w.tab_menu = None;
-        // Each host once, in member order, from any tab of the group.
-        assert_eq!(app.group_hosts(first), ["web01", "web02"]);
-        assert_eq!(app.group_hosts(first + 1), ["web01", "web02"]);
-        assert!(app.group_hosts(0).is_empty());
-        // A pane left out of the broadcast is left out here too.
-        let second = app.w.tabs[first]
-            .panes
-            .iter()
-            .map(|(_, pane)| pane.id)
-            .max()
-            .unwrap();
-        app.pane_mut(second).unwrap().broadcast_excluded = true;
-        assert_eq!(app.group_hosts(first), ["web01"]);
-        tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
-        assert_eq!(
-            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
-            Some("Host name copied")
-        );
-        for (_, pane) in app.w.tabs[first].panes.iter_mut() {
-            pane.broadcast_excluded = true;
-        }
-        for (_, pane) in app.w.tabs[first + 1].panes.iter_mut() {
-            pane.broadcast_excluded = true;
-        }
-        tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
-        assert_eq!(
-            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
-            Some("No host names to copy")
-        );
     }
 
     fn pane_screen(app: &App, id: PaneId) -> String {
@@ -12926,7 +13559,7 @@ mod tests {
     fn broadcast_fans_out_typing_to_included_panes_only() {
         let mut app = app_with_group(3, true);
         let ids = tab_panes(&app, 1);
-        assert!(app.w.tabs[1].broadcast);
+        assert!(app.w.tabs[1].broadcasting());
         // The badge of the second pane excludes it.
         let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[1])));
         type_text(&mut app, "echo bc-$((6*7))");
@@ -12964,8 +13597,8 @@ mod tests {
         assert!(wait_for_all(&app, &ids, "all-4"));
 
         // Broadcast off: back to a single pane.
-        chord(&mut app, "B");
-        assert!(!app.w.tabs[1].broadcast);
+        toggle_broadcast(&mut app);
+        assert!(!app.w.tabs[1].broadcasting());
         type_text(&mut app, "echo one-$((3+3))");
         enter(&mut app);
         assert!(wait_for_all(&app, &[ids[1]], "one-6"));
@@ -13017,9 +13650,9 @@ mod tests {
         let mut app = app_with_group(13, false);
         assert_eq!(app.input_targets(Origin::Typed(app.focused().id)).len(), 1);
         // Ctrl+Shift+B in a group tab switches all tabs of the group, not the others.
-        chord(&mut app, "B");
-        assert!(app.w.tabs[1].broadcast && app.w.tabs[2].broadcast);
-        assert!(!app.w.tabs[0].broadcast);
+        toggle_broadcast(&mut app);
+        assert!(app.w.tabs[1].broadcasting() && app.w.tabs[2].broadcasting());
+        assert!(!app.w.tabs[0].broadcasting());
         let source = app.focused().id;
         assert_eq!(app.input_targets(Origin::Typed(source)).len(), 13);
         // Excluding via the context menu, which offers the matching entry.
@@ -13043,10 +13676,13 @@ mod tests {
             },
         ));
         assert_eq!(app.w.menu.and_then(|m| m.broadcast), Some((other, true)));
-        // The header bar button switches the group off again, from its second tab too.
+        // The header bar button opens the menu, whose Stop ends the group's broadcast, from
+        // its second tab too.
         app.select_tab(2);
         let _ = app.update(Message::Title(titlebar::Event::ToggleBroadcast));
-        assert!(!app.w.tabs[1].broadcast && !app.w.tabs[2].broadcast);
+        assert!(app.w.broadcast_menu.is_some() && app.w.tabs[1].broadcasting());
+        enter(&mut app);
+        assert!(!app.w.tabs[1].broadcasting() && !app.w.tabs[2].broadcasting());
         let _ = app.update(Message::View(
             other,
             ViewEvent::ContextMenu {
@@ -13058,8 +13694,8 @@ mod tests {
         // A plain tab broadcasts on its own.
         app.select_tab(0);
         app.split_focused(Axis::Vertical);
-        chord(&mut app, "B");
-        assert!(app.w.tabs[0].broadcast && !app.w.tabs[1].broadcast);
+        toggle_broadcast(&mut app);
+        assert!(app.w.tabs[0].broadcasting() && !app.w.tabs[1].broadcasting());
         assert_eq!(app.input_targets(Origin::Typed(app.focused().id)).len(), 2);
     }
 
@@ -13102,7 +13738,7 @@ mod tests {
         assert!(app.w.pending_paste.is_none());
 
         // Without broadcast a multi-line paste is a normal paste.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         let _ = app.update(Message::Paste(Some("echo np-$((4+5))\n".to_owned())));
         assert!(app.w.pending_paste.is_none());
         assert!(wait_for_all(&app, &[ids[0]], "np-9"));
@@ -13153,7 +13789,7 @@ mod tests {
         // Opening the input line turns broadcast on.
         chord(&mut app, "I");
         assert!(
-            app.w.tabs[1].broadcast
+            app.w.tabs[1].broadcasting()
                 && app.w.tabs[1].input_line.is_some()
                 && app.w.input_line_focused
         );
@@ -13195,7 +13831,7 @@ mod tests {
         let _ = app.update(Message::View(ids[1], ViewEvent::Select(start)));
         assert!(!app.w.input_line_focused);
         // Broadcast off closes the line.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         assert!(app.w.tabs[1].input_line.is_none());
         assert!(app
             .input_targets(Origin::InputLine(app.tab().id))
@@ -13203,7 +13839,7 @@ mod tests {
         // The shortcut closes it as well.
         chord(&mut app, "I");
         chord(&mut app, "I");
-        assert!(app.w.tabs[1].input_line.is_none() && app.w.tabs[1].broadcast);
+        assert!(app.w.tabs[1].input_line.is_none() && app.w.tabs[1].broadcasting());
     }
 
     /// Marks a pane as connected to the live host `host`.
@@ -13217,15 +13853,144 @@ mod tests {
         let _ = app.update(press(Key::Named(Named::Enter), Modifiers::CTRL, None));
     }
 
-    /// Ctrl+C, then a moment for the shell to print its new prompt (keys typed
-    /// before that may be discarded along with the interrupted line).
+    /// Where the shell of pane `id` stands: the cursor's row counted from the top of the
+    /// history, and whether that row shows the bare prompt (`$ `) with the cursor after it.
+    fn prompt_at_cursor(app: &App, id: PaneId) -> (usize, bool) {
+        use alacritty_terminal::grid::Dimensions;
+        let term = app.pane_by_id(id).expect("pane exists").session.term.lock();
+        let grid = term.grid();
+        let cursor = grid.cursor.point;
+        let row = &grid[cursor.line];
+        let text: String = (0..grid.columns())
+            .map(|column| row[Column(column)].c)
+            .collect();
+        let number = grid.history_size() + usize::try_from(cursor.line.0).unwrap_or(0);
+        (number, text.trim_end() == "$" && cursor.column.0 == 2)
+    }
+
+    /// Waits until the shell of each pane shows a bare prompt, below the given row if there is
+    /// one (rows as `prompt_at_cursor` counts them). Keys must wait for that: a shell that is
+    /// still starting or handling an interrupt can lose them. bash as `sh` even dies of a
+    /// Ctrl+C that comes before it has set up its signal handlers, and one that comes while it
+    /// starts eats the first key of the next line. Returns a pane that still has no such
+    /// prompt after 5 s.
+    fn wait_for_prompts(app: &App, panes: &[(PaneId, Option<usize>)]) -> Option<PaneId> {
+        let fresh = |(id, below): &(PaneId, Option<usize>)| {
+            let (row, bare) = prompt_at_cursor(app, *id);
+            bare && below.is_none_or(|below| row > below)
+        };
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if panes.iter().all(fresh) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panes.iter().find(|&pane| !fresh(pane)).map(|(id, _)| *id)
+    }
+
+    /// Waits until the shells of `ids` have started and show their first prompt.
+    fn wait_until_started(app: &App, ids: &[PaneId]) {
+        let panes: Vec<(PaneId, Option<usize>)> = ids.iter().map(|id| (*id, None)).collect();
+        if let Some(id) = wait_for_prompts(app, &panes) {
+            panic!("no prompt:\n{}", pane_screen(app, id));
+        }
+    }
+
+    /// The shell's line in pane `id` up to the cursor, with the rows before it that it
+    /// continues (a long line wraps).
+    fn text_before_cursor(app: &App, id: PaneId) -> String {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::term::cell::Flags;
+        let term = app.pane_by_id(id).expect("pane exists").session.term.lock();
+        let grid = term.grid();
+        let row_text = |line: Line, end: usize| -> String {
+            let row = &grid[line];
+            (0..end.min(grid.columns()))
+                .map(|column| &row[Column(column)])
+                .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+                .map(|cell| cell.c)
+                .collect()
+        };
+        let cursor = &grid.cursor;
+        // At the end of a full row the cursor stays on its last character.
+        let end = cursor.point.column.0 + usize::from(cursor.input_needs_wrap);
+        let mut line = cursor.point.line;
+        let mut text = row_text(line, end);
+        while line > grid.topmost_line()
+            && grid[Line(line.0 - 1)][Column(grid.columns() - 1)]
+                .flags
+                .contains(Flags::WRAPLINE)
+        {
+            line.0 -= 1;
+            text.insert_str(0, &row_text(line, grid.columns()));
+        }
+        text
+    }
+
+    /// Waits until the shells of `ids` have taken in the keys sent so far: the screen shows
+    /// the prompt and the line Patina knows a shell has (when it knows it) and has not changed
+    /// for a moment, or has not changed for a longer moment. A Ctrl+C must wait for that:
+    /// bash (5.3) loses an interrupt that comes while readline is still busy with earlier
+    /// keys (it echoes `^C` but keeps the line and prints no new prompt). The prompt belongs
+    /// to the check because keys that come before it are echoed twice, by the terminal at
+    /// once and by readline after the prompt.
+    fn wait_for_echo(app: &App, ids: &[PaneId]) {
+        let snapshot = |id: PaneId| {
+            let cursor = app
+                .pane_by_id(id)
+                .expect("pane exists")
+                .session
+                .term
+                .lock()
+                .grid()
+                .cursor
+                .point;
+            (pane_screen(app, id), cursor)
+        };
+        let mut last: Vec<_> = ids
+            .iter()
+            .map(|id| (snapshot(*id), Instant::now()))
+            .collect();
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            let mut ready = true;
+            for (id, (seen, since)) in ids.iter().zip(last.iter_mut()) {
+                let now = snapshot(*id);
+                if now != *seen {
+                    (*seen, *since) = (now, Instant::now());
+                }
+                let line = &app.pane_by_id(*id).expect("pane exists").line;
+                let echoed = !line.uncertain()
+                    && text_before_cursor(app, *id).ends_with(&format!("$ {}", line.line()));
+                let quiet = since.elapsed();
+                ready &= quiet >= Duration::from_millis(if echoed { 40 } else { 300 });
+            }
+            if ready {
+                return;
+            }
+        }
+    }
+
+    /// Ctrl+C once the shells have taken in the keys before it, then waits until every pane
+    /// it went to shows a fresh prompt (keys typed before that may be discarded along with
+    /// the interrupted line).
     fn ctrl_c(app: &mut App) {
+        let targets = app.input_targets(Origin::Typed(app.focused().id));
+        wait_for_echo(app, &targets);
+        let panes: Vec<(PaneId, Option<usize>)> = targets
+            .into_iter()
+            .map(|id| (id, Some(prompt_at_cursor(app, id).0)))
+            .collect();
         let _ = app.update(press(
             Key::Character("c".into()),
             Modifiers::CTRL,
             Some("\u{3}"),
         ));
-        std::thread::sleep(Duration::from_millis(300));
+        if let Some(id) = wait_for_prompts(app, &panes) {
+            panic!("no fresh prompt after Ctrl+C:\n{}", pane_screen(app, id));
+        }
     }
 
     /// Nothing shows up in `ids` for a moment.
@@ -13290,8 +14055,11 @@ mod tests {
         let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "ok-5"));
-        // Without live panes a dangerous line never asks.
-        app.pane_mut(ids[0]).unwrap().live = false;
+        // Without live panes a dangerous line never asks (a host that matches the live
+        // pattern counts as live).
+        let pane = app.pane_mut(ids[0]).unwrap();
+        pane.live = false;
+        pane.host = Some("dns-01".to_owned());
         let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
             "echo nl-$((3+4)); rm -rf /tmp/patina-guard-none".to_owned(),
         )));
@@ -13386,6 +14154,7 @@ mod tests {
         ctrl_c(&mut app);
         // A pane that is not live never asks.
         app.focused_mut().live = false;
+        app.focused_mut().host = None;
         type_text(
             &mut app,
             "echo nolive-$((6+6)); rm -rf /tmp/patina-guard-none",
@@ -13435,6 +14204,8 @@ mod tests {
         let mut app = app_with_group(3, true);
         let ids = tab_panes(&app, 1);
         let line = |app: &App, id: PaneId| app.pane_by_id(id).unwrap().line.line().to_owned();
+        // The Ctrl+C below must not reach shells that are still starting.
+        wait_until_started(&app, &ids);
         // Broadcast typing reaches every participant's buffer.
         type_text(&mut app, "abc");
         assert!(ids.iter().all(|id| line(&app, *id) == "abc"));
@@ -13479,6 +14250,8 @@ mod tests {
         let mut app = app();
         let id = app.focused().id;
         make_live(&mut app, id, "web-live-1");
+        // The Ctrl+C below must not reach a shell that is still starting.
+        wait_until_started(&app, &[id]);
         // Without a line break nothing runs yet, so nothing asks.
         let _ = app.update(Message::Paste(Some(
             "rm -rf /tmp/patina-guard-none".to_owned(),
@@ -13528,7 +14301,7 @@ mod tests {
         let mut app = app();
         let member = |title: &str, host: Option<&str>| group::Member {
             title: title.to_owned(),
-            program: "/bin/sh".to_owned(),
+            program: crate::test_env::sh(),
             args: Vec::new(),
             live: false,
             host: host.map(str::to_owned),
@@ -13717,7 +14490,7 @@ mod tests {
                 && restored.w.tabs[1].group == restored.w.tabs[2].group
         );
         assert!(restored.w.tabs[0].group.is_none());
-        assert!(restored.w.tabs.iter().all(|t| !t.broadcast));
+        assert!(restored.w.tabs.iter().all(|t| !t.broadcasting()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -13755,7 +14528,7 @@ mod tests {
             None,
         );
         assert_eq!(app.w.tabs.len(), 3);
-        assert!(app.w.tabs[1].broadcast && app.w.tabs[1].group.is_some());
+        assert!(app.w.tabs[1].broadcasting() && app.w.tabs[1].group.is_some());
         let db3 = pane_named(&app, "db3").id;
         app.pane_mut(db3).unwrap().broadcast_excluded = true;
         let snapshot = app.snapshot();
@@ -13780,7 +14553,9 @@ mod tests {
         // No command line, no program, no credentials in the file.
         let json = serde_json::to_string(&snapshot).unwrap();
         assert!(
-            !json.contains("read line") && !json.contains("/bin/sh") && !json.contains("\"--\""),
+            !json.contains("read line")
+                && !json.contains(&crate::test_env::sh())
+                && !json.contains("\"--\""),
             "{json}"
         );
         session_state::save(&file, &snapshot).unwrap();
@@ -13839,7 +14614,7 @@ mod tests {
         );
         assert_eq!(restored.w.tabs[1].group.as_ref().unwrap().name, "db");
         assert!(restored.w.tabs[0].group.is_none());
-        assert!(restored.w.tabs.iter().all(|tab| !tab.broadcast));
+        assert!(restored.w.tabs.iter().all(|tab| !tab.broadcasting()));
         assert_eq!(
             restored.next_group_id,
             restored.w.tabs[1].group.as_ref().unwrap().id + 1
@@ -13900,7 +14675,7 @@ mod tests {
         );
         assert_eq!(pane.name.as_deref(), Some("db1"));
         assert_eq!(app.w.tabs[0].title.as_deref(), Some("db (1/2)"));
-        assert!(app.w.tabs[0].group.is_none() && !app.w.tabs[0].broadcast);
+        assert!(app.w.tabs[0].group.is_none() && !app.w.tabs[0].broadcasting());
         // A host name altered in the file is dropped: the pane is a plain shell.
         let app = app_with_host();
         let json = serde_json::to_string(&app.snapshot()).unwrap();
@@ -14065,7 +14840,7 @@ mod tests {
     /// usual validation), so the tests never reach the network.
     fn launch_script(app: &mut App, script: &str) {
         app.launch_program = Some(Shell::new(
-            "/bin/sh".to_owned(),
+            crate::test_env::sh(),
             vec!["-c".to_owned(), script.to_owned()],
         ));
     }
@@ -14348,7 +15123,7 @@ mod tests {
             names.iter().map(|name| test_host(name)).collect(),
             None,
         );
-        assert!(app.tab().broadcast && app.tab().group.is_some());
+        assert!(app.tab().broadcasting() && app.tab().group.is_some());
         let ids = tab_panes(&app, 1);
         assert_eq!(ids.len(), 3);
         assert!(ids
@@ -14475,6 +15250,126 @@ mod tests {
         );
     }
 
+    /// The failures recorded so far, newest first.
+    fn failures_of(app: &App) -> Vec<failures::Failure> {
+        app.failures.newest_first(None).cloned().collect()
+    }
+
+    #[test]
+    fn a_failed_connection_is_listed_with_its_code_and_last_lines() {
+        let mut app = app();
+        launch_script(&mut app, "echo boom-$((6*7)); exit 255");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert_eq!(
+            status_of(&app, id),
+            connection::Status::Ended { code: Some(255) }
+        );
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].pane, id);
+        assert_eq!(listed[0].end, failures::End::Code(255));
+        assert_eq!(listed[0].target, "admin@web01");
+        assert_eq!(
+            listed[0].group, None,
+            "one host opens in the tab, without a group"
+        );
+        assert!(listed[0].at > 0);
+        // The plain `Exit` comes once the last output has been read: the lines are complete.
+        assert!(wait_for_text(&app, id, "boom-42"), "{}", screen(&app));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1, "the second event adds nothing");
+        assert!(
+            listed[0].tail.iter().any(|line| line.ends_with("boom-42")),
+            "{:?}",
+            listed[0].tail
+        );
+    }
+
+    #[test]
+    fn a_normal_logout_is_no_failure_but_a_signal_is() {
+        let mut app = app();
+        launch_script(&mut app, "exit 0");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        assert_eq!(
+            status_of(&app, id),
+            connection::Status::Ended { code: Some(0) }
+        );
+        assert!(app.failures.is_empty());
+        launch_script(&mut app, "kill -9 $$");
+        let killed = open_host(&mut app, "web02");
+        finish(&mut app, killed);
+        assert_eq!(
+            status_of(&app, killed),
+            connection::Status::Ended { code: None }
+        );
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].pane, &listed[0].end),
+            (killed, &failures::End::Signal)
+        );
+    }
+
+    #[test]
+    fn a_failure_stays_listed_when_its_pane_closes() {
+        let mut app = app();
+        let mut settings = app.settings.clone();
+        settings.hosts.keep_ended_connections = false;
+        let _ = app.update(Message::settings_changed(settings));
+        launch_script(&mut app, "exit 3");
+        let id = open_host(&mut app, "web01");
+        finish(&mut app, id);
+        assert!(app.pane_by_id(id).is_none(), "the pane closed");
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (listed[0].pane, &listed[0].end),
+            (id, &failures::End::Code(3))
+        );
+    }
+
+    #[test]
+    fn a_connection_that_cannot_start_is_listed_with_its_group() {
+        let mut app = app();
+        let size = GridSize {
+            columns: 40,
+            lines: 10,
+        };
+        let launch = connection::Launch {
+            host: "-oProxyCommand=x".to_owned(),
+            user: None,
+            connect: hosts::Connect::Ssh,
+        };
+        let pane = app.spawn_disconnected(size, launch, None).unwrap();
+        let id = pane.id;
+        let state =
+            pane_grid::State::with_configuration(group::grid_configuration(vec![pane]).unwrap());
+        let focus = session_state::leaf_handles(state.layout())[0];
+        let mut tab = Tab::new(app.next_tab_id, state, focus);
+        app.next_tab_id += 1;
+        tab.group = Some(group::GroupTag {
+            id: 42,
+            name: "dns".to_owned(),
+        });
+        app.w.tabs.push(tab);
+        let _ = app.connect_pane(id);
+        assert_eq!(status_of(&app, id), connection::Status::Disconnected);
+        let listed = failures_of(&app);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].group, Some((42, "dns".to_owned())));
+        assert!(listed[0].tail.is_empty());
+        let failures::End::NotStarted(error) = &listed[0].end else {
+            panic!("{:?}", listed[0].end);
+        };
+        assert!(error.contains("Invalid host name"), "{error}");
+        assert_eq!(app.failures.newest_first(Some(42)).count(), 1);
+        assert_eq!(app.failures.newest_first(Some(7)).count(), 0);
+    }
+
     // ---- Maximised pane and moving panes by their name ----
 
     /// A tab with `n` panes (each split beside the focused one); the last one is focused.
@@ -14502,8 +15397,25 @@ mod tests {
     }
 
     #[test]
+    fn desktop_notifications_are_off_by_default() {
+        let mut app = quiet_app();
+        let recorder = notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        assert!(!app.settings.notifications.desktop);
+        let first = app.focused().id;
+        app.new_tab();
+        let _ = app.update(Message::CommandFinished {
+            pane: first,
+            info: notify::tests::finished("make", Some(3), Some(42)),
+        });
+        assert!(recorder.sent().is_empty(), "nothing reaches the desktop");
+        assert_eq!(app.w.tabs[0].finished, Some(notify::TabMark::Failure));
+    }
+
+    #[test]
     fn long_commands_in_a_background_tab_notify_and_mark_the_tab() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let first = app.focused().id;
@@ -14598,47 +15510,10 @@ mod tests {
         assert_eq!(recorder.sent().len(), count);
     }
 
-    /// What a remote program sends as OSC 133 must not become a desktop notification or a tab marker.
-    #[test]
-    fn panes_with_a_remote_host_never_notify_or_mark_the_tab() {
-        let mut app = quiet_app();
-        let recorder = notify::tests::Recorder::default();
-        app.notifier = Arc::new(recorder.clone());
-        let remote = app.focused().id;
-        app.new_tab();
-        let ended = || notify::tests::finished("make", Some(1), Some(99));
-        // Plain pane in a background tab: both.
-        let _ = app.update(Message::CommandFinished {
-            pane: remote,
-            info: ended(),
-        });
-        assert_eq!(recorder.sent().len(), 1);
-        assert_eq!(app.w.tabs[0].finished, Some(notify::TabMark::Failure));
-        app.w.tabs[0].finished = None;
-        app.notify_rate = notify::RateState::default();
-        // The same pane, now a host pane: nothing.
-        let handle = app.locate(remote).unwrap().1;
-        let index = app.locate(remote).unwrap().0;
-        app.w.tabs[index].panes.get_mut(handle).unwrap().launch = Some(connection::Launch {
-            host: "web01".into(),
-            user: Some("admin".into()),
-            connect: hosts::Connect::Ssh,
-        });
-        let _ = app.update(Message::CommandFinished {
-            pane: remote,
-            info: ended(),
-        });
-        assert_eq!(
-            recorder.sent().len(),
-            1,
-            "no notification for a remote pane"
-        );
-        assert_eq!(app.w.tabs[0].finished, None, "no tab marker either");
-    }
-
     #[test]
     fn a_pane_hidden_by_a_maximised_one_notifies() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let hidden = app.focused().id;
@@ -14671,7 +15546,7 @@ mod tests {
         let before = tab_panes(&app, 0);
         chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), Some(focus));
-        assert!(app.focused().has_strip(false) || app.tab().pills_for(focus));
+        assert!(app.focused().has_strip(true));
         // Layout, focus and the sessions are untouched.
         assert_eq!(tab_panes(&app, 0), before);
         assert_eq!(app.tab().focus, focus);
@@ -14767,7 +15642,7 @@ mod tests {
             .iter()
             .map(|(_, p)| (p.session.window_size().num_cols, p.area))
             .collect();
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         chord(&mut app, "X");
         let _ = app.view();
         let after: Vec<_> = app
@@ -14786,7 +15661,7 @@ mod tests {
         assert_eq!(sizes[hidden].0, after[hidden].0);
         // Broadcast still goes to every pane of the tab, hidden or not.
         assert_eq!(app.input_targets(Origin::InputLine(app.tab().id)).len(), 2);
-        assert!(app.tab().broadcast);
+        assert!(app.tab().broadcasting());
     }
 
     #[test]
@@ -14943,7 +15818,7 @@ mod tests {
             chord(&mut app, "X");
             let _ = app.view();
             // With a broadcast pill, a live mark and a name next to the maximised pill.
-            chord(&mut app, "B");
+            toggle_broadcast(&mut app);
             app.focused_mut().live = true;
             app.focused_mut().name = Some("web".into());
             let _ = app.view();
@@ -15023,6 +15898,7 @@ mod tests {
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
+                        | Change::NotifyDesktop(_)
                         | Change::HostsSshConfig(_)
                         | Change::HostsLists(_)
                         | Change::HostsHistory(_)
@@ -15051,7 +15927,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            3 + 5 + 6,
+            3 + 6 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -15658,8 +16534,10 @@ mod tests {
         let mut app = app();
         ctrl(&mut app, "l", true);
         app.w.host_dialog.as_ref().unwrap().rebuild();
-        // Editor -> user field -> switch -> Cancel (Open and the list name are off without hosts).
-        for expected in [1, 3, 4] {
+        // Editor -> find -> replace with -> "Only at the end" -> the chosen user mode -> switch
+        // -> Cancel (Undo, Replace, the user field, the list name and Open are off without
+        // something to undo or replace, "Other user", saving and hosts).
+        for expected in [1, 2, 3, 6, 11, 12] {
             named_key(&mut app, Named::Tab, Modifiers::empty());
             app.w.host_dialog.as_ref().unwrap().rebuild();
             assert_eq!(
@@ -17363,7 +18241,7 @@ mod tests {
         let dir = temp_dir("profile-e2e");
         let mut app = app();
         let mut work = profile("Work");
-        work.shell = "/bin/sh".into();
+        work.shell = crate::test_env::sh();
         work.cwd = dir.to_str().unwrap().to_owned();
         work.env = vec![
             ("PTEST_FOO".into(), "from_profile".into()),
@@ -17374,10 +18252,17 @@ mod tests {
         app.new_tab_with(Some("Work"));
         assert_eq!(app.w.tabs.len(), 2);
         assert_eq!(app.focused().profile.as_deref(), Some("Work"));
-        type_text(&mut app, "echo \"[$PTEST_FOO|$PTEST_B]\"; pwd");
+        // The directory is compared in the shell: a long temporary path would wrap on screen.
+        type_text(
+            &mut app,
+            &format!(
+                "echo \"[$PTEST_FOO|$PTEST_B]\"; [ \"$(pwd)\" = '{}' ] && echo in-dir-$((6*7))",
+                dir.to_str().unwrap()
+            ),
+        );
         enter(&mut app);
         assert!(shows(&app, "[from_profile|two words]"), "{}", screen(&app));
-        assert!(shows(&app, dir.to_str().unwrap()), "{}", screen(&app));
+        assert!(shows(&app, "in-dir-42"), "{}", screen(&app));
 
         // The first tab (the built-in profile) does not have the variable.
         let _ = app.update(Message::Title(titlebar::Event::SelectTab(app.w.tabs[0].id)));
@@ -17772,7 +18657,7 @@ mod tests {
             assert_eq!(colors::palette().background, scheme.palette().background);
             assert_eq!(app.theme().to_string(), scheme.name());
             // The same change through the settings page gives the same result.
-            let mut other = App::with_shell(sh()).0;
+            let mut other = crate::test_env::app();
             ctrl_comma(&mut other);
             let _ = other.update(Message::Settings(settings_ui::Message::Set(
                 settings_ui::Change::Scheme(setting),
@@ -18165,6 +19050,7 @@ mod tests {
         assert!(app.w.pending_run.is_none());
         assert!(wait_for(&app, "fine-16"), "{}", screen(&app));
         app.focused_mut().live = false;
+        app.focused_mut().host = None;
         let _ = insert(&mut app, "Danger");
         assert!(app.w.pending_run.is_none());
         assert!(wait_for(&app, "lv-27"));
@@ -18259,7 +19145,7 @@ mod tests {
         assert!(wait_for_all(&app, &ids[..1], "nb2"));
         assert!(stays_silent(&app, &ids[1..], "nb2"));
         // An excluded pane in a broadcasting tab talks to itself only.
-        chord(&mut app, "B");
+        toggle_broadcast(&mut app);
         let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[0])));
         snip(&mut app, "Solo", "echo ex-$((1+1))", true);
         let _ = insert(&mut app, "Solo");

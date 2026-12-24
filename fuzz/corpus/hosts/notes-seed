@@ -1,0 +1,17 @@
+# Patina host lists
+[[list]]
+name = "lab"
+device_only = true
+hosts = ["lab1", "lab2"]
+
+[[note]]
+host = "lab1"
+text = "Primary \u202e resolver\treboot on Sundays"
+
+[[note]]
+host = "LAB1"
+text = "a second note"
+
+[[note]]
+host = "root@lab2"
+text = ''

@@ -1,6 +1,6 @@
 [package]
 name = "patina"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 # The oldest Rust that builds Patina with this Cargo.lock (ordered-float needs 1.90); CI uses
 # the pinned RUST_TOOLCHAIN in .github/workflows/ci.yml.
@@ -61,10 +61,20 @@ libloading = "0.8.9"
 # Rust version (1.86) suits the pinned toolchain. Only the Cranelift compiler and the runtime: no
 # WAT text format, cache, async, GC, threads, component model or profiling.
 wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std"] }
+# The system keyring for the API tokens of plugins (keyring.rs only; not in the fuzz crate): the
+# Secret Service over D-Bus with an encrypted session (Diffie-Hellman; `crypto-rust` is pure Rust
+# AES, HKDF and SHA-2, no OpenSSL), its D-Bus crate on its own runtime (a thread, no Tokio).
+secret-service = { version = "=6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
+# The D-Bus crate of secret-service, the same version and runtime: named for its error types
+# (keyring.rs) and for the private bus of the keyring tests.
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt"] }
 
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
 wat = "~1.236.1"
+# Certificates for the local HTTPS server of the plugin network tests (test_https.rs), made in
+# the test; ring as for rustls, no PEM.
+rcgen = { version = "=0.14.12", default-features = false, features = ["ring"] }
 
 # Lint level, the same for local runs and CI (where warnings are errors): clippy's default
 # groups plus a few cheap extra checks. Exceptions only on the smallest item, with a reason.

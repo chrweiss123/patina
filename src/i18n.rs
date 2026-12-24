@@ -13,15 +13,19 @@ use std::sync::OnceLock;
 mod de_allsearch;
 mod de_blocks;
 mod de_broadcast;
+mod de_broadcast_menu;
 mod de_config;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_display;
 mod de_dropdown;
 mod de_extras;
 mod de_fixes;
+mod de_groups;
 mod de_guard;
 mod de_hostdialog;
+mod de_hostlists;
 mod de_hosts;
 mod de_images;
 mod de_keymap;
@@ -29,9 +33,11 @@ mod de_keysui;
 mod de_layouts;
 mod de_links;
 mod de_meter;
+mod de_notice;
 mod de_palette;
 mod de_panes;
 mod de_picker;
+mod de_plugin_net;
 mod de_plugins;
 mod de_profiles;
 mod de_recording;
@@ -41,10 +47,12 @@ mod de_snippets;
 mod de_tabs;
 mod de_terminal;
 mod de_tips;
+mod de_transfer;
+mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 33] = [
+const TABLES: [&[(&str, &str)]; 41] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -56,8 +64,10 @@ const TABLES: [&[(&str, &str)]; 33] = [
     de_keysui::ENTRIES,
     de_terminal::ENTRIES,
     de_broadcast::ENTRIES,
+    de_broadcast_menu::ENTRIES,
     de_hosts::ENTRIES,
     de_hostdialog::ENTRIES,
+    de_hostlists::ENTRIES,
     de_picker::ENTRIES,
     de_guard::ENTRIES,
     de_connection::ENTRIES,
@@ -72,12 +82,18 @@ const TABLES: [&[(&str, &str)]; 33] = [
     de_schemes::ENTRIES,
     de_tabs::ENTRIES,
     de_tips::ENTRIES,
+    de_updates::ENTRIES,
     de_windows::ENTRIES,
     de_images::ENTRIES,
     de_dropdown::ENTRIES,
     de_meter::ENTRIES,
+    de_notice::ENTRIES,
     de_extras::ENTRIES,
     de_plugins::ENTRIES,
+    de_groups::ENTRIES,
+    de_transfer::ENTRIES,
+    de_plugin_net::ENTRIES,
+    de_display::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,15 +102,30 @@ pub enum Lang {
     De,
 }
 
+// The language. Tests get one per thread (English until a test sets another), so parallel
+// tests cannot disturb each other.
+#[cfg(not(test))]
 static CURRENT: AtomicU8 = AtomicU8::new(0);
+#[cfg(test)]
+thread_local! {
+    static CURRENT: AtomicU8 = const { AtomicU8::new(0) };
+}
+
+/// Runs `f` with the language cell.
+fn with_current<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    #[cfg(not(test))]
+    return f(&CURRENT);
+    #[cfg(test)]
+    CURRENT.with(f)
+}
 
 /// Sets the language used by `tr()` (takes effect on the next redraw).
 pub fn set_language(lang: Lang) {
-    CURRENT.store(lang as u8, Ordering::Relaxed);
+    with_current(|current| current.store(lang as u8, Ordering::Relaxed));
 }
 
 pub fn language() -> Lang {
-    if CURRENT.load(Ordering::Relaxed) == Lang::De as u8 {
+    if with_current(|current| current.load(Ordering::Relaxed)) == Lang::De as u8 {
         Lang::De
     } else {
         Lang::En
@@ -166,6 +197,16 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
         .fold(template.to_owned(), |text, (name, value)| {
             text.replace(&format!("{{{name}}}"), value)
         })
+}
+
+/// A count as text: `one` for exactly one, otherwise `many` with `{count}` filled in, both
+/// translated ("1 host", "3 hosts").
+pub fn count_text(count: usize, one: &'static str, many: &'static str) -> String {
+    if count == 1 {
+        tr(one).to_owned()
+    } else {
+        fill(tr(many), &[("count", &count.to_string())])
+    }
 }
 
 /// A number as text in the user's language: German uses a decimal comma ("14,5").
@@ -307,6 +348,16 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn counts_pick_one_or_many() {
+        let _reset = ResetLanguage;
+        assert_eq!(count_text(1, "1 host", "{count} hosts"), "1 host");
+        assert_eq!(count_text(0, "1 host", "{count} hosts"), "0 hosts");
+        assert_eq!(count_text(3, "1 host", "{count} hosts"), "3 hosts");
+        set_language(Lang::De);
+        assert_eq!(count_text(3, "1 host", "{count} hosts"), "3 Hosts");
+    }
+
     pub(crate) fn has_german(text: &str) -> bool {
         TABLES
             .iter()
@@ -327,11 +378,32 @@ pub(crate) mod tests {
         joined
     }
 
+    /// Asserts that every text `source` passes to `tr()` as a literal has a German entry.
+    pub(crate) fn assert_translated(source: &str) {
+        let source = join_call_lines(source);
+        for part in source.split("tr(\"").skip(1) {
+            let key = &part[..part.find('"').expect("closing quote")];
+            assert!(has_german(key), "missing German text: {key}");
+        }
+    }
+
+    #[test]
+    fn the_source_scan_reads_calls_broken_after_the_parenthesis() {
+        assert_translated("let a = tr(\"Close tab\");\nlet b = tr(\n    \"Close tab\",\n);");
+    }
+
+    #[test]
+    #[should_panic(expected = "missing German text: No such text")]
+    fn the_source_scan_reports_a_missing_text() {
+        assert_translated("let a = tr(\"Close tab\");\nlet b = tr(\n    \"No such text\",\n);");
+    }
+
     #[test]
     fn core_ui_texts_have_german_translations() {
         // Texts passed to `tr()` as literals in these files.
         for source in [
             include_str!("updater.rs"),
+            include_str!("update_check.rs"),
             include_str!("search.rs"),
             include_str!("settings_ui.rs"),
             include_str!("settings_pages.rs"),
@@ -349,12 +421,15 @@ pub(crate) mod tests {
             include_str!("settings_extras.rs"),
             include_str!("settings_plugins.rs"),
             include_str!("plugin_app.rs"),
+            include_str!("hostcopy.rs"),
+            include_str!("broadcast_menu.rs"),
+            include_str!("compare_card.rs"),
+            include_str!("compare_app.rs"),
+            include_str!("panename.rs"),
+            include_str!("done_notice.rs"),
+            include_str!("toast.rs"),
         ] {
-            let source = join_call_lines(source);
-            for part in source.split("tr(\"").skip(1) {
-                let key = &part[..part.find('"').expect("closing quote")];
-                assert!(has_german(key), "missing German text: {key}");
-            }
+            assert_translated(source);
         }
         // Texts that reach `tr()` through variables.
         for entry in crate::menu::items(true, &crate::keymap::Keymap::default()) {

@@ -4,10 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::config::MeterSettings;
+use crate::config::{MeterSettings, VpnName};
 use crate::meter::collect::{self, Sampler};
 use crate::meter::fs::Fs;
-use crate::meter::{sample, view, Item, Plan};
+use crate::meter::{sample, view, vpn, Item, Plan};
 
 /// Every file holds the same text; every folder lists the words of the text.
 struct DataFs<'a>(&'a str);
@@ -118,13 +118,21 @@ pub fn meter(data: &[u8]) {
             assert!(sample::fmt_uptime(f).chars().count() <= 6);
         }
         _ => {
-            // Whole samples over files that all hold the input.
+            // Whole samples over files that all hold the input (VPN by type too).
+            let _ = vpn::parse_tun_flags(text);
+            let _ = vpn::is_wireguard(text);
             let settings = MeterSettings {
                 items: Item::ALL
                     .iter()
                     .filter(|i| **i != Item::Gpu && **i != Item::GpuTemp)
                     .map(Item::id)
                     .collect(),
+                vpn_by_type: true,
+                // A display name longer than the header slot (a pattern matching every word).
+                vpn_names: vec![VpnName {
+                    pattern: "*".to_owned(),
+                    name: "Firmennetz Nord".to_owned(),
+                }],
                 ..MeterSettings::default()
             };
             let plan = Plan::new(&settings, which % 2 == 0);
@@ -144,6 +152,16 @@ pub fn meter(data: &[u8]) {
                         shown.text.chars().count() <= view::max_chars(shown.item),
                         "{shown:?}"
                     );
+                    if shown.item == Item::Vpn {
+                        assert!(
+                            !shown
+                                .text
+                                .chars()
+                                .chain(shown.detail.chars())
+                                .any(char::is_control),
+                            "{shown:?}"
+                        );
+                    }
                 }
             }
         }

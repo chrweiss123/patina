@@ -20,6 +20,7 @@ use iced::futures::Stream;
 use super::fs::{Fs, RealFs, MAX_ENTRIES, MAX_READ};
 use super::history::Ring;
 use super::sample::{self, CpuTimes};
+use super::vpn;
 use super::{CardData, Item, Plan, Proc, Readings, Shown, Slot, Snapshot};
 
 /// Sources read less often than every sample.
@@ -90,6 +91,8 @@ pub struct Sampler {
     history: BTreeMap<Item, Ring>,
     sources: Sources,
     discovered: Option<(Instant, Plan)>,
+    /// The tunnel types looked up, forgotten at every rediscovery.
+    vpn_kinds: vpn::Kinds,
     fill: Option<(Instant, Option<f32>)>,
     battery: Option<(Instant, Option<sample::Battery>)>,
     /// Sources that were slow once, and those no longer read.
@@ -137,6 +140,7 @@ impl Sampler {
             history: BTreeMap::new(),
             sources: Sources::default(),
             discovered: None,
+            vpn_kinds: vpn::Kinds::new(),
             fill: None,
             battery: None,
             slow: HashSet::new(),
@@ -181,6 +185,7 @@ impl Sampler {
         if rediscover {
             self.sources = discover(fs, plan);
             self.discovered = Some((now, plan.clone()));
+            self.vpn_kinds.clear();
         }
         let mut raw = Raw {
             seconds: self
@@ -450,7 +455,10 @@ impl Sampler {
                 shown.second = Some(sample::fmt_bytes(tx));
                 shown
             }
-            Item::Vpn => vpn(fs, &plan.vpn_globs),
+            Item::Vpn => vpn::shown(
+                &vpn::detect_cached(fs, &plan.vpn_globs, plan.vpn_by_type, &mut self.vpn_kinds),
+                &plan.vpn_names,
+            ),
             Item::Disk => self.disk_rate(fs, raw),
             Item::DiskFill => {
                 let due = self
@@ -823,42 +831,6 @@ fn parse_back(shown: &Shown) -> Option<(f32, Option<f32>)> {
     };
     let first = bytes(&shown.text)?;
     Some((first, shown.second.as_deref().and_then(bytes)))
-}
-
-/// The VPN state: the interfaces matching the patterns, connected first.
-fn vpn(fs: &dyn Fs, globs: &[String]) -> Shown {
-    let mut names: Vec<String> = fs
-        .list("/sys/class/net")
-        .into_iter()
-        .filter(|name| globs.iter().any(|g| crate::guard::glob_match(g, name)))
-        .collect();
-    names.sort();
-    let mut up = Vec::new();
-    let mut down = Vec::new();
-    for name in names {
-        let dir = format!("/sys/class/net/{name}");
-        let flags = fs.read(&format!("{dir}/flags"), SMALL).unwrap_or_default();
-        let state = fs
-            .read(&format!("{dir}/operstate"), SMALL)
-            .unwrap_or_default();
-        if sample::vpn_up(&flags, &state) {
-            up.push(name);
-        } else {
-            down.push(name);
-        }
-    }
-    let mut shown = match up.first() {
-        Some(name) => Shown::new(Item::Vpn, name.chars().take(6).collect::<String>()),
-        None => Shown::new(Item::Vpn, "off"),
-    };
-    shown.on = Some(!up.is_empty());
-    shown.detail = up
-        .iter()
-        .map(|name| format!("{name} ✓"))
-        .chain(down.iter().cloned())
-        .collect::<Vec<_>>()
-        .join(", ");
-    shown
 }
 
 fn read_batteries(fs: &dyn Fs, dirs: &[String]) -> Option<sample::Battery> {
@@ -1337,6 +1309,23 @@ mod tests {
     const STALE: Duration = Duration::from_secs(10);
 
     #[test]
+    fn tunnel_types_are_read_again_only_at_rediscovery() {
+        let fs = machine();
+        let plan = plan(&["vpn"]);
+        assert!(plan.vpn_by_type);
+        let base = Instant::now();
+        let mut sampler = Sampler::new();
+        let types_read = |fs: &FakeFs| fs.take().iter().any(|p| p.ends_with("/uevent"));
+        let first = sampler.sample(&fs, &plan, base, 0, STALE);
+        assert!(types_read(&fs));
+        let second = sampler.sample(&fs, &plan, at(base, 1), 0, STALE);
+        assert_eq!(first, second);
+        assert!(!types_read(&fs), "known types are kept");
+        sampler.sample(&fs, &plan, at(base, 61), 0, STALE);
+        assert!(types_read(&fs), "looked up again after a rediscovery");
+    }
+
+    #[test]
     fn a_networkmanager_vpn_counts_as_connected_with_the_defaults() {
         // AnyConnect through NetworkManager (openconnect) creates vpn0, a tun device: up,
         // operational state unknown. The default patterns must find it.
@@ -1350,6 +1339,26 @@ mod tests {
         let vpn = sample.get(Item::Vpn).unwrap();
         assert_eq!((vpn.text.as_str(), vpn.on), ("vpn0", Some(true)));
         assert_eq!(vpn.detail, "vpn0 ✓");
+    }
+
+    #[test]
+    fn a_named_tunnel_shows_its_name_and_the_tooltip_its_interface() {
+        let fs = machine();
+        let named = Plan {
+            vpn_names: vec![crate::config::VpnName {
+                pattern: "wg0".to_owned(),
+                name: "Firma".to_owned(),
+            }],
+            ..plan(&["vpn"])
+        };
+        let readings = Sampler::new().sample(&fs, &named, Instant::now(), 0, STALE);
+        let vpn = readings.get(Item::Vpn).unwrap();
+        assert_eq!(
+            (vpn.text.as_str(), vpn.detail.as_str()),
+            ("Firma", "Firma (wg0) ✓, tun0")
+        );
+        let tip = super::super::view::tooltip(&readings, &[Item::Vpn]);
+        assert!(tip.starts_with("VPN: Firma (wg0) ✓, tun0\n"), "{tip}");
     }
 
     #[test]

@@ -14,8 +14,8 @@ or built.
 
 | Version | Supported |
 |---------|-----------|
-| 0.8.x   | yes       |
-| < 0.8   | no        |
+| 0.9.x   | yes       |
+| < 0.9   | no        |
 
 Only the latest release gets fixes. Please update before reporting.
 
@@ -40,8 +40,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
 
 - **Sandbox.** A plugin is a WebAssembly module run by Wasmtime 36 (LTS). It
   gets no imports at all: no WASI, so no files, network, programs, clock or
-  randomness. Every call runs in a fresh instance, so nothing (such as screen
-  text) carries over to a later call. A call gets 32 MiB of memory, a fuel
+  randomness of its own (requests to approved servers are made by Patina on
+  its behalf, see "Network right" below). Every call runs in a fresh
+  instance, so nothing (such as screen text) carries over to a later call. A
+  call gets 32 MiB of memory, a fuel
   budget of 5·10⁸ and a wall-clock limit of 2 seconds (epoch interruption, so
   a loop of cheap but slow operations is stopped too). Input and output are
   bounded, the answer is strict JSON, traps and panics are errors. All plugins
@@ -52,9 +54,11 @@ Patina has: code from someone else that runs inside it. They are kept small:
 - **Rights.** A plugin asks for rights in its manifest; you grant them one by
   one at install and can revoke each at any time. `screen.read` (the active
   pane's screen, only when you run one of its commands) and `pane.send` start
-  off; a plugin with both is marked as **powerful** everywhere. `network`,
-  `files` and `programs` are known but always refused. Rights are checked at
-  every action.
+  off. A plugin with `screen.read` and `pane.send`, or with `screen.read` and
+  the network, is marked as **powerful** everywhere, and its palette commands
+  say which of the two it can do; the review warns when screen and network
+  together let a plugin send what a pane shows to its servers. `files` and
+  `programs` are known but always refused. Rights are checked at every action.
 - **Text into panes.** A send is at most 4 KiB, holds no control characters
   other than tab and line feed and nothing that hides or reorders text, and is
   limited to 5 per 10 seconds (status hints to one per second). Text for a
@@ -75,12 +79,61 @@ Patina has: code from someone else that runs inside it. They are kept small:
   "I trust this plugin" / "I trust the new key". The key stays remembered
   after a plugin is removed, so an unsigned file of the same name later gets
   the step-down warning.
+- **Network right.** A plugin of manifest API 2 may name up to eight servers
+  in `[network]` (DNS names with an optional port; no IP addresses, wildcards
+  or paths). Each server needs your approval, one by one, in the install
+  review or the plugin's details; all start off. An update signed with the
+  same key keeps the approvals; an unsigned file or another key starts with
+  every server off, and an import only suggests them. Every request is checked
+  before it is made: HTTPS only, an approved server and port, no user
+  information or fragment, GET or POST with a body of at most 16 KiB, at most
+  eight headers from a short allow-list; Patina rebuilds the URL from the
+  checked parts. Certificates are checked against the system's CA bundle
+  (Mozilla's roots when there is none); the proxy comes from the environment;
+  no cookies, no compression, and redirects are never followed (a 3xx goes
+  back to the plugin, and a new request passes the same check). Limits: ten
+  requests a minute per plugin (refused ones count), two requests per answer
+  and at most two rounds per exchange, 5 seconds to connect, 15 seconds per
+  request, 30 seconds per exchange, 64 KiB per response body. Revoking a
+  server, removing the token, switching the plugin off, removing it or a
+  suspension ends its running requests at once, and their answers no longer
+  reach the plugin.
+- **API tokens.** A plugin of API 2 may ask for one token (`[secret]`: label,
+  header, optional prefix, the servers it is for). Patina keeps it only in the
+  system keyring (Secret Service, such as GNOME Keyring or KWallet, over an
+  encrypted session), never in a file, the config, a log or an export; without
+  a keyring nothing is stored. The item is bound to the plugin's name and its
+  signing key. Installing an unsigned file, a file signed with another key or
+  a version whose `[secret]` sends the token in another header, after another
+  prefix or to other servers removes the saved token first (nothing is
+  installed if the keyring cannot remove it); the review says whether the
+  token stays. The plugin never sees the token: Patina adds it only to
+  requests that ask for it and only for approved servers it is meant for, a
+  plugin cannot set that header itself, and the token is replaced by `•••`
+  wherever a response repeats it. Background requests never ask to unlock the
+  keyring; only a click does. Limits: on Linux any program of your user can
+  read Secret Service items (there is no per-application lock); a server that
+  echoes the token re-encoded (base64, URL encoding) is not caught; the token
+  is in Patina's memory while a request that carries it runs.
+- **Data channels.** A plugin of API 2 may publish small JSON values in up to
+  four channels of its own, always under its own name (`<plugin>.<channel>`),
+  and read channels of other plugins only when you approve each channel for
+  that reader. Only background calls publish, never a command or its
+  follow-ups, so screen text cannot flow into a channel. At most 16 KiB of
+  JSON per value and one value per channel in 10 seconds; channels live in
+  memory only and go when their plugin stops. A reader with the network right
+  could send what it reads to its servers; that is why each channel is
+  approved per reader and the page names the publisher.
 - **Action log.** Every plugin action is logged with time, plugin, right, pane
   and outcome in `plugins.log` (state folder, rotated), never with its content.
+  Network requests are logged with server, status, size and whether a token
+  was sent (never path, query, headers or body); channel publishes with their
+  size and reads with the number of new values (never the data).
 - **Off switches.** `patina --no-plugins` or `PATINA_NO_PLUGINS=1` start a
   separate Patina without any plugin; `[plugins] enabled = false` switches all
   of them off. `patina --check-plugin <file>` checks a file and calls it once
-  without installing it or touching the installed plugins.
+  without installing it or touching the installed plugins; it reports servers,
+  requests, token and channels but never sends a request or reads a token.
 
 ## Other protections
 
@@ -92,6 +145,81 @@ See also the [Security](README.md#security) section of the README.
   protocol is a few strictly checked lines that can only ask for a new window
   or the dropdown window, with a start folder and an activation token; never a
   program, arguments or variables. `patina --toggle` always uses the socket.
+- **Broadcast.** A broadcast can span tabs and windows; a pane is in one at
+  most, and a broadcast chosen pane by pane never grows by itself. The live
+  host question (input line, typed keys, pastes, snippets, plugin texts) asks
+  for every pane Patina shows as live (the LIVE mark and the red count of the
+  input line: opened for a live host, or its host, its prompt's host or the
+  ssh/tsh started in its shell matches the live pattern), in every window.
+  While it is open, input for its panes from every other window is held back,
+  and "Run" sends exactly the line it showed, to exactly the panes it listed;
+  it sends nothing when one of them left the broadcast meanwhile. Click mode
+  lets no key, paste or click reach a pane. "Select only outliers" and the
+  selection card only check panes; the broadcast changes on "Apply", and
+  nothing is sent until you type a command.
+- **Broadcast history and comparison.** The history keeps commands sent with
+  the input line, their time and host labels, never output: 100 in memory,
+  and only with `broadcast.history_file` on up to 200 in
+  `broadcast-history.json` (state folder, mode 600, at most 1 MiB; deleted
+  when the option goes off). Not kept: undelivered commands, typed keys,
+  pastes, snippets, a command starting with a space, and a line sent while one
+  of its panes waits for a password (a program reading without echo, or a
+  `sudo`/ssh password prompt on the far side of ssh); such a line is not
+  compared either. Recalling a command never sends it. Captured output for the
+  comparison stays in memory (64 KiB per pane, 16 MiB per command), is dropped
+  with the next command or the end of the broadcast and is never written to
+  disk or logged; the result card has no control that writes to a pane. The
+  list of failed connections is kept in memory only, its lines cleaned of
+  control and invisible characters.
+- **Clipboard.** Patina writes the clipboard only when you ask for it (copying
+  a selection, PuTTY mode's copy on select, "Copy host names", the comparison
+  report, a click on a pane's `user@host` label), never for a program in a
+  pane: OSC 52 stays disabled. Copied host names are
+  checked host names only, one per line; the label click copies only the host
+  and writes nothing to the pane.
+- **Export and import.** Export files get mode 600 and are never written over
+  an existing file or through a link. They never hold the session, histories,
+  plugin tokens or other secrets, trusted signing keys, the plugin action log,
+  host lists marked "Only on this device" (nor their hosts in layouts,
+  snippets and saved broadcast selections, nor notes only they hold) or the
+  settings of this computer (font size, interface size, blur, log level,
+  recording folder, dropdown screen, meter hardware, VPN names, profile
+  environment variables). Import files are read strictly (size limits for the
+  file and each part, known names only, no links or folders, each part checked
+  by the reader of the file it stands for; fuzzed). An import keeps the
+  settings of this computer, marks settings worth a second look ("Check": the
+  live host pattern, the commands that ask before broadcast, keeping the
+  broadcast history on disk, desktop notifications, the plugins switch, the
+  update check, a profile's shell or arguments) and never installs or grants a
+  plugin by itself: every plugin goes through the install review again, with
+  its signature checked and powerful rights off; servers start off too, except
+  that an update signed with the installed version's key keeps the servers
+  approved both here and on the other computer. Before an
+  import changes anything, the areas it touches (and the whole `config.toml`
+  when settings are imported) are backed up to
+  `~/.local/state/patina/backups/` (folder 700, files 600, the newest five
+  kept); without a backup nothing is imported.
+- **Host lists and notes.** Host and user names are checked strictly at every
+  entry point (dialog, settings, `hosts.toml`, your own login name) and reach
+  `ssh`/`tsh` only as arguments after `--`, never through a shell; "Own user"
+  is looked up locally and never stored. Find and replace in the host dialog
+  is plain text, and only valid results can be applied; nothing connects
+  before "Open". Notes are cleaned to one plain line (control and invisible
+  characters removed, at most 120 characters) and only drawn as text.
+  `hosts.toml` stays mode 600, written atomically, backed up before a rewrite
+  that would lose content and never overwritten when it could not be read.
+- **Done notice.** The notice and the tab mark for a long command name the
+  pane by what Patina knows (its name, its host, the checked `user@host` of its
+  prompt, the tab number), never by a command, title or output. Desktop
+  notifications (`notify-send`, started without a shell) are off by default
+  and, when switched on, only come from local panes with the shell
+  integration, never from host panes or while `ssh` or `tsh` runs in a pane's
+  foreground.
+- **Performance meter.** It reads only `/proc` and `/sys` of this computer in
+  a background thread and starts no program. The VPN item reads only the
+  small files `uevent`, `tun_flags`, `flags` and `operstate` under
+  `/sys/class/net/<interface>/` (bounded, for a bounded number of
+  interfaces); the VPN names you give stay on this computer.
 - **Images.** kitty graphics and Sixel are decoded on a thread of their own
   per pane within fixed limits (4096 × 4096 pixels, 64 MiB per transfer,
   128 MiB per pane, 320 MiB in total), only from data in the output: files,
@@ -116,14 +244,22 @@ See also the [Security](README.md#security) section of the README.
   the release key, bound to the release. It runs `pkexec`, `apt`, `dnf`,
   `rpm`, `dpkg` and `pacman` by absolute path. The Arch package is checked
   with minisign by Patina, not with a pacman key, before `pkexec pacman -U`.
-- **Network.** The update check is Patina's only network connection. OSC 52
-  (clipboard access by programs) is disabled.
+  Installed from the package repository, Patina only shows a notice; finding
+  that out reads only file names and configuration files of apt, dnf and
+  pacman and starts nothing. "Check for updates now" makes the same single
+  request as the automatic check and downloads nothing.
+- **Network.** Patina connects only for the update check and for requests of
+  plugins to servers you approved (see "Network right" above); there is no
+  telemetry. OSC 52 (clipboard access by programs) is disabled.
 
 ## Known limits
 
-- Any program in a pane can write shell integration marks (OSC 133). They only
-  drive command blocks, local notifications, "copy without prompts" and block
-  times; panes of live hosts stay red, and remote panes never notify.
+- Any program in a pane can write shell integration marks (OSC 133), and
+  without them a printed `user@host` line can look like a prompt coming back.
+  They only drive command blocks, the done notice and tab mark (also for
+  remote panes), "copy without prompts" and block times; at worst they end a
+  watch early or show a wrong exit code. Panes of live hosts stay red, and
+  remote panes never send a desktop notification.
 - The live host warning while typing directly into a pane is best effort; the
   broadcast input line is checked reliably.
 - While a program uses the mouse, Ctrl+click on links and hosts goes to the
@@ -134,7 +270,9 @@ See also the [Security](README.md#security) section of the README.
   group or others.
 - The deny list for profile variables is a guard rail against mistakes, not a
   security boundary: the config file is yours.
-- Recordings, profiles and snippets are plain text: keep secrets out of them.
+- Recordings, profiles, snippets, host notes and export files are plain text:
+  keep secrets out of them. The broadcast history (when kept on disk) holds
+  the commands you sent.
 - GitHub turns off the weekly scheduled CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
@@ -143,7 +281,10 @@ See also the [Security](README.md#security) section of the README.
 CI runs on every push to `main`, every pull request and every release tag:
 
 - The test suite (`cargo test`), with zsh and fish installed for the shell
-  integration tests.
+  integration tests, and again on Arch Linux with German as the system
+  language, bash as `/bin/sh` and an unprivileged user. The keyring tests run
+  against a temporary GNOME Keyring on a private D-Bus, the network tests
+  against a local HTTPS server with certificates made in the test.
 - Stress tests: the whole app without a window, fed with large and hostile
   output, many tabs, windows, images and plugins (including an endless and a
   memory-hungry module); they fail on leaks, panics and time limits.
@@ -157,8 +298,10 @@ CI runs on every push to `main`, every pull request and every release tag:
   licences.
 - Fuzzing of the parsers (terminal input including images, configuration and
   state files, colour schemes, shortcuts, the link check, the prompt
-  detection, the instance socket's requests, the plugin archive, manifest and
-  answers, the performance meter's `/proc` and `/sys` readers, the text tools):
+  detection, the instance socket's requests, the plugin archive, manifest,
+  answers and request check, the performance meter's `/proc` and `/sys`
+  readers, the text tools, host lists, the broadcast filter, the output
+  comparison and its report, the export file):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`.
@@ -171,9 +314,12 @@ CI runs on every push to `main`, every pull request and every release tag:
   SHA-256 checksum; the Rust toolchains (stable and the nightly used for
   fuzzing) are pinned by version and installed with rustup, cargo-fuzz by
   version from crates.io. Tag builds use no cache.
+- The package repositories are built in a dry run with a throwaway key and
+  installed from on six systems, which must refuse a tampered copy because of
+  its signature.
 - A release is only published when the tests, stress tests, lint, dependency
-  checks, fuzzing, packages, smoke tests and plugin examples pass, and only
-  after a manual approval.
+  checks, fuzzing, packages, smoke tests, plugin examples and the repository
+  build and smoke tests pass, and only after a manual approval.
 
 ## Signed releases
 
@@ -193,3 +339,31 @@ minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 
 The built-in updater installs only packages that carry a valid signature from
 this key.
+
+## Package repositories
+
+The apt, dnf and pacman repositories on GitHub Pages
+(<https://chrweiss123.github.io/patina/>) are signed with an OpenPGP key of
+their own (RSA 4096, no expiry), kept apart from the minisign release key:
+[`packaging/repo/patina-repo.asc`](packaging/repo/patina-repo.asc), fingerprint
+`D884 3B9E 5895 67E2 3020 68E2 AE6B 3F46 16BB 163A`. It signs the repository
+metadata and the rpm and pacman packages. Check the key before you trust it:
+
+```bash
+gpg --show-keys patina-repo.asc
+```
+
+must show the fingerprint `D8843B9E589567E2302068E2AE6B3F4616BB163A`, the same
+as in the README and in this file. apt trusts it only for the Patina source
+(`Signed-By`), dnf checks packages and metadata (`gpgcheck`,
+`repo_gpgcheck`), pacman needs `SigLevel = Required`; note that
+`pacman-key --lsign-key` trusts the key for every pacman repository.
+
+Only the release job (manual approval, the secret key and its passphrase are
+secrets of that environment only) publishes the repositories, and only from
+CI-built packages that pass the minisign check, byte-identical to the GitHub
+release. Every repository signature is checked with the public key file before
+the push. The built-in updater still trusts only the minisign release key; it
+never installs from the repositories (installed from one, Patina only shows a
+notice). If the key were ever compromised, it would be revoked, replaced by a
+new one and the change announced in the README.

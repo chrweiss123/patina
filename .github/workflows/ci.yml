@@ -2,9 +2,13 @@
 # On every push: test, measure the test coverage, run the stress tests, check formatting and
 # clippy, build, build and check
 # the example plugins, compare the performance with earlier releases, create packages and check
-# them on target systems, and check the dependencies (licences, sources, known advisories).
-# On a v* tag: additionally sign and publish as a GitHub release.
+# them on target systems, build the package repositories (dry run) and install from them, and
+# check the dependencies (licences, sources, known advisories).
+# On a v* tag: additionally sign and publish as a GitHub release and update the package
+# repositories (branch gh-pages).
 # Every Monday: only the cheap checks, so new advisories show up without a push.
+# By hand with quick=true (work branches): only tests, clippy, dependencies and the fuzz build;
+# extra names heavy groups to run anyway.
 name: CI
 
 on:
@@ -13,11 +17,25 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      quick:
+        description: Quick run for a work branch (tests, clippy, dependencies, fuzz build only)
+        type: boolean
+        default: false
+      extra:
+        description: 'With quick: heavy groups to run anyway (plugins packages stress fuzz perf arch-de coverage)'
+        type: string
+        default: ''
   schedule:
     - cron: '17 4 * * 1'
 
 permissions:
   contents: read
+
+# A quick run replaces the previous quick run of the same branch; other runs are never cancelled.
+concurrency:
+  group: ci-${{ github.ref }}-${{ inputs.quick && 'quick' || github.run_id }}
+  cancel-in-progress: true
 
 env:
   RUST_TOOLCHAIN: '1.93.1'
@@ -53,14 +71,62 @@ jobs:
             ~/.cargo/registry
             target
           key: test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: test-
       - name: Set up Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
-      - name: Install zsh and fish (their shell-integration tests run when present)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run tests
         env:
           RUSTFLAGS: -D warnings
+          PATINA_TEST_KEYRING: required
         run: cargo test --locked -- --test-threads=1
+
+  test-arch-de:
+    name: Tests (German, bash as /bin/sh)
+    # The tests once more where the machine differs most from the job above: Arch Linux, whose
+    # /bin/sh is bash (with readline and bracketed paste), German as the system language, an
+    # unprivileged user. The tests must not depend on any of it (src/test_env.rs). Pinned by
+    # digest like the arch-package container (archlinux:base-devel of 2026-12-22).
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'arch-de'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .ci-cargo/registry
+            target
+          key: arch-de-${{ hashFiles('Cargo.lock') }}
+          restore-keys: arch-de-
+      - name: Check the system and add the German locale
+        run: |
+          test "$(readlink -f /bin/sh)" = /usr/bin/bash
+          # Patina reads only the variables; the locale itself is for the programs the tests
+          # start (the image may lack the locale sources, then the variables alone remain).
+          sed -i 's/^#\(de_DE.UTF-8 UTF-8\)/\1/' /etc/locale.gen
+          locale-gen || echo "::notice::de_DE.UTF-8 could not be generated; LANG is still set"
+          useradd -m tester
+          mkdir -p .ci-cargo target
+          chown -R tester: .
+      - name: Run tests as an unprivileged user
+        run: |
+          runuser -u tester -- env HOME=/home/tester CARGO_HOME="$PWD/.ci-cargo" \
+            RUSTUP_HOME=/home/tester/.rustup RUSTUP_VERSION="$RUSTUP_VERSION" \
+            RUSTUP_INIT_SHA256="$RUSTUP_INIT_SHA256" RUST_TOOLCHAIN="$RUST_TOOLCHAIN" \
+            LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 LANGUAGE=de RUSTFLAGS='-D warnings' \
+            bash -euo pipefail -c '
+              curl --proto "=https" --tlsv1.2 -fsSL -o /tmp/rustup-init \
+                "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"
+              echo "$RUSTUP_INIT_SHA256  /tmp/rustup-init" | sha256sum -c -
+              chmod +x /tmp/rustup-init
+              /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+              rm /tmp/rustup-init
+              export PATH="$CARGO_HOME/bin:$PATH"
+              cargo test --locked -- --test-threads=2
+            '
 
   coverage:
     name: Coverage
@@ -68,7 +134,7 @@ jobs:
     # coverage per file in the job summary, a warning for every file below its floor in
     # .github/coverage-floors.txt, the full reports as an artifact. Informative: it never
     # fails for low coverage, and releases do not wait for it.
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'coverage'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -78,6 +144,7 @@ jobs:
         with:
           path: ~/.cargo/registry
           key: coverage-${{ hashFiles('Cargo.lock') }}
+          restore-keys: coverage-
       - name: Set up Rust
         # llvm-tools-preview of the same toolchain matches its LLVM.
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component llvm-tools-preview && rustup default "$RUST_TOOLCHAIN"
@@ -90,17 +157,18 @@ jobs:
           tar -xzf cov.tar.gz -C "$RUNNER_TEMP/tools" cargo-llvm-cov
           rm cov.tar.gz
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Install zsh and fish (their shell-integration tests run when present)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish
+      - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run the tests with coverage
         env:
           RUSTFLAGS: -D warnings
+          PATINA_TEST_KEYRING: required
         run: cargo llvm-cov --locked --no-report -- --test-threads=1
       - name: Reports
         run: |
-          # Translations, the test folder helper and the stress scenarios (run in their own
+          # Translations, the test helpers and the stress scenarios (run in their own
           # job, ignored here) are left out.
-          ignore='(^|/)(i18n/de_[a-z_]+\.rs|test_dir\.rs|stress/)'
+          ignore='(^|/)(i18n/de_[a-z_]+\.rs|test_(dir|env)\.rs|stress/)'
           cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path lcov.info
           cargo llvm-cov report --ignore-filename-regex "$ignore" --json --summary-only --output-path cov.json
           cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir cov-html
@@ -123,7 +191,7 @@ jobs:
     # The whole app without a window (src/stress): real shells, large and hostile output,
     # resizing, many tabs, panes and windows, images, plugins and the meter. Fails on leaks
     # (heap, files, threads, child processes), panics and time budgets.
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'stress'))
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -134,6 +202,7 @@ jobs:
             ~/.cargo/registry
             target
           key: stress-${{ hashFiles('Cargo.lock') }}
+          restore-keys: stress-
       - name: Set up Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
       - name: Build the tests (profile stress)
@@ -182,6 +251,7 @@ jobs:
             ~/.cargo/registry
             target
           key: lint-${{ hashFiles('Cargo.lock') }}
+          restore-keys: lint-
       - name: Set up Rust
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
       - name: Check formatting
@@ -190,7 +260,7 @@ jobs:
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test the CI scripts (ci/perf.py's rules)
+      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py)
         run: python3 -I -B -m unittest discover -s ci -v
 
   deny:
@@ -241,7 +311,7 @@ jobs:
 
   build:
     name: Binary (glibc 2.34)
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages') || contains(inputs.extra, 'perf'))
     runs-on: ubuntu-latest
     # AlmaLinux 9 ships the oldest supported glibc; the binary therefore also
     # runs on Ubuntu 22.04+, Debian 12+, Fedora and Arch. The image is pinned by digest
@@ -269,6 +339,7 @@ jobs:
             ~/.cargo/registry
             target
           key: build-${{ hashFiles('Cargo.lock') }}
+          restore-keys: build-
       - name: Build release binary
         run: cargo build --release --locked
       - name: Check glibc requirement
@@ -282,9 +353,10 @@ jobs:
   plugin-examples:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
-    # examples, then the plugins built for WebAssembly, packed (one signed with a throwaway key,
-    # one unsigned) and checked end to end with the binary of the build job.
-    if: github.event_name != 'schedule'
+    # examples, then the plugins built for WebAssembly, packed (hosts-list and alarm-feed signed
+    # with a throwaway key, the others unsigned) and checked end to end with the binary of the
+    # build job (--check-plugin never sends a request).
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins'))
     needs: build
     runs-on: ubuntu-latest
     defaults:
@@ -298,6 +370,7 @@ jobs:
             ~/.cargo/registry
             examples/plugins/target
           key: plugin-examples-${{ hashFiles('examples/plugins/Cargo.lock') }}
+          restore-keys: plugin-examples-
       - name: Set up Rust
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
@@ -332,6 +405,9 @@ jobs:
           ./pack.sh hosts-list "$release/hosts_list.wasm" out/hosts-list.patina-plugin \
             "$keys/example.key" "$keys/example.pub"
           ./pack.sh send-selection "$release/send_selection.wasm" out/send-selection.patina-plugin
+          ./pack.sh alarm-feed "$release/alarm_feed.wasm" out/alarm-feed.patina-plugin \
+            "$keys/example.key" "$keys/example.pub"
+          ./pack.sh alarm-hint "$release/alarm_hint.wasm" out/alarm-hint.patina-plugin
           ls -la out
           for file in out/*.patina-plugin; do
             "$GITHUB_WORKSPACE/bin/patina" --check-plugin "$file"
@@ -349,7 +425,7 @@ jobs:
     # software rendering on both sides. The baselines are downloaded and checked against the
     # built-in signing key. Fails only when the branch falls clearly behind PERF_GATE (the
     # previous release); the other baselines give warnings. Releases do not wait for it.
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'perf'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -399,7 +475,7 @@ jobs:
 
   package:
     name: Packages
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -453,7 +529,7 @@ jobs:
   # and every file in both packages must belong to root.
   arch-package:
     name: Arch package
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: [build, package]
     runs-on: ubuntu-latest
     # Official image with makepkg and fakeroot (base-devel), pinned by digest like the build
@@ -489,15 +565,32 @@ jobs:
             fi
           done
           ls -la out aur
+      - name: Database of the pacman repository (packaging/repo/build-repos.sh signs it)
+        # repo-add needs pacman, so it runs here; without --include-sigs (pacman fetches
+        # <package>.sig from the server). The symlinks patina.db and patina.files stay behind.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          mkdir -p out-repo
+          chown builder out-repo
+          runuser -u builder -- repo-add -q out-repo/patina.db.tar.zst \
+            "out/patina-$version-1-x86_64.pkg.tar.zst"
+          ls -la out-repo
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-package
           path: out/patina-*-x86_64.pkg.tar.zst
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arch-repo
+          path: |
+            out-repo/patina.db.tar.zst
+            out-repo/patina.files.tar.zst
+          if-no-files-found: error
 
   smoke:
     name: Smoke test ${{ matrix.image }}
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: [package, arch-package]
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
@@ -554,6 +647,208 @@ jobs:
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files
 
+  # The package repositories (apt, dnf, pacman; packaging/repo): what the release job publishes,
+  # built on every run as a dry run with a throwaway key, then installed from on the target
+  # systems with the README's commands.
+  repo-build:
+    name: Package repositories (build)
+    # packaging/repo/publish.sh without REPO_PUSH: the versions to keep, the earlier releases
+    # downloaded and checked with minisign, all three repositories built and every signature
+    # checked. Nothing is pushed and no secret is used.
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
+    needs: [package, arch-package]
+    runs-on: ubuntu-latest
+    outputs:
+      fingerprint: ${{ steps.build.outputs.fingerprint }}
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-package
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-repo
+          path: arch-repo
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            apt-utils createrepo-c rpm gnupg minisign shellcheck
+      - name: Check the scripts
+        run: shellcheck packaging/repo/*.sh
+      - name: The README shows the fingerprint of the repository key
+        run: |
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          fpr=$(gpg --batch --with-colons --import-options show-only --import \
+            packaging/repo/patina-repo.asc | awk -F: '$1 == "pub" { getline; print $10 }')
+          echo "Repository key: $fpr"
+          test -n "$fpr"
+          # In the pacman command and in groups of four.
+          test "$(tr -d ' ' < README.md | grep -c "$fpr")" -ge 2
+          gpgconf --kill all
+      - name: Build the repositories (dry run, throwaway key with a passphrase)
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'gpgconf --kill all' EXIT
+          printf 'ci-test' > "$RUNNER_TEMP/pass"
+          gpg --batch --quiet --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/pass" \
+            --quick-generate-key 'Patina CI throwaway <ci@invalid>' rsa4096 sign 1d
+          gpg --batch --armor --export > "$RUNNER_TEMP/ci-key.asc"
+          fpr=$(gpg --batch --with-colons --list-keys | awk -F: '/^fpr:/ {print $10; exit}')
+          REPO_KEY="$RUNNER_TEMP/ci-key.asc" REPO_PASSFILE="$RUNNER_TEMP/pass" \
+            sh packaging/repo/publish.sh "v$version" out arch-repo site
+          cmp "$RUNNER_TEMP/ci-key.asc" site/patina-repo.asc
+          test -f site/.nojekyll
+          grep -q "$fpr" site/index.html
+          find site -type f | sort
+          echo "fingerprint=$fpr" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repo-site
+          path: site/
+          # Else .nojekyll is left out.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  repo-smoke:
+    name: Repository smoke test ${{ matrix.image }}
+    # The README's commands with file:// URLs and the throwaway key: first against a tampered
+    # copy (must fail because of its signature), then install from the repository and run.
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
+    needs: repo-build
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'ubuntu:22.04', kind: apt}
+          - {image: 'debian:12', kind: apt}
+          - {image: 'debian:13', kind: apt}
+          - {image: 'fedora:latest', kind: dnf}
+          - {image: 'almalinux:9', kind: dnf}
+          - {image: 'archlinux:latest', kind: pacman}
+    env:
+      FPR: ${{ needs.repo-build.outputs.fingerprint }}
+      VERSION: ${{ needs.repo-build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: repo-site
+          path: site
+      - name: Prepare a tampered copy
+        run: |
+          test -n "$FPR" && test -n "$VERSION"
+          chmod -R a+rX site
+          cp -r site site-bad
+          sed -i 's/^Origin: Patina/Origin: Evil/' site-bad/apt/dists/stable/InRelease
+          echo '<!-- changed -->' >> site-bad/rpm/repodata/repomd.xml
+          printf 'x' >> site-bad/arch/x86_64/patina.db
+      - name: apt
+        if: matrix.kind == 'apt'
+        run: |
+          install -d -m 0755 /etc/apt/keyrings
+          cp site/patina-repo.asc /etc/apt/keyrings/patina.asc
+          sources() {
+            printf 'Types: deb\nURIs: file:%s/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/patina.asc\n' \
+              "$1" > /etc/apt/sources.list.d/patina.sources
+          }
+          # Tampered: only this source, the lists of the others stay.
+          sources "$PWD/site-bad"
+          if apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/patina.sources \
+            -o Dir::Etc::sourceparts=/dev/null -o APT::Get::List-Cleanup=0 > bad.log 2>&1; then
+            cat bad.log
+            echo "::error::apt accepted a tampered InRelease"
+            exit 1
+          fi
+          cat bad.log
+          # Refused for its signature (gpgv: BADSIG; sqv from Debian 13 on), not for a broken setup.
+          if ! grep -Eq 'BADSIG|signatures were invalid|OpenPGP signature verification failed' bad.log; then
+            echo "::error::apt refused the tampered InRelease, but not because of its signature"
+            exit 1
+          fi
+          sources "$PWD/site"
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq patina
+          patina --version
+          test "$(dpkg-query -W -f='${Version}' patina)" = "$VERSION"
+          apt-cache madison patina
+          test "$(apt-cache madison patina | grep -c '/apt stable/main')" -ge 2
+      - name: dnf
+        if: matrix.kind == 'dnf'
+        run: |
+          repo() {
+            printf '[patina]\nname=Patina\nbaseurl=file://%s/rpm\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s/site/patina-repo.asc\nmetadata_expire=1d\n' \
+              "$1" "$PWD" > /etc/yum.repos.d/patina.repo
+          }
+          repo "$PWD/site-bad"
+          if dnf -y --repo patina --setopt=skip_if_unavailable=False makecache > bad.log 2>&1; then
+            cat bad.log
+            echo "::error::dnf accepted a tampered repomd.xml"
+            exit 1
+          fi
+          cat bad.log
+          # Refused for its signature (repo_gpgcheck; dnf4: "Bad GPG", dnf5: "Bad PGP signature").
+          if ! grep -Eqi 'GPG signature verification error|Bad (GPG|PGP) signature' bad.log; then
+            echo "::error::dnf refused the tampered repomd.xml, but not because of its signature"
+            exit 1
+          fi
+          dnf clean all
+          repo "$PWD/site"
+          dnf install -y patina
+          patina --version
+          test "$(rpm -q --qf '%{VERSION}' patina)" = "$VERSION"
+          # The v4 header signature, which every supported rpm checks.
+          sig=$(rpm -q --qf '%{RSAHEADER:pgpsig}' patina)
+          echo "Signature: $sig"
+          test "$sig" != '(none)'
+          dnf list --showduplicates patina
+          test "$(dnf list --showduplicates patina 2>/dev/null | grep -c '^patina\.x86_64')" -ge 2
+      - name: pacman
+        if: matrix.kind == 'pacman'
+        run: |
+          # The image ships without the keyring's own secret key; --init makes one.
+          pacman-key --init
+          pacman-key --add site/patina-repo.asc
+          pacman-key --lsign-key "$FPR"
+          cp /etc/pacman.conf pacman.conf.orig
+          repo() {
+            cp pacman.conf.orig /etc/pacman.conf
+            printf '\n[patina]\nSigLevel = Required\nServer = file://%s/arch/$arch\n' "$1" >> /etc/pacman.conf
+            rm -f /var/lib/pacman/sync/patina.*
+          }
+          repo "$PWD/site-bad"
+          if pacman -Sy > bad.log 2>&1; then
+            cat bad.log
+            echo "::error::pacman accepted a tampered database"
+            exit 1
+          fi
+          cat bad.log
+          # Refused for a bad signature (a missing one would also mention "signature").
+          if ! grep -Eqi 'signature from .* is invalid' bad.log; then
+            echo "::error::pacman refused the tampered database, but not because of its signature"
+            exit 1
+          fi
+          repo "$PWD/site"
+          pacman -Sy --noconfirm patina
+          patina --version
+          test "$(pacman -Q patina)" = "patina $VERSION-1"
+          pacman -Si patina | grep -Eq '^Repository +: patina$'
+
   # Fuzzing of the parsers (fuzz/README.md): all targets are built once, then each runs
   # in its own job, time-limited. A crash fails the job and its input is uploaded.
   # Found crash -> regression test: put the input into fuzz/regressions/<target>/
@@ -585,6 +880,7 @@ jobs:
             ~/.cargo/registry
             fuzz/target
           key: fuzz-${{ env.FUZZ_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'fuzz/Cargo.toml') }}
+          restore-keys: fuzz-${{ env.FUZZ_TOOLCHAIN }}-
       - name: Build all targets
         # Address sanitizer (the default) and debug assertions, like the debug builds.
         run: cargo +"$FUZZ_TOOLCHAIN" fuzz build --debug-assertions
@@ -606,6 +902,7 @@ jobs:
 
   fuzz:
     name: Fuzz ${{ matrix.target }}
+    if: ${{ !inputs.quick || contains(inputs.extra, 'fuzz') }}
     needs: fuzz-build
     runs-on: ubuntu-latest
     strategy:
@@ -662,10 +959,11 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples]
+    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples, repo-build, repo-smoke]
     runs-on: ubuntu-latest
-    # Only this job sees the signing secrets and may write: the release, and one commit on main
-    # with the AUR PKGBUILD (last step). contents: write covers both; nothing else is granted.
+    # Only this job sees the signing secrets and may write: the release, the branch gh-pages
+    # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
+    # write covers all three; nothing else is granted.
     # The environment requires manual approval and only applies to v* tags.
     environment: release
     permissions:
@@ -683,8 +981,16 @@ jobs:
         with:
           name: arch-package
           path: out
-      - name: Install minisign
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+      # Not into out/: the database is signed with the repository key, not published as a file.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-repo
+          path: arch-repo
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            minisign apt-utils createrepo-c rpm gnupg
       - name: Sign and cross-check with the built-in key
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
@@ -714,8 +1020,55 @@ jobs:
           Verify with: \`minisign -Vm <file> -P $pubkey\`
           NOTES
           sed -i 's/^          //' notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "Patina $version" --notes-file notes.md out/*
+          # Re-runnable: when a later step failed, "Re-run failed jobs" continues without a new
+          # tag (it keeps this run's packages; minisign signatures are deterministic). The
+          # repositories and the PKGBUILD below are built from out/, so an existing release
+          # must be published and carry every file of out/ with the same bytes.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            redo="delete the release $GITHUB_REF_NAME, then re-run"
+            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" != false ]; then
+              echo "::error::The release $GITHUB_REF_NAME is a draft (an upload was cut off?): $redo."
+              exit 1
+            fi
+            existing="$RUNNER_TEMP/existing-release"
+            rm -rf "$existing"
+            mkdir -p "$existing"
+            gh release download "$GITHUB_REF_NAME" -D "$existing"
+            for file in out/*; do
+              name=${file#out/}
+              if ! cmp -s "$file" "$existing/$name"; then
+                echo "::error::The release $GITHUB_REF_NAME has no $name with the bytes of this run (packages built again?): $redo."
+                exit 1
+              fi
+            done
+            rm -rf "$existing"
+            echo "::notice::The release $GITHUB_REF_NAME exists already with the files of this run: not created again."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "Patina $version" --notes-file notes.md out/*
+          fi
+      - name: Update the package repositories (gh-pages)
+        # packaging/repo/publish.sh with the repository key: this release and the two previous
+        # ones (each checked with minisign), signed, checked with the public key in the
+        # repository and pushed as the only commit of gh-pages. Only plain versions whose tag
+        # commit is on main and that are the newest release; before the AUR step, which leaves
+        # the tag's checkout.
+        id: repos
+        env:
+          REPO_GPG_SECRET_KEY: ${{ secrets.REPO_GPG_SECRET_KEY }}
+          REPO_GPG_PASSWORD: ${{ secrets.REPO_GPG_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          GNUPGHOME=$(mktemp -d)
+          REPO_PASSFILE=$(mktemp)
+          export GNUPGHOME REPO_PASSFILE
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME" "$REPO_PASSFILE"' EXIT
+          printf '%s\n' "$REPO_GPG_PASSWORD" > "$REPO_PASSFILE"
+          printf '%s\n' "$REPO_GPG_SECRET_KEY" | gpg --batch --quiet --pinentry-mode loopback \
+            --passphrase-file "$REPO_PASSFILE" --import
+          umask 022
+          REPO_PUSH=1 sh packaging/repo/publish.sh "$GITHUB_REF_NAME" out arch-repo "$RUNNER_TEMP/site"
       - name: Update the AUR PKGBUILD on main
         # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
         # sha256sums (update.sh refuses anything else), from the tarball signed and published
@@ -756,3 +1109,19 @@ jobs:
           done
           echo "::error::Could not push the PKGBUILD to main."
           exit 1
+      - name: Check that the Pages site serves the new version
+        # Pages builds the site from gh-pages within minutes. Only a warning: if no build
+        # started, start it under Settings, Pages (or POST repos/<repo>/pages/builds).
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          url="https://chrweiss123.github.io/patina/apt/dists/stable/main/binary-amd64/Packages"
+          for attempt in $(seq 1 20); do
+            if curl -fsSL "$url" 2>/dev/null | grep -qx "Version: $version"; then
+              echo "The Pages site serves $version (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url does not list $version after 10 minutes: check the Pages build."

@@ -10,13 +10,15 @@ Patina is a lean terminal for Linux with Terminator-style split panes.
 Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 (wgpu) and [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
 
-- Tabs and split panes, broadcast to several panes, saved host lists, a host
+- Tabs and split panes, broadcast to chosen panes across tabs and windows with
+  an [output comparison](#comparing-the-outputs), saved host lists, a host
   quick picker and a safety net for dangerous commands on live hosts
 - [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
   bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
 - [Command blocks](#command-blocks) with shell integration, a
   [command palette](#command-palette), [profiles](#profiles),
-  [snippets](#snippets) and [saved layouts](#saved-layouts)
+  [snippets](#snippets), [saved layouts](#saved-layouts) and
+  [export and import](#export-and-import) of your setup
 - Mouse support for programs, safe [links](#mouse), maximise and move panes,
   [notifications](#notifications) for long commands, [recording](#recording-output)
 - Several [windows](#windows), a [dropdown window](#one-patina-dropdown-window),
@@ -40,6 +42,9 @@ AlmaLinux 9+, Arch and CachyOS.
 | Arch, CachyOS (AUR)       | `yay -S patina-bin`                                        |
 | Anywhere (AppImage)       | `chmod +x Patina-<version>-x86_64.AppImage`, then run it   |
 
+Or set up the [package repositories](#package-repositories): apt, dnf or pacman
+then install and update Patina with the rest of the system.
+
 After installation, start Patina from the application menu or with `patina`.
 A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 
@@ -60,10 +65,74 @@ release, verify it (below), then run
 itself: after checking the signature it runs `pkexec pacman -U` (system
 password prompt). CachyOS uses the same package. The package is signed with
 minisign, not with a pacman key: if you set `LocalFileSigLevel = Required` in
-`/etc/pacman.conf`, pacman refuses it; use the AUR package then.
+`/etc/pacman.conf`, pacman refuses it; use the AUR package or the
+[repository](#package-repositories) (signed for pacman) then.
 
 Alternatively install `patina-bin` from the AUR; your AUR helper updates it,
 Patina only shows a notice. The two packages conflict: use one of them.
+
+### Package repositories
+
+Repositories for apt, dnf and pacman on GitHub Pages hold the packages of the
+last three releases (pacman's lists the newest). They are signed with a key of
+their own, [`packaging/repo/patina-repo.asc`](packaging/repo/patina-repo.asc),
+also at <https://chrweiss123.github.io/patina/patina-repo.asc>, fingerprint:
+
+```
+D884 3B9E 5895 67E2 3020  68E2 AE6B 3F46 16BB 163A
+```
+
+Ubuntu 22.04+, Debian 12+ (`curl` may need installing first):
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://chrweiss123.github.io/patina/patina-repo.asc | sudo tee /etc/apt/keyrings/patina.asc >/dev/null
+sudo tee /etc/apt/sources.list.d/patina.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://chrweiss123.github.io/patina/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/patina.asc
+EOF
+sudo apt update && sudo apt install patina
+```
+
+`gpg --show-keys /etc/apt/keyrings/patina.asc` shows the fingerprint; apt trusts
+the key for this source only.
+
+Fedora, AlmaLinux 9+, RHEL (dnf asks to import the key and shows its
+fingerprint: compare it):
+
+```bash
+sudo tee /etc/yum.repos.d/patina.repo >/dev/null <<'EOF'
+[patina]
+name=Patina
+baseurl=https://chrweiss123.github.io/patina/rpm
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://chrweiss123.github.io/patina/patina-repo.asc
+metadata_expire=1d
+EOF
+sudo dnf install patina
+```
+
+Arch Linux, CachyOS (pacman trusts a locally signed key for every repository):
+
+```bash
+curl -fsSLO https://chrweiss123.github.io/patina/patina-repo.asc
+sudo pacman-key --add patina-repo.asc
+sudo pacman-key --lsign-key D8843B9E589567E2302068E2AE6B3F4616BB163A
+printf '\n[patina]\nSigLevel = Required\nServer = https://chrweiss123.github.io/patina/arch/$arch\n' \
+  | sudo tee -a /etc/pacman.conf >/dev/null
+sudo pacman -Syu patina
+```
+
+The package `patina` conflicts with the AUR's `patina-bin`: pacman offers to
+remove it. Installed from a repository, Patina only shows a notice when a new
+version is out (see [Updates](#updates)). The rpm packages there are signed with
+the repository key, so they differ from the release files and their `.minisig`.
 
 ### Verifying signatures
 
@@ -88,9 +157,15 @@ after a restart.
 | AppImage     | The file is replaced                                          |
 | .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
+| From the [Patina repository](#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
 
-Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`. This is Patina's only network connection;
-there is no telemetry.
+Disable with the setting "Check for updates automatically" (Settings, General)
+or with `PATINA_NO_UPDATE=1`.
+"Check for updates now" (Settings, General) checks once at any time, also with
+the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
+there. Besides requests of plugins to servers you approved (see
+[Plugins](#plugins)), this is Patina's only network connection; there is no
+telemetry.
 
 ### What's new
 
@@ -171,7 +246,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
 | Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
 | Ctrl+Shift+P            | Command palette                                | `command_palette` |
-| Ctrl+Shift+B            | Toggle broadcast for the tab (or its group)    | `toggle_broadcast` |
+| Ctrl+Shift+B            | Open the broadcast menu (Enter: start / stop)  | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
@@ -246,7 +321,9 @@ attention instead of taking the focus.
 - Tabs: drag to reorder, middle click or the x button to close, mouse wheel
   over the tab bar to scroll when there are many tabs. A dot in front of each
   tab title shows its state: green for an ordinary tab, copper for a host
-  group or broadcasting tab, red for a tab with live hosts (red wins).
+  group or broadcasting tab, red for a tab with live hosts (red wins). A tab
+  with panes in a broadcast also shows how many of them receive, in a small
+  copper chip after its title (not when pinned).
 - Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
   an empty name brings the automatic title back. Right click opens the tab menu:
   rename, colour, pin, protect, duplicate, move to a new or another
@@ -378,17 +455,34 @@ nothing is installed on the remote side; a remote shell that prints the same seq
 
 ### Notifications
 
-Setting **Terminal, Notifications** (`[notifications]`, on by default; needs
-the shell integration, because only then Patina knows when a command ends). When
-a command that ran at least *N* seconds (default 10, 1 to 3600) ends while its
-pane is out of sight (another tab is shown, or another pane is maximised) or
-the window is not focused, Patina shows a desktop notification, "Command
-finished" or "Command failed (exit N)", and marks its tab if that is in the
-background: a small check in verdigris (or a red warning sign after a failure)
-in place of the close button, until you show the tab. Panes that show a remote
-host (opened through the host picker or a host group: `ssh`, `tsh`) never notify and
-never mark their tab: a program on the other side can send any shell integration
-mark and so make up a "finished command".
+Setting **Terminal, Notifications, Notify when long commands finish**
+(`[notifications] enabled`, on by default). When a command that ran at least *N*
+seconds (default 10, 1 to 3600) ends where you cannot see it (another tab or
+window, another pane maximised, the hidden dropdown), the window you work in shows
+a short notice at the bottom, "Command finished in web-01 (exit 0) · 42.0 s" or
+"Command failed in …", for 8 seconds; a click on it (**Show pane**) brings the pane's
+window forward, selects its tab and focuses the pane. Several commands that end
+while the notice is shown are summed up ("3 commands finished · 1 failed"; the click
+then goes to the first that failed). The pane is named by the name you gave it, the
+host it was opened for, the `user@host` of its prompt or its tab's number; never by
+the command or its output. A tab in the background is marked as well: a small check
+in verdigris, a red warning sign after a failure, or a grey check when the exit code
+is not known, in place of the close button, until you show the tab.
+
+How the end of a command is recognised: by the shell integration (with the exit
+code), or, without it (an ssh session, a shell Patina did not set up), by a prompt
+with `user@host` coming back after Enter (this needs **Highlight user@host in the
+prompt**; there is no exit code then). The duration is always measured by Patina.
+Panes that show a remote host (opened through the host picker or a host group:
+`ssh`, `tsh`) get the notice and the tab mark too, never a desktop notification: a
+program on the other side can send any shell integration mark or print a prompt and
+so make up a "finished command"; at worst that shows Patina's own notice.
+
+**Also as a desktop notification** (`[notifications] desktop`, **off by default**,
+shown while the notices are on): a long command of a local pane with the shell
+integration then also sends a desktop notification, "Command finished" or "Command
+failed (exit N)", while its pane is out of sight or the window is not focused. An
+import that switches it on is marked "Check" in the import preview.
 
 What is sent, and nothing else: the **program name** (the first word of the
 command, without its path and quotes, never its arguments, and not leading `VAR=value`
@@ -426,14 +520,20 @@ and `exit`: the newest prompt decides.
 - While a command runs, or once the prompt is not recognised, the label may be
   out of date: verdigris turns grey until the next recognised prompt (copper
   and red stay).
+- A click on the label in the header row copies its host name (not the user)
+  to the clipboard ("Copied: web-01"); nothing reaches the pane. The pane's
+  name stays the handle for moving the pane.
 
-Output can only colour: nothing is clickable, nothing runs, nothing connects.
+Output can only colour: nothing in the terminal is clickable, nothing runs,
+nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
 length-limited. A program can print something that looks like a prompt, or
 set a mid-grey terminal background on which the colours fade, so the label
-is a hint, not a proof; the header row keeps its colours. Red after a typed
-`ssh` is a colour only: the confirmation before dangerous commands applies
-only to panes opened as live hosts (from the host list).
+is a hint, not a proof; the header row keeps its colours. The confirmation
+before dangerous commands follows what Patina shows as live: after a typed
+`ssh db-live-01` the red prompt host (or the ssh in the shell) makes the pane
+ask like one opened as a live host, the same panes the input line counts as
+live in red.
 
 ## Images
 
@@ -672,9 +772,16 @@ local = true                               # panes without a remote host
 * To move a tab to another window, use the tab menu ("Move to new window",
   "Move to window 2", …) or drag the tab out of the tab bar: dropped on another
   Patina window it joins the tabs there, dropped anywhere else it opens in a new
-  window. A moved tab leaves its host group and its broadcast stops: broadcast
-  never spans windows. On Wayland the compositor decides whether Patina sees
-  where a tab was dropped; if not, the tab opens in a new window.
+  window. A moved tab leaves its host group, and its panes leave their
+  broadcast. On Wayland the compositor decides whether Patina sees where a tab
+  was dropped; if not, the tab opens in a new window.
+* A broadcast can span windows: choose its panes with "Choose panes…" or click
+  mode (see [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  Every tab with panes in a broadcast shows a copper count of the panes that
+  receive; the menu names the window of each pane ("Window 2 · web"). The
+  live confirmation, the paste question and the input line count and check
+  the panes of every window; the input line shows in red how many of its
+  targets are live ("2 live"), also in tabs and windows you do not see.
 * The close button of a window closes it with its tabs (protected tabs ask
   first). Patina ends with its last window.
 * The settings open in the window they were called from and apply to all
@@ -792,10 +899,28 @@ A host group opens one pane per host, each running its own program (such as
 are spread over several tabs (12 panes per tab by default), titled like
 "DNS live (1/2)". Each pane is named after its host.
 
-Broadcast sends what you type in one pane to every pane of the tab, or to
-every pane of all tabs of a group. Switch it with Ctrl+Shift+B or the
-broadcast button in the title bar (while on, it shows how many panes receive
-your input).
+Broadcast sends what you type in one pane to several panes at once.
+Ctrl+Shift+B or the broadcast button in the title bar (while on, it shows how
+many panes receive your input) opens the broadcast menu; Up / Down move,
+Enter chooses, Esc closes it:
+
+- Without a broadcast it offers "To all panes in this tab" and, in a group
+  tab, "To all panes of the group" (every pane of all its tabs), "Choose
+  panes…" and "Click panes in the window…" (see
+  [Choosing panes for a broadcast](#choosing-panes-for-a-broadcast)).
+  Enter right away starts the group's broadcast in a group tab and the tab's
+  otherwise. Below come your saved selections and the recent commands of the
+  input line (see
+  [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)).
+- While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
+  box per pane (Space or Enter leaves a pane out or takes it back in; the menu
+  stays open), "Add more panes…", "Click panes…", "Save selection…", "Copy
+  host names" (see [Copy host names](#copy-host-names)), "Show last result"
+  (see [Comparing the outputs](#comparing-the-outputs)), the recent commands
+  and "Stop broadcast", where Enter lands.
+- Several broadcasts can run side by side, for example one per tab; a pane
+  takes part in one at most. A pane split off a participating pane joins its
+  broadcast.
 
 - Participating panes have a copper border with a soft glow and a "Broadcast"
   pill. Click the pill (or use the context menu) to exclude a pane; it then
@@ -804,8 +929,9 @@ your input).
 - A paste goes to all participating panes. If it contains a line break, Patina
   asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
 - The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
-  Enter to all participating panes. Opening it turns broadcast on; turning
-  broadcast off closes it.
+  Enter to all participating panes, also those in other tabs and windows; in
+  red it shows how many of them are live. Opening it starts a broadcast if the
+  tab has none (as Enter in the menu would); stopping the broadcast closes it.
 - Hosts whose names match the live pattern are marked, and dangerous commands
   ask before they reach them, see [Live hosts](#live-hosts).
 - When ssh/tsh ends in a pane opened for a host, the pane stays open with its
@@ -823,6 +949,171 @@ and every host pane keeps its name and broadcast exclusion. The panes come
 back disconnected ("Disconnected – host"): nothing connects by itself.
 "Connect" (Enter) connects one pane, "Connect all" every pane of the group
 across all its tabs. Broadcast starts off.
+
+### Choosing panes for a broadcast
+
+"Choose panes…" in the broadcast menu (or "Broadcast: choose panes…" in the
+command palette) opens a card with every pane of every window: a check box,
+its tab (with "Window 2 · …" while several windows are open), its name, the
+`user@host` its prompt shows and a LIVE mark. "Start broadcast" makes the
+checked panes one broadcast; with a broadcast on, "Add more panes…" opens the
+card with its members checked, and "Apply" makes the broadcast exactly the
+checked panes. A broadcast chosen this way stays as it is: a pane split off
+one of its panes does not join it.
+
+- The filter field takes patterns separated by commas or spaces, such as
+  `*-live-*, dns-*`. A pattern with `*` or `?` must match a whole host name or
+  the whole pane name; one without them matches anywhere in either, as for
+  the [live pattern](#live-hosts). Case does not matter.
+- "All panes", "Only live" and "Without live" narrow the list further; "All",
+  "None" and "Invert" change only the panes the filters show.
+- Up / Down move, Tab checks or unchecks a pane and moves on, Enter applies,
+  Esc cancels. What you type goes to the filter, never to a pane.
+
+Click mode ("Click panes in the window…" / "Click panes…" in the menu,
+"Broadcast: click panes…" in the palette, or "Click in window" in the card)
+chooses panes right where they are, in every window: a click on a pane
+chooses it (copper frame, "Selected") or leaves it out again; the other panes
+are veiled. A bar at the bottom of each window counts the chosen panes.
+Enter (or "Apply") makes them the broadcast, Esc (or "Cancel") leaves
+everything as it was. Meanwhile no key, paste or click reaches a pane; the
+tabs can still be switched (also with Ctrl+PageUp / Ctrl+PageDown) to choose
+panes in other tabs.
+
+### Saved selections and the broadcast history
+
+"Save selection…" in the broadcast menu saves the running broadcast under a
+name, as host names and patterns (never as panes): the hosts of the panes
+that receive input, and the patterns typed in "Choose panes…". Without a
+broadcast the menu lists the saved selections (up to eight; the palette has
+them all as "Broadcast selection: name") with the number of open panes each
+takes in and a LIVE mark. Choosing one starts a broadcast over the panes open
+right now whose host is in it or whose host or pane name matches one of its
+patterns. Nothing is connected: hosts without an open pane are only counted
+("2 hosts of “DNS live” are not open."). Settings → Hosts & Broadcast →
+"Saved broadcast selections" adds, edits and deletes them. They live in
+`~/.config/patina/broadcast-selections.json` (readable only by you, at most
+1 MiB: a change that would make it larger is refused); a file Patina cannot
+read is never overwritten. A file with entries Patina had to leave out is
+copied to `broadcast-selections.json.bak` before the next save rewrites it,
+and a hand edit Patina has not read yet is read instead of overwritten
+(repeat your change then).
+
+The broadcast history keeps the commands you send with the input line, with
+their time and the hosts they went to, never their output. Keystrokes typed
+into panes, pastes and snippets are not kept, and neither is a command that
+starts with a space (as with bash's `ignorespace`) or one that the live host
+question cancelled. A line sent while one of its panes waits for a password
+is the password: it is never kept and its outputs are not compared. Patina
+sees that when the pane's program reads without echo (a local `sudo`, `su`,
+ssh's own prompt) or when the line the cursor stands on asks for one
+(`[sudo] password for chris:`, `web01's password:`, `Enter passphrase…:`,
+also on the far side of ssh, where only that text tells). "Recent commands" in the broadcast menu shows the five
+newest ("uptime · 19:49 · 6 hosts"), the palette all of them ("Broadcast
+history: uptime"). Choosing one puts it into the input line of the tab
+(opening it, and with it a broadcast over the tab, if needed); it is never
+sent until you press Enter there. The history stays in memory (the 100
+newest) unless "Keep the broadcast history after a restart" (Settings →
+Hosts & Broadcast → "Broadcast input line") is on: then the newest (up to 200,
+as many as fit into 1 MiB) are also kept in
+`~/.local/state/patina/broadcast-history.json`, readable only by you.
+Switching the setting off deletes that file; "Clear broadcast history"
+forgets everything.
+
+### Comparing the outputs
+
+After a command of the input line that goes to two panes or more, Patina
+collects what each pane prints, only in memory, until the pane has been quiet
+for 1.5 seconds after a new prompt (at most 30 seconds, or until the pane
+ends), and groups equal outputs. The input bar counts the panes meanwhile
+("Comparing… 4/6") and then shows "Same output" (only when every pane
+answered alike; panes without a proper answer count as groups of their own)
+or "3 groups"; the largest
+group is the reference, and every pane whose output differs gets a pill
+"Differs · B" beside its "Broadcast" pill ("No answer", "Still running" or
+"Full-screen" for panes that ended, timed out or ran a full-screen program).
+Nothing opens by itself: the button in the bar, a pill, "Show last result"
+in the broadcast menu or "Broadcast: show last result" in the palette open
+the result card.
+
+- What naturally differs between hosts does not count: each pane's own host
+  names and addresses, dates, times and process ids. The same output always
+  stays in one group, also when it names some of the hosts (a shared
+  `/etc/hosts`). "Ignore numbers" and "Ignore IP addresses" in the card group
+  again without numbers or any addresses.
+- The output is what came after the echo of the command and before the next
+  prompt; with Patina's shell integration the shell marks it exactly.
+- The card lists each group with its panes and the first lines of its output
+  ("B · 1 pane · differs from line 3 on"). A pane's chip shows that pane, in
+  whatever window and tab it is; the card never types anything. "Stop and
+  compare" stops waiting for slow panes (a pane whose prompt is back counts
+  as answered, the others as "Still running"), "Clear marks" removes the
+  pills. A pane's output ends when the pane is done: what it prints later is
+  not compared.
+- "Copy as text" and "Copy as Markdown" in the card put the result on the
+  clipboard as a short report for a ticket or a chat: the command, the time
+  (UTC), the counts, and per group its hosts and the first lines of its
+  output ("… 8 more lines" when there are more). "Host names only" leaves
+  the outputs out. The headings follow the interface language.
+- "Select only outliers (2)" in the card opens "Choose panes" with exactly
+  the panes outside the reference group checked: the other groups and the
+  panes still running or showing a full-screen program (not the ones that
+  ended or were closed). Nothing changes and nothing is sent until you press
+  "Apply" there; then those panes are the broadcast and the next command of
+  the input line goes only to them.
+- The output is kept for one command at a time, at most 64 KiB per pane (less
+  with more than 200 panes), and is dropped with the next command of the
+  input line (also one that is not compared) or when the broadcast ends; it
+  is never written anywhere (only a report you copy reaches the clipboard).
+  At most 2000 lines of 4096 characters are compared; a longer output is
+  marked "Output cut: only its start is compared", and cut outputs are
+  compared on the lines all of them have.
+  Settings → Hosts & Broadcast → "Compare outputs after input line commands"
+  switches it off.
+
+### Copy host names
+
+"Copy host names" puts host names into the clipboard, one per line, each once
+(case does not count), without a line break after the last one, so a paste
+into a shell runs nothing by itself:
+
+- in the tab menu (and "Copy host names" in the palette): the hosts of every
+  pane of the tab, or of all tabs of its group in every window, also of ended
+  panes and those left out of the broadcast;
+- in the broadcast menu (and "Broadcast: copy host names" in the palette):
+  the hosts of the panes that receive the broadcast, in every window.
+
+A pane's host is the one Patina opened it for, else the ssh/tsh running in
+it, else the remote host its prompt shows. Only valid host names are copied;
+local shells are skipped. Pasted into "Open hosts", the list opens the hosts
+again.
+
+### Group actions and failed connections
+
+The tab menu of a tab with host panes (and the command palette) has:
+
+- **Reconnect all**: every host pane of the tab, or of all tabs of its group
+  in every window, connects again; running connections end first.
+- **Reconnect ended connections**: only the ended and disconnected ones
+  connect again; running ones are left alone.
+- **Disconnect all**: every running connection ends. The panes stay where they
+  are, with their names and live marks, and show "Disconnected – host" with
+  "Connect".
+
+Before a running connection ends, Patina asks ("Disconnect 4 running
+connections?", naming live hosts among them); Cancel is the default, Enter and
+Esc keep everything. Reconnecting builds and checks the ssh/tsh command again,
+as when the host was opened.
+
+**Failed connections…** (tab menu, or "Failed connections" in the palette)
+lists the connections that ended with an exit code other than 0, by a signal,
+or could not start: host, how it ended, the time, the group and the last lines
+the pane showed. From a group's tab it shows that group ("Show all groups"
+lifts the filter). "Go to pane" shows the pane in its tab and window,
+"Reconnect" connects an ended one again, "Reconnect all ended" all listed ones,
+"Clear the list" forgets them. The list is kept in memory only (at most 50
+entries) and never saved; a normal logout (exit code 0) and "Disconnect all"
+are not failures.
 
 ### Host quick picker
 
@@ -867,14 +1158,49 @@ Ctrl+Shift+L (or "Open host list…" in the context menu) opens a dialog for
 any list of host names: paste it from a spreadsheet, a ticket or a file.
 
 - Host names may be separated by line breaks, spaces, tabs, commas or
-  semicolons; `#` starts a comment. Duplicates are removed, entries that are
-  no valid host name are listed in red and skipped.
-- User: empty uses each entry's own user (`root@web01`) or the ssh default;
-  a name here applies to all hosts.
+  semicolons; `#` starts a comment. Duplicates are removed (the count then
+  reads "22 of 24 unique"; case and the brackets of an IPv6 address do not
+  matter), entries that are no valid host name are listed in red and skipped.
+- User: "No user" (ssh decides), "Own user" (your login name on the computer
+  the list is opened on) or "Other user" (the name in the field). It applies to
+  the hosts without their own user; an entry's own `user@host` always wins.
+- Find and replace changes the host names in the list: plain text, case is
+  ignored, users are left alone. "Only at the end" replaces only a matching
+  end; with an empty search it appends the replacement to every host (short
+  names to full names). The right column shows each host before and after;
+  "Replace" stays off while a result would be no valid host name. Replace
+  rewrites the list one entry per line (comments are dropped); "Undo" brings
+  it back.
 - "Save as host list" stores the hosts under a name (an existing list with
-  that name is replaced). A saved list keeps one user for all its hosts.
+  that name is replaced), with the user choice and each host's own user.
 - Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
   above). Esc cancels.
+
+### Host notes
+
+Settings → Hosts & Broadcast → "Host notes" keeps a short note per host, one
+per line: the host name, then the note (`web01 Primary web server`). A note is
+one plain line of at most 120 characters (line breaks, control and invisible
+characters are removed); a line without a valid host name (also `user@host`),
+without a note, or for a host that already has one is named in red, and
+"Save notes" waits until every line is a note. Host names are matched without
+regard to case.
+
+A note shows in the header row of the host's panes (cut to 40 characters; the
+whole note is its tooltip) and in the host's row of the quick picker. It is
+only shown, never searched or sent anywhere. Saved notes show at once; a note
+edited by hand in `hosts.toml` shows when the quick picker opens next.
+
+A host list can be marked "Only on this device" in its editor (the list shows
+"This device"): an export of the settings leaves such lists out. Saving a list
+from the "Open hosts" dialog keeps that mark.
+
+Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
+`text`, `device_only = true` in a `[[list]]`), as do a list's user (`user =
+"root"`, or `own_user = true` for "Own user") and hosts with their own user
+(`hosts = ["web01", "admin@web02"]`). An older Patina still reads the lists
+of such a file (it skips `user@host` entries and treats an "Own user" list as
+one without a user) and backs it up to `hosts.toml.bak` before it rewrites it.
 
 ## Colour schemes
 
@@ -1031,7 +1357,14 @@ only when a GPU value is on), battery, uptime, a second clock, Patina's own
 CPU and memory, and the number of open `ssh`/`tsh` connections started in
 Patina. VPN is "on" when an interface matching `cscotun*`, `tun*`, `vpn*`
 (NetworkManager VPNs such as openconnect/AnyConnect) or `wg*` (or your own
-patterns) is up. When the window is narrow, values are left out from
+patterns) is up, or, with "Detect tunnels by type" (on by default), any
+WireGuard, tun or tap interface whatever its name (tap devices on a bridge,
+the ports of virtual machines, are left out). The meter shows the tunnel's
+name, the tooltip and the card list the tunnel interfaces. Under "VPN names"
+you can give the tunnels found on this computer a display name ("Firma",
+"Privat"): the meter shows it instead of the interface, the tooltip both
+(`Firma (wg0) ✓`). The names belong to this computer and are never exported.
+When the window is narrow, values are left out from
 the end; the tab strip always ends left of the meter and scrolls (mouse wheel)
 with faded edges.
 
@@ -1075,9 +1408,6 @@ Copy and paste:
 
 Hosts and groups:
 
-- **Copy host names of a group** adds "Copy host names" to the tab menu (and
-  the palette) of a group's tabs: the group's hosts, one per line, in the order
-  they were opened, without the panes left out of the broadcast.
 - **Ctrl+click on host names**: host names (`web-01.example.com`), IPv4 and
   IPv6 addresses and `user@host` in the output are underlined under Ctrl; a
   click opens the quick connect with the host typed in. Nothing connects until
@@ -1123,7 +1453,8 @@ blanks, with or without the extras.
 ## Plugins
 
 Plugins add palette commands, hosts for quick connect, snippets and a short
-hint in the header. A plugin is a `.patina-plugin` file (a tar archive with
+hint in the header; with your approval they can also fetch data from servers
+you allow and share data with other plugins (see below). A plugin is a `.patina-plugin` file (a tar archive with
 `manifest.toml`, `plugin.wasm` and optionally a minisign signature). It is
 installed into `~/.local/share/patina/plugins/<name>/` and asks for rights,
 which you grant one by one and can take back at any time:
@@ -1136,13 +1467,62 @@ which you grant one by one and can take back at any time:
 | `snippets` | snippets (they never press Enter by themselves) |
 | `screen.read` | read the active pane's screen when you run one of its commands |
 | `pane.send` | type text into the active or the next pane |
+| `network` | HTTPS requests to the servers you approved (API 2) |
+| `channel.publish` | publish small data for other plugins in its own channels (API 2) |
+| `channel.read` | read the channels of other plugins you approved (API 2) |
 
-A plugin with `screen.read` and `pane.send` is marked as **powerful**
-everywhere. Text a plugin types into a live pane, or into several panes
-(broadcast), always needs your confirmation first; the question shows the
-whole text and whether Enter is pressed after it. A plugin can send at most
-4 KiB without control characters, five times in 10 seconds. `network`, `files`
-and `programs` are known but refused in this version.
+A plugin with `screen.read` and `pane.send`, or with `screen.read` and
+`network`, is marked as **powerful** everywhere. Text a plugin types into a
+live pane, or into several panes (broadcast), always needs your confirmation
+first; the question shows the whole text and whether Enter is pressed after it.
+A plugin can send at most 4 KiB without control characters, five times in 10
+seconds. `files` and `programs` are known but refused in this version.
+
+**Network.** A plugin of API 2 lists the servers it may contact in its
+manifest (DNS names, at most 8); you approve each one separately, and none is
+approved until you switch it on (an update signed with the same key keeps the
+servers you approved; an unsigned one or one with another key starts with all off).
+The plugin itself still has no network: it answers with the requests it wants,
+Patina checks each one (HTTPS to an approved server only, GET or POST, a few
+allowed headers, no cookies), makes it in the background and calls the plugin
+again with the responses. Certificates are checked against the system's CA
+bundle, redirects are never followed, responses are limited to 64 KiB of text,
+and a plugin makes at most 10 requests a minute. Every request is logged with
+server, status and size, never its content. A plugin with a `refresh_interval`
+is called on its own every 30 seconds to 24 hours (for example to fetch a
+status). Revoking a server, switching the plugin off or removing it ends its
+running exchanges: no further request is made, and nothing that comes back
+afterwards (the response to a request already on its way, or the plugin's
+answer) is used.
+
+**Tokens.** A plugin that needs an API token says so in its manifest
+(`[secret]`: a label, the header and the servers it is meant for). You type the
+token in the plugin's details; Patina keeps it only in the system keyring
+(Secret Service, such as GNOME Keyring or KWallet), never in a file. The plugin
+never sees it: Patina adds it to requests to those servers only (and only to
+servers you approved), and replaces it with `•••` wherever a response repeats
+it. Without a keyring nothing can be stored and the plugin runs without the
+token. A locked keyring asks to be unlocked only when you act (saving or removing
+the token, removing the plugin, "Unlock"), never for a request in the background.
+Removing the plugin removes its token (Patina tells you if it could not). The
+saved token stays with an update only if the update is signed with the same key
+and sends the token the same way (header, prefix) to the same servers; the review
+says so. Any other install (an unsigned file, another key, a changed `[secret]`)
+removes it first (if the keyring cannot remove it, nothing is installed), and you
+enter a new one.
+
+**Channels.** A plugin of API 2 can share small data with other plugins: one
+that declares channels in its manifest (`[[channel]]`, at most 4) publishes
+JSON values there (at most 16 KiB each, one per channel in 10 seconds), always
+under its own name (`<plugin>.<channel>`). Another plugin lists the channels it
+reads (`reads`), and you approve each one in the review or in its details; they
+start switched on, since reading shares nothing with the outside, and an update
+keeps the ones you switched off. Channels live in memory only and go when their
+plugin stops. Only the answers of background calls (status and refresh) may
+publish, never a command, so what a pane shows cannot flow into a channel.
+Publishing is logged with the size, reading with the number of new values,
+never the data. Reading adds no way out: what a plugin can do with the data
+is still limited by its other rights.
 
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI, no imports: no files, no network, no programs), a fresh instance per
@@ -1155,7 +1535,9 @@ right, pane; never the text) in `plugins.log` in the state folder.
 * `patina --no-plugins` (or `PATINA_NO_PLUGINS=1`) starts a separate Patina
   without any plugin (safe mode).
 * `patina --check-plugin file.patina-plugin` checks a plugin file (format,
-  manifest, signature, module) and calls it once, without installing it.
+  manifest, signature, module) and calls it once, without installing it. The
+  requests it asks for are checked against its servers but never sent, and no
+  token is read.
 * `[plugins] enabled = false` switches all plugins off.
 
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
@@ -1170,21 +1552,27 @@ Settings → **Plugins**:
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
-  each right with a switch. `screen.read` and `pane.send` start switched off.
+  each right with a switch. `screen.read` and `pane.send` start switched off,
+  and so does each server the plugin may contact; the channels of other
+  plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
 * **Installed plugins**: each with its version, state (running, off, failed,
   suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
-  Select one to change its rights, see its key and folder, or remove it (its
-  key stays remembered).
+  Select one to change its rights, servers and channels, set, change or remove its token,
+  see its key and folder, or remove it (its key stays remembered).
 * **Activity**: the newest entries of the action log (time, plugin, right,
-  pane, result; never any content), with "Clear".
+  pane, result, and server, status and size of network requests and whether
+  the token went along; never any content), with "Clear".
 
 ### Writing plugins
 
-[examples/plugins](examples/plugins/README.md) has two example plugins (a host
-source, and a palette command that sends the selection to the next pane), a
-small Rust SDK and `pack.sh`. In short:
+[examples/plugins](examples/plugins/README.md) has four example plugins (a host
+source; a palette command that sends the selection to the next pane; and, for
+plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
+token and publishes them in a channel, and `alarm-hint`, which reads that
+channel and shows a hint in the header), a small Rust SDK and `pack.sh`. In
+short:
 
 ```sh
 cd examples/plugins
@@ -1195,8 +1583,9 @@ patina --check-plugin hosts-list.patina-plugin
 ```
 
 Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
-describes the manifest, the JSON calls and the module interface (any language
-that compiles to WebAssembly without imports works).
+describes the manifest, the JSON calls (including requests, tokens and
+channels) and the module interface (any language that compiles to WebAssembly
+without imports works).
 
 ## Settings
 
@@ -1209,7 +1598,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Page               | Option                 | Values (default first)                              |
 |--------------------|------------------------|-----------------------------------------------------|
 | General            | Language               | Automatic, English, Deutsch                         |
-| General            | Check for updates      | on / off                                            |
+| General            | Check for updates automatically | on / off                                   |
+| General            | Check for updates now  | button: one check at once, the result shows below it (also with the automatic check off) |
 | General            | Restore session        | on / off                                            |
 | General            | One Patina for all windows | on / off (see [One Patina, dropdown window](#one-patina-dropdown-window)) |
 | General            | Dropdown window        | height, width, screen, always on top, hide when another app gets the focus |
@@ -1225,7 +1615,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
 | Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
-| Terminal           | Notify when long commands finish | on / off, and the minimum duration in seconds (10; 1 to 3600) |
+| Terminal           | Notify when long commands finish | on / off: a notice in the window and a tab mark (see [Notifications](#notifications)), and the minimum duration in seconds (10; 1 to 3600) |
+| Terminal           | Also as a desktop notification | off / on (`notify-send`; local panes with the shell integration only) |
 | Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](#userhost-in-the-prompt)) |
 | Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](#images)) |
@@ -1242,19 +1633,23 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](#live-hosts)); a test field shows whether a name counts as live |
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
-| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts), delete (asks first)  |
-| Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
+| Hosts & Broadcast  | Host lists             | new, edit (name, user: none / own / other, hosts with optional `user@host`, only on this device), delete (asks first) |
+| Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](#host-notes)) |
+| Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)) |
+| Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |
+| Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](#performance-meter) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
-| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
+| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, servers, channels and token, activity (see [Plugins](#plugins)) |
+| Export & Import    | Export, Import         | areas and file; preview of the changes, Merge or Replace per area (see [Export and import](#export-and-import)) |
 
 The live host pattern and the command list are applied after a short pause
-in typing, when you switch pages or when you close the dialog. Host lists
-(`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
+in typing, when you switch pages or when you close the dialog. Host lists and
+notes (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 (`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
 Save, Delete and Clear write them at once. Before a save rewrites a
 `hosts.toml` with content Patina cannot keep (comments, unknown keys or
-tables, lists without a name or with a duplicate name), the file is first
+tables, lists without a name or with a duplicate name, notes it drops), the file is first
 copied to `hosts.toml.bak`, as for `config.toml`.
 
 "Follow system" reads the desktop's `color-scheme` from the XDG desktop
@@ -1277,6 +1672,90 @@ Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
 Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
 Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
 is Ctrl+_, undo in readline) always goes to the terminal.
+
+## Export and import
+
+Settings → **Export & Import** takes your setup to another computer, or keeps
+a copy of it.
+
+**Export**: switch on the areas you want (Settings & shortcuts, Snippets,
+Layouts, Host lists & notes, Saved broadcast selections, Own color schemes,
+Plugins and their rights), check the file name (suggested:
+`~/patina-export-<date>.patina-export`) and press "Export". The result is one
+`.patina-export` file: a tar archive with plain text inside
+(`patina-export.toml` first, then `config.toml`, `snippets.toml`,
+`layouts.toml`, `hosts.toml`, `broadcast-selections.json`, `themes/<name>.toml`,
+`plugins/<name>.patina-plugin` and `plugins/<name>.grants.toml`). It is
+written with mode 600, never over an existing file and never through a link;
+the folder must exist and is left as it is. An export is at most 64 MB.
+
+Never exported: the session, histories, secrets, host lists marked "Only on
+this device" (and the notes of hosts only those lists hold), the signing keys
+you trusted, the plugins' action log and the settings that belong to this
+computer: font size, interface size, blur, log level, recording folder,
+dropdown screen, meter hardware, VPN names and the environment variables of profiles.
+The hosts of lists marked "Only on this device" stay out of the other areas
+too: a layout with a pane on such a host is left out, a snippet loses
+those list and host names in where it is offered, and a saved broadcast
+selection loses those hosts, also where a pattern names one (each is left out
+if nothing else is left). The page says how many, and names a plugin that
+cannot be read and is therefore left out.
+
+**Import**: enter the path of an export file and press "Load" (on X11 you can
+also drop the file on the window). Nothing changes yet. For each area the page
+shows what an import would do (new, changed, removed, unchanged); "Show
+changes" lists the entries, and settings worth a second look (the live host
+pattern, the commands that ask before broadcast, keeping the broadcast
+history after a restart, the plugins switch, the update check, desktop
+notifications, a profile's shell or arguments) are marked "Check": they are
+always listed, first, and the area shows how many there are. If "Replace"
+would remove profiles that have environment variables, the page says so. Each
+area can be switched off, and imported with:
+
+* **Merge** (the default): entries of the file are added or replace the ones
+  with the same name; everything else stays.
+* **Replace**: the area becomes what the file holds; for the own color
+  schemes this removes the files the export does not have.
+
+In both modes the settings of this computer keep their values, and host lists
+marked "Only on this device" stay, with their notes. An area the file holds
+but this computer cannot take (an unreadable `hosts.toml` or
+`broadcast-selections.json`, no folder for it)
+is shown as "Unusable" with the reason.
+
+Before anything is changed, Patina saves the areas the import touches as an
+export file in `~/.local/state/patina/backups/`
+(`before-import-<time>.patina-export`; the newest five are kept, mode 600 in
+a folder with mode 700). Import that file with "Replace" to go back. It also
+holds all host notes, those of hosts in lists marked "Only on this device"
+included. Like every export file it lacks the settings of this computer and
+the environment variables of profiles, so when the settings are imported the
+whole `config.toml` is saved next to it as `before-import-<time>.config.toml`
+(also the newest five, mode 600). A backup never replaces an older one (a
+second one in the same second gets `-2` after the time). If the backup cannot be written, nothing is
+imported. Settings, snippets and layouts are then saved like any other change
+in the settings. A color scheme file the backup does not hold (one Patina
+cannot use, or a link) is never written over or removed; the preview and the
+page name it.
+
+Plugins are never installed by an import. Each plugin of the file that is new
+or differs from the installed one opens the usual install review on the
+Plugins page, one after another: the signature is checked, an unsigned plugin
+needs "I trust this plugin", and every right is confirmed again. The review
+names the rights, servers and channels the other computer allowed. Only rights
+that are on by default and were granted on the other computer start switched
+on; `screen.read` and `pane.send` always start off, and so does every server
+(network access is approved again, server by server), except for an update
+signed with the installed version's key: servers approved here and on the
+other computer stay on. Of the channels of
+other plugins, those it was allowed to read there start switched on. API
+tokens are never exported: they stay in the keyring of each computer. "Cancel" leaves a plugin out,
+and the next one follows. Opening another plugin file for review meanwhile
+leaves the imported plugin out, with a notice.
+
+An export file is read strictly: size limits for the file and each part, only
+known names, no links or folders, every part checked by the reader of the file
+it stands for. The reader is fuzzed in CI.
 
 ## Configuration file
 
@@ -1322,7 +1801,8 @@ images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the 
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 
 [notifications]
-enabled = true             # desktop notification when a long command ends out of sight
+enabled = true             # notice in Patina + tab mark when a long command ends out of sight
+desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600
 
 [recording]
@@ -1347,6 +1827,8 @@ items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
 #       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
 vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
+vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
+vpn_names = ["wg0=Firma"]  # display names "<interface or pattern>=<name>" (this computer only)
 net_interfaces = []        # for "net"; empty = the physical interfaces
 mount = "/"                # for disk_fill
 thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
@@ -1374,6 +1856,8 @@ confirm_commands = [
     "reboot",
     # ...
 ]
+history_file = false       # keep the broadcast history across restarts
+compare_outputs = true     # compare the outputs of input line commands
 
 [extras]                   # all off by default; see Extras
 clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
@@ -1396,6 +1880,8 @@ confirm_close_running = false # closing asks while a program other than the shel
 | `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](#live-hosts); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
+| `broadcast.history_file`     | `false`         | Also keep the broadcast history in a file, so it survives a restart |
+| `broadcast.compare_outputs`  | `true`          | Compare the outputs after an input line command to two panes or more |
 
 - `version` is the schema version (currently `1`).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
@@ -1444,8 +1930,11 @@ the terminal, and a red dot in front of the tab title. When
 Before a command from `confirm_commands` runs on a live host, Patina asks:
 "Run “rm -rf /tmp/x” on 2 live hosts?", with up to five host names. This
 also applies with broadcast off (a single live pane), and when a broadcast
-mixes live and other panes (one question for all). Panes that are not live
-never ask. Rules are compared word by word after stripping `sudo`, `env`,
+mixes live and other panes (one question for all). A pane counts as live
+when Patina shows it as live: opened as a live host, or its host, the
+ssh/tsh started in its shell or the host its prompt shows matches the
+pattern (the red label, the LIVE mark, the red count of the input line).
+Other panes never ask. Rules are compared word by word after stripping `sudo`, `env`,
 `nohup` and similar; options may come in any order or bundled (`rm -rf` also
 catches `rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of
 a line joined with `;`, `&&`, `|` and so on is checked.
@@ -1529,16 +2018,20 @@ overridden under Settings, General, Language.
 - The socket of the running Patina (see
   [One Patina, dropdown window](#one-patina-dropdown-window)) accepts only your
   own user and only two requests: open a window, show or hide the dropdown.
-- Network only for the update check (HTTPS, GitHub only), signed packages, no
-  telemetry. The terminal never sends screen contents anywhere.
+- Network only for the update check (HTTPS, GitHub only, signed packages) and
+  for requests of plugins to servers you approved one by one (HTTPS only, see
+  [Plugins](#plugins)); no telemetry. Patina never sends screen contents
+  anywhere by itself; a plugin with screen reading and network access could,
+  which is why it is marked as powerful.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
 - Recording output is started only by you, per pane, and writes private files
   (mode 600) that never overwrite or follow links; the log can contain
   sensitive data (see [Recording output](#recording-output)).
-- Notifications send the program name, exit code and duration of a finished
-  command (never arguments or output) to `notify-send`, started without a shell
+- Desktop notifications are off by default. When switched on, they send the
+  program name, exit code and duration of a finished command (never arguments or
+  output) to `notify-send`, started without a shell, and only for local panes
   (see [Notifications](#notifications)).
 - Profiles never go through a shell, expand nothing and refuse environment
   variables that load code or disturb the shell integration; they are stored
@@ -1557,10 +2050,12 @@ overridden under Settings, General, Language.
   this computer, starts no program and uses no network; only NVIDIA GPU
   values load the driver's library `libnvidia-ml.so.1`.
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
-  is read from the screen text only; it colours the text and the header label and
-  never triggers anything.
-- Plugins (see [Plugins](#plugins)) run as WebAssembly without any access to
-  the system (no files, network or programs), only with the rights you grant;
+  is read from the screen text only; it colours the text and the header label;
+  nothing in the output triggers anything (a click on the label only copies the
+  host name, never through OSC 52).
+- Plugins (see [Plugins](#plugins)) run as WebAssembly without any access of
+  their own (no files, network or programs); Patina makes HTTPS requests for
+  them only to servers you approved, and only with the rights you grant;
   text they type into live panes or several panes needs your confirmation.
   `patina --no-plugins` starts without them.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
@@ -1652,8 +2147,9 @@ also described where the feature is.
   that arrives in two parts may stay grey instead of red, never green.
 * With bash older than 5.1, `source ~/.bashrc` a second time loses the prompt
   marks.
-* Any program in a pane can write prompt marks (OSC 133). They only drive
-  command blocks and local notifications; panes of live hosts stay red.
+* Any program in a pane can write prompt marks (OSC 133) or print a prompt. They
+  only drive command blocks, the notice that a command ended and local desktop
+  notifications; panes of live hosts stay red.
 * The shell integration is left out when `~/.local/state` is writable by the
   group or others (no integration rather than a file others could change).
 * **Start layout + session**: changes to the start layout's tabs are not kept.
