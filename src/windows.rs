@@ -119,6 +119,24 @@ impl App {
         std::iter::once(&self.w).chain(&self.parked)
     }
 
+    /// Every window, mutable, the acting one first.
+    pub(crate) fn windows_mut(&mut self) -> impl Iterator<Item = &mut Win> {
+        std::iter::once(&mut self.w).chain(self.parked.iter_mut())
+    }
+
+    /// Every pane of every window in display order (windows in the order they were opened,
+    /// tabs in strip order, panes in layout order), with its window and tab.
+    pub(crate) fn panes_in_display_order(&self) -> impl Iterator<Item = (WinKey, &Tab, &Pane)> {
+        self.window_keys()
+            .into_iter()
+            .filter_map(move |key| self.win(key))
+            .flat_map(|win| {
+                win.tabs
+                    .iter()
+                    .flat_map(move |tab| tab.ordered_panes().map(move |pane| (win.key, tab, pane)))
+            })
+    }
+
     pub(crate) fn window_count(&self) -> usize {
         1 + self.parked.len()
     }
@@ -136,9 +154,7 @@ impl App {
     }
 
     pub(crate) fn win_mut(&mut self, key: WinKey) -> Option<&mut Win> {
-        std::iter::once(&mut self.w)
-            .chain(self.parked.iter_mut())
-            .find(|win| win.key == key)
+        self.windows_mut().find(|win| win.key == key)
     }
 
     /// The window with the `iced` id `id`.
@@ -162,12 +178,10 @@ impl App {
 
     /// A pane of any window, mutable.
     pub(crate) fn any_pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
-        std::iter::once(&mut self.w)
-            .chain(self.parked.iter_mut())
-            .find_map(|win| {
-                let (index, handle) = win.locate(id)?;
-                win.tabs[index].panes.get_mut(handle)
-            })
+        self.windows_mut().find_map(|win| {
+            let (index, handle) = win.locate(id)?;
+            win.tabs[index].panes.get_mut(handle)
+        })
     }
 
     /// The pane `id` and its tab, in any window.

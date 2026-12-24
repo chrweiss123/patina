@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use iced::{Element, Task};
 
-use crate::broadcast::{Origin, RingId};
+use crate::broadcast::{BarStatus, Origin, RingId};
 use crate::broadcast_app::Card;
 use crate::compare::{self, End, Options, Outcome, Special};
 use crate::compare_card::{self, Focus, Shown};
@@ -119,20 +119,6 @@ pub(crate) struct Compare {
     next_run: u64,
 }
 
-/// What the input bar of a broadcast shows about the comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
-    Collecting {
-        done: usize,
-        total: usize,
-    },
-    Comparing {
-        total: usize,
-    },
-    /// Done: the number of groups the bar names (see `bar_groups`).
-    Groups(usize),
-}
-
 /// The number of groups the input bar names for `outcome`: 1 ("Same output") only when every
 /// pane answered alike; panes that did not answer properly count as groups of their own, as
 /// the result card lists them; 0 ("Show last result") when no pane answered properly.
@@ -144,23 +130,32 @@ fn bar_groups(outcome: &Outcome) -> usize {
 }
 
 impl Compare {
-    /// The comparison of the broadcast `ring`, for its input bar.
-    pub fn status(&self, ring: Option<RingId>) -> Option<Status> {
-        if ring.is_none() || ring != self.ring {
+    /// What the input bar of the broadcast `ring` shows about the comparison: collecting,
+    /// then comparing (all collected), then the number of groups (see `bar_groups`).
+    pub fn status(&self, ring: Option<RingId>) -> Option<BarStatus> {
+        if !self.has_result_for(ring) {
             return None;
         }
         if let Some(run) = &self.run {
-            return Some(Status::Collecting {
+            return Some(BarStatus::Collecting {
                 done: run.panes.iter().filter(|pane| pane.end.is_some()).count(),
                 total: run.panes.len(),
             });
         }
         if let Some((_, _, total)) = &self.comparing {
-            return Some(Status::Comparing { total: *total });
+            return Some(BarStatus::Collecting {
+                done: *total,
+                total: *total,
+            });
         }
         self.outcome
             .as_ref()
-            .map(|outcome| Status::Groups(bar_groups(outcome)))
+            .map(|outcome| BarStatus::Groups(bar_groups(outcome)))
+    }
+
+    /// Whether there is a run or result of the broadcast `ring` (`None`: no broadcast).
+    pub fn has_result_for(&self, ring: Option<RingId>) -> bool {
+        ring.is_some() && ring == self.ring && self.any()
     }
 
     /// A pane's mark: its group if that is not the reference, or why it did not answer.
@@ -329,7 +324,7 @@ impl App {
 
     /// Closes the result card in every window.
     fn close_result_cards(&mut self) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             if matches!(win.broadcast_card, Some(Card::Result(_))) {
                 win.broadcast_card = None;
             }
@@ -745,7 +740,7 @@ mod tests {
         let ring = app.tab().ring();
         assert!(matches!(
             app.compare.status(ring),
-            Some(Status::Collecting { total: 3, .. })
+            Some(BarStatus::Collecting { total: 3, .. })
         ));
         settle(&mut app);
         let result = outcome(&app);
@@ -753,7 +748,7 @@ mod tests {
         assert_eq!(result.groups[0].members.len(), 3);
         assert_eq!(result.groups[0].excerpt, ["same-2"]);
         assert!(result.special.is_empty());
-        assert_eq!(app.compare.status(ring), Some(Status::Groups(1)));
+        assert_eq!(app.compare.status(ring), Some(BarStatus::Groups(1)));
         assert!(app.compare.marks);
         assert!(ids.iter().all(|id| app.compare.mark(*id).is_none()));
         // The captures are taken: nothing is collected any more.
@@ -812,7 +807,7 @@ mod tests {
         // group of its own, as the card lists it.
         assert_eq!(
             app.compare.status(app.tab().ring()),
-            Some(Status::Groups(2))
+            Some(BarStatus::Groups(2))
         );
     }
 
@@ -975,7 +970,7 @@ mod tests {
         submit(&mut app, "echo $$");
         settle(&mut app);
         let ring = app.tab().ring();
-        assert_eq!(app.compare.status(ring), Some(Status::Groups(2)));
+        assert_eq!(app.compare.status(ring), Some(BarStatus::Groups(2)));
         let _ = app.show_result(None);
         // An empty line is no command: the result stays.
         submit(&mut app, " ");

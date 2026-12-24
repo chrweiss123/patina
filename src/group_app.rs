@@ -15,9 +15,7 @@ use crate::failures::{self, PaneState};
 use crate::group::{GroupAction, GroupId, PendingGroup};
 use crate::session::{PaneId, Session};
 use crate::tabmenu::CloseMsg;
-use crate::{
-    cell_pixels, connection, focus, grid_size_of, guard, session_state, App, Message, Pane,
-};
+use crate::{cell_pixels, connection, focus, grid_size_of, guard, App, Message, Pane};
 
 /// How many of some host panes run, and what the others are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,31 +48,18 @@ impl App {
             return Vec::new();
         };
         let group = tab.group.as_ref().map(|tag| tag.id);
-        let acting = self.w.key;
-        let mut ids = Vec::new();
-        for key in self.window_keys() {
-            let Some(win) = self.win(key) else {
-                continue;
-            };
-            for (number, tab) in win.tabs.iter().enumerate() {
+        // Tab ids are unique across windows.
+        let own = tab.id;
+        self.panes_in_display_order()
+            .filter(|(_, tab, pane)| {
                 let in_scope = match group {
                     Some(id) => tab.group.as_ref().is_some_and(|tag| tag.id == id),
-                    None => key == acting && number == index,
+                    None => tab.id == own,
                 };
-                if !in_scope {
-                    continue;
-                }
-                let panes = &tab.panes;
-                ids.extend(
-                    session_state::leaf_handles(panes.layout())
-                        .into_iter()
-                        .filter_map(|handle| panes.get(handle))
-                        .filter(|pane| keep(pane))
-                        .map(|pane| pane.id),
-                );
-            }
-        }
-        ids
+                in_scope && keep(pane)
+            })
+            .map(|(_, _, pane)| pane.id)
+            .collect()
     }
 
     /// What the host panes `ids` (of any window) are doing now.
@@ -330,7 +315,7 @@ mod tests {
 
     use super::*;
     use crate::session::GridSize;
-    use crate::{group, hosts, tabmenu, Tab, TermEvent};
+    use crate::{group, hosts, session_state, tabmenu, Tab, TermEvent};
 
     fn app() -> App {
         App::with_shell(Some(crate::test_env::shell())).0
