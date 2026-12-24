@@ -145,13 +145,7 @@ pub fn clean_tail(lines: impl IntoIterator<Item = String>) -> Vec<String> {
     let cleaned: Vec<String> = lines
         .into_iter()
         .map(|line| {
-            let text: String = line
-                .chars()
-                .filter_map(|c| match c {
-                    '\t' => Some(' '),
-                    c if crate::cleantext::is_hidden(c) => None,
-                    c => Some(c),
-                })
+            let text: String = crate::cleantext::screen_line(&line)
                 .take(TAIL_CHARS)
                 .collect();
             text.trim_end().to_owned()

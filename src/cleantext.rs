@@ -44,6 +44,30 @@ pub fn one_line(raw: &str) -> String {
     out
 }
 
+/// [`one_line`] with at most `max` characters; a longer line is cut and ends in '…'.
+pub fn one_line_max(raw: &str, max: usize) -> String {
+    ellipsize_after(&one_line(raw), max)
+}
+
+/// The first `max` characters of `text`, followed by '…' when there were more.
+pub fn ellipsize_after(text: &str, max: usize) -> String {
+    let mut shown: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        shown.push('…');
+    }
+    shown
+}
+
+/// The characters of a line of screen text as Patina shows or copies them: a tab becomes a
+/// space, [`is_hidden`] characters are dropped.
+pub fn screen_line(line: &str) -> impl Iterator<Item = char> + '_ {
+    line.chars().filter_map(|c| match c {
+        '\t' => Some(' '),
+        c if is_hidden(c) => None,
+        c => Some(c),
+    })
+}
+
 /// A name for one line: [`one_line`], at most `max` characters; `None` if nothing is left.
 pub fn name(raw: &str, max: usize) -> Option<String> {
     let name = one_line(raw)
@@ -159,6 +183,17 @@ mod tests {
         assert_eq!(name("  Work  \u{2067}", 64).as_deref(), Some("Work"));
         assert_eq!(name("abc def", 4).as_deref(), Some("abc"));
         assert_eq!(name("\u{202e}\n", 64), None);
+    }
+
+    #[test]
+    fn one_line_max_cuts_after_max_characters() {
+        assert_eq!(one_line_max(" a\n b ", 3), "a b");
+        assert_eq!(one_line_max("äöüß\u{200b}x", 4), "äöüß…");
+        assert_eq!(one_line_max("abc", 0), "…");
+        assert_eq!(ellipsize_after("", 2), "");
+        assert_eq!(ellipsize_after("abc", 2), "ab…");
+        let line: String = screen_line("a\tb\u{202e}c").collect();
+        assert_eq!(line, "a bc");
     }
 
     #[test]
