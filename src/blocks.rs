@@ -357,6 +357,15 @@ impl Blocks {
         self.list.iter().any(Block::failed)
     }
 
+    /// The newest block whose command finished.
+    pub fn newest_finished(&self) -> Option<BlockId> {
+        self.list
+            .iter()
+            .rev()
+            .find(|block| block.state() == State::Finished)
+            .map(|block| block.id)
+    }
+
     /// Index of the first block that may reach down to absolute line `line`: the newest that
     /// starts at or above it, and the one before (its end may share a row with the next prompt).
     fn first_reaching(&self, line: i64) -> usize {

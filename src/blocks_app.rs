@@ -3,6 +3,8 @@
 //! integration, and the glue between the panes and their blocks.
 
 use std::cell::Cell;
+use std::io::Write;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use alacritty_terminal::term::Term;
@@ -12,9 +14,11 @@ use iced::{Element, Point, Task};
 use crate::block_header::{self, Op};
 use crate::blocks::{self, BlockId, Estimate, HeaderInfo};
 use crate::clock::ClockZone;
+use crate::i18n::{self, tr};
 use crate::session::PaneId;
 use crate::view::ViewEvent;
-use crate::{done_notice, menu, userhost, App, Message, Pane};
+use crate::{done_notice, logging, menu, recorder, snippets, updater, userhost};
+use crate::{App, Message, Pane};
 
 /// What a pane keeps about its command blocks besides the blocks themselves.
 #[derive(Debug, Default)]
@@ -120,6 +124,110 @@ impl App {
         }
     }
 
+    /// "Save output to file": the block's output goes into a new file (mode 0600, never
+    /// overwriting, links not followed) in the recording folder, written in the background.
+    pub(crate) fn save_block_output(&mut self, target: menu::BlockRef) -> Task<Message> {
+        let Some((folder, name, text)) = self.output_save(target) else {
+            return Task::none();
+        };
+        Task::perform(
+            updater::blocking(move || write_output(&folder, &name, &text)),
+            |result| Message::BlockSaved(result.and_then(|saved| saved)),
+        )
+    }
+
+    /// Folder, file name and text for saving the output of `target` (notices say what is
+    /// wrong with the folder setting); `None` when there is nothing to save or no folder.
+    fn output_save(&mut self, target: menu::BlockRef) -> Option<(PathBuf, String, String)> {
+        let pane = self.pane_by_id(target.pane)?;
+        let (text, cut) = pane
+            .session
+            .block_output(target.block, blocks::MAX_TEXT_BYTES)?;
+        let label = pane
+            .name
+            .clone()
+            .or_else(|| pane.host.clone())
+            .unwrap_or_default();
+        let (folder, problem) =
+            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
+        if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
+            self.add_notice(i18n::fill(
+                tr("The recording folder {folder} is not an absolute path; the default folder is used."),
+                &[("folder", &crate::printable(&setting))],
+            ));
+        }
+        let Some(folder) = folder else {
+            self.add_notice(
+                tr("No folder for recordings could be found (no home folder).").to_owned(),
+            );
+            return None;
+        };
+        if cut {
+            self.add_notice(
+                tr("The output is larger than 10 MB; only the first 10 MB were saved.").to_owned(),
+            );
+        }
+        Some((folder, output_file_name(&label, logging::now_secs()), text))
+    }
+
+    /// The file of "Save output to file" was written, or why not.
+    pub(crate) fn block_saved(&mut self, result: Result<PathBuf, String>) {
+        let notice = match result {
+            Ok(path) => i18n::fill(
+                tr("Output saved: {path}"),
+                &[(
+                    "path",
+                    &crate::printable(&recorder::display_path(
+                        &path,
+                        self.recording_env.home.as_deref(),
+                    )),
+                )],
+            ),
+            Err(reason) => i18n::fill(
+                tr("The output could not be saved: {reason}"),
+                &[("reason", &crate::reason_text(&reason))],
+            ),
+        };
+        self.add_notice(notice);
+    }
+
+    /// "Run again": the block's command goes into the shell's command line like a snippet
+    /// that does not press Enter (bracketed paste, broadcast, confirmations; the live-host
+    /// guard asks when the user presses Enter). A notice says why when it cannot.
+    pub(crate) fn rerun_block(&mut self, target: menu::BlockRef) -> Task<Message> {
+        let Some((index, handle)) = self.w.locate(target.pane) else {
+            return Task::none();
+        };
+        let Some(pane) = self.pane_by_id(target.pane) else {
+            return Task::none();
+        };
+        let command = match pane.rerun_command(target.block) {
+            Ok(command) => command,
+            Err(why) => {
+                self.add_notice(tr(why).to_owned());
+                return Task::none();
+            }
+        };
+        if index == self.w.active {
+            self.set_focus(handle);
+        }
+        self.paste_with(target.pane, command, Some(false))
+    }
+
+    /// An entry of the palette for a command block: the focused pane's selected block, else
+    /// its newest finished one.
+    pub(crate) fn palette_block_action(&mut self, op: menu::BlockOp) -> Task<Message> {
+        let pane = self.focused();
+        let Some(block) = pane.palette_block() else {
+            return Task::none();
+        };
+        let target = menu::BlockRef {
+            pane: pane.id,
+            block,
+        };
+        self.block_action(op, target)
+    }
+
     /// Makes `block` the selected block of `pane` (`None`: none).
     pub(crate) fn select_block(&mut self, pane: PaneId, block: Option<BlockId>) {
         if let Some(pane) = self.any_pane_mut(pane) {
@@ -148,6 +256,38 @@ impl Pane {
             .get(id)
             .filter(|block| block.state() == blocks::State::Finished)
             .map(|block| block.id)
+    }
+
+    /// The block the palette's block entries act on: the selected one, else the newest
+    /// finished one.
+    pub(crate) fn palette_block(&self) -> Option<BlockId> {
+        self.selected_finished_block()
+            .or_else(|| self.session.newest_finished_block())
+    }
+
+    /// The command of block `id` if "Run again" can put it into the shell's command line now,
+    /// else why not (English, for `tr`): a prompt must wait with an empty command line, and
+    /// only a single-line command goes (a multi-line one shows continuation prompts in the
+    /// grid).
+    pub(crate) fn rerun_command(&self, id: BlockId) -> Result<String, &'static str> {
+        let Some(marked) = self.session.marked_prompt_waits() else {
+            return Err("Close the full-screen program first.");
+        };
+        if !marked && self.prompt.unmarked_prompt().is_none() {
+            return Err("Run again works when the shell waits for a command.");
+        }
+        if self.line.uncertain() || !self.line.line().is_empty() {
+            return Err("Clear the command line first.");
+        }
+        let command = self.session.block_command(id).unwrap_or_default();
+        if command.contains('\n') {
+            return Err("Only a single-line command can be run again.");
+        }
+        let command = snippets::clean_text(&command);
+        if command.trim().is_empty() {
+            return Err("Only a single-line command can be run again.");
+        }
+        Ok(command)
     }
 
     /// Whether the pane's prompt is followed while its tab is hidden: it waits for the end of
@@ -203,6 +343,32 @@ pub(crate) fn prompt_looked_at<T>(
         blocks::lock(shared).record_estimated(term, Estimate::Prompt, Instant::now());
         state.estimating = false;
     }
+}
+
+/// `<label>-output-<YYYYmmdd-HHMMSS>.txt` (UTC): not a recording's name, so the recordings
+/// clean-up leaves it alone.
+fn output_file_name(label: &str, unix_secs: u64) -> String {
+    format!(
+        "{}-output-{}.txt",
+        recorder::sanitize_label(label),
+        logging::file_stamp(unix_secs)
+    )
+}
+
+/// Writes `text` (and a final line break) into a new file `name` in `folder` (see
+/// `recorder::create_file`); the error as the recorder's reason.
+fn write_output(folder: &std::path::Path, name: &str, text: &str) -> Result<PathBuf, String> {
+    let write = || -> std::io::Result<PathBuf> {
+        let (mut file, path) = recorder::create_file(folder, name)?;
+        file.write_all(text.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        Ok(path)
+    };
+    write().map_err(|err| {
+        log::warn!("could not save a command's output: {}", err.kind());
+        recorder::reason_of(&err)
+    })
 }
 
 #[cfg(test)]
@@ -287,6 +453,8 @@ mod tests {
             .unwrap()
             .id;
         assert_eq!(pane_ref.session.block_command(id).as_deref(), Some("make"));
+        // The guessed block can be run again at the `user@host` prompt that waits.
+        assert_eq!(pane_ref.rerun_command(id).as_deref(), Ok("make"));
         // The guess never reaches the done notice as a report of the shell.
         assert!(app.w.toast.is_none());
     }
@@ -426,5 +594,147 @@ mod tests {
         app.deliver(&[pane], b"make\r", Origin::Typed(pane));
         feed(&mut app, pane, "\r\nadmin@web-01:~$ ");
         assert!(blocks_of(&app, pane).is_empty());
+    }
+
+    #[test]
+    fn run_again_puts_the_command_into_the_line_without_enter() {
+        let (mut app, pane, ids) = app_with_failures();
+        let target = |block| menu::BlockRef { pane, block };
+        // The menu of a block offers it while the shell waits with an empty command line.
+        let _ = app.update(Message::View(
+            pane,
+            ViewEvent::BlockMenu {
+                block: ids[1],
+                position: Point::ORIGIN,
+            },
+        ));
+        assert!(app.w.menu.is_some_and(|menu| menu.rerun));
+        app.w.menu = None;
+        let _ = app.rerun_block(target(ids[1]));
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        assert_eq!(app.focused().line.line(), "b", "typed, not sent");
+        wait_for_echo(&app, pane, "$ b");
+        assert_eq!(
+            blocks_of(&app, pane).last(),
+            Some(&(false, State::Prompt)),
+            "no Enter: nothing runs"
+        );
+        // Now the command line has text: refused, and the menu leaves the entry out.
+        let _ = app.rerun_block(target(ids[0]));
+        assert_eq!(app.notices, [tr("Clear the command line first.")]);
+        assert_eq!(app.focused().line.line(), "b");
+        let _ = app.update(Message::View(
+            pane,
+            ViewEvent::BlockMenu {
+                block: ids[1],
+                position: Point::ORIGIN,
+            },
+        ));
+        assert!(app.w.menu.is_some_and(|menu| !menu.rerun));
+        app.w.menu = None;
+        // While a command runs no prompt waits.
+        app.notices.clear();
+        app.focused_mut().line.reset();
+        feed(&mut app, pane, "\r\n\x1b]133;C\x07");
+        let _ = app.rerun_block(target(ids[1]));
+        assert_eq!(
+            app.notices,
+            [tr("Run again works when the shell waits for a command.")]
+        );
+        // Over a full-screen program.
+        app.notices.clear();
+        feed(&mut app, pane, "\x1b[?1049h");
+        let _ = app.rerun_block(target(ids[1]));
+        assert_eq!(app.notices, [tr("Close the full-screen program first.")]);
+        assert_eq!(app.focused().line.line(), "");
+    }
+
+    #[test]
+    fn run_again_refuses_a_command_of_several_lines() {
+        let mut app = app();
+        let pane = app.focused().id;
+        let mut text =
+            blocks::tests::command_output("for i in 1\r\n> do echo $i; done", "1\r\n", 0);
+        text.push_str("\x1b]133;A\x07$ \x1b]133;B\x07");
+        feed(&mut app, pane, &text);
+        let id = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .next()
+            .unwrap()
+            .id;
+        assert_eq!(
+            app.focused().rerun_command(id),
+            Err("Only a single-line command can be run again.")
+        );
+        let _ = app.rerun_block(menu::BlockRef { pane, block: id });
+        assert_eq!(
+            app.notices,
+            [tr("Only a single-line command can be run again.")]
+        );
+        assert_eq!(app.focused().line.line(), "");
+    }
+
+    #[test]
+    fn save_output_writes_a_private_file_and_never_overwrites() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TempDir::sub("block-save");
+        let (mut app, pane, ids) = app_with_failures();
+        let out = dir.path().join("out");
+        app.settings.recording.folder = out.display().to_string();
+        let target = menu::BlockRef {
+            pane,
+            block: ids[0],
+        };
+        let (folder, name, text) = app.output_save(target).expect("something to save");
+        assert_eq!((folder.as_path(), text.as_str()), (out.as_path(), "out"));
+        assert!(name.starts_with("pane-output-") && name.ends_with(".txt"));
+        assert!(
+            !recorder::is_recording_name(&name),
+            "the recordings clean-up leaves it alone"
+        );
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let first = write_output(&folder, &name, &text).expect("written");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "out\n");
+        assert_eq!((mode(&first), mode(&out)), (0o600, 0o700));
+        // A second save gets a new name; a link in the place of the next one is not followed.
+        let second = write_output(&folder, &name, "again").expect("written");
+        assert_ne!(second, first);
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "out\n");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "keep").unwrap();
+        let stem = name.trim_end_matches(".txt");
+        std::os::unix::fs::symlink(&elsewhere, out.join(format!("{stem}-3.txt"))).unwrap();
+        let fourth = write_output(&folder, &name, "more").expect("written");
+        assert_eq!(fourth, out.join(format!("{stem}-4.txt")));
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "keep");
+        // The notices.
+        app.block_saved(Ok(first.clone()));
+        app.block_saved(Err("permission denied".to_owned()));
+        assert_eq!(
+            app.notices,
+            [
+                i18n::fill(
+                    tr("Output saved: {path}"),
+                    &[("path", &first.display().to_string())]
+                ),
+                i18n::fill(
+                    tr("The output could not be saved: {reason}"),
+                    &[("reason", tr("permission denied"))]
+                ),
+            ]
+        );
+        // The menu's entry writes in the background.
+        assert!(app.save_block_output(target).units() > 0);
+        // Without a folder (no home folder in the tests): a notice, nothing to write.
+        app.notices.clear();
+        app.settings.recording.folder.clear();
+        assert!(app.output_save(target).is_none());
+        assert_eq!(
+            app.notices,
+            [tr(
+                "No folder for recordings could be found (no home folder)."
+            )]
+        );
     }
 }

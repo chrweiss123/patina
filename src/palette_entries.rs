@@ -134,6 +134,9 @@ pub enum Command {
     TabChoice(Choice),
     /// The focused pane's selection as a Markdown code block ("Copy as Markdown").
     CopyAsMarkdown,
+    /// Something to do with the focused pane's selected block, else its newest finished one
+    /// (the same as in the block's menu).
+    Block(crate::menu::BlockOp),
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
@@ -287,6 +290,9 @@ pub struct Snapshot<'a> {
     pub copy_markdown: bool,
     /// The focused pane has a failed command block to jump to.
     pub can_jump_failed: bool,
+    /// The focused pane has a finished command block for the block entries, and whether
+    /// "Run again" can put its command into the command line now.
+    pub block: Option<bool>,
     /// The focused pane has a text size of its own (Ctrl+mouse wheel).
     pub pane_zoomed: bool,
     /// More than one window is open.
@@ -403,6 +409,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
     copy_markdown(snapshot, &mut entries);
+    block_entries(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     broadcast(snapshot, &mut entries);
@@ -454,6 +461,65 @@ fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         shortcut: None,
         command: Command::CopyAsMarkdown,
     });
+}
+
+/// The entries for the focused pane's selected (else newest finished) command block.
+fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    use crate::menu::BlockOp;
+    let Some(rerun) = snapshot.block else {
+        return;
+    };
+    for (id, english, op, shown) in [
+        (
+            "copy_output",
+            "Command block: copy output",
+            BlockOp::CopyOutput,
+            true,
+        ),
+        (
+            "copy_command",
+            "Command block: copy command",
+            BlockOp::CopyCommand,
+            true,
+        ),
+        (
+            "copy_markdown",
+            "Command block: copy as Markdown",
+            BlockOp::CopyMarkdown,
+            true,
+        ),
+        (
+            "save_output",
+            "Command block: save output to file",
+            BlockOp::SaveOutput,
+            true,
+        ),
+        (
+            "select_output",
+            "Command block: select output",
+            BlockOp::SelectOutput,
+            true,
+        ),
+        (
+            "run_again",
+            "Command block: run again",
+            BlockOp::RunAgain,
+            rerun,
+        ),
+    ] {
+        if shown {
+            out.push(PaletteEntry {
+                dimmed: false,
+                id: format!("block:{id}"),
+                kind: Kind::Action,
+                title: tr(english).to_owned(),
+                alt_title: Some(tr_in(i18n::other_language(), english).to_owned()),
+                hint: None,
+                shortcut: None,
+                command: Command::Block(op),
+            });
+        }
+    }
 }
 
 /// "Reset pane zoom" while the focused pane has a text size of its own.
@@ -1129,6 +1195,7 @@ mod tests {
             plugin_commands: Vec::new(),
             copy_markdown: false,
             can_jump_failed: true,
+            block: None,
             pane_zoomed: false,
             several_windows: false,
             layouts: vec![LayoutInfo {
@@ -1231,6 +1298,52 @@ mod tests {
         let entries = build(&state);
         assert!(has(&entries, "tab-option:reconnect-ended"));
         assert!(!has(&entries, "tab-option:disconnect-all"), "nothing runs");
+    }
+
+    #[test]
+    fn block_entries_follow_the_focused_panes_block() {
+        use crate::menu::BlockOp;
+        let keymap = Keymap::default();
+        let mut state = snapshot(&keymap);
+        let block_ids = |state: &Snapshot<'_>| -> Vec<String> {
+            build(state)
+                .into_iter()
+                .filter(|entry| entry.id.starts_with("block:"))
+                .map(|entry| entry.id)
+                .collect()
+        };
+        state.block = None;
+        assert!(block_ids(&state).is_empty(), "no finished block");
+        state.block = Some(false);
+        assert_eq!(
+            block_ids(&state),
+            [
+                "block:copy_output",
+                "block:copy_command",
+                "block:copy_markdown",
+                "block:save_output",
+                "block:select_output"
+            ]
+        );
+        state.block = Some(true);
+        let entries = build(&state);
+        let run = entries
+            .iter()
+            .find(|entry| entry.id == "block:run_again")
+            .expect("offered while the shell waits");
+        assert_eq!(run.command, Command::Block(BlockOp::RunAgain));
+        assert_eq!(run.title, tr("Command block: run again"));
+        // Every title has a translation (searched in the other language).
+        for english in [
+            "Command block: copy output",
+            "Command block: copy command",
+            "Command block: copy as Markdown",
+            "Command block: save output to file",
+            "Command block: select output",
+            "Command block: run again",
+        ] {
+            assert_ne!(tr_in(i18n::Lang::De, english), english);
+        }
     }
 
     fn ids(entries: &[PaletteEntry]) -> Vec<&str> {
@@ -1716,6 +1829,7 @@ mod tests {
             plugin_commands: Vec::new(),
             copy_markdown: false,
             can_jump_failed: false,
+            block: None,
             pane_zoomed: false,
             ..state.clone()
         });

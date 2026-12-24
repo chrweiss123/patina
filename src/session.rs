@@ -578,6 +578,27 @@ impl Session {
         Some(blocks::lock(&self.blocks).header_info(&term, id))
     }
 
+    /// The newest block whose command finished, if no full-screen program has the screen.
+    pub fn newest_finished_block(&self) -> Option<BlockId> {
+        let term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let mut blocks = blocks::lock(&self.blocks);
+        blocks.sync(&term);
+        blocks.newest_finished()
+    }
+
+    /// Whether the shell can take a command now as far as the screen shows: `None` while a
+    /// full-screen program has it, else whether a prompt the shell integration marked waits.
+    pub fn marked_prompt_waits(&self) -> Option<bool> {
+        let term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        Some(blocks::lock(&self.blocks).open_prompt(&term).is_some())
+    }
+
     /// The command of a block as typed (read from the grid).
     pub fn block_command(&self, id: BlockId) -> Option<String> {
         let term = self.term.lock();

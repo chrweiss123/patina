@@ -55,6 +55,10 @@ pub enum BlockOp {
     CopyBlock,
     /// Command and output as a Markdown code block ("Copy as Markdown").
     CopyMarkdown,
+    /// The output into a new file in the recording folder.
+    SaveOutput,
+    /// The command into the shell's command line again (never followed by Enter).
+    RunAgain,
 }
 
 /// The copy entries the extras add (see `extras.rs`).
@@ -105,6 +109,8 @@ pub struct State {
     pub block_only: bool,
     /// The clicked pane and the copy entries the extras add.
     pub copy_extras: Option<(PaneId, CopyExtras)>,
+    /// The block's command can go into the shell's command line now ("Run again").
+    pub rerun: bool,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
@@ -130,18 +136,20 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 BlockOp::CopyBlock,
                 copy.whole_block,
             ),
-            (
-                "Copy as Markdown",
-                Glyph::Copy,
-                BlockOp::CopyMarkdown,
-                copy.markdown,
-            ),
+            ("Copy as Markdown", Glyph::Copy, BlockOp::CopyMarkdown, true),
             (
                 "Select output",
                 Glyph::SelectAll,
                 BlockOp::SelectOutput,
                 true,
             ),
+            (
+                "Save output to file",
+                Glyph::Disk,
+                BlockOp::SaveOutput,
+                true,
+            ),
+            ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
         ] {
             if shown {
                 extras.push(Extra {
@@ -152,8 +160,8 @@ pub fn extras(state: &State) -> Vec<Extra> {
             }
         }
     }
-    // The selection as Markdown (the block's own entry says "Copy as Markdown" too, so only
-    // one of them is offered: the block's wins under the pointer).
+    // The selection as Markdown (the block's own entry, always there, says "Copy as Markdown"
+    // too, so only one of them is offered: the block's wins under the pointer).
     if let Some((pane, copy)) = state.copy_extras {
         if copy.markdown && state.can_copy && !state.block_only && state.block.is_none() {
             extras.push(Extra {
@@ -517,6 +525,7 @@ mod tests {
             block: None,
             block_only: false,
             copy_extras: None,
+            rerun: false,
         }
     }
 
@@ -661,6 +670,7 @@ mod tests {
             block: None,
             block_only: false,
             copy_extras: None,
+            rerun: false,
         };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
@@ -691,6 +701,7 @@ mod tests {
             block: None,
             block_only: false,
             copy_extras: None,
+            rerun: false,
         };
         assert!(
             extras(&state(None, None)).is_empty(),
@@ -737,6 +748,7 @@ mod tests {
             block: Some(target),
             block_only: false,
             copy_extras: None,
+            rerun: false,
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(
@@ -744,7 +756,9 @@ mod tests {
             [
                 "Copy command",
                 "Copy output",
+                "Copy as Markdown",
                 "Select output",
+                "Save output to file",
                 "Exclude from broadcast"
             ]
         );
@@ -753,8 +767,12 @@ mod tests {
             Message::Block(BlockOp::CopyOutput, target)
         );
         assert_eq!(
-            extras(&state)[2].message,
+            extras(&state)[3].message,
             Message::Block(BlockOp::SelectOutput, target)
+        );
+        assert_eq!(
+            extras(&state)[4].message,
+            Message::Block(BlockOp::SaveOutput, target)
         );
         assert_eq!(
             extras(&state)[0].message,
@@ -773,12 +791,35 @@ mod tests {
             block: Some(target),
             block_only: true,
             copy_extras: None,
+            rerun: false,
         };
         assert!(state_items(&state, &Keymap::default()).is_empty());
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
-        assert_eq!(labels, ["Copy command", "Copy output", "Select output"]);
+        assert_eq!(
+            labels,
+            [
+                "Copy command",
+                "Copy output",
+                "Copy as Markdown",
+                "Select output",
+                "Save output to file"
+            ]
+        );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 3.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 5.0 * item_height());
+        // "Run again" while the block's pane can take the command.
+        let rerun = extras(&State {
+            rerun: true,
+            ..state
+        });
+        assert_eq!(
+            rerun.last(),
+            Some(&Extra {
+                label: "Run again",
+                glyph: Glyph::Prompt,
+                message: Message::Block(BlockOp::RunAgain, target)
+            })
+        );
         let full = State {
             block_only: false,
             copy_extras: None,

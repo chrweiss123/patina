@@ -1143,6 +1143,8 @@ enum Message {
         block: blocks::BlockId,
         op: block_header::Op,
     },
+    /// "Save output to file" wrote the file (its path), or why not.
+    BlockSaved(Result<PathBuf, String>),
 }
 
 impl Message {
@@ -3306,6 +3308,7 @@ impl App {
             Message::BlockHeader { pane, block, op } => {
                 return self.block_header_op(pane, block, op);
             }
+            Message::BlockSaved(result) => self.block_saved(result),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -3496,6 +3499,8 @@ impl App {
             menu::BlockOp::CopyBlock | menu::BlockOp::CopyMarkdown => {
                 self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
             }
+            menu::BlockOp::SaveOutput => self.save_block_output(target),
+            menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -3609,6 +3614,7 @@ impl App {
             block,
             block_only: false,
             copy_extras: copy.map(|copy| (id, copy)),
+            rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
         }
     }
 
@@ -5041,6 +5047,7 @@ impl App {
                     pane.blocks.selected = Some(block);
                     pane.cache.clear();
                 }
+                let rerun = pane.rerun_command(block).is_ok();
                 let block = Some(menu::BlockRef { pane: id, block });
                 self.w.menu = Some(menu::State {
                     position,
@@ -5050,6 +5057,7 @@ impl App {
                     block,
                     block_only: true,
                     copy_extras: copy_extras.map(|copy| (id, copy)),
+                    rerun,
                 });
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
@@ -7996,6 +8004,10 @@ impl App {
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
             can_jump_failed: self.focused().session.has_failed_blocks(),
+            block: self
+                .focused()
+                .palette_block()
+                .map(|block| self.focused().rerun_command(block).is_ok()),
             pane_zoomed: self.focused().zoom != 0,
             several_windows: self.windows().filter(|win| !win.dropdown).count() > 1,
             layouts: self
@@ -8233,6 +8245,7 @@ impl App {
                 Task::none()
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
+            Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
                 self.reset_pane_zoom(id);
@@ -10678,6 +10691,7 @@ mod tests {
                 block: None,
                 block_only: false,
                 copy_extras: None,
+                rerun: false,
             });
             let _ = app.update(Message::AnimTick);
             assert!(!app.w.anims.is_active(), "case {case}");
@@ -10776,6 +10790,7 @@ mod tests {
                 block: None,
                 block_only: false,
                 copy_extras: None,
+                rerun: false,
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
@@ -10911,7 +10926,8 @@ mod tests {
                 recording: None,
                 block: Some(target),
                 block_only: true,
-                copy_extras: None
+                copy_extras: None,
+                rerun: app.focused().rerun_command(block).is_ok()
             })
         );
         let _ = app.view();
@@ -11005,7 +11021,8 @@ mod tests {
                 recording: Some((first_id, false)),
                 block: None,
                 block_only: false,
-                copy_extras: None
+                copy_extras: None,
+                rerun: false
             })
         );
 

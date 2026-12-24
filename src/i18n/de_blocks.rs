@@ -29,4 +29,35 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("exit {code}", "Exit {code}"),
     ("estimated", "geschätzt"),
     ("More…", "Mehr …"),
+    // Paket 12: block actions
+    ("Save output to file", "Ausgabe in Datei speichern"),
+    ("Run again", "Erneut ausführen"),
+    ("Output saved: {path}", "Ausgabe gespeichert: {path}"),
+    (
+        "The output could not be saved: {reason}",
+        "Die Ausgabe konnte nicht gespeichert werden: {reason}",
+    ),
+    (
+        "The output is larger than 10 MB; only the first 10 MB were saved.",
+        "Die Ausgabe ist größer als 10 MB; nur die ersten 10 MB wurden gespeichert.",
+    ),
+    (
+        "Run again works when the shell waits for a command.",
+        "Erneut ausführen geht nur, wenn die Shell auf einen Befehl wartet.",
+    ),
+    ("Clear the command line first.", "Leere zuerst die Befehlszeile."),
+    (
+        "Only a single-line command can be run again.",
+        "Nur einzeilige Befehle können erneut ausgeführt werden.",
+    ),
+    ("Close the full-screen program first.", "Beende zuerst das Vollbildprogramm."),
+    ("Command block: copy output", "Befehlsblock: Ausgabe kopieren"),
+    ("Command block: copy command", "Befehlsblock: Befehl kopieren"),
+    ("Command block: copy as Markdown", "Befehlsblock: als Markdown kopieren"),
+    (
+        "Command block: save output to file",
+        "Befehlsblock: Ausgabe in Datei speichern",
+    ),
+    ("Command block: select output", "Befehlsblock: Ausgabe auswählen"),
+    ("Command block: run again", "Befehlsblock: erneut ausführen"),
 ];
