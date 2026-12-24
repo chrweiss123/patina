@@ -237,6 +237,9 @@ impl App {
         win.menu = None;
         win.menu_highlight = None;
         win.profile_menu = None;
+        win.broadcast_menu = None;
+        win.broadcast_pick = None;
+        win.broadcast_card = None;
         win.tab_menu = None;
         win.tab_drag = None;
         win.pane_drag = None;
@@ -489,6 +492,44 @@ mod tests {
         assert!(win.window.is_some() && win.focused);
         assert_eq!(app.current, key);
         assert_eq!(app.window_count(), 2);
+    }
+
+    #[test]
+    fn hiding_closes_the_broadcast_menu_and_cards() {
+        use crate::broadcast_menu::Choice;
+        let mut app = app();
+        toggle(&mut app);
+        let key = dropdown(&app).key;
+        assert!(app.make_acting(key));
+        app.set_broadcast(app.w.active, true);
+        let open = |app: &mut App, what: usize| {
+            assert!(app.make_acting(key));
+            let _ = match what {
+                0 => app.open_broadcast_menu(),
+                1 => app.open_broadcast_pick(None),
+                _ => app.broadcast_choice(Choice::Save),
+            };
+        };
+        for what in 0..3 {
+            open(&mut app, what);
+            let win = dropdown(&app);
+            assert!(
+                win.broadcast_menu.is_some()
+                    || win.broadcast_pick.is_some()
+                    || win.broadcast_card.is_some(),
+                "{what} opened"
+            );
+            toggle(&mut app);
+            assert!(dropdown(&app).hidden());
+            toggle(&mut app);
+            let win = dropdown(&app);
+            assert!(
+                win.broadcast_menu.is_none()
+                    && win.broadcast_pick.is_none()
+                    && win.broadcast_card.is_none(),
+                "{what} closed"
+            );
+        }
     }
 
     #[test]
