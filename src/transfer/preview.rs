@@ -490,7 +490,9 @@ fn layout_detail(old: &SavedLayout, new: &SavedLayout) -> Option<String> {
 
 fn list_detail(old: &HostList, new: &HostList) -> Option<String> {
     let hosts = |count: usize| fill(tr("{count} hosts"), &[("count", &count.to_string())]);
-    if old.hosts != new.hosts {
+    if old.hosts != new.hosts && old.hosts.len() == new.hosts.len() {
+        Some(tr("Hosts").to_owned())
+    } else if old.hosts != new.hosts {
         Some(format!(
             "{} → {}",
             hosts(old.hosts.len()),
@@ -680,6 +682,25 @@ mod tests {
         let previews = preview(&imported(), &current(), &modes(Mode::Replace));
         let snippets = area(&previews, Area::Snippets);
         assert_eq!(labels(snippets, ChangeKind::Removed), ["Load"]);
+    }
+
+    #[test]
+    fn host_list_details_name_what_changed() {
+        use crate::hosts::lists::ListUser;
+        use crate::transfer::merge::tests::list;
+        let old = list("web", &["a", "b"], false);
+        assert_eq!(list_detail(&old, &old.clone()), None);
+        let longer = list("web", &["a", "b", "c"], false);
+        assert_eq!(
+            list_detail(&old, &longer).as_deref(),
+            Some("2 hosts → 3 hosts")
+        );
+        // Same count, other entries (a host got its own user): "Hosts".
+        let users = list("web", &["root@a", "b"], false);
+        assert_eq!(list_detail(&old, &users).as_deref(), Some("Hosts"));
+        let mut own = old.clone();
+        own.user = ListUser::Own;
+        assert_eq!(list_detail(&old, &own).as_deref(), Some("User"));
     }
 
     #[test]

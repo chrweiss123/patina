@@ -257,7 +257,7 @@ pub fn matches(scope: &Scope, target: &Target, lists: &[HostList]) -> bool {
         if list
             .hosts
             .iter()
-            .any(|member| target.hosts.contains(&normalise_host(member)))
+            .any(|member| target.hosts.contains(&normalise_host(&member.host)))
         {
             return true;
         }
@@ -440,8 +440,7 @@ mod tests {
     fn list(name: &str, hosts: &[&str]) -> HostList {
         HostList {
             name: name.to_owned(),
-            user: None,
-            hosts: strings(hosts),
+            hosts: hosts.iter().map(|host| (*host).into()).collect(),
             ..HostList::default()
         }
     }

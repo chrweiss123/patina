@@ -8,14 +8,20 @@
 //! ```toml
 //! [[list]]
 //! name = "DNS live"
-//! user = "root"          # optional
+//! user = "root"          # optional: the user of every host without its own
+//! # own_user = true      # instead of `user`: your login name on each computer
 //! device_only = true     # optional (default false): never exported
-//! hosts = ["dns-live-01", "dns-live-02"]
+//! hosts = ["dns-live-01", "admin@dns-live-02"]   # user@host: this host's own user
 //!
 //! [[note]]
 //! host = "dns-live-01"
 //! text = "Primary resolver – reboot only on Sundays"
 //! ```
+//!
+//! A list's user is [`ListUser`]: none (ssh decides), "own" (the local login name, looked up on
+//! the computer the list is opened on, so an exported list works elsewhere) or a given name.
+//! A host's own `user@host` always wins over it. With both `own_user = true` and `user`,
+//! `own_user` counts (and a rewrite backs the file up first, see below).
 //!
 //! A note belongs to a host name as written (looked up without regard to case, see
 //! [`Notes`]); it is one plain line of at most `MAX_NOTE_CHARS` characters. Notes with an
@@ -54,13 +60,112 @@ pub const MAX_NOTE_CHARS: usize = 120;
 /// Most host notes in the file (later ones are dropped).
 pub const MAX_NOTES: usize = 10_000;
 
+/// The user of every host of a list that has no user of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ListUser {
+    /// No user: ssh/tsh decide (`~/.ssh/config`, the Teleport profile, the local name).
+    #[default]
+    Unset,
+    /// The login name of the person on the computer the list is opened on (resolved on each
+    /// device: a list exported on one computer and imported on another uses the other's name).
+    Own,
+    /// This user.
+    Other(String),
+}
+
+impl ListUser {
+    /// The name of an `Other` user.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Other(name) => Some(name),
+            Self::Unset | Self::Own => None,
+        }
+    }
+
+    /// The login for a host without its own user; `own` is the local login name
+    /// (`launch::own_user`).
+    pub fn resolve<'a>(&'a self, own: Option<&'a str>) -> Option<&'a str> {
+        match self {
+            Self::Unset => None,
+            Self::Own => own,
+            Self::Other(name) => Some(name),
+        }
+    }
+}
+
+/// One entry of a list: a host, optionally with its own user (`user@host` in the file).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ListHost {
+    pub host: String,
+    /// The host's own user; it wins over the list's.
+    pub user: Option<String>,
+}
+
+impl ListHost {
+    /// The entry as written: split at the last `@` (as pasted text is), so `"@x"` has the user
+    /// `""` and `"a@"` the host `""`. Lossless: `from_entry(e).entry() == e`.
+    pub fn from_entry(entry: &str) -> Self {
+        match entry.rsplit_once('@') {
+            Some((user, host)) => Self {
+                host: host.to_owned(),
+                user: Some(user.to_owned()),
+            },
+            None => Self {
+                host: entry.to_owned(),
+                user: None,
+            },
+        }
+    }
+
+    /// `user@host`, or `host` without a user of its own.
+    pub fn entry(&self) -> String {
+        match &self.user {
+            Some(user) => format!("{user}@{}", self.host),
+            None => self.host.clone(),
+        }
+    }
+
+    /// The login passed for this entry: its own user, else the list's (`own`: the local login
+    /// name).
+    pub fn login<'a>(&'a self, list: &'a ListUser, own: Option<&'a str>) -> Option<&'a str> {
+        self.user.as_deref().or_else(|| list.resolve(own))
+    }
+}
+
+impl From<&str> for ListHost {
+    fn from(entry: &str) -> Self {
+        Self::from_entry(entry)
+    }
+}
+
+impl From<String> for ListHost {
+    fn from(entry: String) -> Self {
+        Self::from_entry(&entry)
+    }
+}
+
+/// An entry equals the text it is written as (`user@host` or `host`).
+impl PartialEq<&str> for ListHost {
+    fn eq(&self, other: &&str) -> bool {
+        match &self.user {
+            Some(user) => {
+                other
+                    .strip_prefix(user.as_str())
+                    .and_then(|rest| rest.strip_prefix('@'))
+                    == Some(self.host.as_str())
+            }
+            None => *other == self.host,
+        }
+    }
+}
+
 /// A named group of hosts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostList {
     pub name: String,
-    /// User for all hosts of the list; `None` leaves it to ssh.
-    pub user: Option<String>,
-    pub hosts: Vec<String>,
+    /// The user of the hosts without their own.
+    pub user: ListUser,
+    pub hosts: Vec<ListHost>,
     /// Kept on this device only: an export of the settings leaves the list out.
     pub device_only: bool,
 }
@@ -89,10 +194,7 @@ pub fn sanitize_note(raw: &str) -> Option<String> {
 /// The key a note is found by: the host name without regard to case (an IPv6 address with or
 /// without its brackets).
 pub fn note_key(host: &str) -> String {
-    host.strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(host)
-        .to_ascii_lowercase()
+    super::host_key(host)
 }
 
 /// The notes by host, for showing them beside the host (see `note_key`).
@@ -150,9 +252,10 @@ pub fn clean_notes(notes: Vec<HostNote>) -> Vec<HostNote> {
 
 impl HostList {
     /// Checks and tidies a list before it is saved: the name is trimmed and must
-    /// be 1 to 100 printable characters; a blank user becomes `None`, any other
-    /// must be valid; every host must be valid (duplicates are removed, case-
-    /// insensitively, keeping the first). Errors are texts for the user.
+    /// be 1 to 100 printable characters; an `Other` user is trimmed (blank becomes
+    /// `Unset`) and must be valid; every host and every host's own user must be valid.
+    /// Duplicates (same host by `host_key` with the same own user) are removed, keeping
+    /// the first. Errors are texts for the user.
     pub fn normalized(mut self) -> Result<Self, String> {
         self.name = self.name.trim().to_owned();
         if self.name.is_empty()
@@ -161,32 +264,43 @@ impl HostList {
         {
             return Err(tr("The list name must be 1 to 100 characters long.").to_owned());
         }
-        self.user = self
-            .user
-            .map(|user| user.trim().to_owned())
-            .filter(|user| !user.is_empty());
-        if let Some(user) = &self.user {
-            if !validate_user(user) {
-                return Err(fill(
-                    tr("Invalid user name: {user}"),
-                    &[("user", &super::printable(user))],
-                ));
+        if let ListUser::Other(user) = &self.user {
+            let user = user.trim().to_owned();
+            if user.is_empty() {
+                self.user = ListUser::Unset;
+            } else if validate_user(&user) {
+                self.user = ListUser::Other(user);
+            } else {
+                return Err(invalid_user(&user));
             }
         }
-        if let Some(bad) = self.hosts.iter().find(|host| !validate_host(host)) {
-            return Err(fill(
-                tr("Invalid host name: {host}"),
-                &[("host", &super::printable(bad))],
-            ));
+        for entry in &self.hosts {
+            if !validate_host(&entry.host) {
+                return Err(fill(
+                    tr("Invalid host name: {host}"),
+                    &[("host", &super::printable(&entry.host))],
+                ));
+            }
+            if let Some(user) = entry.user.as_deref().filter(|user| !validate_user(user)) {
+                return Err(invalid_user(user));
+            }
         }
         let mut seen = std::collections::HashSet::new();
         self.hosts
-            .retain(|host| seen.insert(host.to_ascii_lowercase()));
+            .retain(|entry| seen.insert((super::host_key(&entry.host), entry.user.clone())));
         if self.hosts.len() > MAX_HOSTS {
             return Err(tr("A list can hold at most 10000 hosts.").to_owned());
         }
         Ok(self)
     }
+}
+
+/// "Invalid user name: {user}" with a printable user.
+fn invalid_user(user: &str) -> String {
+    fill(
+        tr("Invalid user name: {user}"),
+        &[("user", &super::printable(user))],
+    )
 }
 
 /// The real file. In tests: `None`.
@@ -195,7 +309,7 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// Reads all lists. A missing file means no lists. Lists without a name and
-/// later lists with an already used name are dropped; hosts are kept as written
+/// later lists with an already used name are dropped; entries are kept as written
 /// (the source filters invalid ones).
 pub fn load(path: &Path) -> Result<Vec<HostList>, String> {
     load_file(path).map(|file| file.lists)
@@ -348,13 +462,22 @@ impl HostSource for ListsSource {
         let Some(path) = &self.path else {
             return Ok(Vec::new());
         };
+        let own = super::launch::own_user();
         let mut hosts = Vec::new();
         for list in load(path)? {
-            let user = list.user.filter(|user| validate_user(user));
-            for name in list.hosts.into_iter().filter(|host| validate_host(host)) {
+            // The list's user for hosts without their own; an invalid one counts as none.
+            let list_user = match list.user.resolve(own) {
+                Some(user) if !validate_user(user) => ListUser::Unset,
+                _ => list.user.clone(),
+            };
+            let valid = |entry: &ListHost| {
+                validate_host(&entry.host) && entry.user.as_deref().is_none_or(validate_user)
+            };
+            for entry in list.hosts.into_iter().filter(valid) {
+                let user = entry.login(&list_user, own).map(str::to_owned);
                 hosts.push(Host {
-                    name,
-                    user: user.clone(),
+                    user,
+                    name: entry.host,
                     source: SourceId::List(list.name.clone()),
                     connect: Connect::Ssh,
                 });
@@ -375,8 +498,12 @@ pub fn serialize(file: &HostsFile) -> String {
     for list in &file.lists {
         out.push_str("\n[[list]]\n");
         out.push_str(&format!("name = {}\n", quote(&list.name)));
-        if let Some(user) = &list.user {
-            out.push_str(&format!("user = {}\n", quote(user)));
+        match &list.user {
+            ListUser::Other(user) if !user.is_empty() => {
+                out.push_str(&format!("user = {}\n", quote(user)));
+            }
+            ListUser::Own => out.push_str("own_user = true\n"),
+            ListUser::Other(_) | ListUser::Unset => {}
         }
         if list.device_only {
             out.push_str("device_only = true\n");
@@ -385,8 +512,8 @@ pub fn serialize(file: &HostsFile) -> String {
             out.push_str("hosts = []\n");
         } else {
             out.push_str("hosts = [\n");
-            for host in &list.hosts {
-                out.push_str(&format!("    {},\n", quote(host)));
+            for entry in &list.hosts {
+                out.push_str(&format!("    {},\n", quote(&entry.entry())));
             }
             out.push_str("]\n");
         }
@@ -524,15 +651,34 @@ impl Parser {
 
     fn file(&mut self) -> Result<HostsFile, String> {
         let mut file = HostsFile::default();
+        // Per list: the `user` key and whether `own_user = true` (resolved at the end).
+        let mut users: Vec<(Option<String>, bool)> = Vec::new();
         let mut table = Table::Root;
         loop {
             self.skip_space();
             match self.peek() {
-                None => return Ok(file),
+                None => {
+                    for (list, (user, own)) in file.lists.iter_mut().zip(users) {
+                        let user = user.filter(|user| !user.is_empty());
+                        list.user = if own {
+                            // `own_user` wins; the user a rewrite drops counts as ignored.
+                            if user.is_some() {
+                                self.ignored += 1;
+                            }
+                            ListUser::Own
+                        } else {
+                            user.map_or(ListUser::Unset, ListUser::Other)
+                        };
+                    }
+                    return Ok(file);
+                }
                 Some('[') => {
                     table = self.header()?;
                     match table {
-                        Table::List => file.lists.push(HostList::default()),
+                        Table::List => {
+                            file.lists.push(HostList::default());
+                            users.push((None, false));
+                        }
                         Table::Note => file.notes.push(HostNote::default()),
                         Table::Other => self.ignored += 1,
                         Table::Root => {}
@@ -549,15 +695,18 @@ impl Parser {
                     let value = self.value()?;
                     let value_line = self.line;
                     self.end_of_line()?;
-                    if let (Table::List, Some(list)) = (&table, file.lists.last_mut()) {
+                    if let (Table::List, Some(list), Some((user, own))) =
+                        (&table, file.lists.last_mut(), users.last_mut())
+                    {
                         match (key.as_str(), value) {
                             ("name", Value::Str(name)) => list.name = name,
-                            ("user", Value::Str(user)) => {
-                                list.user = Some(user).filter(|user| !user.is_empty())
+                            ("user", Value::Str(name)) => *user = Some(name),
+                            ("own_user", Value::Bool(on)) => *own = on,
+                            ("hosts", Value::Array(hosts)) => {
+                                list.hosts = hosts.iter().map(|e| ListHost::from_entry(e)).collect()
                             }
-                            ("hosts", Value::Array(hosts)) => list.hosts = hosts,
                             ("device_only", Value::Bool(on)) => list.device_only = on,
-                            ("name" | "user" | "hosts" | "device_only", _) => {
+                            ("name" | "user" | "own_user" | "hosts" | "device_only", _) => {
                                 return Err(self.error_at(value_line, tr("unexpected value type")))
                             }
                             _ => self.ignored += 1,
@@ -740,8 +889,8 @@ mod tests {
     fn list(name: &str, user: Option<&str>, hosts: &[&str]) -> HostList {
         HostList {
             name: name.to_owned(),
-            user: user.map(str::to_owned),
-            hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
+            user: user.map_or(ListUser::Unset, |user| ListUser::Other(user.to_owned())),
+            hosts: hosts.iter().map(|h| ListHost::from_entry(h)).collect(),
             device_only: false,
         }
     }
@@ -831,7 +980,7 @@ hosts = [
         assert_eq!(parse(&serialize(&only(lists.clone()))).unwrap(), lists);
 
         // Pseudo-random strings from a small alphabet with all special characters.
-        let alphabet: Vec<char> = "ab \"\\'\n\t\r#[]=,\u{0}\u{7f}ä😀".chars().collect();
+        let alphabet: Vec<char> = "ab@ \"\\'\n\t\r#[]=,\u{0}\u{7f}ä😀".chars().collect();
         let mut state: u64 = 0x2545_f491_4f6c_dd1d;
         let mut next = |n: usize| {
             state = state
@@ -847,7 +996,10 @@ hosts = [
             };
             let name = text(8);
             let user = text(3);
-            let hosts = vec![text(5), text(0)];
+            let hosts = vec![
+                ListHost::from_entry(&text(5)),
+                ListHost::from_entry(&text(0)),
+            ];
             let notes = vec![
                 HostNote {
                     host: text(4),
@@ -855,10 +1007,15 @@ hosts = [
                 },
                 HostNote::default(),
             ];
+            let user = match next(3) {
+                0 => ListUser::Own,
+                1 if !user.is_empty() => ListUser::Other(user),
+                _ => ListUser::Unset,
+            };
             let file = HostsFile {
                 lists: vec![HostList {
                     name,
-                    user: Some(user).filter(|u| !u.is_empty()),
+                    user,
                     hosts,
                     device_only: next(2) == 0,
                 }],
@@ -1163,6 +1320,155 @@ text = 'no host'
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "[[note]]\nhost = \"x\n"
+        );
+    }
+
+    #[test]
+    fn entries_are_kept_as_written() {
+        for entry in [
+            "web01",
+            "admin@web01",
+            "@x",
+            "a@",
+            "a@b@c",
+            "@",
+            "",
+            "[::1]",
+        ] {
+            assert_eq!(ListHost::from_entry(entry).entry(), entry);
+            assert_eq!(ListHost::from_entry(entry), entry);
+        }
+        let odd = ListHost::from_entry("a@b@c");
+        assert_eq!((odd.user.as_deref(), odd.host.as_str()), (Some("a@b"), "c"));
+        assert_eq!(ListHost::from_entry("@x").user.as_deref(), Some(""));
+        assert_eq!(ListHost::from_entry("a@").host, "");
+        assert_ne!(ListHost::from_entry("root@web"), "admin@web");
+        assert_ne!(ListHost::from_entry("web"), "x@web");
+    }
+
+    #[test]
+    fn list_users_and_hosts_with_their_own_user() {
+        let text = "\
+[[list]]
+name = \"DNS live\"
+user = \"root\"
+hosts = [\"dns-live-01\", \"admin@dns-live-02\"]
+
+[[list]]
+name = \"mine\"
+own_user = true
+hosts = [\"a\"]
+
+[[list]]
+name = \"none\"
+own_user = false
+user = \"\"
+hosts = []
+";
+        let lists = parse(text).unwrap();
+        assert_eq!(lists[0].user, ListUser::Other("root".into()));
+        assert_eq!(lists[0].hosts, ["dns-live-01", "admin@dns-live-02"]);
+        assert_eq!(lists[0].hosts[1].user.as_deref(), Some("admin"));
+        assert_eq!(lists[1].user, ListUser::Own);
+        assert_eq!(lists[2].user, ListUser::Unset);
+        // Written back: the same lists, without the keys that say nothing.
+        let written = serialize(&only(lists.clone()));
+        assert!(written.contains("own_user = true\n"), "{written}");
+        assert_eq!(written.matches("own_user").count(), 1, "{written}");
+        assert_eq!(parse(&written).unwrap(), lists);
+        assert!(!loses(&written));
+
+        // An older file is written exactly as before.
+        let old = serialize(&only(vec![list("A", Some("root"), &["a1", "a2"])]));
+        assert_eq!(
+            old,
+            format!("{HEADER}\n\n[[list]]\nname = \"A\"\nuser = \"root\"\nhosts = [\n    \"a1\",\n    \"a2\",\n]\n")
+        );
+        assert_eq!(parse(&old).unwrap()[0].user, ListUser::Other("root".into()));
+
+        // Both: the own user counts, the other is dropped by a rewrite (so it backs up first).
+        let both = "[[list]]\nname = \"a\"\nuser = \"root\"\nown_user = true\nhosts = []\n";
+        assert_eq!(parse(both).unwrap()[0].user, ListUser::Own);
+        assert!(loses(both));
+        for (text, line) in [
+            ("[[list]]\nown_user = \"yes\"\n", 2),
+            ("[[list]]\n\nown_user = 1\n", 3),
+        ] {
+            let err = parse(text).unwrap_err();
+            assert!(
+                err.starts_with(&format!("line {line}:")),
+                "{text:?} → {err}"
+            );
+        }
+        assert_eq!(ListUser::Other("x".into()).name(), Some("x"));
+        assert_eq!(ListUser::Own.name(), None);
+        assert_eq!(ListUser::Own.resolve(Some("me")), Some("me"));
+        assert_eq!(ListUser::Own.resolve(None), None);
+        assert_eq!(ListUser::Unset.resolve(Some("me")), None);
+    }
+
+    #[test]
+    fn normalizing_hosts_with_their_own_user() {
+        let ok = list(
+            "n",
+            Some("deploy"),
+            &[
+                "web01",
+                "admin@web01",
+                "WEB01",
+                "admin@Web01",
+                "[::1]",
+                "::1",
+            ],
+        )
+        .normalized()
+        .unwrap();
+        assert_eq!(ok.hosts, ["web01", "admin@web01", "[::1]"]);
+        assert_eq!(ok.user, ListUser::Other("deploy".into()));
+        for bad in ["-x@web", "@web", "web@-h", "a@b@c", "root@"] {
+            assert!(list("n", None, &[bad]).normalized().is_err(), "{bad}");
+        }
+        let mut own = list("n", None, &["a"]);
+        own.user = ListUser::Own;
+        assert_eq!(own.clone().normalized().unwrap().user, ListUser::Own);
+        own.user = ListUser::Other(" ".into());
+        assert_eq!(own.normalized().unwrap().user, ListUser::Unset);
+    }
+
+    #[test]
+    fn the_source_gives_each_host_its_login() {
+        let temp = TempDir::new();
+        let path = temp.0.join("hosts.toml");
+        std::fs::write(
+            &path,
+            "[[list]]\nname=\"O\"\nuser=\"deploy\"\nhosts=[\"a\",\"root@b\",\"-x@c\",\"@d\"]\n\
+             [[list]]\nname=\"M\"\nown_user=true\nhosts=[\"e\",\"admin@f\"]\n\
+             [[list]]\nname=\"U\"\nhosts=[\"g\",\"ops@h\"]\n",
+        )
+        .unwrap();
+        let logins: Vec<(String, Option<String>)> = ListsSource::with_path(path)
+            .load()
+            .unwrap()
+            .into_iter()
+            .map(|host| (host.name, host.user))
+            .collect();
+        let expect = |name: &str, user: Option<&str>| (name.to_owned(), user.map(str::to_owned));
+        assert_eq!(
+            logins,
+            [
+                expect("a", Some("deploy")),
+                expect("b", Some("root")),
+                expect("e", Some("tester")),
+                expect("f", Some("admin")),
+                expect("g", None),
+                expect("h", Some("ops")),
+            ]
+        );
+        let entry = ListHost::from_entry("web");
+        assert_eq!(entry.login(&ListUser::Own, None), None);
+        assert_eq!(
+            ListHost::from_entry("x@web").login(&ListUser::Own, Some("me")),
+            Some("x")
         );
     }
 }

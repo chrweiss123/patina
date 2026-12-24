@@ -1094,12 +1094,21 @@ Ctrl+Shift+L (or "Open host list…" in the context menu) opens a dialog for
 any list of host names: paste it from a spreadsheet, a ticket or a file.
 
 - Host names may be separated by line breaks, spaces, tabs, commas or
-  semicolons; `#` starts a comment. Duplicates are removed, entries that are
-  no valid host name are listed in red and skipped.
-- User: empty uses each entry's own user (`root@web01`) or the ssh default;
-  a name here applies to all hosts.
+  semicolons; `#` starts a comment. Duplicates are removed (the count then
+  reads "22 of 24 unique"; case and the brackets of an IPv6 address do not
+  matter), entries that are no valid host name are listed in red and skipped.
+- User: "No user" (ssh decides), "Own user" (your login name on the computer
+  the list is opened on) or "Other user" (the name in the field). It applies to
+  the hosts without their own user; an entry's own `user@host` always wins.
+- Find and replace changes the host names in the list: plain text, case is
+  ignored, users are left alone. "Only at the end" replaces only a matching
+  end; with an empty search it appends the replacement to every host (short
+  names to full names). The right column shows each host before and after;
+  "Replace" stays off while a result would be no valid host name. Replace
+  rewrites the list one entry per line (comments are dropped); "Undo" brings
+  it back.
 - "Save as host list" stores the hosts under a name (an existing list with
-  that name is replaced). A saved list keeps one user for all its hosts.
+  that name is replaced), with the user choice and each host's own user.
 - Ctrl+Enter or "Open" opens one host in a new pane, several as a group (see
   above). Esc cancels.
 
@@ -1123,8 +1132,11 @@ A host list can be marked "Only on this device" in its editor (the list shows
 from the "Open hosts" dialog keeps that mark.
 
 Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
-`text`, `device_only = true` in a `[[list]]`). An older Patina still reads the
-lists of such a file and backs it up to `hosts.toml.bak` before it rewrites it.
+`text`, `device_only = true` in a `[[list]]`), as do a list's user (`user =
+"root"`, or `own_user = true` for "Own user") and hosts with their own user
+(`hosts = ["web01", "admin@web02"]`). An older Patina still reads the lists
+of such a file (it skips `user@host` entries and treats an "Own user" list as
+one without a user) and backs it up to `hosts.toml.bak` before it rewrites it.
 
 ## Colour schemes
 
@@ -1546,7 +1558,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](#live-hosts)); a test field shows whether a name counts as live |
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
-| Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts, only on this device), delete (asks first) |
+| Hosts & Broadcast  | Host lists             | new, edit (name, user: none / own / other, hosts with optional `user@host`, only on this device), delete (asks first) |
 | Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](#host-notes)) |
 | Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)) |
 | Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |

@@ -73,7 +73,7 @@ fn current() -> Current {
     });
     let list = |name: &str, host: &str, device_only: bool| HostList {
         name: name.into(),
-        user: None,
+        user: Default::default(),
         hosts: vec![host.into()],
         device_only,
     };

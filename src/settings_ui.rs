@@ -1871,7 +1871,6 @@ mod tests {
         state.hosts.lists = (0..3000)
             .map(|n| crate::hosts::lists::HostList {
                 name: format!("list {n}"),
-                user: None,
                 hosts: vec!["web-01".into()],
                 ..Default::default()
             })

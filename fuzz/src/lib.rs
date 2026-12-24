@@ -52,6 +52,7 @@ mod patina {
     pub mod group;
     pub mod guard;
     pub mod hostdialog;
+    pub mod hostedit;
     pub mod hostlinks;
     pub mod hosts;
     pub mod hyperlinks;

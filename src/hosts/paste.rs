@@ -29,9 +29,13 @@ pub struct ParsedList {
 /// - Quotes around a token are removed (`"web01"`, `'web01'`), as are brackets
 ///   around a list (`[a, b]`, `(a b)`); a bracketed IPv6 address (`[::1]`) stays.
 /// - `user@host` tokens give the user separately (split at the last `@`). A
-///   duplicate is the same host (case-insensitive) with the same user.
+///   duplicate is the same host (`host_key`: case-insensitive, `[::1]` = `::1`) with the
+///   same user as written; the first spelling is kept.
 pub fn parse_list(text: &str) -> ParsedList {
     let mut parsed = ParsedList::default();
+    // (host key, user) of the valid hosts and the invalid tokens seen: a large list stays fast.
+    let mut seen = std::collections::HashSet::new();
+    let mut seen_invalid = std::collections::HashSet::new();
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("");
         for token in line
@@ -41,17 +45,14 @@ pub fn parse_list(text: &str) -> ParsedList {
         {
             match recognise(token) {
                 Some(host) => {
-                    let duplicate = parsed.valid.iter().any(|known| {
-                        known.host.eq_ignore_ascii_case(&host.host) && known.user == host.user
-                    });
-                    if duplicate {
-                        parsed.duplicates += 1;
-                    } else {
+                    if seen.insert((super::host_key(&host.host), host.user.clone())) {
                         parsed.valid.push(host);
+                    } else {
+                        parsed.duplicates += 1;
                     }
                 }
                 None => {
-                    if !parsed.invalid.iter().any(|known| known == token) {
+                    if seen_invalid.insert(token) {
                         parsed.invalid.push(token.to_owned());
                     }
                 }
@@ -158,6 +159,18 @@ mod tests {
             ]
         );
         assert!(parsed.invalid.is_empty(), "{:?}", parsed.invalid);
+    }
+
+    #[test]
+    fn ipv6_with_and_without_brackets_is_one_host_and_large_lists_are_fine() {
+        let parsed = parse_list("[::1] ::1 [FE80::1] fe80::1 root@::1");
+        assert_eq!(hosts(&parsed), ["[::1]", "[FE80::1]", "root@::1"]);
+        assert_eq!(parsed.duplicates, 2);
+        let many: Vec<String> = (0..10_000).map(|n| format!("host-{n}")).collect();
+        let parsed = parse_list(&many.join("\n"));
+        assert_eq!(parsed.valid.len(), 10_000);
+        assert_eq!(parsed.duplicates, 0);
+        assert_eq!(parsed.valid[9_999].host, "host-9999");
     }
 
     #[test]

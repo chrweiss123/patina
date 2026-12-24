@@ -38,6 +38,7 @@ mod group;
 mod group_app;
 mod guard;
 mod hostdialog;
+mod hostedit;
 mod hostlinks;
 mod hosts;
 mod hyperlinks;
@@ -6186,7 +6187,8 @@ impl App {
                         Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
                 }
-                self.open_hosts(request.name, request.hosts, request.user)
+                // Each host carries its login (its own user@host, else the list's user).
+                self.open_hosts(request.name, request.hosts, None)
             }
         }
     }
@@ -11185,6 +11187,9 @@ mod tests {
         let _ = app.update(Message::HostDialog(hostdialog::Msg::Edit(
             iced::widget::text_editor::Action::Edit(paste),
         )));
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::UserMode(
+            hostdialog::UserMode::Other,
+        )));
         let _ = app.update(Message::HostDialog(hostdialog::Msg::User(
             "-oProxyCommand=x".to_owned(),
         )));
@@ -11206,6 +11211,36 @@ mod tests {
     }
 
     #[test]
+    fn the_host_dialog_opens_each_host_with_its_login() {
+        let mut app = app();
+        launch_script(&mut app, "read line");
+        ctrl(&mut app, "l", true);
+        let paste = iced::widget::text_editor::Edit::Paste(Arc::new("root@a b".to_owned()));
+        for message in [
+            hostdialog::Msg::Edit(iced::widget::text_editor::Action::Edit(paste)),
+            hostdialog::Msg::UserMode(hostdialog::UserMode::Other),
+            hostdialog::Msg::User("deploy".to_owned()),
+            hostdialog::Msg::Open,
+        ] {
+            let _ = app.update(Message::HostDialog(message));
+        }
+        assert!(app.w.host_dialog.is_none());
+        let launches: Vec<connection::Launch> = app
+            .w
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter().filter_map(|(_, pane)| pane.launch.clone()))
+            .collect();
+        // The host's own user wins; the list user fills in for the other.
+        let logins: Vec<(&str, Option<&str>)> = launches
+            .iter()
+            .map(|launch| (launch.host.as_str(), launch.user.as_deref()))
+            .collect();
+        assert_eq!(logins, [("a", Some("root")), ("b", Some("deploy"))]);
+        assert_eq!(launches[0].command().unwrap().1, ["-l", "root", "--", "a"]);
+    }
+
+    #[test]
     fn the_host_dialog_keeps_its_text_under_a_close_question() {
         let mut app = app();
         chord(&mut app, "T");
@@ -11219,6 +11254,9 @@ mod tests {
             )));
         };
         edit(&mut app, "web01 web02");
+        let _ = app.update(Message::HostDialog(hostdialog::Msg::UserMode(
+            hostdialog::UserMode::Other,
+        )));
         let _ = app.update(Message::HostDialog(hostdialog::Msg::User(
             "deploy".to_owned(),
         )));
@@ -16400,8 +16438,10 @@ mod tests {
         let mut app = app();
         ctrl(&mut app, "l", true);
         app.w.host_dialog.as_ref().unwrap().rebuild();
-        // Editor -> user field -> switch -> Cancel (Open and the list name are off without hosts).
-        for expected in [1, 3, 4] {
+        // Editor -> find -> replace with -> "Only at the end" -> the chosen user mode -> switch
+        // -> Cancel (Undo, Replace, the user field, the list name and Open are off without
+        // something to undo or replace, "Other user", saving and hosts).
+        for expected in [1, 2, 3, 6, 11, 12] {
             named_key(&mut app, Named::Tab, Modifiers::empty());
             app.w.host_dialog.as_ref().unwrap().rebuild();
             assert_eq!(
