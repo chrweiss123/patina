@@ -10,13 +10,15 @@ Patina is a lean terminal for Linux with Terminator-style split panes.
 Native Wayland, X11 as fallback. Built with Rust, [iced](https://iced.rs)
 (wgpu) and [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
 
-- Tabs and split panes, broadcast to several panes, saved host lists, a host
+- Tabs and split panes, broadcast to chosen panes across tabs and windows with
+  an [output comparison](#comparing-the-outputs), saved host lists, a host
   quick picker and a safety net for dangerous commands on live hosts
 - [Colour schemes](#colour-schemes) (seven built in, your own as small TOML files),
   bundled fonts (Inter, JetBrains Mono, DejaVu Sans Mono), adjustable interface size
 - [Command blocks](#command-blocks) with shell integration, a
   [command palette](#command-palette), [profiles](#profiles),
-  [snippets](#snippets) and [saved layouts](#saved-layouts)
+  [snippets](#snippets), [saved layouts](#saved-layouts) and
+  [export and import](#export-and-import) of your setup
 - Mouse support for programs, safe [links](#mouse), maximise and move panes,
   [notifications](#notifications) for long commands, [recording](#recording-output)
 - Several [windows](#windows), a [dropdown window](#one-patina-dropdown-window),
@@ -1371,7 +1373,8 @@ blanks, with or without the extras.
 ## Plugins
 
 Plugins add palette commands, hosts for quick connect, snippets and a short
-hint in the header. A plugin is a `.patina-plugin` file (a tar archive with
+hint in the header; with your approval they can also fetch data from servers
+you allow and share data with other plugins (see below). A plugin is a `.patina-plugin` file (a tar archive with
 `manifest.toml`, `plugin.wasm` and optionally a minisign signature). It is
 installed into `~/.local/share/patina/plugins/<name>/` and asks for rights,
 which you grant one by one and can take back at any time:
@@ -1545,10 +1548,13 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
 | Hosts & Broadcast  | Host lists             | new, edit (name, user, hosts, only on this device), delete (asks first) |
 | Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](#host-notes)) |
+| Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)) |
+| Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |
 | Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
-| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, activity (see [Plugins](#plugins)) |
+| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, servers, channels and token, activity (see [Plugins](#plugins)) |
+| Export & Import    | Export, Import         | areas and file; preview of the changes, Merge or Replace per area (see [Export and import](#export-and-import)) |
 
 The live host pattern and the command list are applied after a short pause
 in typing, when you switch pages or when you close the dialog. Host lists and
@@ -1586,11 +1592,12 @@ Settings → **Export & Import** takes your setup to another computer, or keeps
 a copy of it.
 
 **Export**: switch on the areas you want (Settings & shortcuts, Snippets,
-Layouts, Host lists & notes, Own color schemes, Plugins and their rights),
-check the file name (suggested: `~/patina-export-<date>.patina-export`) and
-press "Export". The result is one `.patina-export` file: a tar archive with
-plain text inside (`patina-export.toml` first, then `config.toml`,
-`snippets.toml`, `layouts.toml`, `hosts.toml`, `themes/<name>.toml`,
+Layouts, Host lists & notes, Saved broadcast selections, Own color schemes,
+Plugins and their rights), check the file name (suggested:
+`~/patina-export-<date>.patina-export`) and press "Export". The result is one
+`.patina-export` file: a tar archive with plain text inside
+(`patina-export.toml` first, then `config.toml`, `snippets.toml`,
+`layouts.toml`, `hosts.toml`, `broadcast-selections.json`, `themes/<name>.toml`,
 `plugins/<name>.patina-plugin` and `plugins/<name>.grants.toml`). It is
 written with mode 600, never over an existing file and never through a link;
 the folder must exist and is left as it is. An export is at most 64 MB.
@@ -1601,16 +1608,18 @@ you trusted, the plugins' action log and the settings that belong to this
 computer: font size, interface size, blur, log level, recording folder,
 dropdown screen, meter hardware and the environment variables of profiles.
 The hosts of lists marked "Only on this device" stay out of the other areas
-too: a layout with a pane on such a host is left out, and a snippet loses
-those list and host names in where it is offered (it is left out if nothing
-else is left). The page says how many.
+too: a layout with a pane on such a host is left out, a snippet loses
+those list and host names in where it is offered, and a saved broadcast
+selection loses those hosts (each is left out if nothing else is left). The
+page says how many.
 
 **Import**: enter the path of an export file and press "Load" (on X11 you can
 also drop the file on the window). Nothing changes yet. For each area the page
 shows what an import would do (new, changed, removed, unchanged); "Show
 changes" lists the entries, and settings worth a second look (the live host
-pattern, the commands that ask before broadcast, the plugins switch, the
-update check, a profile's shell or arguments) are marked "Check": they are
+pattern, the commands that ask before broadcast, keeping the broadcast
+history after a restart, the plugins switch, the update check, a profile's
+shell or arguments) are marked "Check": they are
 always listed, first, and the area shows how many there are. If "Replace"
 would remove profiles that have environment variables, the page says so. Each
 area can be switched off, and imported with:
@@ -1622,7 +1631,8 @@ area can be switched off, and imported with:
 
 In both modes the settings of this computer keep their values, and host lists
 marked "Only on this device" stay, with their notes. An area the file holds
-but this computer cannot take (an unreadable `hosts.toml`, no folder for it)
+but this computer cannot take (an unreadable `hosts.toml` or
+`broadcast-selections.json`, no folder for it)
 is shown as "Unusable" with the reason.
 
 Before anything is changed, Patina saves the areas the import touches as an
@@ -1642,9 +1652,12 @@ Plugins are never installed by an import. Each plugin of the file that is new
 or differs from the installed one opens the usual install review on the
 Plugins page, one after another: the signature is checked, an unsigned plugin
 needs "I trust this plugin", and every right is confirmed again. The review
-names the rights the other computer allowed. Only rights that are on by
-default and were granted on the other computer start switched on;
-`screen.read` and `pane.send` always start off. "Cancel" leaves a plugin out,
+names the rights, servers and channels the other computer allowed. Only rights
+that are on by default and were granted on the other computer start switched
+on; `screen.read` and `pane.send` always start off, and so does every server
+(network access is approved again, server by server). Of the channels of
+other plugins, those it was allowed to read there start switched on. API
+tokens are never exported: they stay in the keyring of each computer. "Cancel" leaves a plugin out,
 and the next one follows. Opening another plugin file for review meanwhile
 leaves the imported plugin out, with a notice.
 

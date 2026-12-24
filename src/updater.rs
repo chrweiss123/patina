@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Self-update via GitHub releases.
 //!
-//! This is the **only** place in the program that touches the network:
+//! Besides the plugin requests to servers the user approved (`plugin_net`),
+//! this is the only place in the program that touches the network:
 //! HTTPS (rustls), only this repo's release API and its download URLs,
 //! with a timeout and no telemetry. Only packages carrying a valid minisign
 //! signature from the built-in key are installed.
