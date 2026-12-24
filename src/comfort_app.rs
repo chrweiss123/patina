@@ -866,9 +866,8 @@ mod tests {
     fn the_scrollback_opens_beside_and_its_temporary_file_goes_with_the_pane() {
         let dir = crate::test_dir::TempDir::sub("view-scrollback");
         let mut app = quiet_app(&dir);
-        let tail =
-            crate::hosts::teleport::find_in_path("tail", std::env::var_os("PATH").as_deref())
-                .expect("tail in PATH");
+        let tail = crate::envpath::find_in_path("tail", std::env::var_os("PATH").as_deref())
+            .expect("tail in PATH");
         // `-f` keeps the viewer running until its pane is closed, like an editor would.
         app.view_env.editor = Some(format!("{} -f", tail.display()));
         crate::blocks::tests::feed_session(&app.focused().session, "visible text\r\n");
@@ -904,9 +903,8 @@ mod tests {
     fn a_viewer_that_returned_at_once_leaves_its_file_until_quit() {
         let dir = crate::test_dir::TempDir::sub("view-scrollback-ended");
         let mut app = quiet_app(&dir);
-        let tail =
-            crate::hosts::teleport::find_in_path("tail", std::env::var_os("PATH").as_deref())
-                .expect("tail in PATH");
+        let tail = crate::envpath::find_in_path("tail", std::env::var_os("PATH").as_deref())
+            .expect("tail in PATH");
         app.view_env.editor = Some(format!("{} -f", tail.display()));
         crate::blocks::tests::feed_session(&app.focused().session, "visible text\r\n");
         let _ = app.run_comfort_command(Command::ViewScrollback);

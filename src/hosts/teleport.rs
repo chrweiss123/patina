@@ -12,8 +12,6 @@
 //! never sees credentials, `tsh` keeps its own login. The hosts connect with
 //! `tsh ssh`.
 
-use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -119,20 +117,7 @@ pub fn find_tsh() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    find_in_path("tsh", std::env::var_os("PATH").as_deref())
-}
-
-/// The first executable regular file `name` in the directories of `path`.
-/// Relative and empty entries (which would mean the current directory) are
-/// skipped.
-pub fn find_in_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
-    std::env::split_paths(path?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|file| {
-            std::fs::metadata(file)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
+    crate::envpath::find_in_path("tsh", std::env::var_os("PATH").as_deref())
 }
 
 /// Node host names from the JSON of `tsh ls --format=json`: an array of
@@ -202,6 +187,7 @@ fn run(program: &Path, args: &[&str], timeout: Duration, max: u64) -> Result<Out
 mod tests {
     use super::super::files::test_support::TempDir;
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
     /// A sample in the shape of `tsh ls --format=json` (Teleport 18).
@@ -236,24 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn path_search_skips_relative_entries() {
-        let temp = TempDir::new();
-        let bin = temp.0.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let tool = bin.join("tool");
-        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
-        assert_eq!(
-            find_in_path("tool", Some(bin.as_os_str())),
-            None,
-            "not executable"
-        );
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = std::env::join_paths([PathBuf::from("/nonexistent"), bin.clone()]).unwrap();
-        assert_eq!(find_in_path("tool", Some(&path)), Some(tool));
-        assert_eq!(find_in_path("tool", Some(OsStr::new("bin:.:"))), None);
-        assert_eq!(find_in_path("tool", None), None);
-        std::fs::create_dir_all(bin.join("dir")).unwrap();
-        assert_eq!(find_in_path("dir", Some(bin.as_os_str())), None);
+    fn tests_never_find_the_real_tsh() {
         assert_eq!(find_tsh(), None);
     }
 

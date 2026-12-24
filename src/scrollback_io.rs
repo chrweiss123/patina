@@ -17,7 +17,6 @@
 //!   no longer runs (crashed, killed) and files older than a day are swept.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,7 +25,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Point};
 use alacritty_terminal::term::Term;
 
-use crate::hosts::teleport::find_in_path;
+use crate::envpath::{find_in_path, is_executable};
 
 /// The most text saved or opened; beyond it the oldest lines are left out.
 pub const MAX_TEXT_BYTES: usize = 64 << 20;
@@ -103,11 +102,6 @@ pub fn temp_dir_from(runtime: Option<OsString>, state: Option<PathBuf>) -> Optio
         .ok()
         .or(state)
         .map(|dir| dir.join("scrollback"))
-}
-
-fn is_executable(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
 /// The program (an absolute path) and the arguments of `$EDITOR`; `None` if it is empty,
@@ -392,7 +386,7 @@ mod tests {
     use super::*;
     use crate::search::tests::term_with_history;
     use crate::test_dir::TempDir;
-    use std::os::unix::fs::{symlink, DirBuilderExt};
+    use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 
     #[test]
     fn the_text_joins_wrapped_rows_blanks_hidden_cells_and_drops_the_blank_end() {
