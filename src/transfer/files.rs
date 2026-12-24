@@ -218,33 +218,14 @@ pub fn theme_files(dir: &Path) -> (Vec<LocalTheme>, usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return (Vec::new(), 0);
     };
-    let mut files: Vec<(String, String, PathBuf, bool)> = Vec::new();
-    for entry in entries.flatten().take(1000) {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let Some(stem) = name
-            .len()
-            .checked_sub(".toml".len())
-            .filter(|&at| at > 0 && name.is_char_boundary(at))
-            .filter(|&at| name[at..].eq_ignore_ascii_case(".toml"))
-            .map(|at| name[..at].to_owned())
-        else {
-            continue;
-        };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            continue;
-        }
-        files.push((name, stem, entry.path(), kind.is_file()));
-    }
-    files.sort();
+    // Names that are not UTF-8 are skipped (not counted).
+    let mut files =
+        crate::themefile::candidate_files(entries, |name| name.to_str().map(str::to_owned));
     files.truncate(crate::themefile::MAX_THEMES);
     let mut themes = Vec::new();
     let mut unusable = 0;
-    for (file, stem, path, regular) in files {
+    for (file, path, regular) in files {
+        let stem = file[..file.len() - ".toml".len()].to_owned();
         let text = (regular && crate::themefile::stem_ok(&stem))
             .then(|| crate::config::read_bounded(&path, crate::themefile::MAX_FILE_BYTES))
             .and_then(|read| read.ok().flatten());

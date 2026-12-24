@@ -681,6 +681,35 @@ fn notice(file: &str, problems: &[Kind]) -> String {
     )
 }
 
+/// The entries of a theme folder that may be theme files, sorted by name: named `<stem>.toml`
+/// (any case of the ending), no folders. Looks at the first `MAX_ENTRIES` entries; `to_text`
+/// turns a file name into text (`None` skips the entry). Each: the name, the path, and whether
+/// it is a regular file (a link is not followed).
+pub fn candidate_files(
+    entries: fs::ReadDir,
+    to_text: impl Fn(&std::ffi::OsStr) -> Option<String>,
+) -> Vec<(String, PathBuf, bool)> {
+    let mut files: Vec<(String, PathBuf, bool)> = Vec::new();
+    for entry in entries.flatten().take(MAX_ENTRIES) {
+        let Some(name) = to_text(entry.file_name().as_os_str()) else {
+            continue;
+        };
+        if !theme_file_name(&name) {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        // Folders are not theme files; a link is reported (it is not followed).
+        if kind.is_dir() {
+            continue;
+        }
+        files.push((name, entry.path(), kind.is_file()));
+    }
+    files.sort();
+    files
+}
+
 /// Reads all theme files of `dir` and returns the usable schemes. Never fails; a missing folder is no problem.
 pub fn load_dir(dir: &Path) -> Loaded {
     let mut loaded = Loaded::default();
@@ -702,22 +731,7 @@ pub fn load_dir(dir: &Path) -> Loaded {
             return loaded;
         }
     };
-    let mut files: Vec<(String, PathBuf, bool)> = Vec::new();
-    for entry in entries.flatten().take(MAX_ENTRIES) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !theme_file_name(&name) {
-            continue;
-        }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        // Folders are not theme files; a link is reported (it is not followed).
-        if kind.is_dir() {
-            continue;
-        }
-        files.push((name, entry.path(), kind.is_file()));
-    }
-    files.sort();
+    let mut files = candidate_files(entries, |name| Some(name.to_string_lossy().into_owned()));
     let skipped = files.len().saturating_sub(MAX_THEMES);
     files.truncate(MAX_THEMES);
 
