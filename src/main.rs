@@ -15244,8 +15244,25 @@ mod tests {
     }
 
     #[test]
+    fn desktop_notifications_are_off_by_default() {
+        let mut app = quiet_app();
+        let recorder = notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        assert!(!app.settings.notifications.desktop);
+        let first = app.focused().id;
+        app.new_tab();
+        let _ = app.update(Message::CommandFinished {
+            pane: first,
+            info: notify::tests::finished("make", Some(3), Some(42)),
+        });
+        assert!(recorder.sent().is_empty(), "nothing reaches the desktop");
+        assert_eq!(app.w.tabs[0].finished, Some(notify::TabMark::Failure));
+    }
+
+    #[test]
     fn long_commands_in_a_background_tab_notify_and_mark_the_tab() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let first = app.focused().id;
@@ -15344,6 +15361,7 @@ mod tests {
     #[test]
     fn panes_with_a_remote_host_never_notify_or_mark_the_tab() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let remote = app.focused().id;
@@ -15381,6 +15399,7 @@ mod tests {
     #[test]
     fn a_pane_hidden_by_a_maximised_one_notifies() {
         let mut app = quiet_app();
+        app.settings.notifications.desktop = true;
         let recorder = notify::tests::Recorder::default();
         app.notifier = Arc::new(recorder.clone());
         let hidden = app.focused().id;
@@ -15765,6 +15784,7 @@ mod tests {
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
+                        | Change::NotifyDesktop(_)
                         | Change::HostsSshConfig(_)
                         | Change::HostsLists(_)
                         | Change::HostsHistory(_)

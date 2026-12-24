@@ -21,12 +21,14 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 5] = [
+const SENSITIVE: [&str; 6] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
     "plugins.enabled",
     "general.check_updates",
+    // Starts a program (notify-send).
+    "notifications.desktop",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -789,6 +791,28 @@ mod tests {
             .changes
             .iter()
             .all(|change| !change.label.starts_with("broadcast.")));
+    }
+
+    #[test]
+    fn desktop_notifications_travel_and_are_checked() {
+        let current = current();
+        let mut other = current.settings.clone();
+        other.notifications.desktop = !current.settings.notifications.desktop;
+        other.notifications.enabled = !current.settings.notifications.enabled;
+        let mut imported = imported();
+        imported.settings = Some(config::serialize_portable(&other));
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        let find = |name: &str| {
+            settings
+                .changes
+                .iter()
+                .find(|change| change.label == name)
+                .unwrap_or_else(|| panic!("{name} in the preview"))
+        };
+        assert!(find("notifications.desktop").sensitive);
+        assert!(!find("notifications.enabled").sensitive);
+        assert!(!config::DEVICE_KEYS.contains(&"notifications.desktop"));
     }
 
     #[test]

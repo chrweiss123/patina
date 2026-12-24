@@ -19,10 +19,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Notifications", "Benachrichtigungen"),
     ("Notify when long commands finish", "Bei langen Befehlen benachrichtigen"),
-    (
-        "Shows a desktop notification when a command ends while its pane is out of sight or the window is in the background. Sent: program name, exit code and duration, nothing else. Needs the shell integration and notify-send.",
-        "Zeigt eine Desktop-Benachrichtigung, wenn ein Befehl endet, während sein Pane verdeckt oder das Fenster im Hintergrund ist. Gesendet werden nur Programmname, Exit-Code und Dauer. Braucht die Shell-Integration und notify-send.",
-    ),
     ("Only for commands that ran at least", "Nur für Befehle, die mindestens so lange liefen"),
     ("Command finished", "Befehl beendet"),
     ("Command failed (exit {code})", "Befehl fehlgeschlagen (Exit {code})"),
