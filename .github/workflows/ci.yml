@@ -593,6 +593,9 @@ jobs:
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: [package, arch-package]
     runs-on: ubuntu-latest
+    # dnf on fedora:latest once needed 17 minutes (slow mirrors); a hanging cell must not hold
+    # the run for hours.
+    timeout-minutes: 30
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false
@@ -731,6 +734,8 @@ jobs:
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
     needs: repo-build
     runs-on: ubuntu-latest
+    # The same dnf step as the smoke test: a hanging cell must not hold the run for hours.
+    timeout-minutes: 30
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false

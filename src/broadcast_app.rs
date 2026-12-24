@@ -970,9 +970,12 @@ impl App {
 
     /// Puts a command of the broadcast history into the visible tab's input line, opening it
     /// if needed (like Ctrl+Shift+I: a tab without a broadcast gets one over all its panes,
-    /// which the bar shows). Never sends: Enter in the field does.
+    /// which the bar shows). Never sends: Enter in the field does. While a question is open it
+    /// waits, and a notice says so.
     pub(crate) fn recall_into_input_line(&mut self, command: String) -> Task<Message> {
         if self.w.pending_run.is_some() || self.w.pending_close.is_some() {
+            // The question decides first; the command stays in the history.
+            self.show_toast(tr("Answer the open question first.").to_owned());
             return Task::none();
         }
         if self.tab().input_line.is_none() {
@@ -2440,6 +2443,53 @@ mod tests {
         let id = plain.focused().id;
         assert!(wait_for_row(&plain, &[id], "$"));
         assert!(!plain.any_pane(id).unwrap().session.echo_hidden());
+    }
+
+    #[test]
+    fn a_recall_while_a_question_is_open_says_why_it_waits() {
+        let mut app = app();
+        let id = app.focused().id;
+        let toast = |app: &App| app.w.toast.as_ref().map(|toast| toast.text.clone());
+        app.w.pending_run = Some(guard::PendingRun {
+            origin: Origin::InputLine(app.tab().id),
+            bytes: b"reboot\r".to_vec(),
+            targets: vec![id],
+            warning: guard::LiveWarning {
+                line: "reboot".into(),
+                rule: "reboot".into(),
+                hosts: vec!["db-live-1".into()],
+                uncertain: false,
+                plugin: None,
+            },
+        });
+        let _ = app.recall_into_input_line("ls".into());
+        assert!(app.tab().input_line.is_none(), "nothing opens meanwhile");
+        assert_eq!(
+            toast(&app).as_deref(),
+            Some("Answer the open question first.")
+        );
+        app.w.pending_run = None;
+        app.w.toast = None;
+        app.w.pending_close = Some(crate::tabmenu::PendingClose::new(
+            vec![app.tab().id],
+            crate::tabmenu::CloseWhy::Tab("work".into()),
+        ));
+        let _ = app.recall_into_input_line("ls".into());
+        assert!(app.tab().input_line.is_none());
+        assert_eq!(
+            toast(&app).as_deref(),
+            Some("Answer the open question first.")
+        );
+        // Once answered, the recall works.
+        app.w.pending_close = None;
+        let _ = app.recall_into_input_line("ls".into());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some("ls")
+        );
     }
 
     #[test]
