@@ -151,19 +151,14 @@ impl App {
             .clone()
             .or_else(|| pane.host.clone())
             .unwrap_or_default();
-        let (folder, problem) =
-            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
-        if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
-            self.add_notice(i18n::fill(
-                tr("The recording folder {folder} is not an absolute path; the default folder is used."),
-                &[("folder", &crate::printable(&setting))],
-            ));
-        }
-        let Some(folder) = folder else {
-            self.add_notice(
-                tr("No folder for recordings could be found (no home folder).").to_owned(),
-            );
-            return None;
+        let folder = match self.recording_folder_checked() {
+            Ok(folder) => folder,
+            Err(err) => {
+                if let Some(err) = err {
+                    self.block_saved(Err(recorder::reason_of(&err)));
+                }
+                return None;
+            }
         };
         if cut {
             self.add_notice(

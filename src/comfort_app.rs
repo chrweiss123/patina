@@ -260,9 +260,11 @@ impl App {
     // Saving and opening the scrollback
     // ---------------------------------------------------------------------------------------
 
-    /// The recording folder, created and made private, with the same notices as a recording;
-    /// `None` (with a notice) when there is none or it cannot be used.
-    fn recording_folder_checked(&mut self) -> Option<PathBuf> {
+    /// The recording folder, created and made private, for everything that writes files there
+    /// (recordings, saved scrollback and command output). The notices about the setting and
+    /// the folder are given here. `Err(None)`: there is no folder (a notice said so);
+    /// `Err(Some(err))`: it cannot be used, the caller says why in its own words.
+    pub(crate) fn recording_folder_checked(&mut self) -> Result<PathBuf, Option<std::io::Error>> {
         let (folder, problem) =
             recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
         if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
@@ -275,7 +277,7 @@ impl App {
             self.add_notice(
                 tr("No folder for recordings could be found (no home folder).").to_owned(),
             );
-            return None;
+            return Err(None);
         };
         match recorder::prepare_folder(&folder) {
             Ok(true) => self.add_notice(fill(
@@ -289,12 +291,9 @@ impl App {
                 )],
             )),
             Ok(false) => {}
-            Err(err) => {
-                self.scrollback_failed(&err, true);
-                return None;
-            }
+            Err(err) => return Err(Some(err)),
         }
-        Some(folder)
+        Ok(folder)
     }
 
     /// Says that saving (`save`) or opening the scrollback failed, and why (never a path).
@@ -340,8 +339,14 @@ impl App {
         let Some((text, cut)) = self.scrollback_of(id) else {
             return Task::none();
         };
-        let Some(folder) = self.recording_folder_checked() else {
-            return Task::none();
+        let folder = match self.recording_folder_checked() {
+            Ok(folder) => folder,
+            Err(err) => {
+                if let Some(err) = err {
+                    self.scrollback_failed(&err, true);
+                }
+                return Task::none();
+            }
         };
         let name = scrollback_io::save_name(&label, logging::now_secs());
         let (mut file, path) = match recorder::create_file(&folder, &name) {

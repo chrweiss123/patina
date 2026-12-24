@@ -8784,31 +8784,15 @@ impl App {
             .clone()
             .or_else(|| pane.host.clone())
             .unwrap_or_default();
-        let (folder, problem) =
-            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
-        if let Some(recorder::FolderProblem::NotAbsolute(setting)) = problem {
-            self.add_notice(i18n::fill(
-                tr("The recording folder {folder} is not an absolute path; the default folder is used."),
-                &[("folder", &printable(&setting))],
-            ));
-        }
-        let Some(folder) = folder else {
-            self.add_notice(
-                tr("No folder for recordings could be found (no home folder).").to_owned(),
-            );
-            return Task::none();
-        };
-        match recorder::prepare_folder(&folder) {
-            Ok(true) => self.add_notice(i18n::fill(
-                tr("Other users had access to the recording folder {folder}; it is private now (mode 700)."),
-                &[("folder", &printable(&recorder::display_path(&folder, self.recording_env.home.as_deref())))],
-            )),
-            Ok(false) => {}
+        let folder = match self.recording_folder_checked() {
+            Ok(folder) => folder,
             Err(err) => {
-                self.recording_start_failed(&err);
+                if let Some(err) = err {
+                    self.recording_start_failed(&err);
+                }
                 return Task::none();
             }
-        }
+        };
         self.sweep_recordings_if_due(Instant::now());
         let now = logging::now_secs();
         let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
