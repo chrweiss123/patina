@@ -365,19 +365,29 @@ impl App {
                     None => Some(End::Closed),
                     Some(progress) => {
                         let quiet = now.saturating_duration_since(progress.last) >= timing.quiet;
-                        let full_screen = found
-                            .session
-                            .mode()
-                            .contains(alacritty_terminal::term::TermMode::ALT_SCREEN);
-                        let prompt = compare::prompt_seen(&progress.tail);
-                        if quiet && (prompt || full_screen) {
+                        let timed_out = now.saturating_duration_since(run.started) >= timing.max;
+                        let full_screen = || {
+                            found
+                                .session
+                                .mode()
+                                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+                        };
+                        if quiet && full_screen() {
                             Some(End::Done)
-                        } else if now.saturating_duration_since(run.started) >= timing.max {
-                            Some(End::Timeout {
-                                prompt_seen: prompt,
-                            })
-                        } else {
+                        } else if !quiet && !timed_out {
+                            // Still busy: whether its prompt came back does not matter yet.
                             None
+                        } else {
+                            let prompt = compare::prompt_seen(&progress.tail);
+                            if quiet && prompt {
+                                Some(End::Done)
+                            } else if timed_out {
+                                Some(End::Timeout {
+                                    prompt_seen: prompt,
+                                })
+                            } else {
+                                None
+                            }
                         }
                     }
                 },
