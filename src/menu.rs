@@ -315,13 +315,9 @@ fn size_of(items: &[Item], extras: &[Extra]) -> Size {
 }
 
 /// Top-left corner of the menu: at the mouse position, but shifted so it lies fully inside
-/// the window with a small gap to its edges (if the window is too small: 0 at the edge).
-pub fn place(position: Point, menu: Size, window: Size) -> Point {
-    place_with_gap(position, menu, window, edge_gap())
-}
-
-/// `place` with `gap` to the right and bottom edge of the window.
-fn place_with_gap(position: Point, menu: Size, window: Size, gap: f32) -> Point {
+/// the window with `gap` to its right and bottom edge (if the window is too small: 0 at the
+/// edge).
+fn place(position: Point, menu: Size, window: Size, gap: f32) -> Point {
     let x = position.x.min(window.width - menu.width - gap).max(0.0);
     let y = position.y.min(window.height - menu.height - gap).max(0.0);
     Point::new(x, y)
@@ -338,7 +334,7 @@ pub(crate) fn anchored<'a, M: Clone + 'a>(
     card: impl Fn() -> Element<'a, M> + 'a,
 ) -> Element<'a, M> {
     responsive(move |window| {
-        let origin = place_with_gap(position, size, window, gap);
+        let origin = place(position, size, window, gap);
         let positioned = container(opaque(card()))
             .padding(Padding {
                 top: origin.y,
@@ -659,7 +655,8 @@ mod tests {
         let keymap = Keymap::default();
         for highlight in [None, Some(0), Some(3), Some(9)] {
             let _ = overlay(state(false), &keymap, 1.0, highlight);
-            let _ = menu_widget(&items(true, &keymap), &[], 1.0, highlight);
+            let items = items(true, &keymap);
+            let _ = menu_widget(&items, &[], size_of(&items, &[]), 1.0, highlight);
         }
     }
 
@@ -1018,27 +1015,32 @@ mod tests {
         let window = Size::new(960.0, 600.0);
         // Enough room: exactly at the mouse position.
         assert_eq!(
-            place(Point::new(100.0, 50.0), menu, window),
+            place(Point::new(100.0, 50.0), menu, window, edge_gap()),
             Point::new(100.0, 50.0)
         );
         // Too close to the right or bottom: shifted left or up, a small gap to the edge.
         let gap = edge_gap();
         assert!(gap > 0.0);
         assert_eq!(
-            place(Point::new(900.0, 50.0), menu, window),
+            place(Point::new(900.0, 50.0), menu, window, edge_gap()),
             Point::new(680.0 - gap, 50.0)
         );
         assert_eq!(
-            place(Point::new(100.0, 550.0), menu, window),
+            place(Point::new(100.0, 550.0), menu, window, edge_gap()),
             Point::new(100.0, 400.0 - gap)
         );
         assert_eq!(
-            place(Point::new(959.0, 599.0), menu, window),
+            place(Point::new(959.0, 599.0), menu, window, edge_gap()),
             Point::new(680.0 - gap, 400.0 - gap)
         );
         // Window too small: never negative coordinates.
         assert_eq!(
-            place(Point::new(10.0, 10.0), menu, Size::new(100.0, 100.0)),
+            place(
+                Point::new(10.0, 10.0),
+                menu,
+                Size::new(100.0, 100.0),
+                edge_gap()
+            ),
             Point::new(0.0, 0.0)
         );
     }
