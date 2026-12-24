@@ -190,10 +190,9 @@ impl Caller for Runtime {
     /// fault. One that runs already is waited for until its own time limit ends it, so its
     /// answer, or the plugin's failure, is what counts.
     fn call(&self, plugin: &str, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>, CallError> {
+        // `api::request_fitted` keeps requests within the limit; Patina built this one.
         if input.len() > MAX_INPUT {
-            return Err(CallError::BadOutput(
-                tr("the request is too large").to_owned(),
-            ));
+            return Err(CallError::TooLarge);
         }
         let (reply, rx) = mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(WAITING));
@@ -477,7 +476,7 @@ mod tests {
         assert_eq!(runtime.call("echo", input.clone(), T).unwrap(), input);
         assert!(matches!(
             runtime.call("echo", vec![b'x'; MAX_INPUT + 1], T),
-            Err(CallError::BadOutput(_))
+            Err(CallError::TooLarge)
         ));
         assert_eq!(
             runtime.call("missing", Vec::new(), T),

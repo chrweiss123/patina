@@ -323,6 +323,9 @@ pub fn commit_with(
         .mode(0o700)
         .create(&tmp)
         .map_err(io_error)?;
+    // The key store as it was before this install remembered a new key (put back if the swap
+    // fails; `None`: unchanged, or it could not be read).
+    let mut keys_before: Option<KeyStore> = None;
     let written = (|| {
         write_new(
             &tmp.join(archive::MANIFEST),
@@ -339,18 +342,26 @@ pub fn commit_with(
         }
         write_new(&tmp.join(GRANTS), serialize_grants(&grants).as_bytes())?;
         sync_dir(&tmp);
+        // The key is remembered before the new files go in place: a plugin in place whose key
+        // was never remembered would be refused at every load.
+        if let Some(key) = review.trust.key() {
+            let read = read_keys(data_dir);
+            let mut keys = read.as_ref().cloned().unwrap_or_default();
+            if keys.get(name) != Some(key) {
+                keys.set(name, key, now);
+                write_keys(data_dir, &keys)?;
+                keys_before = read.ok();
+            }
+        }
         swap(&plugins, name, &tmp)
     })();
     if let Err(error) = written {
         let _ = remove_entry(&tmp);
-        return Err(error.to_string());
-    }
-    if let Some(key) = review.trust.key() {
-        let mut keys = read_keys(data_dir).unwrap_or_default();
-        if keys.get(name) != Some(key) {
-            keys.set(name, key, now);
-            write_keys(data_dir, &keys).map_err(io_error)?;
+        // A key remembered for files that did not go in place is forgotten again.
+        if let Some(keys) = keys_before {
+            let _ = write_keys(data_dir, &keys);
         }
+        return Err(error.to_string());
     }
     Ok(Installed {
         dir: target,
@@ -461,11 +472,15 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
         return (Vec::new(), problems);
     };
     let mut names: Vec<String> = Vec::new();
+    // This process's own staging folders belong to an install or removal still running.
+    let own = format!("-{}", std::process::id());
     for entry in entries.flatten() {
         let raw = entry.file_name();
         let name = raw.to_string_lossy().into_owned();
         if name.starts_with(".tmp-") || name.starts_with(".old-") {
-            let _ = remove_entry(&entry.path());
+            if !name.ends_with(&own) {
+                let _ = remove_entry(&entry.path());
+            }
             continue;
         }
         if name.starts_with('.') {
@@ -520,8 +535,10 @@ pub fn remove(data_dir: &Path, name: &str) -> io::Result<()> {
     }
 }
 
-/// Writes the user's choices for an installed plugin.
+/// Writes the user's choices for an installed plugin. A plugin whose folder is gone (removed
+/// meanwhile) gets none: its folder is never made again holding only the choices.
 pub fn save_grants(installed: &Installed) -> io::Result<()> {
+    fs::symlink_metadata(installed.dir.join(archive::MANIFEST))?;
     crate::config::write_atomic(&installed.dir.join(GRANTS), |file| {
         file.write_all(serialize_grants(&installed.grants).as_bytes())
     })
@@ -976,5 +993,74 @@ mod tests {
         assert_eq!(inspect(&file, &data).unwrap().manifest.name, "demo");
         assert!(inspect(&dir.join("missing"), &data).is_err());
         assert!(inspect(dir.path(), &data).is_err(), "a folder is no file");
+    }
+
+    #[test]
+    fn listing_leaves_the_staging_folders_of_this_process_alone() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[],
+        )
+        .unwrap();
+        let plugins = plugins_dir(&data);
+        let pid = std::process::id();
+        // An install and a removal running in this process (a reload lists meanwhile) ...
+        let own_tmp = plugins.join(format!(".tmp-net-{pid}"));
+        let own_old = plugins.join(format!(".old-demo-{pid}"));
+        // ... and the leftover of another process.
+        let dead = plugins.join(format!(".tmp-net-{}", pid.wrapping_add(1)));
+        for dir in [&own_tmp, &own_old, &dead] {
+            fs::create_dir(dir).unwrap();
+        }
+        let (listed, problems) = list(&data);
+        assert_eq!(listed.len(), 1);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(own_tmp.exists() && own_old.exists());
+        assert!(!dead.exists());
+    }
+
+    #[test]
+    fn the_grants_of_a_removed_plugin_are_not_saved() {
+        let data = TempDir::missing("patina");
+        let installed = install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[Right::Hosts],
+        )
+        .unwrap();
+        remove(&data, "demo").unwrap();
+        let error = save_grants(&installed).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(!installed.dir.exists(), "the folder is not made again");
+        let (listed, problems) = list(&data);
+        assert!(listed.is_empty());
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_remembered_installs_nothing() {
+        let data = TempDir::missing("patina");
+        let review = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_a()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        // The key store cannot be written: a folder in its place.
+        let keys = keys_path(&data);
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("x"), b"x").unwrap();
+        assert!(commit(&review, &BTreeSet::new(), &data, 1).is_err());
+        assert_eq!(fs::read_dir(plugins_dir(&data)).unwrap().count(), 0);
+        let (listed, problems) = list(&data);
+        assert!(listed.is_empty());
+        assert!(problems.is_empty(), "{problems:?}");
+        // Once it can be written, the install goes through and loads.
+        fs::remove_dir_all(&keys).unwrap();
+        let installed = commit(&review, &BTreeSet::new(), &data, 2).unwrap();
+        assert_eq!(read_keys(&data).unwrap().get("demo"), Some(fixtures::KEY_A));
+        assert!(load_wasm(&installed, &read_keys(&data).unwrap()).is_ok());
     }
 }

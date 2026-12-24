@@ -2058,6 +2058,7 @@ mod tests {
         .to_string();
         let _ = app.update(Message::Plugin(crate::plugin_app::Msg::Reply {
             plugin: "demo".to_owned(),
+            load: app.plugins.generation,
             kind: crate::plugin_app::Kind::Command,
             pane: Some(a),
             result: Ok(answer.into_bytes()),
