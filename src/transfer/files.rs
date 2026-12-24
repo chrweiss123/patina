@@ -421,10 +421,7 @@ pub fn is_export_file(path: &Path) -> bool {
 
 /// The suggestion for the export file: `~/patina-export-<local date>.patina-export`.
 pub fn suggested_path(now: u64) -> String {
-    let local = (now as i64)
-        .saturating_add(i64::from(crate::clock::local_offset(now)))
-        .max(0) as u64;
-    let (year, month, day, ..) = crate::clock::civil(local);
+    let (year, month, day, ..) = crate::clock::civil_at(now, crate::clock::local_offset(now));
     format!(
         "~/patina-export-{year:04}-{month:02}-{day:02}.{}",
         bundle::EXTENSION
@@ -694,8 +691,7 @@ const MAX_SAME_SECOND: u32 = 100;
 /// `KEEP_BACKUPS` of them, never the one just written. A backup never replaces another one: a
 /// second one in the same second gets `-2` (and so on) after the time.
 pub fn write_backup(dir: &Path, bytes: &[u8], now: u64) -> io::Result<PathBuf> {
-    let (year, month, day, hour, minute, second) = crate::clock::civil(now);
-    let time = format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}");
+    let time = crate::logging::file_stamp(now);
     let taken = |path: &Path| fs::symlink_metadata(path).is_ok();
     let path = (1..=MAX_SAME_SECOND)
         .map(|n| match n {

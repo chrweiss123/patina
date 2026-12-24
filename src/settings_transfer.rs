@@ -440,10 +440,8 @@ fn export_section(state: &State) -> Element<'_, Message> {
 
 /// "2025-12-23 14:05" in local time.
 fn local_time(unix: u64) -> String {
-    let local = (unix as i64)
-        .saturating_add(i64::from(crate::clock::local_offset(unix)))
-        .max(0) as u64;
-    let (year, month, day, hour, minute, _) = crate::clock::civil(local);
+    let (year, month, day, hour, minute, _) =
+        crate::clock::civil_at(unix, crate::clock::local_offset(unix));
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 
