@@ -48,12 +48,14 @@ use crate::{config, App, Message, TermEvent};
 use mem::Mem;
 
 /// A scenario: its name, how many rounds, how long it may take, the highest resident memory
-/// it may reach (MiB) and its settings.
+/// it may reach (MiB), the growth of heap and stacks it may show without a leak (MiB, see
+/// `mem::verdict`; 0 for the plain rule) and its settings.
 pub(crate) struct Spec {
     pub name: &'static str,
     pub rounds: usize,
     pub budget: Duration,
     pub hwm_cap_mib: u64,
+    pub heap_noise_mib: u64,
     pub settings: fn() -> config::Settings,
 }
 
@@ -552,7 +554,7 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
     let base = base.unwrap_or(last);
     let seen = mem::sustained(before_last.as_ref(), &last);
     let result = result
-        .and_then(|()| mem::verdict(&base, &seen, spec.hwm_cap_mib))
+        .and_then(|()| mem::verdict(&base, &seen, spec.hwm_cap_mib, spec.heap_noise_mib))
         .and_then(|()| {
             let panics = PANICS.load(Ordering::SeqCst) - panics_before;
             if panics > 0 {
@@ -599,6 +601,7 @@ fn report(
         "anon_last_mib": last.anon_mib(),
         "hwm_mib": last.hwm_mib(),
         "hwm_cap_mib": spec.hwm_cap_mib,
+        "heap_noise_mib": spec.heap_noise_mib,
         "fds_base": base.fds,
         "fds_last": last.fds,
         "threads_base": base.threads,

@@ -8,11 +8,19 @@ use std::time::{Duration, Instant};
 use super::{settings, Harness, Spec};
 use crate::keymap::Action;
 
+/// The growth of heap and stacks this scenario may show without a leak. With 55 panes glibc's
+/// arenas swing by up to ~200 MiB between rounds, on every version (CI after rounds 1 to 4:
+/// 432, 247, 354, 487 MiB on 0.8; 342, 326, 427, 495 MiB on 0.9), more than the plain rule
+/// allows. A leak of the big things (a terminal with its scrollback, ~25 MiB per pane, over
+/// 1 GiB a round) is still caught directly below; small per-pane leaks are under the noise.
+const HEAP_NOISE_MIB: u64 = 192;
+
 pub(crate) const SPEC: Spec = Spec {
     name: "many_panes_tabs",
     rounds: 4,
     budget: Duration::from_secs(150),
     hwm_cap_mib: 1536,
+    heap_noise_mib: HEAP_NOISE_MIB,
     settings,
 };
 
