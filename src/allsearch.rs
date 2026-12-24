@@ -721,8 +721,6 @@ impl crate::App {
 
     /// Every pane of every window (the hidden dropdown's too), those of this window first.
     pub(crate) fn all_search_targets(&self) -> Vec<Target<crate::session::Listener>> {
-        let shown = self.shown_keys();
-        let numbered = shown.len() > 1;
         let mut keys = self.window_keys();
         keys.sort_by_key(|key| *key != self.w.key);
         let mut targets = Vec::new();
@@ -730,18 +728,7 @@ impl crate::App {
             let Some(win) = self.win(key) else {
                 continue;
             };
-            let window = if win.dropdown {
-                Some(tr("Dropdown").to_owned())
-            } else if numbered {
-                shown.iter().position(|shown| *shown == key).map(|index| {
-                    fill(
-                        tr("Window {number}"),
-                        &[("number", &(index + 1).to_string())],
-                    )
-                })
-            } else {
-                None
-            };
+            let window = self.window_name(key);
             let tabs = win.tabs.len();
             for (number, tab) in win.tabs.iter().enumerate() {
                 let tab_label = if tabs > 1 {

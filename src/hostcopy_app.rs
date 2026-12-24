@@ -7,38 +7,32 @@ use iced::Task;
 
 use crate::broadcast::RingId;
 use crate::session::PaneId;
-use crate::{hostcopy, picker, snippet_scope, App, Message, Pane};
+use crate::{hostcopy, App, Message, Pane};
 
-/// The host a pane stands for, cheap: the one Patina opened it for, else the remote host its
-/// prompt shows (not this computer). No /proc reads, for building menus.
-fn cheap_host(pane: &Pane) -> Option<String> {
+/// The host Patina opened a pane for (through the hosts or a group).
+fn opened_host(pane: &Pane) -> Option<String> {
     pane.host
         .clone()
         .or_else(|| pane.launch.as_ref().map(|launch| launch.host.clone()))
-        .or_else(|| prompt_host(pane))
 }
 
 /// The remote host the pane's prompt shows (`None` for this computer or without a prompt).
 fn prompt_host(pane: &Pane) -> Option<String> {
-    pane.prompt
-        .current()
-        .map(|identity| identity.host.clone())
-        .filter(|host| !snippet_scope::is_local_name(host, snippet_scope::local_hostname()))
+    pane.prompt_remote_host().map(str::to_owned)
+}
+
+/// The host a pane stands for, cheap: the one Patina opened it for, else the remote host its
+/// prompt shows (not this computer). No /proc reads, for building menus.
+fn cheap_host(pane: &Pane) -> Option<String> {
+    opened_host(pane).or_else(|| prompt_host(pane))
 }
 
 /// The host a pane stands for when its names are copied (the rule broadcast filters and
 /// snippet scopes use): the opened host, else the ssh/tsh running in its foreground (two small
 /// /proc reads, only on the explicit action), else the remote host its prompt shows.
 fn copy_host(pane: &Pane) -> Option<String> {
-    pane.host
-        .clone()
-        .or_else(|| pane.launch.as_ref().map(|launch| launch.host.clone()))
-        .or_else(|| {
-            pane.session
-                .foreground_command()
-                .and_then(|argv| picker::seen_connection(&argv))
-                .map(|seen| seen.host)
-        })
+    opened_host(pane)
+        .or_else(|| pane.foreground_connection().map(|seen| seen.host))
         .or_else(|| prompt_host(pane))
 }
 
@@ -100,7 +94,7 @@ impl App {
             .any_pane(id)
             .and_then(|pane| pane.prompt.current())
             .map(|identity| identity.host.clone());
-        let Some(host) = hostcopy::unique_hosts(host).pop() else {
+        let Some(host) = host.filter(|host| crate::hosts::validate_host(host)) else {
             return Task::none();
         };
         self.show_toast(hostcopy::copied_one_hint(&host));

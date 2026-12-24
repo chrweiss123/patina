@@ -17,6 +17,7 @@ use iced::{Element, Length, Padding, Point, Size};
 use crate::broadcast::RingId;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
+use crate::layouts;
 use crate::overlay::{self, CardKind};
 use crate::profile_menu::{self, MAX_ROWS};
 use crate::session::PaneId;
@@ -146,27 +147,18 @@ impl Row {
     }
 }
 
-/// "1 pane", "3 panes".
-fn panes_text(count: usize) -> String {
-    if count == 1 {
-        tr("1 pane").to_owned()
-    } else {
-        fill(tr("{count} panes"), &[("count", &count.to_string())])
-    }
-}
-
 /// The rows for `context`.
 pub fn rows(context: &Context) -> Vec<Row> {
     let Some(members) = &context.members else {
         let mut rows = vec![Row::choice(
             tr("To all panes in this tab"),
-            panes_text(context.tab_panes),
+            layouts::panes_text(context.tab_panes),
             Choice::AllInTab,
         )];
         if let Some(count) = context.group_panes {
             rows.push(Row::choice(
                 tr("To all panes of the group"),
-                panes_text(count),
+                layouts::panes_text(count),
                 Choice::AllInGroup,
             ));
         }

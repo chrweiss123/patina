@@ -230,10 +230,7 @@ impl Batch {
 /// Whether ssh or tsh runs in the foreground of `pane` (the rule of images and of copying
 /// host names).
 fn ssh_in_foreground(pane: &crate::Pane) -> bool {
-    pane.session
-        .foreground_command()
-        .and_then(|argv| crate::picker::seen_connection(&argv))
-        .is_some()
+    pane.foreground_connection().is_some()
 }
 
 impl App {
@@ -256,6 +253,17 @@ impl App {
         if tell.notice {
             self.put_notice(id, &ended);
         }
+    }
+
+    /// The command `done_watch` waited for in pane `id` ended after `duration`: its prompt came
+    /// back (no exit code). See `long_command_ended`.
+    pub(crate) fn prompt_ended(&mut self, id: PaneId, duration: Duration) {
+        let ended = Ended {
+            exit: None,
+            duration,
+            source: Source::Prompt,
+        };
+        self.long_command_ended(id, ended, None);
     }
 
     /// The tab mark and the desktop notification for a command that ended in pane `id` of
@@ -344,20 +352,7 @@ impl App {
         if notice.is_none_or(|key| key == owner) {
             return label;
         }
-        let shown = self.shown_keys();
-        let window = if win.dropdown {
-            Some(tr("Dropdown").to_owned())
-        } else if shown.len() > 1 {
-            shown.iter().position(|key| *key == owner).map(|index| {
-                fill(
-                    tr("Window {number}"),
-                    &[("number", &(index + 1).to_string())],
-                )
-            })
-        } else {
-            None
-        };
-        match window {
+        match self.window_name(owner) {
             Some(window) => format!("{label} · {window}"),
             None => label,
         }

@@ -22,10 +22,11 @@ use crate::broadcast_saved;
 use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::session::PaneId;
+use crate::urlhost;
 use crate::view::CellMetrics;
-use crate::{cleantext, clock, guard, session_state, settings_selections, settings_ui, titlebar};
+use crate::windows::{self, WinKey};
+use crate::{cleantext, clock, guard, settings_selections, settings_ui, titlebar};
 use crate::{compare_app, compare_card};
-use crate::{urlhost, windows::WinKey};
 use crate::{App, Message, Pane, Tab};
 
 /// Longest pane label in the broadcast menu and the selection, in characters.
@@ -67,10 +68,31 @@ pub(crate) fn card_view<'a>(
 
 /// The panes of `tab` in layout order.
 pub(crate) fn tab_pane_ids(tab: &Tab) -> Vec<PaneId> {
-    session_state::leaf_handles(tab.panes.layout())
+    tab.ordered_panes().map(|pane| pane.id).collect()
+}
+
+/// The panes input from `source` (`None`: the input line) goes to, among the members of its
+/// broadcast (`active`: it has one), in display order (see `broadcast::targets`). Ended and
+/// disconnected panes have no process to write to and are left out.
+fn running_targets<'a>(
+    source: Option<&'a Pane>,
+    active: bool,
+    members: &[&'a Pane],
+) -> Vec<&'a Pane> {
+    let scope: Vec<(PaneId, bool)> = members
+        .iter()
+        .map(|pane| (pane.id, pane.broadcast_excluded))
+        .collect();
+    broadcast::targets(source.map(|pane| pane.id), active, &scope)
         .into_iter()
-        .filter_map(|handle| tab.panes.get(handle))
-        .map(|pane| pane.id)
+        .filter_map(|id| {
+            members
+                .iter()
+                .copied()
+                .chain(source)
+                .find(|pane| pane.id == id)
+        })
+        .filter(|pane| pane.status.is_running())
         .collect()
 }
 
@@ -82,10 +104,7 @@ pub(crate) fn leave_rings(tab: &mut Tab, metrics: CellMetrics) {
         if pane.ring.is_none() {
             continue;
         }
-        let shown = maximised == Some(*handle);
-        let had_strip = pane.has_strip(true);
-        pane.ring = None;
-        pane.strip_changed(had_strip, shown, metrics);
+        pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.ring = None);
     }
 }
 
@@ -129,19 +148,16 @@ impl App {
     /// Every member of the ring `ring` with its "excluded" flag, in display order, over all
     /// windows.
     pub(crate) fn ring_scope(&self, ring: RingId) -> Vec<(PaneId, bool)> {
-        self.window_keys()
-            .into_iter()
-            .filter_map(|key| self.win(key))
-            .flat_map(|win| win.tabs.iter())
-            .flat_map(|tab| {
-                session_state::leaf_handles(tab.panes.layout())
-                    .into_iter()
-                    .filter_map(|handle| tab.panes.get(handle))
-                    .filter(|pane| pane.ring.is_some_and(|own| own.id == ring))
-                    .map(|pane| (pane.id, pane.broadcast_excluded))
-                    .collect::<Vec<_>>()
-            })
+        self.ring_members(ring)
+            .map(|pane| (pane.id, pane.broadcast_excluded))
             .collect()
+    }
+
+    /// Every member of the ring `ring`, in display order, over all windows.
+    pub(crate) fn ring_members(&self, ring: RingId) -> impl Iterator<Item = &Pane> {
+        self.panes_in_display_order()
+            .map(|(_, _, pane)| pane)
+            .filter(move |pane| pane.ring.is_some_and(|own| own.id == ring))
     }
 
     /// The panes input from `origin` goes to (see `broadcast::targets`), in any window. Ended
@@ -152,7 +168,7 @@ impl App {
             | Origin::Paste(id)
             | Origin::Snippet(id, _)
             | Origin::Plugin(id, _) => match self.any_pane(id) {
-                Some(pane) => (pane.ring.map(|ring| ring.id), Some(id)),
+                Some(pane) => (pane.ring.map(|ring| ring.id), Some(pane)),
                 None => return Vec::new(),
             },
             Origin::InputLine(tab) => match self.any_tab(tab) {
@@ -160,14 +176,23 @@ impl App {
                 None => return Vec::new(),
             },
         };
-        let scope = ring.map(|ring| self.ring_scope(ring)).unwrap_or_default();
-        broadcast::targets(source, ring.is_some(), &scope)
+        let members: Vec<&Pane> = ring
+            .map(|ring| self.ring_members(ring).collect())
+            .unwrap_or_default();
+        running_targets(source, ring.is_some(), &members)
             .into_iter()
-            .filter(|id| {
-                self.any_pane(*id)
-                    .is_some_and(|pane| pane.status.is_running())
-            })
+            .map(|pane| pane.id)
             .collect()
+    }
+
+    /// What the input line of a tab whose broadcast has the members `members` (see
+    /// `ring_members`) shows: how many panes its input goes to, and how many of those look
+    /// live. It is drawn with every frame, so it does not look at the panes' processes (see
+    /// `looks_live`).
+    pub(crate) fn input_line_counts(&self, members: &[&Pane]) -> (usize, usize) {
+        let targets = running_targets(None, true, members);
+        let live = targets.iter().filter(|pane| self.looks_live(pane)).count();
+        (targets.len(), live)
     }
 
     /// Whether the live host question of some window holds input back for one of `targets`.
@@ -197,18 +222,13 @@ impl App {
     pub(crate) fn set_ring(&mut self, ids: &[PaneId], ring: Option<Ring>) {
         let wanted: HashSet<PaneId> = ids.iter().copied().collect();
         let metrics = self.metrics;
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
-            for tab in &mut win.tabs {
-                let maximised = tab.panes.maximized();
-                for (handle, pane) in tab.panes.iter_mut() {
-                    if !wanted.contains(&pane.id) || pane.ring == ring {
-                        continue;
-                    }
-                    let shown = maximised == Some(*handle);
-                    let had_strip = pane.has_strip(pane.ring.is_some() || shown);
-                    pane.ring = ring;
-                    pane.strip_changed(had_strip, ring.is_some() || shown, metrics);
+        for tab in windows::all_tabs_mut(&mut self.w, &mut self.parked) {
+            let maximised = tab.panes.maximized();
+            for (handle, pane) in tab.panes.iter_mut() {
+                if !wanted.contains(&pane.id) || pane.ring == ring {
+                    continue;
                 }
+                pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.ring = ring);
             }
         }
         self.prune_input_lines();
@@ -248,7 +268,7 @@ impl App {
             self.ring_patterns.retain(|ring, _| alive.contains(ring));
             self.compare_ring_check(|ring| alive.contains(&ring));
         }
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             for tab in &mut win.tabs {
                 if tab.input_line.is_some() && !tab.broadcasting() {
                     tab.input_line = None;
@@ -287,17 +307,6 @@ impl App {
         self.pane_facts(tab, pane).live
     }
 
-    /// How many of `targets` (in any window) look live, for the input line. It is drawn with
-    /// every frame, so it does not look at the panes' processes: opened for a live host, or
-    /// its host or the host its prompt shows matches the live pattern.
-    pub(crate) fn live_targets(&self, targets: &[PaneId]) -> usize {
-        targets
-            .iter()
-            .filter_map(|id| self.any_pane(*id))
-            .filter(|pane| self.looks_live(pane))
-            .count()
-    }
-
     /// Whether `pane` looks live without asking its processes: it was opened for a live host,
     /// or its host or the host its prompt shows matches the live pattern.
     fn looks_live(&self, pane: &Pane) -> bool {
@@ -325,13 +334,9 @@ impl App {
     /// a live host. Reads `/proc`: asked only when a dangerous command was found.
     fn runs_live_connection(&self, pane: &Pane) -> bool {
         pane.host.is_none()
-            && pane
-                .session
-                .foreground_command()
-                .and_then(|argv| crate::picker::seen_connection(&argv))
-                .is_some_and(|seen| {
-                    guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
-                })
+            && pane.foreground_connection().is_some_and(|seen| {
+                guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
+            })
     }
 
     /// What the pattern filter of the selection knows about `pane` (of `tab`).
@@ -349,37 +354,31 @@ impl App {
     /// Every pane of every window as the selection lists it; checked: the receiving members
     /// of `ring`.
     fn pick_rows(&self, ring: Option<RingId>) -> Vec<PickRow> {
+        // The place is worked out once per tab.
+        let mut place = (None, String::new());
         let mut rows = Vec::new();
-        for key in self.window_keys() {
-            let Some(win) = self.win(key) else {
-                continue;
-            };
-            for tab in &win.tabs {
-                let place = self.place_label(key, tab);
-                for handle in session_state::leaf_handles(tab.panes.layout()) {
-                    let Some(pane) = tab.panes.get(handle) else {
-                        continue;
-                    };
-                    let facts = self.pane_facts(tab, pane);
-                    let user_host = pane
-                        .prompt
-                        .current()
-                        .map(crate::userhost::Identity::label)
-                        .or_else(|| facts.hosts.first().cloned())
-                        .unwrap_or_default();
-                    let member = ring.is_some_and(|ring| {
-                        pane.ring.is_some_and(|own| own.id == ring) && !pane.broadcast_excluded
-                    });
-                    rows.push(PickRow {
-                        pane: pane.id,
-                        place: place.clone(),
-                        name: urlhost::truncate_middle(&facts.name, LABEL_CHARS),
-                        user_host,
-                        facts,
-                        checked: member,
-                    });
-                }
+        for (key, tab, pane) in self.panes_in_display_order() {
+            if place.0 != Some(tab.id) {
+                place = (Some(tab.id), self.place_label(key, tab));
             }
+            let facts = self.pane_facts(tab, pane);
+            let user_host = pane
+                .prompt
+                .current()
+                .map(crate::userhost::Identity::label)
+                .or_else(|| facts.hosts.first().cloned())
+                .unwrap_or_default();
+            let member = ring.is_some_and(|ring| {
+                pane.ring.is_some_and(|own| own.id == ring) && !pane.broadcast_excluded
+            });
+            rows.push(PickRow {
+                pane: pane.id,
+                place: place.1.clone(),
+                name: urlhost::truncate_middle(&facts.name, LABEL_CHARS),
+                user_host,
+                facts,
+                checked: member,
+            });
         }
         rows
     }
@@ -515,7 +514,7 @@ impl App {
     /// Click mode starts (it replaces an open selection card): every pane of every window
     /// takes a click to choose it; `clicks` holds those chosen already.
     pub(crate) fn start_click_mode(&mut self, clicks: Clicks) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.broadcast_pick = None;
             win.broadcast_menu = None;
             win.menu = None;
@@ -648,20 +647,9 @@ impl App {
 
     /// Every pane of every window with what the filters know about it, in display order.
     pub(crate) fn all_facts(&self) -> Vec<(PaneId, Facts)> {
-        let mut out = Vec::new();
-        for key in self.window_keys() {
-            let Some(win) = self.win(key) else {
-                continue;
-            };
-            for tab in &win.tabs {
-                for handle in session_state::leaf_handles(tab.panes.layout()) {
-                    if let Some(pane) = tab.panes.get(handle) {
-                        out.push((pane.id, self.pane_facts(tab, pane)));
-                    }
-                }
-            }
-        }
-        out
+        self.panes_in_display_order()
+            .map(|(_, tab, pane)| (pane.id, self.pane_facts(tab, pane)))
+            .collect()
     }
 
     /// The saved selections as the broadcast menu lists them: how many open panes each
@@ -736,19 +724,13 @@ impl App {
     /// member and the patterns typed for it.
     fn open_save_card(&mut self, ring: RingId) -> Task<Message> {
         let patterns = self.ring_patterns.get(&ring).cloned().unwrap_or_default();
-        let members: HashSet<PaneId> = self
-            .ring_scope(ring)
-            .into_iter()
-            .filter(|(_, excluded)| !excluded)
-            .map(|(pane, _)| pane)
-            .collect();
         let mut hosts: Vec<String> = Vec::new();
         let mut left_out = 0;
-        for (_, facts) in self
-            .all_facts()
-            .into_iter()
-            .filter(|(pane, _)| members.contains(pane))
-        {
+        // Only the receiving members are looked at (`pane_facts` may read /proc).
+        for (_, tab, pane) in self.panes_in_display_order().filter(|(_, _, pane)| {
+            pane.ring.is_some_and(|own| own.id == ring) && !pane.broadcast_excluded
+        }) {
+            let facts = self.pane_facts(tab, pane);
             match facts
                 .hosts
                 .first()
@@ -849,7 +831,7 @@ impl App {
     /// The saved selections changed (saved, edited in the settings, the file changed): the
     /// open broadcast menus (whose rows count them) close, the settings page shows the list.
     fn selections_changed(&mut self) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.broadcast_menu = None;
         }
         if let Some(dialog) = &mut self.settings_dialog {
@@ -894,7 +876,7 @@ impl App {
                 if let Some(error) = self.broadcast_history.clear() {
                     self.add_notice(error);
                 }
-                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                for win in self.windows_mut() {
                     win.broadcast_menu = None;
                 }
             }
@@ -966,17 +948,10 @@ impl App {
         self.broadcast_history
             .entries()
             .take(broadcast_menu::MAX_RECENT_ROWS)
-            .map(|entry| {
-                let line = cleantext::one_line(&entry.command);
-                let mut label: String = line.chars().take(COMMAND_CHARS).collect();
-                if line.chars().count() > COMMAND_CHARS {
-                    label.push('…');
-                }
-                broadcast_menu::Recent {
-                    label,
-                    detail: Self::history_detail(entry),
-                    seq: entry.seq,
-                }
+            .map(|entry| broadcast_menu::Recent {
+                label: cleantext::one_line_max(&entry.command, COMMAND_CHARS),
+                detail: Self::history_detail(entry),
+                seq: entry.seq,
             })
             .collect()
     }
@@ -1046,30 +1021,16 @@ impl App {
 
     /// The members of the ring `ring` as the broadcast menu lists them.
     fn menu_members(&self, ring: RingId) -> Vec<broadcast_menu::Member> {
-        let mut members = Vec::new();
-        for key in self.window_keys() {
-            let Some(win) = self.win(key) else {
-                continue;
-            };
-            for tab in &win.tabs {
-                for handle in session_state::leaf_handles(tab.panes.layout()) {
-                    let Some(pane) = tab.panes.get(handle) else {
-                        continue;
-                    };
-                    if pane.ring.is_none_or(|own| own.id != ring) {
-                        continue;
-                    }
-                    members.push(broadcast_menu::Member {
-                        pane: pane.id,
-                        label: member_label(pane),
-                        detail: self.place_label(key, tab),
-                        live: self.shows_live(tab, pane),
-                        excluded: pane.broadcast_excluded,
-                    });
-                }
-            }
-        }
-        members
+        self.panes_in_display_order()
+            .filter(|(_, _, pane)| pane.ring.is_some_and(|own| own.id == ring))
+            .map(|(key, tab, pane)| broadcast_menu::Member {
+                pane: pane.id,
+                label: member_label(pane),
+                detail: self.place_label(key, tab),
+                live: self.shows_live(tab, pane),
+                excluded: pane.broadcast_excluded,
+            })
+            .collect()
     }
 
     /// What the broadcast menu of the visible tab shows, and the broadcast it is about.
@@ -1092,7 +1053,7 @@ impl App {
                 Vec::new()
             },
             recent: self.menu_recent(),
-            result: ring.is_some() && ring == self.compare.ring && self.compare.any(),
+            result: self.compare.has_result_for(ring),
         };
         (context, ring)
     }
@@ -1750,9 +1711,12 @@ mod tests {
         assert!(!pane.live && pane.host.is_none());
         assert!(app.guard_live(pane));
         assert!(!app.guard_live(app.any_pane(ids[1]).unwrap()));
-        let tab = app.tab().id;
-        let targets = app.input_targets(Origin::InputLine(tab));
-        assert_eq!(app.live_targets(&targets), 1, "the input bar says 1 live");
+        let members: Vec<&Pane> = app.ring_members(app.tab().ring().unwrap()).collect();
+        assert_eq!(
+            app.input_line_counts(&members).1,
+            1,
+            "the input bar says 1 live"
+        );
         // The guard agrees with the red count: the input line asks.
         submit(&mut app, "rm -rf /tmp/patina-guard-prompt");
         let pending = app.w.pending_run.clone().expect("asks first");
@@ -1777,9 +1741,12 @@ mod tests {
         live.live = true;
         live.host = Some("dns-live-02".into());
         let _ = app.toggle_input_line();
-        let tab = app.tab().id;
-        let targets = app.input_targets(Origin::InputLine(tab));
-        assert_eq!(app.live_targets(&targets), 1, "the input bar says 1 live");
+        let members: Vec<&Pane> = app.ring_members(app.tab().ring().unwrap()).collect();
+        assert_eq!(
+            app.input_line_counts(&members).1,
+            1,
+            "the input bar says 1 live"
+        );
         let line = "echo lw-$((5*5)); rm -rf /tmp/patina-guard-none";
         send_line(&mut app, line);
         let pending = app

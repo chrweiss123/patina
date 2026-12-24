@@ -105,54 +105,14 @@ impl State {
     }
 }
 
-/// One line, at most `max` characters, without hidden characters.
-fn short(raw: &str, max: usize) -> String {
-    let line = cleantext::one_line(raw);
-    let mut shown: String = line.chars().take(max).collect();
-    if line.chars().count() > max {
-        shown.push('…');
-    }
-    shown
-}
-
-/// A pill that is a button (a pane's chip, a pane's mark).
-pub fn pill_button<'a, M: Clone + 'a>(label: String, kind: PillKind, message: M) -> Element<'a, M> {
-    button(
-        text(label)
-            .size(dim::font_caption())
-            .font(fonts::UI_SEMIBOLD)
-            .wrapping(text::Wrapping::None),
-    )
-    .padding(theme::pill_padding())
-    .on_press(message)
-    .style(move |_theme, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (background, text_color) = theme::pill_colors(kind);
-        let background = if hovered {
-            Color {
-                a: (background.a * 1.7).min(1.0),
-                ..background
-            }
-        } else {
-            background
-        };
-        button::Style {
-            background: Some(background.into()),
-            text_color,
-            border: iced::Border {
-                radius: dim::radius_pill().into(),
-                ..iced::Border::default()
-            },
-            ..button::Style::default()
-        }
-    })
-    .into()
-}
-
 fn chips<'a>(members: &'a [Member], kind: PillKind) -> Element<'a, Msg> {
-    row(members
-        .iter()
-        .map(|member| pill_button(short(&member.label, 40), kind, Msg::Jump(member.pane))))
+    row(members.iter().map(|member| {
+        overlay::pill_button(
+            cleantext::one_line_max(&member.label, 40),
+            kind,
+            Msg::Jump(member.pane),
+        )
+    }))
     .spacing(dim::space_s())
     .wrap()
     .vertical_spacing(dim::space_s())
@@ -363,7 +323,7 @@ fn panel<'a>(
         overlay::title_sized(
             fill(
                 tr("Result of “{command}”"),
-                &[("command", &short(command, TITLE_CHARS))]
+                &[("command", &cleantext::one_line_max(command, TITLE_CHARS))]
             ),
             dim::scaled(17.0)
         ),

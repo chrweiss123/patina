@@ -531,15 +531,6 @@ struct Tab {
 }
 
 impl Tab {
-    /// Whether the header row of `handle` shows a pill besides its own: the broadcast pill of
-    /// a ring member, or the pill of the maximised pane.
-    fn pills_for(&self, handle: pane_grid::Pane) -> bool {
-        self.panes
-            .get(handle)
-            .is_some_and(|pane| pane.ring.is_some())
-            || self.panes.maximized() == Some(handle)
-    }
-
     /// Whether a pane of the tab takes part in a broadcast.
     fn broadcasting(&self) -> bool {
         self.panes.iter().any(|(_, pane)| pane.ring.is_some())
@@ -551,12 +542,15 @@ impl Tab {
         self.panes
             .get(self.focus)
             .and_then(|pane| pane.ring)
-            .or_else(|| {
-                session_state::leaf_handles(self.panes.layout())
-                    .into_iter()
-                    .find_map(|handle| self.panes.get(handle).and_then(|pane| pane.ring))
-            })
+            .or_else(|| self.ordered_panes().find_map(|pane| pane.ring))
             .map(|ring| ring.id)
+    }
+
+    /// The panes in layout order.
+    fn ordered_panes(&self) -> impl Iterator<Item = &Pane> {
+        session_state::leaf_handles(self.panes.layout())
+            .into_iter()
+            .filter_map(|handle| self.panes.get(handle))
     }
 
     fn new(id: TabId, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Self {
@@ -2216,9 +2210,8 @@ impl App {
         // The "maximised" pill adds or removes the header row of unnamed panes.
         for handle in [before, after].into_iter().flatten() {
             if let Some(pane) = tab.panes.get_mut(handle) {
-                let broadcasting = pane.ring.is_some();
-                let had_strip = pane.has_strip(broadcasting || before == Some(handle));
-                pane.strip_changed(had_strip, broadcasting || after == Some(handle), metrics);
+                let had_strip = pane.has_strip(before == Some(handle));
+                pane.strip_changed(had_strip, after == Some(handle), metrics);
             }
         }
         tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
@@ -2604,6 +2597,29 @@ impl App {
     /// current one (a focus operation reaches the fields of every window).
     fn takes_text_focus(&self) -> bool {
         self.w.key == self.current
+    }
+
+    /// Takes the keyboard focus from the text fields, when the acting window may (see
+    /// `takes_text_focus`): fields of a window in the background have no focus to give away.
+    fn release_if_text_focused(&self) -> Task<Message> {
+        if self.takes_text_focus() {
+            focus::release_text()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Before a card or question opens over the acting window: its menus, a tab drag, the tab
+    /// rename (applied), the palette, the search in all panes and the host picker close.
+    fn close_for_card(&mut self) {
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.tab_menu = None;
+        self.w.tab_drag = None;
+        self.finish_tab_rename(true);
+        self.w.palette = None;
+        self.w.all_search = None;
+        self.w.picker = None;
     }
 
     /// The smallest window size follows the interface scale (the header bar needs
@@ -2993,7 +3009,7 @@ impl App {
                 } else {
                     None
                 };
-                let pills = self.w.tabs[index].pills_for(handle);
+                let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
                 let show_user_host = self.settings.terminal.highlight_user_host;
                 let tab_progress = self.settings.extras.tab_progress;
                 let metrics = self.metrics;
@@ -3023,7 +3039,7 @@ impl App {
                         // too, see `done_notice.rs`.)
                         if show_user_host {
                             if index == self.w.active || pane.done_watch.is_some() {
-                                pane.follow_prompt(pills, metrics);
+                                pane.follow_prompt(maximised, metrics);
                             } else {
                                 pane.prompt_due = true;
                             }
@@ -3057,12 +3073,7 @@ impl App {
                             })
                             .collect();
                         if let Some(duration) = prompt_back {
-                            let ended = done_notice::Ended {
-                                exit: None,
-                                duration,
-                                source: done_notice::Source::Prompt,
-                            };
-                            self.long_command_ended(pane_id, ended, None);
+                            self.prompt_ended(pane_id, duration);
                         }
                         if !finished.is_empty() {
                             return Task::batch(finished);
@@ -4805,15 +4816,13 @@ impl App {
             let _ = self.update_search(id, SearchMsg::Close);
         }
         let metrics = self.metrics;
-        let broadcasting = self.tab().pills_for(self.tab().focus);
-        let pane = self.focused_mut();
-        let had_strip = pane.has_strip(broadcasting);
-        let rename = pane
-            .rename
-            .get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
-        let focus = iced::widget::operation::focus(rename.id.clone());
-        pane.strip_changed(had_strip, broadcasting, metrics);
-        focus
+        let maximised = self.tab().panes.maximized() == Some(self.tab().focus);
+        self.focused_mut().change_strip(maximised, metrics, |pane| {
+            let rename = pane
+                .rename
+                .get_or_insert_with(|| RenameState::new(pane.name.as_deref()));
+            iced::widget::operation::focus(rename.id.clone())
+        })
     }
 
     /// Keys of the rename input; `None` if the key does not belong to it.
@@ -4854,20 +4863,20 @@ impl App {
     /// (empty text clears the name).
     fn finish_rename(&mut self, id: PaneId, apply: bool) {
         let metrics = self.metrics;
-        let broadcasting = self
+        let maximised = self
             .locate(id)
-            .is_some_and(|(index, handle)| self.w.tabs[index].pills_for(handle));
+            .is_some_and(|(index, handle)| self.w.tabs[index].panes.maximized() == Some(handle));
         let Some(pane) = self.pane_mut(id) else {
             return;
         };
-        let had_strip = pane.has_strip(broadcasting);
+        let had_strip = pane.has_strip(maximised);
         let Some(rename) = pane.rename.take() else {
             return;
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
         }
-        pane.strip_changed(had_strip, broadcasting, metrics);
+        pane.strip_changed(had_strip, maximised, metrics);
     }
 
     /// The rename input only lives in the focused pane of the visible tab; it is applied
@@ -5113,7 +5122,7 @@ impl App {
             .map(move |event| Message::View(id, event));
             // The header row (pills, name) only exists with a name, a live mark, a
             // broadcast or while renaming; the canvas shrinks by it.
-            let canvas: Element<'_, Message> = if pane.has_strip(pane.ring.is_some() || maximized) {
+            let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
                 let broadcast = pane.ring.is_some().then(|| {
                     let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
                         .map(Message::Broadcast);
@@ -5296,6 +5305,9 @@ impl App {
         } else {
             grid
         };
+        // The members of the visible tab's broadcast, walked once for the input line and the
+        // header bar.
+        let members: Option<Vec<&Pane>> = tab.ring().map(|ring| self.ring_members(ring).collect());
         // The input line, or click mode's bar in its place.
         let bar: Option<Element<'_, Message>> = match &self.pick_click {
             Some(clicks) => Some(
@@ -5307,18 +5319,10 @@ impl App {
                 .as_ref()
                 .filter(|_| tab.broadcasting())
                 .map(|line| {
-                    let targets = self.input_targets(Origin::InputLine(tab.id));
-                    let live = self.live_targets(&targets);
-                    let status = self.compare.status(tab.ring()).map(|status| match status {
-                        compare_app::Status::Collecting { done, total } => {
-                            broadcast::BarStatus::Collecting { done, total }
-                        }
-                        compare_app::Status::Comparing { total } => {
-                            broadcast::BarStatus::Collecting { done: total, total }
-                        }
-                        compare_app::Status::Groups(groups) => broadcast::BarStatus::Groups(groups),
-                    });
-                    Element::from(broadcast::input_bar(line, targets.len(), live, status))
+                    let (targets, live) =
+                        self.input_line_counts(members.as_deref().unwrap_or_default());
+                    let status = self.compare.status(tab.ring());
+                    Element::from(broadcast::input_bar(line, targets, live, status))
                         .map(Message::Broadcast)
                 }),
         };
@@ -5388,12 +5392,12 @@ impl App {
                 bell: tab.bell,
             })
             .collect();
-        let broadcast = tab.ring().map(|ring| {
-            let scope = self.ring_scope(ring);
-            titlebar::BroadcastInfo {
-                targets: scope.iter().filter(|(_, excluded)| !excluded).count(),
-                total: scope.len(),
-            }
+        let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
+            targets: members
+                .iter()
+                .filter(|pane| !pane.broadcast_excluded)
+                .count(),
+            total: members.len(),
         });
         let bar = titlebar::view(
             &Bar {
@@ -6069,8 +6073,7 @@ impl App {
                 let maximised = tab.panes.maximized();
                 for (handle, pane) in tab.panes.iter_mut() {
                     if pane.prompt_due && (index == active || pane.done_watch.is_some()) {
-                        let pills = pane.ring.is_some() || maximised == Some(*handle);
-                        pane.follow_prompt(pills, metrics);
+                        pane.follow_prompt(maximised == Some(*handle), metrics);
                         if let Some(duration) = pane.prompt_back(now) {
                             ended.push((pane.id, duration));
                         }
@@ -6079,12 +6082,7 @@ impl App {
             }
         }
         for (pane, duration) in ended {
-            let ended = done_notice::Ended {
-                exit: None,
-                duration,
-                source: done_notice::Source::Prompt,
-            };
-            self.long_command_ended(pane, ended, None);
+            self.prompt_ended(pane, duration);
         }
     }
 
@@ -6534,14 +6532,7 @@ impl App {
     /// whose shell ended stay in the new one: with a shell that ended in a tab too it asks
     /// about all of them at once, else they get their new shell on its answer.
     fn ask_close(&mut self, mut pending: tabmenu::PendingClose) -> Task<Message> {
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         // The snippet card stays under the question with what was typed (like the host dialog).
         let settings = if self.settings_here() {
             self.close_settings()
@@ -6576,13 +6567,7 @@ impl App {
         // Cancel (the first button) has the focus; Enter keeps everything.
         self.w.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::CloseConfirm);
-        // Fields of a window in the background have no focus to give away.
-        let release = if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        };
-        Task::batch([release, settings])
+        Task::batch([self.release_if_text_focused(), settings])
     }
 
     fn close_confirm_message(&mut self, answer: tabmenu::CloseMsg) -> Task<Message> {
@@ -7276,15 +7261,12 @@ impl App {
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = pane.ring.is_some() || maximised == Some(*handle);
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
                 let live = guard::is_live(host, &pattern);
                 if live != pane.live {
-                    let had_strip = pane.has_strip(broadcasting);
-                    pane.live = live;
-                    pane.strip_changed(had_strip, broadcasting, metrics);
+                    pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.live = live);
                 }
             }
         }
@@ -7300,18 +7282,18 @@ impl App {
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = pane.ring.is_some() || maximised == Some(*handle);
+                let shown = maximised == Some(*handle);
                 if pane.prompt.has_tints() {
                     pane.cache.clear();
                 }
                 if enabled {
-                    pane.follow_prompt(broadcasting, metrics);
+                    pane.follow_prompt(shown, metrics);
                 } else {
-                    let had_strip = pane.has_strip(broadcasting);
+                    let had_strip = pane.has_strip(shown);
                     pane.prompt.clear();
                     pane.done_watch = None;
-                    if had_strip != pane.has_strip(broadcasting) {
-                        pane.strip_changed(had_strip, broadcasting, metrics);
+                    if had_strip != pane.has_strip(shown) {
+                        pane.strip_changed(had_strip, shown, metrics);
                     }
                 }
             }
@@ -7869,10 +7851,7 @@ impl App {
         let mut found = Vec::new();
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut().filter(|(_, pane)| !pane.launched) {
-                let current = pane
-                    .session
-                    .foreground_command()
-                    .and_then(|argv| picker::seen_connection(&argv));
+                let current = pane.foreground_connection();
                 found.extend(picker::connection_to_record(&mut pane.connection, current));
             }
         }
@@ -7981,6 +7960,7 @@ impl App {
             })
             .collect();
         let hosts = self.host_counts(&self.group_action_panes(self.w.active));
+        let ring = self.tab().ring();
         palette_entries::Snapshot {
             keymap: &self.keymap,
             tabs,
@@ -8011,11 +7991,9 @@ impl App {
                 .collect(),
             scheme: self.settings.appearance.scheme,
             broadcast: palette_entries::BroadcastState {
-                on: self.tab().ring().is_some(),
+                on: ring.is_some(),
                 grouped: self.tab().group.is_some(),
-                result: self.tab().ring().is_some()
-                    && self.tab().ring() == self.compare.ring
-                    && self.compare.any(),
+                result: self.compare.has_result_for(ring),
             },
             saved_selections: self
                 .selections
@@ -8524,17 +8502,11 @@ impl App {
         };
         if let Some(host) = &pane.host {
             target.add_host(host);
-        } else if let Some(seen) = pane
-            .session
-            .foreground_command()
-            .and_then(|argv| picker::seen_connection(&argv))
-        {
+        } else if let Some(seen) = pane.foreground_connection() {
             target.add_host(&seen.host);
         }
-        if let Some(identity) = pane.prompt.current() {
-            if !snippet_scope::is_local_name(&identity.host, snippet_scope::local_hostname()) {
-                target.add_host(&identity.host);
-            }
+        if let Some(host) = pane.prompt_remote_host() {
+            target.add_host(host);
         }
         target
     }
@@ -8660,12 +8632,13 @@ impl App {
     ) -> Option<R> {
         let metrics = self.metrics;
         let (index, handle) = self.locate(id)?;
-        let broadcasting = self.w.tabs[index].pills_for(handle);
-        let pane = self.w.tabs[index].panes.get_mut(handle)?;
-        let had_strip = pane.has_strip(broadcasting);
-        let result = change(pane);
-        pane.strip_changed(had_strip, broadcasting, metrics);
-        Some(result)
+        let panes = &mut self.w.tabs[index].panes;
+        let maximised = panes.maximized() == Some(handle);
+        Some(
+            panes
+                .get_mut(handle)?
+                .change_strip(maximised, metrics, change),
+        )
     }
 
     fn toggle_recording(&mut self, id: PaneId) -> Task<Message> {
@@ -9270,6 +9243,22 @@ impl Pane {
             .filter(|host| !host.is_empty())
     }
 
+    /// The ssh/tsh connection its shell runs in the foreground right now (two small reads in
+    /// /proc).
+    fn foreground_connection(&self) -> Option<picker::Seen> {
+        self.session
+            .foreground_command()
+            .and_then(|argv| picker::seen_connection(&argv))
+    }
+
+    /// The host its newest prompt shows, unless that is this computer.
+    fn prompt_remote_host(&self) -> Option<&str> {
+        self.prompt
+            .current()
+            .map(|identity| identity.host.as_str())
+            .filter(|host| !snippet_scope::is_local_name(host, snippet_scope::local_hostname()))
+    }
+
     fn new(id: PaneId, session: Session) -> Self {
         Self {
             id,
@@ -9311,30 +9300,46 @@ impl Pane {
 
     /// Whether the header row above the canvas is shown: with a name or while
     /// renaming, for a live pane (its mark), while its output is recorded (the "REC"
-    /// pill), while its tab `broadcasting` (the broadcast pill), once a prompt
-    /// showed a `user@host` (it stays, so the terminal does not change size with every prompt),
-    /// and while its host has a note.
-    fn has_strip(&self, broadcasting: bool) -> bool {
+    /// pill), while it takes part in a broadcast (the broadcast pill), while it is the
+    /// `maximised` pane of its tab (that pill), once a prompt showed a `user@host` (it
+    /// stays, so the terminal does not change size with every prompt), and while its host
+    /// has a note.
+    fn has_strip(&self, maximised: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
             || self.live
             || self.session.is_recording()
-            || broadcasting
+            || self.ring.is_some()
+            || maximised
             || self.prompt.header_row()
             || self.note.is_some()
+    }
+
+    /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which
+    /// may add or remove its header row, and adapts the terminal's size to that.
+    fn change_strip<R>(
+        &mut self,
+        maximised: bool,
+        metrics: CellMetrics,
+        change: impl FnOnce(&mut Pane) -> R,
+    ) -> R {
+        let had_strip = self.has_strip(maximised);
+        let result = change(self);
+        self.strip_changed(had_strip, maximised, metrics);
+        result
     }
 
     /// Looks at the newest prompt after output (see `userhost.rs`); a changed label or pill
     /// redraws, and the first `user@host` brings the header row.
     /// The GUI never waits for the terminal here: while the PTY thread holds it, the look is
     /// left for later (`prompt_due`).
-    fn follow_prompt(&mut self, broadcasting: bool, metrics: CellMetrics) {
-        let had_strip = self.has_strip(broadcasting);
+    fn follow_prompt(&mut self, maximised: bool, metrics: CellMetrics) {
+        let had_strip = self.has_strip(maximised);
         if self.look_at_prompt() {
             self.cache.clear();
         }
-        if had_strip != self.has_strip(broadcasting) {
-            self.strip_changed(had_strip, broadcasting, metrics);
+        if had_strip != self.has_strip(maximised) {
+            self.strip_changed(had_strip, maximised, metrics);
             // The new row resized the grid (see `resize_grid`); a look the busy terminal
             // put off is made now.
             if self.prompt_due {
@@ -9364,15 +9369,13 @@ impl Pane {
         self.prompt.refresh(&term, self.session.blocks())
     }
 
-    /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(broadcasting)`
+    /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(maximised)`
     /// says): the drawing area changes by its height. The canvas reports the exact size
     /// on the next draw; adapting right away keeps the shell's size correct without waiting for that.
-    fn strip_changed(&mut self, had_strip: bool, broadcasting: bool, metrics: CellMetrics) {
+    fn strip_changed(&mut self, had_strip: bool, maximised: bool, metrics: CellMetrics) {
         let metrics = self.metrics(metrics);
         self.cache.clear();
-        if had_strip == self.has_strip(broadcasting)
-            || self.area.width < 1.0
-            || self.area.height < 1.0
+        if had_strip == self.has_strip(maximised) || self.area.width < 1.0 || self.area.height < 1.0
         {
             return;
         }
@@ -15571,7 +15574,7 @@ mod tests {
         let before = tab_panes(&app, 0);
         chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), Some(focus));
-        assert!(app.focused().has_strip(false) || app.tab().pills_for(focus));
+        assert!(app.focused().has_strip(true));
         // Layout, focus and the sessions are untouched.
         assert_eq!(tab_panes(&app, 0), before);
         assert_eq!(app.tab().focus, focus);

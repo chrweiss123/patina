@@ -10,8 +10,8 @@
 //! border, input line, paste confirmation). `main.rs` keeps the state; the ring
 //! bookkeeping across windows is in `broadcast_app.rs`.
 
-use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Background, Border, Color, Element, Length, Padding};
+use iced::widget::{column, container, row, text, text_input};
+use iced::{Element, Length, Padding};
 
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
@@ -190,37 +190,7 @@ pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
     } else {
         PillKind::Copper
     };
-    button(
-        text(label)
-            .size(theme::dim::font_caption())
-            .font(fonts::UI_SEMIBOLD),
-    )
-    .padding(theme::pill_padding())
-    .on_press(Msg::TogglePane(pane))
-    .style(move |_theme, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (background, text_color) = theme::pill_colors(kind);
-        // Hovering strengthens the fill a little, so the pill reads as a button.
-        let background = if hovered {
-            Color {
-                a: (background.a * 1.7).min(1.0),
-                ..background
-            }
-        } else {
-            background
-        };
-        button::Style {
-            background: Some(Background::Color(background)),
-            text_color,
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: theme::dim::radius_pill().into(),
-            },
-            ..button::Style::default()
-        }
-    })
-    .into()
+    overlay::pill_button(label, kind, Msg::TogglePane(pane))
 }
 
 /// The input line row at the bottom of a broadcasting tab: a copper-bordered

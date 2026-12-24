@@ -258,9 +258,15 @@ impl History {
     }
 
     fn push_back(&mut self, mut entry: Entry) {
-        entry.seq = self.next_seq;
-        self.next_seq += 1;
+        entry.seq = self.next_seq();
         self.entries.push_back(entry);
+    }
+
+    /// The number of the next entry (counted on).
+    fn next_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        seq
     }
 
     /// How many entries are kept.
@@ -317,8 +323,7 @@ impl History {
         {
             self.entries.pop_front();
         }
-        entry.seq = self.next_seq;
-        self.next_seq += 1;
+        entry.seq = self.next_seq();
         self.entries.push_front(entry);
         self.entries.truncate(self.cap());
         (true, self.save())
@@ -366,22 +371,20 @@ impl History {
         if !tidy {
             return None;
         }
-        let path = self.path.clone()?;
-        remove(&path).err().map(|err| {
-            log::warn!("could not delete the broadcast history file: {err}");
-            fill(
-                tr("The broadcast history file could not be deleted: {error}"),
-                &[("error", &err)],
-            )
-        })
+        self.delete_file()
     }
 
     /// Forgets every entry, and deletes the file.
     pub fn clear(&mut self) -> Option<String> {
         self.entries.clear();
         self.failed = false;
-        let path = self.path.clone()?;
-        remove(&path).err().map(|err| {
+        self.delete_file()
+    }
+
+    /// Deletes the file (if there is one); an error to show if that failed.
+    fn delete_file(&self) -> Option<String> {
+        let path = self.path.as_ref()?;
+        remove(path).err().map(|err| {
             log::warn!("could not delete the broadcast history file: {err}");
             fill(
                 tr("The broadcast history file could not be deleted: {error}"),

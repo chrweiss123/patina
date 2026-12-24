@@ -15,9 +15,7 @@ use crate::failures::{self, PaneState};
 use crate::group::{GroupAction, GroupId, PendingGroup};
 use crate::session::{PaneId, Session};
 use crate::tabmenu::CloseMsg;
-use crate::{
-    cell_pixels, connection, focus, grid_size_of, guard, session_state, App, Message, Pane,
-};
+use crate::{cell_pixels, connection, focus, grid_size_of, guard, App, Message, Pane};
 
 /// How many of some host panes run, and what the others are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,31 +48,18 @@ impl App {
             return Vec::new();
         };
         let group = tab.group.as_ref().map(|tag| tag.id);
-        let acting = self.w.key;
-        let mut ids = Vec::new();
-        for key in self.window_keys() {
-            let Some(win) = self.win(key) else {
-                continue;
-            };
-            for (number, tab) in win.tabs.iter().enumerate() {
+        // Tab ids are unique across windows.
+        let own = tab.id;
+        self.panes_in_display_order()
+            .filter(|(_, tab, pane)| {
                 let in_scope = match group {
                     Some(id) => tab.group.as_ref().is_some_and(|tag| tag.id == id),
-                    None => key == acting && number == index,
+                    None => tab.id == own,
                 };
-                if !in_scope {
-                    continue;
-                }
-                let panes = &tab.panes;
-                ids.extend(
-                    session_state::leaf_handles(panes.layout())
-                        .into_iter()
-                        .filter_map(|handle| panes.get(handle))
-                        .filter(|pane| keep(pane))
-                        .map(|pane| pane.id),
-                );
-            }
-        }
-        ids
+                in_scope && keep(pane)
+            })
+            .map(|(_, _, pane)| pane.id)
+            .collect()
     }
 
     /// What the host panes `ids` (of any window) are doing now.
@@ -136,21 +121,10 @@ impl App {
     /// focus, in the question's own ring). Menus and the cards that take typing close first;
     /// fields under it lose the keyboard focus, so nothing typed now lands in them.
     fn ask_group(&mut self, pending: PendingGroup) -> Task<Message> {
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         self.w.pending_group = Some(pending);
         focus::clear(focus::Scope::GroupConfirm);
-        if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        }
+        self.release_if_text_focused()
     }
 
     /// The answer to the question: Confirm carries out the action on the panes that still
@@ -244,22 +218,11 @@ impl App {
             .and_then(|index| self.w.tabs.get(index))
             .and_then(|tab| tab.group.as_ref())
             .map(|tag| (tag.id, tag.name.clone()));
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.tab_menu = None;
-        self.w.tab_drag = None;
-        self.finish_tab_rename(true);
-        self.w.palette = None;
-        self.w.all_search = None;
-        self.w.picker = None;
+        self.close_for_card();
         self.w.input_line_focused = false;
         focus::clear(focus::Scope::Failures);
         self.w.failures = Some(failures::State::new(group));
-        if self.takes_text_focus() {
-            focus::release_text()
-        } else {
-            Task::none()
-        }
+        self.release_if_text_focused()
     }
 
     /// The listed failures (of `group`, or all), newest first, with what their panes do now.
@@ -352,7 +315,7 @@ mod tests {
 
     use super::*;
     use crate::session::GridSize;
-    use crate::{group, hosts, tabmenu, Tab, TermEvent};
+    use crate::{group, hosts, session_state, tabmenu, Tab, TermEvent};
 
     fn app() -> App {
         App::with_shell(Some(crate::test_env::shell())).0

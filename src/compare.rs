@@ -1020,11 +1020,7 @@ fn first_lines(text: &str, count: usize) -> &str {
 }
 
 fn excerpt_line(line: &str) -> String {
-    let mut shown: String = line.chars().take(EXCERPT_CHARS).collect();
-    if line.chars().count() > EXCERPT_CHARS {
-        shown.push('…');
-    }
-    shown
+    crate::cleantext::ellipsize_after(line, EXCERPT_CHARS)
 }
 
 /// The first line (from 1) where a text differs from the reference, both as keys with own
@@ -1047,14 +1043,6 @@ fn first_difference(reference: &[String; 2], keys: &[String; 2]) -> usize {
 // ---------------------------------------------------------------------------
 
 /// "1 pane" / "{count} panes".
-pub fn panes_text(count: usize) -> String {
-    if count == 1 {
-        tr("1 pane").to_owned()
-    } else {
-        fill(tr("{count} panes"), &[("count", &count.to_string())])
-    }
-}
-
 /// The heading of a group: "A · 3 panes · Reference" / "B · 1 pane · differs from line 2 on".
 pub fn group_heading(group: &Group) -> String {
     let what = match group.first_diff {
@@ -1067,7 +1055,7 @@ pub fn group_heading(group: &Group) -> String {
     format!(
         "{} · {} · {what}",
         group.letter,
-        panes_text(group.members.len())
+        crate::layouts::panes_text(group.members.len())
     )
 }
 
@@ -1262,12 +1250,7 @@ pub fn report_markdown(outcome: &Outcome, hosts_only: bool) -> String {
         let lines: Vec<String> = outcome
             .command
             .lines()
-            .map(|line| {
-                line.chars()
-                    .map(|c| if c == '\t' { ' ' } else { c })
-                    .filter(|c| !crate::cleantext::is_hidden(*c))
-                    .collect()
-            })
+            .map(|line| crate::cleantext::screen_line(line).collect())
             .collect();
         let block = crate::copyfmt::markdown_block(&lines.join("\n"), "");
         for line in block.lines() {

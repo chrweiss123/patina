@@ -50,20 +50,17 @@ impl App {
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let broadcasting = pane.ring.is_some() || maximised == Some(*handle);
                 let note = pane
                     .host
                     .as_deref()
                     .and_then(|host| notes.get(host))
                     .map(str::to_owned);
                 if note != pane.note {
-                    let had_strip = pane.has_strip(broadcasting);
-                    pane.note = note;
-                    pane.strip_changed(had_strip, broadcasting, metrics);
+                    pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.note = note);
                 }
             }
         }
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             if let Some(picker) = &mut win.picker {
                 picker.set_notes(Arc::clone(&notes));
             }

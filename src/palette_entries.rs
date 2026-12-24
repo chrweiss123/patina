@@ -357,12 +357,7 @@ pub struct TabState {
 /// Text made harmless for a single line: control and bidirectional formatting
 /// characters removed, white space collapsed, at most 80 characters.
 pub fn plain(raw: &str) -> String {
-    let joined = crate::cleantext::one_line(raw);
-    let mut shown: String = joined.chars().take(MAX_SHOWN_CHARS).collect();
-    if joined.chars().count() > MAX_SHOWN_CHARS {
-        shown.push('…');
-    }
-    shown
+    crate::cleantext::one_line_max(raw, MAX_SHOWN_CHARS)
 }
 
 /// Why an action is not offered right now, as a rule on the snapshot.
