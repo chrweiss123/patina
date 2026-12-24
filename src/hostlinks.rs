@@ -69,7 +69,9 @@ fn ends_before(c: Option<char>) -> bool {
     c.is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '\\' | '@')))
 }
 
-/// All hosts in `chars`: sorted, not overlapping, none inside a URL.
+/// All hosts in `chars`: sorted, not overlapping, none inside a URL (the program asks
+/// [`link_or_host_at`]).
+#[cfg(any(test, fuzzing))]
 pub fn find_hosts(chars: &[char]) -> Vec<HostHit> {
     find_hosts_with(chars, &links::find_url_ranges(chars))
 }
