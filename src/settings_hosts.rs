@@ -332,8 +332,16 @@ impl State {
         };
         self.confirm_delete = None;
         self.editor = None;
-        self.reload_lists();
-        self.reload_notes();
+        match self.read_file() {
+            Ok(file) => {
+                self.show_lists(Ok(file.lists));
+                self.show_notes(Ok(file.notes));
+            }
+            Err(err) => {
+                self.show_lists(Err(err.clone()));
+                self.show_notes(Err(err));
+            }
+        }
         self.notes_notice = None;
     }
 
@@ -570,12 +578,22 @@ impl State {
         }
     }
 
+    /// `hosts.toml` as it is now (nothing in tests).
+    fn read_file(&self) -> Result<lists::HostsFile, String> {
+        match &self.lists_path {
+            Some(path) => lists::load_file(path),
+            None => Ok(lists::HostsFile::default()),
+        }
+    }
+
     /// Reads the notes again; the editor shows them as they are stored.
     fn reload_notes(&mut self) {
-        let stored = match &self.lists_path {
-            Some(path) => lists::load_file(path).map(|file| file.notes),
-            None => Ok(Vec::new()),
-        };
+        let stored = self.read_file().map(|file| file.notes);
+        self.show_notes(stored);
+    }
+
+    /// The editor shows `stored` (the notes as stored, or why they could not be read).
+    fn show_notes(&mut self, stored: Result<Vec<HostNote>, String>) {
         match stored {
             Ok(notes) => {
                 self.notes_error = None;
@@ -599,9 +617,11 @@ impl State {
         if !self.notes_parsed.invalid.is_empty() {
             return;
         }
-        match lists::set_notes(&path, self.notes_parsed.notes.clone()) {
+        // What `set_notes` stores, so the file need not be read again.
+        let notes = lists::clean_notes(self.notes_parsed.notes.clone());
+        match lists::set_notes(&path, notes.clone()) {
             Ok(notice) => {
-                self.reload_notes();
+                self.show_notes(Ok(notes));
                 self.saved_notes = Some(self.notes_stored.clone());
                 self.notes_notice =
                     Some(notice.unwrap_or_else(|| tr("Host notes saved.").to_owned()));
@@ -616,12 +636,13 @@ impl State {
     }
 
     fn reload_lists(&mut self) {
-        let Some(path) = &self.lists_path else {
-            self.lists = Vec::new();
-            self.lists_error = None;
-            return;
-        };
-        match lists::load(path) {
+        let lists = self.read_file().map(|file| file.lists);
+        self.show_lists(lists);
+    }
+
+    /// The page shows `lists` (as stored, or why they could not be read).
+    fn show_lists(&mut self, lists: Result<Vec<HostList>, String>) {
+        match lists {
             Ok(loaded) => {
                 self.lists = loaded;
                 self.lists_error = None;
