@@ -865,6 +865,19 @@ impl App {
         Task::none()
     }
 
+    /// Whether one of `targets` (in any window) waits for a password: its terminal modes say so
+    /// (`Session::echo_hidden`, a local `sudo` or ssh's own prompt), or its cursor row is a
+    /// password prompt (`broadcast_history::asks_secret`, also `sudo` on the far side of ssh).
+    pub(crate) fn waits_for_secret(&self, targets: &[PaneId]) -> bool {
+        targets
+            .iter()
+            .filter_map(|id| self.any_pane(*id))
+            .any(|pane| {
+                pane.session.echo_hidden()
+                    || broadcast_history::asks_secret(&pane.session.cursor_row_text())
+            })
+    }
+
     /// Keeps a command of the input line in the broadcast history, once it reached `reached`
     /// (see `deliver`; `bytes` are what the panes got, Enter at the end).
     pub(crate) fn remember_command(&mut self, reached: &[PaneId], bytes: &[u8]) {
@@ -2246,6 +2259,89 @@ mod tests {
         let _ = app.broadcast_send(b"echo typed\r".to_vec(), Origin::Typed(ids[1]));
         let _ = app.broadcast_send(b"echo pasted\n".to_vec(), Origin::Paste(ids[1]));
         assert_eq!(history(&app).len(), 2);
+    }
+
+    /// Waits until the cursor row of every pane of `ids` reads `row`.
+    fn wait_for_row(app: &App, ids: &[PaneId], row: &str) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            if ids
+                .iter()
+                .all(|id| app.any_pane(*id).unwrap().session.cursor_row_text() == row)
+            {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_line_for_a_password_prompt_is_neither_kept_nor_compared() {
+        let mut app = app();
+        app.settings.broadcast.compare_outputs = true;
+        app.split_focused(Axis::Vertical);
+        let ids = tab_pane_ids(app.tab());
+        let _ = app.toggle_input_line();
+        assert!(wait_for_row(&app, &ids, "$"), "{}", screen(&app, ids[1]));
+        // One pane shows sudo's prompt on the far side of ssh: only its text tells.
+        let session = &app.any_pane(ids[0]).unwrap().session;
+        crate::blocks::tests::feed_session(session, "\r\n[sudo] password for chris: ");
+        assert!(app.waits_for_secret(&ids));
+        assert!(!app.waits_for_secret(&ids[1..]));
+        submit(&mut app, "S3cret-pw");
+        assert!(history(&app).is_empty());
+        assert!(app.compare.run.is_none());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some(""),
+            "it was sent"
+        );
+        // Back at the prompt the next command is kept again.
+        assert!(wait_for_row(&app, &ids, "$"), "{}", screen(&app, ids[0]));
+        submit(&mut app, "echo pw-$((6*7))");
+        assert_eq!(history(&app), ["echo pw-$((6*7))"]);
+    }
+
+    #[test]
+    fn a_program_that_reads_without_echo_counts_as_a_password_prompt() {
+        let mut app = app();
+        let members = vec![crate::group::Member {
+            title: "sudo".to_owned(),
+            program: crate::test_env::sh(),
+            args: vec![
+                "-c".to_owned(),
+                "stty -echo; echo ready-pw; sleep 30".to_owned(),
+            ],
+            live: false,
+            host: None,
+            launch: None,
+        }];
+        let _ = app.open_group(
+            "PW".to_owned(),
+            members,
+            crate::group::DEFAULT_PER_TAB,
+            crate::group::Layout::Distributed,
+            false,
+        );
+        let ids = tab_pane_ids(app.tab());
+        assert_eq!(ids.len(), 1);
+        assert!(wait_for(&app, &ids, "ready-pw"), "{}", screen(&app, ids[0]));
+        let session = &app.any_pane(ids[0]).unwrap().session;
+        // The text says nothing; the terminal modes do (echo off, line editing on).
+        assert!(!broadcast_history::asks_secret(&session.cursor_row_text()));
+        assert!(session.echo_hidden());
+        let _ = app.toggle_input_line();
+        submit(&mut app, "S3cret-pw");
+        assert!(history(&app).is_empty());
+        // A shell at its prompt does not hide what is typed.
+        let plain = self::app();
+        let id = plain.focused().id;
+        assert!(wait_for_row(&plain, &[id], "$"));
+        assert!(!plain.any_pane(id).unwrap().session.echo_hidden());
     }
 
     #[test]

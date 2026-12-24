@@ -997,7 +997,12 @@ The broadcast history keeps the commands you send with the input line, with
 their time and the hosts they went to, never their output. Keystrokes typed
 into panes, pastes and snippets are not kept, and neither is a command that
 starts with a space (as with bash's `ignorespace`) or one that the live host
-question cancelled. "Recent commands" in the broadcast menu shows the five
+question cancelled. A line sent while one of its panes waits for a password
+is the password: it is never kept and its outputs are not compared. Patina
+sees that when the pane's program reads without echo (a local `sudo`, `su`,
+ssh's own prompt) or when the line the cursor stands on asks for one
+(`[sudo] password for chris:`, `web01's password:`, `Enter passphrase…:`,
+also on the far side of ssh, where only that text tells). "Recent commands" in the broadcast menu shows the five
 newest ("uptime · 19:49 · 6 hosts"), the palette all of them ("Broadcast
 history: uptime"). Choosing one puts it into the input line of the tab
 (opening it, and with it a broadcast over the tab, if needed); it is never

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -222,6 +223,10 @@ pub struct Session {
 struct Io {
     notifier: Notifier,
     child_pid: u32,
+    /// A second handle on the PTY's master side, only to read the terminal modes (see
+    /// `echo_hidden`). Closed once the event loop has ended, so it never keeps the PTY open
+    /// after the child (programs that still hold the other side then see the hang-up).
+    master: Mutex<Option<std::fs::File>>,
 }
 
 impl Session {
@@ -289,6 +294,8 @@ impl Session {
         let window_size = window_size(size, cell);
         let pty = tty::new(&pty_options, window_size, id)?;
         let child_pid = pty.child().id();
+        // Without the handle a password prompt is only recognised by its text.
+        let master = pty.file().try_clone().ok();
         images.set_child(child_pid);
         images.set_cell(cell.0, cell.1);
 
@@ -322,6 +329,7 @@ impl Session {
             io: Some(Io {
                 notifier,
                 child_pid,
+                master: Mutex::new(master),
             }),
             wakeup_pending,
             window_size,
@@ -585,6 +593,48 @@ impl Session {
         // before that wake-up (such as `loop_ended`), even when that wake-up was not sent
         // because an earlier one was still pending.
         self.wakeup_pending.swap(false, Ordering::AcqRel);
+        // The loop's end sends a wake-up: the second handle on the PTY goes with it.
+        if self
+            .loop_ended
+            .as_ref()
+            .is_some_and(|ended| ended.load(Ordering::Acquire))
+        {
+            if let Some(io) = &self.io {
+                io.master
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+            }
+        }
+    }
+
+    /// Whether the program in the pane reads a line without showing it, as `sudo`, `su`,
+    /// `passwd` and ssh's own password prompt do: the PTY's modes have echo off but line
+    /// editing (canonical mode) on. A shell with line editing (readline) or a program in raw
+    /// mode (ssh while connected, vim) has both off; for a password prompt on the far side of
+    /// ssh only the prompt's text can tell (see `cursor_row_text`). `false` when the modes
+    /// cannot be read (an idle session, the process ended).
+    pub fn echo_hidden(&self) -> bool {
+        let Some(io) = &self.io else {
+            return false;
+        };
+        let master = io
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(file) = master.as_ref() else {
+            return false;
+        };
+        let mut modes = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: `tcgetattr` on a file descriptor `file` owns and keeps open for the call; it
+        // writes a whole `termios` into `modes` when it returns 0 (on Linux the master side
+        // reports the modes of the PTY).
+        if unsafe { libc::tcgetattr(file.as_raw_fd(), modes.as_mut_ptr()) } != 0 {
+            return false;
+        }
+        // SAFETY: initialised by the successful call above.
+        let modes = unsafe { modes.assume_init() };
+        modes.c_lflag & libc::ECHO == 0 && modes.c_lflag & libc::ICANON != 0
     }
 
     /// The GUI has handled the last bell; the next one may be reported again.
@@ -721,27 +771,23 @@ impl Session {
     /// The text of the row above the text cursor (also in the scrollback), without trailing
     /// blanks; hidden cells as blanks. The first line of a two-line prompt while the shell waits.
     pub fn row_above_cursor(&self) -> Option<String> {
-        use alacritty_terminal::term::cell::Flags;
-
         let term = self.term.lock();
         let grid = term.grid();
         let line = grid.cursor.point.line - 1;
         if line < grid.topmost_line() {
             return None;
         }
-        let row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell> = &grid[line];
-        let text: String = (0..grid.columns())
-            .map(|column| &row[Column(column)])
-            .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
-            .map(|cell| {
-                if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' {
-                    ' '
-                } else {
-                    cell.c
-                }
-            })
-            .collect();
-        Some(text.trim_end().to_owned())
+        Some(row_text(&grid[line], grid.columns()).trim_end().to_owned())
+    }
+
+    /// The text of the cursor's row up to the cursor, without blanks at either end; hidden
+    /// cells as blanks. What a program waiting for input asked ("Password: ").
+    pub fn cursor_row_text(&self) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let point = grid.cursor.point;
+        let columns = point.column.0.min(grid.columns());
+        row_text(&grid[point.line], columns).trim().to_owned()
     }
 
     /// Selected text, `None` if the selection is empty. Hidden cells (SGR 8) are copied as
@@ -869,6 +915,27 @@ impl Session {
         }
         out
     }
+}
+
+/// The first `columns` cells of `row` as text (the halves of wide characters once, hidden and
+/// empty cells as blanks).
+fn row_text(
+    row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>,
+    columns: usize,
+) -> String {
+    use alacritty_terminal::term::cell::Flags;
+
+    (0..columns)
+        .map(|column| &row[Column(column)])
+        .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+        .map(|cell| {
+            if cell.flags.contains(Flags::HIDDEN) || cell.c == '\0' {
+                ' '
+            } else {
+                cell.c
+            }
+        })
+        .collect()
 }
 
 impl Drop for Session {

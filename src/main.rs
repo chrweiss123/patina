@@ -6925,8 +6925,10 @@ impl App {
         let watch_prompts =
             self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
         let now = Instant::now();
+        // A line for a password prompt is the password: it is neither compared nor kept.
+        let secret = input_line && self.waits_for_secret(targets);
         // The comparison of the outputs starts before anything is written.
-        if input_line {
+        if input_line && !secret {
             self.start_compare(targets, bytes, origin);
         }
         let mut reached = Vec::new();
@@ -6986,7 +6988,7 @@ impl App {
             pane.cache.clear();
         }
         // The input line's commands go into the broadcast history once they really went out.
-        if input_line {
+        if input_line && !secret {
             self.remember_command(&reached, bytes);
         }
     }
