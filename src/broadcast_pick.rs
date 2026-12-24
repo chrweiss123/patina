@@ -140,6 +140,9 @@ pub struct State {
     pub editing: Option<RingId>,
     pub filter_id: iced::widget::Id,
     pub view: View,
+    /// A line under the quick filters saying why some panes are checked ("Select only
+    /// outliers" of the comparison).
+    pub note: Option<String>,
 }
 
 impl State {
@@ -155,6 +158,7 @@ impl State {
             editing,
             filter_id: iced::widget::Id::unique(),
             view: View::default(),
+            note: None,
         };
         state.refilter();
         state
@@ -211,6 +215,13 @@ impl State {
     pub fn move_highlight(&mut self, delta: isize) {
         let last = self.shown.len().saturating_sub(1);
         self.highlight = self.highlight.saturating_add_signed(delta).min(last);
+    }
+
+    /// Checks exactly the panes in `panes` (hidden rows included) and unchecks the rest.
+    pub fn check_only(&mut self, panes: &BTreeSet<PaneId>) {
+        for row in &mut self.rows {
+            row.checked = panes.contains(&row.pane);
+        }
     }
 
     /// The checked panes, in list order (hidden rows included).
@@ -487,8 +498,13 @@ impl State {
             ));
         }
         top = top.push(self.quick_filters());
-        // What is left of the card's height goes to the list.
-        let fixed = dim::scaled(if self.rejected > 0 { 232.0 } else { 210.0 });
+        if let Some(note) = &self.note {
+            top = top.push(overlay::hint(note.as_str()));
+        }
+        // What is left of the card's height goes to the list (the note may take two lines).
+        let rejected = if self.rejected > 0 { 22.0 } else { 0.0 };
+        let note = if self.note.is_some() { 40.0 } else { 0.0 };
+        let fixed = dim::scaled(210.0 + rejected + note);
         let list_height = (size.height - fixed).max(row_pitch());
         let content = column![
             container(top).padding(Padding {
@@ -703,6 +719,28 @@ mod tests {
         state.update(Msg::Query("web".into()));
         state.update(Msg::None);
         assert_eq!(state.checked(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn check_only_checks_exactly_the_given_panes_hidden_rows_included() {
+        let mut state = sample();
+        state.update(Msg::All);
+        state.update(Msg::Query("web".into()));
+        state.check_only(&BTreeSet::from([2, 4]));
+        assert_eq!(state.checked(), [2, 4], "hidden rows too");
+        state.note = Some("Checked: the 2 panes outside the reference group.".into());
+        let _ = crate::view::measure_cell(14.0);
+        let _ = state.view(1.0);
+        let _ = state.panel(Size::new(700.0, 500.0), 1.0);
+        assert_eq!(
+            state.update(Msg::Apply),
+            Outcome::Apply {
+                panes: vec![2, 4],
+                editing: None
+            }
+        );
+        state.check_only(&BTreeSet::new());
+        assert!(state.checked().is_empty());
     }
 
     #[test]

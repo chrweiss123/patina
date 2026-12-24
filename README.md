@@ -1019,6 +1019,12 @@ the result card.
   (UTC), the counts, and per group its hosts and the first lines of its
   output ("… 8 more lines" when there are more). "Host names only" leaves
   the outputs out. The headings follow the interface language.
+- "Select only outliers (2)" in the card opens "Choose panes" with exactly
+  the panes outside the reference group checked: the other groups and the
+  panes still running or showing a full-screen program (not the ones that
+  ended or were closed). Nothing changes and nothing is sent until you press
+  "Apply" there; then those panes are the broadcast and the next command of
+  the input line goes only to them.
 - The output is kept for one command at a time, at most 64 KiB per pane, and
   is dropped with the next command or when the broadcast ends; it is never
   written anywhere (only a report you copy reaches the clipboard).

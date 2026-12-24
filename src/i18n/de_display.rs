@@ -32,4 +32,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Setting '{name}': entries that cannot be used were left out ({count}).",
         "Einstellung '{name}': nicht verwendbare Einträge wurden weggelassen ({count}).",
     ),
+    // Broadcast comparison: select only outliers
+    ("Select only outliers ({n})", "Nur Abweichler auswählen ({n})"),
+    (
+        "Checked: the pane outside the reference group. Applying makes it the broadcast; nothing is sent.",
+        "Ausgewählt: das Pane außerhalb der Referenzgruppe. Beim Übernehmen wird es zum Broadcast; gesendet wird nichts.",
+    ),
+    (
+        "Checked: the {n} panes outside the reference group. Applying makes them the broadcast; nothing is sent.",
+        "Ausgewählt: die {n} Panes außerhalb der Referenzgruppe. Beim Übernehmen werden sie zum Broadcast; gesendet wird nichts.",
+    ),
+    ("No outlier is open any more.", "Kein Abweichler ist mehr offen."),
 ];

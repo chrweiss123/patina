@@ -95,6 +95,19 @@ fn check_outcome(outcome: &Outcome) {
             "the reference is not the largest group: {outcome:?}"
         );
     }
+    // "Select only outliers": panes of the run, none of the reference, none that did not
+    // answer, each once.
+    let outliers = compare::outliers(outcome);
+    let mut seen = std::collections::HashSet::new();
+    for pane in &outliers {
+        assert!(seen.insert(*pane), "outlier twice: {outcome:?}");
+        assert!(outcome.panes.iter().any(|p| p.pane == *pane));
+        assert!(outcome
+            .groups
+            .first()
+            .is_none_or(|reference| reference.members.iter().all(|m| m.pane != *pane)));
+        assert_ne!(outcome.special_of(*pane), Some(compare::Special::NoAnswer));
+    }
     for group in &outcome.groups {
         assert!(!group.members.is_empty());
         assert!(group.excerpt.len() <= group.lines);
