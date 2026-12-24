@@ -843,28 +843,15 @@ struct App {
     keymap: Keymap,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
     settings: config::Settings,
-    /// Config file to save to and watch; `None` disables both (tests).
-    config_path: Option<PathBuf>,
-    /// State of the config file after our last read or write (to spot outside changes).
-    config_stamp: Option<config::Stamp>,
-    /// Backups of the config file written by this process (see `config::save`).
-    config_backups: config::Backups,
-    /// `snippets.toml` (next to the config file) to save to and watch; `None` disables both (tests).
-    snippets_path: Option<PathBuf>,
-    /// State of the snippets file after our last read or write (to spot outside changes).
-    snippets_stamp: Option<config::Stamp>,
-    /// Backups of the snippets file written by this process.
-    snippet_backups: config::Backups,
-    /// `layouts.toml` (next to the config file) to save to and watch; `None` disables both (tests).
-    layouts_path: Option<PathBuf>,
-    /// State of the layouts file after our last read or write (to spot outside changes).
-    layouts_stamp: Option<config::Stamp>,
-    /// Backups of the layouts file written by this process.
-    layout_backups: config::Backups,
-    /// The folder of custom color scheme files (next to the config file) to watch; `None` in tests.
-    themes_dir: Option<PathBuf>,
-    /// State of that folder when it was last read (names, times and sizes of its files).
-    themes_stamp: Option<config::Stamp>,
+    /// Config file to save to and watch; no path disables both (tests).
+    config_file: WatchedFile,
+    /// `snippets.toml` (next to the config file) to save to and watch; no path disables both (tests).
+    snippets_file: WatchedFile,
+    /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
+    layouts_file: WatchedFile,
+    /// The folder of custom color scheme files (next to the config file) to watch; no path in
+    /// tests. Its stamp covers the names, times and sizes of its files.
+    themes_dir: WatchedFile,
     /// The values typed for each snippet's placeholders, for the next use (kept in memory only:
     /// never saved, never logged).
     snippet_values: HashMap<String, HashMap<String, String>>,
@@ -1545,19 +1532,12 @@ impl App {
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
-            config_stamp: config_path.as_deref().and_then(config::stamp_of),
-            config_backups: config::Backups::default(),
-            snippets_stamp: snippets_path.as_deref().and_then(config::stamp_of),
-            snippets_path,
-            themes_stamp: themes_dir.as_deref().and_then(config::stamp_of),
-            themes_dir,
-            snippet_backups: config::Backups::default(),
-            layouts_stamp: layouts_path.as_deref().and_then(config::stamp_of),
-            layouts_path,
-            layout_backups: config::Backups::default(),
+            config_file: WatchedFile::new(config_path),
+            snippets_file: WatchedFile::new(snippets_path),
+            themes_dir: WatchedFile::new(themes_dir),
+            layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
             settings,
-            config_path,
             notices,
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
@@ -4536,21 +4516,16 @@ impl App {
 
     /// Writes the settings to disk; a failure becomes a notice.
     fn save_settings(&mut self) -> FileSave {
-        let Some(path) = self.config_path.clone() else {
+        let Some(path) = self.config_file.path.clone() else {
             return FileSave::Written;
         };
-        // A hand edit that the poll has not seen yet (it looks every 2 s) must not be overwritten unseen: load it
-        // now and let the user repeat the change. A file that is gone (no stamp) is simply written again.
-        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.config_stamp) {
-            log::info!("the config file changed on disk before a save; it is reloaded and the save is skipped");
-            self.reload_settings();
-            self.add_notice(tr("The config file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+        if self.skip_save_if_edited(config::SavedFile::Config) {
             return FileSave::Reloaded;
         }
         // A file Patina could not fully take in is backed up first (see `config::save`).
-        match config::save(&path, &self.settings, &mut self.config_backups) {
+        match config::save(&path, &self.settings, &mut self.config_file.backups) {
             Ok(saved) => {
-                self.config_stamp = config::stamp_of(&path);
+                self.config_file.mark_saved();
                 if let Some(notice) = saved.notice(config::SavedFile::Config) {
                     self.add_notice(notice);
                 }
@@ -4564,17 +4539,44 @@ impl App {
         }
     }
 
+    /// A hand edit of the file `which` that the poll has not seen yet (it looks every 2 s) must
+    /// not be overwritten unseen: it is loaded now (true) and the user repeats the change. A
+    /// file that is gone (no stamp) is simply written again.
+    fn skip_save_if_edited(&mut self, which: config::SavedFile) -> bool {
+        let file = match which {
+            config::SavedFile::Config => &self.config_file,
+            config::SavedFile::Snippets => &self.snippets_file,
+            config::SavedFile::Layouts => &self.layouts_file,
+        };
+        if !file.edited_on_disk() {
+            return false;
+        }
+        match which {
+            config::SavedFile::Config => {
+                log::info!("the config file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_settings();
+                self.add_notice(tr("The config file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+            config::SavedFile::Snippets => {
+                log::info!("the snippets file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_snippets();
+                self.add_notice(tr("The snippets file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+            config::SavedFile::Layouts => {
+                log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_layouts();
+                self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+        }
+        true
+    }
+
     /// Re-reads the color scheme files if the folder changed. A scheme that is in use and was edited
     /// takes its new colours; one that is gone gives way to Patina Dark (or the global scheme).
     fn reload_themes(&mut self) {
-        let Some(dir) = self.themes_dir.clone() else {
+        let Some(dir) = self.themes_dir.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&dir);
-        if stamp == self.themes_stamp {
-            return;
-        }
-        self.themes_stamp = stamp;
         for notice in themefile::reload(Some(&dir)) {
             self.add_notice(notice);
         }
@@ -4630,14 +4632,9 @@ impl App {
 
     /// Re-reads the config file if it was changed by someone else.
     fn reload_settings(&mut self) {
-        let Some(path) = self.config_path.clone() else {
+        let Some(path) = self.config_file.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&path);
-        if stamp == self.config_stamp {
-            return;
-        }
-        self.config_stamp = stamp;
         match config::reload_from(&path, &self.settings) {
             // Deleted: the running settings stay until the next save recreates the file.
             config::Reload::Missing => {}
@@ -4676,20 +4673,20 @@ impl App {
     /// Writes `snippets.toml`; a file that had content Patina could not keep is backed up
     /// first, a failure becomes a notice.
     fn save_snippets(&mut self) {
-        let Some(path) = self.snippets_path.clone() else {
+        let Some(path) = self.snippets_file.path.clone() else {
             return;
         };
-        // As for the config file: a hand edit the poll has not seen yet is loaded, not overwritten.
-        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.snippets_stamp) {
-            log::info!("the snippets file changed on disk before a save; it is reloaded and the save is skipped");
-            self.reload_snippets();
-            self.add_notice(tr("The snippets file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+        if self.skip_save_if_edited(config::SavedFile::Snippets) {
             return;
         }
         let omitted = snippets::serialize_capped(&self.settings.snippets).1;
-        match snippets::save(&path, &self.settings.snippets, &mut self.snippet_backups) {
+        match snippets::save(
+            &path,
+            &self.settings.snippets,
+            &mut self.snippets_file.backups,
+        ) {
             Ok(saved) => {
-                self.snippets_stamp = config::stamp_of(&path);
+                self.snippets_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the snippets file is full: {omitted} snippet(s) were not written");
                     self.add_notice(i18n::fill(
@@ -4710,14 +4707,9 @@ impl App {
 
     /// Re-reads `snippets.toml` if it was changed by someone else (hand edits).
     fn reload_snippets(&mut self) {
-        let Some(path) = self.snippets_path.clone() else {
+        let Some(path) = self.snippets_file.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&path);
-        if stamp == self.snippets_stamp {
-            return;
-        }
-        self.snippets_stamp = stamp;
         match snippets::reload_from(&path) {
             // Deleted: the running snippets stay until the next save recreates the file.
             snippets::Reload::Missing => {}
@@ -4740,18 +4732,19 @@ impl App {
 
     /// Writes `layouts.toml`, like `save_snippets` does for the snippets.
     fn save_layouts(&mut self) -> FileSave {
-        let Some(path) = self.layouts_path.clone() else {
+        let Some(path) = self.layouts_file.path.clone() else {
             return FileSave::Written;
         };
-        if config::stamp_of(&path).is_some_and(|now| Some(now) != self.layouts_stamp) {
-            log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
-            self.reload_layouts();
-            self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+        if self.skip_save_if_edited(config::SavedFile::Layouts) {
             return FileSave::Reloaded;
         }
-        match layouts::save(&path, &self.settings.layouts, &mut self.layout_backups) {
+        match layouts::save(
+            &path,
+            &self.settings.layouts,
+            &mut self.layouts_file.backups,
+        ) {
             Ok((saved, omitted)) => {
-                self.layouts_stamp = config::stamp_of(&path);
+                self.layouts_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the layouts file is full: {omitted} layout(s) were not written");
                     self.add_notice(i18n::fill(
@@ -4774,14 +4767,9 @@ impl App {
 
     /// Re-reads `layouts.toml` if it was changed by someone else (hand edits).
     fn reload_layouts(&mut self) {
-        let Some(path) = self.layouts_path.clone() else {
+        let Some(path) = self.layouts_file.take_change() else {
             return;
         };
-        let stamp = config::stamp_of(&path);
-        if stamp == self.layouts_stamp {
-            return;
-        }
-        self.layouts_stamp = stamp;
         match layouts::reload_from(&path) {
             // Deleted: the running layouts stay until the next save recreates the file.
             layouts::Reload::Missing => {}
@@ -6019,12 +6007,13 @@ impl App {
         // One timer watches the config file, the snippets and layouts files and the folder of
         // color scheme files.
         let watched: Vec<PathBuf> = self
-            .config_path
+            .config_file
+            .path
             .iter()
-            .chain(self.snippets_path.iter())
-            .chain(self.layouts_path.iter())
+            .chain(self.snippets_file.path.iter())
+            .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
-            .chain(self.themes_dir.iter())
+            .chain(self.themes_dir.path.iter())
             .cloned()
             .collect();
         if !watched.is_empty() {
@@ -9640,6 +9629,54 @@ fn cell_pixels(metrics: CellMetrics) -> (u16, u16) {
     (metrics.width as u16, metrics.height as u16)
 }
 
+/// A file (or folder) Patina saves to and watches for outside changes.
+struct WatchedFile {
+    /// `None` disables saving and watching (tests).
+    path: Option<PathBuf>,
+    /// State after our last read or write (to spot outside changes).
+    stamp: Option<config::Stamp>,
+    /// Backups of the file written by this process (see `config::save`).
+    backups: config::Backups,
+}
+
+impl WatchedFile {
+    /// Watches `path` from its state now on.
+    fn new(path: Option<PathBuf>) -> Self {
+        let stamp = path.as_deref().and_then(config::stamp_of);
+        Self {
+            path,
+            stamp,
+            backups: config::Backups::default(),
+        }
+    }
+
+    /// Whether the file was changed on disk since our last read or write (a file that is gone
+    /// does not count: the next save simply writes it again).
+    fn edited_on_disk(&self) -> bool {
+        self.path
+            .as_deref()
+            .and_then(config::stamp_of)
+            .is_some_and(|now| Some(now) != self.stamp)
+    }
+
+    /// The path when the file changed since our last read or write (also when it is gone); its
+    /// state now counts as seen then.
+    fn take_change(&mut self) -> Option<PathBuf> {
+        let path = self.path.clone()?;
+        let stamp = config::stamp_of(&path);
+        if stamp == self.stamp {
+            return None;
+        }
+        self.stamp = stamp;
+        Some(path)
+    }
+
+    /// Our own write: the file's state now counts as seen.
+    fn mark_saved(&mut self) {
+        self.stamp = self.path.as_deref().and_then(config::stamp_of);
+    }
+}
+
 /// What became of a save of a file the user may also edit by hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileSave {
@@ -12483,9 +12520,9 @@ mod tests {
         let path = dir.join("patina").join("config.toml");
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
-        let stamp = app.config_stamp;
+        let stamp = app.config_file.stamp;
         let _ = app.update(Message::ConfigPoll);
-        assert_eq!(app.config_stamp, stamp);
+        assert_eq!(app.config_file.stamp, stamp);
         assert!(app.notices.is_empty());
 
         // Edited from outside: applied at once.
@@ -18969,7 +19006,7 @@ mod tests {
             colors::Scheme::Graphite.tokens().window
         );
         assert!(app.settings.profiles.list[0].scheme.is_some());
-        assert_eq!(app.themes_dir.as_deref(), Some(themes.as_path()));
+        assert_eq!(app.themes_dir.path.as_deref(), Some(themes.as_path()));
         // Nothing changed: nothing happens (no new notice, same handle).
         let before = colors::scheme();
         let _ = app.update(Message::ConfigPoll);
@@ -18981,7 +19018,7 @@ mod tests {
             "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"#ff0000\"\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_ne!(colors::scheme(), before);
         assert_eq!(theme::tokens().verdigris, iced::Color::from_rgb8(255, 0, 0));
@@ -19001,7 +19038,7 @@ mod tests {
             "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"red\"\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(colors::scheme().name(), "Mine");
         assert!(
@@ -19015,7 +19052,7 @@ mod tests {
         // in the settings and the profile (a save must not turn it into patina-dark), and a notice says so.
         app.notices.clear();
         std::fs::remove_file(&theme_file).unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(colors::scheme().id(), "custom:mine");
         assert_eq!(
@@ -19036,7 +19073,7 @@ mod tests {
         );
         // Polling again does not repeat the notice; the saved file still names the scheme.
         app.notices.clear();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert!(app.notices.is_empty(), "{:?}", app.notices);
         assert!(config::serialize(&app.settings).contains("scheme = \"custom:mine\""));
@@ -19046,7 +19083,7 @@ mod tests {
             "name = \"Mine\"\nextends = \"graphite\"\n[colors]\naccent = \"#ff0000\"\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(theme::tokens().verdigris, iced::Color::from_rgb8(255, 0, 0));
         assert_eq!(
@@ -19055,7 +19092,7 @@ mod tests {
         );
         // And gone again, for the rest of the test.
         std::fs::remove_file(&theme_file).unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         // A new file shows up in the registry (and so in the settings and the palette).
         std::fs::write(
@@ -19063,7 +19100,7 @@ mod tests {
             "name = \"Second\"\nlight = true\n",
         )
         .unwrap();
-        app.themes_stamp = None;
+        app.themes_dir.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert!(schemes::find("custom:second").is_some_and(|scheme| scheme.light()));
         let entries = palette_entries::build(&app.palette_snapshot());
@@ -19095,7 +19132,7 @@ mod tests {
             "version = 1\n[general]\ndefault_profile = \"B\"\n[[profile]]\nname = \"A\"\n[[profile]]\nname = \"B\"\nenv = [\"PTEST_R=two\"]\n[[profile]]\nbroken\n",
         )
         .unwrap();
-        app.config_stamp = None;
+        app.config_file.stamp = None;
         app.reload_settings();
         assert_eq!(app.settings.profiles.list.len(), 2);
         assert_eq!(app.settings.profiles.default, "B");
@@ -19856,7 +19893,7 @@ mod tests {
         )
         .unwrap();
         let mut app = app_with_config(&dir);
-        assert_eq!(app.snippets_path.as_deref(), Some(file.as_path()));
+        assert_eq!(app.snippets_file.path.as_deref(), Some(file.as_path()));
         assert_eq!(app.settings.snippets.list.len(), 2);
         assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
         assert!(
@@ -19907,7 +19944,7 @@ mod tests {
             settings_ui::Category::Snippets,
         ));
         std::fs::write(&file, "[[snippet]]\nname = \"By hand\"\ntext = \"echo hand-{{x}}\"\n\n[[snippet]]\nname = \"by HAND\"\ntext = \"dup\"\n").unwrap();
-        app.snippets_stamp = None;
+        app.snippets_file.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         let names: Vec<&str> = app
             .settings
@@ -19924,13 +19961,13 @@ mod tests {
         );
         // A file that cannot be understood keeps what is there and says so.
         std::fs::write(&file, "not a toml file\nat all\n").unwrap();
-        app.snippets_stamp = None;
+        app.snippets_file.stamp = None;
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.settings.snippets.list.len(), 1);
         assert!(app.notices.len() >= 2);
         // Deleted: the snippets stay until the next save.
         std::fs::remove_file(&file).unwrap();
-        app.snippets_stamp = None;
+        app.snippets_file.stamp = None;
         app.reload_snippets();
         assert_eq!(app.settings.snippets.list.len(), 1);
 
@@ -19940,7 +19977,7 @@ mod tests {
             "[appearance]\nfont_size = 16.0\n",
         )
         .unwrap();
-        app.config_stamp = None;
+        app.config_file.stamp = None;
         app.reload_settings();
         assert_eq!(app.settings.appearance.font_size, 16.0);
         assert_eq!(

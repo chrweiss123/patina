@@ -135,7 +135,7 @@ impl App {
             settings: self.settings.clone(),
             hosts: self.transfer.hosts.clone(),
             selections: self.selections.path.clone(),
-            themes: self.themes_dir.clone(),
+            themes: self.themes_dir.path.clone(),
             data: self.plugins.data_dir.clone(),
         }
     }
