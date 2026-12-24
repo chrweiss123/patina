@@ -15,25 +15,29 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use iced::widget::{column, container, row, space, text, text_editor};
+use iced::widget::{column, container, row, space, text, text_editor, text_input};
 use iced::{Background, Border, Element, Length, Subscription};
 
 use crate::config::{
     self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB,
 };
 use crate::focus::{self, Spec};
-use crate::hosts::{self, history, lists, lists::HostList, lists::HostNote, lists::ListUser};
+use crate::hostdialog::UserMode;
+use crate::hosts::lists::{HostList, HostNote, ListHost, ListUser};
+use crate::hosts::{self, history, lists};
 use crate::i18n::{fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, page, range_hint, section, segmented, setting, step_targets,
-    stepper, switch, switch_with, value_input, SaveTimer,
+    button_of, error_hint, field, page, range_hint, section, segmented, segmented_of, setting,
+    step_targets, stepper, switch, switch_with, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 
 const TEXT_FIELD_WIDTH: f32 = 220.0;
+/// Width of the "Other user" field of the list editor (beside the user choice).
+const LIST_USER_WIDTH: f32 = 150.0;
 /// Room for "→ not live" / "→ nicht live" after the pattern tester.
 const VERDICT_WIDTH: f32 = 100.0;
 const COMMANDS_HEIGHT: f32 = 140.0;
@@ -65,6 +69,7 @@ pub enum Msg {
     DeleteConfirm,
     DeleteCancel,
     EditorName(String),
+    EditorUserMode(UserMode),
     EditorUser(String),
     EditorHosts(text_editor::Action),
     EditorDeviceOnly(bool),
@@ -82,6 +87,9 @@ pub struct ListEditor {
     /// Name of the list being edited; `None` for a new list.
     pub original: Option<String>,
     pub name: String,
+    /// Which user the hosts without their own get.
+    pub mode: UserMode,
+    /// The "Other user" field (kept while another mode is chosen).
     pub user: String,
     pub hosts: text_editor::Content,
     /// The hosts text, parsed after every edit.
@@ -91,28 +99,28 @@ pub struct ListEditor {
     pub error: Option<String>,
 }
 
-/// Hosts of the list editor: valid names (without duplicates) and rejected tokens.
+/// Hosts of the list editor: valid entries (without duplicates) and rejected tokens.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParsedHosts {
-    pub valid: Vec<String>,
+    pub valid: Vec<ListHost>,
     pub invalid: Vec<String>,
 }
 
-/// Splits the hosts text of a list (any separator, see `hosts::parse_list`).
-/// A list has one user for all hosts, so `user@host` tokens are rejected.
+/// Splits the hosts text of a list (any separator, see `hosts::parse_list`);
+/// `user@host` gives a host its own user.
 pub fn parse_hosts(text: &str) -> ParsedHosts {
     let parsed = hosts::parse_list(text);
-    let mut out = ParsedHosts {
-        valid: Vec::new(),
+    ParsedHosts {
+        valid: parsed
+            .valid
+            .into_iter()
+            .map(|host| ListHost {
+                host: host.host,
+                user: host.user,
+            })
+            .collect(),
         invalid: parsed.invalid,
-    };
-    for host in parsed.valid {
-        match host.user {
-            None => out.valid.push(host.host),
-            Some(user) => out.invalid.push(format!("{user}@{}", host.host)),
-        }
     }
-    out
 }
 
 /// What is wrong with a line of the host notes.
@@ -497,6 +505,13 @@ impl State {
                 }
                 None
             }
+            Msg::EditorUserMode(mode) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.mode = mode;
+                    editor.error = None;
+                }
+                None
+            }
             Msg::EditorUser(user) => {
                 if let Some(editor) = &mut self.editor {
                     editor.user = user;
@@ -650,15 +665,14 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
     if editor.parsed.valid.is_empty() {
         return Err(tr("Add at least one host.").to_owned());
     }
+    let user = editor.mode.list_user(&editor.user);
+    if user.name() == Some("") {
+        return Err(tr("Not a valid user name.").to_owned());
+    }
     let list = HostList {
         name: editor.name.clone(),
-        user: ListUser::Other(editor.user.clone()),
-        hosts: editor
-            .parsed
-            .valid
-            .iter()
-            .map(|host| host.as_str().into())
-            .collect(),
+        user,
+        hosts: editor.parsed.valid.clone(),
         device_only: editor.device_only,
     }
     .normalized()?;
@@ -701,6 +715,7 @@ impl ListEditor {
         Self {
             original,
             name: list.name.clone(),
+            mode: UserMode::of(&list.user),
             user: list.user.name().unwrap_or_default().to_owned(),
             parsed: parse_hosts(&text),
             hosts: text_editor::Content::with_text(&text),
@@ -1174,15 +1189,21 @@ fn row_action(label: &'static str, on_press: Option<Msg>, kind: ButtonKind) -> R
     (label, on_press, kind)
 }
 
-fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
+/// The line under a list's name: its user (if any) and how many hosts it has.
+fn list_details(list: &HostList) -> String {
     let hosts = fill(
         tr("Hosts: {count}"),
         &[("count", &list.hosts.len().to_string())],
     );
-    let details = match list.user.name() {
-        Some(user) => format!("{} · {hosts}", hosts::printable(user)),
-        None => hosts,
-    };
+    match &list.user {
+        ListUser::Other(user) => format!("{} · {hosts}", hosts::printable(user)),
+        ListUser::Own => format!("{} · {hosts}", tr("Own user")),
+        ListUser::Unset => hosts,
+    }
+}
+
+fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
+    let details = list_details(list);
     let mut name = row![text(hosts::printable(&list.name)).size(dim::font_ui())]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
@@ -1209,8 +1230,32 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
     .into()
 }
 
+/// The user of a list: no user, the own login name or a name (the field, inert otherwise).
+fn list_user_control<'a>(editor: &'a ListEditor, own: Option<&str>) -> Element<'a, Message> {
+    let other = editor.mode == UserMode::Other;
+    let modes = segmented_of(UserMode::options(), editor.mode, |mode| {
+        msg(Msg::EditorUserMode(mode))
+    });
+    let input = text_input(&editor.mode.placeholder(own), &editor.user)
+        .id("list-user")
+        .on_input_maybe(other.then_some(|text| msg(Msg::EditorUser(text))))
+        .on_submit(Message::FieldSubmitted)
+        .size(dim::font_ui())
+        .padding([dim::scaled(10.0), dim::space_l()])
+        .width(Length::Fixed(dim::scaled(LIST_USER_WIDTH)))
+        .style(overlay::input_style(dim::radius_button_large()));
+    let mut slot = Spec::text("list-user".into());
+    slot.slot.enabled = other;
+    let input = focus::control(input, slot, dim::radius_button_large());
+    row![modes, input]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center)
+        .into()
+}
+
 fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
     let t = theme::tokens();
+    let own = hosts::launch::own_user();
     let input =
         |placeholder: &'static str, id: &'static str, value: &str, on_input: fn(String) -> Msg| {
             field(
@@ -1228,16 +1273,18 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
             input("e.g. DNS live", "list-name", &editor.name, Msg::EditorName)
         ),
         setting(
-            tr("User name").to_owned(),
-            Some(tr("Empty: the ssh default.").to_owned()),
-            input("", "list-user", &editor.user, Msg::EditorUser)
+            tr("User").to_owned(),
+            Some(editor.mode.hint(own)),
+            list_user_control(editor, own)
         ),
         text(tr("Hosts")).size(dim::font_ui()),
         editor_control(
             "list-hosts",
             text_editor(&editor.hosts)
                 .id("list-hosts")
-                .placeholder(tr("One per line, or separated by spaces or commas"))
+                .placeholder(tr(
+                    "One per line, or separated by spaces or commas; user@host gives a host its own user"
+                ))
                 .on_action(|action| msg(Msg::EditorHosts(action)))
                 .size(dim::font_ui())
                 .padding(dim::space_m() + dim::space_xxs())
@@ -1592,10 +1639,60 @@ mod tests {
     }
 
     #[test]
-    fn list_hosts_are_parsed_and_user_tokens_rejected() {
-        let parsed = parse_hosts("web01, web02\tweb01\nroot@db1 -bad #comment");
-        assert_eq!(parsed.valid, ["web01", "web02"]);
-        assert_eq!(parsed.invalid, ["-bad", "root@db1"]);
+    fn list_hosts_are_parsed_with_their_own_users() {
+        let parsed = parse_hosts("web01, web02\tweb01\nroot@db1 root@DB1 db1 -bad #comment");
+        assert_eq!(parsed.valid, ["web01", "web02", "root@db1", "db1"]);
+        assert_eq!(parsed.invalid, ["-bad"]);
+    }
+
+    #[test]
+    fn the_list_user_can_be_none_own_or_other() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        let settings = Settings::default();
+        let mut state = state(&dir);
+        state.open(&settings);
+        let _ = state.update(Msg::NewList, &settings);
+        let _ = state.update(Msg::EditorName("L".into()), &settings);
+        editor_hosts(&mut state, "a admin@b", &settings);
+        // "Other user" with an empty field is refused.
+        let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert_eq!(
+            state.editor.as_ref().and_then(|e| e.error.as_deref()),
+            Some("Not a valid user name.")
+        );
+        // "Own user": saved as the mode; hosts keep their own users.
+        let _ = state.update(Msg::EditorUserMode(UserMode::Own), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert!(state.editor.is_none());
+        let saved = lists::load(&path).unwrap();
+        assert_eq!(saved[0].user, ListUser::Own);
+        assert_eq!(saved[0].hosts, ["a", "admin@b"]);
+        // Editing it shows the mode again; the field keeps a name typed before.
+        let _ = state.update(Msg::EditList("L".into()), &settings);
+        assert_eq!(state.editor.as_ref().map(|e| e.mode), Some(UserMode::Own));
+        let _ = state.update(Msg::EditorUser("ops".into()), &settings);
+        let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert_eq!(
+            lists::load(&path).unwrap()[0].user,
+            ListUser::Other("ops".into())
+        );
+        let _ = state.update(Msg::EditList("L".into()), &settings);
+        assert_eq!(state.editor.as_ref().map(|e| e.user.as_str()), Some("ops"));
+        let _ = state.update(Msg::EditorUserMode(UserMode::None), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert_eq!(lists::load(&path).unwrap()[0].user, ListUser::Unset);
+        // The row says which user the list has.
+        let details = |user: ListUser| {
+            let mut list = list("L", None, &["a", "b", "c"]);
+            list.user = user;
+            list_details(&list)
+        };
+        assert_eq!(details(ListUser::Own), "Own user · Hosts: 3");
+        assert_eq!(details(ListUser::Other("root".into())), "root · Hosts: 3");
+        assert_eq!(details(ListUser::Unset), "Hosts: 3");
     }
 
     #[test]
@@ -1636,6 +1733,7 @@ mod tests {
             .and_then(|e| e.error.as_deref())
             .is_some_and(|e| e.contains("name")));
         let _ = state.update(Msg::EditorName(" DNS live ".into()), &settings);
+        let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
         let _ = state.update(Msg::EditorUser("-root".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state
@@ -1706,6 +1804,7 @@ mod tests {
         );
         // Saving under the same name replaces in place.
         let _ = state.update(Msg::EditList("C".into()), &settings);
+        let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
         let _ = state.update(Msg::EditorUser("admin".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert_eq!(lists::load(&path).unwrap()[1].user.name(), Some("admin"));
@@ -1915,7 +2014,11 @@ mod tests {
         lists::save(
             &dir.0.join("hosts.toml"),
             &lists::HostsFile {
-                lists: vec![list("A", Some("root"), &["a1"]), b],
+                lists: vec![list("A", Some("root"), &["a1", "admin@a2"]), b, {
+                    let mut own = list("C", None, &["c1"]);
+                    own.user = ListUser::Own;
+                    own
+                }],
                 notes: vec![HostNote {
                     host: "a1".into(),
                     text: "the first".into(),
@@ -1936,7 +2039,10 @@ mod tests {
                 let _ = view(&state, &settings);
                 let _ = state.update(Msg::EditList("B".into()), &settings);
                 editor_hosts(&mut state, "ok -bad root@x", &settings);
-                let _ = view(&state, &settings);
+                for mode in [UserMode::Own, UserMode::Other, UserMode::None] {
+                    let _ = state.update(Msg::EditorUserMode(mode), &settings);
+                    let _ = view(&state, &settings);
+                }
                 let _ = state.update(Msg::EditorCancel, &settings);
                 let _ = state.update(Msg::NewList, &settings);
                 let _ = view(&state, &settings);
