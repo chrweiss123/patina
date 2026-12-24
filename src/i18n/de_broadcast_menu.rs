@@ -244,4 +244,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Copy as text", "Als Text kopieren"),
     ("Host names only", "Nur Hostnamen"),
     ("Result copied.", "Ergebnis kopiert."),
+    // Bughunt: the live host question and the saved selections.
+    (
+        "The broadcast changed while the question was open; nothing was sent.",
+        "Der Broadcast hat sich geändert, während die Frage offen war; nichts wurde gesendet.",
+    ),
 ];

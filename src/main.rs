@@ -7208,14 +7208,26 @@ impl App {
     /// panes it was going to; "Cancel" drops all of it. For typing that is the
     /// key with the Enter, so the command stays unsent on the shell's line; the
     /// input line keeps its text.
+    ///
+    /// Other windows stay usable while the question is open: if one of its panes has left the
+    /// broadcast meanwhile (taken out, the broadcast stopped), the question no longer says
+    /// where the input would go, and "Run" cancels with a hint instead.
     fn guard_message(&mut self, message: guard::Msg) -> Task<Message> {
         let Some(pending) = self.w.pending_run.take() else {
             return Task::none();
         };
-        if message == guard::Msg::Run {
+        let mut run = message == guard::Msg::Run;
+        if run && self.targets_left(&pending) {
+            run = false;
+            self.show_toast(
+                tr("The broadcast changed while the question was open; nothing was sent.")
+                    .to_owned(),
+            );
+        }
+        if run {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
-        self.plugin_answered(&pending, message == guard::Msg::Run);
+        self.plugin_answered(&pending, run);
         let Origin::InputLine(tab) = pending.origin else {
             return Task::none();
         };
@@ -7225,7 +7237,7 @@ impl App {
         else {
             return Task::none();
         };
-        if message == guard::Msg::Run {
+        if run {
             line.value.clear();
         }
         let id = line.id.clone();
@@ -7234,6 +7246,19 @@ impl App {
         }
         self.w.input_line_focused = true;
         iced::widget::operation::focus(id)
+    }
+
+    /// Whether a running pane the held input was going to would no longer get input from its
+    /// origin now (see `guard_message`). Panes that ended meanwhile do not count: nothing is
+    /// written to them anyway.
+    fn targets_left(&self, pending: &guard::PendingRun) -> bool {
+        let now = self.input_targets(pending.origin);
+        pending.targets.iter().any(|id| {
+            !now.contains(id)
+                && self
+                    .any_pane(*id)
+                    .is_some_and(|pane| pane.status.is_running())
+        })
     }
 
     /// Evaluates `live` again for every pane with a host, after the live

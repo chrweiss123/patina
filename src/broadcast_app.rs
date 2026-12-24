@@ -2019,6 +2019,45 @@ mod tests {
     }
 
     #[test]
+    fn run_sends_nothing_when_a_pane_left_the_broadcast_while_the_question_was_open() {
+        let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
+        let live = app.any_pane_mut(b).unwrap();
+        live.live = true;
+        live.host = Some("dns-live-02".into());
+        let _ = app.toggle_input_line();
+        let line = "echo gone-$((2*4)); rm -rf /tmp/patina-left-none";
+        send_line(&mut app, line);
+        assert!(app.w.pending_run.is_some(), "asks in the first window");
+        // In the second window the live pane is taken out of the broadcast.
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(b)));
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        assert!(app.w.pending_run.is_none());
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("The broadcast changed while the question was open; nothing was sent.")
+        );
+        assert!(silent(&app, &[a, b], "gone-8"));
+        assert!(history(&app).is_empty());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some(line),
+            "the line keeps the command"
+        );
+        // Sent again it goes to the panes that receive now: no live one, no question.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(app.w.pending_run.is_none());
+        assert!(wait_for(&app, &[a], "gone-8"), "{}", screen(&app, a));
+        assert!(silent(&app, &[b], "gone-8"));
+    }
+
+    #[test]
     fn a_plugin_text_asks_naming_every_target_in_every_window() {
         struct Quiet;
         impl crate::plugin::Caller for Quiet {
