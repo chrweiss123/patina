@@ -132,9 +132,10 @@ pub enum Msg {
     Tick(Instant),
 }
 
+#[derive(Default)]
 pub struct State {
     texts: [String; 6],
-    edited: bool,
+    /// When the text edits are applied (an edit waits while it is pending).
     pub save: SaveTimer,
     /// What this machine has (read when the page opens).
     interfaces: Vec<String>,
@@ -144,24 +145,9 @@ pub struct State {
     names: Vec<NameRow>,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl State {
     pub fn new() -> Self {
-        Self {
-            texts: Default::default(),
-            edited: false,
-            save: SaveTimer::default(),
-            interfaces: Vec::new(),
-            sensors: Vec::new(),
-            cards: Vec::new(),
-            tunnels: Vec::new(),
-            names: Vec::new(),
-        }
+        Self::default()
     }
 
     /// The page is shown: fill the fields and look at what this machine has (names only; no
@@ -193,7 +179,6 @@ impl State {
             *slot = field.text_of(&settings.meter);
         }
         self.names = name_rows(&self.tunnels, &settings.meter.vpn_names);
-        self.edited = false;
         self.save.clear();
     }
 
@@ -207,7 +192,7 @@ impl State {
     /// The settings with the pending text edits, if they change something. Text that cannot
     /// be used keeps the old value (the field shows a hint).
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        if !self.save.take() || !std::mem::take(&mut self.edited) {
+        if !self.save.take() {
             return None;
         }
         let mut settings = current.clone();
@@ -273,7 +258,6 @@ impl State {
                 if let Some(row) = self.names.iter_mut().find(|row| row.pattern == pattern) {
                     row.text = text;
                 }
-                self.edited = true;
                 self.save.touch();
                 None
             }
@@ -290,7 +274,6 @@ impl State {
                 {
                     *slot = text;
                 }
-                self.edited = true;
                 self.save.touch();
                 None
             }

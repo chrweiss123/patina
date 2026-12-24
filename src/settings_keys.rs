@@ -200,7 +200,8 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
             }
         },
         |i| {
-            let (chord, reset) = row_stops(state, keymap, Action::ALL[i]);
+            let action = Action::ALL[i];
+            let (chord, reset) = row_stops(state, action, !keymap.is_default(action));
             let _ = focus::register_with_id(Spec::list_row(group, Some(chord)));
             if let Some(reset) = reset {
                 let _ = focus::register_with_id(Spec::press(Some(reset)));
@@ -230,17 +231,15 @@ const ROW_HEIGHT: f32 = 52.0;
 const ROW_ERROR_HEIGHT: f32 = 20.0;
 
 /// What the keyboard stops of an action's row send: the chord field, and "Reset shortcut"
-/// if the shortcut is not the default one. The same for a built row and one out of view.
-fn row_stops(state: &State, keymap: &Keymap, action: Action) -> (Msg, Option<Msg>) {
+/// if the shortcut is `modified` (not the default one). The same for a built row and one out
+/// of view.
+fn row_stops(state: &State, action: Action, modified: bool) -> (Msg, Option<Msg>) {
     let press = if state.capturing == Some(action) {
         Msg::CancelCapture
     } else {
         Msg::StartCapture(action)
     };
-    (
-        press,
-        (!keymap.is_default(action)).then_some(Msg::Reset(action)),
-    )
+    (press, modified.then_some(Msg::Reset(action)))
 }
 
 fn action_row<'a>(
@@ -274,7 +273,7 @@ fn action_row<'a>(
             .into()
         }
     };
-    let (press, reset) = row_stops(state, keymap, action);
+    let (press, reset) = row_stops(state, action, modified);
     let chord_field = button(caps)
         .on_press(press)
         .padding([dim::space_s(), dim::space_m()])
@@ -383,7 +382,12 @@ mod tests {
             );
             // The row offers "Reset shortcut" for a removed one.
             assert_eq!(
-                row_stops(&State::default(), &removed, Action::ContextMenu).1,
+                row_stops(
+                    &State::default(),
+                    Action::ContextMenu,
+                    !removed.is_default(Action::ContextMenu)
+                )
+                .1,
                 Some(Msg::Reset(Action::ContextMenu))
             );
         }
