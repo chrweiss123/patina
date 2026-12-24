@@ -405,7 +405,7 @@ fn export_section(state: &State) -> Element<'_, Message> {
         })
         .collect();
     let mut file: Vec<Element<'_, Message>> = vec![muted(
-        tr("Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, profile environment variables).")
+        tr("Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, VPN names, profile environment variables).")
             .to_owned(),
     )];
     let (label, submit) = if state.data.exporting {
