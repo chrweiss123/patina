@@ -116,6 +116,16 @@ fn import(read: Bundle) {
     if let Some(hosts) = &imported.hosts {
         assert!(hosts.lists.iter().all(|list| !list.device_only));
     }
+    // A plugin the preview calls signed has a signature that verifies.
+    for plugin in imported.plugins.iter().flatten() {
+        let parsed = crate::plugin::archive::parse(&plugin.archive).expect("read before");
+        assert_eq!(plugin.signed, parsed.signature.is_some());
+        if let Some(sig) = &parsed.signature {
+            let verified =
+                crate::plugin::trust::verify(sig, parsed.manifest.as_bytes(), &parsed.wasm);
+            assert!(verified.is_ok(), "{} counts as signed", plugin.name);
+        }
+    }
     let current = current();
     for mode in [Mode::Merge, Mode::Replace] {
         let choices: BTreeMap<Area, Mode> = areas.iter().map(|area| (*area, mode)).collect();
