@@ -159,7 +159,8 @@ after a restart.
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 | From the [Patina repository](#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
 
-Disable with the setting "Check for updates" or with `PATINA_NO_UPDATE=1`.
+Disable with the setting "Check for updates automatically" (Settings, General)
+or with `PATINA_NO_UPDATE=1`.
 "Check for updates now" (Settings, General) checks once at any time, also with
 the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
 there. Besides requests of plugins to servers you approved (see
@@ -1597,7 +1598,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Page               | Option                 | Values (default first)                              |
 |--------------------|------------------------|-----------------------------------------------------|
 | General            | Language               | Automatic, English, Deutsch                         |
-| General            | Check for updates      | on / off                                            |
+| General            | Check for updates automatically | on / off                                   |
 | General            | Check for updates now  | button: one check at once, the result shows below it (also with the automatic check off) |
 | General            | Restore session        | on / off                                            |
 | General            | One Patina for all windows | on / off (see [One Patina, dropdown window](#one-patina-dropdown-window)) |
@@ -2049,10 +2050,12 @@ overridden under Settings, General, Language.
   this computer, starts no program and uses no network; only NVIDIA GPU
   values load the driver's library `libnvidia-ml.so.1`.
 - The prompt's `user@host` (see [user@host in the prompt](#userhost-in-the-prompt))
-  is read from the screen text only; it colours the text and the header label and
-  never triggers anything.
-- Plugins (see [Plugins](#plugins)) run as WebAssembly without any access to
-  the system (no files, network or programs), only with the rights you grant;
+  is read from the screen text only; it colours the text and the header label;
+  nothing in the output triggers anything (a click on the label only copies the
+  host name, never through OSC 52).
+- Plugins (see [Plugins](#plugins)) run as WebAssembly without any access of
+  their own (no files, network or programs); Patina makes HTTPS requests for
+  them only to servers you approved, and only with the rights you grant;
   text they type into live panes or several panes needs your confirmation.
   `patina --no-plugins` starts without them.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never

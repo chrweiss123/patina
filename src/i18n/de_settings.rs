@@ -38,7 +38,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Interface size", "Größe der Oberfläche"),
     ("Scales bars, buttons and dialogs. The terminal text keeps its own size.", "Skaliert Leisten, Schaltflächen und Dialoge. Die Schrift im Terminal behält ihre eigene Größe."),
     ("Default (JetBrains Mono)", "Standard (JetBrains Mono)"),
-    ("Font size", "Schriftgröße"),
     ("The same value as zoom (Ctrl+Plus / Ctrl+Minus).", "Derselbe Wert wie der Zoom (Strg+Plus / Strg+Minus)."),
     ("Enter a number from {min} to {max}.", "Gib eine Zahl von {min} bis {max} ein."),
     // Footer of the dialog

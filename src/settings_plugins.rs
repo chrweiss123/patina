@@ -739,7 +739,7 @@ fn right_hint(right: Right) -> Option<String> {
     }
 }
 
-/// "Allowed on the other device: â¦" for a plugin of an import: the rights of its manifest (in
+/// "Allowed on the other device: …" for a plugin of an import: the rights of its manifest (in
 /// that order) the other device had granted; `None` if it granted none of them. Shown so the
 /// user knows what the plugin used there; nothing is switched on from it.
 pub fn allowed_there(rights: &[Right], granted: &BTreeSet<Right>) -> Option<String> {

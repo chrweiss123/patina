@@ -12,7 +12,10 @@
 //!   `‹ip›`, `‹date›`, `‹time›`, `‹pid›`, `‹n›`): the pane's own host names and addresses,
 //!   dates, times and process ids always, other addresses and numbers on request. No regular
 //!   expressions: a small scanner, and running it twice changes nothing.
-//! - [`evaluate`]: equal normalised texts form a group; the largest group is the reference.
+//! - [`evaluate`]: two panes share a group when their outputs are equal after normalising
+//!   with their own names replaced, or equal after normalising without that step (so the same
+//!   output stays one group even when it names some of the hosts); cut outputs are compared
+//!   only with cut ones, on the lines they all have. The largest group is the reference.
 //!   Panes that did not answer properly go to special groups that are never the reference.
 
 use std::collections::{HashMap, HashSet};

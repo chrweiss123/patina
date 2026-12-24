@@ -68,7 +68,7 @@ sudo pacman-key --lsign-key @FINGERPRINT@
 printf '\n[patina]\nSigLevel = Required\nServer = https://chrweiss123.github.io/patina/arch/$arch\n' \
   | sudo tee -a /etc/pacman.conf &gt;/dev/null
 sudo pacman -Syu patina</code></pre>
-<p>The package <code>patina</code> replaces the AUR package <code>patina-bin</code> (pacman asks).</p>
+<p>The package <code>patina</code> conflicts with the AUR package <code>patina-bin</code>: pacman offers to remove it.</p>
 
 <p>Installed from one of these repositories, Patina only points to the package manager for
 updates.</p>

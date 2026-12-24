@@ -3,8 +3,8 @@
 //! passed to `tr()`.
 //!
 //! Not listed here because other catalogs translate them already: "New tab", "Search"
-//! (de_keymap), "Close" (de_core), "Settings" (de_settings), "Toggle broadcast"
-//! (de_broadcast), "Close tab", "Close window" and the tab colours (de_tabs).
+//! (de_keymap), "Close" (de_core), "Settings" (de_settings), "Broadcast menu"
+//! (de_broadcast_menu), "Close tab", "Close window" and the tab colours (de_tabs).
 
 pub const ENTRIES: &[(&str, &str)] = &[
     (

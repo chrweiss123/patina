@@ -47,7 +47,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Braucht einen Token („{label}“). Du gibst ihn nach der Installation ein; Patina bewahrt ihn im System-Schlüsselbund auf und schickt ihn nur an: {hosts}.",
     ),
     ("Token", "Token"),
-    ("Set", "Gespeichert"),
+    ("Set", "Gesetzt"),
     ("Not set", "Nicht gesetzt"),
     ("Locked", "Gesperrt"),
     ("No keyring", "Kein Schlüsselbund"),
