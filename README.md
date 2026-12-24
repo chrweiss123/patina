@@ -1672,8 +1672,9 @@ dropdown screen, meter hardware, VPN names and the environment variables of prof
 The hosts of lists marked "Only on this device" stay out of the other areas
 too: a layout with a pane on such a host is left out, a snippet loses
 those list and host names in where it is offered, and a saved broadcast
-selection loses those hosts (each is left out if nothing else is left). The
-page says how many.
+selection loses those hosts, also where a pattern names one (each is left out
+if nothing else is left). The page says how many, and names a plugin that
+cannot be read and is therefore left out.
 
 **Import**: enter the path of an export file and press "Load" (on X11 you can
 also drop the file on the window). Nothing changes yet. For each area the page

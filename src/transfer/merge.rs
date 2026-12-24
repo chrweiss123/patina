@@ -144,21 +144,29 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
 }
 
 /// The saved broadcast selections an export holds: without the hosts that only lists marked
-/// "Only on this device" hold (patterns stay: they may match shared hosts too). A selection
-/// left with neither hosts nor patterns is left out. Also how many were changed and how many
-/// left out.
+/// "Only on this device" hold, and without a pattern that names such a host (compared as the
+/// filter compares: case, a `user@` and a trailing dot ignored; other patterns stay, they may
+/// match shared hosts too). A selection left with neither hosts nor patterns is left out. Also
+/// how many were changed and how many left out.
 pub fn exported_selections(
     list: &[Selection],
     hosts: &HostsFile,
 ) -> (Vec<Selection>, usize, usize) {
     let private = private_hosts(hosts);
+    let pattern_key = |pattern: &str| {
+        let pattern = pattern.rsplit('@').next().unwrap_or(pattern).trim();
+        lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
+    };
     let (mut kept, mut changed, mut left_out) = (Vec::new(), 0, 0);
     for selection in list {
         let mut shared = selection.clone();
         shared
             .hosts
             .retain(|host| !private.contains(&lists::note_key(host)));
-        if shared.hosts.len() == selection.hosts.len() {
+        shared
+            .patterns
+            .retain(|pattern| !private.contains(&pattern_key(pattern)));
+        if shared == *selection {
             kept.push(shared);
         } else if shared.hosts.is_empty() && shared.patterns.is_empty() {
             left_out += 1;
@@ -1099,6 +1107,9 @@ pub(crate) mod tests {
             selection("Lab only", &["lab1"], &[]),
             selection("Lab and pattern", &["lab1"], &["lab*"]),
             selection("Shared", &["web2"], &[]),
+            // A pattern that names a private host is a host name too.
+            selection("Lab pattern", &[], &["root@LAB1."]),
+            selection("Web and lab pattern", &["web1"], &["lab1", "web*"]),
         ];
         let (kept, changed, left_out) = exported_selections(&list, &hosts);
         assert_eq!(
@@ -1107,9 +1118,10 @@ pub(crate) mod tests {
                 selection("Mixed", &["web1"], &[]),
                 selection("Lab and pattern", &[], &["lab*"]),
                 selection("Shared", &["web2"], &[]),
+                selection("Web and lab pattern", &["web1"], &["web*"]),
             ]
         );
-        assert_eq!((changed, left_out), (2, 1));
+        assert_eq!((changed, left_out), (3, 2));
     }
 
     #[test]
