@@ -2,7 +2,10 @@
 //! Where the meter's reads go: the real `/proc` and `/sys`, or (in tests) a map of fixed
 //! texts that also records which paths were read. Every read is bounded.
 
+use std::collections::BTreeSet;
 use std::io::Read;
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// The largest file the meter reads (`/proc/stat` of a machine with 512 cores is about 50 KiB).
 pub const MAX_READ: usize = 64 * 1024;
@@ -48,19 +51,63 @@ impl Fs for RealFs {
         std::fs::metadata(path).is_ok()
     }
 
+    /// On a helper thread, waited for at most [`FILL_TIMEOUT`]: on a hard-mounted network file
+    /// system whose server is gone `statvfs` never returns.
     fn fill(&self, mount: &str) -> Option<f32> {
         let path = std::ffi::CString::new(mount).ok()?;
-        // SAFETY: `statvfs` is plain old data, so all zeroes is a valid value; the call reads
-        // the NUL-terminated `path` and writes only into `stats`, both valid for the call.
-        let stats = unsafe {
-            let mut stats: libc::statvfs = std::mem::zeroed();
-            if libc::statvfs(path.as_ptr(), &mut stats) != 0 {
-                return None;
-            }
-            stats
-        };
-        fill_percent(stats.f_blocks, stats.f_bfree, stats.f_bavail)
+        bounded(mount, FILL_TIMEOUT, move || statvfs_fill(&path))
     }
+}
+
+fn statvfs_fill(path: &std::ffi::CStr) -> Option<f32> {
+    // SAFETY: `statvfs` is plain old data, so all zeroes is a valid value; the call reads the
+    // NUL-terminated `path` and writes only into `stats`, both valid for the call.
+    let stats = unsafe {
+        let mut stats: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(path.as_ptr(), &mut stats) != 0 {
+            return None;
+        }
+        stats
+    };
+    fill_percent(stats.f_blocks, stats.f_bfree, stats.f_bavail)
+}
+
+/// How long the fill of a mount is waited for.
+const FILL_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The keys (mounts) whose helper thread has not returned yet. Process-wide, so a collector
+/// thread started after another one gave up on a hanging mount does not start a second helper.
+static PENDING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn pending() -> MutexGuard<'static, BTreeSet<String>> {
+    PENDING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `work` for `key` on a helper thread and waits at most `timeout` for its value. While an
+/// earlier helper for `key` has not returned (it hangs), `None` at once and nothing is started:
+/// at most one thread hangs per key, and the key is read again once it returns.
+fn bounded(
+    key: &str,
+    timeout: Duration,
+    work: impl FnOnce() -> Option<f32> + Send + 'static,
+) -> Option<f32> {
+    if !pending().insert(key.to_owned()) {
+        return None;
+    }
+    let (tx, rx) = mpsc::sync_channel(1);
+    let owned = key.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("meter-fill".to_owned())
+        .spawn(move || {
+            let value = work();
+            pending().remove(&owned);
+            let _ = tx.send(value);
+        });
+    if spawned.is_err() {
+        pending().remove(key);
+        return None;
+    }
+    rx.recv_timeout(timeout).ok().flatten()
 }
 
 /// The most entries a folder listing returns (`/proc` of a busy machine has some thousand).
@@ -158,6 +205,46 @@ mod tests {
         assert!(RealFs.list("/nonexistent").is_empty());
         assert!(RealFs.fill("/").is_some());
         assert!(RealFs.fill("/nonexistent/mount").is_none());
+    }
+
+    #[test]
+    fn a_hanging_fill_is_given_up_and_never_started_twice() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Instant;
+        const KEY: &str = "/test/hanging-mount";
+        let started = Arc::new(AtomicUsize::new(0));
+        let (release, hold) = mpsc::channel::<()>();
+        let count = started.clone();
+        let begun = Instant::now();
+        let value = bounded(KEY, Duration::from_millis(50), move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = hold.recv();
+            Some(42.0)
+        });
+        assert_eq!(value, None, "given up after the timeout");
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        // While it hangs, the next read gives up at once and starts nothing.
+        let count = started.clone();
+        let begun = Instant::now();
+        let value = bounded(KEY, Duration::from_secs(5), move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            Some(1.0)
+        });
+        assert_eq!(value, None);
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        // Once it returns, the mount is read again.
+        release.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while pending().contains(KEY) {
+            assert!(Instant::now() < end, "the helper did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            bounded(KEY, Duration::from_secs(5), || Some(7.0)),
+            Some(7.0)
+        );
     }
 
     #[test]

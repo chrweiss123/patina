@@ -220,6 +220,11 @@ impl Sampler {
         }
         if plan.card {
             self.scan_procs(fs, &raw);
+        } else {
+            // A scan from before the card was closed is no baseline: the ticks since then
+            // against one interval's would show far too much CPU when it opens again.
+            self.procs.clear();
+            self.top_cpu = None;
         }
         let t_ms = self.t_ms(now);
         for shown in &items {
@@ -1698,6 +1703,41 @@ mod tests {
             sampler.top_ram.as_ref().unwrap()[0].ram_bytes,
             30 * sampler.page_size
         );
+    }
+
+    #[test]
+    fn a_reopened_card_lists_cpu_without_the_scan_from_before_it_closed() {
+        const STAT_C: &str = "cpu  300 0 200 900 0 0 0 0 0 0\ncpu0 190 0 85 425 0 0 0 0\ncpu1 110 0 115 475 0 0 0 0\nintr 1\n";
+        const STAT_D: &str = "cpu  400 0 250 950 0 0 0 0 0 0\ncpu0 240 0 110 450 0 0 0 0\ncpu1 160 0 140 500 0 0 0 0\nintr 1\n";
+        let mut fs = machine();
+        let stat = |ticks: u64| {
+            format!("1 (alpha) S 1 1 1 0 -1 0 0 0 0 0 {ticks} 0 0 0 20 0 1 0 5 0 10 0")
+        };
+        fs.set("/proc/10/stat", &stat(100));
+        let card = Plan {
+            card: true,
+            ..plan(&["cpu"])
+        };
+        let bar = plan(&["cpu"]);
+        let base = Instant::now();
+        let mut sampler = Sampler::new();
+        let _ = sampler.sample(&fs, &card, base, 0, STALE);
+        // The card is closed; the bar samples on while the process works a lot.
+        fs.set("/proc/stat", STAT_B);
+        fs.set("/proc/10/stat", &stat(5000));
+        let _ = sampler.sample(&fs, &bar, at(base, 2), 0, STALE);
+        // Opened again: the scan from before is no baseline (it gave 5000 %).
+        fs.set("/proc/stat", STAT_C);
+        fs.set("/proc/10/stat", &stat(5100));
+        let _ = sampler.sample(&fs, &card, at(base, 4), 0, STALE);
+        assert!(sampler.top_cpu.is_none(), "{:?}", sampler.top_cpu);
+        // The next sample has one: 50 ticks of 100 per CPU.
+        fs.set("/proc/stat", STAT_D);
+        fs.set("/proc/10/stat", &stat(5150));
+        let _ = sampler.sample(&fs, &card, at(base, 6), 0, STALE);
+        let top = sampler.top_cpu.clone().unwrap();
+        assert_eq!(top[0].pid, 10);
+        assert_eq!(top[0].cpu, 50.0);
     }
 
     #[test]
