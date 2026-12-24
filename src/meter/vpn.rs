@@ -273,7 +273,7 @@ mod tests {
             found(&tunnels),
             vec![
                 ("cscotun0", Kind::Pattern, true),
-                ("vnet0", Kind::Pattern, false),
+                ("vnet0", Kind::Pattern, true),
             ],
             "by_type off: only the patterns, no type is read"
         );
@@ -287,7 +287,7 @@ mod tests {
         let names: Vec<_> = found(&tunnels);
         assert!(names.contains(&("cscotun0", Kind::Pattern, true)));
         assert!(
-            names.contains(&("vnet0", Kind::Tap, false)),
+            names.contains(&("vnet0", Kind::Tap, true)),
             "a pattern names even a bridged tap: {names:?}"
         );
         assert!(

@@ -978,27 +978,17 @@ mod tests {
         settings.meter.vpn_names = vec![named("wg0", "Firma"), named("ppp9", "Alt")];
         let mut state = State::new();
         state.open_with(&settings, &fs);
-        let rows = |state: &State| -> Vec<(String, Option<(Kind, bool)>, String)> {
-            state
-                .names
-                .iter()
-                .map(|row| (row.pattern.clone(), row.tunnel, row.text.clone()))
-                .collect()
+        let row = |pattern: &str, tunnel: Option<(Kind, bool)>, text: &str| NameRow {
+            pattern: pattern.to_owned(),
+            tunnel,
+            text: text.to_owned(),
         };
         assert_eq!(
-            rows(&state),
+            state.names,
             vec![
-                (
-                    "tun0".to_owned(),
-                    Some((Kind::Pattern, false)),
-                    String::new()
-                ),
-                (
-                    "wg0".to_owned(),
-                    Some((Kind::WireGuard, true)),
-                    "Firma".to_owned()
-                ),
-                ("ppp9".to_owned(), None, "Alt".to_owned()),
+                row("tun0", Some((Kind::Pattern, false)), ""),
+                row("wg0", Some((Kind::WireGuard, true)), "Firma"),
+                row("ppp9", None, "Alt"),
             ]
         );
         // Typing applies after the pause; empty removes, too long keeps the old name.
@@ -1020,23 +1010,20 @@ mod tests {
         fs.set("/sys/class/net/proton0/tun_flags", "0x1001");
         fs.set("/sys/class/net/proton0/flags", "0x1091");
         state.rescan_with(&applied, &fs);
-        let found = rows(&state);
-        assert_eq!(found.len(), 4, "{found:?}");
         assert_eq!(
-            found[0],
-            ("proton0".to_owned(), Some((Kind::Tun, true)), String::new())
+            state.names,
+            vec![
+                row("proton0", Some((Kind::Tun, true)), ""),
+                row("tun0", Some((Kind::Pattern, false)), "Privat"),
+                row("wg0", Some((Kind::WireGuard, true)), ""),
+                row("ppp9", None, "Alt"),
+            ]
         );
-        assert_eq!(found[3], ("ppp9".to_owned(), None, "Alt".to_owned()));
         // A full list takes no new name; the rows stop at the number of fields.
         let mut names: Vec<VpnName> = (0..MAX_VPN_NAMES)
             .map(|i| named(&format!("x{i}"), "X"))
             .collect();
-        let row = NameRow {
-            pattern: "new0".to_owned(),
-            tunnel: None,
-            text: "New".to_owned(),
-        };
-        apply_names(&mut names, std::slice::from_ref(&row));
+        apply_names(&mut names, &[row("new0", None, "New")]);
         assert_eq!(names.len(), MAX_VPN_NAMES);
         assert!(!names.iter().any(|entry| entry.pattern == "new0"));
         assert_eq!(name_rows(&[], &names).len(), NAME_IDS.len());
