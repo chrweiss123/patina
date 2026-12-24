@@ -819,7 +819,7 @@ mod tests {
         assert!(!find("broadcast.compare_outputs").sensitive);
         // Neither is a setting of this device.
         for key in ["broadcast.history_file", "broadcast.compare_outputs"] {
-            assert!(!config::DEVICE_KEYS.contains(&key));
+            assert!(!config::is_device_key(key));
         }
         current.settings = other;
         let previews = preview(&imported, &current, &modes(Mode::Merge));
@@ -848,7 +848,7 @@ mod tests {
         };
         assert!(find("notifications.desktop").sensitive);
         assert!(!find("notifications.enabled").sensitive);
-        assert!(!config::DEVICE_KEYS.contains(&"notifications.desktop"));
+        assert!(!config::is_device_key("notifications.desktop"));
     }
 
     #[test]
