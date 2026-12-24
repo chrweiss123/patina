@@ -5,6 +5,8 @@
 //! `[notifications] enabled` is on). It is recognised by the shell integration's marks
 //! (OSC 133, with the exit code) or, without them, by a `user@host` prompt coming back after
 //! Enter (see `Watch`; no exit code then). The duration is always measured by Patina itself.
+//! Enter at a prompt that waits starts a new watch (one left over is replaced); Enter at a
+//! marked prompt drops it, the marks report that command.
 //!
 //! What follows ([`decide`]):
 //! * a notice at the bottom of the window the user works in, when the pane is not on the
