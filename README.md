@@ -1293,7 +1293,14 @@ only when a GPU value is on), battery, uptime, a second clock, Patina's own
 CPU and memory, and the number of open `ssh`/`tsh` connections started in
 Patina. VPN is "on" when an interface matching `cscotun*`, `tun*`, `vpn*`
 (NetworkManager VPNs such as openconnect/AnyConnect) or `wg*` (or your own
-patterns) is up. When the window is narrow, values are left out from
+patterns) is up, or, with "Detect tunnels by type" (on by default), any
+WireGuard, tun or tap interface whatever its name (tap devices on a bridge,
+the ports of virtual machines, are left out). The meter shows the tunnel's
+name, the tooltip and the card list the tunnel interfaces. Under "VPN names"
+you can give the tunnels found on this computer a display name ("Firma",
+"Privat"): the meter shows it instead of the interface, the tooltip both
+(`Firma (wg0) ✓`). The names belong to this computer and are never exported.
+When the window is narrow, values are left out from
 the end; the tab strip always ends left of the meter and scrolls (mouse wheel)
 with faded edges.
 
@@ -1562,7 +1569,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](#host-notes)) |
 | Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)) |
 | Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |
-| Performance meter  | values, order, thresholds, interval | off; see [Performance meter](#performance-meter) |
+| Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](#performance-meter) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, servers, channels and token, activity (see [Plugins](#plugins)) |
@@ -1618,7 +1625,7 @@ Never exported: the session, histories, secrets, host lists marked "Only on
 this device" (and the notes of hosts only those lists hold), the signing keys
 you trusted, the plugins' action log and the settings that belong to this
 computer: font size, interface size, blur, log level, recording folder,
-dropdown screen, meter hardware and the environment variables of profiles.
+dropdown screen, meter hardware, VPN names and the environment variables of profiles.
 The hosts of lists marked "Only on this device" stay out of the other areas
 too: a layout with a pane on such a host is left out, a snippet loses
 those list and host names in where it is offered, and a saved broadcast
@@ -1746,6 +1753,8 @@ items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
 #       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
 vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
+vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
+vpn_names = ["wg0=Firma"]  # display names "<interface or pattern>=<name>" (this computer only)
 net_interfaces = []        # for "net"; empty = the physical interfaces
 mount = "/"                # for disk_fill
 thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change

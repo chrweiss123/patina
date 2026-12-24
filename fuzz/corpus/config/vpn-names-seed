@@ -1,0 +1,11 @@
+[meter]
+enabled = true
+items = ["vpn", "clock"]
+vpn_interfaces = ["cscotun*", "tun*"]
+vpn_by_type = false
+vpn_names = [
+    "wg0=Firma",
+    "tun*=Privat",
+    "ppp0 = a=\"b\" c",
+    "bad",
+]

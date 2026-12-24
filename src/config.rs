@@ -226,6 +226,10 @@ pub struct MeterSettings {
     pub clock: crate::clock::ClockZone,
     /// Patterns (`*`, `?`) of the interfaces that count as VPN.
     pub vpn_interfaces: Vec<String>,
+    /// Also count tun/tap and WireGuard interfaces as VPN, whatever their name.
+    pub vpn_by_type: bool,
+    /// Display names of VPN tunnels (this computer only, never exported).
+    pub vpn_names: Vec<VpnName>,
     /// Patterns of the interfaces the network value adds up (empty: the physical ones).
     pub net_interfaces: Vec<String>,
     /// The disk of the disk rate (`nvme0n1`; empty: all physical disks).
@@ -270,6 +274,8 @@ impl Default for MeterSettings {
             items: crate::meter::DEFAULT_ITEMS.map(String::from).to_vec(),
             clock: crate::clock::ClockZone::Utc,
             vpn_interfaces: DEFAULT_VPN_INTERFACES.map(String::from).to_vec(),
+            vpn_by_type: true,
+            vpn_names: Vec::new(),
             net_interfaces: Vec::new(),
             disk_device: String::new(),
             mount: "/".to_owned(),
@@ -287,9 +293,59 @@ impl MeterSettings {
         self.items.truncate(crate::meter::MAX_ITEMS);
         self.vpn_interfaces.truncate(MAX_METER_PATTERNS);
         self.net_interfaces.truncate(MAX_METER_PATTERNS);
+        self.vpn_names.retain(VpnName::usable);
+        self.vpn_names.truncate(MAX_VPN_NAMES);
         self.thresholds.truncate(crate::meter::Item::ALL.len());
         self
     }
+}
+
+/// The most VPN display names, and the most characters of one.
+pub const MAX_VPN_NAMES: usize = 16;
+pub const MAX_VPN_NAME_CHARS: usize = 16;
+
+/// A display name of VPN tunnels: the meter shows interfaces matching `pattern` as `name`
+/// (`meter.vpn_names = ["wg0=Firma"]`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct VpnName {
+    /// An interface name, or a pattern with `*` and `?`.
+    pub pattern: String,
+    pub name: String,
+}
+
+impl VpnName {
+    /// `pattern=name` (split at the first `=`, both parts trimmed); `None` if a part cannot be
+    /// used.
+    pub fn parse(entry: &str) -> Option<Self> {
+        let (pattern, name) = entry.split_once('=')?;
+        let entry = Self {
+            pattern: pattern.trim().to_owned(),
+            name: name.trim().to_owned(),
+        };
+        entry.usable().then_some(entry)
+    }
+
+    /// Both parts are usable as they are.
+    fn usable(&self) -> bool {
+        vpn_pattern_ok(&self.pattern) && vpn_name_ok(&self.name) && self.name.trim() == self.name
+    }
+}
+
+/// An interface name or pattern for a display name: interface characters, `*` and `?`.
+pub(crate) fn vpn_pattern_ok(pattern: &str) -> bool {
+    !pattern.is_empty()
+        && pattern.len() <= MAX_METER_NAME
+        && pattern
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'*' | b'?'))
+}
+
+/// A display name the meter can show: 1 to [`MAX_VPN_NAME_CHARS`] characters after trimming,
+/// none that is a control character or hides or reorders text.
+pub(crate) fn vpn_name_ok(name: &str) -> bool {
+    let name = name.trim();
+    (1..=MAX_VPN_NAME_CHARS).contains(&name.chars().count())
+        && !name.chars().any(crate::cleantext::is_hidden)
 }
 
 /// A name the meter may use as an interface pattern, device, sensor or card: short, no
@@ -1838,6 +1894,16 @@ impl Reader<'_> {
                 self.out.meter.clock = zone;
                 true
             }
+            "vpn_by_type" => {
+                let on = self.boolean(name, &value, base.vpn_by_type);
+                self.out.meter.vpn_by_type = on;
+                true
+            }
+            "vpn_names" => {
+                let names = self.vpn_names(name, value, &base.vpn_names);
+                self.out.meter.vpn_names = names;
+                true
+            }
             "vpn_interfaces" | "net_interfaces" => {
                 let fallback = if key == "vpn_interfaces" {
                     base.vpn_interfaces.clone()
@@ -1923,6 +1989,45 @@ impl Reader<'_> {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
         }
+    }
+
+    /// The VPN display names (`pattern=name`): unusable entries and repeated patterns are left
+    /// out with one notice, more than [`MAX_VPN_NAMES`] are cut; `fallback` for a value that is
+    /// not a list.
+    fn vpn_names(&mut self, name: &str, value: Value, fallback: &[VpnName]) -> Vec<VpnName> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut names: Vec<VpnName> = Vec::new();
+        let mut unusable = 0usize;
+        for item in items
+            .iter()
+            .map(|item| item.trim())
+            .filter(|item| !item.is_empty())
+        {
+            match VpnName::parse(item) {
+                Some(entry) if !names.iter().any(|known| known.pattern == entry.pattern) => {
+                    names.push(entry);
+                }
+                _ => unusable += 1,
+            }
+        }
+        if unusable > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &unusable.to_string())],
+            ));
+        }
+        if names.len() > MAX_VPN_NAMES {
+            names.truncate(MAX_VPN_NAMES);
+            self.dropped += 1;
+            self.notice(fill(
+                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
+                &[("name", name), ("count", &MAX_VPN_NAMES.to_string())],
+            ));
+        }
+        names
     }
 
     /// A list of short names (meter settings): trimmed, empty entries dropped, at most `max`;
@@ -2414,6 +2519,13 @@ pub fn serialize(settings: &Settings) -> String {
         "vpn_interfaces = {}\n",
         array(&meter.vpn_interfaces)
     ));
+    out.push_str(&format!("vpn_by_type = {}\n", meter.vpn_by_type));
+    let vpn_names: Vec<String> = meter
+        .vpn_names
+        .iter()
+        .map(|entry| format!("{}={}", entry.pattern, entry.name))
+        .collect();
+    out.push_str(&format!("vpn_names = {}\n", array(&vpn_names)));
     out.push_str(&format!(
         "net_interfaces = {}\n",
         array(&meter.net_interfaces)
@@ -2599,6 +2711,7 @@ pub const DEVICE_KEYS: &[&str] = &[
     "recording.folder",
     "dropdown.screen",
     "meter.vpn_interfaces",
+    "meter.vpn_names",
     "meter.net_interfaces",
     "meter.disk_device",
     "meter.mount",
@@ -2732,6 +2845,7 @@ fn copy_device_value(key: &str, target: &mut Settings, from: &Settings) -> bool 
         "recording.folder" => target.recording.folder.clone_from(&from.recording.folder),
         "dropdown.screen" => target.dropdown.screen = from.dropdown.screen,
         "meter.vpn_interfaces" => meter.vpn_interfaces.clone_from(&source.vpn_interfaces),
+        "meter.vpn_names" => meter.vpn_names.clone_from(&source.vpn_names),
         "meter.net_interfaces" => meter.net_interfaces.clone_from(&source.net_interfaces),
         "meter.disk_device" => meter.disk_device.clone_from(&source.disk_device),
         "meter.mount" => meter.mount.clone_from(&source.mount),
@@ -3587,6 +3701,55 @@ mod tests {
     }
 
     #[test]
+    fn vpn_names_are_read_checked_and_written() {
+        let long = "a".repeat(MAX_VPN_NAME_CHARS + 1);
+        let report = parse(&format!(
+            "[meter]\nvpn_names = [\"wg0 = Firma\", \"tun*=Privat\", \"bad\", \"x=\", \"eth/0=Y\", \"a={long}\", \"wg0=Again\", \"b=\u{202E}x\"]\n"
+        ));
+        let named = |pattern: &str, name: &str| VpnName {
+            pattern: pattern.into(),
+            name: name.into(),
+        };
+        assert_eq!(
+            report.settings.meter.vpn_names,
+            vec![named("wg0", "Firma"), named("tun*", "Privat")]
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("(6)"), "{:?}", report.notices);
+        // Written and read back the same; a name may hold "=" and quotes.
+        let mut settings = report.settings.clone();
+        settings.meter.vpn_names.push(named("ppp0", "a=\"b\" c"));
+        let written = serialize(&settings);
+        assert!(
+            written.contains("vpn_names = [\n    \"wg0=Firma\",\n"),
+            "{written}"
+        );
+        let again = parse(&written);
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        assert_eq!(again.settings.meter.vpn_names, settings.meter.vpn_names);
+        // Too many are cut; not a list keeps the old value.
+        let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}=T{i}\"")).collect();
+        let report = parse(&format!("[meter]\nvpn_names = [{}]\n", many.join(", ")));
+        assert_eq!(report.settings.meter.vpn_names.len(), MAX_VPN_NAMES);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        let report = parse("[meter]\nvpn_names = \"wg0=Firma\"\n");
+        assert!(report.settings.meter.vpn_names.is_empty());
+        assert_eq!(report.notices.len(), 1);
+        // The checks themselves.
+        assert!(vpn_name_ok("Firma VPN") && vpn_name_ok(" x ") && vpn_name_ok("Büro ✓"));
+        assert!(!vpn_name_ok("") && !vpn_name_ok("  ") && !vpn_name_ok(&long));
+        assert!(!vpn_name_ok("a\tb") && !vpn_name_ok("a\u{200B}b"));
+        assert!(vpn_pattern_ok("wg0") && vpn_pattern_ok("tun?*") && !vpn_pattern_ok("a b"));
+        // Settings from the interface: unusable entries are not written.
+        let mut odd = Settings::default();
+        odd.meter.vpn_names = vec![named("wg0", "\u{202E}x"), named("tun0", "T")];
+        assert_eq!(
+            parse(&serialize(&odd)).settings.meter.vpn_names,
+            vec![named("tun0", "T")]
+        );
+    }
+
+    #[test]
     fn meter_settings_are_read_checked_and_written() {
         let defaults = MeterSettings::default();
         assert!(!defaults.enabled);
@@ -3596,12 +3759,13 @@ mod tests {
             ["cpu", "load1", "ram", "net", "vpn", "clock"]
         );
         assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "vpn*", "wg*"]);
+        assert!(defaults.vpn_by_type);
         assert_eq!(defaults.clock, crate::clock::ClockZone::Utc);
         assert_eq!(defaults.mount, "/");
         assert_eq!(parse("").settings.meter, defaults);
         let report = parse(
             "[meter]\nenabled = true\ninterval_ms = 500\nitems = [\"ram\", \"net:wlan0\", \"ram\", \"clock_other\"]\n\
-             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
+             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nvpn_by_type = false\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
              mount = \"/home\"\ntemp_sensor = \"coretemp/Package id 0\"\ngpu_card = \"card1\"\n\
              thresholds = [\"cpu=60,85\", \"battery=25,10\"]\n",
         );
@@ -3616,6 +3780,7 @@ mod tests {
         );
         assert_eq!(meter.clock, crate::clock::ClockZone::Local);
         assert_eq!(meter.vpn_interfaces, ["wg*"]);
+        assert!(!meter.vpn_by_type);
         assert_eq!(meter.net_interfaces, ["en*"]);
         assert_eq!(
             (meter.disk_device.as_str(), meter.mount.as_str()),
@@ -3637,7 +3802,7 @@ mod tests {
         // Out of range, unknown and wrong values: one notice each, the rest is kept.
         let report = parse(
             "[meter]\ninterval_ms = 10\nitems = [\"cpu\", \"bogus\"]\nclock = \"mars\"\nmount = \"relative\"\n\
-             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nwhat = 1\n",
+             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nvpn_by_type = \"yes\"\nwhat = 1\n",
         );
         let meter = &report.settings.meter;
         assert_eq!(meter.interval_ms, 500);
@@ -3646,8 +3811,13 @@ mod tests {
         assert_eq!(meter.mount, "/");
         assert_eq!(meter.thresholds, vec![("ram".to_owned(), 50.0, 60.0)]);
         assert_eq!(meter.vpn_interfaces, defaults.vpn_interfaces);
-        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, what.
-        assert_eq!(report.notices.len(), 8, "{:?}", report.notices);
+        assert!(meter.vpn_by_type, "a wrong type keeps the default");
+        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, vpn_by_type, what.
+        assert_eq!(report.notices.len(), 9, "{:?}", report.notices);
+        assert!(report
+            .notices
+            .iter()
+            .any(|n| n.contains("meter.vpn_by_type")));
         assert!(report.notices.iter().any(|n| n.contains("meter.what")));
         // Too many patterns are cut.
         let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}\"")).collect();
@@ -5449,6 +5619,11 @@ env = [
         settings.dropdown.screen = DropdownScreen::Number(2);
         settings.meter.disk_device = "nvme0n1".into();
         settings.meter.gpu_card = "card0".into();
+        settings.meter.vpn_by_type = false;
+        settings.meter.vpn_names = vec![VpnName {
+            pattern: "wg0".into(),
+            name: "Firma".into(),
+        }];
         settings
     }
 
@@ -5463,6 +5638,10 @@ env = [
         settings.recording.folder = "/elsewhere".into();
         settings.dropdown.screen = DropdownScreen::Primary;
         settings.meter.vpn_interfaces = vec!["ppp*".into()];
+        settings.meter.vpn_names = vec![VpnName {
+            pattern: "tun0".into(),
+            name: "Privat".into(),
+        }];
         settings.meter.net_interfaces = vec!["eth*".into()];
         settings.meter.disk_device = "sda".into();
         settings.meter.mount = "/data".into();
@@ -5510,8 +5689,12 @@ env = [
         assert_eq!(portable, expected);
         let text = serialize_portable(&full);
         assert!(
-            !text.contains("EDITOR") && !text.contains("nvme0n1"),
+            !text.contains("EDITOR") && !text.contains("nvme0n1") && !text.contains("Firma"),
             "{text}"
+        );
+        assert!(
+            text.contains("vpn_by_type = false"),
+            "a portable preference: {text}"
         );
         assert!(text.contains("[keys]") && text.contains("Work"), "{text}");
     }
@@ -5526,6 +5709,11 @@ env = [
         assert_eq!(read.general.log_level, LogLevelSetting::Trace);
         assert_eq!(read.appearance.font_size, 20.0);
         assert_eq!(read.meter.mount, "/data");
+        assert_eq!(
+            read.meter.vpn_names, base.meter.vpn_names,
+            "the names of this computer"
+        );
+        assert!(!read.meter.vpn_by_type, "the file's preference");
         assert_eq!(read.general.language, full.general.language);
         assert_eq!(read.keys, full.keys);
         assert_eq!(read.profiles.default, "Work");

@@ -54,6 +54,9 @@ pub fn fmt_value(item: Item, value: f32) -> String {
 
 /// The text of the current value in the card (with the second value and the details).
 fn current(shown: &Shown) -> String {
+    if let Some(tunnels) = super::view::vpn_tunnels(shown) {
+        return tunnels.to_owned();
+    }
     let mut value = shown.text.clone();
     if let Some(second) = &shown.second {
         match shown.item {

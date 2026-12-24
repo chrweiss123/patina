@@ -18,6 +18,7 @@ mod de_config;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_display;
 mod de_dropdown;
 mod de_extras;
 mod de_fixes;
@@ -90,6 +91,7 @@ const TABLES: [&[(&str, &str)]; 39] = [
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
     de_plugin_net::ENTRIES,
+    de_display::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
