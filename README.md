@@ -1705,10 +1705,12 @@ holds all host notes, those of hosts in lists marked "Only on this device"
 included. Like every export file it lacks the settings of this computer and
 the environment variables of profiles, so when the settings are imported the
 whole `config.toml` is saved next to it as `before-import-<time>.config.toml`
-(also the newest five, mode 600). If the backup cannot be written, nothing is
+(also the newest five, mode 600). A backup never replaces an older one (a
+second one in the same second gets `-2` after the time). If the backup cannot be written, nothing is
 imported. Settings, snippets and layouts are then saved like any other change
 in the settings. A color scheme file the backup does not hold (one Patina
-cannot use, or a link) is never written over or removed; the page names it.
+cannot use, or a link) is never written over or removed; the preview and the
+page name it.
 
 Plugins are never installed by an import. Each plugin of the file that is new
 or differs from the installed one opens the usual install review on the

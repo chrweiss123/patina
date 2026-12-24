@@ -649,16 +649,26 @@ pub fn load(path: &Path, sources: &Sources) -> Result<Loaded, String> {
     })
 }
 
+/// Most backups named for one second (`before-import-<time>-2` … `-<this>`).
+const MAX_SAME_SECOND: u32 = 100;
+
 /// Writes a backup into `dir` (Patina's own folder: mode 700, the file 600) and keeps the newest
-/// `KEEP_BACKUPS` of them.
+/// `KEEP_BACKUPS` of them, never the one just written. A backup never replaces another one: a
+/// second one in the same second gets `-2` (and so on) after the time.
 pub fn write_backup(dir: &Path, bytes: &[u8], now: u64) -> io::Result<PathBuf> {
     let (year, month, day, hour, minute, second) = crate::clock::civil(now);
-    let path = dir.join(format!(
-        "{BACKUP_PREFIX}{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}.{}",
-        bundle::EXTENSION
-    ));
+    let time = format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}");
+    let taken = |path: &Path| fs::symlink_metadata(path).is_ok();
+    let path = (1..=MAX_SAME_SECOND)
+        .map(|n| match n {
+            1 => dir.join(format!("{BACKUP_PREFIX}{time}.{}", bundle::EXTENSION)),
+            n => dir.join(format!("{BACKUP_PREFIX}{time}-{n}.{}", bundle::EXTENSION)),
+        })
+        // Its copy of `config.toml` must not replace an older one either.
+        .find(|path| !taken(path) && !taken(&path.with_extension(CONFIG_COPY)))
+        .ok_or_else(|| io::Error::other("too many backups in one second"))?;
     crate::logging::write_state_file(&path, true, |file| file.write_all(bytes))?;
-    prune(dir, bundle::EXTENSION);
+    prune(dir, bundle::EXTENSION, &path);
     Ok(path)
 }
 
@@ -669,14 +679,31 @@ pub fn write_config_copy(backup: &Path, text: &str) -> io::Result<PathBuf> {
     let path = backup.with_extension(CONFIG_COPY);
     crate::logging::write_state_file(&path, true, |file| file.write_all(text.as_bytes()))?;
     if let Some(dir) = path.parent() {
-        prune(dir, CONFIG_COPY);
+        prune(dir, CONFIG_COPY, &path);
     }
     Ok(path)
 }
 
+/// The order of backup names: by their time, then by the number a later backup of the same
+/// second gets (`…-120000` before `…-120000-2` before `…-120000-10`).
+fn backup_order(name: &str) -> (String, u32) {
+    let stem = name.strip_prefix(BACKUP_PREFIX).unwrap_or(name);
+    let stem = stem.split('.').next().unwrap_or(stem);
+    let time = "YYYYMMDD-HHMMSS".len();
+    match stem
+        .get(time..)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|number| number.parse().ok())
+    {
+        Some(number) => (stem[..time].to_owned(), number),
+        None => (stem.to_owned(), 1),
+    }
+}
+
 /// Removes all but the newest `KEEP_BACKUPS` regular files named `before-import-….<ending>`
-/// in `dir` (removing never follows a link; other files stay).
-fn prune(dir: &Path, ending: &str) {
+/// in `dir`, never `written` (the file just written: the clock may have been ahead when the
+/// others were named). Removing never follows a link; other files stay.
+fn prune(dir: &Path, ending: &str, written: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -687,9 +714,14 @@ fn prune(dir: &Path, ending: &str) {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| name.starts_with(BACKUP_PREFIX) && name.ends_with(&suffix))
         .collect();
-    names.sort();
+    names.sort_by_key(|name| backup_order(name));
     let extra = names.len().saturating_sub(KEEP_BACKUPS);
-    for name in &names[..extra] {
+    let written = written.file_name().and_then(|name| name.to_str());
+    for name in names
+        .iter()
+        .filter(|name| Some(name.as_str()) != written)
+        .take(extra)
+    {
         let _ = fs::remove_file(dir.join(name));
     }
 }
@@ -1384,5 +1416,62 @@ mod tests {
         assert!(!paths[2].exists() && paths[3].exists() && newest.exists());
         assert_eq!(mode(&newest), 0o600);
         assert_eq!(mode(&backups), 0o700);
+    }
+
+    #[test]
+    fn a_backup_just_written_is_never_lost() {
+        let dir = TempDir::new();
+        let backups = dir.0.join("backups");
+        // The clock was ahead when these were written: they are named after today's.
+        let ahead: Vec<PathBuf> = (0..KEEP_BACKUPS as u64)
+            .map(|n| write_backup(&backups, b"ahead", 1_800_000_000 + n).unwrap())
+            .collect();
+        let today = write_backup(&backups, b"today", 1_766_500_000).unwrap();
+        assert_eq!(fs::read(&today).unwrap(), b"today");
+        assert!(!ahead[0].exists() && ahead[1].exists());
+        // Two backups in the same second: the second one does not replace the first.
+        let backups = dir.0.join("same-second");
+        let first = write_backup(&backups, b"first", 1_766_500_000).unwrap();
+        let again = write_backup(&backups, b"again", 1_766_500_000).unwrap();
+        assert_ne!(again, first);
+        assert!(
+            again.to_string_lossy().ends_with("-2.patina-export"),
+            "{again:?}"
+        );
+        assert_eq!(fs::read(&first).unwrap(), b"first");
+        assert_eq!(fs::read(&again).unwrap(), b"again");
+        // A copy of `config.toml` left from an earlier backup is not replaced either.
+        let copy = write_config_copy(&again, "copy").unwrap();
+        fs::remove_file(&again).unwrap();
+        let third = write_backup(&backups, b"third", 1_766_500_000).unwrap();
+        assert!(
+            third.to_string_lossy().ends_with("-3.patina-export"),
+            "{third:?}"
+        );
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "copy");
+    }
+
+    #[test]
+    fn backups_of_one_second_are_ordered_by_their_number() {
+        let mut names = vec![
+            "before-import-20261224-120000-10.patina-export",
+            "before-import-20261224-120001.patina-export",
+            "before-import-20261224-120000-2.patina-export",
+            "before-import-20261224-120000.patina-export",
+        ];
+        names.sort_by_key(|name| backup_order(name));
+        assert_eq!(
+            names,
+            [
+                "before-import-20261224-120000.patina-export",
+                "before-import-20261224-120000-2.patina-export",
+                "before-import-20261224-120000-10.patina-export",
+                "before-import-20261224-120001.patina-export",
+            ]
+        );
+        assert_eq!(
+            backup_order("before-import-20261224-120000-2.config.toml"),
+            ("20261224-120000".to_owned(), 2)
+        );
     }
 }
