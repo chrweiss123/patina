@@ -67,6 +67,10 @@ impl Edited {
 pub struct State {
     /// The profile being edited: an index into the list; `None`: the built-in profile.
     pub selected: Option<usize>,
+    /// The name of that profile as the fields were filled (names are unique). Pending edits
+    /// are applied to the profile of this name, not to whatever sits at `selected` after the
+    /// config was reloaded from outside.
+    editing: Option<String>,
     pub name: String,
     pub shell: String,
     pub args: String,
@@ -87,6 +91,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             selected: None,
+            editing: None,
             name: String::new(),
             shell: String::new(),
             args: String::new(),
@@ -116,6 +121,7 @@ impl State {
         let profile = self
             .selected
             .and_then(|index| settings.profiles.list.get(index));
+        self.editing = profile.map(|profile| profile.name.clone());
         let empty = Profile::default();
         let profile = profile.unwrap_or(&empty);
         self.name = profile.name.clone();
@@ -141,13 +147,31 @@ impl State {
         self.cwd_found = self.cwd.trim().is_empty() || profiles::cwd_usable(self.cwd.trim(), &host);
     }
 
-    /// The config file changed from outside: show it unless the user is typing.
+    /// The config file changed from outside: show it unless the user is typing. While an
+    /// edit waits, the selection follows the edited profile to its new place; if that profile
+    /// is gone, the edit is dropped.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         if self.save.pending() {
-            return;
+            match self.position(settings) {
+                Some(index) => {
+                    self.selected = Some(index);
+                    return;
+                }
+                None => self.save.clear(),
+            }
         }
         self.selected = clamp_selected(self.selected, settings.profiles.list.len());
         self.load(settings);
+    }
+
+    /// Where the edited profile is in `settings`.
+    fn position(&self, settings: &Settings) -> Option<usize> {
+        let name = self.editing.as_deref()?;
+        settings
+            .profiles
+            .list
+            .iter()
+            .position(|profile| profile.name == name)
     }
 
     /// The settings with the pending text edits, if there are any (and they change something).
@@ -156,9 +180,8 @@ impl State {
             return None;
         }
         let edited = std::mem::take(&mut self.edited);
-        let index = self
-            .selected
-            .filter(|index| *index < current.profiles.list.len())?;
+        let index = self.position(current)?;
+        self.selected = Some(index);
         let mut settings = current.clone();
         let list = &mut settings.profiles;
         if edited.name {
@@ -191,6 +214,8 @@ impl State {
                 profile.env = pairs;
             }
         }
+        // A rename was applied: later edits belong to the new name.
+        self.editing = Some(profile.name.clone());
         (settings != *current).then_some(settings)
     }
 
@@ -830,6 +855,46 @@ mod tests {
         shorter.profiles.list.clear();
         state.settings_reloaded(&shorter);
         assert_eq!(state.selected, None);
+    }
+
+    /// The config is reloaded from outside while an edit waits: the edit still goes to the
+    /// profile it was typed for, never to the one that now sits at the old position; if that
+    /// profile is gone, the edit is dropped.
+    #[test]
+    fn a_pending_edit_follows_its_profile_through_a_reload() {
+        let mut state = State::new();
+        let settings = settings_with(&["A", "B", "C"]);
+        state.open(&settings);
+        let _ = state.update(Msg::Select(Some(1)), &settings);
+        let _ = state.update(Msg::Shell("/bin/sh".into()), &settings);
+        let _ = state.update(Msg::Name("B2".into()), &settings);
+        // A was removed outside.
+        let shorter = settings_with(&["B", "C"]);
+        state.settings_reloaded(&shorter);
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.shell, "/bin/sh", "the typed text stays");
+        let saved = state.flush(&shorter).expect("the edit is applied");
+        assert_eq!(saved.profiles.list[0].name, "B2");
+        assert_eq!(saved.profiles.list[0].shell, "/bin/sh");
+        assert_eq!(
+            saved.profiles.list[1], shorter.profiles.list[1],
+            "C untouched"
+        );
+        // After the rename, later edits belong to the new name.
+        let _ = state.update(Msg::Args("-l".into()), &saved);
+        let again = state.flush(&saved).expect("applied to B2");
+        assert_eq!(again.profiles.list[0].args, ["-l"]);
+
+        // The edited profile is gone: the edit is dropped and C keeps its shell.
+        let mut state = State::new();
+        state.open(&settings);
+        let _ = state.update(Msg::Select(Some(1)), &settings);
+        let _ = state.update(Msg::Shell("/bin/sh".into()), &settings);
+        let without_b = settings_with(&["A", "C"]);
+        state.settings_reloaded(&without_b);
+        assert_eq!(state.selected, Some(1));
+        assert_eq!(state.shell, "", "C is shown as it is");
+        assert_eq!(state.flush(&without_b), None);
     }
 
     fn state() -> UiState {

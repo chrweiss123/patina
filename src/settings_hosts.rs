@@ -234,6 +234,9 @@ pub struct State {
     /// Which of the pending texts were edited (the others are not read: their fields may never have been shown).
     pattern_edited: bool,
     commands_edited: bool,
+    /// The folder was typed in since it was last applied: only then is it applied, so a folder
+    /// typed earlier never undoes a change made to the file outside on a later flush.
+    folder_edited: bool,
     pub sample: String,
     pub commands: text_editor::Content,
     /// The commands editor parsed after every change of its text (see `commands_from_text`),
@@ -286,6 +289,7 @@ impl State {
             default_folder: String::new(),
             pattern_edited: false,
             commands_edited: false,
+            folder_edited: false,
             sample: SAMPLE_HOST.to_owned(),
             commands: text_editor::Content::new(),
             commands_parsed: (Vec::new(), false),
@@ -326,6 +330,10 @@ impl State {
         self.save.clear();
         self.pattern_edited = false;
         self.commands_edited = false;
+        // A typed folder that waited is not applied any more (the timer is cleared): the field
+        // shows the setting again.
+        self.folder_edited = false;
+        self.folder = None;
         self.pattern = settings.broadcast.live_pattern.clone();
         self.commands =
             text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
@@ -402,6 +410,7 @@ impl State {
         if let Some(folder) = self
             .folder
             .as_deref()
+            .filter(|_| self.folder_edited)
             .map(str::trim)
             .filter(|folder| config::usable_text(folder))
         {
@@ -409,6 +418,7 @@ impl State {
         }
         self.pattern_edited = false;
         self.commands_edited = false;
+        self.folder_edited = false;
         (settings != *current).then_some(settings)
     }
 
@@ -433,6 +443,7 @@ impl State {
             }
             Msg::FolderInput(text) => {
                 self.folder = Some(text);
+                self.folder_edited = true;
                 self.save.touch();
                 None
             }
@@ -1615,6 +1626,31 @@ mod tests {
         let _ = state.update(Msg::PatternInput("typing".into()), &outside);
         state.settings_reloaded(&settings);
         assert_eq!(state.pattern, "typing");
+    }
+
+    /// A recording folder typed earlier is applied once: a later pattern edit does not apply
+    /// it again over a change to the folder made outside while that edit waited.
+    #[test]
+    fn a_typed_folder_is_applied_once() {
+        let settings = Settings::default();
+        let mut state = State::with_paths(None, None);
+        state.open(&settings);
+        let _ = state.update(Msg::FolderInput("/data/logs".into()), &settings);
+        let applied = state.flush(&settings).expect("the folder is applied");
+        assert_eq!(applied.recording.folder, "/data/logs");
+        let _ = state.update(Msg::PatternInput("prod-*".into()), &applied);
+        // The folder changes outside while the pattern edit waits (the reload is skipped).
+        let mut outside = applied.clone();
+        outside.recording.folder = "/srv/rec".into();
+        state.settings_reloaded(&outside);
+        let next = state.flush(&outside).expect("the pattern is applied");
+        assert_eq!(next.broadcast.live_pattern, "prod-*");
+        assert_eq!(next.recording.folder, "/srv/rec", "not undone");
+        // Opening the page again drops a typed folder that waited: the field shows the setting.
+        let _ = state.update(Msg::FolderInput("/other".into()), &next);
+        state.open(&next);
+        assert_eq!(state.folder, None);
+        assert_eq!(state.flush(&next), None);
     }
 
     #[test]

@@ -93,6 +93,10 @@ pub struct PaneContext {
 pub struct State {
     /// The snippet being edited: an index into the list.
     pub selected: Option<usize>,
+    /// The name of that snippet as the fields were filled (names are unique). Pending edits
+    /// are applied to the snippet of this name, not to whatever sits at `selected` after the
+    /// file was reloaded from outside.
+    editing: Option<String>,
     pub name: String,
     pub description: String,
     pub text: text_editor::Content,
@@ -114,6 +118,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             selected: None,
+            editing: None,
             name: String::new(),
             description: String::new(),
             text: text_editor::Content::new(),
@@ -139,8 +144,9 @@ impl State {
         let snippet = self
             .selected
             .and_then(|index| settings.snippets.list.get(index))
-            .cloned()
-            .unwrap_or_default();
+            .cloned();
+        self.editing = snippet.as_ref().map(|snippet| snippet.name.clone());
+        let snippet = snippet.unwrap_or_default();
         self.name = snippet.name;
         self.description = snippet.description;
         self.text = text_editor::Content::with_text(&snippet.text);
@@ -152,13 +158,31 @@ impl State {
         self.confirm_delete = false;
     }
 
-    /// The snippets file changed from outside: show it unless the user is typing.
+    /// The snippets file changed from outside: show it unless the user is typing. While an
+    /// edit waits, the selection follows the edited snippet to its new place; if that snippet
+    /// is gone, the edit is dropped.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         if self.save.pending() {
-            return;
+            match self.position(settings) {
+                Some(index) => {
+                    self.selected = Some(index);
+                    return;
+                }
+                None => self.save.clear(),
+            }
         }
         self.selected = clamp_selected(self.selected, settings.snippets.list.len());
         self.load(settings);
+    }
+
+    /// Where the edited snippet is in `settings`.
+    fn position(&self, settings: &Settings) -> Option<usize> {
+        let name = self.editing.as_deref()?;
+        settings
+            .snippets
+            .list
+            .iter()
+            .position(|snippet| snippet.name == name)
     }
 
     /// The settings with the pending text edits, if there are any (and they change something).
@@ -168,9 +192,8 @@ impl State {
             return None;
         }
         let edited = std::mem::take(&mut self.edited);
-        let index = self
-            .selected
-            .filter(|index| *index < current.snippets.list.len())?;
+        let index = self.position(current)?;
+        self.selected = Some(index);
         let mut settings = current.clone();
         let list = &mut settings.snippets;
         if edited.name {
@@ -203,6 +226,8 @@ impl State {
                 snippet.scope.profiles = items;
             }
         }
+        // A rename was applied: later edits belong to the new name.
+        self.editing = Some(snippet.name.clone());
         (settings != *current).then_some(settings)
     }
 
@@ -1026,6 +1051,46 @@ mod tests {
         shorter.snippets.list.clear();
         state.settings_reloaded(&shorter);
         assert_eq!(state.selected, None);
+    }
+
+    /// The file is reloaded from outside while an edit waits: the edit still goes to the
+    /// snippet it was typed for, never to the one that now sits at the old position; if that
+    /// snippet is gone, the edit is dropped.
+    #[test]
+    fn a_pending_edit_follows_its_snippet_through_a_reload() {
+        let mut state = State::new();
+        let settings = settings_with(&["A", "B", "C"]);
+        state.open(&settings);
+        let _ = state.update(Msg::Select(1), &settings);
+        let _ = state.update(Msg::Description("for B".into()), &settings);
+        let _ = state.update(Msg::Name("B2".into()), &settings);
+        // A was removed outside.
+        let shorter = settings_with(&["B", "C"]);
+        state.settings_reloaded(&shorter);
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.description, "for B", "the typed text stays");
+        let saved = state.flush(&shorter).expect("the edit is applied");
+        assert_eq!(saved.snippets.list[0].name, "B2");
+        assert_eq!(saved.snippets.list[0].description, "for B");
+        assert_eq!(
+            saved.snippets.list[1], shorter.snippets.list[1],
+            "C untouched"
+        );
+        // After the rename, later edits belong to the new name.
+        let _ = state.update(Msg::Description("again".into()), &saved);
+        let again = state.flush(&saved).expect("applied to B2");
+        assert_eq!(again.snippets.list[0].description, "again");
+
+        // The edited snippet is gone: the edit is dropped and C keeps its text.
+        let mut state = State::new();
+        state.open(&settings);
+        let _ = state.update(Msg::Select(1), &settings);
+        let _ = state.update(Msg::Description("for B".into()), &settings);
+        let without_b = settings_with(&["A", "C"]);
+        state.settings_reloaded(&without_b);
+        assert_eq!(state.selected, Some(1));
+        assert_eq!(state.description, "", "C is shown as it is");
+        assert_eq!(state.flush(&without_b), None);
     }
 
     fn state() -> UiState {
