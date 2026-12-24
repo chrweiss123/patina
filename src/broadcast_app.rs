@@ -827,11 +827,12 @@ impl App {
             broadcast_save::Outcome::Cancel => self.w.broadcast_card = None,
             broadcast_save::Outcome::Save(selection) => {
                 let name = crate::hosts::printable(&selection.name);
-                match self.selections.upsert(selection) {
+                let result = self.selections.upsert(selection);
+                self.selection_notices();
+                match result {
                     Ok(()) => {
                         self.w.broadcast_card = None;
                         self.show_toast(fill(tr("Saved “{name}”."), &[("name", &name)]));
-                        self.selections_changed();
                     }
                     Err(err) => {
                         if let Some(Card::Save(card)) = &mut self.w.broadcast_card {
@@ -839,6 +840,8 @@ impl App {
                         }
                     }
                 }
+                // Saved, or the file was read again.
+                self.selections_changed();
             }
         }
     }
@@ -851,6 +854,14 @@ impl App {
         }
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.selections.show(&self.selections.list);
+        }
+    }
+
+    /// Shows what the store has to say about the last change (a backup it made, the file it
+    /// read again).
+    fn selection_notices(&mut self) {
+        for notice in self.selections.take_notices() {
+            self.add_notice(notice);
         }
     }
 
@@ -873,6 +884,7 @@ impl App {
         match request {
             settings_selections::Request::Selections(list) => {
                 let result = self.selections.put(list);
+                self.selection_notices();
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.selections.saved(result, &self.selections.list);
                 }

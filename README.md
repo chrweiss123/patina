@@ -993,7 +993,10 @@ patterns. Nothing is connected: hosts without an open pane are only counted
 "Saved broadcast selections" adds, edits and deletes them. They live in
 `~/.config/patina/broadcast-selections.json` (readable only by you, at most
 1 MiB: a change that would make it larger is refused); a file Patina cannot
-read is never overwritten.
+read is never overwritten. A file with entries Patina had to leave out is
+copied to `broadcast-selections.json.bak` before the next save rewrites it,
+and a hand edit Patina has not read yet is read instead of overwritten
+(repeat your change then).
 
 The broadcast history keeps the commands you send with the input line, with
 their time and the hosts they went to, never their output. Keystrokes typed

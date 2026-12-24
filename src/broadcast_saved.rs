@@ -18,7 +18,10 @@
 //! valid host names (lowercase, without `user@` and a trailing dot) and 32 patterns (see
 //! `broadcast_filter`); at least one host or pattern. An entry that breaks a rule is left out
 //! and counted (the notice names no hosts). A file that cannot be read is never overwritten:
-//! saving reports it instead.
+//! saving reports it instead. A file with entries that were left out is copied to
+//! `broadcast-selections.json.bak` before a save rewrites it (as the config file is, see
+//! `config::save_protected`), and a file changed on disk since it was last read is read
+//! again instead of being overwritten.
 
 use std::path::{Path, PathBuf};
 
@@ -267,6 +270,10 @@ pub struct Store {
     pub path: Option<PathBuf>,
     stamp: Option<crate::config::Stamp>,
     pub list: Vec<Selection>,
+    /// The backups this process wrote (see `config::save_protected`).
+    backups: crate::config::Backups,
+    /// What the user should know about the last change (a backup, the file read again).
+    notices: Vec<String>,
 }
 
 /// Reads the file: the selections, or a notice why it could not be read (a missing file is
@@ -281,13 +288,23 @@ fn read(path: &Path) -> (Option<Vec<Selection>>, Vec<String>) {
         Ok((list, 0)) => (Some(list), Vec::new()),
         Ok((list, dropped)) => (
             Some(list),
-            vec![fill(
-                if dropped == 1 {
-                    tr("1 saved broadcast selection could not be read.")
-                } else {
-                    tr("{count} saved broadcast selections could not be read.")
-                },
-                &[("count", &dropped.to_string())],
+            vec![format!(
+                "{} {}",
+                fill(
+                    if dropped == 1 {
+                        tr("1 saved broadcast selection could not be read.")
+                    } else {
+                        tr("{count} saved broadcast selections could not be read.")
+                    },
+                    &[("count", &dropped.to_string())],
+                ),
+                fill(
+                    tr("Before the selections are saved again, the file is copied to {path}."),
+                    &[(
+                        "path",
+                        &crate::config::backup_path(path).display().to_string()
+                    )],
+                )
             )],
         ),
         Err(reason) => (None, vec![unreadable(&reason)]),
@@ -321,6 +338,41 @@ pub fn load_file(path: &Path) -> Result<Vec<Selection>, String> {
 /// but cannot be read is not overwritten, and neither is one the next start could not read
 /// back. The error is a text for the user.
 pub fn write_file(path: &Path, selections: &[Selection]) -> Result<(), String> {
+    let text = writable_text(path, selections)?;
+    crate::config::write_atomic(path, |file| {
+        std::io::Write::write_all(file, text.as_bytes())
+    })
+    .map_err(|err| unsaved(&err.to_string()))
+}
+
+/// Like [`write_file`], but a file with entries that were left out (which the rewrite drops)
+/// is copied to its backup first (`config::save_protected`): the path of the backup if one
+/// was made.
+fn write_protected(
+    path: &Path,
+    selections: &[Selection],
+    backups: &mut crate::config::Backups,
+) -> Result<Option<PathBuf>, String> {
+    use crate::config::{SaveError, Saved};
+
+    let text = writable_text(path, selections)?;
+    let loses = |old: &str| !matches!(parse(old), Ok((_, 0)));
+    match crate::config::save_protected(path, backups, MAX_FILE_BYTES, loses, |file| {
+        std::io::Write::write_all(file, text.as_bytes())
+    }) {
+        Ok(Saved::Written) => Ok(None),
+        Ok(Saved::BackedUp(backup)) => Ok(Some(backup)),
+        Err(SaveError::Io(err)) => Err(unsaved(&err.to_string())),
+        Err(SaveError::BackupInUse(backup)) => Err(unsaved(&fill(
+            tr("the file has entries Patina could not read, and {path} already holds an earlier backup; correct the file or move the backup away"),
+            &[("path", &backup.display().to_string())],
+        ))),
+    }
+}
+
+/// The text a save writes to `path`: refused when the file there cannot be read, or when the
+/// text would be too large to read back.
+fn writable_text(path: &Path, selections: &[Selection]) -> Result<String, String> {
     match crate::config::read_bounded(path, MAX_FILE_BYTES) {
         Ok(None) => {}
         Ok(Some(text)) => {
@@ -339,10 +391,7 @@ pub fn write_file(path: &Path, selections: &[Selection]) -> Result<(), String> {
             "the selections would make the file larger than 1 MiB",
         )));
     }
-    crate::config::write_atomic(path, |file| {
-        std::io::Write::write_all(file, text.as_bytes())
-    })
-    .map_err(|err| unsaved(&err.to_string()))
+    Ok(text)
 }
 
 impl Store {
@@ -350,8 +399,7 @@ impl Store {
     pub fn open(path: Option<PathBuf>) -> (Self, Vec<String>) {
         let mut store = Self {
             path,
-            stamp: None,
-            list: Vec::new(),
+            ..Self::default()
         };
         let notices = store.read_file();
         (store, notices)
@@ -388,15 +436,35 @@ impl Store {
     }
 
     /// Replaces all selections and writes the file. A file that is there but cannot be read
-    /// is not overwritten. The error is a text for the user.
+    /// is not overwritten; one that changed on disk since it was read is read again instead
+    /// (the change is to be repeated); one with entries that were left out is backed up first.
+    /// The error is a text for the user; [`Store::take_notices`] has what else to say.
     pub fn put(&mut self, list: Vec<Selection>) -> Result<(), String> {
         let list: Vec<Selection> = list.into_iter().take(MAX_SELECTIONS).collect();
         if let Some(path) = self.path.clone() {
-            write_file(&path, &list)?;
+            // As for the snippets: a hand edit the poll has not seen yet is read, not overwritten.
+            if crate::config::stamp_of(&path) != self.stamp {
+                let notices = self.read_file();
+                self.notices.extend(notices);
+                return Err(unsaved(tr(
+                    "the file was changed on disk and has been read again; repeat your change",
+                )));
+            }
+            if let Some(backup) = write_protected(&path, &list, &mut self.backups)? {
+                self.notices.push(fill(
+                    tr("The broadcast selections file had entries Patina could not read; the previous version was saved as {path}."),
+                    &[("path", &backup.display().to_string())],
+                ));
+            }
             self.stamp = crate::config::stamp_of(&path);
         }
         self.list = list;
         Ok(())
+    }
+
+    /// The notices of the last changes (see [`Store::put`]), once.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
     }
 
     /// Adds `selection`, or replaces the one of the same name (ignoring case) in its place.
@@ -583,6 +651,53 @@ mod tests {
     }
 
     #[test]
+    fn a_save_backs_up_entries_it_drops_and_never_overwrites_an_unread_edit() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE_NAME);
+        let backup = crate::config::backup_path(&path);
+        // One entry breaks a rule: it is left out, and the first save keeps the file as it was.
+        let hand = r#"{"version":1,"selections":[{"name":"a","hosts":["web01"]},{"name":"bad","hosts":["web_01"]}]}"#;
+        std::fs::write(&path, hand).unwrap();
+        let (mut store, notices) = Store::open(Some(path.clone()));
+        assert_eq!(notices.len(), 1);
+        assert_eq!(store.list, [selection("a", &["web01"], &[])]);
+        store.upsert(selection("c", &["web03"], &[])).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), hand);
+        let notices = store.take_notices();
+        assert_eq!(notices.len(), 1);
+        assert!(
+            notices[0]
+                .starts_with("The broadcast selections file had entries Patina could not read"),
+            "{notices:?}"
+        );
+        assert!(store.take_notices().is_empty(), "said once");
+        let (again, notices) = Store::open(Some(path.clone()));
+        assert!(notices.is_empty());
+        assert_eq!(again.list.len(), 2);
+        // The next save has nothing to lose: no second backup, no notice.
+        store.upsert(selection("d", &["web04"], &[])).unwrap();
+        assert!(store.take_notices().is_empty());
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), hand);
+        // A hand edit the poll has not seen yet: read, not overwritten; the save is refused.
+        let edited = r#"{"version":1,"selections":[{"name":"edited","hosts":["web09"]}]}"#;
+        std::fs::write(&path, edited).unwrap();
+        let err = store.upsert(selection("e", &["web05"], &[])).unwrap_err();
+        assert!(err.contains("changed on disk"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+        assert_eq!(store.list, [selection("edited", &["web09"], &[])]);
+        // Repeated, it goes through on top of the edit.
+        store.upsert(selection("e", &["web05"], &[])).unwrap();
+        let (again, _) = Store::open(Some(path.clone()));
+        assert_eq!(
+            again.list,
+            [
+                selection("edited", &["web09"], &[]),
+                selection("e", &["web05"], &[])
+            ]
+        );
+    }
+
+    #[test]
     fn the_store_writes_a_private_file_and_never_overwrites_a_broken_one() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new();
@@ -606,7 +721,12 @@ mod tests {
         )
         .unwrap();
         let notices = store.reload().expect("changed");
-        assert_eq!(notices, ["1 saved broadcast selection could not be read."]);
+        assert_eq!(notices.len(), 1);
+        assert!(
+            notices[0].starts_with("1 saved broadcast selection could not be read. ")
+                && notices[0].ends_with(&format!("{FILE_NAME}.bak.")),
+            "{notices:?}"
+        );
         assert_eq!(store.find("A"), Some(&selection("a", &["web01"], &[])));
         // A file that cannot be read stays: the selections stay as they were, saving refuses.
         std::fs::write(&path, "{ broken").unwrap();
