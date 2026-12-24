@@ -1690,8 +1690,9 @@ dropdown screen, meter hardware, VPN names and the environment variables of prof
 The hosts of lists marked "Only on this device" stay out of the other areas
 too: a layout with a pane on such a host is left out, a snippet loses
 those list and host names in where it is offered, and a saved broadcast
-selection loses those hosts (each is left out if nothing else is left). The
-page says how many.
+selection loses those hosts, also where a pattern names one (each is left out
+if nothing else is left). The page says how many, and names a plugin that
+cannot be read and is therefore left out.
 
 **Import**: enter the path of an export file and press "Load" (on X11 you can
 also drop the file on the window). Nothing changes yet. For each area the page
@@ -1723,10 +1724,12 @@ holds all host notes, those of hosts in lists marked "Only on this device"
 included. Like every export file it lacks the settings of this computer and
 the environment variables of profiles, so when the settings are imported the
 whole `config.toml` is saved next to it as `before-import-<time>.config.toml`
-(also the newest five, mode 600). If the backup cannot be written, nothing is
+(also the newest five, mode 600). A backup never replaces an older one (a
+second one in the same second gets `-2` after the time). If the backup cannot be written, nothing is
 imported. Settings, snippets and layouts are then saved like any other change
 in the settings. A color scheme file the backup does not hold (one Patina
-cannot use, or a link) is never written over or removed; the page names it.
+cannot use, or a link) is never written over or removed; the preview and the
+page name it.
 
 Plugins are never installed by an import. Each plugin of the file that is new
 or differs from the installed one opens the usual install review on the
@@ -1735,7 +1738,9 @@ needs "I trust this plugin", and every right is confirmed again. The review
 names the rights, servers and channels the other computer allowed. Only rights
 that are on by default and were granted on the other computer start switched
 on; `screen.read` and `pane.send` always start off, and so does every server
-(network access is approved again, server by server). Of the channels of
+(network access is approved again, server by server), except for an update
+signed with the installed version's key: servers approved here and on the
+other computer stay on. Of the channels of
 other plugins, those it was allowed to read there start switched on. API
 tokens are never exported: they stay in the keyring of each computer. "Cancel" leaves a plugin out,
 and the next one follows. Opening another plugin file for review meanwhile

@@ -15,7 +15,7 @@
 //! the notes of hosts only they hold. An export also leaves those hosts out of the saved
 //! broadcast selections.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::imported::{Imported, PluginImport, ThemeImport};
 use super::{Area, Mode};
@@ -54,7 +54,12 @@ pub struct Current {
     pub settings: Settings,
     pub hosts: HostsFile,
     pub selections: Vec<Selection>,
+    /// The usable color scheme files (one per stem, as the backup before an import holds them).
     pub themes: Vec<LocalTheme>,
+    /// Stems whose `<stem>.toml` is in the folder but is not one of `themes` (a link, a file
+    /// Patina cannot use, past the first 32, a second file of a stem): an import never writes
+    /// over these.
+    pub blocked_themes: BTreeSet<String>,
     pub plugins: Vec<LocalPlugin>,
 }
 
@@ -144,21 +149,29 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
 }
 
 /// The saved broadcast selections an export holds: without the hosts that only lists marked
-/// "Only on this device" hold (patterns stay: they may match shared hosts too). A selection
-/// left with neither hosts nor patterns is left out. Also how many were changed and how many
-/// left out.
+/// "Only on this device" hold, and without a pattern that names such a host (compared as the
+/// filter compares: case, a `user@` and a trailing dot ignored; other patterns stay, they may
+/// match shared hosts too). A selection left with neither hosts nor patterns is left out. Also
+/// how many were changed and how many left out.
 pub fn exported_selections(
     list: &[Selection],
     hosts: &HostsFile,
 ) -> (Vec<Selection>, usize, usize) {
     let private = private_hosts(hosts);
+    let pattern_key = |pattern: &str| {
+        let pattern = pattern.rsplit('@').next().unwrap_or(pattern).trim();
+        lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
+    };
     let (mut kept, mut changed, mut left_out) = (Vec::new(), 0, 0);
     for selection in list {
         let mut shared = selection.clone();
         shared
             .hosts
             .retain(|host| !private.contains(&lists::note_key(host)));
-        if shared.hosts.len() == selection.hosts.len() {
+        shared
+            .patterns
+            .retain(|pattern| !private.contains(&pattern_key(pattern)));
+        if shared == *selection {
             kept.push(shared);
         } else if shared.hosts.is_empty() && shared.patterns.is_empty() {
             left_out += 1;
@@ -382,7 +395,11 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         }
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
-        merged.themes = Some(merge_themes(file, &current.themes, mode));
+        let (changes, notices) = merge_themes(file, current, mode);
+        merged.themes = Some(changes);
+        if !notices.is_empty() {
+            merged.notices.insert(Area::Themes, notices);
+        }
     }
     if let (Some(_), Some(file)) = (chosen(Area::Plugins), &imported.plugins) {
         merged.plugins = file
@@ -551,14 +568,34 @@ fn merge_hosts(
     }
 }
 
-/// The color scheme files to write and remove.
-fn merge_themes(file: &[ThemeImport], current: &[LocalTheme], mode: Mode) -> ThemeChanges {
+/// The color scheme files to write and remove, and a notice for each file of the import that
+/// is not written because a file of that name here is not a usable color scheme. The other
+/// ending of such a stem (`.TOML`) stays too.
+fn merge_themes(
+    file: &[ThemeImport],
+    current: &Current,
+    mode: Mode,
+) -> (ThemeChanges, Vec<String>) {
+    let blocked = &current.blocked_themes;
+    let notices = file
+        .iter()
+        .filter(|theme| blocked.contains(&theme.stem))
+        .map(|theme| {
+            fill(
+                tr("{file} is not written: the file of that name here is not a color scheme Patina can use (a link, a file it cannot read, or past the first 32)."),
+                &[("file", &format!("{}.toml", theme.stem))],
+            )
+        })
+        .collect();
     let write: Vec<(String, String)> = file
         .iter()
+        .filter(|theme| !blocked.contains(&theme.stem))
         .map(|theme| (theme.stem.clone(), theme.text.clone()))
         .collect();
     let remove = current
+        .themes
         .iter()
+        .filter(|local| !blocked.contains(&local.stem))
         .filter(
             |local| match file.iter().find(|theme| theme.stem == local.stem) {
                 // The same stem with another ending (`.TOML`): the written file takes its place.
@@ -568,7 +605,7 @@ fn merge_themes(file: &[ThemeImport], current: &[LocalTheme], mode: Mode) -> The
         )
         .map(|local| local.file.clone())
         .collect();
-    ThemeChanges { write, remove }
+    (ThemeChanges { write, remove }, notices)
 }
 
 #[cfg(test)]
@@ -659,6 +696,7 @@ pub(crate) mod tests {
                     name: "Old".into(),
                 },
             ],
+            blocked_themes: BTreeSet::new(),
             plugins: vec![LocalPlugin {
                 name: "demo".into(),
                 version: "1.0.0".into(),
@@ -919,6 +957,14 @@ pub(crate) mod tests {
         );
         let merged = merge(&imported, &current, &only(Area::Themes, Mode::Replace));
         assert_eq!(merged.themes.unwrap().remove, ["old.TOML", "gone.toml"]);
+        // A stem whose `.toml` file here is not usable is neither written nor removed.
+        current.blocked_themes.insert("old".into());
+        let merged = merge(&imported, &current, &only(Area::Themes, Mode::Replace));
+        let themes = merged.themes.unwrap();
+        assert!(themes.write.iter().all(|(stem, _)| stem != "old"));
+        assert_eq!(themes.write.len(), 2);
+        assert_eq!(themes.remove, ["gone.toml"]);
+        assert!(merged.notices[&Area::Themes][0].contains("old.toml"));
     }
 
     #[test]
@@ -1099,6 +1145,9 @@ pub(crate) mod tests {
             selection("Lab only", &["lab1"], &[]),
             selection("Lab and pattern", &["lab1"], &["lab*"]),
             selection("Shared", &["web2"], &[]),
+            // A pattern that names a private host is a host name too.
+            selection("Lab pattern", &[], &["root@LAB1."]),
+            selection("Web and lab pattern", &["web1"], &["lab1", "web*"]),
         ];
         let (kept, changed, left_out) = exported_selections(&list, &hosts);
         assert_eq!(
@@ -1107,9 +1156,10 @@ pub(crate) mod tests {
                 selection("Mixed", &["web1"], &[]),
                 selection("Lab and pattern", &[], &["lab*"]),
                 selection("Shared", &["web2"], &[]),
+                selection("Web and lab pattern", &["web1"], &["web*"]),
             ]
         );
-        assert_eq!((changed, left_out), (2, 1));
+        assert_eq!((changed, left_out), (3, 2));
     }
 
     #[test]

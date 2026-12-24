@@ -130,8 +130,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} als „Nur auf diesem Gerät“ markierte Listen werden ausgelassen.",
     ),
     (
-        "Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, profile environment variables).",
-        "Nie exportiert: die Sitzung, Verläufe, Geheimnisse, als „Nur auf diesem Gerät“ markierte Hostlisten und Einstellungen dieses Geräts (Schriftgröße, Größe der Oberfläche, Unschärfe, Log-Stufe, Ordner für Aufzeichnungen, Bildschirm des Dropdowns, Hardware der Leistungsanzeige, Umgebungsvariablen der Profile).",
+        "Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, VPN names, profile environment variables).",
+        "Nie exportiert: die Sitzung, Verläufe, Geheimnisse, als „Nur auf diesem Gerät“ markierte Hostlisten und Einstellungen dieses Geräts (Schriftgröße, Größe der Oberfläche, Unschärfe, Log-Stufe, Ordner für Aufzeichnungen, Bildschirm des Dropdowns, Hardware der Leistungsanzeige, VPN-Namen, Umgebungsvariablen der Profile).",
     ),
     // Writing the export file.
     (
@@ -141,6 +141,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "The plugin {name} cannot be exported: {error}",
         "Das Plugin {name} kann nicht exportiert werden: {error}",
+    ),
+    (
+        "A plugin cannot be exported: {problem}",
+        "Ein Plugin kann nicht exportiert werden: {problem}",
     ),
     (
         "The export would be larger than 64 MB; leave out the plugins and try again.",
@@ -215,6 +219,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "{file} was not changed: the backup before the import does not hold it.",
         "{file} wurde nicht geändert: Die Sicherung vor dem Import enthält die Datei nicht.",
+    ),
+    (
+        "{file} is not written: the file of that name here is not a color scheme Patina can use (a link, a file it cannot read, or past the first 32).",
+        "{file} wird nicht geschrieben: Die Datei dieses Namens hier ist kein Farbschema, das Patina nutzen kann (ein Link, eine nicht lesbare Datei oder nach den ersten 32).",
     ),
     (
         "The whole config.toml, with the settings of this device and the environment variables of the profiles, was saved as {path}.",

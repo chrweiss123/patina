@@ -266,8 +266,9 @@ pub fn theme_files(dir: &Path) -> (Vec<LocalTheme>, usize) {
     (themes, unusable)
 }
 
-/// The color scheme files to export: one per stem (the first by name).
-fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
+/// The color scheme files an export (and the backup before an import) holds: one per stem
+/// (the first by name). Also how many files are left out.
+fn usable_themes(dir: &Path) -> (Vec<LocalTheme>, usize) {
     let (files, unusable) = theme_files(dir);
     let mut stems: BTreeSet<String> = BTreeSet::new();
     let mut themes = Vec::new();
@@ -279,18 +280,50 @@ fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
             twice += 1;
         }
     }
-    if unusable + twice > 0 {
+    (themes, unusable + twice)
+}
+
+/// The color scheme files to export, with a notice when some are left out.
+fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
+    let (themes, left_out) = usable_themes(dir);
+    if left_out > 0 {
         notices.push(fill(
             tr("{count} color scheme files cannot be used and are left out."),
-            &[("count", &(unusable + twice).to_string())],
+            &[("count", &left_out.to_string())],
         ));
     }
     themes
 }
 
+/// The stems whose `<stem>.toml` is in `dir` but is not one of `usable` (see
+/// `Current::blocked_themes`).
+fn blocked_themes(dir: &Path, usable: &[LocalTheme]) -> BTreeSet<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !usable.iter().any(|theme| &theme.file == name))
+        .filter_map(|name| {
+            name.strip_suffix(".toml")
+                .filter(|stem| !stem.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
 /// The installed plugins, each as the plugin archive it was installed from, with its rights.
 fn plugins(data: &Path, notices: &mut Vec<String>) -> Vec<PluginEntry> {
-    let (installed, _) = install::list(data);
+    let (installed, problems) = install::list(data);
+    // A plugin folder that cannot be read is not in the file: say so here, not on the other
+    // device.
+    notices.extend(problems.iter().map(|problem| {
+        fill(
+            tr("A plugin cannot be exported: {problem}"),
+            &[("problem", problem)],
+        )
+    }));
     let mut plugins = Vec::new();
     for plugin in installed {
         match repack(&plugin) {
@@ -591,14 +624,18 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
             Vec::new()
         }
     };
-    let themes = match &sources.themes {
-        Some(dir) => theme_files(dir).0,
+    let (themes, blocked_themes) = match &sources.themes {
+        Some(dir) => {
+            let themes = usable_themes(dir).0;
+            let blocked = blocked_themes(dir, &themes);
+            (themes, blocked)
+        }
         None => {
             problems.insert(
                 Area::Themes,
                 tr("There is no folder for color schemes here.").to_owned(),
             );
-            Vec::new()
+            (Vec::new(), BTreeSet::new())
         }
     };
     let plugins = match &sources.data {
@@ -616,6 +653,7 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
         hosts,
         selections,
         themes,
+        blocked_themes,
         plugins,
     };
     (current, problems)
@@ -649,16 +687,26 @@ pub fn load(path: &Path, sources: &Sources) -> Result<Loaded, String> {
     })
 }
 
+/// Most backups named for one second (`before-import-<time>-2` … `-<this>`).
+const MAX_SAME_SECOND: u32 = 100;
+
 /// Writes a backup into `dir` (Patina's own folder: mode 700, the file 600) and keeps the newest
-/// `KEEP_BACKUPS` of them.
+/// `KEEP_BACKUPS` of them, never the one just written. A backup never replaces another one: a
+/// second one in the same second gets `-2` (and so on) after the time.
 pub fn write_backup(dir: &Path, bytes: &[u8], now: u64) -> io::Result<PathBuf> {
     let (year, month, day, hour, minute, second) = crate::clock::civil(now);
-    let path = dir.join(format!(
-        "{BACKUP_PREFIX}{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}.{}",
-        bundle::EXTENSION
-    ));
+    let time = format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}");
+    let taken = |path: &Path| fs::symlink_metadata(path).is_ok();
+    let path = (1..=MAX_SAME_SECOND)
+        .map(|n| match n {
+            1 => dir.join(format!("{BACKUP_PREFIX}{time}.{}", bundle::EXTENSION)),
+            n => dir.join(format!("{BACKUP_PREFIX}{time}-{n}.{}", bundle::EXTENSION)),
+        })
+        // Its copy of `config.toml` must not replace an older one either.
+        .find(|path| !taken(path) && !taken(&path.with_extension(CONFIG_COPY)))
+        .ok_or_else(|| io::Error::other("too many backups in one second"))?;
     crate::logging::write_state_file(&path, true, |file| file.write_all(bytes))?;
-    prune(dir, bundle::EXTENSION);
+    prune(dir, bundle::EXTENSION, &path);
     Ok(path)
 }
 
@@ -669,14 +717,31 @@ pub fn write_config_copy(backup: &Path, text: &str) -> io::Result<PathBuf> {
     let path = backup.with_extension(CONFIG_COPY);
     crate::logging::write_state_file(&path, true, |file| file.write_all(text.as_bytes()))?;
     if let Some(dir) = path.parent() {
-        prune(dir, CONFIG_COPY);
+        prune(dir, CONFIG_COPY, &path);
     }
     Ok(path)
 }
 
+/// The order of backup names: by their time, then by the number a later backup of the same
+/// second gets (`…-120000` before `…-120000-2` before `…-120000-10`).
+fn backup_order(name: &str) -> (String, u32) {
+    let stem = name.strip_prefix(BACKUP_PREFIX).unwrap_or(name);
+    let stem = stem.split('.').next().unwrap_or(stem);
+    let time = "YYYYMMDD-HHMMSS".len();
+    match stem
+        .get(time..)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|number| number.parse().ok())
+    {
+        Some(number) => (stem[..time].to_owned(), number),
+        None => (stem.to_owned(), 1),
+    }
+}
+
 /// Removes all but the newest `KEEP_BACKUPS` regular files named `before-import-….<ending>`
-/// in `dir` (removing never follows a link; other files stay).
-fn prune(dir: &Path, ending: &str) {
+/// in `dir`, never `written` (the file just written: the clock may have been ahead when the
+/// others were named). Removing never follows a link; other files stay.
+fn prune(dir: &Path, ending: &str, written: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -687,9 +752,14 @@ fn prune(dir: &Path, ending: &str) {
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| name.starts_with(BACKUP_PREFIX) && name.ends_with(&suffix))
         .collect();
-    names.sort();
+    names.sort_by_key(|name| backup_order(name));
     let extra = names.len().saturating_sub(KEEP_BACKUPS);
-    for name in &names[..extra] {
+    let written = written.file_name().and_then(|name| name.to_str());
+    for name in names
+        .iter()
+        .filter(|name| Some(name.as_str()) != written)
+        .take(extra)
+    {
         let _ = fs::remove_file(dir.join(name));
     }
 }
@@ -746,12 +816,18 @@ pub fn apply(
         .filter(|(area, _)| !problems.contains_key(area))
         .collect();
     let merged = merge::merge(imported, &current, &choices);
-    let mut notices = Vec::new();
+    // The files of the import that are not written, as the preview named them.
+    let mut notices = merged
+        .notices
+        .get(&Area::Themes)
+        .cloned()
+        .unwrap_or_default();
     let mut themes = false;
     if let (Some(changes), Some(dir)) = (&merged.themes, &sources.themes) {
         // Only files the backup holds are written over or removed. A file of the folder that
         // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
-        // 32, a second file of a stem) stays as it is.
+        // 32, a second file of a stem) stays as it is: the merge leaves those out already;
+        // this is the last guard (the folder may have changed since).
         let held: HashSet<&str> = collected.held_themes.iter().map(String::as_str).collect();
         let not_held = |file: &str| {
             fill(
@@ -1328,6 +1404,7 @@ mod tests {
             archive::parse(&bytes).unwrap()
         );
         assert!(plugin.grants.as_deref().unwrap().contains("hosts"));
+        assert!(collected.notices.is_empty(), "{:?}", collected.notices);
         // The whole export reads back, the plugin with the rights the other device granted.
         let encoded = encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).unwrap();
         let imported = Imported::from_bundle(bundle::read(&encoded).unwrap());
@@ -1336,6 +1413,32 @@ mod tests {
         assert_eq!(
             plugins[0].granted,
             [Right::Hosts].into_iter().collect::<BTreeSet<_>>()
+        );
+    }
+
+    #[test]
+    fn a_plugin_that_cannot_be_read_is_left_out_with_a_notice() {
+        let data = TempDir::missing("data");
+        let bytes = fixtures::signed(&fixtures::signature_a());
+        let review = install::inspect_bytes(&bytes, Path::new("/x.patina-plugin"), &data).unwrap();
+        install::commit(&review, &[Right::Hosts].into_iter().collect(), &data, 100).unwrap();
+        // A plugin folder without its manifest.
+        fs::create_dir(crate::plugin::plugins_dir(&data.0).join("broken")).unwrap();
+        let mut sources = sources();
+        sources.data = Some(data.0.clone());
+        let collected = collect(&[Area::Plugins].into_iter().collect(), &sources, 1).unwrap();
+        let names: Vec<&str> = collected
+            .bundle
+            .plugins
+            .iter()
+            .map(|plugin| plugin.name.as_str())
+            .collect();
+        assert_eq!(names, ["demo"]);
+        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
+        assert!(
+            collected.notices[0].contains("broken"),
+            "{:?}",
+            collected.notices
         );
     }
 
@@ -1384,5 +1487,62 @@ mod tests {
         assert!(!paths[2].exists() && paths[3].exists() && newest.exists());
         assert_eq!(mode(&newest), 0o600);
         assert_eq!(mode(&backups), 0o700);
+    }
+
+    #[test]
+    fn a_backup_just_written_is_never_lost() {
+        let dir = TempDir::new();
+        let backups = dir.0.join("backups");
+        // The clock was ahead when these were written: they are named after today's.
+        let ahead: Vec<PathBuf> = (0..KEEP_BACKUPS as u64)
+            .map(|n| write_backup(&backups, b"ahead", 1_800_000_000 + n).unwrap())
+            .collect();
+        let today = write_backup(&backups, b"today", 1_766_500_000).unwrap();
+        assert_eq!(fs::read(&today).unwrap(), b"today");
+        assert!(!ahead[0].exists() && ahead[1].exists());
+        // Two backups in the same second: the second one does not replace the first.
+        let backups = dir.0.join("same-second");
+        let first = write_backup(&backups, b"first", 1_766_500_000).unwrap();
+        let again = write_backup(&backups, b"again", 1_766_500_000).unwrap();
+        assert_ne!(again, first);
+        assert!(
+            again.to_string_lossy().ends_with("-2.patina-export"),
+            "{again:?}"
+        );
+        assert_eq!(fs::read(&first).unwrap(), b"first");
+        assert_eq!(fs::read(&again).unwrap(), b"again");
+        // A copy of `config.toml` left from an earlier backup is not replaced either.
+        let copy = write_config_copy(&again, "copy").unwrap();
+        fs::remove_file(&again).unwrap();
+        let third = write_backup(&backups, b"third", 1_766_500_000).unwrap();
+        assert!(
+            third.to_string_lossy().ends_with("-3.patina-export"),
+            "{third:?}"
+        );
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "copy");
+    }
+
+    #[test]
+    fn backups_of_one_second_are_ordered_by_their_number() {
+        let mut names = vec![
+            "before-import-20261224-120000-10.patina-export",
+            "before-import-20261224-120001.patina-export",
+            "before-import-20261224-120000-2.patina-export",
+            "before-import-20261224-120000.patina-export",
+        ];
+        names.sort_by_key(|name| backup_order(name));
+        assert_eq!(
+            names,
+            [
+                "before-import-20261224-120000.patina-export",
+                "before-import-20261224-120000-2.patina-export",
+                "before-import-20261224-120000-10.patina-export",
+                "before-import-20261224-120001.patina-export",
+            ]
+        );
+        assert_eq!(
+            backup_order("before-import-20261224-120000-2.config.toml"),
+            ("20261224-120000".to_owned(), 2)
+        );
     }
 }
