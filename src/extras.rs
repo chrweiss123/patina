@@ -73,8 +73,6 @@ pub struct Extras {
     pub clean_paste: bool,
     /// Selecting copies to the clipboard, a right click pastes, Shift+right click opens the menu.
     pub putty_mode: bool,
-    /// The menu of a group's tab offers "Copy host names".
-    pub copy_group_hosts: bool,
     /// Ctrl+click on a host name or IP address opens the quick connect with it filled in.
     pub ctrl_click_hosts: bool,
     /// What ends a word for a double click.
@@ -108,7 +106,6 @@ impl Default for Extras {
             copy_without_prompt: false,
             clean_paste: false,
             putty_mode: false,
-            copy_group_hosts: false,
             ctrl_click_hosts: false,
             word_boundaries: WordBoundaries::Default,
             word_separators: String::new(),
@@ -176,7 +173,6 @@ mod tests {
                 && !extras.copy_without_prompt
                 && !extras.clean_paste
                 && !extras.putty_mode
-                && !extras.copy_group_hosts
                 && !extras.ctrl_click_hosts
                 && !extras.tab_name_from_host
                 && !extras.dim_inactive_panes

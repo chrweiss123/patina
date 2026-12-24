@@ -12,7 +12,7 @@ use crate::extras::Extras;
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 use crate::toast::Toast;
-use crate::{blocks, cleantext, copyfmt, group, hosts, menu, progress, ticker};
+use crate::{blocks, cleantext, copyfmt, hosts, menu, progress, ticker};
 use crate::{App, Message, Pane, Tab};
 
 /// How long the visual bell lights a pane up.
@@ -125,48 +125,6 @@ impl App {
             );
         }
         iced::clipboard::write(block_text(markdown, &command, &output))
-    }
-
-    /// The host names of the group of the tab at `index` (all its tabs in this window; groups
-    /// never span windows), for "Copy host names" (see `group::host_list`).
-    pub(crate) fn group_hosts(&self, index: usize) -> Vec<String> {
-        let Some(group) = self.w.tabs.get(index).and_then(|tab| tab.group.as_ref()) else {
-            return Vec::new();
-        };
-        let items: Vec<_> = self
-            .w
-            .tabs
-            .iter()
-            .filter(|tab| tab.group.as_ref().is_some_and(|tag| tag.id == group.id))
-            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
-            .filter_map(|pane| {
-                let host = pane
-                    .launch
-                    .as_ref()
-                    .map(|launch| launch.host.as_str())
-                    .or(pane.host.as_deref())?;
-                Some((pane.id, host, pane.broadcast_excluded))
-            })
-            .collect();
-        group::host_list(&items)
-    }
-
-    /// "Copy host names": the group's host names, one per line, to the clipboard.
-    pub(crate) fn copy_group_hosts(&mut self, index: usize) -> Task<Message> {
-        let names = self.group_hosts(index);
-        if names.is_empty() {
-            self.show_toast(tr("No host names to copy").to_owned());
-            return Task::none();
-        }
-        self.show_toast(if names.len() == 1 {
-            tr("Host name copied").to_owned()
-        } else {
-            fill(
-                tr("Host names copied: {n}"),
-                &[("n", &names.len().to_string())],
-            )
-        });
-        iced::clipboard::write(names.join("\n"))
     }
 
     /// Ctrl+click on a host in a pane's output: the quick connect opens with it typed in. It

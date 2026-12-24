@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::cleantext;
 use crate::copyfmt;
+use crate::hostcopy;
 use crate::hostedit;
 use crate::hostlinks;
 use crate::hosts::{self, Connect, Host, SourceId};
@@ -74,6 +75,16 @@ pub fn host_list(data: &[u8]) {
             "duplicate host kept: {host:?}"
         );
     }
+
+    // "Copy host names": only valid names reach the clipboard, each once, and the text ends
+    // without a line break.
+    let copied = hostcopy::unique_hosts(text.split(['\n', ' ', ',']));
+    let mut keys = std::collections::HashSet::new();
+    for name in &copied {
+        assert!(hosts::validate_host(name), "invalid name copied: {name:?}");
+        assert!(keys.insert(hosts::host_key(name)), "copied twice: {name:?}");
+    }
+    assert!(!hostcopy::clipboard_text(&copied).ends_with('\n'));
 
     // Find and replace in the dialog: the first line is `find<TAB>with<TAB>flag` (`1` = only
     // at the end), the rest is the list.

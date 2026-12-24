@@ -44,6 +44,8 @@ pub enum Choice {
     Apply(usize),
     /// Save the running broadcast as a selection (hosts and patterns).
     Save,
+    /// Copy the host names of the receiving members, one per line.
+    CopyHosts,
     /// The saved selections in the settings.
     Manage,
     /// Put the command of the broadcast history entry with this number into the input line
@@ -211,6 +213,11 @@ pub fn rows(context: &Context) -> Vec<Row> {
         tr("Save selection…"),
         String::new(),
         Choice::Save,
+    ));
+    rows.push(Row::choice(
+        tr("Copy host names"),
+        String::new(),
+        Choice::CopyHosts,
     ));
     if context.result {
         rows.push(Row::choice(
@@ -656,11 +663,13 @@ mod tests {
                 Some(Choice::Pick),
                 Some(Choice::Click),
                 Some(Choice::Save),
+                Some(Choice::CopyHosts),
                 Some(Choice::Stop)
             ]
         );
         assert_eq!(built[4].label, "Add more panes…");
         assert_eq!(built[6].label, "Save selection…");
+        assert_eq!(built[7].label, "Copy host names");
         assert_eq!(built[0].label, "Broadcast to 2 of 3 panes");
         assert_eq!(
             built[1..4]
@@ -671,13 +680,13 @@ mod tests {
         );
         assert!(built[2].live && !built[1].live);
         let mut state = State::new(Point::ORIGIN, &context, Some(RingId(4)));
-        assert_eq!(state.highlight, Some(7));
+        assert_eq!(state.highlight, Some(8));
         assert_eq!(press(&mut state, Named::Enter), Step::Choose(Choice::Stop));
         // The keys skip the heading, wrapping in both directions.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(press(&mut state, Named::ArrowUp), Step::Moved);
-        assert_eq!(state.highlight, Some(7), "wraps over the heading");
+        assert_eq!(state.highlight, Some(8), "wraps over the heading");
         assert_eq!(press(&mut state, Named::ArrowDown), Step::Moved);
         assert_eq!(state.highlight, Some(1));
         assert_eq!(
@@ -685,7 +694,7 @@ mod tests {
             Step::Choose(Choice::Toggle(1))
         );
         assert_eq!(press(&mut state, Named::End), Step::Moved);
-        assert_eq!(state.highlight, Some(7));
+        assert_eq!(state.highlight, Some(8));
         // After a toggle the highlight stays on the member's row.
         state.highlight = Some(2);
         let mut changed = context.clone();
@@ -718,14 +727,14 @@ mod tests {
             ..Context::default()
         };
         let mut state = State::new(Point::new(500.0, 40.0), &context, Some(RingId(1)));
-        assert_eq!(state.rows.len(), 45);
+        assert_eq!(state.rows.len(), 46);
         // It opens on "Stop broadcast", at the end: the window shows it.
-        assert!(profile_menu::visible(45, state.first).contains(&44));
+        assert!(profile_menu::visible(46, state.first).contains(&45));
         // Home goes to the first member, and the window shows the heading above it too.
         assert_eq!(press(&mut state, Named::Home), Step::Moved);
         assert_eq!((state.highlight, state.first), (Some(1), 0));
         scroll(&mut state, 100);
-        assert_eq!(state.first, 45 - MAX_ROWS);
+        assert_eq!(state.first, 46 - MAX_ROWS);
         scroll(&mut state, -100);
         assert_eq!(state.first, 0);
         let _ = crate::view::measure_cell(14.0);
@@ -779,6 +788,9 @@ mod tests {
             .iter()
             .any(|row| matches!(row.choice, Some(Choice::Apply(_)))));
         assert!(built.iter().any(|row| row.choice == Some(Choice::Save)));
+        assert!(!rows(&saved(2))
+            .iter()
+            .any(|row| row.choice == Some(Choice::CopyHosts)));
     }
 
     #[test]
@@ -825,8 +837,9 @@ mod tests {
             .iter()
             .position(|row| row.choice == Some(Choice::Save))
             .unwrap();
-        assert_eq!(built[save + 1].choice, Some(Choice::ShowResult));
-        assert_eq!(built[save + 1].label, "Show last result");
+        assert_eq!(built[save + 1].choice, Some(Choice::CopyHosts));
+        assert_eq!(built[save + 2].choice, Some(Choice::ShowResult));
+        assert_eq!(built[save + 2].label, "Show last result");
         assert!(!rows(&Context {
             result: true,
             ..Context::default()

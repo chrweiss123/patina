@@ -890,9 +890,10 @@ Enter chooses, Esc closes it:
   [Saved selections and the broadcast history](#saved-selections-and-the-broadcast-history)).
 - While a broadcast is on, it shows "Broadcast to 3 of 4 panes", one check
   box per pane (Space or Enter leaves a pane out or takes it back in; the menu
-  stays open), "Add more panes…", "Click panes…", "Save selection…", "Show
-  last result" (see [Comparing the outputs](#comparing-the-outputs)), the
-  recent commands and "Stop broadcast", where Enter lands.
+  stays open), "Add more panes…", "Click panes…", "Save selection…", "Copy
+  host names" (see [Copy host names](#copy-host-names)), "Show last result"
+  (see [Comparing the outputs](#comparing-the-outputs)), the recent commands
+  and "Stop broadcast", where Enter lands.
 - Several broadcasts can run side by side, for example one per tab; a pane
   takes part in one at most. A pane split off a participating pane joins its
   broadcast.
@@ -1023,6 +1024,23 @@ the result card.
   written anywhere (only a report you copy reaches the clipboard).
   Settings → Hosts & Broadcast → "Compare outputs after input line commands"
   switches it off.
+
+### Copy host names
+
+"Copy host names" puts host names into the clipboard, one per line, each once
+(case does not count), without a line break after the last one, so a paste
+into a shell runs nothing by itself:
+
+- in the tab menu (and "Copy host names" in the palette): the hosts of every
+  pane of the tab, or of all tabs of its group in every window, also of ended
+  panes and those left out of the broadcast;
+- in the broadcast menu (and "Broadcast: copy host names" in the palette):
+  the hosts of the panes that receive the broadcast, in every window.
+
+A pane's host is the one Patina opened it for, else the ssh/tsh running in
+it, else the remote host its prompt shows. Only valid host names are copied;
+local shells are skipped. Pasted into "Open hosts", the list opens the hosts
+again.
 
 ### Group actions and failed connections
 
@@ -1344,9 +1362,6 @@ Copy and paste:
 
 Hosts and groups:
 
-- **Copy host names of a group** adds "Copy host names" to the tab menu (and
-  the palette) of a group's tabs: the group's hosts, one per line, in the order
-  they were opened, without the panes left out of the broadcast.
 - **Ctrl+click on host names**: host names (`web-01.example.com`), IPv4 and
   IPv6 addresses and `user@host` in the output are underlined under Ctrl; a
   click opens the quick connect with the host typed in. Nothing connects until

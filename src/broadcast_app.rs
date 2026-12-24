@@ -1131,6 +1131,12 @@ impl App {
                     return self.open_save_card(ring);
                 }
             }
+            Choice::CopyHosts => {
+                if let Some(ring) = ring.or_else(|| self.tab().ring()) {
+                    let copy = self.copy_ring_hosts(ring);
+                    return Task::batch([copy, self.refocus_after_menu()]);
+                }
+            }
             Choice::Manage => {
                 self.open_settings();
                 return self

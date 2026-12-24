@@ -25,6 +25,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Choose panes…", "Panes auswählen …"),
     ("Add more panes…", "Weitere hinzufügen …"),
     ("Broadcast: choose panes…", "Broadcast: Panes auswählen …"),
+    ("Broadcast: copy host names", "Broadcast: Hostnamen kopieren"),
     (
         "Choose panes for broadcast",
         "Panes für Broadcast auswählen",

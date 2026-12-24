@@ -37,6 +37,8 @@ mod graphics;
 mod group;
 mod group_app;
 mod guard;
+mod hostcopy;
+mod hostcopy_app;
 mod hostdialog;
 mod hostedit;
 mod hostlinks;
@@ -6232,6 +6234,7 @@ impl App {
         let layout = self.strip();
         let x = layout.slot_left(index) - self.w.tab_scroll - titlebar::strip_x(0.0, 0.0);
         let hosts = self.host_counts(&self.group_action_panes(index));
+        let copy_hosts = self.has_cheap_host(&self.tab_scope_panes(index));
         let tab = &self.w.tabs[index];
         self.w.tab_menu = Some(tabmenu::State {
             tab: id,
@@ -6245,7 +6248,7 @@ impl App {
             others: self.w.tabs.len() > 1,
             right: index + 1 < self.w.tabs.len(),
             new_window: self.w.tabs.len() > 1,
-            group_hosts: self.settings.extras.copy_group_hosts && tab.group.is_some(),
+            copy_hosts,
             hosts: hosts.total > 0,
             hosts_running: hosts.running > 0,
             hosts_stopped: hosts.stopped > 0,
@@ -6274,7 +6277,7 @@ impl App {
             Choice::TogglePin => self.set_pinned(index, !self.w.tabs[index].pinned),
             Choice::ToggleProtect => self.w.tabs[index].protected = !self.w.tabs[index].protected,
             Choice::Duplicate => self.duplicate_tab(index),
-            Choice::CopyHosts => return self.copy_group_hosts(index),
+            Choice::CopyHosts => return self.copy_tab_hosts(index),
             Choice::Group(action) => return self.group_action(index, action),
             Choice::Failures => return self.open_failures(Some(index)),
             Choice::MoveToNewWindow => return self.move_tab_to(id, None, None),
@@ -7956,7 +7959,7 @@ impl App {
                 protected: self.tab().protected,
                 color: self.tab().color,
                 right: self.w.active + 1 < self.w.tabs.len(),
-                group_hosts: self.settings.extras.copy_group_hosts && self.tab().group.is_some(),
+                copy_hosts: self.has_cheap_host(&self.tab_scope_panes(self.w.active)),
                 hosts: hosts.total > 0,
                 hosts_running: hosts.running > 0,
                 hosts_stopped: hosts.stopped > 0,
@@ -13335,72 +13338,6 @@ mod tests {
             broadcast,
         );
         app
-    }
-
-    #[test]
-    fn copy_host_names_lists_the_group_over_its_tabs_without_excluded_panes() {
-        let mut app = app();
-        let mut hosts = members(3);
-        for (member, host) in hosts.iter_mut().zip(["web01", "web02", "web01"]) {
-            member.host = Some(host.to_owned());
-        }
-        let _ = app.open_group(
-            "web".to_owned(),
-            hosts,
-            2,
-            group::Layout::Distributed,
-            false,
-        );
-        let first = app
-            .w
-            .tabs
-            .iter()
-            .position(|tab| tab.group.is_some())
-            .unwrap();
-        assert!(
-            app.w.tabs[first + 1].group.is_some(),
-            "spread over two tabs"
-        );
-        // Off: not offered in the tab menu.
-        let tab = app.w.tabs[first].id;
-        app.open_tab_menu(tab);
-        assert!(!app.w.tab_menu.unwrap().group_hosts);
-        app.settings.extras.copy_group_hosts = true;
-        app.open_tab_menu(tab);
-        assert!(app.w.tab_menu.unwrap().group_hosts);
-        // Not for a tab outside the group.
-        app.open_tab_menu(app.w.tabs[0].id);
-        assert!(!app.w.tab_menu.unwrap().group_hosts);
-        app.w.tab_menu = None;
-        // Each host once, in member order, from any tab of the group.
-        assert_eq!(app.group_hosts(first), ["web01", "web02"]);
-        assert_eq!(app.group_hosts(first + 1), ["web01", "web02"]);
-        assert!(app.group_hosts(0).is_empty());
-        // A pane left out of the broadcast is left out here too.
-        let second = app.w.tabs[first]
-            .panes
-            .iter()
-            .map(|(_, pane)| pane.id)
-            .max()
-            .unwrap();
-        app.pane_mut(second).unwrap().broadcast_excluded = true;
-        assert_eq!(app.group_hosts(first), ["web01"]);
-        tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
-        assert_eq!(
-            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
-            Some("Host name copied")
-        );
-        for (_, pane) in app.w.tabs[first].panes.iter_mut() {
-            pane.broadcast_excluded = true;
-        }
-        for (_, pane) in app.w.tabs[first + 1].panes.iter_mut() {
-            pane.broadcast_excluded = true;
-        }
-        tab_choice(&mut app, tab, tabmenu::Choice::CopyHosts);
-        assert_eq!(
-            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
-            Some("No host names to copy")
-        );
     }
 
     fn pane_screen(app: &App, id: PaneId) -> String {

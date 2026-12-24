@@ -127,13 +127,7 @@ const COPY_SWITCHES: [Switch; 4] = [
     },
 ];
 
-const HOST_SWITCHES: [Switch; 2] = [
-    Switch {
-        label: "Copy host names of a group",
-        hint: "Adds “Copy host names” to the menu of a group's tabs: one per line, without the panes left out of the broadcast.",
-        get: |e| e.copy_group_hosts,
-        set: |e, on| e.copy_group_hosts = on,
-    },
+const HOST_SWITCHES: [Switch; 1] = [
     Switch {
         label: "Ctrl+click on host names",
         hint: "Ctrl+click on a host name or IP address in the output opens the quick connect with it filled in; it never connects by itself. Links come first.",
@@ -383,7 +377,6 @@ mod tests {
             copy_without_prompt: true,
             clean_paste: true,
             putty_mode: true,
-            copy_group_hosts: true,
             ctrl_click_hosts: true,
             word_boundaries: WordBoundaries::Custom,
             word_separators: "\u{7}".into(),
