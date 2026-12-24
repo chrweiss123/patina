@@ -13895,10 +13895,11 @@ mod tests {
 
     /// Waits until the shells of `ids` have taken in the keys sent so far: the screen shows
     /// the prompt and the line Patina knows a shell has (when it knows it) and has not changed
-    /// for a moment, or has not changed for a longer moment. With the prompt: keys that come
-    /// before it are echoed by the terminal first and once more by readline after it. A Ctrl+C must wait for that. bash (5.3) loses
-    /// an interrupt that comes while readline is still busy with earlier keys: it echoes `^C`
-    /// but keeps the line and prints no new prompt.
+    /// for a moment, or has not changed for a longer moment. A Ctrl+C must wait for that:
+    /// bash (5.3) loses an interrupt that comes while readline is still busy with earlier
+    /// keys (it echoes `^C` but keeps the line and prints no new prompt). The prompt belongs
+    /// to the check because keys that come before it are echoed twice, by the terminal at
+    /// once and by readline after the prompt.
     fn wait_for_echo(app: &App, ids: &[PaneId]) {
         let snapshot = |id: PaneId| {
             let cursor = app
@@ -13927,7 +13928,6 @@ mod tests {
                 }
                 let line = &app.pane_by_id(*id).expect("pane exists").line;
                 let echoed = !line.uncertain()
-                    && !line.line().is_empty()
                     && text_before_cursor(app, *id).ends_with(&format!("$ {}", line.line()));
                 let quiet = since.elapsed();
                 ready &= quiet >= Duration::from_millis(if echoed { 40 } else { 300 });
