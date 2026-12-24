@@ -189,6 +189,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The broadcast history file could not be deleted: {error}",
         "Die Datei des Broadcast-Verlaufs konnte nicht gelöscht werden: {error}",
     ),
+    (
+        "The broadcast history file could not be read; it stays as it is until the next command replaces it: {error}",
+        "Die Datei des Broadcast-Verlaufs konnte nicht gelesen werden; sie bleibt, wie sie ist, bis der nächste Befehl sie ersetzt: {error}",
+    ),
     // Stage 6: comparing outputs.
     ("Comparing… {done}/{total}", "Vergleiche … {done}/{total}"),
     ("{count} groups", "{count} Gruppen"),
