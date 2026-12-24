@@ -285,6 +285,8 @@ pub struct Snapshot<'a> {
     pub show_hidden_snippets: bool,
     /// "Copy as Markdown" is switched on (offered with a selection).
     pub copy_markdown: bool,
+    /// The focused pane has a failed command block to jump to.
+    pub can_jump_failed: bool,
     /// The focused pane has a text size of its own (Ctrl+mouse wheel).
     pub pane_zoomed: bool,
     /// More than one window is open.
@@ -378,6 +380,7 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         // The palette is a menu itself: the context menu is for the keyboard at the cursor.
         Action::ContextMenu => false,
         Action::PrevPrompt | Action::NextPrompt => snapshot.can_jump_prompts,
+        Action::PrevFailedPrompt | Action::NextFailedPrompt => snapshot.can_jump_failed,
         Action::Copy => snapshot.has_selection,
         Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => {
             snapshot.tabs.len() > 1
@@ -1125,6 +1128,7 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            can_jump_failed: true,
             pane_zoomed: false,
             several_windows: false,
             layouts: vec![LayoutInfo {
@@ -1266,6 +1270,7 @@ mod tests {
         let keymap = Keymap::default();
         let mut state = snapshot(&keymap);
         state.can_jump_prompts = false;
+        state.can_jump_failed = false;
         state.has_selection = false;
         state.several_panes = false;
         state.tabs.truncate(1);
@@ -1278,6 +1283,8 @@ mod tests {
         for hidden in [
             Action::PrevPrompt,
             Action::NextPrompt,
+            Action::PrevFailedPrompt,
+            Action::NextFailedPrompt,
             Action::Copy,
             Action::NextTab,
             Action::PrevTab,
@@ -1708,6 +1715,7 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            can_jump_failed: false,
             pane_zoomed: false,
             ..state.clone()
         });

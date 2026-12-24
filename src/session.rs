@@ -196,6 +196,18 @@ impl Dimensions for GridSize {
     }
 }
 
+/// Where a jump between blocks went (see [`Session::jump_block`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Jump {
+    /// The view scrolled.
+    pub moved: bool,
+    /// There was somewhere to go (a block, or the end after the last prompt).
+    pub landed: bool,
+    /// The block it went to, if its command runs or ran (`None`: the prompt that waits, or
+    /// the end).
+    pub block: Option<BlockId>,
+}
+
 /// A running shell together with its terminal state, or an idle terminal
 /// without any process (see `Session::idle`).
 pub struct Session {
@@ -505,23 +517,65 @@ impl Session {
         !term.mode().contains(TermMode::ALT_SCREEN) && !blocks::lock(&self.blocks).is_empty()
     }
 
+    /// Whether any block of this session failed and no full-screen program has the screen
+    /// (the keys that jump to failed commands apply).
+    pub fn has_failed_blocks(&self) -> bool {
+        let term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        let mut blocks = blocks::lock(&self.blocks);
+        blocks.sync(&term);
+        blocks.has_failed()
+    }
+
     /// Scrolls so that the previous or next prompt (relative to the first visible line)
     /// is at the top; after the last prompt it goes to the end. Returns whether the
     /// view moved.
+    #[cfg(test)]
     pub fn jump_prompt(&self, forward: bool) -> bool {
+        self.jump_block(forward, false, None).moved
+    }
+
+    /// Scrolls so that the previous or next block's prompt is at the top, counted from the
+    /// `selected` block while it is in view, else from the first visible line; `only_failed`:
+    /// the previous or next failed one (the previous one counted from the last visible line).
+    /// Past the last prompt (not for failed ones) it goes to the end.
+    pub fn jump_block(&self, forward: bool, only_failed: bool, selected: Option<BlockId>) -> Jump {
         let mut term = self.term.lock();
         let mut blocks = blocks::lock(&self.blocks);
         blocks.sync(&term);
         let top = blocks.viewport_top(&term);
+        // "Previous failed command" without a selection finds the newest one in view first.
+        let from_end = only_failed && !forward;
+        let from = blocks.jump_origin(top, term.screen_lines(), selected, from_end);
         let current = term.grid().display_offset() as i64;
-        let offset = match blocks.prompt_target(top, forward) {
+        let (offset, block) = match blocks.jump_target(from, forward, only_failed) {
             // The line number is negative in the history: the offset that puts it on the first row.
-            Some(abs) => (-blocks.grid_line(abs)).clamp(0, term.history_size() as i64),
-            None if forward => 0,
-            None => return false,
+            Some((abs, id)) => (
+                (-blocks.grid_line(abs)).clamp(0, term.history_size() as i64),
+                // A prompt that waits for a command is no block to act on.
+                blocks
+                    .get(id)
+                    .filter(|block| block.state() != blocks::State::Prompt)
+                    .map(|block| block.id),
+            ),
+            None if forward && !only_failed => (0, None),
+            None => return Jump::default(),
         };
         term.scroll_display(Scroll::Delta((offset - current) as i32));
-        offset != current
+        Jump {
+            moved: offset != current,
+            landed: true,
+            block,
+        }
+    }
+
+    /// What the header of a block shows (see `Blocks::header_info`). The outer `None`: the
+    /// PTY thread holds the terminal right now (drawing never waits for it).
+    pub fn block_header(&self, id: BlockId) -> Option<Option<blocks::HeaderInfo>> {
+        let term = self.term.try_lock_unfair()?;
+        Some(blocks::lock(&self.blocks).header_info(&term, id))
     }
 
     /// The command of a block as typed (read from the grid).

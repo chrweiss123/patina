@@ -37,8 +37,9 @@ use crate::search::{row_hash, row_id};
 /// Identifies a block for its lifetime (positions in the list shift).
 pub type BlockId = u64;
 
-/// Most blocks kept per pane; the oldest are dropped.
-pub const MAX_BLOCKS: usize = 1000;
+/// Most blocks kept per pane, a safety limit only: blocks live as long as their lines are in
+/// the history (at most one block per line), so they grow and go with the scrollback.
+pub const MAX_BLOCKS: usize = crate::config::MAX_SCROLLBACK_LINES as usize + 1000;
 
 /// Commands that ran at least this long show their duration.
 pub const MIN_SHOWN_DURATION: Duration = Duration::from_secs(2);
@@ -207,6 +208,27 @@ pub struct FinishedBlock {
     pub duration: Option<Duration>,
 }
 
+/// What the header of a block shows (see [`Blocks::header_info`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeaderInfo {
+    pub id: BlockId,
+    /// Viewport row of the prompt (0 while the prompt is scrolled above the viewport).
+    pub row: usize,
+    pub state: State,
+    pub started_wall: Option<SystemTime>,
+    pub duration: Option<Duration>,
+    pub exit: Option<i32>,
+    pub estimated: bool,
+    /// The block has at least one line of output.
+    pub has_output: bool,
+}
+
+impl HeaderInfo {
+    pub fn failed(&self) -> bool {
+        self.exit.is_some_and(|code| code != 0)
+    }
+}
+
 /// The blocks of one pane, shared between the PTY thread (which records marks)
 /// and the GUI (which draws and queries them). Lock order: the terminal first,
 /// then this.
@@ -260,6 +282,8 @@ pub struct Blocks {
     unreported: VecDeque<FinishedBlock>,
     /// Recording a mark failed (a panic): the blocks of this pane stay off for good.
     failed: bool,
+    /// Most blocks kept (`MAX_BLOCKS`; smaller in tests).
+    max_blocks: usize,
 }
 
 impl Default for Blocks {
@@ -272,6 +296,7 @@ impl Default for Blocks {
             history_cap: crate::session::DEFAULT_SCROLLBACK_LINES,
             unreported: VecDeque::new(),
             failed: false,
+            max_blocks: MAX_BLOCKS,
         }
     }
 }
@@ -302,19 +327,42 @@ impl Blocks {
         self.list.is_empty()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, fuzzing))]
     pub fn len(&self) -> usize {
         self.list.len()
     }
 
+    /// A smaller limit than `MAX_BLOCKS`, for tests.
+    #[cfg(any(test, fuzzing))]
+    pub fn set_max_blocks(&mut self, max: usize) {
+        self.max_blocks = max.max(1);
+    }
+
     /// The blocks, oldest first.
-    #[cfg(test)]
+    #[cfg(any(test, fuzzing))]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Block> {
         self.list.iter()
     }
 
+    /// The block with this id (the list is sorted by id).
     pub fn get(&self, id: BlockId) -> Option<&Block> {
-        self.list.iter().find(|block| block.id == id)
+        self.list
+            .binary_search_by_key(&id, |block| block.id)
+            .ok()
+            .map(|index| &self.list[index])
+    }
+
+    /// Whether any block failed (a non-zero exit code).
+    pub fn has_failed(&self) -> bool {
+        self.list.iter().any(Block::failed)
+    }
+
+    /// Index of the first block that may reach down to absolute line `line`: the newest that
+    /// starts at or above it, and the one before (its end may share a row with the next prompt).
+    fn first_reaching(&self, line: i64) -> usize {
+        self.list
+            .partition_point(|block| block.prompt_line <= line)
+            .saturating_sub(2)
     }
 
     /// Takes the finished blocks nobody has looked at yet.
@@ -471,7 +519,7 @@ impl Blocks {
         let id = self.next_id;
         self.next_id += 1;
         self.list.push_back(Block::new(id, line, col, estimated));
-        while self.list.len() > MAX_BLOCKS {
+        while self.list.len() > self.max_blocks {
             self.list.pop_front();
         }
     }
@@ -576,30 +624,92 @@ impl Blocks {
 
     /// The prompt line before (`forward == false`) or after the viewport's first
     /// line `top` (absolute).
+    #[cfg(test)]
     pub fn prompt_target(&self, top: i64, forward: bool) -> Option<i64> {
-        if forward {
-            self.list
-                .iter()
-                .map(|block| block.prompt_line)
-                .find(|&line| line > top)
+        self.jump_target(top, forward, false).map(|(line, _)| line)
+    }
+
+    /// The prompt line and block of the nearest block before (`forward == false`) or after
+    /// absolute line `from`; `only_failed`: only blocks whose command failed.
+    pub fn jump_target(
+        &self,
+        from: i64,
+        forward: bool,
+        only_failed: bool,
+    ) -> Option<(i64, BlockId)> {
+        let wanted = |block: &&Block| !only_failed || block.failed();
+        let found = if forward {
+            let first = self.list.partition_point(|block| block.prompt_line <= from);
+            self.list.range(first..).find(wanted)
         } else {
-            self.list
-                .iter()
-                .rev()
-                .map(|block| block.prompt_line)
-                .find(|&line| line < top)
-        }
+            let end = self.list.partition_point(|block| block.prompt_line < from);
+            self.list.range(..end).rev().find(wanted)
+        };
+        found.map(|block| (block.prompt_line, block.id))
+    }
+
+    /// Where keys that jump between blocks start from: the prompt of the `selected` block while
+    /// it is in the viewport (from `top`, `rows` rows), else the viewport's first line
+    /// (`from_end`: the line after its last, so the newest block in view is found first).
+    pub fn jump_origin(
+        &self,
+        top: i64,
+        rows: usize,
+        selected: Option<BlockId>,
+        from_end: bool,
+    ) -> i64 {
+        let bottom = top + rows as i64;
+        selected
+            .and_then(|id| self.get(id))
+            .map(|block| block.prompt_line)
+            .filter(|line| (top..bottom).contains(line))
+            .unwrap_or(if from_end { bottom } else { top })
+    }
+
+    /// The block whose lines contain the absolute line, if its command runs or ran.
+    pub fn block_at(&self, line: i64) -> Option<&Block> {
+        let first = self.first_reaching(line);
+        let end = self.list.partition_point(|block| block.prompt_line <= line);
+        self.list.range(first..end).rev().find(|block| {
+            block.state() != State::Prompt && block.end_line().is_none_or(|end| line < end)
+        })
     }
 
     /// The block whose lines contain the absolute line, if it is a finished one.
     pub fn finished_block_at(&self, line: i64) -> Option<&Block> {
-        self.list
-            .iter()
-            .rev()
-            .find(|block| block.prompt_line <= line)
-            .filter(|block| {
-                block.state() == State::Finished && block.end_line().is_some_and(|end| line < end)
-            })
+        self.block_at(line)
+            .filter(|block| block.state() == State::Finished)
+    }
+
+    /// What the header of a block shows, and the viewport row it goes on: the prompt's row,
+    /// or the first row while the prompt is scrolled above it. `None` for a block that is gone,
+    /// waits for a command, is below or above the viewport, or over a full-screen program.
+    pub fn header_info<T>(&mut self, term: &Term<T>, id: BlockId) -> Option<HeaderInfo> {
+        self.sync(term);
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let top = self.viewport_top(term);
+        let bottom = top + term.screen_lines() as i64;
+        let block = self
+            .get(id)
+            .filter(|block| block.state() != State::Prompt)?;
+        if block.prompt_line >= bottom || block.end_line().is_some_and(|end| end <= top) {
+            return None;
+        }
+        Some(HeaderInfo {
+            id,
+            row: (block.prompt_line - top).max(0) as usize,
+            state: block.state(),
+            started_wall: block.started_wall,
+            duration: block.duration(),
+            exit: block.exit,
+            estimated: block.estimated,
+            has_output: block
+                .output_start
+                .zip(block.output_end)
+                .is_some_and(|(start, end)| start < end),
+        })
     }
 
     /// The newest marked prompt while it waits for a command, once its end is known. `None`
@@ -730,15 +840,67 @@ impl Blocks {
     }
 
     /// What to draw for the viewport of `term` (see [`Plan`]); `stamps`: the start times of
-    /// the commands are shown too, in this zone.
-    pub fn plan_for<T>(&mut self, term: &Term<T>, stamps: Option<ClockZone>) -> Plan {
+    /// the commands are shown too, in this zone; `selected`: the selected block.
+    pub fn plan_for<T>(
+        &mut self,
+        term: &Term<T>,
+        stamps: Option<ClockZone>,
+        selected: Option<BlockId>,
+    ) -> Plan {
         self.sync(term);
         // Nothing is drawn over a full-screen program.
         if self.list.is_empty() || term.mode().contains(TermMode::ALT_SCREEN) {
             return Plan::default();
         }
         let top = self.viewport_top(term);
-        plan(self.list.iter(), top, term.screen_lines(), stamps)
+        let first = self.first_reaching(top);
+        plan(
+            self.list.range(first..),
+            top,
+            term.screen_lines(),
+            stamps,
+            selected,
+        )
+    }
+
+    /// Checks what the lookups (binary searches) and the drawing rely on; for tests and the
+    /// fuzz target.
+    #[cfg(any(test, fuzzing))]
+    pub fn check(&self) -> Result<(), String> {
+        if self.list.len() > self.max_blocks {
+            return Err(format!(
+                "{} blocks, limit {}",
+                self.list.len(),
+                self.max_blocks
+            ));
+        }
+        for pair in self.list.iter().collect::<Vec<_>>().windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if a.id >= b.id || a.prompt_line >= b.prompt_line {
+                return Err(format!("out of order: {a:?} before {b:?}"));
+            }
+            if a.state() == State::Prompt || a.state() == State::Running {
+                return Err(format!("an older block is still open: {a:?}"));
+            }
+        }
+        for block in &self.list {
+            let bad = block
+                .cmd_start
+                .is_some_and(|pos| pos.line < block.prompt_line)
+                || block
+                    .output_start
+                    .is_some_and(|start| start < block.prompt_line)
+                || block
+                    .output_end
+                    .is_some_and(|end| block.output_start.is_none_or(|start| end < start))
+                || (block.finished_at.is_some() && block.output_start.is_none())
+                || (block.estimated && block.exit.is_some())
+                || (block.state() != State::Finished && block.exit.is_some());
+            if bad {
+                return Err(format!("inconsistent block: {block:?}"));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1018,22 +1180,35 @@ fn command_text(grid: &Grid<Cell>, scrolled: i64, block: &Block) -> String {
 // What to draw
 // ---------------------------------------------------------------------------
 
-/// The thin bar at the left edge of a finished block.
+/// The strip at the left edge of a finished block: a click there selects the block and opens
+/// its menu. A bar is drawn only for a failed or the selected block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marker {
     pub block: BlockId,
-    /// First and last viewport row the bar covers.
+    /// First and last viewport row the strip covers.
     pub first_row: usize,
     pub last_row: usize,
-    /// Non-zero exit code: red instead of verdigris.
+    /// Non-zero exit code: a fine red bar.
     pub failed: bool,
+    /// The selected block: a verdigris bar (red if it failed).
+    pub selected: bool,
+}
+
+/// The hairline at the top edge of a prompt's row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Separator {
+    pub row: usize,
+    /// The block was guessed without the shell integration: drawn lighter, dashed.
+    pub estimated: bool,
+    /// The block is the selected one.
+    pub selected: bool,
 }
 
 /// What the canvas draws for the blocks in view (rows are viewport rows from 0).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// Hairlines at the top edge of these rows (the rows of prompts).
-    pub separators: Vec<usize>,
+    /// Hairlines at the top edge of the rows of prompts.
+    pub separators: Vec<Separator>,
     pub markers: Vec<Marker>,
     /// Texts for the right end of these (prompt) rows: how long the command ran, and with
     /// the extra "Start time at command blocks" when it started.
@@ -1054,12 +1229,14 @@ impl Plan {
 }
 
 /// The plan for the blocks in view: the viewport starts at absolute line `top` and has `rows` rows.
-/// `stamps`: the start time of each command goes in front of its duration, in this zone.
+/// `stamps`: the start time of each command goes in front of its duration, in this zone;
+/// `selected`: the selected block.
 pub fn plan<'a>(
     blocks: impl Iterator<Item = &'a Block>,
     top: i64,
     rows: usize,
     stamps: Option<ClockZone>,
+    selected: Option<BlockId>,
 ) -> Plan {
     let mut plan = Plan::default();
     let bottom = top + rows as i64; // exclusive
@@ -1076,7 +1253,11 @@ pub fn plan<'a>(
             let row = row_of(block.prompt_line);
             // Nothing above the first row to separate from.
             if row > 0 {
-                plan.separators.push(row);
+                plan.separators.push(Separator {
+                    row,
+                    estimated: block.estimated,
+                    selected: selected == Some(block.id),
+                });
             }
             let duration = block
                 .duration()
@@ -1105,6 +1286,7 @@ pub fn plan<'a>(
                     first_row: row_of(first),
                     last_row: row_of(last),
                     failed: block.failed(),
+                    selected: selected == Some(block.id),
                 });
             }
         }
@@ -1183,7 +1365,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn plan(&mut self) -> Plan {
-            self.blocks.plan_for(&self.term, None)
+            self.blocks.plan_for(&self.term, None, None)
         }
 
         /// What the prompt detection without marks reports (see `record_estimated`).
@@ -1483,12 +1665,162 @@ pub(crate) mod tests {
     #[test]
     fn the_number_of_blocks_is_limited() {
         let mut h = Harness::new(5, 20, 100_000);
-        for _ in 0..MAX_BLOCKS + 50 {
+        h.blocks.set_max_blocks(10);
+        for _ in 0..60 {
             h.run("c", "o\r\n", 0, 1);
         }
-        assert_eq!(h.blocks.len(), MAX_BLOCKS);
+        assert_eq!(h.blocks.len(), 10);
         // The oldest were dropped.
         assert_eq!(h.blocks.iter().next().unwrap().id, 51);
+        h.blocks.check().unwrap();
+        // The real limit is far above the largest history: blocks go with their lines.
+        const { assert!(MAX_BLOCKS > crate::config::MAX_SCROLLBACK_LINES as usize) };
+    }
+
+    #[test]
+    fn blocks_live_as_long_as_their_lines() {
+        let mut h = Harness::new(5, 20, 50);
+        for n in 0..200 {
+            h.run(&format!("c{n}"), "o\r\n", i32::from(n % 3 == 0), 1);
+            // The GUI looks after output now and then.
+            if n % 4 == 0 {
+                h.blocks.sync(&h.term);
+            }
+        }
+        h.prompt();
+        h.blocks.sync(&h.term);
+        h.blocks.check().unwrap();
+        // Two lines per command: what the history and the screen hold, nothing more, nothing less.
+        let kept = h.blocks.len();
+        assert!((25..=28).contains(&kept), "{kept}");
+        assert_eq!(h.blocks.iter().last().unwrap().id, 201);
+        for block in h.blocks.iter() {
+            let line = h.blocks.grid_line(block.prompt_line) as i32;
+            assert!(line >= -50);
+            assert_eq!(h.term.grid()[Line(line)][Column(0)].c, '$', "{}", block.id);
+        }
+    }
+
+    #[test]
+    fn lookups_agree_with_a_plain_search_over_many_blocks() {
+        let mut h = Harness::new(8, 20, 100_000);
+        for n in 0..20_000u32 {
+            // Commands with zero to two lines of output.
+            let output = "o\r\n".repeat((n % 3) as usize);
+            h.run("c", &output, i32::from(n % 7 == 0), 1);
+        }
+        h.prompt();
+        h.blocks.sync(&h.term);
+        h.blocks.check().unwrap();
+        assert_eq!(h.blocks.len(), 20_001);
+        let all: Vec<Block> = h.blocks.iter().cloned().collect();
+        let linear_at = |line: i64| {
+            all.iter()
+                .rev()
+                .find(|block| block.prompt_line <= line)
+                .filter(|block| {
+                    block.state() != State::Prompt && block.end_line().is_none_or(|end| line < end)
+                })
+                .map(|block| block.id)
+        };
+        let first = all[0].prompt_line;
+        let last = all.last().unwrap().prompt_line;
+        for line in (first - 3..last + 3).step_by(7) {
+            assert_eq!(
+                h.blocks.block_at(line).map(|b| b.id),
+                linear_at(line),
+                "{line}"
+            );
+        }
+        for block in all.iter().step_by(13) {
+            assert_eq!(h.blocks.get(block.id), Some(block));
+        }
+        assert_eq!(h.blocks.get(0), None);
+        assert_eq!(h.blocks.get(99_999), None);
+        // The plan of a scrolled viewport is the plan of all blocks.
+        for offset in [0usize, 5, 1234, 30_000] {
+            h.term
+                .scroll_display(alacritty_terminal::grid::Scroll::Bottom);
+            h.term
+                .scroll_display(alacritty_terminal::grid::Scroll::Delta(offset as i32));
+            let top = h.blocks.viewport_top(&h.term);
+            let reference = plan(all.iter(), top, h.term.screen_lines(), None, None);
+            assert_eq!(h.plan(), reference, "offset {offset}");
+        }
+    }
+
+    #[test]
+    fn jump_targets_and_failed_commands() {
+        let mut h = Harness::new(5, 20, 100);
+        h.run("a", "o\r\n", 0, 1);
+        h.run("b", "o\r\n", 1, 1);
+        h.run("c", "o\r\n", 0, 1);
+        h.run("d", "o\r\n", 2, 1);
+        h.prompt();
+        let lines: Vec<(i64, BlockId)> = h.blocks.iter().map(|b| (b.prompt_line, b.id)).collect();
+        assert_eq!(lines, [(0, 1), (2, 2), (4, 3), (6, 4), (8, 5)]);
+        assert!(h.blocks.has_failed());
+        assert_eq!(h.blocks.jump_target(8, false, true), Some((6, 4)));
+        assert_eq!(h.blocks.jump_target(6, false, true), Some((2, 2)));
+        assert_eq!(h.blocks.jump_target(2, false, true), None);
+        assert_eq!(h.blocks.jump_target(0, true, true), Some((2, 2)));
+        assert_eq!(h.blocks.jump_target(2, true, true), Some((6, 4)));
+        assert_eq!(h.blocks.jump_target(6, true, true), None);
+        assert_eq!(h.blocks.jump_target(6, true, false), Some((8, 5)));
+        // From the selected block while it is in view, else from the top of the view.
+        assert_eq!(h.blocks.jump_origin(4, 5, Some(4), false), 6);
+        assert_eq!(h.blocks.jump_origin(4, 5, Some(4), true), 6);
+        assert_eq!(h.blocks.jump_origin(4, 5, Some(1), false), 4);
+        assert_eq!(h.blocks.jump_origin(4, 5, Some(77), false), 4);
+        assert_eq!(h.blocks.jump_origin(4, 5, None, false), 4);
+        assert_eq!(h.blocks.jump_origin(4, 5, None, true), 9);
+        // Without failures there is nothing to jump to.
+        let mut h = Harness::new(5, 20, 100);
+        h.run("a", "o\r\n", 0, 1);
+        assert!(!h.blocks.has_failed());
+        assert_eq!(h.blocks.jump_target(10, false, true), None);
+    }
+
+    #[test]
+    fn header_info_follows_the_viewport() {
+        let mut h = Harness::new(6, 30, 100);
+        h.run("slow", "1\r\n2\r\n3\r\n", 0, 2500);
+        h.run("bad", "x\r\n", 3, 100);
+        h.feed("\x1b]133;A\x07$ \x1b]133;B\x07sleep 9\r\n\x1b]133;C\x07");
+        let ids = ids(&h.blocks);
+        // Prompts at absolute 0, 4 and 6; the cursor waits on line 7, the screen shows 2..=7.
+        assert_eq!(h.blocks.viewport_top(&h.term), 2);
+        let slow = h.blocks.header_info(&h.term, ids[0]).unwrap();
+        assert_eq!(
+            slow.row, 0,
+            "the prompt is above: the header sticks to the first row"
+        );
+        assert_eq!(slow.state, State::Finished);
+        assert_eq!(slow.duration, Some(Duration::from_millis(2500)));
+        assert_eq!(
+            (slow.exit, slow.failed(), slow.has_output),
+            (Some(0), false, true)
+        );
+        let bad = h.blocks.header_info(&h.term, ids[1]).unwrap();
+        assert_eq!((bad.row, bad.exit, bad.failed()), (2, Some(3), true));
+        let running = h.blocks.header_info(&h.term, ids[2]).unwrap();
+        assert_eq!(
+            (running.row, running.state, running.duration),
+            (4, State::Running, None)
+        );
+        // Scrolled up to the start: the newest is below the viewport.
+        h.term
+            .scroll_display(alacritty_terminal::grid::Scroll::Delta(2));
+        assert_eq!(h.blocks.header_info(&h.term, ids[2]), None);
+        assert_eq!(h.blocks.header_info(&h.term, ids[0]).unwrap().row, 0);
+        // Unknown blocks, waiting prompts and the alternate screen have none.
+        assert_eq!(h.blocks.header_info(&h.term, 99), None);
+        h.feed("\x1b]133;D;0\x07");
+        h.prompt();
+        let waiting = h.blocks.iter().last().unwrap().id;
+        assert_eq!(h.blocks.header_info(&h.term, waiting), None);
+        h.feed("\x1b[?1049h");
+        assert_eq!(h.blocks.header_info(&h.term, ids[1]), None);
     }
 
     #[test]
@@ -1772,14 +2104,35 @@ pub(crate) mod tests {
         h.prompt();
         let plan = h.plan();
         // Blocks start at rows 0, 2, 4 and the current prompt at 6; row 0 has nothing above it.
-        assert_eq!(plan.separators, [2, 4, 6]);
+        let rows: Vec<usize> = plan.separators.iter().map(|s| s.row).collect();
+        assert_eq!(rows, [2, 4, 6]);
+        assert!(plan.separators.iter().all(|s| !s.estimated && !s.selected));
         assert_eq!(
             plan.markers
                 .iter()
-                .map(|m| (m.first_row, m.last_row, m.failed))
+                .map(|m| (m.first_row, m.last_row, m.failed, m.selected))
                 .collect::<Vec<_>>(),
-            [(0, 1, false), (2, 3, false), (4, 5, true)]
+            [
+                (0, 1, false, false),
+                (2, 3, false, false),
+                (4, 5, true, false)
+            ]
         );
+        // The selected block is marked in the plan, its separator too.
+        let selected = h.blocks.plan_for(&h.term, None, Some(2));
+        let marked: Vec<_> = selected
+            .markers
+            .iter()
+            .filter(|m| m.selected)
+            .map(|m| m.block)
+            .collect();
+        assert_eq!(marked, [2]);
+        let separators: Vec<_> = selected
+            .separators
+            .iter()
+            .map(|s| (s.row, s.selected))
+            .collect();
+        assert_eq!(separators, [(2, true), (4, false), (6, false)]);
         assert_eq!(
             plan.labels,
             [(0, "3.4 s".to_owned()), (4, "5.0 s".to_owned())]
@@ -1807,8 +2160,8 @@ pub(crate) mod tests {
             );
         }
         // Every separator row is the row of a prompt that really is on the screen.
-        for &row in &plan.separators {
-            let abs = top + row as i64;
+        for separator in &plan.separators {
+            let abs = top + separator.row as i64;
             let line = h.blocks.grid_line(abs) as i32;
             assert_eq!(h.term.grid()[Line(line)][Column(0)].c, '$');
         }
@@ -1823,7 +2176,7 @@ pub(crate) mod tests {
         let mut h = Harness::new(5, 20, 100);
         h.feed("plain output\r\nmore\r\n");
         assert!(h.plan().is_empty());
-        assert_eq!(plan(std::iter::empty(), 0, 5, None), Plan::default());
+        assert_eq!(plan(std::iter::empty(), 0, 5, None, None), Plan::default());
     }
 
     #[test]
@@ -1850,7 +2203,7 @@ pub(crate) mod tests {
         }
         let top = h.blocks.viewport_top(&h.term);
         let rows = h.term.screen_lines();
-        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc));
+        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc), None);
         assert_eq!(
             utc.labels,
             [
@@ -1862,16 +2215,16 @@ pub(crate) mod tests {
             ]
         );
         // Off: the durations as before.
-        let off = plan(h.blocks.iter(), top, rows, None);
+        let off = plan(h.blocks.iter(), top, rows, None, None);
         assert_eq!(off.labels, [(0, "3.4 s".to_owned())]);
         // A block whose start was never seen on the wall clock shows its duration only.
         h.blocks.list[0].started_wall = None;
-        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc));
+        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc), None);
         assert_eq!(utc.labels[0], (0, "3.4 s".to_owned()));
         // A prompt that has not run anything has no label.
         h.feed("\x1b]133;D;0\x07\r\n");
         h.prompt();
-        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc));
+        let utc = plan(h.blocks.iter(), top, rows, Some(ClockZone::Utc), None);
         assert!(utc.labels.iter().all(|(row, _)| *row != 6), "{utc:?}");
     }
 

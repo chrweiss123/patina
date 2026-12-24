@@ -2,12 +2,19 @@
 //! Command blocks in the application (see `blocks.rs`): the blocks guessed without the shell
 //! integration, and the glue between the panes and their blocks.
 
+use std::cell::Cell;
 use std::time::Instant;
 
 use alacritty_terminal::term::Term;
+use iced::widget::stack;
+use iced::{Element, Point, Task};
 
-use crate::blocks::{self, Estimate};
-use crate::{done_notice, userhost, Pane};
+use crate::block_header::{self, Op};
+use crate::blocks::{self, BlockId, Estimate, HeaderInfo};
+use crate::clock::ClockZone;
+use crate::session::PaneId;
+use crate::view::ViewEvent;
+use crate::{done_notice, menu, userhost, App, Message, Pane};
 
 /// What a pane keeps about its command blocks besides the blocks themselves.
 #[derive(Debug, Default)]
@@ -15,9 +22,134 @@ pub(crate) struct PaneBlocks {
     /// A guessed block's command runs (Enter at an unmarked `user@host` prompt): its end is
     /// the next such prompt, so the pane's prompt is followed in a hidden tab too.
     pub(crate) estimating: bool,
+    /// The block under the pointer (its header shows).
+    pub(crate) hover: Option<BlockId>,
+    /// The selected block (a click on its strip or header, the keys that jump between
+    /// prompts): its header shows while the pointer is on no other block.
+    pub(crate) selected: Option<BlockId>,
+    /// The header last shown: kept while the PTY thread holds the terminal at a redraw.
+    header: Cell<Option<HeaderInfo>>,
+}
+
+/// The terminal area of `pane` with the header of its hovered (else selected) block over it,
+/// if that block is in view. `cell_height`: the pane's row height; `zone`: for the times.
+pub(crate) fn with_header<'a>(
+    canvas: Element<'a, Message>,
+    pane: &'a Pane,
+    cell_height: f32,
+    zone: ClockZone,
+) -> Element<'a, Message> {
+    let state = &pane.blocks;
+    let Some(target) = state.hover.or(state.selected) else {
+        return canvas;
+    };
+    let info = match pane.session.block_header(target) {
+        Some(info) => {
+            state.header.set(info);
+            info
+        }
+        // The terminal is busy: the header stays as it was drawn last.
+        None => state.header.get().filter(|info| info.id == target),
+    };
+    let Some(info) = info else {
+        return canvas;
+    };
+    let id = pane.id;
+    let header =
+        block_header::layer(&info, zone, cell_height).map(move |op| Message::BlockHeader {
+            pane: id,
+            block: target,
+            op,
+        });
+    stack![canvas, header].into()
+}
+
+impl App {
+    /// The pointer moved onto another block of `pane` (`None`: off any).
+    pub(crate) fn block_hovered(&mut self, pane: PaneId, block: Option<BlockId>) {
+        if let Some(pane) = self.any_pane_mut(pane) {
+            pane.blocks.hover = block;
+        }
+    }
+
+    /// A button or click in a block's header.
+    pub(crate) fn block_header_op(
+        &mut self,
+        pane: PaneId,
+        block: BlockId,
+        op: Op,
+    ) -> Task<Message> {
+        match op {
+            Op::Block(op) => self.block_action(op, menu::BlockRef { pane, block }),
+            Op::Select => {
+                self.select_block(pane, Some(block));
+                Task::none()
+            }
+            Op::More => {
+                // The block's menu opens below the header, at the right edge of the pane.
+                let Some(position) = self.any_pane(pane).and_then(|pane| {
+                    let origin = pane.origin.get()?;
+                    let row = pane.blocks.header.get()?.row;
+                    let height = pane.metrics(self.metrics).height;
+                    Some(Point::new(
+                        origin.x + (pane.area.width - crate::theme::dim::menu_width()).max(0.0),
+                        origin.y + (row + 1) as f32 * height,
+                    ))
+                }) else {
+                    return Task::none();
+                };
+                self.update_view(pane, ViewEvent::BlockMenu { block, position })
+            }
+        }
+    }
+
+    /// The keys that jump between prompts (`only_failed`: between failed commands) in the
+    /// focused pane: the block they land on becomes the selected one; past the last prompt
+    /// the selection goes.
+    pub(crate) fn jump_block(&mut self, forward: bool, only_failed: bool) {
+        let pane = self.focused_mut();
+        let jump = pane
+            .session
+            .jump_block(forward, only_failed, pane.blocks.selected);
+        if !jump.landed {
+            return;
+        }
+        if jump.moved || pane.blocks.selected != jump.block {
+            pane.blocks.selected = jump.block;
+            pane.cache.clear();
+        }
+    }
+
+    /// Makes `block` the selected block of `pane` (`None`: none).
+    pub(crate) fn select_block(&mut self, pane: PaneId, block: Option<BlockId>) {
+        if let Some(pane) = self.any_pane_mut(pane) {
+            if pane.blocks.selected != block {
+                pane.blocks.selected = block;
+                pane.cache.clear();
+            }
+        }
+    }
 }
 
 impl Pane {
+    /// Forgets the selected block (input reached the pane, a text selection started, a new
+    /// session): its bar goes.
+    pub(crate) fn clear_block_selection(&mut self) {
+        if self.blocks.selected.take().is_some() {
+            self.cache.clear();
+        }
+    }
+
+    /// The selected block if it still exists and its command ran (the keyboard's context
+    /// menu acts on it).
+    pub(crate) fn selected_finished_block(&self) -> Option<BlockId> {
+        let id = self.blocks.selected?;
+        blocks::lock(self.session.blocks())
+            .get(id)
+            .filter(|block| block.state() == blocks::State::Finished)
+            .map(|block| block.id)
+    }
+
     /// Whether the pane's prompt is followed while its tab is hidden: it waits for the end of
     /// a command (done notice, guessed block).
     pub(crate) fn follows_prompt_hidden(&self) -> bool {
@@ -78,8 +210,6 @@ mod tests {
     use super::*;
     use crate::blocks::State;
     use crate::broadcast::Origin;
-    use crate::session::PaneId;
-    use crate::{App, Message};
     use alacritty_terminal::tty::Shell;
     use std::time::Duration;
 
@@ -175,6 +305,116 @@ mod tests {
         let info = crate::notify::tests::finished("make", Some(0), Some(60));
         let _ = app.update(Message::CommandFinished { pane: first, info });
         assert!(app.w.toast.is_some());
+    }
+
+    /// Three finished commands (the first and the third failed) and a prompt that waits.
+    fn app_with_failures() -> (App, PaneId, Vec<BlockId>) {
+        let mut app = app();
+        let pane = app.focused().id;
+        let mut text = String::new();
+        for (command, exit) in [("a", 1), ("b", 0), ("c", 2)] {
+            text.push_str(&blocks::tests::command_output(command, "out\r\n", exit));
+        }
+        text.push_str("\x1b]133;A\x07$ \x1b]133;B\x07");
+        feed(&mut app, pane, &text);
+        let ids = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .map(|block| block.id)
+            .collect();
+        (app, pane, ids)
+    }
+
+    fn selected(app: &App) -> Option<BlockId> {
+        app.focused().blocks.selected
+    }
+
+    #[test]
+    fn the_failed_jumps_select_the_failed_blocks() {
+        use crate::keymap::Action;
+        let (mut app, pane, ids) = app_with_failures();
+        assert!(app.shortcut_applies(Action::PrevFailedPrompt));
+        let _ = app.run_action(Action::PrevFailedPrompt);
+        assert_eq!(selected(&app), Some(ids[2]), "the newest failed one");
+        let _ = app.run_action(Action::PrevFailedPrompt);
+        assert_eq!(selected(&app), Some(ids[0]));
+        // Nothing failed before the first: the selection stays.
+        let _ = app.run_action(Action::PrevFailedPrompt);
+        assert_eq!(selected(&app), Some(ids[0]));
+        let _ = app.run_action(Action::NextFailedPrompt);
+        assert_eq!(selected(&app), Some(ids[2]));
+        // The plain jumps go through every block; past the last one the selection goes.
+        let _ = app.run_action(Action::PrevPrompt);
+        assert_eq!(selected(&app), Some(ids[1]));
+        let _ = app.run_action(Action::NextPrompt);
+        assert_eq!(selected(&app), Some(ids[2]));
+        let _ = app.run_action(Action::NextPrompt);
+        assert_eq!(selected(&app), None);
+        // Typing into the pane ends the selection.
+        let _ = app.run_action(Action::PrevFailedPrompt);
+        assert!(selected(&app).is_some());
+        app.deliver(&[pane], b"x", Origin::Typed(pane));
+        assert_eq!(selected(&app), None);
+        // A click on a block's strip selects it, the keyboard's context menu has its entries.
+        let _ = app.update(Message::View(
+            pane,
+            ViewEvent::BlockMenu {
+                block: ids[1],
+                position: Point::ORIGIN,
+            },
+        ));
+        assert_eq!(selected(&app), Some(ids[1]));
+        let _ = app.run_action(Action::ContextMenu);
+        assert_eq!(
+            app.w.menu.and_then(|menu| menu.block),
+            Some(menu::BlockRef {
+                pane,
+                block: ids[1]
+            })
+        );
+        // Without failures the failed jumps do not apply (the keys reach the program).
+        let mut plain = self::app();
+        let id = plain.focused().id;
+        feed(&mut plain, id, &blocks::tests::command_output("ok", "", 0));
+        assert!(!plain.shortcut_applies(Action::NextFailedPrompt));
+    }
+
+    #[test]
+    fn the_header_shows_for_the_hovered_block_and_routes_its_buttons() {
+        let (mut app, pane, ids) = app_with_failures();
+        let _ = app.view();
+        let _ = app.update(Message::View(pane, ViewEvent::BlockHover(Some(ids[0]))));
+        assert_eq!(app.focused().blocks.hover, Some(ids[0]));
+        let _ = app.view();
+        let header = app
+            .focused()
+            .blocks
+            .header
+            .get()
+            .expect("a header was drawn");
+        assert_eq!((header.id, header.exit), (ids[0], Some(1)));
+        // A click on the card selects the block; "More…" opens its menu.
+        let _ = app.update(Message::BlockHeader {
+            pane,
+            block: ids[0],
+            op: Op::Select,
+        });
+        assert_eq!(selected(&app), Some(ids[0]));
+        app.focused().origin.set(Some(Point::ORIGIN));
+        let _ = app.update(Message::BlockHeader {
+            pane,
+            block: ids[0],
+            op: Op::More,
+        });
+        let menu = app.w.menu.expect("the block's menu");
+        assert!(menu.block_only);
+        assert_eq!(menu.block.map(|block| block.block), Some(ids[0]));
+        // Off the blocks: the selected block's header stays.
+        let _ = app.update(Message::View(pane, ViewEvent::BlockHover(None)));
+        let _ = app.view();
+        assert_eq!(
+            app.focused().blocks.header.get().map(|h| h.id),
+            Some(ids[0])
+        );
     }
 
     #[test]

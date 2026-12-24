@@ -3,6 +3,7 @@
 
 mod allsearch;
 mod anim;
+mod block_header;
 mod blocks;
 mod blocks_app;
 mod boxdraw;
@@ -1135,6 +1136,12 @@ enum Message {
     CommandFinished {
         pane: PaneId,
         info: blocks::FinishedBlock,
+    },
+    /// A button or click in the header of a command block (see `block_header.rs`).
+    BlockHeader {
+        pane: PaneId,
+        block: blocks::BlockId,
+        op: block_header::Op,
     },
 }
 
@@ -3296,6 +3303,9 @@ impl App {
                     self.long_command_ended(pane, ended, Some(&info));
                 }
             }
+            Message::BlockHeader { pane, block, op } => {
+                return self.block_header_op(pane, block, op);
+            }
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -3500,14 +3510,6 @@ impl App {
         }
     }
 
-    /// Scrolls the focused pane to the previous or next prompt.
-    fn jump_prompt(&mut self, forward: bool) {
-        let pane = self.focused();
-        if pane.session.jump_prompt(forward) {
-            pane.cache.clear();
-        }
-    }
-
     /// Carries out an app action, from a shortcut or the context menu.
     fn run_action(&mut self, action: Action) -> Task<Message> {
         match action {
@@ -3552,8 +3554,10 @@ impl App {
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
-            Action::PrevPrompt => self.jump_prompt(false),
-            Action::NextPrompt => self.jump_prompt(true),
+            Action::PrevPrompt => self.jump_block(false, false),
+            Action::NextPrompt => self.jump_block(true, false),
+            Action::PrevFailedPrompt => self.jump_block(false, true),
+            Action::NextFailedPrompt => self.jump_block(true, true),
             Action::DeleteWordLeft
             | Action::DeleteWordRight
             | Action::WordLeft
@@ -3572,12 +3576,13 @@ impl App {
         if let Some(task) = self.refocus_open_field() {
             return task;
         }
-        let mut state = Self::pane_menu(
-            self.focused(),
-            iced::Point::ORIGIN,
-            None,
-            self.menu_copy_extras(),
-        );
+        // With a selected block, its entries are in the menu.
+        let pane = self.focused();
+        let block = pane.selected_finished_block().map(|block| menu::BlockRef {
+            pane: pane.id,
+            block,
+        });
+        let mut state = Self::pane_menu(pane, iced::Point::ORIGIN, block, self.menu_copy_extras());
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
@@ -3694,6 +3699,9 @@ impl App {
     fn shortcut_applies(&self, action: Action) -> bool {
         match action {
             Action::PrevPrompt | Action::NextPrompt => self.focused().session.can_jump_prompts(),
+            Action::PrevFailedPrompt | Action::NextFailedPrompt => {
+                self.focused().session.has_failed_blocks()
+            }
             _ => {
                 action.shell_bytes().is_none()
                     || !self
@@ -4909,6 +4917,10 @@ impl App {
                 self.zoom_pane(id, steps);
                 return Task::none();
             }
+            ViewEvent::BlockHover(block) => {
+                self.block_hovered(id, block);
+                return Task::none();
+            }
             ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
             ViewEvent::Select(Selecting::End) => self.w.selecting = false,
             _ => {}
@@ -4974,6 +4986,7 @@ impl App {
             ViewEvent::Select(step) => match step {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
+                    pane.clear_block_selection();
                     pane.cache.clear();
                     // A click on the terminal applies the new name.
                     if pane.rename.is_some() {
@@ -5023,6 +5036,11 @@ impl App {
             }
             // A click on the exit marker of a command block: a menu with its entries only.
             ViewEvent::BlockMenu { block, position } => {
+                // The block becomes the selected one.
+                if pane.blocks.selected != Some(block) {
+                    pane.blocks.selected = Some(block);
+                    pane.cache.clear();
+                }
                 let block = Some(menu::BlockRef { pane: id, block });
                 self.w.menu = Some(menu::State {
                     position,
@@ -5037,7 +5055,7 @@ impl App {
                 self.w.menu_highlight = None;
             }
             // Handled above.
-            ViewEvent::PointerEntered | ViewEvent::Zoom(_) => {}
+            ViewEvent::PointerEntered | ViewEvent::Zoom(_) | ViewEvent::BlockHover(_) => {}
         }
         Task::none()
     }
@@ -5108,6 +5126,7 @@ impl App {
                 flash: extras_app::flashing(pane, now),
                 follow_focus: self.settings.extras.focus_follows_mouse,
                 pane_zoom: self.settings.extras.pane_zoom,
+                selected_block: pane.blocks.selected,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -5116,6 +5135,12 @@ impl App {
                     .height(Length::Fill),
             )
             .map(move |event| Message::View(id, event));
+            let canvas = blocks_app::with_header(
+                canvas,
+                pane,
+                pane.metrics(self.metrics).height,
+                self.settings.meter.clock,
+            );
             // The header row (pills, name) only exists with a name, a live mark, a
             // broadcast or while renaming; the canvas shrinks by it.
             let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
@@ -6937,6 +6962,7 @@ impl App {
             if input_line {
                 reached.push(*id);
             }
+            pane.clear_block_selection();
             let data = match origin {
                 Origin::Paste(_) => {
                     keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode())
@@ -7634,6 +7660,7 @@ impl App {
         pane.prompt.forget_session();
         pane.prompt_due = false;
         pane.done_watch = None;
+        pane.clear_block_selection();
         pane.blocks = blocks_app::PaneBlocks::default();
         pane.title.clear();
         pane.connection = None;
@@ -7968,6 +7995,7 @@ impl App {
             plugin_commands: self.plugin_palette_commands(),
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
+            can_jump_failed: self.focused().session.has_failed_blocks(),
             pane_zoomed: self.focused().zoom != 0,
             several_windows: self.windows().filter(|win| !win.dropdown).count() > 1,
             layouts: self

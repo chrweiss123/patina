@@ -1467,7 +1467,9 @@ mod tests {
         });
         let _ = started;
         let mut guard = blocks::lock(session.blocks());
-        assert_eq!(guard.len(), blocks::MAX_BLOCKS, "the newest 1000 of 1500");
+        // 3000 lines fit into the history: every block stays (they go with the scrollback).
+        assert_eq!(guard.len(), 1500);
+        assert_eq!(guard.iter().next().unwrap().id, 1);
         assert!(guard
             .iter()
             .all(|block| block.state() == State::Finished && block.exit == Some(0)));

@@ -22,4 +22,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Only for commands that ran at least", "Nur für Befehle, die mindestens so lange liefen"),
     ("Command finished", "Befehl beendet"),
     ("Command failed (exit {code})", "Befehl fehlgeschlagen (Exit {code})"),
+    // Paket 12: block header, failed jumps
+    ("Previous failed command", "Vorheriger fehlgeschlagener Befehl"),
+    ("Next failed command", "Nächster fehlgeschlagener Befehl"),
+    ("running since {time}", "läuft seit {time}"),
+    ("exit {code}", "Exit {code}"),
+    ("estimated", "geschätzt"),
+    ("More…", "Mehr …"),
 ];
