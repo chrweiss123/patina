@@ -41,8 +41,9 @@ Patina has: code from someone else that runs inside it. They are kept small:
 - **Sandbox.** A plugin is a WebAssembly module run by Wasmtime 36 (LTS). It
   gets no imports at all: no WASI, so no files, network, programs, clock or
   randomness of its own (requests to approved servers are made by Patina on
-  its behalf, see "Network right" below). Every call runs in a fresh instance, so nothing (such as screen
-  text) carries over to a later call. A call gets 32 MiB of memory, a fuel
+  its behalf, see "Network right" below). Every call runs in a fresh
+  instance, so nothing (such as screen text) carries over to a later call. A
+  call gets 32 MiB of memory, a fuel
   budget of 5·10⁸ and a wall-clock limit of 2 seconds (epoch interruption, so
   a loop of cheap but slow operations is stopped too). Input and output are
   bounded, the answer is strict JSON, traps and panics are errors. All plugins
@@ -170,9 +171,10 @@ See also the [Security](README.md#security) section of the README.
   disk or logged; the result card has no control that writes to a pane. The
   list of failed connections is kept in memory only, its lines cleaned of
   control and invisible characters.
-- **Clipboard.** Patina writes the clipboard only on an explicit click (copy,
-  "Copy host names", the comparison report, a click on a pane's `user@host`
-  label), never through OSC 52, which stays disabled. Copied host names are
+- **Clipboard.** Patina writes the clipboard only when you ask for it (copying
+  a selection, PuTTY mode's copy on select, "Copy host names", the comparison
+  report, a click on a pane's `user@host` label), never for a program in a
+  pane: OSC 52 stays disabled. Copied host names are
   checked host names only, one per line; the label click copies only the host
   and writes nothing to the pane.
 - **Export and import.** Export files get mode 600 and are never written over
@@ -190,7 +192,9 @@ See also the [Security](README.md#security) section of the README.
   broadcast history on disk, desktop notifications, the plugins switch, the
   update check, a profile's shell or arguments) and never installs or grants a
   plugin by itself: every plugin goes through the install review again, with
-  its signature checked, powerful rights and every server off. Before an
+  its signature checked and powerful rights off; servers start off too, except
+  that an update signed with the installed version's key keeps the servers
+  approved both here and on the other computer. Before an
   import changes anything, the areas it touches (and the whole `config.toml`
   when settings are imported) are backed up to
   `~/.local/state/patina/backups/` (folder 700, files 600, the newest five
