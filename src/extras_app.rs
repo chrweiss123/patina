@@ -550,6 +550,7 @@ mod tests {
             block,
             block_only: false,
             copy_extras: copy,
+            rerun: false,
         };
         let labels = |state: &crate::menu::State| -> Vec<&'static str> {
             crate::menu::extras(state).iter().map(|e| e.label).collect()
@@ -574,7 +575,8 @@ mod tests {
                 "Copy output",
                 "Copy command and output",
                 "Copy as Markdown",
-                "Select output"
+                "Select output",
+                "Save output to file"
             ]
         );
     }

@@ -333,7 +333,7 @@ pub fn terminal(data: &[u8]) {
     let ids = {
         let term = session.term.lock();
         let mut blocks = blocks::lock(session.blocks());
-        let _ = blocks.plan_for(&*term, Some(crate::clock::ClockZone::Utc));
+        let _ = blocks.plan_for(&*term, Some(crate::clock::ClockZone::Utc), None);
         // The finished blocks on screen, found the way the context menu finds them (`view.rs`).
         let top = blocks.viewport_top(&*term);
         let mut ids: Vec<blocks::BlockId> = (0..size.lines as i64)

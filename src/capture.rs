@@ -41,6 +41,9 @@ pub struct Progress {
     pub truncated: bool,
     /// The last bytes that came (at most `TAIL_BYTES`), also beyond the cap.
     pub tail: Vec<u8>,
+    /// The shell integration's marks said the command ended: an `OSC 133;C` (its output
+    /// starts) and after it an `OSC 133;D` (it ended) or `OSC 133;A` (the next prompt).
+    pub marked_end: bool,
 }
 
 /// What a pane's capture collected.
@@ -61,6 +64,50 @@ struct Buf {
     /// The newest bytes; between `TAIL_BYTES` and twice that once enough came (never more:
     /// its memory is reserved once).
     tail: Vec<u8>,
+    marks: MarkScan,
+}
+
+/// Finds the shell integration's marks of a command's output and end in the captured
+/// stream, also when a mark is split over two reads (it keeps how much of the mark's start
+/// it has seen, byte by byte, instead of the bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MarkScan {
+    /// Bytes of `MARK_START` matched at the end of the last read.
+    matched: usize,
+    /// An `OSC 133;C` came.
+    output: bool,
+    /// After it, an `OSC 133;D` or `OSC 133;A`.
+    ended: bool,
+}
+
+/// How every mark starts; the letter after it says which one it is.
+const MARK_START: &[u8] = b"\x1b]133;";
+
+impl MarkScan {
+    fn feed(&mut self, bytes: &[u8]) {
+        if self.ended {
+            return;
+        }
+        for &byte in bytes {
+            if self.matched == MARK_START.len() {
+                self.matched = 0;
+                match byte {
+                    b'C' => self.output = true,
+                    b'D' | b'A' if self.output => {
+                        self.ended = true;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if byte == MARK_START[self.matched] {
+                self.matched += 1;
+            } else {
+                // Only ESC starts the pattern again (it occurs nowhere else in it).
+                self.matched = usize::from(byte == MARK_START[0]);
+            }
+        }
+    }
 }
 
 /// One pane's capture (in its recorder slot, shared with the PTY reader).
@@ -88,6 +135,7 @@ impl Tap {
             started: now,
             last: now,
             tail: Vec::new(),
+            marks: MarkScan::default(),
         });
         self.armed.store(true, Ordering::Release);
     }
@@ -124,6 +172,7 @@ impl Tap {
             buf.tail.drain(..cut);
         }
         buf.tail.extend_from_slice(keep);
+        buf.marks.feed(bytes);
         buf.last = Instant::now();
     }
 
@@ -137,6 +186,7 @@ impl Tap {
             len: buf.bytes.len(),
             truncated: buf.truncated,
             tail: buf.tail[buf.tail.len().saturating_sub(TAIL_BYTES)..].to_vec(),
+            marked_end: buf.marks.ended,
         })
     }
 
@@ -216,6 +266,35 @@ mod tests {
         assert!(!tap.armed());
         tap.feed(b"more");
         assert_eq!(tap.take(7), None);
+    }
+
+    #[test]
+    fn the_end_marks_are_found_wherever_the_reads_split_them() {
+        let stream: &[u8] = b"ls\r\n\x1b]133;C\x07a\r\nb\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+        let ended = |pieces: &[&[u8]]| {
+            let tap = Tap::default();
+            tap.arm(1, 1024, Instant::now());
+            for piece in pieces {
+                tap.feed(piece);
+            }
+            tap.progress(1).unwrap().marked_end
+        };
+        assert!(ended(&[stream]));
+        for at in 0..=stream.len() {
+            let (head, rest) = stream.split_at(at);
+            assert!(ended(&[head, rest]), "split at {at}");
+        }
+        let bytes: Vec<&[u8]> = stream.chunks(1).collect();
+        assert!(ended(&bytes), "byte by byte");
+        // Not ended: no output mark before the end, the end mark not complete, other OSCs.
+        assert!(!ended(&[b"\x1b]133;D;0\x07\x1b]133;A\x07$ "]));
+        assert!(!ended(&[b"\x1b]133;C\x07out\x1b]133"]));
+        assert!(!ended(&[
+            b"\x1b]133;C\x07\x1b]7;file://h/\x07\x1b]1337;D\x07"
+        ]));
+        assert!(!ended(&[b"\x1b]133;C\x07out\r\n"]));
+        // An ESC inside a mark's start begins a new one.
+        assert!(ended(&[b"\x1b]133;C\x07\x1b]1\x1b]133;D\x07"]));
     }
 
     #[test]

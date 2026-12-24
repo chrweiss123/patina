@@ -40,6 +40,10 @@ fn outliers_note(count: usize) -> String {
 /// How often a collecting run looks at its panes.
 pub const TICK: Duration = Duration::from_millis(250);
 
+/// A pane whose shell integration marked the command's end is done once it was quiet this
+/// long (the prompt is drawn right after the mark).
+pub const MARK_SETTLE: Duration = Duration::from_millis(200);
+
 #[derive(Clone, Debug)]
 pub(crate) enum Msg {
     /// A look at the collecting panes.
@@ -359,7 +363,8 @@ impl App {
                 Some(found) => match found.session.capture().progress(run.id) {
                     None => Some(End::Closed),
                     Some(progress) => {
-                        let quiet = now.saturating_duration_since(progress.last) >= timing.quiet;
+                        let since_last = now.saturating_duration_since(progress.last);
+                        let quiet = since_last >= timing.quiet;
                         let timed_out = now.saturating_duration_since(run.started) >= timing.max;
                         let full_screen = || {
                             found
@@ -367,7 +372,10 @@ impl App {
                                 .mode()
                                 .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
                         };
-                        if quiet && full_screen() {
+                        if progress.marked_end && since_last >= MARK_SETTLE {
+                            // The marks said where the command ended: no need to wait for quiet.
+                            Some(End::Done)
+                        } else if quiet && full_screen() {
                             Some(End::Done)
                         } else if !quiet && !timed_out {
                             // Still busy: whether its prompt came back does not matter yet.
@@ -927,6 +935,31 @@ mod tests {
         assert_eq!(result.groups[0].members.len(), 2);
         assert_eq!(result.groups[0].excerpt, ["s-2"]);
         assert_eq!(compare::special_heading(Special::Running), "Still running");
+    }
+
+    #[test]
+    fn a_pane_whose_marks_say_the_command_ended_is_done_without_the_quiet_time() {
+        let mut app = app();
+        app.compare.timing = Timing {
+            quiet: Duration::from_secs(60),
+            max: Duration::from_secs(120),
+        };
+        let ids = panes(&mut app, 2);
+        // The marks a shell with the integration prints around a command's output.
+        submit(
+            &mut app,
+            "printf '\\033]133;C\\007m-%s\\n\\033]133;D;0\\007' $((3+4))",
+        );
+        let started = Instant::now();
+        settle(&mut app);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "long before the quiet time"
+        );
+        let result = outcome(&app);
+        assert!(result.special.is_empty(), "{result:?}");
+        assert_eq!(result.groups.len(), 1);
+        assert_eq!(result.groups[0].members.len(), ids.len());
     }
 
     #[test]

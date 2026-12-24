@@ -3,7 +3,9 @@
 
 mod allsearch;
 mod anim;
+mod block_header;
 mod blocks;
+mod blocks_app;
 mod bookmarks;
 mod boxdraw;
 mod broadcast;
@@ -491,6 +493,8 @@ struct Pane {
     /// end is the next prompt (see `done_notice.rs`). Such a pane's prompt is followed in a
     /// hidden tab too.
     done_watch: Option<done_notice::Watch>,
+    /// Its command blocks' state in the app (guessed blocks, see `blocks_app.rs`).
+    blocks: blocks_app::PaneBlocks,
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
@@ -1149,6 +1153,14 @@ enum Message {
         pane: PaneId,
         info: blocks::FinishedBlock,
     },
+    /// A button or click in the header of a command block (see `block_header.rs`).
+    BlockHeader {
+        pane: PaneId,
+        block: blocks::BlockId,
+        op: block_header::Op,
+    },
+    /// "Save output to file" wrote the file (its path), or why not.
+    BlockSaved(Result<PathBuf, String>),
 }
 
 impl Message {
@@ -3080,7 +3092,7 @@ impl App {
                         // (A pane that waits for a command's end follows it in a hidden tab
                         // too, see `done_notice.rs`.)
                         if show_user_host {
-                            if index == self.w.active || pane.done_watch.is_some() {
+                            if index == self.w.active || pane.follows_prompt_hidden() {
                                 pane.follow_prompt(maximised, metrics);
                             } else {
                                 pane.prompt_due = true;
@@ -3325,6 +3337,16 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
+                // A guessed block's end is no report of the shell: the watch of the done
+                // notice reports such commands (no second notice, no desktop notification).
+                if info.block.estimated {
+                    return Task::none();
+                }
+                // The shell reported the end of its command: a watch left from an unmarked
+                // prompt inside it (a remote shell that ended with it) is over too.
+                if let Some(pane) = self.any_pane_mut(pane) {
+                    pane.done_watch = None;
+                }
                 if let Some(duration) = info.duration {
                     let ended = done_notice::Ended {
                         exit: info.exit,
@@ -3334,6 +3356,10 @@ impl App {
                     self.long_command_ended(pane, ended, Some(&info));
                 }
             }
+            Message::BlockHeader { pane, block, op } => {
+                return self.block_header_op(pane, block, op);
+            }
+            Message::BlockSaved(result) => self.block_saved(result),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -3524,6 +3550,8 @@ impl App {
             menu::BlockOp::CopyBlock | menu::BlockOp::CopyMarkdown => {
                 self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
             }
+            menu::BlockOp::SaveOutput => self.save_block_output(target),
+            menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -3535,14 +3563,6 @@ impl App {
                     None => Task::none(),
                 }
             }
-        }
-    }
-
-    /// Scrolls the focused pane to the previous or next prompt.
-    fn jump_prompt(&mut self, forward: bool) {
-        let pane = self.focused();
-        if pane.session.jump_prompt(forward) {
-            pane.cache.clear();
         }
     }
 
@@ -3595,8 +3615,10 @@ impl App {
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
-            Action::PrevPrompt => self.jump_prompt(false),
-            Action::NextPrompt => self.jump_prompt(true),
+            Action::PrevPrompt => self.jump_block(false, false),
+            Action::NextPrompt => self.jump_block(true, false),
+            Action::PrevFailedPrompt => self.jump_block(false, true),
+            Action::NextFailedPrompt => self.jump_block(true, true),
             Action::DeleteWordLeft
             | Action::DeleteWordRight
             | Action::WordLeft
@@ -3615,12 +3637,13 @@ impl App {
         if let Some(task) = self.refocus_open_field() {
             return task;
         }
-        let mut state = Self::pane_menu(
-            self.focused(),
-            iced::Point::ORIGIN,
-            None,
-            self.menu_copy_extras(),
-        );
+        // With a selected block, its entries are in the menu.
+        let pane = self.focused();
+        let block = pane.selected_finished_block().map(|block| menu::BlockRef {
+            pane: pane.id,
+            block,
+        });
+        let mut state = Self::pane_menu(pane, iced::Point::ORIGIN, block, self.menu_copy_extras());
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
@@ -3647,6 +3670,7 @@ impl App {
             block,
             block_only: false,
             copy_extras: copy.map(|copy| (id, copy)),
+            rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
         }
     }
 
@@ -3746,6 +3770,9 @@ impl App {
         }
         match action {
             Action::PrevPrompt | Action::NextPrompt => self.focused().session.can_jump_prompts(),
+            Action::PrevFailedPrompt | Action::NextFailedPrompt => {
+                self.focused().session.has_failed_blocks()
+            }
             _ => {
                 action.shell_bytes().is_none()
                     || !self
@@ -4961,6 +4988,10 @@ impl App {
                 self.zoom_pane(id, steps);
                 return Task::none();
             }
+            ViewEvent::BlockHover(block) => {
+                self.block_hovered(id, block);
+                return Task::none();
+            }
             ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
             ViewEvent::Select(Selecting::End) => self.w.selecting = false,
             _ => {}
@@ -5026,6 +5057,7 @@ impl App {
             ViewEvent::Select(step) => match step {
                 Selecting::Start { kind, point, side } => {
                     pane.session.start_selection(kind, point, side);
+                    pane.clear_block_selection();
                     pane.cache.clear();
                     // A click on the terminal applies the new name.
                     if pane.rename.is_some() {
@@ -5075,6 +5107,12 @@ impl App {
             }
             // A click on the exit marker of a command block: a menu with its entries only.
             ViewEvent::BlockMenu { block, position } => {
+                // The block becomes the selected one.
+                if pane.blocks.selected != Some(block) {
+                    pane.blocks.selected = Some(block);
+                    pane.cache.clear();
+                }
+                let rerun = pane.rerun_command(block).is_ok();
                 let block = Some(menu::BlockRef { pane: id, block });
                 self.w.menu = Some(menu::State {
                     position,
@@ -5084,12 +5122,13 @@ impl App {
                     block,
                     block_only: true,
                     copy_extras: copy_extras.map(|copy| (id, copy)),
+                    rerun,
                 });
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
             // Handled above.
-            ViewEvent::PointerEntered | ViewEvent::Zoom(_) => {}
+            ViewEvent::PointerEntered | ViewEvent::Zoom(_) | ViewEvent::BlockHover(_) => {}
         }
         Task::none()
     }
@@ -5161,6 +5200,7 @@ impl App {
                 flash: extras_app::flashing(pane, now),
                 follow_focus: self.settings.extras.focus_follows_mouse,
                 pane_zoom: self.settings.extras.pane_zoom,
+                selected_block: pane.blocks.selected,
             };
             let id = pane.id;
             let canvas = Element::from(
@@ -5169,6 +5209,12 @@ impl App {
                     .height(Length::Fill),
             )
             .map(move |event| Message::View(id, event));
+            let canvas = blocks_app::with_header(
+                canvas,
+                pane,
+                pane.metrics(self.metrics).height,
+                self.settings.meter.clock,
+            );
             // The header row (pills, name) only exists with a name, a live mark, a
             // broadcast or while renaming; the canvas shrinks by it.
             let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
@@ -5969,7 +6015,7 @@ impl App {
             && self.windows().any(|win| {
                 win.tabs.iter().enumerate().any(|(index, tab)| {
                     tab.panes.iter().any(|(_, pane)| {
-                        pane.prompt_due && (index == win.active || pane.done_watch.is_some())
+                        pane.prompt_due && (index == win.active || pane.follows_prompt_hidden())
                     })
                 })
             })
@@ -6130,7 +6176,7 @@ impl App {
             for (index, tab) in win.tabs.iter_mut().enumerate() {
                 let maximised = tab.panes.maximized();
                 for (handle, pane) in tab.panes.iter_mut() {
-                    if pane.prompt_due && (index == active || pane.done_watch.is_some()) {
+                    if pane.prompt_due && (index == active || pane.follows_prompt_hidden()) {
                         pane.follow_prompt(maximised == Some(*handle), metrics);
                         if let Some(duration) = pane.prompt_back(now) {
                             ended.push((pane.id, duration));
@@ -6994,6 +7040,7 @@ impl App {
             if input_line {
                 reached.push(*id);
             }
+            pane.clear_block_selection();
             let data = match origin {
                 Origin::Paste(_) => {
                     keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode())
@@ -7022,17 +7069,10 @@ impl App {
             {
                 pane.line.reset();
             } else {
-                pane.line.feed(&data);
-                // At a prompt that waits, a watch left from an earlier command is replaced; at
-                // a marked prompt the shell integration reports the end itself.
-                if watch_prompts && data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
-                    if pane.prompt.at_marked_prompt() {
-                        pane.done_watch = None;
-                    } else if let Some(watch) =
-                        done_notice::Watch::start(pane.prompt.unmarked_prompt(), now)
-                    {
-                        pane.done_watch = Some(watch);
-                    }
+                let uncertain = pane.line.uncertain();
+                let submitted = pane.line.feed(&data);
+                if data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
+                    pane.enter_pressed(submitted.as_deref(), uncertain, watch_prompts, now);
                 }
             }
             pane.session.scroll_to_bottom();
@@ -7346,6 +7386,7 @@ impl App {
                     let had_strip = pane.has_strip(shown);
                     pane.prompt.clear();
                     pane.done_watch = None;
+                    pane.blocks.estimating = false;
                     if had_strip != pane.has_strip(shown) {
                         pane.strip_changed(had_strip, shown, metrics);
                     }
@@ -7697,6 +7738,8 @@ impl App {
         pane.prompt.forget_session();
         pane.prompt_due = false;
         pane.done_watch = None;
+        pane.clear_block_selection();
+        pane.blocks = blocks_app::PaneBlocks::default();
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
@@ -8031,6 +8074,11 @@ impl App {
             plugin_commands: self.plugin_palette_commands(),
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
+            can_jump_failed: self.focused().session.has_failed_blocks(),
+            block: self
+                .focused()
+                .palette_block()
+                .map(|block| self.focused().rerun_command(block).is_ok()),
             pane_zoomed: self.focused().zoom != 0,
             several_windows: self.windows().filter(|win| !win.dropdown).count() > 1,
             layouts: self
@@ -8286,6 +8334,7 @@ impl App {
                 Task::none()
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
+            Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
                 self.reset_pane_zoom(id);
@@ -9355,6 +9404,7 @@ impl Pane {
             prompt: userhost::Tracker::default(),
             prompt_due: false,
             done_watch: None,
+            blocks: blocks_app::PaneBlocks::default(),
             origin: std::cell::Cell::new(None),
             bell_at: None,
             progress: None,
@@ -9422,6 +9472,12 @@ impl Pane {
     /// The command of `done_watch` ended (its prompt came back): how long it ran. Ends the
     /// watch.
     fn prompt_back(&mut self, now: Instant) -> Option<Duration> {
+        // A prompt the shell integration marked reports the end of its commands itself: a
+        // watch left from an unmarked prompt (a remote shell that ended) is over.
+        if self.done_watch.is_some() && self.prompt.at_marked_prompt() {
+            self.done_watch = None;
+            return None;
+        }
         let duration =
             self.done_watch?
                 .ended(self.prompt.fresh(), self.prompt.prompt_count(), now)?;
@@ -9437,7 +9493,16 @@ impl Pane {
             return false;
         };
         self.prompt_due = false;
-        self.prompt.refresh(&term, self.session.blocks())
+        let before = self.prompt.prompt_count();
+        let changed = self.prompt.refresh(&term, self.session.blocks());
+        blocks_app::prompt_looked_at(
+            &mut self.blocks,
+            &self.prompt,
+            self.session.blocks(),
+            &term,
+            before,
+        );
+        changed
     }
 
     /// The header row appeared or disappeared (`had_strip` before, now as `has_strip(maximised)`
@@ -10723,6 +10788,7 @@ mod tests {
                 block: None,
                 block_only: false,
                 copy_extras: None,
+                rerun: false,
             });
             let _ = app.update(Message::AnimTick);
             assert!(!app.w.anims.is_active(), "case {case}");
@@ -10821,6 +10887,7 @@ mod tests {
                 block: None,
                 block_only: false,
                 copy_extras: None,
+                rerun: false,
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
@@ -10956,7 +11023,8 @@ mod tests {
                 recording: None,
                 block: Some(target),
                 block_only: true,
-                copy_extras: None
+                copy_extras: None,
+                rerun: app.focused().rerun_command(block).is_ok()
             })
         );
         let _ = app.view();
@@ -11050,7 +11118,8 @@ mod tests {
                 recording: Some((first_id, false)),
                 block: None,
                 block_only: false,
-                copy_extras: None
+                copy_extras: None,
+                rerun: false
             })
         );
 

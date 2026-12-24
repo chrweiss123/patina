@@ -91,6 +91,10 @@ pub enum Action {
     PrevPrompt,
     /// Scroll to the next prompt (needs the shell integration).
     NextPrompt,
+    /// Scroll to the previous command that failed (needs the shell integration).
+    PrevFailedPrompt,
+    /// Scroll to the next command that failed (needs the shell integration).
+    NextFailedPrompt,
     /// Open the command palette.
     CommandPalette,
     /// Show only the focused pane in its tab, or bring the others back.
@@ -127,7 +131,7 @@ pub enum Action {
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 49] = [
+    pub const ALL: [Action; 51] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -161,6 +165,8 @@ impl Action {
         Action::ConnectToHost,
         Action::PrevPrompt,
         Action::NextPrompt,
+        Action::PrevFailedPrompt,
+        Action::NextFailedPrompt,
         Action::CommandPalette,
         Action::MaximizePane,
         Action::MovePaneLeft,
@@ -215,6 +221,8 @@ impl Action {
             Action::ConnectToHost => "connect_to_host",
             Action::PrevPrompt => "prev_prompt",
             Action::NextPrompt => "next_prompt",
+            Action::PrevFailedPrompt => "prev_failed_prompt",
+            Action::NextFailedPrompt => "next_failed_prompt",
             Action::CommandPalette => "command_palette",
             Action::MaximizePane => "maximize_pane",
             Action::MovePaneLeft => "move_pane_left",
@@ -274,6 +282,8 @@ impl Action {
             Action::ConnectToHost => "Connect to host",
             Action::PrevPrompt => "Previous prompt",
             Action::NextPrompt => "Next prompt",
+            Action::PrevFailedPrompt => "Previous failed command",
+            Action::NextFailedPrompt => "Next failed command",
             Action::CommandPalette => "Command palette",
             Action::MaximizePane => "Maximise pane",
             Action::MovePaneLeft => "Move pane left",
@@ -340,6 +350,14 @@ impl Action {
             Action::ConnectToHost => ctrl_shift('h'),
             Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
+            // Shift+Alt without Ctrl is used by no other default (Alt+arrows move the focus,
+            // Ctrl+Shift+Alt+arrows move the pane).
+            Action::PrevFailedPrompt => {
+                Chord::new(false, true, true, ChordKey::Named(NamedKey::Up))
+            }
+            Action::NextFailedPrompt => {
+                Chord::new(false, true, true, ChordKey::Named(NamedKey::Down))
+            }
             Action::CommandPalette => ctrl_shift('p'),
             Action::MaximizePane => ctrl_shift('x'),
             Action::MovePaneLeft => ctrl_shift_alt(NamedKey::Left),
@@ -405,6 +423,8 @@ impl Action {
                 | Action::ZoomOut
                 | Action::PrevPrompt
                 | Action::NextPrompt
+                | Action::PrevFailedPrompt
+                | Action::NextFailedPrompt
                 | Action::MovePaneLeft
                 | Action::MovePaneRight
                 | Action::MovePaneUp
@@ -823,13 +843,16 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 8] = [
+const ADDED_DEFAULTS: [Action; 10] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
     Action::NewWindow,
     // 0.8.0: Ctrl+Shift+G searches all panes.
     Action::SearchAllPanes,
+    // 0.10.0: Shift+Alt+Up/Down jump to failed commands.
+    Action::PrevFailedPrompt,
+    Action::NextFailedPrompt,
     // 0.10.0: F1 shows the shortcuts, Ctrl+Shift+Alt+T reopens, Ctrl+Shift+K and
     // Alt+PageUp/PageDown set and find bookmarks.
     Action::ShowShortcuts,

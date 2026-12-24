@@ -205,6 +205,9 @@ pub enum ViewEvent {
     },
     /// A click on the exit marker of a command block: open its menu at this window position.
     BlockMenu { block: BlockId, position: Point },
+    /// The pointer moved onto another command block whose command runs or ran (`None`: off
+    /// any): its header shows (see `block_header.rs`).
+    BlockHover(Option<BlockId>),
     /// The pointer came into the pane (only with "Focus follows the mouse").
     PointerEntered,
     /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
@@ -275,6 +278,8 @@ pub struct TerminalView<'a> {
     pub follow_focus: bool,
     /// Ctrl+mouse wheel zooms this pane (extra "pane_zoom").
     pub pane_zoom: bool,
+    /// The selected command block (drawn with a verdigris bar).
+    pub selected_block: Option<BlockId>,
 }
 
 #[derive(Default)]
@@ -308,6 +313,8 @@ pub struct ViewState {
     modes: Option<Modes>,
     /// The pointer is inside the pane (followed only with "Focus follows the mouse").
     inside: bool,
+    /// The command block under the pointer, as last published (`ViewEvent::BlockHover`).
+    hover_block: Option<BlockId>,
 }
 
 /// The terminal facts a mouse report needs.
@@ -456,19 +463,33 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             mouse::Event::CursorMoved { .. } => {
                 // Keep the underline of the URL under the pointer and the target of a
-                // program's link up to date (redraw only while one is or was under it).
+                // program's link up to date (redraw only while one is or was under it), and
+                // the command block whose header shows.
                 // (While the terminal is busy the pointer does not wait for it: the hover stays as it was.)
-                let over = match cursor.position_in(bounds) {
-                    None => None,
+                let (over, block) = match cursor.position_in(bounds) {
+                    // Over the block's header (a layer above the canvas): it stays.
+                    None if cursor.is_levitating() => (None, state.hover_block),
+                    None => (None, None),
                     Some(position) => match self.term.try_lock_unfair() {
-                        Some(term) => self.hyperlink_cell_in(&term, position),
+                        Some(term) => (
+                            self.hyperlink_cell_in(&term, position),
+                            self.block_at_position(&term, position),
+                        ),
                         None => return state.ctrl.then(Action::request_redraw),
                     },
                 };
                 let changed = std::mem::replace(&mut state.hover, over) != over;
+                if block != state.hover_block {
+                    state.hover_block = block;
+                    return Some(Action::publish(ViewEvent::BlockHover(block)));
+                }
                 if changed || state.ctrl {
                     return Some(Action::request_redraw());
                 }
+            }
+            mouse::Event::CursorLeft if state.hover_block.is_some() => {
+                state.hover_block = None;
+                return Some(Action::publish(ViewEvent::BlockHover(None)));
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
@@ -592,7 +613,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         self.origin.set(Some(bounds.position()));
         let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
             let term = self.lock_term();
-            let plan = blocks::lock(self.blocks).plan_for(&term, self.stamps);
+            let plan = blocks::lock(self.blocks).plan_for(&term, self.stamps, self.selected_block);
             let tints = self.prompt.map_or_else(Vec::new, |prompt| {
                 prompt.tints(&term, self.live_pattern, self.live)
             });
@@ -932,8 +953,23 @@ impl TerminalView<'_> {
         if row >= term.screen_lines() {
             return None;
         }
-        let plan = blocks::lock(self.blocks).plan_for(&term, None);
+        let plan = blocks::lock(self.blocks).plan_for(&term, None, None);
         plan.marker_at(row).map(|marker| marker.block)
+    }
+
+    /// The command block (running or finished) whose lines contain a position in the canvas.
+    fn block_at_position(&self, term: &Term<Listener>, position: Point) -> Option<BlockId> {
+        if position.y < 0.0 || term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let row = (position.y / self.metrics.height).floor() as usize;
+        if row >= term.screen_lines() {
+            return None;
+        }
+        let mut blocks = blocks::lock(self.blocks);
+        blocks.sync(term);
+        let line = blocks.viewport_top(term) + row as i64;
+        blocks.block_at(line).map(|block| block.id)
     }
 
     /// The finished command block that contains a position in the canvas.
@@ -1297,27 +1333,58 @@ fn marker_width() -> f32 {
     theme::dim::scaled(2.0)
 }
 
-/// Separators and exit markers of the command blocks. They are drawn before the cells,
-/// so text and cell backgrounds always lie above them.
+/// Separators and bars of the command blocks: a hairline above each prompt (dashed and
+/// lighter for a guessed block, verdigris for the selected one), a fine red bar along a
+/// failed block and a verdigris bar along the selected one; successful blocks get no bar.
+/// They are drawn before the cells, so text and cell backgrounds always lie above them.
 fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetrics, columns: usize) {
     let t = theme::tokens();
     let width = columns as f32 * metrics.width;
     let hairline = theme::dim::border_width();
-    for &row in &plan.separators {
-        frame.fill_rectangle(
-            Point::new(0.0, row as f32 * metrics.height),
-            Size::new(width, hairline),
-            t.line,
-        );
+    let dash = theme::dim::scaled(3.0);
+    for separator in &plan.separators {
+        let y = separator.row as f32 * metrics.height;
+        let color = if separator.selected {
+            iced::Color {
+                a: 0.7,
+                ..t.verdigris
+            }
+        } else {
+            t.line
+        };
+        if separator.estimated {
+            let color = iced::Color {
+                a: color.a * 0.5,
+                ..color
+            };
+            let mut x = 0.0;
+            while x < width {
+                frame.fill_rectangle(
+                    Point::new(x, y),
+                    Size::new(dash.min(width - x), hairline),
+                    color,
+                );
+                x += dash * 2.0;
+            }
+        } else {
+            frame.fill_rectangle(Point::new(0.0, y), Size::new(width, hairline), color);
+        }
     }
     let inset = theme::dim::scaled(2.0);
     for marker in &plan.markers {
-        let base = if marker.failed {
-            t.live_text
+        let color = if marker.failed {
+            iced::Color {
+                a: 0.85,
+                ..t.live_text
+            }
+        } else if marker.selected {
+            iced::Color {
+                a: 0.7,
+                ..t.verdigris
+            }
         } else {
-            t.verdigris
+            continue;
         };
-        let color = iced::Color { a: 0.85, ..base };
         let top = marker.first_row as f32 * metrics.height + inset;
         let bottom = (marker.last_row + 1) as f32 * metrics.height - inset;
         frame.fill_rectangle(
@@ -2063,6 +2130,7 @@ mod tests {
             flash: false,
             follow_focus: false,
             pane_zoom: false,
+            selected_block: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2296,6 +2364,7 @@ mod tests {
             flash: false,
             follow_focus: false,
             pane_zoom: false,
+            selected_block: None,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2386,6 +2455,7 @@ mod tests {
             flash: false,
             follow_focus: false,
             pane_zoom: false,
+            selected_block: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -2853,6 +2923,53 @@ mod tests {
     }
 
     #[test]
+    fn moving_onto_a_block_publishes_its_hover_once() {
+        let pane = pane_with_block();
+        let id = first_block(&pane);
+        let mut state = state();
+        let hover = |state: &mut ViewState, cursor: mouse::Cursor| match mouse_event(
+            &pane,
+            state,
+            true,
+            moved(cursor),
+            cursor,
+        ) {
+            Some((Some(ViewEvent::BlockHover(block)), captured)) => {
+                assert!(!captured, "links and selections keep working");
+                Some(block)
+            }
+            _ => None,
+        };
+        // A row of the finished block (cells are 10 x 20): its hover, once.
+        assert_eq!(hover(&mut state, at(200.0, 30.0)), Some(Some(id)));
+        assert_eq!(hover(&mut state, at(250.0, 45.0)), None);
+        // Over the header, a layer above the canvas (the cursor levitates): it stays.
+        let above = mouse::Cursor::Levitating(Point::new(BOUNDS.x + 300.0, BOUNDS.y + 30.0));
+        assert_eq!(hover(&mut state, above), None);
+        assert_eq!(state.hover_block, Some(id));
+        // The prompt that waits is no block to act on; outside the pane neither.
+        assert_eq!(hover(&mut state, at(200.0, 70.0)), Some(None));
+        assert_eq!(hover(&mut state, at(200.0, 5.0)), Some(Some(id)));
+        assert_eq!(hover(&mut state, at(-50.0, 5.0)), Some(None));
+        // The pointer leaves the window.
+        assert_eq!(hover(&mut state, at(200.0, 5.0)), Some(Some(id)));
+        let left = mouse_event(
+            &pane,
+            &mut state,
+            true,
+            mouse::Event::CursorLeft,
+            at(200.0, 5.0),
+        );
+        assert!(
+            matches!(left, Some((Some(ViewEvent::BlockHover(None)), false))),
+            "{left:?}"
+        );
+        // Over a full-screen program there are no blocks.
+        blocks::tests::feed_session(&pane, "\x1b[?1049h");
+        assert_eq!(hover(&mut state, at(200.0, 30.0)), None);
+    }
+
+    #[test]
     fn a_program_that_owns_the_mouse_gets_the_click_on_the_marker_strip() {
         let pane = pane_with_block();
         blocks::tests::feed_session(&pane, "\x1b[?1000h\x1b[?1006h");
@@ -2954,7 +3071,7 @@ mod tests {
             Some((Some(ViewEvent::ContextMenu { block: None, .. }), true))
         ));
         assert!(blocks::lock(pane.blocks())
-            .plan_for(&pane.term.lock(), None)
+            .plan_for(&pane.term.lock(), None, None)
             .is_empty());
     }
 
