@@ -3296,6 +3296,11 @@ impl App {
                 if info.block.estimated {
                     return Task::none();
                 }
+                // The shell reported the end of its command: a watch left from an unmarked
+                // prompt inside it (a remote shell that ended with it) is over too.
+                if let Some(pane) = self.any_pane_mut(pane) {
+                    pane.done_watch = None;
+                }
                 if let Some(duration) = info.duration {
                     let ended = done_notice::Ended {
                         exit: info.exit,
@@ -9381,6 +9386,12 @@ impl Pane {
     /// The command of `done_watch` ended (its prompt came back): how long it ran. Ends the
     /// watch.
     fn prompt_back(&mut self, now: Instant) -> Option<Duration> {
+        // A prompt the shell integration marked reports the end of its commands itself: a
+        // watch left from an unmarked prompt (a remote shell that ended) is over.
+        if self.done_watch.is_some() && self.prompt.at_marked_prompt() {
+            self.done_watch = None;
+            return None;
+        }
         let duration =
             self.done_watch?
                 .ended(self.prompt.fresh(), self.prompt.prompt_count(), now)?;

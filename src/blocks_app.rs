@@ -316,6 +316,17 @@ impl Pane {
                 done_notice::Watch::start(self.prompt.unmarked_prompt(), now)
             {
                 self.done_watch = Some(watch);
+            } else if self.done_watch.is_some()
+                && self
+                    .session
+                    .foreground_command()
+                    .is_some_and(|argv| done_notice::interactive_shell(&argv))
+            {
+                // Enter at a prompt that is not recognised (`$ `), and a shell has the
+                // terminal: the watched command is over (e.g. `exit` left an ssh session to
+                // a local shell whose prompt has no `user@host`). Kept, the watch would end
+                // at the next remote prompt with a duration that is far too long.
+                self.done_watch = None;
             }
         }
         // A command typed at a `user@host` prompt without marks: its guessed block starts.
