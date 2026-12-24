@@ -1490,7 +1490,9 @@ and a plugin makes at most 10 requests a minute. Every request is logged with
 server, status and size, never its content. A plugin with a `refresh_interval`
 is called on its own every 30 seconds to 24 hours (for example to fetch a
 status). Revoking a server, switching the plugin off or removing it ends its
-running requests at once.
+running exchanges: no further request is made, and nothing that comes back
+afterwards (the response to a request already on its way, or the plugin's
+answer) is used.
 
 **Tokens.** A plugin that needs an API token says so in its manifest
 (`[secret]`: a label, the header and the servers it is meant for). You type the
@@ -1501,8 +1503,12 @@ servers you approved), and replaces it with `•••` wherever a response repe
 it. Without a keyring nothing can be stored and the plugin runs without the
 token. A locked keyring asks to be unlocked only when you act (saving or removing
 the token, removing the plugin, "Unlock"), never for a request in the background.
-Removing the plugin removes its token (Patina tells you if it could not), and a
-token saved for one signing key is not given to a version signed with another.
+Removing the plugin removes its token (Patina tells you if it could not). The
+saved token stays with an update only if the update is signed with the same key
+and sends the token the same way (header, prefix) to the same servers; the review
+says so. Any other install (an unsigned file, another key, a changed `[secret]`)
+removes it first (if the keyring cannot remove it, nothing is installed), and you
+enter a new one.
 
 **Channels.** A plugin of API 2 can share small data with other plugins: one
 that declares channels in its manifest (`[[channel]]`, at most 4) publishes
