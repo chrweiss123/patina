@@ -290,6 +290,10 @@ mod debug_panic {
 }
 
 fn main() -> iced::Result {
+    // The root step of a self-update (run by pkexec): nothing else of the program runs.
+    if let Some(code) = updater::root_install_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     let (toggle, new_instance, no_plugins) = match instance::parse_args(std::env::args_os().skip(1))
     {
         // For package smoke tests and bug reports; does not open a window.
