@@ -15,7 +15,7 @@
 //! the notes of hosts only they hold. An export also leaves those hosts out of the saved
 //! broadcast selections.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::imported::{Imported, PluginImport, ThemeImport};
 use super::{Area, Mode};
@@ -54,7 +54,12 @@ pub struct Current {
     pub settings: Settings,
     pub hosts: HostsFile,
     pub selections: Vec<Selection>,
+    /// The usable color scheme files (one per stem, as the backup before an import holds them).
     pub themes: Vec<LocalTheme>,
+    /// Stems whose `<stem>.toml` is in the folder but is not one of `themes` (a link, a file
+    /// Patina cannot use, past the first 32, a second file of a stem): an import never writes
+    /// over these.
+    pub blocked_themes: BTreeSet<String>,
     pub plugins: Vec<LocalPlugin>,
 }
 
@@ -390,7 +395,11 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         }
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
-        merged.themes = Some(merge_themes(file, &current.themes, mode));
+        let (changes, notices) = merge_themes(file, current, mode);
+        merged.themes = Some(changes);
+        if !notices.is_empty() {
+            merged.notices.insert(Area::Themes, notices);
+        }
     }
     if let (Some(_), Some(file)) = (chosen(Area::Plugins), &imported.plugins) {
         merged.plugins = file
@@ -559,14 +568,34 @@ fn merge_hosts(
     }
 }
 
-/// The color scheme files to write and remove.
-fn merge_themes(file: &[ThemeImport], current: &[LocalTheme], mode: Mode) -> ThemeChanges {
+/// The color scheme files to write and remove, and a notice for each file of the import that
+/// is not written because a file of that name here is not a usable color scheme. The other
+/// ending of such a stem (`.TOML`) stays too.
+fn merge_themes(
+    file: &[ThemeImport],
+    current: &Current,
+    mode: Mode,
+) -> (ThemeChanges, Vec<String>) {
+    let blocked = &current.blocked_themes;
+    let notices = file
+        .iter()
+        .filter(|theme| blocked.contains(&theme.stem))
+        .map(|theme| {
+            fill(
+                tr("{file} is not written: the file of that name here is not a color scheme Patina can use (a link, a file it cannot read, or past the first 32)."),
+                &[("file", &format!("{}.toml", theme.stem))],
+            )
+        })
+        .collect();
     let write: Vec<(String, String)> = file
         .iter()
+        .filter(|theme| !blocked.contains(&theme.stem))
         .map(|theme| (theme.stem.clone(), theme.text.clone()))
         .collect();
     let remove = current
+        .themes
         .iter()
+        .filter(|local| !blocked.contains(&local.stem))
         .filter(
             |local| match file.iter().find(|theme| theme.stem == local.stem) {
                 // The same stem with another ending (`.TOML`): the written file takes its place.
@@ -576,7 +605,7 @@ fn merge_themes(file: &[ThemeImport], current: &[LocalTheme], mode: Mode) -> The
         )
         .map(|local| local.file.clone())
         .collect();
-    ThemeChanges { write, remove }
+    (ThemeChanges { write, remove }, notices)
 }
 
 #[cfg(test)]
@@ -667,6 +696,7 @@ pub(crate) mod tests {
                     name: "Old".into(),
                 },
             ],
+            blocked_themes: BTreeSet::new(),
             plugins: vec![LocalPlugin {
                 name: "demo".into(),
                 version: "1.0.0".into(),
@@ -927,6 +957,14 @@ pub(crate) mod tests {
         );
         let merged = merge(&imported, &current, &only(Area::Themes, Mode::Replace));
         assert_eq!(merged.themes.unwrap().remove, ["old.TOML", "gone.toml"]);
+        // A stem whose `.toml` file here is not usable is neither written nor removed.
+        current.blocked_themes.insert("old".into());
+        let merged = merge(&imported, &current, &only(Area::Themes, Mode::Replace));
+        let themes = merged.themes.unwrap();
+        assert!(themes.write.iter().all(|(stem, _)| stem != "old"));
+        assert_eq!(themes.write.len(), 2);
+        assert_eq!(themes.remove, ["gone.toml"]);
+        assert!(merged.notices[&Area::Themes][0].contains("old.toml"));
     }
 
     #[test]

@@ -266,8 +266,9 @@ pub fn theme_files(dir: &Path) -> (Vec<LocalTheme>, usize) {
     (themes, unusable)
 }
 
-/// The color scheme files to export: one per stem (the first by name).
-fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
+/// The color scheme files an export (and the backup before an import) holds: one per stem
+/// (the first by name). Also how many files are left out.
+fn usable_themes(dir: &Path) -> (Vec<LocalTheme>, usize) {
     let (files, unusable) = theme_files(dir);
     let mut stems: BTreeSet<String> = BTreeSet::new();
     let mut themes = Vec::new();
@@ -279,18 +280,50 @@ fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
             twice += 1;
         }
     }
-    if unusable + twice > 0 {
+    (themes, unusable + twice)
+}
+
+/// The color scheme files to export, with a notice when some are left out.
+fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
+    let (themes, left_out) = usable_themes(dir);
+    if left_out > 0 {
         notices.push(fill(
             tr("{count} color scheme files cannot be used and are left out."),
-            &[("count", &(unusable + twice).to_string())],
+            &[("count", &left_out.to_string())],
         ));
     }
     themes
 }
 
+/// The stems whose `<stem>.toml` is in `dir` but is not one of `usable` (see
+/// `Current::blocked_themes`).
+fn blocked_themes(dir: &Path, usable: &[LocalTheme]) -> BTreeSet<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !usable.iter().any(|theme| &theme.file == name))
+        .filter_map(|name| {
+            name.strip_suffix(".toml")
+                .filter(|stem| !stem.is_empty())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
 /// The installed plugins, each as the plugin archive it was installed from, with its rights.
 fn plugins(data: &Path, notices: &mut Vec<String>) -> Vec<PluginEntry> {
-    let (installed, _) = install::list(data);
+    let (installed, problems) = install::list(data);
+    // A plugin folder that cannot be read is not in the file: say so here, not on the other
+    // device.
+    notices.extend(problems.iter().map(|problem| {
+        fill(
+            tr("A plugin cannot be exported: {problem}"),
+            &[("problem", problem)],
+        )
+    }));
     let mut plugins = Vec::new();
     for plugin in installed {
         match repack(&plugin) {
@@ -591,14 +624,18 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
             Vec::new()
         }
     };
-    let themes = match &sources.themes {
-        Some(dir) => theme_files(dir).0,
+    let (themes, blocked_themes) = match &sources.themes {
+        Some(dir) => {
+            let themes = usable_themes(dir).0;
+            let blocked = blocked_themes(dir, &themes);
+            (themes, blocked)
+        }
         None => {
             problems.insert(
                 Area::Themes,
                 tr("There is no folder for color schemes here.").to_owned(),
             );
-            Vec::new()
+            (Vec::new(), BTreeSet::new())
         }
     };
     let plugins = match &sources.data {
@@ -616,6 +653,7 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
         hosts,
         selections,
         themes,
+        blocked_themes,
         plugins,
     };
     (current, problems)
@@ -778,12 +816,18 @@ pub fn apply(
         .filter(|(area, _)| !problems.contains_key(area))
         .collect();
     let merged = merge::merge(imported, &current, &choices);
-    let mut notices = Vec::new();
+    // The files of the import that are not written, as the preview named them.
+    let mut notices = merged
+        .notices
+        .get(&Area::Themes)
+        .cloned()
+        .unwrap_or_default();
     let mut themes = false;
     if let (Some(changes), Some(dir)) = (&merged.themes, &sources.themes) {
         // Only files the backup holds are written over or removed. A file of the folder that
         // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
-        // 32, a second file of a stem) stays as it is.
+        // 32, a second file of a stem) stays as it is: the merge leaves those out already;
+        // this is the last guard (the folder may have changed since).
         let held: HashSet<&str> = collected.held_themes.iter().map(String::as_str).collect();
         let not_held = |file: &str| {
             fill(
@@ -1360,6 +1404,7 @@ mod tests {
             archive::parse(&bytes).unwrap()
         );
         assert!(plugin.grants.as_deref().unwrap().contains("hosts"));
+        assert!(collected.notices.is_empty(), "{:?}", collected.notices);
         // The whole export reads back, the plugin with the rights the other device granted.
         let encoded = encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).unwrap();
         let imported = Imported::from_bundle(bundle::read(&encoded).unwrap());
@@ -1368,6 +1413,32 @@ mod tests {
         assert_eq!(
             plugins[0].granted,
             [Right::Hosts].into_iter().collect::<BTreeSet<_>>()
+        );
+    }
+
+    #[test]
+    fn a_plugin_that_cannot_be_read_is_left_out_with_a_notice() {
+        let data = TempDir::missing("data");
+        let bytes = fixtures::signed(&fixtures::signature_a());
+        let review = install::inspect_bytes(&bytes, Path::new("/x.patina-plugin"), &data).unwrap();
+        install::commit(&review, &[Right::Hosts].into_iter().collect(), &data, 100).unwrap();
+        // A plugin folder without its manifest.
+        fs::create_dir(crate::plugin::plugins_dir(&data.0).join("broken")).unwrap();
+        let mut sources = sources();
+        sources.data = Some(data.0.clone());
+        let collected = collect(&[Area::Plugins].into_iter().collect(), &sources, 1).unwrap();
+        let names: Vec<&str> = collected
+            .bundle
+            .plugins
+            .iter()
+            .map(|plugin| plugin.name.as_str())
+            .collect();
+        assert_eq!(names, ["demo"]);
+        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
+        assert!(
+            collected.notices[0].contains("broken"),
+            "{:?}",
+            collected.notices
         );
     }
 

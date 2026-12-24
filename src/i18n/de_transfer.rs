@@ -143,6 +143,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Das Plugin {name} kann nicht exportiert werden: {error}",
     ),
     (
+        "A plugin cannot be exported: {problem}",
+        "Ein Plugin kann nicht exportiert werden: {problem}",
+    ),
+    (
         "The export would be larger than 64 MB; leave out the plugins and try again.",
         "Der Export wäre größer als 64 MB; lass die Plugins weg und versuche es noch einmal.",
     ),
@@ -215,6 +219,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "{file} was not changed: the backup before the import does not hold it.",
         "{file} wurde nicht geändert: Die Sicherung vor dem Import enthält die Datei nicht.",
+    ),
+    (
+        "{file} is not written: the file of that name here is not a color scheme Patina can use (a link, a file it cannot read, or past the first 32).",
+        "{file} wird nicht geschrieben: Die Datei dieses Namens hier ist kein Farbschema, das Patina nutzen kann (ein Link, eine nicht lesbare Datei oder nach den ersten 32).",
     ),
     (
         "The whole config.toml, with the settings of this device and the environment variables of the profiles, was saved as {path}.",

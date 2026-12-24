@@ -259,7 +259,9 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
             let (Some(themes), Some(changes)) = (&imported.themes, &merged.themes) else {
                 return;
             };
-            for theme in themes {
+            // A file the import does not write (named in the area's notices) is not counted.
+            let written = |stem: &str| changes.write.iter().any(|(written, _)| written == stem);
+            for theme in themes.iter().filter(|theme| written(&theme.stem)) {
                 match current.themes.iter().find(|local| local.stem == theme.stem) {
                     None => preview.change(ChangeKind::Added, &theme.name, None, false),
                     Some(local) if local.text == theme.text => preview.unchanged += 1,
@@ -725,6 +727,21 @@ mod tests {
         assert_eq!(
             labels(area(&previews, Area::Themes), ChangeKind::Removed),
             ["Gone"]
+        );
+        // A scheme whose file here cannot be used (a link, say) is not "new": the import does
+        // not write it, and the area says so.
+        let mut linked = current.clone();
+        linked.blocked_themes.insert("new".into());
+        let previews = preview(&imported, &linked, &modes(Mode::Merge));
+        let themes = area(&previews, Area::Themes);
+        assert!(labels(themes, ChangeKind::Added).is_empty());
+        assert!(
+            themes
+                .notices
+                .iter()
+                .any(|notice| notice.contains("new.toml")),
+            "{:?}",
+            themes.notices
         );
         let plugins = area(&previews, Area::Plugins);
         assert_eq!(labels(plugins, ChangeKind::Changed), ["demo"]);
