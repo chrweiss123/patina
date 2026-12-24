@@ -119,8 +119,9 @@ pub(crate) enum Msg {
     Changed(Arc<Result<String, String>>),
     /// A file was dropped on the window: a plugin file opens the install review.
     Dropped(PathBuf),
-    /// Where the tokens of the plugins stand in the keyring (asked when the page shows them).
-    TokenStates(Arc<Vec<(String, TokenStatus)>>),
+    /// Where the tokens of the plugins stand in the keyring (asked when the page shows them),
+    /// answering the query number `u64` (`Plugins::token_generation`).
+    TokenStates(u64, Arc<Vec<(String, TokenStatus)>>),
     /// A token was saved (`saved`), removed or unlocked for plugin `plugin`, or why not.
     TokenDone {
         plugin: String,
@@ -336,6 +337,9 @@ pub(crate) struct Plugins {
     token_states: BTreeMap<String, TokenStatus>,
     /// The keyring was asked since the page showed up.
     tokens_checked: bool,
+    /// Counts the keyring queries about the tokens; the answer of an older one is dropped (it
+    /// could tell a state from before a token change).
+    pub(crate) token_generation: u64,
     /// The title of the plugin being installed that asks for a token (for a notice).
     token_notice: Option<String>,
     /// Where the plugins are installed (`None`: no home, or tests).
@@ -638,6 +642,9 @@ impl App {
             return Task::none();
         }
         self.plugins.tokens_checked = true;
+        // Counted before anything is asked, so an older answer still on its way is dropped.
+        self.plugins.token_generation += 1;
+        let generation = self.plugins.token_generation;
         let asked: Vec<(String, String)> = self
             .plugins
             .list
@@ -664,7 +671,12 @@ impl App {
                     })
                     .collect::<Vec<_>>()
             }),
-            |states| Message::Plugin(Msg::TokenStates(Arc::new(states.unwrap_or_default()))),
+            move |states| {
+                Message::Plugin(Msg::TokenStates(
+                    generation,
+                    Arc::new(states.unwrap_or_default()),
+                ))
+            },
         )
     }
 
@@ -728,8 +740,11 @@ impl App {
                 Task::batch([self.reload_plugins(), next])
             }
             Msg::Dropped(path) => self.plugin_dropped(path),
-            Msg::TokenStates(states) => {
-                self.plugins.token_states = states.iter().cloned().collect();
+            Msg::TokenStates(generation, states) => {
+                // An answer to an older query (a token changed meanwhile) is dropped.
+                if generation == self.plugins.token_generation {
+                    self.plugins.token_states = states.iter().cloned().collect();
+                }
                 Task::none()
             }
             Msg::TokenDone {
@@ -3644,6 +3659,199 @@ mod tests {
         }
     }
 
+    /// Sends every request to the local test server instead of the approved server (whose name
+    /// is never looked up), through the real HTTPS client, and keeps the URLs the plugin asked for.
+    struct ToLocal {
+        net: crate::plugin_net::Net,
+        host: crate::plugin::net::HostEntry,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Fetcher for ToLocal {
+        fn fetch(
+            &self,
+            plan: &Plan,
+            auth: Option<(&str, &str)>,
+            limit: Duration,
+        ) -> Result<Fetched, FetchError> {
+            self.asked.lock().unwrap().push(plan.url());
+            let local = Plan {
+                host: self.host.clone(),
+                ..plan.clone()
+            };
+            self.net.fetch(&local, auth, limit)
+        }
+    }
+
+    /// The example plugins alarm-feed and alarm-hint as built from examples/plugins: the token
+    /// from the keyring goes in the header to the server, the alarms through the channel to the
+    /// hint and to quick connect. Run by the CI job Tests, which builds the two modules.
+    #[test]
+    #[ignore = "needs alarm_feed.wasm and alarm_hint.wasm in PATINA_EXAMPLES_WASM (CI job Tests)"]
+    fn plugin_examples_end_to_end() {
+        use crate::plugin::exchange::Note;
+        use crate::plugin::secret::{self, MemoryStore, SecretStore, Token};
+        use crate::test_https::{Leaf, Server};
+        let dir = std::env::var_os("PATINA_EXAMPLES_WASM")
+            .map(std::path::PathBuf::from)
+            .expect("PATINA_EXAMPLES_WASM: the folder with the built example plugins");
+        let wasm = |name: &str| {
+            std::fs::read(dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+        };
+        let runtime = Runtime::start().unwrap();
+        runtime
+            .load("alarm-feed", wasm("alarm_feed.wasm"), super::LOAD_TIMEOUT)
+            .unwrap();
+        runtime
+            .load("alarm-hint", wasm("alarm_hint.wasm"), super::LOAD_TIMEOUT)
+            .unwrap();
+        let server = Server::start(Leaf::Trusted);
+        let timeouts = crate::updater::Timeouts {
+            connect: Duration::from_secs(5),
+            read: Duration::from_secs(5),
+            total: Duration::from_secs(10),
+        };
+        let fetcher = Arc::new(ToLocal {
+            net: crate::plugin_net::Net::for_tests(server.ca(), timeouts),
+            host: crate::plugin::net::parse_host_entry(&format!("localhost:{}", server.port()))
+                .unwrap(),
+            asked: Mutex::new(Vec::new()),
+        });
+        let store = Arc::new(MemoryStore::default());
+        store
+            .set(
+                "alarm-feed",
+                &secret::key_attr(None),
+                "API token",
+                &Token::new("tok3n-e2e").unwrap(),
+            )
+            .unwrap();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with_fetcher(
+            vec![
+                fixtures::installed_from(include_str!(
+                    "../examples/plugins/alarm-feed/manifest.toml"
+                )),
+                fixtures::installed_from(include_str!(
+                    "../examples/plugins/alarm-hint/manifest.toml"
+                )),
+            ],
+            Arc::new(runtime.clone()),
+            fetcher.clone(),
+        );
+        app.plugins.set_store(store.clone());
+        // A refresh, as `call_plugin` makes it, here on this thread.
+        let refresh = |app: &mut App| {
+            let job = app.plugin_job("alarm-feed", &Call::Refresh).unwrap();
+            let ran = exchange::execute(
+                job,
+                &runtime,
+                Some(&*fetcher),
+                Some(&*store),
+                app.plugins.log.as_ref(),
+            );
+            let answer = String::from_utf8(ran.result.expect("an answer")).unwrap();
+            reply_of(app, "alarm-feed", Kind::Refresh, &answer);
+            (answer, ran.notes)
+        };
+        let (answer, notes) = refresh(&mut app);
+        assert!(notes.is_empty(), "{notes:?}");
+        // The plugin asked its approved server; the request carried the token in its header.
+        assert_eq!(
+            *fetcher.asked.lock().unwrap(),
+            ["https://alarms.example.com/api/v1/alarms?state=open"]
+        );
+        let seen = server.seen();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(
+            (seen[0].method.as_str(), seen[0].path.as_str()),
+            ("GET", "/api/v1/alarms?state=open")
+        );
+        let header = |name: &str| {
+            seen[0]
+                .headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(header("authorization").as_deref(), Some("Bearer tok3n-e2e"));
+        assert_eq!(header("accept").as_deref(), Some("application/json"));
+        // The token never reaches a plugin or the log.
+        assert!(!answer.contains("tok3n"), "{answer}");
+        assert!(app
+            .plugin_log()
+            .iter()
+            .all(|entry| !format!("{entry:?}").contains("tok3n")));
+        // The channel carries the summary to alarm-hint.
+        assert_eq!(
+            channels_of(&app, "alarm-hint")["alarm-feed.alarms"]["data"],
+            serde_json::json!({"count": 2, "hosts": ["cam-7.example.org", "db-1.example.org"]})
+        );
+        // alarm-hint turns it into the hint in the header ...
+        let job = app.plugin_job("alarm-hint", &Call::Status).unwrap();
+        let ran = exchange::execute(job, &runtime, None, None, app.plugins.log.as_ref());
+        let answer = String::from_utf8(ran.result.expect("an answer")).unwrap();
+        reply_of(&mut app, "alarm-hint", Kind::Status, &answer);
+        assert_eq!(
+            app.w.plugin_hint.as_ref().map(|hint| hint.text.as_str()),
+            Some("2 open alarms: cam-7, db-1")
+        );
+        // ... and offers the hosts in quick connect.
+        let sources = app.plugin_host_sources();
+        assert_eq!(sources.len(), 1);
+        let names: Vec<String> = sources[0]
+            .load()
+            .unwrap()
+            .into_iter()
+            .map(|host| host.name)
+            .collect();
+        assert_eq!(names, ["cam-7.example.org", "db-1.example.org"]);
+        // Without a token nothing is sent, and the user gets a note. (The channel is not checked
+        // here: a second publish within seconds is limited by design.)
+        store.delete("alarm-feed").unwrap();
+        let (_, notes) = refresh(&mut app);
+        assert_eq!(notes, [Note::SecretMissing]);
+        assert_eq!(server.seen().len(), 1, "nothing sent without the token");
+    }
+
+    #[test]
+    fn an_older_answer_about_the_tokens_is_dropped() {
+        use crate::plugin::secret::MemoryStore;
+        use crate::settings_plugins::TokenStatus;
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with_fetcher(
+            vec![fixtures::installed_from(&format!("{NET}{TOKEN}"))],
+            Arc::new(Fake::default()),
+            Arc::new(Echo::default()),
+        );
+        app.plugins.set_store(Arc::new(MemoryStore::default()));
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        let first = app.plugins.token_generation;
+        let row = |app: &App| app.plugin_snapshot().rows[0].secret.clone().unwrap();
+        assert_eq!(row(&app).status, TokenStatus::Checking);
+        // A token is saved while the first query still runs: the page asks again.
+        let _ = app.update(Message::Plugin(Msg::TokenDone {
+            plugin: "net".to_owned(),
+            saved: true,
+            result: Arc::new(Ok(())),
+        }));
+        let second = app.plugins.token_generation;
+        assert!(second > first);
+        // The first query answers late, with the state from before the change: dropped.
+        let _ = app.update(Message::Plugin(Msg::TokenStates(
+            first,
+            Arc::new(vec![("net".to_owned(), TokenStatus::NotSet)]),
+        )));
+        assert_eq!(row(&app).status, TokenStatus::Checking);
+        let _ = app.update(Message::Plugin(Msg::TokenStates(
+            second,
+            Arc::new(vec![("net".to_owned(), TokenStatus::Set)]),
+        )));
+        assert_eq!(row(&app).status, TokenStatus::Set);
+    }
+
     #[test]
     fn a_plugins_token_comes_from_the_keyring_and_goes_with_the_plugin() {
         use super::remove_plugin;
@@ -3685,12 +3893,20 @@ mod tests {
         let note = || ("net".to_owned(), Note::SecretMissing);
         app.notices.clear();
         app.plugins.notes.lock().unwrap().push(note());
-        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(Vec::new()))));
+        let generation = app.plugins.token_generation;
+        let _ = app.update(Message::Plugin(Msg::TokenStates(
+            generation,
+            Arc::new(Vec::new()),
+        )));
         assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
         assert!(app.notices[0].contains("needs its token"));
         app.notices.clear();
         app.plugins.notes.lock().unwrap().push(note());
-        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(Vec::new()))));
+        let generation = app.plugins.token_generation;
+        let _ = app.update(Message::Plugin(Msg::TokenStates(
+            generation,
+            Arc::new(Vec::new()),
+        )));
         assert!(app.notices.is_empty(), "{:?}", app.notices);
         let _ = app.update(Message::Plugin(Msg::TokenDone {
             plugin: "net".to_owned(),
@@ -3698,7 +3914,11 @@ mod tests {
             result: Arc::new(Ok(())),
         }));
         app.plugins.notes.lock().unwrap().push(note());
-        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(Vec::new()))));
+        let generation = app.plugins.token_generation;
+        let _ = app.update(Message::Plugin(Msg::TokenStates(
+            generation,
+            Arc::new(Vec::new()),
+        )));
         assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
         // The page asks the keyring when it shows, and shows what it said.
         app.open_settings();
@@ -3713,10 +3933,11 @@ mod tests {
                 vec!["alarms.example.com".to_owned()]
             )
         );
-        let _ = app.update(Message::Plugin(Msg::TokenStates(Arc::new(vec![(
-            "net".to_owned(),
-            TokenStatus::Set,
-        )]))));
+        let generation = app.plugins.token_generation;
+        let _ = app.update(Message::Plugin(Msg::TokenStates(
+            generation,
+            Arc::new(vec![("net".to_owned(), TokenStatus::Set)]),
+        )));
         assert_eq!(row(&app).status, TokenStatus::Set);
         // With the token: in its header to its server, and never back to the plugin.
         store

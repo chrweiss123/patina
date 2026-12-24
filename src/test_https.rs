@@ -6,7 +6,8 @@
 //!
 //! Paths: `/ok` (JSON), `/echo` (the request body), `/echo-auth` (the `Authorization` header it
 //! got), `/redirect` (302 to another server), `/big` (one byte over the plugin limit), `/binary`
-//! (not UTF-8), `/slow` (answers later than the tests' read timeout), `/status/500`.
+//! (not UTF-8), `/slow` (answers later than the tests' read timeout), `/status/500`,
+//! `/api/v1/alarms` (the open alarms as the example plugin alarm-feed reads them).
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -221,6 +222,12 @@ fn serve(stream: TcpStream, config: &Arc<rustls::ServerConfig>, seen: &Mutex<Vec
             ("200 OK", "", b"late".to_vec())
         }
         "/status/500" => ("500 Internal Server Error", "", b"oops".to_vec()),
+        // The open alarms as the example plugin alarm-feed reads them (examples/plugins).
+        "/api/v1/alarms" => (
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            br#"{"alarms":[{"host":"cam-7.example.org"},{"host":"db-1.example.org"}]}"#.to_vec(),
+        ),
         _ => ("404 Not Found", "", Vec::new()),
     };
     let response = format!(

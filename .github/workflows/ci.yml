@@ -81,6 +81,23 @@ jobs:
           RUSTFLAGS: -D warnings
           PATINA_TEST_KEYRING: required
         run: cargo test --locked -- --test-threads=1
+      # The example plugins alarm-feed and alarm-hint, built from examples/plugins (a workspace
+      # of its own, small), for the end-to-end test below; Patina's test binary is reused.
+      - name: Build the example plugins alarm-feed and alarm-hint
+        working-directory: examples/plugins
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --release --locked --target wasm32-unknown-unknown -p alarm-feed -p alarm-hint
+      - name: Run the end-to-end test with the real example plugins
+        env:
+          RUSTFLAGS: -D warnings
+          PATINA_EXAMPLES_WASM: ${{ github.workspace }}/examples/plugins/target/wasm32-unknown-unknown/release
+        shell: bash
+        run: |
+          # Exactly this one test; a renamed test must not pass as "0 tests".
+          cargo test --locked plugin_app::tests::plugin_examples_end_to_end -- \
+            --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/e2e.log"
+          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
 
   test-arch-de:
     name: Tests (German, bash as /bin/sh)
