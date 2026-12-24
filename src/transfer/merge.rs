@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::imported::{Imported, PluginImport, ThemeImport};
 use super::{Area, Mode};
 use crate::broadcast_saved::{self, Selection};
+use crate::cleantext::same_name;
 use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
 use crate::i18n::{fill, tr};
@@ -85,11 +86,6 @@ pub struct Merged {
     pub plugins: Vec<PluginImport>,
     /// Hints of the merge (translated), by area.
     pub notices: BTreeMap<Area, Vec<String>>,
-}
-
-/// Names of snippets, layouts and profiles compare without regard to case.
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
 }
 
 /// `current` with the entries of `file`: an entry with the same name is replaced in place, a new

@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 use iced::widget::{column, row, text};
 use iced::{Element, Length};
 
+use crate::cleantext::same_name;
 use crate::focus::{self, Scope as FocusScope, Spec};
 use crate::hosts::lists::HostList;
 use crate::i18n::{fill, tr};
@@ -141,7 +142,7 @@ impl Scope {
     pub fn rename_profile(&mut self, old: &str, new: &str) -> bool {
         let mut changed = false;
         for name in &mut self.profiles {
-            if same(name, old) && name != new {
+            if same_name(name, old) && name != new {
                 new.clone_into(name);
                 changed = true;
             }
@@ -182,10 +183,6 @@ pub fn check_names(items: &[String], max: usize) -> Result<(), ScopeProblem> {
     } else {
         Err(ScopeProblem::BadName)
     }
-}
-
-fn same(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
 }
 
 /// What a pane is, for matching.
@@ -247,11 +244,11 @@ pub fn matches(scope: &Scope, target: &Target, lists: &[HostList]) -> bool {
         if target
             .group
             .as_deref()
-            .is_some_and(|group| same(group, name))
+            .is_some_and(|group| same_name(group, name))
         {
             return true;
         }
-        let Some(list) = lists.iter().find(|list| same(&list.name, name)) else {
+        let Some(list) = lists.iter().find(|list| same_name(&list.name, name)) else {
             continue;
         };
         if list
@@ -265,7 +262,7 @@ pub fn matches(scope: &Scope, target: &Target, lists: &[HostList]) -> bool {
     target
         .profile
         .as_deref()
-        .is_some_and(|profile| scope.profiles.iter().any(|name| same(name, profile)))
+        .is_some_and(|profile| scope.profiles.iter().any(|name| same_name(name, profile)))
 }
 
 /// Whether `host` (as a prompt shows it) is this computer: `localhost`, or the name in
@@ -303,7 +300,7 @@ pub fn split_list(text: &str) -> Vec<String> {
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
-        if !out.iter().any(|known| same(known, item)) {
+        if !out.iter().any(|known| same_name(known, item)) {
             out.push(item.to_owned());
         }
     }

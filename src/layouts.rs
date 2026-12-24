@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::cleantext::same_name;
 use crate::config::{self, Line, OnStart, Value};
 use crate::hosts::Connect;
 use crate::i18n::{fill, tr};
@@ -229,10 +230,6 @@ impl SaveProblem {
             ),
         }
     }
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
 }
 
 /// A layout name made harmless for one line; `None` if nothing is left.

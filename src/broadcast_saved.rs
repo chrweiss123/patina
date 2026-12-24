@@ -134,7 +134,7 @@ impl Selection {
 
 /// Whether two names are the same, ignoring case.
 pub fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    crate::cleantext::same_name(a.trim(), b.trim())
 }
 
 /// The selections of a file's text, and how many entries were left out. Text that is no
