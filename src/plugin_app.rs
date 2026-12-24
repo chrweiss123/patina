@@ -2111,9 +2111,7 @@ impl App {
         let owner = name.to_owned();
         let plugin = name.to_owned();
         Task::perform(
-            updater::blocking(move || {
-                job(store.as_ref(), &owner, &key).map_err(|error| error.message())
-            }),
+            updater::blocking(move || job(&*store, &owner, &key).map_err(|error| error.message())),
             move |result| {
                 Message::Plugin(Msg::TokenDone {
                     plugin: plugin.clone(),
