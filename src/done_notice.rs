@@ -958,6 +958,11 @@ mod tests {
         assert!(app.focused().prompt.fresh());
         app.deliver(&[pane], b"\r", Origin::Typed(pane));
         assert_eq!(watch(&app, pane), None);
+        // ... and drops a watch left from an ssh session that ended (its end is no prompt
+        // with user@host).
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(0, 60);
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        assert_eq!(watch(&app, pane), None);
     }
 
     #[test]

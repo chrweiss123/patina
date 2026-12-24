@@ -499,6 +499,11 @@ impl Tracker {
         (self.fresh() && !self.marked_now).then_some(self.prompts)
     }
 
+    /// At the last look the cursor waited at a prompt the shell integration marked.
+    pub fn at_marked_prompt(&self) -> bool {
+        self.marked_now
+    }
+
     /// Whether the pane keeps a header row for the label.
     pub fn header_row(&self) -> bool {
         self.shown
@@ -1396,11 +1401,17 @@ mod tests {
         let mut pane = Pane::new();
         pane.feed("\x1b]133;A\x07chris@laptop:~$ \x1b]133;B\x07");
         assert!(pane.tracker.fresh());
+        assert!(pane.tracker.at_marked_prompt());
         assert_eq!(pane.tracker.unmarked_prompt(), None);
         // A remote prompt at the cursor while the marked command (ssh) runs is unmarked.
         pane.feed("ssh db1\r\n\x1b]133;C\x07root@db1:~# ");
         assert_eq!(pane.label().as_deref(), Some("root@db1"));
+        assert!(!pane.tracker.at_marked_prompt());
         assert_eq!(pane.tracker.unmarked_prompt(), Some(2));
+        // Back at a marked prompt without user@host.
+        pane.feed("exit\r\n\x1b]133;D;0\x07\x1b]133;A\x07❯ \x1b]133;B\x07");
+        assert!(pane.tracker.at_marked_prompt());
+        assert!(!pane.tracker.fresh());
     }
 
     #[test]

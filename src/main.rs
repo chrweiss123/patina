@@ -6960,9 +6960,12 @@ impl App {
                 pane.line.reset();
             } else {
                 pane.line.feed(&data);
-                // (At a prompt that waits: a watch left from an earlier command is replaced.)
+                // At a prompt that waits, a watch left from an earlier command is replaced; at
+                // a marked prompt the shell integration reports the end itself.
                 if watch_prompts && data.iter().any(|byte| matches!(byte, b'\r' | b'\n')) {
-                    if let Some(watch) =
+                    if pane.prompt.at_marked_prompt() {
+                        pane.done_watch = None;
+                    } else if let Some(watch) =
                         done_notice::Watch::start(pane.prompt.unmarked_prompt(), now)
                     {
                         pane.done_watch = Some(watch);
