@@ -16,6 +16,7 @@ use super::bundle::{self, Bundle, BundleError, Meta, PluginEntry};
 use super::imported::{plugin_hash, Imported, PluginImport};
 use super::merge::{self, Current, LocalPlugin, LocalTheme};
 use super::{Area, Mode};
+use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{fill, tr};
@@ -28,6 +29,8 @@ pub struct Sources {
     pub settings: Settings,
     /// `hosts.toml` (`None`: no host lists).
     pub hosts: Option<PathBuf>,
+    /// `broadcast-selections.json` (`None`: no saved broadcast selections).
+    pub selections: Option<PathBuf>,
     /// The folder of the own color schemes (`None`: none).
     pub themes: Option<PathBuf>,
     /// Patina's data folder with the installed plugins (`None`: none).
@@ -91,10 +94,13 @@ fn gather(
     let mut held_themes = Vec::new();
     let settings = &sources.settings;
     let export = purpose == Purpose::Export;
-    // The host lists; for an export also what keeps the private hosts out of layouts and
-    // snippets.
+    // The host lists; for an export also what keeps the private hosts out of layouts,
+    // snippets and saved broadcast selections.
     let wanted = areas.contains(&Area::Hosts)
-        || (export && (areas.contains(&Area::Layouts) || areas.contains(&Area::Snippets)));
+        || (export
+            && [Area::Layouts, Area::Snippets, Area::Selections]
+                .iter()
+                .any(|area| areas.contains(area)));
     let hosts = match &sources.hosts {
         Some(path) if wanted => lists::load_file(path)?,
         _ => HostsFile::default(),
@@ -161,6 +167,29 @@ fn gather(
                     Purpose::Backup => merge::backed_up_hosts(&hosts),
                 };
                 bundle.texts.insert(*area, lists::serialize(&file));
+            }
+            Area::Selections => {
+                let mut list = match &sources.selections {
+                    Some(path) => broadcast_saved::load_file(path)?,
+                    None => Vec::new(),
+                };
+                if export {
+                    let (shared, changed, private) = merge::exported_selections(&list, &hosts);
+                    list = shared;
+                    counted(
+                        tr("{count} saved broadcast selections hold only hosts of lists marked “Only on this device” and are left out."),
+                        private,
+                        &mut notices,
+                    );
+                    counted(
+                        tr("{count} saved broadcast selections name hosts of lists marked “Only on this device”; the export leaves those hosts out."),
+                        changed,
+                        &mut notices,
+                    );
+                }
+                bundle
+                    .texts
+                    .insert(*area, broadcast_saved::serialize(&list));
             }
             Area::Themes => {
                 if let Some(dir) = &sources.themes {
@@ -494,6 +523,8 @@ pub struct Applied {
     pub settings: Option<Settings>,
     /// The host lists and notes as written.
     pub hosts: Option<HostsFile>,
+    /// The saved broadcast selections as written.
+    pub selections: Option<Vec<Selection>>,
     /// Color scheme files were written or removed.
     pub themes: bool,
     /// Plugins for the install review.
@@ -547,6 +578,19 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
             HostsFile::default()
         }
     };
+    let selections = match &sources.selections {
+        Some(path) => broadcast_saved::load_file(path).unwrap_or_else(|error| {
+            problems.insert(Area::Selections, error);
+            Vec::new()
+        }),
+        None => {
+            problems.insert(
+                Area::Selections,
+                tr("There is no file for saved broadcast selections here.").to_owned(),
+            );
+            Vec::new()
+        }
+    };
     let themes = match &sources.themes {
         Some(dir) => theme_files(dir).0,
         None => {
@@ -570,6 +614,7 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
     let current = Current {
         settings: sources.settings.clone(),
         hosts,
+        selections,
         themes,
         plugins,
     };
@@ -770,9 +815,17 @@ pub fn apply(
             }
         }
     }
+    let mut selections = None;
+    if let (Some(list), Some(path)) = (merged.selections, &sources.selections) {
+        match broadcast_saved::write_file(path, &list) {
+            Ok(()) => selections = Some(list),
+            Err(error) => notices.push(error),
+        }
+    }
     Ok(Applied {
         settings: merged.settings,
         hosts,
+        selections,
         themes,
         plugins: merged.plugins,
         areas: choices.keys().copied().collect(),
@@ -804,6 +857,7 @@ mod tests {
         Sources {
             settings,
             hosts: None,
+            selections: None,
             themes: None,
             data: None,
         }
@@ -1057,6 +1111,78 @@ mod tests {
             assert_eq!(stems, ["good", "other"]);
             assert!(applied.config_copy.is_none());
         }
+    }
+
+    #[test]
+    fn saved_broadcast_selections_travel_without_private_hosts() {
+        let dir = TempDir::new();
+        let hosts = dir.0.join("hosts.toml");
+        fs::write(
+            &hosts,
+            "[[list]]\nname = \"web\"\nhosts = [\"web1\"]\n\n\
+             [[list]]\nname = \"home\"\ndevice_only = true\nhosts = [\"nas\", \"web1\"]\n",
+        )
+        .unwrap();
+        let path = dir.0.join(broadcast_saved::FILE_NAME);
+        let saved = vec![
+            merge::tests::selection("Web", &["web1", "nas"], &[]),
+            merge::tests::selection("Home", &["nas"], &[]),
+            merge::tests::selection("Home and web", &["nas"], &["web*"]),
+        ];
+        broadcast_saved::write_file(&path, &saved).unwrap();
+        let mut sources = sources();
+        sources.hosts = Some(hosts);
+        sources.selections = Some(path.clone());
+        let areas: BTreeSet<Area> = [Area::Selections].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        let text = &collected.bundle.texts[&Area::Selections];
+        assert!(!text.contains("nas"), "{text}");
+        let (read, dropped) = broadcast_saved::parse(text).unwrap();
+        assert_eq!(dropped, 0);
+        assert_eq!(
+            read,
+            [
+                merge::tests::selection("Web", &["web1"], &[]),
+                merge::tests::selection("Home and web", &[], &["web*"]),
+            ]
+        );
+        assert_eq!(collected.notices.len(), 2, "{:?}", collected.notices);
+        // The backup keeps them as they are; the import merges by name and writes the file.
+        let imported = Imported::from_bundle(collected.bundle);
+        broadcast_saved::write_file(
+            &path,
+            &[
+                merge::tests::selection("web", &["web9"], &[]),
+                saved[1].clone(),
+            ],
+        )
+        .unwrap();
+        let choices = [(Area::Selections, Mode::Merge)].into_iter().collect();
+        let backups = dir.0.join("backups");
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000).unwrap();
+        let written = broadcast_saved::load_file(&path).unwrap();
+        assert_eq!(applied.selections.as_ref(), Some(&written));
+        let names: Vec<&str> = written.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Web", "Home", "Home and web"]);
+        assert_eq!(written[0].hosts, ["web1"]);
+        assert_eq!(mode(&path), 0o600);
+        let backup =
+            Imported::from_bundle(bundle::read(&fs::read(&applied.backup).unwrap()).unwrap());
+        assert_eq!(
+            backup.selections.unwrap(),
+            [
+                merge::tests::selection("web", &["web9"], &[]),
+                saved[1].clone()
+            ]
+        );
+        // A file that cannot be read is neither exported nor imported over.
+        fs::write(&path, "{ not json").unwrap();
+        assert!(collect(&areas, &sources, 1).is_err());
+        let (_, problems) = current(&sources);
+        assert!(problems.contains_key(&Area::Selections));
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_001);
+        assert!(applied.is_err() || applied.unwrap().selections.is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]

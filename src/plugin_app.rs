@@ -306,6 +306,11 @@ pub(crate) struct FromImport {
     /// The rights the other device granted: of these, only the ones on by default are on in the
     /// review, so every right is confirmed again.
     pub(crate) granted: BTreeSet<Right>,
+    /// The servers the other device approved: as for the rights, only those on by default stay
+    /// on (none for a new plugin), the others are shown as a hint.
+    pub(crate) hosts: BTreeSet<String>,
+    /// The channels the other device let it read: of these, the ones on by default stay on.
+    pub(crate) reads: BTreeSet<String>,
     /// How many plugins of the import wait for the review after this one.
     pub(crate) waiting: usize,
 }
@@ -1601,6 +1606,8 @@ impl App {
             .map(|from| settings_plugins::ImportInfo {
                 waiting: from.waiting,
                 granted: from.granted.clone(),
+                hosts: from.hosts.clone(),
+                reads: from.reads.clone(),
             });
         let review = self.plugins.review.as_ref().map(|review| {
             let manifest = &review.manifest;
@@ -1764,6 +1771,7 @@ impl App {
     /// The servers of the reviewed plugin that are approved before the user changes anything:
     /// none, but an update signed with the installed version's key keeps the ones approved for
     /// it. An unsigned file or another key starts with every server off, as a new plugin does.
+    /// Of an imported plugin, only those the other device approved too.
     pub(crate) fn plugin_review_default_hosts(&self) -> BTreeSet<String> {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
@@ -1780,12 +1788,18 @@ impl App {
             .iter()
             .map(HostEntry::id)
             .filter(|id| installed.installed.grants.hosts.contains(id))
+            .filter(|id| {
+                self.plugins
+                    .imported
+                    .as_ref()
+                    .is_none_or(|from| from.hosts.contains(id))
+            })
             .collect()
     }
 
     /// The channels of other plugins the reviewed plugin may read before the user changes
     /// anything: all of them (reading is low-risk), but an update keeps the ones revoked for the
-    /// installed version off.
+    /// installed version off. Of an imported plugin, only those the other device approved too.
     pub(crate) fn plugin_review_default_reads(&self) -> BTreeSet<String> {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
@@ -1802,6 +1816,12 @@ impl App {
                 installed.is_none_or(|installed| {
                     !installed.manifest.reads.contains(*id) || installed.grants.reads.contains(*id)
                 })
+            })
+            .filter(|id| {
+                self.plugins
+                    .imported
+                    .as_ref()
+                    .is_none_or(|from| from.reads.contains(*id))
             })
             .cloned()
             .collect()

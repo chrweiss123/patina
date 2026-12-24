@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::bundle::{Bundle, Meta};
 use super::Area;
+use crate::broadcast_saved::{self, Selection};
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{fill, tr};
 use crate::layouts::SavedLayout;
@@ -35,6 +36,10 @@ pub struct PluginImport {
     /// The rights the other device granted (only those the manifest asks for and this version
     /// can grant). A suggestion: nothing is granted from it.
     pub granted: BTreeSet<Right>,
+    /// The servers of its manifest the other device approved (a suggestion, as `granted`).
+    pub hosts: BTreeSet<String>,
+    /// The channels of other plugins the other device let it read (a suggestion, as `granted`).
+    pub reads: BTreeSet<String>,
     /// Of the manifest and the module (see [`plugin_hash`]).
     pub hash: u64,
 }
@@ -48,6 +53,7 @@ pub struct Imported {
     pub snippets: Option<Snippets>,
     pub layouts: Option<Vec<SavedLayout>>,
     pub hosts: Option<HostsFile>,
+    pub selections: Option<Vec<Selection>>,
     pub themes: Option<Vec<ThemeImport>>,
     pub plugins: Option<Vec<PluginImport>>,
     /// Hints from reading the areas (translated).
@@ -79,6 +85,7 @@ impl Imported {
             snippets: None,
             layouts: None,
             hosts: None,
+            selections: None,
             themes: None,
             plugins: None,
             notices: BTreeMap::new(),
@@ -165,6 +172,23 @@ impl Imported {
                     self.problems.insert(area, error);
                 }
             },
+            Area::Selections => match broadcast_saved::parse(&text) {
+                Ok((list, dropped)) => {
+                    if dropped > 0 {
+                        self.notice(
+                            area,
+                            fill(
+                                tr("{count} saved broadcast selections could not be read."),
+                                &[("count", &dropped.to_string())],
+                            ),
+                        );
+                    }
+                    self.selections = Some(list);
+                }
+                Err(error) => {
+                    self.problems.insert(area, error);
+                }
+            },
             // Never one file.
             Area::Themes | Area::Plugins => {}
         }
@@ -180,15 +204,17 @@ fn read_plugin(name: &str, archive: Vec<u8>, grants: Option<&str>) -> Result<Plu
     if manifest.name != name {
         return Err(tr("The plugin's name does not match its file name.").to_owned());
     }
-    let granted = grants
-        .map(|text| crate::plugin::install::parse_grants(text, &manifest).rights)
+    let grants = grants
+        .map(|text| crate::plugin::install::parse_grants(text, &manifest))
         .unwrap_or_default();
     Ok(PluginImport {
         name: name.to_owned(),
         hash: plugin_hash(&parsed.manifest, &parsed.wasm),
         version: manifest.version,
         signed: parsed.signature.is_some(),
-        granted,
+        granted: grants.rights,
+        hosts: grants.hosts,
+        reads: grants.reads,
         archive,
     })
 }
@@ -217,7 +243,7 @@ mod tests {
             ("broken".into(), "this is no theme\n".into()),
         ];
         let imported = Imported::from_bundle(bundle);
-        assert_eq!(imported.areas().count(), 6);
+        assert_eq!(imported.areas().count(), 7);
         assert_eq!(
             imported.settings.as_deref(),
             Some("[general]\nlanguage = \"de\"\n")
@@ -227,6 +253,9 @@ mod tests {
         let hosts = imported.hosts.as_ref().unwrap();
         assert_eq!(hosts.lists.len(), 1, "a flagged list is never imported");
         assert_eq!(hosts.notes.len(), 1);
+        let selections = imported.selections.as_ref().unwrap();
+        assert_eq!(selections.len(), 1);
+        assert_eq!(selections[0].hosts, ["h1"]);
         let themes = imported.themes.as_ref().unwrap();
         assert_eq!(themes.len(), 1);
         assert_eq!(themes[0].name, "Good one");

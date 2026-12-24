@@ -237,4 +237,29 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Allowed on the other device: {rights}",
         "Auf dem anderen Gerät erlaubt: {rights}",
     ),
+    // Saved broadcast selections and plugin approvals in the export (added at the merge).
+    (
+        "{count} saved broadcast selections do not fit and are left out.",
+        "{count} gespeicherte Broadcast-Auswahlen passen nicht mehr hinein und werden ausgelassen.",
+    ),
+    (
+        "{count} saved broadcast selections hold only hosts of lists marked “Only on this device” and are left out.",
+        "{count} gespeicherte Broadcast-Auswahlen enthalten nur Hosts von als „Nur auf diesem Gerät“ markierten Listen und werden ausgelassen.",
+    ),
+    (
+        "{count} saved broadcast selections name hosts of lists marked “Only on this device”; the export leaves those hosts out.",
+        "{count} gespeicherte Broadcast-Auswahlen nennen Hosts von als „Nur auf diesem Gerät“ markierten Listen; der Export lässt diese Hosts weg.",
+    ),
+    (
+        "There is no file for saved broadcast selections here.",
+        "Hier gibt es keine Datei für gespeicherte Broadcast-Auswahlen.",
+    ),
+    (
+        "Servers approved on the other device: {names}",
+        "Auf dem anderen Gerät freigegebene Server: {names}",
+    ),
+    (
+        "Channels approved on the other device: {names}",
+        "Auf dem anderen Gerät freigegebene Kanäle: {names}",
+    ),
 ];

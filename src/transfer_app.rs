@@ -144,6 +144,7 @@ impl App {
         files::Sources {
             settings: self.settings.clone(),
             hosts: self.transfer.hosts.clone(),
+            selections: self.selections.path.clone(),
             themes: self.themes_dir.clone(),
             data: self.plugins.data_dir.clone(),
         }
@@ -249,6 +250,9 @@ impl App {
         if let Some(file) = &applied.hosts {
             self.set_host_notes(&hosts::lists::Notes::new(&file.notes));
         }
+        if applied.selections.is_some() {
+            self.reload_selections();
+        }
         let summary = fill(
             tr("Imported: {areas}. The previous state was saved as {path}; import that file with “Replace” to go back."),
             &[
@@ -311,6 +315,8 @@ impl App {
         self.transfer.reviewing = Some(plugin.name);
         let from = FromImport {
             granted: plugin.granted,
+            hosts: plugin.hosts,
+            reads: plugin.reads,
             waiting: self.transfer.plugin_queue.len(),
         };
         let source = self.transfer.plugin_source.clone();
@@ -451,6 +457,7 @@ mod tests {
         let mut sources = files::Sources {
             settings: crate::config::Settings::default(),
             hosts: Some(dir.join("other-hosts.toml")),
+            selections: None,
             themes: None,
             data: None,
         };
@@ -572,6 +579,8 @@ mod tests {
             version: "1.0.0".into(),
             signed: false,
             granted: granted.iter().copied().collect(),
+            hosts: BTreeSet::new(),
+            reads: BTreeSet::new(),
             hash: plugin_hash(&manifest, fixtures::WASM),
         }
     }
@@ -588,6 +597,7 @@ mod tests {
         let applied = Applied {
             settings: None,
             hosts: None,
+            selections: None,
             themes: false,
             plugins,
             areas: vec![Area::Plugins],
@@ -696,6 +706,48 @@ mod tests {
         )))));
         assert!(app.transfer.reviewing.is_none() && app.plugins.imported.is_none());
         assert!(!app.plugins.inspecting);
+    }
+
+    #[test]
+    fn servers_and_channels_of_an_imported_plugin_are_only_suggested() {
+        let dir = TempDir::new();
+        let file = dir.0.join("other.patina-export");
+        let mut app = app();
+        app.plugins.data_dir = Some(dir.0.join("plugins"));
+        let manifest = "api = 2\nname = \"both\"\nversion = \"1.0.0\"\nauthor = \"Test\"\n\
+                        description = \"Both.\"\nrights = [\"network\", \"channel.read\", \"status\"]\n\
+                        reads = [\"feed.alarms\", \"other.data\"]\n\n\
+                        [network]\nhosts = [\"alarms.example.com\", \"other.example\"]\n";
+        let plugin = PluginImport {
+            name: "both".into(),
+            archive: fixtures::unsigned(manifest, fixtures::WASM),
+            version: "1.0.0".into(),
+            signed: false,
+            granted: rights(&[Right::Network, Right::ChannelRead, Right::Status]),
+            hosts: ["alarms.example.com".to_owned()].into(),
+            reads: ["feed.alarms".to_owned()].into(),
+            hash: plugin_hash(manifest, fixtures::WASM),
+        };
+        imported_plugins(&mut app, &file, vec![plugin.clone()]);
+        reviewed(&mut app, &plugin, &file);
+        // No server is approved by an import; of the channels, only those read there are on.
+        assert!(app.plugin_review_default_hosts().is_empty());
+        assert_eq!(
+            app.plugin_review_default_reads(),
+            ["feed.alarms".to_owned()].into()
+        );
+        let info = plugin_page(&app).data.review.clone().expect("the review");
+        let from = info.imported.clone().expect("from the import");
+        assert_eq!(from.hosts, plugin.hosts);
+        assert_eq!(from.reads, plugin.reads);
+        assert_eq!(
+            settings_plugins::approved_there(&info.hosts, &from.hosts, "{names}").as_deref(),
+            Some("alarms.example.com")
+        );
+        let _ = settings_plugins::view(plugin_page(&app), &app.settings);
+        // A plugin file opened instead has no suggestions.
+        app.plugins.imported = None;
+        assert_eq!(app.plugin_review_default_reads().len(), 2);
     }
 
     #[test]

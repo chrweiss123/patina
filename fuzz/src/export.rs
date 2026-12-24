@@ -87,6 +87,11 @@ fn current() -> Current {
             lists: vec![list("web", "web1", false), list("lab", "lab1", true)],
             notes: vec![note("web1"), note("lab1")],
         },
+        selections: vec![crate::broadcast_saved::Selection {
+            name: "web".into(),
+            hosts: vec!["web1".into()],
+            patterns: Vec::new(),
+        }],
         themes: vec![LocalTheme {
             stem: "mine".into(),
             file: "mine.toml".into(),
@@ -129,6 +134,13 @@ fn import(read: Bundle) {
                 1
             );
             assert!(hosts.notes.contains(&current.hosts.notes[1]));
+        }
+        if let Some(selections) = &merged.selections {
+            // As the file keeps them: each one valid, within the limit.
+            assert!(selections.len() <= crate::broadcast_saved::MAX_SELECTIONS);
+            for selection in selections {
+                assert_eq!(selection.normalised().as_ref(), Some(selection));
+            }
         }
         if let Some(themes) = &merged.themes {
             assert!(themes

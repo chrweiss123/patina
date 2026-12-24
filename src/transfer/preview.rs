@@ -19,10 +19,12 @@ pub const MAX_LISTED: usize = 100;
 const MAX_LABEL: usize = 80;
 const MAX_VALUE: usize = 60;
 
-/// Settings that change what runs or what is guarded: marked "Check" in the preview.
-const SENSITIVE: [&str; 4] = [
+/// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
+/// in the preview.
+const SENSITIVE: [&str; 5] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
+    "broadcast.history_file",
     "plugins.enabled",
     "general.check_updates",
 ];
@@ -239,6 +241,18 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 notes_change(&current.hosts.notes, &hosts.notes, preview);
             }
         }
+        Area::Selections => {
+            if let Some(selections) = &merged.selections {
+                diff_named(
+                    &current.selections,
+                    selections,
+                    |selection| selection.name.to_lowercase(),
+                    |selection| selection.name.as_str(),
+                    |old, new| Some(format!("{} → {}", old.summary(), new.summary())),
+                    preview,
+                );
+            }
+        }
         Area::Themes => {
             let (Some(themes), Some(changes)) = (&imported.themes, &merged.themes) else {
                 return;
@@ -304,6 +318,25 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                         tr("allowed there: {rights}"),
                         &[("rights", &rights.join(", "))],
                     ));
+                }
+                // Servers and channels do not fit into the line: a notice each.
+                for (approved, template) in [
+                    (
+                        &plugin.hosts,
+                        tr("Servers approved on the other device: {names}"),
+                    ),
+                    (
+                        &plugin.reads,
+                        tr("Channels approved on the other device: {names}"),
+                    ),
+                ] {
+                    if !approved.is_empty() {
+                        let names: Vec<&str> = approved.iter().map(String::as_str).collect();
+                        let text = fill(template, &[("names", &names.join(", "))]);
+                        preview
+                            .notices
+                            .push(format!("{}: {text}", cut(&plugin.name, MAX_LABEL)));
+                    }
                 }
                 let sensitive = plugin
                     .granted
@@ -528,7 +561,7 @@ mod tests {
     #[test]
     fn settings_changes_are_listed_and_marked() {
         let previews = preview(&imported(), &current(), &modes(Mode::Merge));
-        assert_eq!(previews.len(), 6);
+        assert_eq!(previews.len(), 7);
         let settings = area(&previews, Area::Settings);
         assert!(labels(settings, ChangeKind::Changed).contains(&"general.language"));
         assert!(labels(settings, ChangeKind::Added).contains(&"keys.split"));
@@ -689,6 +722,73 @@ mod tests {
         let plugins = area(&previews, Area::Plugins);
         assert!(plugins.changes.is_empty());
         assert_eq!(plugins.unchanged, 1);
+    }
+
+    #[test]
+    fn saved_selections_and_plugin_approvals() {
+        let previews = preview(&imported(), &current(), &modes(Mode::Merge));
+        let selections = area(&previews, Area::Selections);
+        assert_eq!(labels(selections, ChangeKind::Changed), ["web"]);
+        assert_eq!(labels(selections, ChangeKind::Added), ["DB"]);
+        assert_eq!(selections.unchanged, 1);
+        assert_eq!(
+            selections.changes[0].detail.as_deref(),
+            Some("2 hosts · 0 patterns → 2 hosts · 0 patterns")
+        );
+        let previews = preview(&imported(), &current(), &modes(Mode::Replace));
+        assert_eq!(
+            labels(area(&previews, Area::Selections), ChangeKind::Removed),
+            ["Lab"]
+        );
+        // Servers and channels the other device approved are named; network is to be checked.
+        let mut imported = imported();
+        let plugin = &mut imported.plugins.as_mut().unwrap()[0];
+        plugin.granted.insert(crate::plugin::Right::Network);
+        plugin.hosts.insert("api.example.org".into());
+        plugin.reads.insert("other.alarms".into());
+        let previews = preview(&imported, &current(), &modes(Mode::Merge));
+        let plugins = area(&previews, Area::Plugins);
+        assert!(plugins.changes[0].sensitive);
+        let notices = plugins.notices.join("\n");
+        assert!(
+            notices.contains("demo: Servers approved on the other device: api.example.org"),
+            "{notices}"
+        );
+        assert!(
+            notices.contains("demo: Channels approved on the other device: other.alarms"),
+            "{notices}"
+        );
+    }
+
+    #[test]
+    fn new_broadcast_settings_travel_and_the_history_file_is_checked() {
+        let mut current = current();
+        let mut other = current.settings.clone();
+        other.broadcast.history_file = !current.settings.broadcast.history_file;
+        other.broadcast.compare_outputs = !current.settings.broadcast.compare_outputs;
+        let mut imported = imported();
+        imported.settings = Some(config::serialize_portable(&other));
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        let find = |name: &str| {
+            settings
+                .changes
+                .iter()
+                .find(|change| change.label == name)
+                .unwrap_or_else(|| panic!("{name} in the preview"))
+        };
+        assert!(find("broadcast.history_file").sensitive);
+        assert!(!find("broadcast.compare_outputs").sensitive);
+        // Neither is a setting of this device.
+        for key in ["broadcast.history_file", "broadcast.compare_outputs"] {
+            assert!(!config::DEVICE_KEYS.contains(&key));
+        }
+        current.settings = other;
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        assert!(area(&previews, Area::Settings)
+            .changes
+            .iter()
+            .all(|change| !change.label.starts_with("broadcast.")));
     }
 
     #[test]

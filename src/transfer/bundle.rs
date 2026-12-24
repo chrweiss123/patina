@@ -456,6 +456,10 @@ pub(crate) mod tests {
                     Area::Hosts,
                     "[[list]]\nname = \"a\"\nhosts = [\"h1\"]\n".to_owned(),
                 ),
+                (
+                    Area::Selections,
+                    r#"{"version": 1, "selections": [{"name": "A", "hosts": ["h1"]}]}"#.to_owned(),
+                ),
             ]
             .into_iter()
             .collect(),
@@ -496,6 +500,7 @@ pub(crate) mod tests {
                 "snippets.toml",
                 "layouts.toml",
                 "hosts.toml",
+                "broadcast-selections.json",
                 "themes/my-theme.toml",
                 "plugins/demo.patina-plugin",
                 "plugins/demo.grants.toml"

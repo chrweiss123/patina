@@ -5,9 +5,10 @@
 //!
 //! Never exported: the session, the histories, secrets (plugin tokens live in the keyring only),
 //! the remembered plugin keys, host lists marked "Only on this device" (and the notes of hosts
-//! that only they hold) and the settings of this device (`config::DEVICE_KEYS`).
+//! that only they hold, also in saved broadcast selections) and the settings of this device
+//! (`config::DEVICE_KEYS`).
 //!
-//! Adding an area (for example the saved broadcast selections): a variant of [`Area`] and its
+//! Adding an area: a variant of [`Area`] and its
 //! entry in [`AREAS`] (id, label, member file and size limit, whether "Replace" is offered). An
 //! area that is one file then travels in the export file and through its checks on its own; what
 //! is left is its own code to collect, compare, merge and write it back, one `match` arm per area
@@ -28,6 +29,7 @@ pub enum Area {
     Snippets,
     Layouts,
     Hosts,
+    Selections,
     Themes,
     Plugins,
 }
@@ -57,7 +59,7 @@ pub struct AreaInfo {
 }
 
 /// Every area, in the order of `Area`, of the page and of the export file.
-pub static AREAS: [AreaInfo; 6] = [
+pub static AREAS: [AreaInfo; 7] = [
     AreaInfo {
         area: Area::Settings,
         id: "settings",
@@ -87,6 +89,16 @@ pub static AREAS: [AreaInfo; 6] = [
         replace: true,
     },
     AreaInfo {
+        area: Area::Selections,
+        id: "selections",
+        label: "Saved broadcast selections",
+        file: Some((
+            crate::broadcast_saved::FILE_NAME,
+            crate::broadcast_saved::MAX_FILE_BYTES,
+        )),
+        replace: true,
+    },
+    AreaInfo {
         area: Area::Themes,
         id: "themes",
         label: "Own color schemes",
@@ -103,11 +115,12 @@ pub static AREAS: [AreaInfo; 6] = [
 ];
 
 impl Area {
-    pub const ALL: [Area; 6] = [
+    pub const ALL: [Area; 7] = [
         Area::Settings,
         Area::Snippets,
         Area::Layouts,
         Area::Hosts,
+        Area::Selections,
         Area::Themes,
         Area::Plugins,
     ];

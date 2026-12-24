@@ -6,17 +6,20 @@
 //! | Settings & shortcuts | the file's values; shortcuts and profiles by name (the file wins, local ones stay) | the file's values, shortcuts and profiles |
 //! | Snippets, Layouts | by name (the file wins in place, new ones last), up to the limit | the file's list |
 //! | Host lists & notes | lists by name, notes by host (the file wins) | the file's lists and notes |
+//! | Saved broadcast selections | by name (the file wins in place, new ones last), up to the limit | the file's selections |
 //! | Own color schemes | the file's are written (the file wins) | ... and other local ones removed |
 //! | Plugins | new or different ones go to the install review | (not offered) |
 //!
 //! Always kept: the settings of this device (`config::DEVICE_KEYS`) and the environment of each
 //! profile (by name), host lists marked "Only on this device" (they also win a name clash) and
-//! the notes of hosts only they hold.
+//! the notes of hosts only they hold. An export also leaves those hosts out of the saved
+//! broadcast selections.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::imported::{Imported, PluginImport, ThemeImport};
 use super::{Area, Mode};
+use crate::broadcast_saved::{self, Selection};
 use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
 use crate::i18n::{fill, tr};
@@ -50,6 +53,7 @@ pub struct Current {
     /// With the snippets and layouts.
     pub settings: Settings,
     pub hosts: HostsFile,
+    pub selections: Vec<Selection>,
     pub themes: Vec<LocalTheme>,
     pub plugins: Vec<LocalPlugin>,
 }
@@ -69,6 +73,8 @@ pub struct Merged {
     /// The new settings (with snippets and layouts) when one of these areas is imported.
     pub settings: Option<Settings>,
     pub hosts: Option<HostsFile>,
+    /// The saved broadcast selections when they are imported.
+    pub selections: Option<Vec<Selection>>,
     pub themes: Option<ThemeChanges>,
     /// Plugins that are new or differ from the installed ones (each goes through the review).
     pub plugins: Vec<PluginImport>,
@@ -135,6 +141,33 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
             .cloned()
             .collect(),
     }
+}
+
+/// The saved broadcast selections an export holds: without the hosts that only lists marked
+/// "Only on this device" hold (patterns stay: they may match shared hosts too). A selection
+/// left with neither hosts nor patterns is left out. Also how many were changed and how many
+/// left out.
+pub fn exported_selections(
+    list: &[Selection],
+    hosts: &HostsFile,
+) -> (Vec<Selection>, usize, usize) {
+    let private = private_hosts(hosts);
+    let (mut kept, mut changed, mut left_out) = (Vec::new(), 0, 0);
+    for selection in list {
+        let mut shared = selection.clone();
+        shared
+            .hosts
+            .retain(|host| !private.contains(&lists::note_key(host)));
+        if shared.hosts.len() == selection.hosts.len() {
+            kept.push(shared);
+        } else if shared.hosts.is_empty() && shared.patterns.is_empty() {
+            left_out += 1;
+        } else {
+            changed += 1;
+            kept.push(shared);
+        }
+    }
+    (kept, changed, left_out)
 }
 
 /// What the backup before an import holds of `hosts.toml` (it stays on this device): the lists
@@ -326,6 +359,27 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         let mut notices = Vec::new();
         merged.hosts = Some(merge_hosts(file, &current.hosts, mode, &mut notices));
         merged.notices.insert(Area::Hosts, notices);
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Selections), &imported.selections) {
+        let (list, left_out) = match mode {
+            Mode::Merge => by_name(
+                &current.selections,
+                file,
+                |selection| selection.name.as_str(),
+                broadcast_saved::MAX_SELECTIONS,
+            ),
+            Mode::Replace => (file.clone(), 0),
+        };
+        merged.selections = Some(list);
+        if left_out > 0 {
+            merged.notices.insert(
+                Area::Selections,
+                vec![fill(
+                    tr("{count} saved broadcast selections do not fit and are left out."),
+                    &[("count", &left_out.to_string())],
+                )],
+            );
+        }
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
         merged.themes = Some(merge_themes(file, &current.themes, mode));
@@ -550,6 +604,17 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn selection(name: &str, hosts: &[&str], patterns: &[&str]) -> Selection {
+        Selection {
+            name: name.into(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            patterns: patterns
+                .iter()
+                .map(|pattern| (*pattern).to_owned())
+                .collect(),
+        }
+    }
+
     /// The state of this device: settings with a profile (and its environment), shortcuts, two
     /// snippets, a shared and a device-only host list with notes, a color scheme, a plugin.
     pub(crate) fn current() -> Current {
@@ -576,6 +641,10 @@ pub(crate) mod tests {
                 ],
                 notes: vec![note("web1", "front"), note("lab1", "my lab box")],
             },
+            selections: vec![
+                selection("Web", &["web1", "web2"], &[]),
+                selection("Lab", &["lab1"], &[]),
+            ],
             themes: vec![
                 LocalTheme {
                     stem: "mine".into(),
@@ -624,6 +693,14 @@ pub(crate) mod tests {
                      [[list]]\nname = \"db\"\nhosts = [\"db1\"]\n\n[[note]]\nhost = \"WEB1\"\ntext = \"new front\"\n\n\
                      [[note]]\nhost = \"db1\"\ntext = \"database\"\n"
                         .to_owned(),
+                ),
+                (
+                    Area::Selections,
+                    r#"{"version": 1, "selections": [
+                        {"name": "web", "hosts": ["web1", "web3"]},
+                        {"name": "DB", "patterns": ["db-*"]}
+                    ]}"#
+                    .to_owned(),
                 ),
             ]
             .into_iter()
@@ -961,6 +1038,66 @@ pub(crate) mod tests {
         assert_eq!(kept[1].scope.host_lists, ["web"]);
         assert_eq!(kept[2].scope.hosts, ["db*"]);
         assert_eq!(kept[3], list[4]);
+    }
+
+    #[test]
+    fn saved_broadcast_selections_by_name_or_replaced() {
+        let current = current();
+        let merged = merge(&imported(), &current, &only(Area::Selections, Mode::Merge));
+        // "web" replaces "Web" in place, "DB" is new, "Lab" stays.
+        assert_eq!(
+            merged.selections.unwrap(),
+            [
+                selection("web", &["web1", "web3"], &[]),
+                selection("Lab", &["lab1"], &[]),
+                selection("DB", &[], &["db-*"]),
+            ]
+        );
+        let merged = merge(
+            &imported(),
+            &current,
+            &only(Area::Selections, Mode::Replace),
+        );
+        let names: Vec<String> = merged
+            .selections
+            .unwrap()
+            .into_iter()
+            .map(|selection| selection.name)
+            .collect();
+        assert_eq!(names, ["web", "DB"]);
+        assert!(merged.settings.is_none() && merged.hosts.is_none());
+        // Full: what does not fit is counted.
+        let mut full = current.clone();
+        full.selections = (0..broadcast_saved::MAX_SELECTIONS)
+            .map(|n| selection(&format!("s{n}"), &["h"], &[]))
+            .collect();
+        let merged = merge(&imported(), &full, &only(Area::Selections, Mode::Merge));
+        assert_eq!(
+            merged.selections.map(|list| list.len()),
+            Some(broadcast_saved::MAX_SELECTIONS)
+        );
+        assert!(merged.notices[&Area::Selections][0].starts_with('2'));
+    }
+
+    #[test]
+    fn exported_selections_leave_private_hosts_out() {
+        let hosts = current().hosts;
+        let list = [
+            selection("Mixed", &["web1", "lab1"], &[]),
+            selection("Lab only", &["lab1"], &[]),
+            selection("Lab and pattern", &["lab1"], &["lab*"]),
+            selection("Shared", &["web2"], &[]),
+        ];
+        let (kept, changed, left_out) = exported_selections(&list, &hosts);
+        assert_eq!(
+            kept,
+            [
+                selection("Mixed", &["web1"], &[]),
+                selection("Lab and pattern", &[], &["lab*"]),
+                selection("Shared", &["web2"], &[]),
+            ]
+        );
+        assert_eq!((changed, left_out), (2, 1));
     }
 
     #[test]

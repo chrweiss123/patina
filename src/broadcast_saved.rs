@@ -308,6 +308,43 @@ fn unsaved(reason: &str) -> String {
     )
 }
 
+/// The selections of the file at `path` (a missing file: none), for an export or an import;
+/// the error is a text for the user.
+pub fn load_file(path: &Path) -> Result<Vec<Selection>, String> {
+    match read(path) {
+        (Some(list), _) => Ok(list),
+        (None, notices) => Err(notices.concat()),
+    }
+}
+
+/// Writes `selections` (at most [`MAX_SELECTIONS`]) to the file at `path`. A file that is there
+/// but cannot be read is not overwritten, and neither is one the next start could not read
+/// back. The error is a text for the user.
+pub fn write_file(path: &Path, selections: &[Selection]) -> Result<(), String> {
+    match crate::config::read_bounded(path, MAX_FILE_BYTES) {
+        Ok(None) => {}
+        Ok(Some(text)) => {
+            if let Err(reason) = parse(&text) {
+                return Err(unsaved(&fill(
+                    tr("the file cannot be read ({reason}); correct or remove it first"),
+                    &[("reason", &reason)],
+                )));
+            }
+        }
+        Err(err) => return Err(unsaved(&err.to_string())),
+    }
+    let text = serialize(selections);
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Err(unsaved(tr(
+            "the selections would make the file larger than 1 MiB",
+        )));
+    }
+    crate::config::write_atomic(path, |file| {
+        std::io::Write::write_all(file, text.as_bytes())
+    })
+    .map_err(|err| unsaved(&err.to_string()))
+}
+
 impl Store {
     /// The store of the file at `path` (`None`: memory only), and notices about the file.
     pub fn open(path: Option<PathBuf>) -> (Self, Vec<String>) {
@@ -355,29 +392,7 @@ impl Store {
     pub fn put(&mut self, list: Vec<Selection>) -> Result<(), String> {
         let list: Vec<Selection> = list.into_iter().take(MAX_SELECTIONS).collect();
         if let Some(path) = self.path.clone() {
-            match crate::config::read_bounded(&path, MAX_FILE_BYTES) {
-                Ok(None) => {}
-                Ok(Some(text)) => {
-                    if let Err(reason) = parse(&text) {
-                        return Err(unsaved(&fill(
-                            tr("the file cannot be read ({reason}); correct or remove it first"),
-                            &[("reason", &reason)],
-                        )));
-                    }
-                }
-                Err(err) => return Err(unsaved(&err.to_string())),
-            }
-            let text = serialize(&list);
-            // Never a file that the next start could not read.
-            if text.len() as u64 > MAX_FILE_BYTES {
-                return Err(unsaved(tr(
-                    "the selections would make the file larger than 1 MiB",
-                )));
-            }
-            crate::config::write_atomic(&path, |file| {
-                std::io::Write::write_all(file, text.as_bytes())
-            })
-            .map_err(|err| unsaved(&err.to_string()))?;
+            write_file(&path, &list)?;
             self.stamp = crate::config::stamp_of(&path);
         }
         self.list = list;

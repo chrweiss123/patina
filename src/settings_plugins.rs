@@ -240,6 +240,10 @@ pub struct ImportInfo {
     pub waiting: usize,
     /// The rights the other device allowed (none of them is granted from this).
     pub granted: BTreeSet<Right>,
+    /// The servers the other device approved (a hint; none is approved from this).
+    pub hosts: BTreeSet<String>,
+    /// The channels the other device let it read.
+    pub reads: BTreeSet<String>,
 }
 
 /// Why no plugin runs at all.
@@ -749,6 +753,22 @@ pub fn allowed_there(rights: &[Right], granted: &BTreeSet<Right>) -> Option<Stri
     })
 }
 
+/// "Servers approved on the other device: …" (or channels, by `template`) for a plugin of an
+/// import: the entries of its manifest (`listed`, in that order) the other device approved;
+/// `None` if it approved none of them. A hint only: nothing is switched on from it.
+pub fn approved_there(
+    listed: &[String],
+    approved: &BTreeSet<String>,
+    template: &str,
+) -> Option<String> {
+    let names: Vec<&str> = listed
+        .iter()
+        .filter(|name| approved.contains(*name))
+        .map(String::as_str)
+        .collect();
+    (!names.is_empty()).then(|| fill(template, &[("names", &names.join(", "))]))
+}
+
 /// One row per right: a switch for the ones this version can grant, a note for the others. With
 /// `servers`, the network right is left out (the servers have the switches); the right to read
 /// channels always is (the channels have them).
@@ -1029,6 +1049,23 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         if let Some(allowed) = allowed_there(&review.rights, &imported.granted) {
             rows.push(muted(allowed));
         }
+        rows.extend(
+            approved_there(
+                &review.hosts,
+                &imported.hosts,
+                tr("Servers approved on the other device: {names}"),
+            )
+            .map(muted),
+        );
+        let reads: Vec<String> = review.reads.iter().map(|row| row.channel.clone()).collect();
+        rows.extend(
+            approved_there(
+                &reads,
+                &imported.reads,
+                tr("Channels approved on the other device: {names}"),
+            )
+            .map(muted),
+        );
         if imported.waiting > 0 {
             rows.push(muted(fill(
                 tr("More plugins from the import wait for your review: {count}"),
@@ -1692,11 +1729,22 @@ mod tests {
         let send = text.find(Right::PaneSend.label()).expect("send");
         assert!(screen < send, "{text}");
         assert!(!text.contains(Right::Palette.label()), "{text}");
+        // Servers and channels: those of the manifest the other device approved, in its order.
+        let listed = ["b.example".to_owned(), "a.example".to_owned()];
+        assert_eq!(approved_there(&listed, &BTreeSet::new(), "{names}"), None);
+        let approved: BTreeSet<String> = ["a.example", "b.example", "c.example"]
+            .map(str::to_owned)
+            .into();
+        assert_eq!(
+            approved_there(&listed, &approved, "Servers: {names}").as_deref(),
+            Some("Servers: b.example, a.example")
+        );
         // The review shows it; nothing is switched on from it.
         let mut info = review(Trust::Unsigned { was_signed: false });
         info.imported = Some(ImportInfo {
             waiting: 2,
             granted: [Right::ScreenRead, Right::PaneSend].into(),
+            ..ImportInfo::default()
         });
         let mut state = State::default();
         state.set_data(Snapshot {
