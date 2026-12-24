@@ -320,6 +320,13 @@ pub fn default_path() -> Option<PathBuf> {
     super::files::config_file(FILE_NAME)
 }
 
+/// The saved host lists of the real file (an unreadable file: none; in tests: none).
+pub fn saved() -> Vec<HostList> {
+    default_path()
+        .and_then(|path| load(&path).ok())
+        .unwrap_or_default()
+}
+
 /// Reads all lists. A missing file means no lists. Lists without a name and
 /// later lists with an already used name are dropped; entries are kept as written
 /// (the source filters invalid ones).
