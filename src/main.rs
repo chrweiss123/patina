@@ -38,6 +38,7 @@ mod group;
 mod group_app;
 mod guard;
 mod hostdialog;
+mod hostedit;
 mod hostlinks;
 mod hosts;
 mod hyperlinks;
@@ -16437,9 +16438,10 @@ mod tests {
         let mut app = app();
         ctrl(&mut app, "l", true);
         app.w.host_dialog.as_ref().unwrap().rebuild();
-        // Editor -> the chosen user mode -> switch -> Cancel (the user field, the list name and
-        // Open are off without "Other user", saving and hosts).
-        for expected in [1, 6, 7] {
+        // Editor -> find -> replace with -> "Only at the end" -> the chosen user mode -> switch
+        // -> Cancel (Undo, Replace, the user field, the list name and Open are off without
+        // something to undo or replace, "Other user", saving and hosts).
+        for expected in [1, 2, 3, 6, 11, 12] {
             named_key(&mut app, Named::Tab, Modifiers::empty());
             app.w.host_dialog.as_ref().unwrap().rebuild();
             assert_eq!(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The "Open hosts" dialog: paste any list of host names, see what was
-//! recognised, optionally save it as a host list and open the hosts.
+//! recognised, find and replace in the host names, optionally save it as a host
+//! list and open the hosts.
 //!
 //! The pure part is [`Form`] (counts, hints, the rules for "Open" and the
 //! request it builds); [`State`] adds the text editor and the view. Opening is
@@ -16,6 +17,7 @@ use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
+use crate::hostedit::{self, Preview, Replace};
 use crate::hosts::lists::{HostList, ListHost, ListUser, MAX_NAME_CHARS};
 use crate::hosts::paste::ParsedHost;
 use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
@@ -44,6 +46,16 @@ const MAX_PREVIEW_HOSTS: usize = 200;
 #[derive(Clone, Debug)]
 pub enum Msg {
     Edit(text_editor::Action),
+    /// The search text of find and replace.
+    Find(String),
+    /// The replacement.
+    ReplaceWith(String),
+    /// "Only at the end".
+    AtEnd(bool),
+    /// Applies find and replace to the list (when every result is valid).
+    ApplyReplace,
+    /// Brings back the list as it was before the last replacement.
+    UndoReplace,
     /// Which user the hosts without their own get.
     UserMode(UserMode),
     /// The "Other user" field.
@@ -141,6 +153,10 @@ impl UserMode {
 pub struct Form {
     text: String,
     parsed: ParsedList,
+    /// The find and replace fields, and what they would change (kept up to date: the view
+    /// is built many times).
+    pub replace: Replace,
+    preview: Preview,
     /// Which user the hosts without their own get.
     pub mode: UserMode,
     /// The "Other user" field (kept while another mode is chosen).
@@ -170,6 +186,42 @@ impl Form {
         if text != self.text {
             self.parsed = hosts::parse_list(&text);
             self.text = text;
+            self.refresh_preview();
+        }
+    }
+
+    /// New find and replace fields (each cut to `hostedit::MAX_FIELD_CHARS`).
+    pub fn set_replace(&mut self, replace: Replace) {
+        self.replace = Replace {
+            find: hostedit::cut_field(replace.find),
+            with: hostedit::cut_field(replace.with),
+            at_end: replace.at_end,
+        };
+        self.refresh_preview();
+    }
+
+    fn refresh_preview(&mut self) {
+        self.preview = hostedit::preview(&self.parsed, &self.replace);
+    }
+
+    /// What find and replace would change.
+    pub fn preview(&self) -> &Preview {
+        &self.preview
+    }
+
+    /// The list text after find and replace, if it can be applied.
+    pub fn replaced_text(&self) -> Option<String> {
+        self.preview
+            .can_apply()
+            .then(|| hostedit::rewritten(&self.parsed, &self.replace))
+    }
+
+    /// "No host changes", "1 host changes" or "N hosts change".
+    pub fn changes_text(&self) -> String {
+        match self.preview.changes.len() {
+            0 => tr("No host changes").to_owned(),
+            1 => tr("1 host changes").to_owned(),
+            count => fill(tr("{count} hosts change"), &[("count", &count.to_string())]),
         }
     }
 
@@ -339,10 +391,14 @@ pub struct State {
     pub editor_id: iced::widget::Id,
     /// The keyboard focus (which control the ring is on); the list editor first.
     pub focus: focus::Ring,
-    /// Widget ids of the two text fields (each dialog its own: a focus change reaches every
+    /// Widget ids of the text fields (each dialog its own: a focus change reaches every
     /// window).
     user_id: iced::widget::Id,
     name_id: iced::widget::Id,
+    find_id: iced::widget::Id,
+    with_id: iced::widget::Id,
+    /// The list text before the last find and replace (until the list is edited).
+    undo: Option<String>,
 }
 
 impl State {
@@ -355,6 +411,9 @@ impl State {
             focus: focus::Ring::starting_at(0),
             user_id: iced::widget::Id::unique(),
             name_id: iced::widget::Id::unique(),
+            find_id: iced::widget::Id::unique(),
+            with_id: iced::widget::Id::unique(),
+            undo: None,
         }
     }
 
@@ -383,6 +442,35 @@ impl State {
                 self.content.perform(action);
                 if edit {
                     self.form.set_text(self.content.text());
+                    self.undo = None;
+                }
+            }
+            Msg::Find(find) => self.form.set_replace(Replace {
+                find,
+                ..self.form.replace.clone()
+            }),
+            Msg::ReplaceWith(with) => self.form.set_replace(Replace {
+                with,
+                ..self.form.replace.clone()
+            }),
+            Msg::AtEnd(at_end) => self.form.set_replace(Replace {
+                at_end,
+                ..self.form.replace.clone()
+            }),
+            Msg::ApplyReplace => {
+                if let Some(text) = self.form.replaced_text() {
+                    self.undo = Some(self.form.text.clone());
+                    self.set_list(text);
+                    // Both fields are emptied: a second Enter cannot append twice.
+                    self.form.set_replace(Replace {
+                        at_end: self.form.replace.at_end,
+                        ..Replace::default()
+                    });
+                }
+            }
+            Msg::UndoReplace => {
+                if let Some(text) = self.undo.take() {
+                    self.set_list(text);
                 }
             }
             Msg::UserMode(mode) => self.form.mode = mode,
@@ -397,6 +485,17 @@ impl State {
             }
         }
         Outcome::Nothing
+    }
+
+    /// Puts `text` into the list editor (and the form).
+    fn set_list(&mut self, text: String) {
+        self.content = text_editor::Content::with_text(&text);
+        self.form.set_text(text);
+    }
+
+    /// Whether "Undo" has something to bring back.
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
     }
 
     /// Feeds a key to the keyboard focus (Tab, Shift+Tab, Enter and Space on the buttons and the
@@ -537,33 +636,132 @@ impl State {
             Spec::text(self.editor_id.clone()),
             dim::scaled(10.0),
         );
-        column![overlay::section_label(tr("Pasted list")), editor]
-            .spacing(dim::space_m())
-            .width(Length::FillPortion(1))
-            .into()
+        column![
+            overlay::section_label(tr("Pasted list")),
+            editor,
+            self.replace_block()
+        ]
+        .spacing(dim::space_m())
+        .width(Length::FillPortion(1))
+        .into()
     }
 
-    /// Right: chips with the counts, the recognised hosts, the user and list name fields.
-    fn recognised_column(&self) -> Element<'_, Msg> {
+    /// Under the editor: find and replace over the host names.
+    fn replace_block(&self) -> Element<'_, Msg> {
+        let replace = &self.form.replace;
+        let field =
+            |placeholder: &str, value: &str, id: &iced::widget::Id, on: fn(String) -> Msg| {
+                let input = text_input(placeholder, value)
+                    .id(id.clone())
+                    .on_input(on)
+                    .on_submit(Msg::ApplyReplace)
+                    .size(dim::font_ui())
+                    .padding(dim::scaled(8.0))
+                    .width(Length::FillPortion(1))
+                    .style(overlay::input_style(dim::radius_button()));
+                focus::control(input, Spec::text(id.clone()), dim::radius_button())
+            };
+        let find_placeholder = if replace.at_end {
+            tr("Find (empty: append)")
+        } else {
+            tr("Find")
+        };
+        let fields = row![
+            field(find_placeholder, &replace.find, &self.find_id, Msg::Find),
+            field(
+                tr("Replace with"),
+                &replace.with,
+                &self.with_id,
+                Msg::ReplaceWith
+            ),
+        ]
+        .spacing(dim::scaled(8.0));
+        let at_end = focus::control(
+            overlay::switch(replace.at_end, tr("Only at the end"), Msg::AtEnd),
+            Spec::press(Some(Msg::AtEnd(!replace.at_end))),
+            dim::scaled(10.0),
+        );
+        let undo_message = self.can_undo().then_some(Msg::UndoReplace);
+        let undo = focus::control(
+            overlay::action(tr("Undo"), ButtonKind::Secondary, undo_message.clone()),
+            Spec::press(undo_message),
+            dim::radius_button_large(),
+        );
+        let apply_message = self.form.preview().can_apply().then_some(Msg::ApplyReplace);
+        let apply = focus::control(
+            overlay::action(tr("Replace"), ButtonKind::Primary, apply_message.clone()),
+            Spec::press(apply_message),
+            dim::radius_button_large(),
+        );
+        let buttons = row![at_end, space::horizontal(), undo, apply]
+            .spacing(dim::space_m())
+            .align_y(iced::Alignment::Center);
+        let mut block = column![
+            overlay::section_label(tr("Find and replace")),
+            fields,
+            buttons
+        ]
+        .spacing(dim::space_s());
+        if replace.is_active() {
+            block = block.push(overlay::hint(tr(
+                "Replace writes the list one entry per line; comments are removed.",
+            )));
+        }
+        block.into()
+    }
+
+    /// The rows of the right column while find and replace is active: each host that
+    /// changes, before → after (results that are no host name marked).
+    fn change_lines(&self) -> Vec<Element<'_, Msg>> {
+        let t = theme::tokens();
+        let changes = &self.form.preview().changes;
+        let mut lines: Vec<Element<'_, Msg>> = changes
+            .iter()
+            .take(hostedit::MAX_PREVIEW_ROWS)
+            .map(|change| {
+                let (after, color) = if change.valid {
+                    (change.after.clone(), t.text_icon)
+                } else {
+                    (
+                        fill(
+                            tr("{host} (not valid)"),
+                            &[("host", &hosts::printable_max(&change.after, 64))],
+                        ),
+                        t.live_text,
+                    )
+                };
+                let line = |content: String, color| {
+                    text(content)
+                        .size(dim::font_small())
+                        .font(fonts::TERMINAL_FONT)
+                        .color(color)
+                };
+                row![
+                    line(change.before.clone(), t.text_secondary),
+                    line("→".to_owned(), t.text_tertiary),
+                    line(after, color),
+                ]
+                .spacing(dim::space_s())
+                .into()
+            })
+            .collect();
+        if changes.len() > hostedit::MAX_PREVIEW_ROWS {
+            lines.push(overlay::hint(fill(
+                tr("and {count} more"),
+                &[(
+                    "count",
+                    &(changes.len() - hostedit::MAX_PREVIEW_ROWS).to_string(),
+                )],
+            )));
+        }
+        lines
+    }
+
+    /// The rows of the right column: the recognised hosts as typed, then the invalid entries.
+    fn recognised_lines(&self) -> Vec<Element<'_, Msg>> {
         let t = theme::tokens();
         let form = &self.form;
         let valid = form.parsed.valid.len();
-        let mut chips: Vec<Element<'_, Msg>> = vec![overlay::chip(
-            form.count_text(),
-            if valid > 0 {
-                PillKind::Verdigris
-            } else {
-                PillKind::Neutral
-            },
-        )];
-        let invalid = form.parsed.invalid.len();
-        if invalid > 0 {
-            chips.push(overlay::chip(
-                fill(tr("{count} invalid"), &[("count", &invalid.to_string())]),
-                PillKind::Live,
-            ));
-        }
-
         let mut lines: Vec<Element<'_, Msg>> = form
             .parsed
             .valid
@@ -590,6 +788,56 @@ impl State {
         if let Some(invalid) = form.invalid_text() {
             lines.push(overlay::hint_colored(invalid, t.live_text));
         }
+        lines
+    }
+
+    /// Right: chips with the counts, the recognised hosts (or what find and replace would
+    /// change), the user and list name fields.
+    fn recognised_column(&self) -> Element<'_, Msg> {
+        let t = theme::tokens();
+        let form = &self.form;
+        let valid = form.parsed.valid.len();
+        let mut chips: Vec<Element<'_, Msg>> = vec![overlay::chip(
+            form.count_text(),
+            if valid > 0 {
+                PillKind::Verdigris
+            } else {
+                PillKind::Neutral
+            },
+        )];
+        let invalid = form.parsed.invalid.len();
+        let replacing = form.replace.is_active();
+        if replacing {
+            let changes = form.preview().changes.len();
+            chips.push(overlay::chip(
+                form.changes_text(),
+                if changes > 0 {
+                    PillKind::Verdigris
+                } else {
+                    PillKind::Neutral
+                },
+            ));
+            if form.preview().invalid > 0 {
+                chips.push(overlay::chip(
+                    fill(
+                        tr("{count} would not be valid"),
+                        &[("count", &form.preview().invalid.to_string())],
+                    ),
+                    PillKind::Live,
+                ));
+            }
+        } else if invalid > 0 {
+            chips.push(overlay::chip(
+                fill(tr("{count} invalid"), &[("count", &invalid.to_string())]),
+                PillKind::Live,
+            ));
+        }
+
+        let lines = if replacing {
+            self.change_lines()
+        } else {
+            self.recognised_lines()
+        };
         let preview = overlay::inset(
             scrollable(column(lines).spacing(dim::space_s()).width(Length::Fill))
                 .direction(theme::scroll_vertical())
@@ -599,6 +847,11 @@ impl State {
         .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fill)
         .height(Length::Fill);
+        let section = if replacing {
+            tr("Preview")
+        } else {
+            tr("Recognized")
+        };
 
         // The user for the hosts without their own: none, the own login name, or the field.
         let other = form.mode == UserMode::Other;
@@ -658,7 +911,7 @@ impl State {
         }
 
         column![
-            overlay::section_label(tr("Recognized")),
+            overlay::section_label(section),
             row(chips).spacing(dim::space_s()).wrap(),
             preview,
             overlay::labeled(tr("User"), user_block),
@@ -1052,30 +1305,43 @@ mod tests {
         (message, state.focus.current())
     }
 
-    // The ring: 0 editor, 1–3 the user modes (one stop), 4 the "Other user" field, 5 the list
-    // name, 6 the switch, 7 Cancel, 8 Open, 9 close.
-    const SWITCH: usize = 6;
-    const CANCEL: usize = 7;
-    const OPEN: usize = 8;
-    const CLOSE: usize = 9;
+    // The ring: 0 editor, 1 find, 2 replace with, 3 "Only at the end", 4 Undo, 5 Replace,
+    // 6–8 the user modes (one stop), 9 the "Other user" field, 10 the list name, 11 the switch,
+    // 12 Cancel, 13 Open, 14 close.
+    const AT_END: usize = 3;
+    const UNDO: usize = 4;
+    const REPLACE: usize = 5;
+    const MODES: usize = 6;
+    const USER: usize = 9;
+    const NAME: usize = 10;
+    const SWITCH: usize = 11;
+    const CANCEL: usize = 12;
+    const OPEN: usize = 13;
+    const CLOSE: usize = 14;
 
     #[test]
     fn tab_goes_through_the_fields_the_switch_and_the_buttons_and_wraps() {
         let mut state = State::new(Vec::new());
         state.rebuild();
         let slots = focus::slots(Scope::HostDialog);
-        assert_eq!(slots.len(), 10);
+        assert_eq!(slots.len(), 15);
         assert_eq!(slots[0].kind, focus::Kind::Text);
         assert_eq!(slots[0].text, Some(state.editor_id.clone()));
-        assert!(slots[1..4]
+        assert_eq!(slots[1].text, Some(state.find_id.clone()));
+        assert_eq!(slots[2].text, Some(state.with_id.clone()));
+        assert!(
+            !slots[UNDO].enabled && !slots[REPLACE].enabled,
+            "nothing to undo or replace"
+        );
+        assert!(slots[MODES..MODES + 3]
             .iter()
             .all(|slot| slot.kind == focus::Kind::Radio));
         assert!(
-            !slots[4].enabled,
+            !slots[USER].enabled,
             "the user field is inert without 'Other user'"
         );
         assert!(
-            !slots[5].enabled,
+            !slots[NAME].enabled,
             "the list name is inert without 'Save as host list'"
         );
         assert!(!slots[OPEN].enabled, "Open needs hosts");
@@ -1085,12 +1351,12 @@ mod tests {
             "the list editor has the focus when the dialog opens"
         );
 
-        let order: Vec<_> = (0..4)
+        let order: Vec<_> = (0..7)
             .map(|_| tab(&mut state, Modifiers::empty()).1.unwrap())
             .collect();
         assert_eq!(
             order,
-            [1, SWITCH, CANCEL, CLOSE],
+            [1, 2, AT_END, MODES, SWITCH, CANCEL, CLOSE],
             "disabled controls and the other modes are skipped"
         );
         assert_eq!(tab(&mut state, Modifiers::empty()).1, Some(0), "wraps");
@@ -1100,27 +1366,106 @@ mod tests {
             "Shift+Tab goes backwards"
         );
 
-        // With hosts, "Other user" and 'Save' on, everything can be reached.
+        // With hosts, something to replace and undo, "Other user" and 'Save' on, everything
+        // can be reached.
+        state.form.set_text("web01 web02".to_owned());
+        let _ = state.update(Msg::Find("web".to_owned()));
+        let _ = state.update(Msg::ReplaceWith("app".to_owned()));
+        let _ = state.update(Msg::ApplyReplace);
+        let _ = state.update(Msg::Find("app".to_owned()));
         let _ = state.update(Msg::UserMode(UserMode::Other));
         let _ = state.update(Msg::User("root".to_owned()));
         let _ = state.update(Msg::Save(true));
         let _ = state.update(Msg::Name("My list".to_owned()));
-        state.form.set_text("web01 web02".to_owned());
         state.rebuild();
         let slots = focus::slots(Scope::HostDialog);
         assert!(slots.iter().all(|slot| slot.enabled));
         state.focus.reset();
-        let order: Vec<_> = (0..8)
+        let order: Vec<_> = (0..13)
             .map(|_| tab(&mut state, Modifiers::empty()).1.unwrap())
             .collect();
-        assert_eq!(order, [0, 3, 4, 5, SWITCH, CANCEL, OPEN, CLOSE]);
+        assert_eq!(
+            order,
+            [
+                0,
+                1,
+                2,
+                AT_END,
+                UNDO,
+                REPLACE,
+                MODES + 2,
+                USER,
+                NAME,
+                SWITCH,
+                CANCEL,
+                OPEN,
+                CLOSE
+            ]
+        );
+    }
+
+    #[test]
+    fn find_and_replace_previews_applies_and_undoes() {
+        let mut state = State::new(Vec::new());
+        state.set_list("web01 # main\nroot@WEB02 db1 -bad".to_owned());
+        // The preview follows the fields.
+        let _ = state.update(Msg::Find("web".into()));
+        assert_eq!(state.form.preview().changes.len(), 2);
+        assert_eq!(state.form.changes_text(), "2 hosts change");
+        let _ = state.update(Msg::ReplaceWith("-app".into()));
+        assert_eq!(state.form.preview().invalid, 2);
+        // Refused while a result would not be valid, or nothing changes.
+        let before = state.form.text.clone();
+        let _ = state.update(Msg::ApplyReplace);
+        assert_eq!(state.form.text, before);
+        assert!(!state.can_undo());
+        let _ = state.update(Msg::Find("nothing".into()));
+        assert_eq!(state.form.changes_text(), "No host changes");
+        let _ = state.update(Msg::ApplyReplace);
+        assert_eq!(state.form.text, before);
+        // Applied (Enter in a field sends the same message): fields emptied, Undo possible.
+        let _ = state.update(Msg::Find("WEB".into()));
+        let _ = state.update(Msg::ReplaceWith("app".into()));
+        assert_eq!(state.form.changes_text(), "2 hosts change");
+        let _ = state.update(Msg::ApplyReplace);
+        assert_eq!(state.form.text, "app01\nroot@app02\ndb1\n-bad");
+        assert_eq!(state.content.text().trim_end(), state.form.text);
+        assert_eq!(state.form.replace, Replace::default());
+        assert!(state.can_undo());
+        let _ = state.update(Msg::UndoReplace);
+        assert_eq!(state.form.text, before);
+        assert!(!state.can_undo());
+        // Appending with "only at the end"; the switch stays, a second Enter does nothing.
+        let _ = state.update(Msg::AtEnd(true));
+        let _ = state.update(Msg::ReplaceWith(".lan".into()));
+        assert_eq!(state.form.changes_text(), "3 hosts change");
+        let _ = state.update(Msg::ApplyReplace);
+        assert_eq!(state.form.text, "web01.lan\nroot@WEB02.lan\ndb1.lan\n-bad");
+        assert!(state.form.replace.at_end);
+        let _ = state.update(Msg::ApplyReplace);
+        assert_eq!(state.form.text, "web01.lan\nroot@WEB02.lan\ndb1.lan\n-bad");
+        // Editing the list forgets what Undo would bring back.
+        assert!(state.can_undo());
+        let typed = text_editor::Action::Edit(text_editor::Edit::Insert('x'));
+        let _ = state.update(Msg::Edit(typed));
+        assert!(!state.can_undo());
+        // New duplicates show in the count.
+        state.set_list("web01.a web01.b".to_owned());
+        let _ = state.update(Msg::Find(".a".into()));
+        let _ = state.update(Msg::ApplyReplace);
+        let _ = state.update(Msg::Find(".b".into()));
+        let _ = state.update(Msg::ApplyReplace);
+        assert_eq!(state.form.count_text(), "1 of 2 unique");
+        // Long input is cut.
+        let _ = state.update(Msg::Find("y".repeat(400)));
+        assert_eq!(state.form.replace.find.len(), hostedit::MAX_FIELD_CHARS);
     }
 
     #[test]
     fn the_arrow_keys_choose_the_user_mode() {
         let mut state = State::new(Vec::new());
         state.rebuild();
-        state.focus.set(1, &focus::slots(Scope::HostDialog));
+        state.focus.set(MODES, &focus::slots(Scope::HostDialog));
         let (message, _) = state.key(&Key::Named(Named::ArrowRight), Modifiers::empty());
         let Some(message) = message else {
             panic!("the arrow chooses the next mode")
@@ -1178,6 +1523,11 @@ mod tests {
                     let mut state = State::new(Vec::new());
                     state.form.set_text("web01, -bad web01".to_owned());
                     state.form.mode = UserMode::Other;
+                    if scale == 200 {
+                        // With the preview of find and replace (one result not valid).
+                        let _ = state.update(Msg::Find("0".into()));
+                        let _ = state.update(Msg::ReplaceWith("..".into()));
+                    }
                     state.rebuild();
                     let slots = focus::slots(Scope::HostDialog);
                     for index in 0..slots.len() {
@@ -1194,6 +1544,8 @@ mod tests {
         for mode in [UserMode::None, UserMode::Own, UserMode::Other] {
             let mut state = State::new(Vec::new());
             state.form.mode = mode;
+            state.set_list("web01 web02".to_owned());
+            let _ = state.update(Msg::Find("web".into()));
             state.rebuild();
             let _ = state.view(1.0);
         }

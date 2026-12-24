@@ -1,0 +1,3 @@
+web	app	0
+web01 root@WEB02 db1 -bad # comment
+[::1] web03.lan

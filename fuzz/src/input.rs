@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::cleantext;
 use crate::copyfmt;
+use crate::hostedit;
 use crate::hostlinks;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::hyperlinks::{self, Verdict};
@@ -74,6 +75,18 @@ pub fn host_list(data: &[u8]) {
         );
     }
 
+    // Find and replace in the dialog: the first line is `find<TAB>with<TAB>flag` (`1` = only
+    // at the end), the rest is the list.
+    if let Some((first, list_text)) = text.split_once('\n') {
+        let mut fields = first.split('\t');
+        let replace = hostedit::Replace {
+            find: hostedit::cut_field(fields.next().unwrap_or("").to_owned()),
+            with: hostedit::cut_field(fields.next().unwrap_or("").to_owned()),
+            at_end: fields.next() == Some("1"),
+        };
+        check_replace(&hosts::parse_list(list_text), &replace);
+    }
+
     // A command line: arguments split at NUL (as in /proc/<pid>/cmdline) or else at white space.
     let argv: Vec<String> = if text.contains('\0') {
         text.split('\0').map(str::to_owned).collect()
@@ -82,6 +95,43 @@ pub fn host_list(data: &[u8]) {
     };
     if let Some((host, user)) = hosts::ssh_destination(&argv) {
         check_host(&host, user.as_deref());
+    }
+}
+
+/// Find and replace promises: valid results only where marked so, bounded results, and an
+/// applied replacement keeps the invalid entries and adds no host.
+fn check_replace(list: &hosts::ParsedList, replace: &hostedit::Replace) {
+    let preview = hostedit::preview(list, replace);
+    for change in &preview.changes {
+        assert_eq!(
+            change.valid,
+            hosts::validate_host(&change.after),
+            "{change:?}"
+        );
+        assert!(
+            change.after.len() <= 254,
+            "a result grew without bound: {change:?}"
+        );
+        assert!(change.index < list.valid.len());
+    }
+    assert_eq!(
+        preview.invalid,
+        preview
+            .changes
+            .iter()
+            .filter(|change| !change.valid)
+            .count()
+    );
+    if !preview.can_apply() {
+        return;
+    }
+    let again = hosts::parse_list(&hostedit::rewritten(list, replace));
+    assert_eq!(again.invalid, list.invalid, "invalid entries changed");
+    assert!(again.valid.len() <= list.valid.len(), "hosts were added");
+    let mut seen = std::collections::HashSet::new();
+    for host in &again.valid {
+        check_host(&host.host, host.user.as_deref());
+        assert!(seen.insert((hosts::host_key(&host.host), host.user.clone())));
     }
 }
 
