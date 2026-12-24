@@ -84,6 +84,8 @@ pub enum Msg {
     /// Warn and critical threshold of an item.
     Threshold(String, f32, f32),
     Text(Field, String),
+    /// Count tun/tap and WireGuard interfaces as VPN whatever their name.
+    VpnByType(bool),
     /// Timer while a text edit waits to be applied.
     Tick(Instant),
 }
@@ -211,6 +213,7 @@ impl State {
             Msg::Show(id, on) => change(&|m| show(m, &id, on), self),
             Msg::Move(id, up) => change(&|m| move_item(m, &id, up), self),
             Msg::Threshold(id, warn, crit) => change(&|m| set_threshold(m, &id, warn, crit), self),
+            Msg::VpnByType(on) => change(&|m| m.vpn_by_type = on, self),
             Msg::Text(field, text) => {
                 if let Some(slot) = Field::ALL
                     .iter()
@@ -328,7 +331,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     {
         sections.push(thresholds_section(meter));
     }
-    sections.push(sources_section(state));
+    sections.push(sources_section(state, meter));
     sections.push(muted(
         tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
             .to_owned(),
@@ -558,7 +561,7 @@ fn thresholds_section(meter: &MeterSettings) -> Element<'_, Message> {
     section(Some(tr("Thresholds")), rows)
 }
 
-fn sources_section(state: &State) -> Element<'_, Message> {
+fn sources_section<'a>(state: &'a State, meter: &MeterSettings) -> Element<'a, Message> {
     let text_field = |field: Field, placeholder: &str| {
         let index = Field::ALL.iter().position(|f| *f == field).unwrap_or(0);
         field_of(field, placeholder, &state.texts[index])
@@ -618,6 +621,11 @@ fn sources_section(state: &State) -> Element<'_, Message> {
                 tr("VPN interfaces").to_owned(),
                 hint(Field::Vpn, tr("Patterns with * and ?, separated by commas, e.g. vpn* for NetworkManager VPNs (openconnect, AnyConnect). The VPN counts as connected while one of them is up.").to_owned()),
                 text_field(Field::Vpn, "cscotun*, tun*, vpn*, wg*"),
+            ),
+            setting(
+                tr("Detect tunnels by type").to_owned(),
+                Some(tr("Also counts tun/tap and WireGuard interfaces as VPN, whatever their name. tap devices on a bridge (virtual machines) are left out.").to_owned()),
+                switch_with(meter.vpn_by_type, |on| msg(Msg::VpnByType(on))),
             ),
             setting(
                 tr("Network interfaces").to_owned(),
@@ -686,6 +694,9 @@ mod tests {
         assert_eq!(settings.meter.interval_ms, 500, "limited");
         settings = apply(&mut state, Msg::Clock(ClockZone::Local), &settings);
         assert_eq!(settings.meter.clock, ClockZone::Local);
+        settings = apply(&mut state, Msg::VpnByType(false), &settings);
+        assert!(!settings.meter.vpn_by_type);
+        assert_eq!(state.update(Msg::VpnByType(false), &settings), None);
         settings = apply(&mut state, Msg::Show("temp".into(), true), &settings);
         assert_eq!(
             settings.meter.items.last().map(String::as_str),
@@ -758,6 +769,21 @@ mod tests {
         outside.meter.mount = "/home".into();
         state.settings_reloaded(&outside);
         assert_eq!(state.texts[3], "/home");
+    }
+
+    #[test]
+    fn every_text_is_translated() {
+        use crate::i18n::tests::{has_german, join_call_lines};
+        for source in [
+            include_str!("settings_meter.rs"),
+            include_str!("meter/vpn.rs"),
+        ] {
+            let source = join_call_lines(source);
+            for part in source.split("tr(\"").skip(1) {
+                let key = &part[..part.find('"').expect("closing quote")];
+                assert!(has_german(key), "missing German text: {key}");
+            }
+        }
     }
 
     #[test]

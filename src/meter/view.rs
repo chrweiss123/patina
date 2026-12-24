@@ -21,7 +21,8 @@ const MONO_EM: f32 = 0.6;
 /// The most characters of the item's number.
 pub fn max_chars(item: Item) -> usize {
     match item {
-        Item::Vpn | Item::Uptime => 6,
+        Item::Vpn => 8,
+        Item::Uptime => 6,
         Item::Clock | Item::ClockOther => 5,
         Item::Ssh => 3,
         _ => 4,
@@ -199,6 +200,9 @@ pub fn tooltip(readings: &Readings, items: &[Item]) -> String {
         .iter()
         .filter_map(|item| readings.get(*item))
         .map(|shown| {
+            if let Some(tunnels) = vpn_tunnels(shown) {
+                return format!("{}: {tunnels}", label(shown.item));
+            }
             let mut line = format!("{}: {}", label(shown.item), shown.text);
             if let Some(second) = &shown.second {
                 match shown.item {
@@ -218,6 +222,13 @@ pub fn tooltip(readings: &Readings, items: &[Item]) -> String {
     }
     lines.push(tr("Click for details").to_owned());
     lines.join("\n")
+}
+
+/// The tunnels of a connected VPN item (`Firma (wg0) ✓, tun0`): the tooltip and the card show
+/// them alone, as the header's name is among them. `None` for other items and while off.
+pub fn vpn_tunnels(shown: &Shown) -> Option<&str> {
+    (shown.item == Item::Vpn && shown.on == Some(true) && !shown.detail.is_empty())
+        .then_some(shown.detail.as_str())
 }
 
 fn number<'a, M: 'a>(value: String, chars: usize, color: Color) -> Element<'a, M> {
@@ -466,5 +477,26 @@ mod tests {
         assert!(tooltip(&Readings::default(), &[Item::Cpu]).starts_with("CPU\n"));
         let wlan = Item::from_id("net:wlan0").unwrap();
         assert_eq!(label(wlan), "Network wlan0");
+    }
+
+    #[test]
+    fn the_vpn_line_names_the_interfaces() {
+        let mut vpn = Shown::new(Item::Vpn, "wg0");
+        vpn.on = Some(true);
+        vpn.detail = "wg0 ✓, tun0".to_owned();
+        let readings = Readings {
+            items: vec![vpn.clone()],
+        };
+        assert!(
+            tooltip(&readings, &[Item::Vpn]).starts_with("VPN: wg0 ✓, tun0\n"),
+            "connected: the tunnels without the header text again"
+        );
+        let mut off = Shown::new(Item::Vpn, "off");
+        off.on = Some(false);
+        off.detail = "tun0".to_owned();
+        let readings = Readings { items: vec![off] };
+        assert!(tooltip(&readings, &[Item::Vpn]).starts_with("VPN: off (tun0)\n"));
+        assert_eq!(vpn_tunnels(&vpn), Some("wg0 ✓, tun0"));
+        assert_eq!(vpn_tunnels(&Shown::new(Item::Cpu, "3%")), None);
     }
 }

@@ -20,6 +20,7 @@ use iced::futures::Stream;
 use super::fs::{Fs, RealFs, MAX_ENTRIES, MAX_READ};
 use super::history::Ring;
 use super::sample::{self, CpuTimes};
+use super::vpn;
 use super::{CardData, Item, Plan, Proc, Readings, Shown, Slot, Snapshot};
 
 /// Sources read less often than every sample.
@@ -450,7 +451,7 @@ impl Sampler {
                 shown.second = Some(sample::fmt_bytes(tx));
                 shown
             }
-            Item::Vpn => vpn(fs, &plan.vpn_globs),
+            Item::Vpn => vpn::shown(&vpn::detect(fs, &plan.vpn_globs, plan.vpn_by_type)),
             Item::Disk => self.disk_rate(fs, raw),
             Item::DiskFill => {
                 let due = self
@@ -823,42 +824,6 @@ fn parse_back(shown: &Shown) -> Option<(f32, Option<f32>)> {
     };
     let first = bytes(&shown.text)?;
     Some((first, shown.second.as_deref().and_then(bytes)))
-}
-
-/// The VPN state: the interfaces matching the patterns, connected first.
-fn vpn(fs: &dyn Fs, globs: &[String]) -> Shown {
-    let mut names: Vec<String> = fs
-        .list("/sys/class/net")
-        .into_iter()
-        .filter(|name| globs.iter().any(|g| crate::guard::glob_match(g, name)))
-        .collect();
-    names.sort();
-    let mut up = Vec::new();
-    let mut down = Vec::new();
-    for name in names {
-        let dir = format!("/sys/class/net/{name}");
-        let flags = fs.read(&format!("{dir}/flags"), SMALL).unwrap_or_default();
-        let state = fs
-            .read(&format!("{dir}/operstate"), SMALL)
-            .unwrap_or_default();
-        if sample::vpn_up(&flags, &state) {
-            up.push(name);
-        } else {
-            down.push(name);
-        }
-    }
-    let mut shown = match up.first() {
-        Some(name) => Shown::new(Item::Vpn, name.chars().take(6).collect::<String>()),
-        None => Shown::new(Item::Vpn, "off"),
-    };
-    shown.on = Some(!up.is_empty());
-    shown.detail = up
-        .iter()
-        .map(|name| format!("{name} ✓"))
-        .chain(down.iter().cloned())
-        .collect::<Vec<_>>()
-        .join(", ");
-    shown
 }
 
 fn read_batteries(fs: &dyn Fs, dirs: &[String]) -> Option<sample::Battery> {

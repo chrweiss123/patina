@@ -15,6 +15,7 @@ pub mod history;
 pub mod nvml;
 pub mod sample;
 pub mod view;
+pub mod vpn;
 
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -259,6 +260,8 @@ pub fn items(settings: &MeterSettings) -> Vec<Item> {
 pub struct Plan {
     pub items: Vec<Item>,
     pub vpn_globs: Vec<String>,
+    /// Tunnels count by their type too (WireGuard, tun, tap), whatever their name.
+    pub vpn_by_type: bool,
     pub net_globs: Vec<String>,
     /// Empty: all physical disks.
     pub disk: String,
@@ -277,6 +280,7 @@ impl Plan {
         Self {
             items: items(settings),
             vpn_globs: settings.vpn_interfaces.clone(),
+            vpn_by_type: settings.vpn_by_type,
             net_globs: settings.net_interfaces.clone(),
             disk: settings.disk_device.clone(),
             mount: settings.mount.clone(),

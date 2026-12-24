@@ -226,6 +226,8 @@ pub struct MeterSettings {
     pub clock: crate::clock::ClockZone,
     /// Patterns (`*`, `?`) of the interfaces that count as VPN.
     pub vpn_interfaces: Vec<String>,
+    /// Also count tun/tap and WireGuard interfaces as VPN, whatever their name.
+    pub vpn_by_type: bool,
     /// Patterns of the interfaces the network value adds up (empty: the physical ones).
     pub net_interfaces: Vec<String>,
     /// The disk of the disk rate (`nvme0n1`; empty: all physical disks).
@@ -270,6 +272,7 @@ impl Default for MeterSettings {
             items: crate::meter::DEFAULT_ITEMS.map(String::from).to_vec(),
             clock: crate::clock::ClockZone::Utc,
             vpn_interfaces: DEFAULT_VPN_INTERFACES.map(String::from).to_vec(),
+            vpn_by_type: true,
             net_interfaces: Vec::new(),
             disk_device: String::new(),
             mount: "/".to_owned(),
@@ -1838,6 +1841,11 @@ impl Reader<'_> {
                 self.out.meter.clock = zone;
                 true
             }
+            "vpn_by_type" => {
+                let on = self.boolean(name, &value, base.vpn_by_type);
+                self.out.meter.vpn_by_type = on;
+                true
+            }
             "vpn_interfaces" | "net_interfaces" => {
                 let fallback = if key == "vpn_interfaces" {
                     base.vpn_interfaces.clone()
@@ -2414,6 +2422,7 @@ pub fn serialize(settings: &Settings) -> String {
         "vpn_interfaces = {}\n",
         array(&meter.vpn_interfaces)
     ));
+    out.push_str(&format!("vpn_by_type = {}\n", meter.vpn_by_type));
     out.push_str(&format!(
         "net_interfaces = {}\n",
         array(&meter.net_interfaces)
@@ -3596,12 +3605,13 @@ mod tests {
             ["cpu", "load1", "ram", "net", "vpn", "clock"]
         );
         assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "vpn*", "wg*"]);
+        assert!(defaults.vpn_by_type);
         assert_eq!(defaults.clock, crate::clock::ClockZone::Utc);
         assert_eq!(defaults.mount, "/");
         assert_eq!(parse("").settings.meter, defaults);
         let report = parse(
             "[meter]\nenabled = true\ninterval_ms = 500\nitems = [\"ram\", \"net:wlan0\", \"ram\", \"clock_other\"]\n\
-             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
+             clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nvpn_by_type = false\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
              mount = \"/home\"\ntemp_sensor = \"coretemp/Package id 0\"\ngpu_card = \"card1\"\n\
              thresholds = [\"cpu=60,85\", \"battery=25,10\"]\n",
         );
@@ -3616,6 +3626,7 @@ mod tests {
         );
         assert_eq!(meter.clock, crate::clock::ClockZone::Local);
         assert_eq!(meter.vpn_interfaces, ["wg*"]);
+        assert!(!meter.vpn_by_type);
         assert_eq!(meter.net_interfaces, ["en*"]);
         assert_eq!(
             (meter.disk_device.as_str(), meter.mount.as_str()),
@@ -3637,7 +3648,7 @@ mod tests {
         // Out of range, unknown and wrong values: one notice each, the rest is kept.
         let report = parse(
             "[meter]\ninterval_ms = 10\nitems = [\"cpu\", \"bogus\"]\nclock = \"mars\"\nmount = \"relative\"\n\
-             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nwhat = 1\n",
+             thresholds = [\"net=1,2\", \"cpu=x\", \"ram=50,60\"]\nvpn_interfaces = 3\nvpn_by_type = \"yes\"\nwhat = 1\n",
         );
         let meter = &report.settings.meter;
         assert_eq!(meter.interval_ms, 500);
@@ -3646,8 +3657,13 @@ mod tests {
         assert_eq!(meter.mount, "/");
         assert_eq!(meter.thresholds, vec![("ram".to_owned(), 50.0, 60.0)]);
         assert_eq!(meter.vpn_interfaces, defaults.vpn_interfaces);
-        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, what.
-        assert_eq!(report.notices.len(), 8, "{:?}", report.notices);
+        assert!(meter.vpn_by_type, "a wrong type keeps the default");
+        // interval, bogus, clock, mount, net=…, cpu=x, vpn_interfaces, vpn_by_type, what.
+        assert_eq!(report.notices.len(), 9, "{:?}", report.notices);
+        assert!(report
+            .notices
+            .iter()
+            .any(|n| n.contains("meter.vpn_by_type")));
         assert!(report.notices.iter().any(|n| n.contains("meter.what")));
         // Too many patterns are cut.
         let many: Vec<String> = (0..20).map(|i| format!("\"tun{i}\"")).collect();

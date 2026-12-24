@@ -1,0 +1,3 @@
+
+DEVTYPE=wireguard
+0x1001 wg0 office tun0 vnet0 eth0
