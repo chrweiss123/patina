@@ -169,7 +169,7 @@ use search::{SearchMsg, SearchState};
 use session::{sanitize_title, GridSize, PaneId, Session};
 use titlebar::{Bar, TabId, TabLabel};
 use view::{measure_cell, CellMetrics, Selecting, TerminalView, ViewEvent};
-use windows::{all_tabs_mut, in_window, WinKey};
+use windows::{all_tabs_mut, all_windows_mut, in_window, WinKey};
 
 const APP_TITLE: &str = "Patina";
 /// Window icon (256 px), embedded in the binary.
@@ -2772,7 +2772,7 @@ impl App {
             }
             Message::AnimTick => {
                 let now = Instant::now();
-                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                for win in self.windows_mut() {
                     win.anims.prune(now);
                 }
                 return Task::none();
@@ -2828,7 +2828,7 @@ impl App {
             Message::SearchTick => {
                 let now = Instant::now();
                 // Only the tabs that are shown are searched (the others catch up in `tab_shown`).
-                for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+                for win in self.windows_mut() {
                     let Some(tab) = win.tabs.get_mut(win.active) else {
                         continue;
                     };
@@ -4805,7 +4805,7 @@ impl App {
         let snippets = &self.settings.snippets;
         self.snippet_values
             .retain(|name, _| snippets.get(name).is_some());
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in all_windows_mut(&mut self.w, &mut self.parked) {
             let changed = win.snippet_card.as_ref().is_some_and(|card| {
                 snippets
                     .get(&card.snippet.name)
@@ -6192,7 +6192,7 @@ impl App {
         let metrics = self.metrics;
         let now = Instant::now();
         let mut ended = Vec::new();
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             let active = win.active;
             for (index, tab) in win.tabs.iter_mut().enumerate() {
                 let maximised = tab.panes.maximized();

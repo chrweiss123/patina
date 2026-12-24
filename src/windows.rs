@@ -91,15 +91,22 @@ pub(crate) fn boot_window(snapshot: &session_state::Snapshot) -> Option<(Size, b
     (size.width > 0.0 && size.height > 0.0).then_some((size, part.maximized))
 }
 
+/// Every window, mutable, the acting one first (`w` and `parked` of the app, so its other fields
+/// stay usable meanwhile).
+pub(crate) fn all_windows_mut<'a>(
+    w: &'a mut Win,
+    parked: &'a mut [Win],
+) -> impl Iterator<Item = &'a mut Win> {
+    std::iter::once(w).chain(parked.iter_mut())
+}
+
 /// The tabs of every window, mutable (`w` and `parked` of the app, so its other fields stay
 /// usable meanwhile).
 pub(crate) fn all_tabs_mut<'a>(
     w: &'a mut Win,
     parked: &'a mut [Win],
 ) -> impl Iterator<Item = &'a mut Tab> {
-    std::iter::once(w)
-        .chain(parked.iter_mut())
-        .flat_map(|win| win.tabs.iter_mut())
+    all_windows_mut(w, parked).flat_map(|win| win.tabs.iter_mut())
 }
 
 /// A pane `App::reveal_pane` showed: its window acts until `App::finish_reveal`.
@@ -121,7 +128,7 @@ impl App {
 
     /// Every window, mutable, the acting one first.
     pub(crate) fn windows_mut(&mut self) -> impl Iterator<Item = &mut Win> {
-        std::iter::once(&mut self.w).chain(self.parked.iter_mut())
+        all_windows_mut(&mut self.w, &mut self.parked)
     }
 
     /// Every pane of every window in display order (windows in the order they were opened,
@@ -413,7 +420,7 @@ impl App {
     /// The window `key` was just opened: it is the current one and has the keyboard focus (the
     /// window system says so soon too).
     pub(crate) fn focus_new_window(&mut self, key: WinKey) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.focused = win.key == key;
         }
         self.close_tab_menus();
@@ -818,7 +825,7 @@ impl App {
 
     /// Their windows to move a tab into changed: open tab menus close.
     fn close_tab_menus(&mut self) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.tab_menu = None;
         }
     }
@@ -1663,7 +1670,7 @@ mod tests {
         let _ = app.move_tab_to(moved, Some(second), None);
         app.make_acting(app.current);
         assert_eq!(app.current, second, "the window the tab went to is current");
-        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+        for win in app.windows_mut() {
             win.focused = win.key == first;
         }
         // The clipboard answer of the shortcut pressed in window 1 carries window 1.
@@ -1715,7 +1722,7 @@ mod tests {
         let (mut app, first, second) = two_windows();
         app.make_current(first);
         app.make_acting(first);
-        for win in std::iter::once(&mut app.w).chain(app.parked.iter_mut()) {
+        for win in app.windows_mut() {
             win.focused = win.key == first;
         }
         let now = std::time::Instant::now();

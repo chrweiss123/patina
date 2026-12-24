@@ -149,7 +149,7 @@ impl App {
         }
         let (bell, follow, progress) = (new.visual_bell, new.focus_follows_mouse, new.tab_progress);
         let (zoom, global) = (new.pane_zoom, self.metrics);
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             if !follow {
                 win.hover_focus = None;
             }
@@ -239,7 +239,7 @@ impl App {
 
     /// Takes away progress that was not updated for `PROGRESS_STALE`.
     pub(crate) fn expire_progress(&mut self, now: Instant) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             for tab in &mut win.tabs {
                 for (_, pane) in tab.panes.iter_mut() {
                     if pane
@@ -378,7 +378,7 @@ impl App {
 
     /// Takes away the hints that are over.
     pub(crate) fn expire_toasts(&mut self, now: Instant) {
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             if win.toast.as_ref().is_some_and(|toast| !toast.shown_at(now)) {
                 win.toast = None;
             }

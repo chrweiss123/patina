@@ -32,7 +32,7 @@ impl App {
             self.meter = Some(Meter::new());
         }
         let enabled = settings.enabled;
-        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+        for win in self.windows_mut() {
             win.meter_items.clone_from(&items);
             win.meter_card &= enabled;
         }
