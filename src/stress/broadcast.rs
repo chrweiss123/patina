@@ -155,13 +155,7 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
     h.note("windows", windows.into());
     h.note("panes", panes.len().into());
     // 5. Back to one window with one pane; the terminals of the closed panes must go.
-    let terms: Vec<_> = panes
-        .iter()
-        .filter_map(|id| {
-            h.pane(*id)
-                .map(|pane| (*id, std::sync::Arc::downgrade(&pane.session.term)))
-        })
-        .collect();
+    let terms = h.terms(&panes);
     loop {
         let other = h.app.windows().map(|win| win.key).find(|key| *key != first);
         let Some(key) = other else {
@@ -177,35 +171,8 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
         }
     }
     h.app.make_acting(first);
-    while h.app.w.tabs.len() > 1 {
-        let before = h.app.w.tabs.len();
-        h.action(Action::CloseTab);
-        if h.app.w.tabs.len() >= before {
-            return Err("a tab did not close (a question?)".into());
-        }
-    }
-    while h.app.tab().panes.len() > 1 {
-        let before = h.app.tab().panes.len();
-        h.action(Action::ClosePane);
-        if h.app.tab().panes.len() >= before {
-            return Err("a pane did not close (a question?)".into());
-        }
-    }
-    let kept = h.panes();
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        let alive = terms
-            .iter()
-            .filter(|(id, term)| !kept.contains(id) && term.strong_count() > 0)
-            .count();
-        if alive == 0 {
-            break;
-        }
-        if Instant::now() >= until {
-            return Err(format!("{alive} closed pane(s) keep their terminal alive"));
-        }
-        h.idle(Duration::from_millis(50))?;
-    }
+    h.close_to_one_pane()?;
+    h.terms_freed(&terms, Duration::from_secs(10))?;
     h.idle(Duration::from_millis(200))
 }
 
