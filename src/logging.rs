@@ -153,8 +153,7 @@ pub fn iso_time(unix_secs: u64) -> String {
 /// `2026-12-22T04:15:00+01:00` for seconds since the Unix epoch, as local time `offset` seconds
 /// east of UTC (RFC 3339; the offset always written, `+00:00` for UTC).
 pub fn iso_time_with_offset(unix_secs: u64, offset: i32) -> String {
-    let shifted = (unix_secs as i64).saturating_add(i64::from(offset)).max(0) as u64;
-    let (y, mo, d, h, mi, s) = crate::clock::civil(shifted);
+    let (y, mo, d, h, mi, s) = crate::clock::civil_at(unix_secs, offset);
     let sign = if offset < 0 { '-' } else { '+' };
     let minutes = offset.unsigned_abs() / 60;
     format!(

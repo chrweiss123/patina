@@ -205,15 +205,7 @@ impl State {
         self.previews
             .iter()
             .filter(|preview| preview.problem.is_none() && !self.import_off.contains(&preview.area))
-            .map(|preview| {
-                let area = preview.area;
-                let mode = if area.replace_allowed() {
-                    self.modes.get(&area).copied().unwrap_or_default()
-                } else {
-                    Mode::Merge
-                };
-                (area, mode)
-            })
+            .map(|preview| (preview.area, preview.area.mode_in(&self.modes)))
             .collect()
     }
 
@@ -300,7 +292,14 @@ impl State {
                     && self.modes.get(&area).copied().unwrap_or_default() != mode
                 {
                     self.modes.insert(area, mode);
-                    self.refresh_preview();
+                    // Only this area's preview changes.
+                    if let Some(loaded) = self.loaded() {
+                        let fresh =
+                            preview::area_preview(&loaded.imported, &loaded.current, area, mode);
+                        if let Some(slot) = self.previews.iter_mut().find(|p| p.area == area) {
+                            *slot = fresh;
+                        }
+                    }
                 }
                 None
             }
@@ -408,10 +407,8 @@ fn export_section(state: &State) -> Element<'_, Message> {
 
 /// "2025-12-23 14:05" in local time.
 fn local_time(unix: u64) -> String {
-    let local = (unix as i64)
-        .saturating_add(i64::from(crate::clock::local_offset(unix)))
-        .max(0) as u64;
-    let (year, month, day, hour, minute, _) = crate::clock::civil(local);
+    let (year, month, day, hour, minute, _) =
+        crate::clock::civil_at(unix, crate::clock::local_offset(unix));
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 

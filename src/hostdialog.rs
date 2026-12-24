@@ -21,7 +21,7 @@ use crate::hostedit::{self, Preview, Replace};
 use crate::hosts::lists::{HostList, ListHost, ListUser, MAX_NAME_CHARS};
 use crate::hosts::paste::ParsedHost;
 use crate::hosts::{self, Connect, Host, ParsedList, SourceId};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::settings_pages::segmented_of;
@@ -336,10 +336,8 @@ impl Form {
                 .parsed
                 .valid
                 .iter()
-                .map(|parsed| ListHost {
-                    host: parsed.host.clone(),
-                    user: parsed.user.clone(),
-                })
+                .cloned()
+                .map(ListHost::from)
                 .collect(),
             // A list it replaces keeps its mark (see `lists::add_list_keeping_mark`).
             device_only: false,
@@ -368,8 +366,7 @@ pub fn unique_text(unique: usize, duplicates: usize) -> String {
     }
     match unique {
         0 => tr("No hosts yet").to_owned(),
-        1 => tr("1 host").to_owned(),
-        count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
+        count => count_text(count, "1 host", "{count} hosts"),
     }
 }
 
@@ -419,12 +416,7 @@ impl State {
 
     /// The dialog filled with a saved host list (opening it still needs "Open").
     pub fn with_list(existing: Vec<String>, list: &HostList) -> Self {
-        let text = list
-            .hosts
-            .iter()
-            .map(|entry| entry.entry())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = list.hosts_text();
         let mut state = Self::new(existing);
         state.content = text_editor::Content::with_text(&text);
         state.form.set_text(text);

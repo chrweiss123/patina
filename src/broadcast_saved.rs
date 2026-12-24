@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::broadcast_filter::{self, Facts};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::session::PaneId;
 
 /// The file's name in the config folder.
@@ -120,21 +120,17 @@ impl Selection {
 
     /// "3 hosts · 1 pattern", for the settings and the palette.
     pub fn summary(&self) -> String {
-        let count = |count: usize, one: &'static str, many: &'static str| {
-            let template = if count == 1 { one } else { many };
-            fill(template, &[("count", &count.to_string())])
-        };
         format!(
             "{} · {}",
-            count(self.hosts.len(), tr("1 host"), tr("{count} hosts")),
-            count(self.patterns.len(), tr("1 pattern"), tr("{count} patterns"))
+            count_text(self.hosts.len(), "1 host", "{count} hosts"),
+            count_text(self.patterns.len(), "1 pattern", "{count} patterns")
         )
     }
 }
 
 /// Whether two names are the same, ignoring case.
 pub fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    crate::cleantext::same_name(a.trim(), b.trim())
 }
 
 /// The selections of a file's text, and how many entries were left out. Text that is no
@@ -258,10 +254,7 @@ pub fn resolve(selection: &Selection, panes: &[(PaneId, Facts)]) -> Resolved {
 
 /// The real file, next to the config file. Tests never touch the user's files: `None`.
 pub fn default_path() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    Some(crate::config::config_path()?.with_file_name(FILE_NAME))
+    crate::hosts::files::config_file(FILE_NAME)
 }
 
 /// The selections the app knows, and the file they come from (`None`: kept in memory only).

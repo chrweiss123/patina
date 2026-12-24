@@ -987,10 +987,7 @@ fn host_lists(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         if name.is_empty() {
             continue;
         }
-        let hint = match list.hosts {
-            1 => tr("1 host").to_owned(),
-            count => fill(tr("{count} hosts"), &[("count", &count.to_string())]),
-        };
+        let hint = i18n::count_text(list.hosts, "1 host", "{count} hosts");
         out.push(PaletteEntry {
             dimmed: false,
             id: format!("list:{}", list.name),

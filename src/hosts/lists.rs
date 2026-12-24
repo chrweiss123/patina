@@ -132,6 +132,15 @@ impl ListHost {
     }
 }
 
+impl From<super::paste::ParsedHost> for ListHost {
+    fn from(parsed: super::paste::ParsedHost) -> Self {
+        Self {
+            host: parsed.host,
+            user: parsed.user,
+        }
+    }
+}
+
 impl From<&str> for ListHost {
     fn from(entry: &str) -> Self {
         Self::from_entry(entry)
@@ -251,6 +260,15 @@ pub fn clean_notes(notes: Vec<HostNote>) -> Vec<HostNote> {
 }
 
 impl HostList {
+    /// The hosts as the text of an editor: one entry (see [`ListHost::entry`]) per line.
+    pub fn hosts_text(&self) -> String {
+        self.hosts
+            .iter()
+            .map(ListHost::entry)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Checks and tidies a list before it is saved: the name is trimmed and must
     /// be 1 to 100 printable characters; an `Other` user is trimmed (blank becomes
     /// `Unset`) and must be valid; every host and every host's own user must be valid.

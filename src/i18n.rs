@@ -199,6 +199,16 @@ pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
         })
 }
 
+/// A count as text: `one` for exactly one, otherwise `many` with `{count}` filled in, both
+/// translated ("1 host", "3 hosts").
+pub fn count_text(count: usize, one: &'static str, many: &'static str) -> String {
+    if count == 1 {
+        tr(one).to_owned()
+    } else {
+        fill(tr(many), &[("count", &count.to_string())])
+    }
+}
+
 /// A number as text in the user's language: German uses a decimal comma ("14,5").
 pub fn decimal(text: String) -> String {
     if language() == Lang::De {
@@ -336,6 +346,16 @@ pub(crate) mod tests {
             fill("a {x} b {y} {x}", &[("x", "1"), ("y", "2")]),
             "a 1 b 2 1"
         );
+    }
+
+    #[test]
+    fn counts_pick_one_or_many() {
+        let _reset = ResetLanguage;
+        assert_eq!(count_text(1, "1 host", "{count} hosts"), "1 host");
+        assert_eq!(count_text(0, "1 host", "{count} hosts"), "0 hosts");
+        assert_eq!(count_text(3, "1 host", "{count} hosts"), "3 hosts");
+        set_language(Lang::De);
+        assert_eq!(count_text(3, "1 host", "{count} hosts"), "3 Hosts");
     }
 
     pub(crate) fn has_german(text: &str) -> bool {

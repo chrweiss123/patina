@@ -43,18 +43,8 @@ pub(crate) enum Msg {
 /// What the application knows of the export and import.
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    /// An export is being written.
-    pub(crate) exporting: bool,
-    /// The last export, or why it failed.
-    pub(crate) exported: Option<Result<Exported, String>>,
-    /// An export file is being read.
-    pub(crate) loading: bool,
-    /// The file read for the import, or why it cannot be used.
-    pub(crate) loaded: Option<Result<Arc<Loaded>, String>>,
-    /// An import is running.
-    pub(crate) importing: bool,
-    /// What the last import did, or why it was stopped.
-    pub(crate) imported: Option<Vec<String>>,
+    /// The export and import as the Export & Import page shows them.
+    pub(crate) page: Snapshot,
     /// `hosts.toml` (`None` in tests).
     pub(crate) hosts: Option<PathBuf>,
     /// Where the backups before an import go (`None` in tests: no import).
@@ -105,13 +95,13 @@ impl App {
                 if let Err(error) = &*result {
                     log::warn!("export failed: {error}");
                 }
-                self.transfer.exporting = false;
-                self.transfer.exported = Some((*result).clone());
+                self.transfer.page.exporting = false;
+                self.transfer.page.exported = Some((*result).clone());
                 Task::none()
             }
             Msg::Loaded(result) => {
-                self.transfer.loading = false;
-                self.transfer.loaded = Some(result);
+                self.transfer.page.loading = false;
+                self.transfer.page.loaded = Some(result);
                 Task::none()
             }
             Msg::Imported(result) => self.transfer_imported(&result),
@@ -128,8 +118,8 @@ impl App {
             Request::Load(path) => self.transfer_load(path),
             Request::Import(choices) => self.transfer_import(choices),
             Request::Cancel => {
-                if !self.transfer.importing {
-                    self.transfer.loaded = None;
+                if !self.transfer.page.importing {
+                    self.transfer.page.loaded = None;
                 }
                 Task::none()
             }
@@ -151,11 +141,11 @@ impl App {
     }
 
     fn transfer_export(&mut self, areas: BTreeSet<Area>, path: PathBuf) -> Task<Message> {
-        if self.transfer.exporting || areas.is_empty() {
+        if self.transfer.page.exporting || areas.is_empty() {
             return Task::none();
         }
-        self.transfer.exporting = true;
-        self.transfer.exported = None;
+        self.transfer.page.exporting = true;
+        self.transfer.page.exported = None;
         let sources = self.transfer_sources();
         Task::perform(
             updater::blocking(move || export(&areas, &sources, &path)),
@@ -168,12 +158,12 @@ impl App {
     }
 
     fn transfer_load(&mut self, path: PathBuf) -> Task<Message> {
-        if self.transfer.loading || self.transfer.importing {
+        if self.transfer.page.loading || self.transfer.page.importing {
             return Task::none();
         }
-        self.transfer.loading = true;
-        self.transfer.loaded = None;
-        self.transfer.imported = None;
+        self.transfer.page.loading = true;
+        self.transfer.page.loaded = None;
+        self.transfer.page.imported = None;
         let sources = self.transfer_sources();
         Task::perform(
             updater::blocking(move || files::load(&path, &sources)),
@@ -186,15 +176,15 @@ impl App {
     }
 
     fn transfer_import(&mut self, choices: BTreeMap<Area, Mode>) -> Task<Message> {
-        let Some(Ok(loaded)) = &self.transfer.loaded else {
+        let Some(Ok(loaded)) = &self.transfer.page.loaded else {
             return Task::none();
         };
-        if self.transfer.importing || choices.is_empty() {
+        if self.transfer.page.importing || choices.is_empty() {
             return Task::none();
         }
         let loaded = Arc::clone(loaded);
-        self.transfer.importing = true;
-        self.transfer.imported = None;
+        self.transfer.page.importing = true;
+        self.transfer.page.imported = None;
         // The settings as they are now, not as they were when the file was loaded.
         let sources = self.transfer_sources();
         let backups = self.transfer.backups.clone();
@@ -218,12 +208,12 @@ impl App {
 
     /// An import is done: the application takes over what it changed.
     fn transfer_imported(&mut self, result: &Result<Applied, String>) -> Task<Message> {
-        self.transfer.importing = false;
+        self.transfer.page.importing = false;
         let applied = match result {
             Ok(applied) => applied,
             Err(error) => {
                 log::warn!("import stopped: {error}");
-                self.transfer.imported = Some(vec![error.clone()]);
+                self.transfer.page.imported = Some(vec![error.clone()]);
                 return Task::none();
             }
         };
@@ -232,7 +222,7 @@ impl App {
             applied.areas.len(),
             applied.notices.len()
         );
-        let source = match self.transfer.loaded.take() {
+        let source = match self.transfer.page.loaded.take() {
             Some(Ok(loaded)) => loaded.path.clone(),
             _ => PathBuf::new(),
         };
@@ -272,7 +262,7 @@ impl App {
         for line in &lines {
             self.add_notice(line.clone());
         }
-        self.transfer.imported = Some(lines);
+        self.transfer.page.imported = Some(lines);
         if applied.plugins.is_empty() {
             return task;
         }
@@ -375,15 +365,7 @@ impl App {
         if dialog.category != settings_ui::Category::Transfer {
             return;
         }
-        let state = &self.transfer;
-        dialog.transfer.set_data(Snapshot {
-            exporting: state.exporting,
-            exported: state.exported.clone(),
-            loading: state.loading,
-            loaded: state.loaded.clone(),
-            importing: state.importing,
-            imported: state.imported.clone(),
-        });
+        dialog.transfer.set_data(self.transfer.page.clone());
     }
 }
 
@@ -424,7 +406,7 @@ mod tests {
         let path = dir.0.join("mine");
         send(&mut app, PageMsg::ExportPath(path.display().to_string()));
         send(&mut app, PageMsg::Export);
-        assert!(app.transfer.exporting);
+        assert!(app.transfer.page.exporting);
         assert!(page(&app).data.exporting && !page(&app).may_export());
         // A second export waits for the first.
         let _ = app.transfer_request(Request::Export {
@@ -436,7 +418,7 @@ mod tests {
         let result = export(&page(&app).export_areas(), &app.transfer_sources(), &file);
         assert!(result.is_ok(), "{result:?}");
         let _ = app.update(Message::Transfer(Msg::Exported(Arc::new(result))));
-        assert!(!app.transfer.exporting);
+        assert!(!app.transfer.page.exporting);
         assert!(matches!(
             &page(&app).data.exported,
             Some(Ok(done)) if done.path.contains("mine.patina-export")
@@ -494,19 +476,19 @@ mod tests {
         )));
         send(&mut app, PageMsg::ImportPath(file.display().to_string()));
         send(&mut app, PageMsg::Load);
-        assert!(app.transfer.loading);
+        assert!(app.transfer.page.loading);
         // The background work, as the task runs it.
         let loaded = files::load(&file, &app.transfer_sources()).map(Arc::new);
         let _ = app.update(Message::Transfer(Msg::Loaded(loaded)));
-        assert!(!app.transfer.loading);
+        assert!(!app.transfer.page.loading);
         let previews = &page(&app).previews;
         assert_eq!(previews.len(), 2);
         assert!(previews.iter().all(|preview| preview.problem.is_none()));
         assert!(page(&app).may_import());
         send(&mut app, PageMsg::Mode(Area::Snippets, Mode::Replace));
         send(&mut app, PageMsg::Import);
-        assert!(app.transfer.importing);
-        let Some(Ok(loaded)) = app.transfer.loaded.clone() else {
+        assert!(app.transfer.page.importing);
+        let Some(Ok(loaded)) = app.transfer.page.loaded.clone() else {
             panic!("loaded");
         };
         let applied = files::apply(
@@ -518,7 +500,7 @@ mod tests {
         );
         let backup = applied.as_ref().unwrap().backup.clone();
         let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(applied))));
-        assert!(!app.transfer.importing && app.transfer.loaded.is_none());
+        assert!(!app.transfer.page.importing && app.transfer.page.loaded.is_none());
         // The snippets were replaced.
         let names: Vec<&str> = app
             .settings
@@ -563,6 +545,7 @@ mod tests {
         assert_eq!(app.settings, before);
         assert!(app
             .transfer
+            .page
             .imported
             .as_ref()
             .is_some_and(|lines| lines.len() == 1));
@@ -587,13 +570,13 @@ mod tests {
 
     /// An app whose import of `file` (with these plugins) is done.
     fn imported_plugins(app: &mut App, file: &Path, plugins: Vec<PluginImport>) {
-        app.transfer.loaded = Some(Ok(Arc::new(Loaded {
+        app.transfer.page.loaded = Some(Ok(Arc::new(Loaded {
             imported: imported(),
             current: current(),
             source: files::shown(file),
             path: file.to_owned(),
         })));
-        app.transfer.importing = true;
+        app.transfer.page.importing = true;
         let applied = Applied {
             settings: None,
             hosts: None,
@@ -656,7 +639,7 @@ mod tests {
         assert!(app.plugins.inspecting && plugin_page(&app).data.inspecting);
         assert_eq!(app.transfer.reviewing.as_deref(), Some("alpha"));
         assert_eq!(app.transfer.plugin_queue.len(), 1);
-        assert!(app.transfer.loaded.is_none());
+        assert!(app.transfer.page.loaded.is_none());
         reviewed(&mut app, &alpha, &file);
         // Its rights are confirmed again: of what the other device granted, only the right that
         // is on by default anyway is on; reading the screen is not.
@@ -883,7 +866,7 @@ mod tests {
         assert!(app.transfer.reviewing.is_none() && app.transfer.plugin_queue.is_empty());
         assert!(!app.plugins.inspecting);
         assert!(app.settings_dialog.is_none());
-        assert!(app.transfer.imported.is_some());
+        assert!(app.transfer.page.imported.is_some());
     }
 
     #[test]
@@ -897,6 +880,6 @@ mod tests {
         let dialog = app.settings_dialog.as_ref().expect("the dialog opens");
         assert_eq!(dialog.category, settings_ui::Category::Transfer);
         assert_eq!(dialog.transfer.import_path, "/x/backup.patina-export");
-        assert!(app.transfer.loading);
+        assert!(app.transfer.page.loading);
     }
 }

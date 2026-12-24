@@ -20,6 +20,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::cleantext::same_name;
 use crate::config::SchemeSetting;
 use crate::i18n::{fill, tr, tr_in, Lang};
 use crate::shellint;
@@ -218,10 +219,6 @@ pub fn sanitize_name(raw: &str) -> Option<String> {
 /// The sanitised name, or why it cannot be used at all (uniqueness is checked against the list).
 pub fn check_name(raw: &str) -> Result<String, NameProblem> {
     sanitize_name(raw).ok_or(NameProblem::Empty)
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
 }
 
 /// The built-in profile's name in either language.

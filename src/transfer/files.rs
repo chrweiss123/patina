@@ -107,9 +107,7 @@ fn gather(
     };
     // "{count} …" when something was left out.
     let counted = |template: &str, count: usize, notices: &mut Vec<String>| {
-        if count > 0 {
-            notices.push(fill(template, &[("count", &count.to_string())]));
-        }
+        notices.extend(merge::count_notice(template, count));
     };
     for area in areas {
         match area {
@@ -220,33 +218,14 @@ pub fn theme_files(dir: &Path) -> (Vec<LocalTheme>, usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return (Vec::new(), 0);
     };
-    let mut files: Vec<(String, String, PathBuf, bool)> = Vec::new();
-    for entry in entries.flatten().take(1000) {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        let Some(stem) = name
-            .len()
-            .checked_sub(".toml".len())
-            .filter(|&at| at > 0 && name.is_char_boundary(at))
-            .filter(|&at| name[at..].eq_ignore_ascii_case(".toml"))
-            .map(|at| name[..at].to_owned())
-        else {
-            continue;
-        };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            continue;
-        }
-        files.push((name, stem, entry.path(), kind.is_file()));
-    }
-    files.sort();
+    // Names that are not UTF-8 are skipped (not counted).
+    let mut files =
+        crate::themefile::candidate_files(entries, |name| name.to_str().map(str::to_owned));
     files.truncate(crate::themefile::MAX_THEMES);
     let mut themes = Vec::new();
     let mut unusable = 0;
-    for (file, stem, path, regular) in files {
+    for (file, path, regular) in files {
+        let stem = file[..file.len() - ".toml".len()].to_owned();
         let text = (regular && crate::themefile::stem_ok(&stem))
             .then(|| crate::config::read_bounded(&path, crate::themefile::MAX_FILE_BYTES))
             .and_then(|read| read.ok().flatten());
@@ -421,10 +400,7 @@ pub fn is_export_file(path: &Path) -> bool {
 
 /// The suggestion for the export file: `~/patina-export-<local date>.patina-export`.
 pub fn suggested_path(now: u64) -> String {
-    let local = (now as i64)
-        .saturating_add(i64::from(crate::clock::local_offset(now)))
-        .max(0) as u64;
-    let (year, month, day, ..) = crate::clock::civil(local);
+    let (year, month, day, ..) = crate::clock::civil_at(now, crate::clock::local_offset(now));
     format!(
         "~/patina-export-{year:04}-{month:02}-{day:02}.{}",
         bundle::EXTENSION
@@ -694,8 +670,7 @@ const MAX_SAME_SECOND: u32 = 100;
 /// `KEEP_BACKUPS` of them, never the one just written. A backup never replaces another one: a
 /// second one in the same second gets `-2` (and so on) after the time.
 pub fn write_backup(dir: &Path, bytes: &[u8], now: u64) -> io::Result<PathBuf> {
-    let (year, month, day, hour, minute, second) = crate::clock::civil(now);
-    let time = format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}");
+    let time = crate::logging::file_stamp(now);
     let taken = |path: &Path| fs::symlink_metadata(path).is_ok();
     let path = (1..=MAX_SAME_SECOND)
         .map(|n| match n {

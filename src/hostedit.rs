@@ -9,6 +9,7 @@
 //! `hosts::validate_host` before it can be applied, and building a result stops as
 //! soon as it is too long to be valid, so the work stays bounded.
 
+use crate::hosts::lists::ListHost;
 use crate::hosts::{self, ParsedList};
 
 /// Longest search or replacement text, in characters (longer input is cut).
@@ -162,10 +163,11 @@ pub fn rewritten(list: &ParsedList, replace: &Replace) -> String {
             let host = replace
                 .apply_to(&entry.host)
                 .unwrap_or_else(|| entry.host.clone());
-            match &entry.user {
-                Some(user) => format!("{user}@{host}"),
-                None => host,
+            ListHost {
+                host,
+                user: entry.user.clone(),
             }
+            .entry()
         })
         .collect();
     lines.extend(list.invalid.iter().cloned());

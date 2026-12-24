@@ -73,6 +73,12 @@ pub fn civil(unix_secs: u64) -> (u64, u64, u64, u64, u64, u64) {
     (year, month, day, rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
+/// Date and time of `unix` shifted by `offset` seconds (see [`civil`]); a shift before the epoch
+/// gives the epoch.
+pub fn civil_at(unix: u64, offset: i32) -> (u64, u64, u64, u64, u64, u64) {
+    civil((unix as i64).saturating_add(i64::from(offset)).max(0) as u64)
+}
+
 /// Seconds since the epoch now (0 if the clock is before 1970).
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
@@ -103,8 +109,7 @@ pub fn local_offset(unix: u64) -> i32 {
 
 /// Hour and minute of `unix` shifted by `offset` seconds.
 pub fn hour_minute(unix: u64, offset: i32) -> (u8, u8) {
-    let shifted = (unix as i64).saturating_add(i64::from(offset)).max(0) as u64;
-    let (_, _, _, hour, minute, _) = civil(shifted);
+    let (_, _, _, hour, minute, _) = civil_at(unix, offset);
     (hour as u8, minute as u8)
 }
 
@@ -116,8 +121,7 @@ pub fn fmt_hm(unix: u64, offset: i32) -> String {
 
 /// `14:05:09` for `unix` shifted by `offset` seconds.
 pub fn fmt_hms(unix: u64, offset: i32) -> String {
-    let shifted = (unix as i64).saturating_add(i64::from(offset)).max(0) as u64;
-    let (_, _, _, hour, minute, second) = civil(shifted);
+    let (_, _, _, hour, minute, second) = civil_at(unix, offset);
     format!("{hour:02}:{minute:02}:{second:02}")
 }
 
@@ -153,6 +157,13 @@ mod tests {
         assert_eq!(civil(1_798_082_100), (2026, 12, 24, 3, 15, 0));
         // A leap day.
         assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
+        // Shifted: an hour east, the day before, and clamped at the epoch.
+        assert_eq!(civil_at(1_798_082_100, 3600), (2026, 12, 24, 4, 15, 0));
+        assert_eq!(
+            civil_at(1_798_082_100, -4 * 3600),
+            (2026, 12, 23, 23, 15, 0)
+        );
+        assert_eq!(civil_at(10, -3600), (1970, 1, 1, 0, 0, 0));
     }
 
     #[test]

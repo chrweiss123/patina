@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::imported::{Imported, PluginImport, ThemeImport};
 use super::{Area, Mode};
 use crate::broadcast_saved::{self, Selection};
+use crate::cleantext::same_name;
 use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
 use crate::i18n::{fill, tr};
@@ -87,9 +88,14 @@ pub struct Merged {
     pub notices: BTreeMap<Area, Vec<String>>,
 }
 
-/// Names of snippets, layouts and profiles compare without regard to case.
-fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+impl Merged {
+    /// The hint that `count` entries of `area` did not fit (`template`: translated, with
+    /// `{count}`); nothing for 0.
+    fn left_out(&mut self, area: Area, template: &str, count: usize) {
+        if let Some(notice) = count_notice(template, count) {
+            self.notices.insert(area, vec![notice]);
+        }
+    }
 }
 
 /// `current` with the entries of `file`: an entry with the same name is replaced in place, a new
@@ -116,6 +122,26 @@ fn by_name<T: Clone>(
     (list, left_out)
 }
 
+/// A list area of the file in `mode`: merged by name (see [`by_name`]) or the file's list as it
+/// is. Also returns how many entries did not fit.
+fn merge_list<T: Clone>(
+    mode: Mode,
+    current: &[T],
+    file: &[T],
+    name: impl Fn(&T) -> &str,
+    max: usize,
+) -> (Vec<T>, usize) {
+    match mode {
+        Mode::Merge => by_name(current, file, name, max),
+        Mode::Replace => (file.to_vec(), 0),
+    }
+}
+
+/// `template` (translated, with `{count}`) filled in, or nothing for a count of 0.
+pub(crate) fn count_notice(template: &str, count: usize) -> Option<String> {
+    (count > 0).then(|| fill(template, &[("count", &count.to_string())]))
+}
+
 /// The hosts (by `lists::note_key`) that only lists marked "Only on this device" hold.
 pub fn private_hosts(file: &HostsFile) -> HashSet<String> {
     let keys = |device_only: bool| {
@@ -126,6 +152,13 @@ pub fn private_hosts(file: &HostsFile) -> HashSet<String> {
     };
     let shared: HashSet<String> = keys(false).collect();
     keys(true).filter(|key| !shared.contains(key)).collect()
+}
+
+/// The key a host pattern is checked against [`private_hosts`] by: trimmed, without a trailing
+/// dot, then as `lists::note_key`.
+fn pattern_key(pattern: &str) -> String {
+    let pattern = pattern.trim();
+    lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
 }
 
 /// What an export holds of `hosts.toml`: no list marked "Only on this device" and no note of a
@@ -158,19 +191,16 @@ pub fn exported_selections(
     hosts: &HostsFile,
 ) -> (Vec<Selection>, usize, usize) {
     let private = private_hosts(hosts);
-    let pattern_key = |pattern: &str| {
-        let pattern = pattern.rsplit('@').next().unwrap_or(pattern).trim();
-        lists::note_key(pattern.strip_suffix('.').unwrap_or(pattern))
-    };
     let (mut kept, mut changed, mut left_out) = (Vec::new(), 0, 0);
     for selection in list {
         let mut shared = selection.clone();
         shared
             .hosts
             .retain(|host| !private.contains(&lists::note_key(host)));
-        shared
-            .patterns
-            .retain(|pattern| !private.contains(&pattern_key(pattern)));
+        shared.patterns.retain(|pattern| {
+            let host = pattern.rsplit('@').next().unwrap_or(pattern.as_str());
+            !private.contains(&pattern_key(host))
+        });
         if shared == *selection {
             kept.push(shared);
         } else if shared.hosts.is_empty() && shared.patterns.is_empty() {
@@ -284,12 +314,9 @@ pub fn exported_snippets(list: &[Snippet], hosts: &HostsFile) -> (Vec<Snippet>, 
         scope
             .host_lists
             .retain(|name| !names.contains(&name.to_lowercase()));
-        scope.hosts.retain(|pattern| {
-            let pattern = pattern.trim();
-            !private.contains(&lists::note_key(
-                pattern.strip_suffix('.').unwrap_or(pattern),
-            ))
-        });
+        scope
+            .hosts
+            .retain(|pattern| !private.contains(&pattern_key(pattern)));
         if scope == snippet.scope {
             kept.push(snippet.clone());
         } else if scope.is_everywhere() {
@@ -323,49 +350,37 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Snippets), &imported.snippets) {
         let target = settings.get_or_insert_with(|| current.settings.clone());
-        let (list, left_out) = match mode {
-            Mode::Merge => by_name(
-                &current.settings.snippets.list,
-                &file.list,
-                |snippet| snippet.name.as_str(),
-                crate::snippets::MAX_SNIPPETS,
-            ),
-            Mode::Replace => (file.list.clone(), 0),
-        };
+        let (list, left_out) = merge_list(
+            mode,
+            &current.settings.snippets.list,
+            &file.list,
+            |snippet| snippet.name.as_str(),
+            crate::snippets::MAX_SNIPPETS,
+        );
         target.snippets.list = list;
-        if left_out > 0 {
-            merged.notices.insert(
-                Area::Snippets,
-                vec![fill(
-                    tr("{count} snippets do not fit and are left out."),
-                    &[("count", &left_out.to_string())],
-                )],
-            );
-        }
+        merged.left_out(
+            Area::Snippets,
+            tr("{count} snippets do not fit and are left out."),
+            left_out,
+        );
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Layouts), &imported.layouts) {
         let target = settings.get_or_insert_with(|| current.settings.clone());
         let old = &current.settings.layouts.list;
-        let (mut list, left_out) = match mode {
-            Mode::Merge => by_name(
-                old,
-                file,
-                |layout| layout.name.as_str(),
-                crate::layouts::MAX_LAYOUTS,
-            ),
-            Mode::Replace => (file.clone(), 0),
-        };
+        let (mut list, left_out) = merge_list(
+            mode,
+            old,
+            file,
+            |layout| layout.name.as_str(),
+            crate::layouts::MAX_LAYOUTS,
+        );
         crate::layouts::keep_ids(old, &mut list);
         target.layouts.list = list;
-        if left_out > 0 {
-            merged.notices.insert(
-                Area::Layouts,
-                vec![fill(
-                    tr("{count} layouts do not fit and are left out."),
-                    &[("count", &left_out.to_string())],
-                )],
-            );
-        }
+        merged.left_out(
+            Area::Layouts,
+            tr("{count} layouts do not fit and are left out."),
+            left_out,
+        );
     }
     merged.settings = settings;
     if let (Some(mode), Some(file)) = (chosen(Area::Hosts), &imported.hosts) {
@@ -374,25 +389,19 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         merged.notices.insert(Area::Hosts, notices);
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Selections), &imported.selections) {
-        let (list, left_out) = match mode {
-            Mode::Merge => by_name(
-                &current.selections,
-                file,
-                |selection| selection.name.as_str(),
-                broadcast_saved::MAX_SELECTIONS,
-            ),
-            Mode::Replace => (file.clone(), 0),
-        };
+        let (list, left_out) = merge_list(
+            mode,
+            &current.selections,
+            file,
+            |selection| selection.name.as_str(),
+            broadcast_saved::MAX_SELECTIONS,
+        );
         merged.selections = Some(list);
-        if left_out > 0 {
-            merged.notices.insert(
-                Area::Selections,
-                vec![fill(
-                    tr("{count} saved broadcast selections do not fit and are left out."),
-                    &[("count", &left_out.to_string())],
-                )],
-            );
-        }
+        merged.left_out(
+            Area::Selections,
+            tr("{count} saved broadcast selections do not fit and are left out."),
+            left_out,
+        );
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
         let (changes, notices) = merge_themes(file, current, mode);
@@ -449,12 +458,10 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
                     None => left_out += 1,
                 }
             }
-            if left_out > 0 {
-                notices.push(fill(
-                    tr("{count} profiles do not fit and are left out."),
-                    &[("count", &left_out.to_string())],
-                ));
-            }
+            notices.extend(count_notice(
+                tr("{count} profiles do not fit and are left out."),
+                left_out,
+            ));
             // The file's default profile (as named here) if there is one, else the local one.
             let default = list
                 .iter()

@@ -139,6 +139,12 @@ pub fn clean_paste(text: &str) -> (String, usize) {
     (out, replaced)
 }
 
+/// Whether two names are the same, ignoring case: the rule for the names of snippets, layouts,
+/// profiles and saved selections.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
