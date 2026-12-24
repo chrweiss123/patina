@@ -65,7 +65,8 @@ fn fences_balanced(markdown: &str) -> bool {
     open.is_none()
 }
 
-/// The checks of an outcome of three panes where panes 1 and 2 had the same bytes.
+/// The checks of an outcome of four panes where panes 1, 2 and 4 had the same bytes (pane 4
+/// with other own names: the same bytes are one group even when they name a host).
 fn check_outcome(outcome: &Outcome) {
     let grouped: usize = outcome.groups.iter().map(|group| group.members.len()).sum();
     let special: usize = outcome
@@ -75,7 +76,7 @@ fn check_outcome(outcome: &Outcome) {
         .sum();
     assert_eq!(
         grouped + special,
-        3,
+        4,
         "every pane is in one place: {outcome:?}"
     );
     let place = |pane| {
@@ -85,6 +86,11 @@ fn check_outcome(outcome: &Outcome) {
         )
     };
     assert_eq!(place(1), place(2), "equal outputs apart: {outcome:?}");
+    assert_eq!(
+        place(1),
+        place(4),
+        "equal outputs with other own names apart: {outcome:?}"
+    );
     if let Some(reference) = outcome.groups.first() {
         assert_eq!(reference.first_diff, None);
         assert!(
@@ -141,6 +147,17 @@ pub fn compare_output(data: &[u8]) {
     let extracted = compare::extract(raw, &command, None);
     let text = &extracted.text;
     check_plain("the extracted output", text, true);
+    let compared = if text.is_empty() {
+        0
+    } else {
+        text.split('\n').count()
+    };
+    assert!(compared <= compare::MAX_LINES);
+    assert!(extracted.lines >= compared, "lines counted: {extracted:?}");
+    assert!(
+        extracted.lines <= compare::MAX_LINES || extracted.cut,
+        "lines left out without a note"
+    );
     assert!(!text.contains('\r'));
     let own = own();
     for options in ALL_OPTIONS {
@@ -182,6 +199,12 @@ pub fn compare_output(data: &[u8]) {
         input(1, "web01", own.clone(), raw.to_vec()),
         input(2, "web*01 [x]", own.clone(), raw.to_vec()),
         input(3, &label, Own::new(["web03"]), other),
+        input(
+            4,
+            "db02",
+            Own::new(["db02.example.org", "10.9.9.9"]),
+            raw.to_vec(),
+        ),
     ];
     let mut stamp = [0u8; 8];
     for (slot, byte) in stamp.iter_mut().zip(raw.iter().rev()) {

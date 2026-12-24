@@ -247,7 +247,7 @@ fn result_body<'a>(state: &'a State, outcome: &'a Outcome, height: f32) -> Eleme
         };
         let mut content = vec![chips(&group.members, kind), excerpt(group)];
         if group.truncated {
-            content.push(overlay::hint(tr("Output cut at 64 KiB")));
+            content.push(overlay::hint(tr("Output cut: only its start is compared")));
         }
         let focused = state.focus == Some(Focus::Group(group.letter.clone()));
         blocks.push(block(group_heading(group), color, content, focused));
@@ -317,7 +317,11 @@ fn result_body<'a>(state: &'a State, outcome: &'a Outcome, height: f32) -> Eleme
     if outcome.groups.len() == 1 && outcome.special.is_empty() {
         body = body.push(
             text(fill(
-                tr("Same output on all {count} panes."),
+                if outcome.groups[0].truncated {
+                    tr("Same start of output on all {count} panes.")
+                } else {
+                    tr("Same output on all {count} panes.")
+                },
                 &[("count", &outcome.pane_count().to_string())],
             ))
             .size(dim::font_ui())

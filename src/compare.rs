@@ -130,6 +130,10 @@ pub struct Extracted {
     pub prompt_seen: bool,
     /// A full-screen program took over the screen (the text is what came before).
     pub full_screen: bool,
+    /// Lines of the output, also those beyond `MAX_LINES`.
+    pub lines: usize,
+    /// Lines beyond `MAX_LINES` or characters beyond `MAX_LINE_CHARS` were left out.
+    pub cut: bool,
 }
 
 /// The output of `command` in `raw` (see the module comment). `prompt_row` is the text of
@@ -156,21 +160,36 @@ pub fn extract(raw: &[u8], command: &str, prompt_row: Option<&str>) -> Extracted
         Some(at) => (&out[..at], true),
         None => (out.as_str(), false),
     };
-    let mut lines: Vec<String> = out.lines().take(MAX_LINES + 3).map(clean_line).collect();
+    // Each line with whether characters were cut off its end.
+    let mut rest = out.lines();
+    let mut lines: Vec<(String, bool)> =
+        rest.by_ref().take(MAX_LINES + 3).map(clean_line).collect();
+    // The lines beyond those are only counted, up to the last one with text.
+    let mut beyond = 0;
+    for (index, line) in rest.enumerate() {
+        if !clean_line(line).0.is_empty() {
+            beyond = index + 1;
+        }
+    }
     if marked.is_none() {
         let command = command.trim();
         if !command.is_empty() {
-            if let Some(echo) = lines
-                .iter()
+            // The line as it came too: a long echo is cut in `lines`.
+            let echo = out
+                .lines()
+                .zip(&lines)
                 .take(3)
-                .position(|line| line.trim_end().ends_with(command))
-            {
+                .position(|(raw, (line, _))| {
+                    line.trim_end().ends_with(command) || raw.trim_end().ends_with(command)
+                });
+            if let Some(echo) = echo {
                 lines.drain(..=echo);
             }
         }
         let row = prompt_row.map(str::trim_end).unwrap_or_default();
         if !row.is_empty()
-            && lines.last().is_some_and(|last| {
+            && beyond == 0
+            && lines.last().is_some_and(|(last, _)| {
                 last.trim_end() == row
                     && crate::userhost::parse_prompt(&last.chars().collect::<Vec<_>>()).is_some()
             })
@@ -178,14 +197,22 @@ pub fn extract(raw: &[u8], command: &str, prompt_row: Option<&str>) -> Extracted
             lines.pop();
         }
     }
-    while lines.last().is_some_and(String::is_empty) {
+    while beyond == 0 && lines.last().is_some_and(|(line, _)| line.is_empty()) {
         lines.pop();
     }
+    let total = lines.len() + beyond;
     lines.truncate(MAX_LINES);
+    let cut = total > MAX_LINES || lines.iter().any(|(_, cut)| *cut);
     Extracted {
-        text: lines.join("\n"),
+        text: lines
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect::<Vec<_>>()
+            .join("\n"),
         prompt_seen,
         full_screen,
+        lines: total,
+        cut,
     }
 }
 
@@ -230,13 +257,21 @@ pub fn prompt_seen(tail: &[u8]) -> bool {
 }
 
 /// A line as it is compared and shown: hidden and reordering characters removed, tabs as
-/// blanks to the next column of eight, no blanks at the end, at most `MAX_LINE_CHARS`.
-fn clean_line(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
+/// blanks to the next column of eight, no blanks at the end, at most `MAX_LINE_CHARS`; and
+/// whether text beyond that was left out.
+fn clean_line(line: &str) -> (String, bool) {
+    let mut out = String::with_capacity(line.len().min(4 * MAX_LINE_CHARS));
     let mut column = 0;
     for c in line.chars() {
+        if crate::cleantext::is_hidden(c) && c != '\t' {
+            continue;
+        }
         if column >= MAX_LINE_CHARS {
-            break;
+            if !c.is_whitespace() {
+                out.truncate(out.trim_end().len());
+                return (out, true);
+            }
+            continue;
         }
         if c == '\t' {
             let next = (column / 8 + 1) * 8;
@@ -244,13 +279,13 @@ fn clean_line(line: &str) -> String {
                 out.push(' ');
                 column += 1;
             }
-        } else if !crate::cleantext::is_hidden(c) {
+        } else {
             out.push(c);
             column += 1;
         }
     }
     out.truncate(out.trim_end().len());
-    out
+    (out, false)
 }
 
 // ---------------------------------------------------------------------------
@@ -697,6 +732,9 @@ pub struct Prepared {
     pub label: String,
     pub own: Own,
     pub text: Arc<str>,
+    /// Lines of the output, also those not compared.
+    pub lines: usize,
+    /// The capture or the comparison's limits cut the output.
     pub truncated: bool,
     pub special: Option<Special>,
 }
@@ -716,11 +754,12 @@ pub struct Group {
     pub members: Vec<Member>,
     /// The first lines of the first member's output (not normalised).
     pub excerpt: Vec<String>,
-    /// Lines of the first member's output.
+    /// Lines of the first member's output, also those not compared.
     pub lines: usize,
     /// The first line (from 1) where it differs from the reference; `None` for the reference.
     pub first_diff: Option<usize>,
-    /// A member's output was cut at the capture's limit.
+    /// The members' outputs were cut (at the capture's or the comparison's limit): they are
+    /// compared on the lines all cut outputs of the run have.
     pub truncated: bool,
 }
 
@@ -833,17 +872,21 @@ pub fn prepare(input: Input, command: &str) -> Prepared {
         label: input.label,
         own: input.own,
         text: Arc::from(extracted.text),
-        truncated: input.truncated,
+        lines: extracted.lines,
+        truncated: input.truncated || extracted.cut,
         special,
     }
 }
 
-/// Groups equal normalised outputs (see [`Outcome::groups`]).
+/// Groups equal normalised outputs (see [`Outcome::groups`]). Two panes belong together when
+/// their outputs are equal with their own names replaced, or without that (the same bytes
+/// stay together even when they name one of the hosts, as a shared `/etc/hosts` does). Cut
+/// outputs are compared only with cut ones, on the lines every cut output with text has.
 pub fn group(panes: &[Prepared], options: Options) -> (Vec<Group>, Vec<(Special, Vec<Member>)>) {
-    let mut keys: Vec<String> = Vec::new();
-    let mut members: Vec<Vec<usize>> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
     let mut special: Vec<(Special, Vec<Member>)> = Vec::new();
+    // The panes that answered, by position, with their keys: own names replaced, and not.
+    let mut answered: Vec<usize> = Vec::new();
+    let mut keys: Vec<[String; 2]> = Vec::new();
     for (position, pane) in panes.iter().enumerate() {
         if let Some(kind) = pane.special {
             let member = Member {
@@ -856,62 +899,121 @@ pub fn group(panes: &[Prepared], options: Options) -> (Vec<Group>, Vec<(Special,
             }
             continue;
         }
-        let key = normalise(&pane.text, &pane.own, options);
-        match index.get(&key) {
-            Some(&group) => members[group].push(position),
-            None => {
-                index.insert(key.clone(), keys.len());
-                keys.push(key);
-                members.push(vec![position]);
+        answered.push(position);
+        keys.push([
+            normalise(&pane.text, &pane.own, options),
+            normalise(&pane.text, &Own::default(), options),
+        ]);
+    }
+    special.sort_by_key(|(kind, _)| *kind);
+    let cut = |at: usize| panes[answered[at]].truncated;
+    let shortest = (0..answered.len())
+        .filter(|at| cut(*at))
+        .map(|at| line_count(&keys[at][0]))
+        .filter(|count| *count > 0)
+        .min();
+    if let Some(shortest) = shortest {
+        for at in (0..answered.len()).filter(|at| cut(*at)) {
+            for key in &mut keys[at] {
+                let keep = first_lines(key, shortest).len();
+                key.truncate(keep);
             }
         }
     }
-    special.sort_by_key(|(kind, _)| *kind);
+    // Union-find over both keys; a set's root is its earliest pane.
+    let mut parent: Vec<usize> = (0..answered.len()).collect();
+    fn root(parent: &mut [usize], mut at: usize) -> usize {
+        while parent[at] != at {
+            parent[at] = parent[parent[at]];
+            at = parent[at];
+        }
+        at
+    }
+    for which in 0..2 {
+        let mut first: HashMap<(bool, &str), usize> = HashMap::new();
+        for (at, key) in keys.iter().enumerate() {
+            match first.entry((cut(at), key[which].as_str())) {
+                std::collections::hash_map::Entry::Occupied(known) => {
+                    let (a, b) = (root(&mut parent, *known.get()), root(&mut parent, at));
+                    parent[a.max(b)] = a.min(b);
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(at);
+                }
+            }
+        }
+    }
+    // The sets in the order of their first pane: `members` holds indices into `answered`.
+    let mut members: Vec<Vec<usize>> = Vec::new();
+    let mut set_of: HashMap<usize, usize> = HashMap::new();
+    for at in 0..answered.len() {
+        let top = root(&mut parent, at);
+        let set = *set_of.entry(top).or_insert_with(|| {
+            members.push(Vec::new());
+            members.len() - 1
+        });
+        members[set].push(at);
+    }
     // Largest first; ties keep the order of their first pane.
-    let mut order: Vec<usize> = (0..keys.len()).collect();
+    let mut order: Vec<usize> = (0..members.len()).collect();
     order.sort_by(|a, b| {
         members[*b]
             .len()
             .cmp(&members[*a].len())
             .then(members[*a][0].cmp(&members[*b][0]))
     });
-    let reference: Vec<&str> = order
-        .first()
-        .map(|first| keys[*first].split('\n').collect())
-        .unwrap_or_default();
+    let reference = order.first().map(|first| &keys[members[*first][0]]);
     let groups = order
         .iter()
         .enumerate()
-        .map(|(rank, &at)| {
-            let first = &panes[members[at][0]];
-            let text_lines: Vec<&str> = if first.text.is_empty() {
-                Vec::new()
-            } else {
-                first.text.split('\n').collect()
-            };
+        .map(|(rank, &set)| {
+            let first = &panes[answered[members[set][0]]];
             Group {
                 letter: letter(rank),
-                members: members[at]
+                members: members[set]
                     .iter()
-                    .map(|&position| Member {
-                        pane: panes[position].pane,
-                        label: panes[position].label.clone(),
+                    .map(|&at| Member {
+                        pane: panes[answered[at]].pane,
+                        label: panes[answered[at]].label.clone(),
                     })
                     .collect(),
-                excerpt: text_lines
-                    .iter()
-                    .take(EXCERPT_LINES)
-                    .map(|line| excerpt_line(line))
+                excerpt: first
+                    .text
+                    .split('\n')
+                    .take(if first.text.is_empty() {
+                        0
+                    } else {
+                        EXCERPT_LINES
+                    })
+                    .map(excerpt_line)
                     .collect(),
-                lines: text_lines.len(),
-                first_diff: (rank > 0).then(|| first_difference(&reference, &keys[at])),
-                truncated: members[at]
-                    .iter()
-                    .any(|&position| panes[position].truncated),
+                lines: first.lines,
+                first_diff: reference
+                    .filter(|_| rank > 0)
+                    .map(|reference| first_difference(reference, &keys[members[set][0]])),
+                truncated: members[set].iter().any(|&at| cut(at)),
             }
         })
         .collect();
     (groups, special)
+}
+
+/// The number of lines of a text (none for an empty one).
+fn line_count(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.split('\n').count()
+    }
+}
+
+/// The first `count` lines of a text.
+fn first_lines(text: &str, count: usize) -> &str {
+    match text.match_indices('\n').nth(count.saturating_sub(1)) {
+        Some((at, _)) if count > 0 => &text[..at],
+        _ if count == 0 => "",
+        _ => text,
+    }
 }
 
 fn excerpt_line(line: &str) -> String {
@@ -922,15 +1024,19 @@ fn excerpt_line(line: &str) -> String {
     shown
 }
 
-/// The first line (from 1) where `text` differs from `reference`.
-fn first_difference(reference: &[&str], text: &str) -> usize {
-    let lines: Vec<&str> = text.split('\n').collect();
-    lines
-        .iter()
-        .zip(reference)
-        .position(|(a, b)| a != b)
-        .unwrap_or_else(|| lines.len().min(reference.len()))
-        + 1
+/// The first line (from 1) where a text differs from the reference, both as keys with own
+/// names replaced and not: the first line that differs in both, else the first that differs
+/// with own names replaced, else the line after the shorter one.
+fn first_difference(reference: &[String; 2], keys: &[String; 2]) -> usize {
+    fn split(key: &str) -> Vec<&str> {
+        key.split('\n').collect()
+    }
+    let (own_ref, raw_ref) = (split(&reference[0]), split(&reference[1]));
+    let (own, raw) = (split(&keys[0]), split(&keys[1]));
+    let common = own_ref.len().min(own.len());
+    let both = (0..common).find(|&at| own_ref[at] != own[at] && raw_ref[at] != raw[at]);
+    let named = (0..common).find(|&at| own_ref[at] != own[at]);
+    both.or(named).unwrap_or(common) + 1
 }
 
 // ---------------------------------------------------------------------------
@@ -965,7 +1071,7 @@ pub fn group_heading(group: &Group) -> String {
 /// The heading of a special group.
 pub fn special_heading(kind: Special) -> &'static str {
     match kind {
-        Special::Running => tr("Still running after 30 s"),
+        Special::Running => tr("Still running"),
         Special::NoAnswer => tr("No answer"),
         Special::FullScreen => tr("Full-screen program"),
     }
@@ -1060,7 +1166,7 @@ pub fn report_text(outcome: &Outcome, hosts_only: bool) -> String {
         }
         if group.truncated {
             out += "    ";
-            out.push_str(tr("Output cut at 64 KiB"));
+            out.push_str(tr("Output cut: only its start is compared"));
             out.push('\n');
         }
     }
@@ -1206,7 +1312,7 @@ pub fn report_markdown(outcome: &Outcome, hosts_only: bool) -> String {
             .chain(
                 group
                     .truncated
-                    .then(|| tr("Output cut at 64 KiB").to_owned()),
+                    .then(|| tr("Output cut: only its start is compared").to_owned()),
             )
             .map(|note| escape_markdown(&note))
             .collect();
@@ -1676,9 +1782,158 @@ mod tests {
         assert_eq!(group.excerpt[0].chars().count(), EXCERPT_CHARS + 1);
         assert_eq!(group.lines, 30);
         assert!(group.truncated);
-        assert_eq!(first_difference(&["a", "b"], "a\nb\nc"), 3);
-        assert_eq!(first_difference(&["a", "b", "c"], "a\nb"), 3);
-        assert_eq!(first_difference(&["a"], "b"), 1);
+        let keys = |text: &str| [text.to_owned(), text.to_owned()];
+        assert_eq!(first_difference(&keys("a\nb"), &keys("a\nb\nc")), 3);
+        assert_eq!(first_difference(&keys("a\nb\nc"), &keys("a\nb")), 3);
+        assert_eq!(first_difference(&keys("a"), &keys("b")), 1);
+        // A line equal without own names replaced is no difference yet.
+        let reference = ["x ‹host›\ny".to_owned(), "x web01\ny".to_owned()];
+        let other = ["x web01\nz".to_owned(), "x web01\nz".to_owned()];
+        assert_eq!(first_difference(&reference, &other), 2);
+        // Each line equal one way or the other: the first that differs with them replaced.
+        let reference = [
+            "‹host› a\nweb02 b".to_owned(),
+            "web01 a\nweb02 b".to_owned(),
+        ];
+        let other = [
+            "web01 a\n‹host› b".to_owned(),
+            "web01 a\nweb02 b".to_owned(),
+        ];
+        assert_eq!(first_difference(&reference, &other), 1);
+    }
+
+    #[test]
+    fn the_same_bytes_stay_together_when_they_name_the_hosts() {
+        // A shared /etc/hosts names every host: with its own name replaced, each pane's text
+        // would differ from the others.
+        let hosts = "10.0.0.1 web01\n10.0.0.2 web02\n10.0.0.3 web03";
+        let mut inputs = vec![
+            input(1, "web01", hosts, End::Done),
+            input(2, "web02", hosts, End::Done),
+            input(3, "web03", hosts, End::Done),
+            input(
+                4,
+                "web04",
+                "10.0.0.1 web01\n10.0.0.2 web02\n10.0.0.9 web09",
+                End::Done,
+            ),
+        ];
+        let outcome = evaluate(1, "cmd", 0, inputs.clone(), Options::default());
+        assert_eq!(outcome.groups.len(), 2, "{outcome:?}");
+        assert_eq!(outcome.groups[0].members.len(), 3);
+        assert_eq!(outcome.groups[1].members[0].pane, 4);
+        assert_eq!(outcome.groups[1].first_diff, Some(3));
+        // The first label of a host name is an ordinary word for the others.
+        for (pane, host) in [
+            (1, "log.example.com"),
+            (2, "app1.example.com"),
+            (3, "app2.example.com"),
+        ] {
+            inputs[pane - 1] = input(pane as PaneId, host, "lib\nlog\nmail", End::Done);
+        }
+        inputs.truncate(3);
+        let outcome = evaluate(2, "cmd", 0, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 1, "{outcome:?}");
+    }
+
+    #[test]
+    fn output_beyond_the_limits_is_noted_as_cut() {
+        let many = |last: &str| {
+            let mut lines: Vec<String> = (0..2500).map(|n| format!("/usr/bin/tool{n}")).collect();
+            lines.push(last.to_owned());
+            lines.join("\r\n")
+        };
+        let raw = format!("ls\r\n{}\r\n$ ", many("zz"));
+        let found = extract(raw.as_bytes(), "ls", None);
+        assert!(found.cut);
+        assert_eq!(found.lines, 2501);
+        assert_eq!(found.text.lines().count(), MAX_LINES);
+        // Blank lines after the last line with text are no cut.
+        let lines: Vec<String> = (0..MAX_LINES).map(|n| format!("l{n}")).collect();
+        let raw = format!("ls\r\n{}\r\n\r\n\r\n\r\n\r\n\r\n$ ", lines.join("\r\n"));
+        let found = extract(raw.as_bytes(), "ls", None);
+        assert!(!found.cut);
+        assert_eq!(found.lines, MAX_LINES);
+        // A line longer than the limit, also when only its end differs.
+        let long = "x".repeat(MAX_LINE_CHARS + 10);
+        let found = extract(format!("curl\r\n{long}\r\n$ ").as_bytes(), "curl", None);
+        assert!(found.cut);
+        assert_eq!(found.text.chars().count(), MAX_LINE_CHARS);
+        let blanks = format!("{}   \t ", "x".repeat(MAX_LINE_CHARS));
+        assert!(!extract(format!("c\r\n{blanks}\r\n$ ").as_bytes(), "c", None).cut);
+        // A long echo line that is dropped cuts nothing.
+        let command = format!("echo {}", "y".repeat(MAX_LINE_CHARS));
+        let found = extract(format!("{command}\r\nok\r\n$ ").as_bytes(), &command, None);
+        assert_eq!((found.text.as_str(), found.cut), ("ok", false));
+        // In the result: the group says so and counts every line.
+        let inputs = vec![
+            Input {
+                bytes: format!("ls\r\n{}\r\n$ ", many("a")).into_bytes(),
+                ..input(1, "web01", "", End::Done)
+            },
+            Input {
+                bytes: format!("ls\r\n{}\r\n$ ", many("b")).into_bytes(),
+                ..input(2, "web02", "", End::Done)
+            },
+        ];
+        let outcome = evaluate(1, "ls", 0, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 1);
+        assert!(outcome.groups[0].truncated);
+        assert_eq!(outcome.groups[0].lines, 2501);
+        let text = report_text(&outcome, false);
+        assert!(text.contains("… 2489 more lines\n"), "{text}");
+        assert!(
+            text.contains("Output cut: only its start is compared\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn cut_outputs_are_compared_on_the_lines_they_all_have() {
+        // The same log, cut at the same byte count: the longer host name leaves fewer lines.
+        let log = |host: &str, count: usize| {
+            (0..count)
+                .map(|n| format!("{host} sshd: event {n}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let cut = |pane, host: &str, count| Input {
+            truncated: true,
+            ..input(pane, host, &log(host, count), End::Done)
+        };
+        let inputs = vec![
+            cut(1, "web1", 120),
+            cut(2, "webserver-prod-01", 90),
+            // Not cut, with the same first lines: the others printed more, so it differs.
+            input(3, "web3", &log("web3", 90), End::Done),
+            // Cut, but differs within the lines all of them have.
+            Input {
+                truncated: true,
+                ..input(
+                    4,
+                    "web4",
+                    &format!("{}\nother\n{}", log("web4", 10), log("web4", 100)),
+                    End::Done,
+                )
+            },
+            // Cut before its first full line: no lines, so it does not shorten the others.
+            Input {
+                truncated: true,
+                ..input(5, "web5", "", End::Done)
+            },
+        ];
+        let outcome = evaluate(1, "cmd", 0, inputs, Options::default());
+        assert_eq!(outcome.groups.len(), 4, "{outcome:?}");
+        let reference = &outcome.groups[0];
+        assert_eq!(
+            reference.members.iter().map(|m| m.pane).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert!(reference.truncated);
+        assert_eq!(reference.lines, 120);
+        assert!(!outcome.group_of(3).unwrap().truncated);
+        assert_eq!(outcome.group_of(4).unwrap().first_diff, Some(11));
+        assert_ne!(outcome.group_of(5), outcome.group_of(1));
     }
 
     // ---- report ----
@@ -1895,13 +2150,15 @@ mod tests {
             "{markdown}"
         );
         assert!(
-            markdown.contains("db01\n\n_No output_\n\nOutput cut at 64 KiB\n"),
+            markdown.contains("db01\n\n_No output_\n\nOutput cut: only its start is compared\n"),
             "{markdown}"
         );
         let text = report_text(&outcome, false);
         assert!(text.contains("    x\n    … 2 more lines\n"), "{text}");
         assert!(
-            text.contains("Hosts: db01\n    No output\n    Output cut at 64 KiB\n"),
+            text.contains(
+                "Hosts: db01\n    No output\n    Output cut: only its start is compared\n"
+            ),
             "{text}"
         );
         // Every fence opened is closed: an even count of fence lines of each length.
