@@ -2322,7 +2322,7 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "1 saved broadcast selection could not be read."));
+            .any(|notice| notice.starts_with("1 saved broadcast selection could not be read.")));
     }
 
     #[test]

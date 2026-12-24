@@ -14078,8 +14078,11 @@ mod tests {
         let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "ok-5"));
-        // Without live panes a dangerous line never asks.
-        app.pane_mut(ids[0]).unwrap().live = false;
+        // Without live panes a dangerous line never asks (a host that matches the live
+        // pattern counts as live).
+        let pane = app.pane_mut(ids[0]).unwrap();
+        pane.live = false;
+        pane.host = Some("dns-01".to_owned());
         let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
             "echo nl-$((3+4)); rm -rf /tmp/patina-guard-none".to_owned(),
         )));
@@ -14174,6 +14177,7 @@ mod tests {
         ctrl_c(&mut app);
         // A pane that is not live never asks.
         app.focused_mut().live = false;
+        app.focused_mut().host = None;
         type_text(
             &mut app,
             "echo nolive-$((6+6)); rm -rf /tmp/patina-guard-none",
@@ -19069,6 +19073,7 @@ mod tests {
         assert!(app.w.pending_run.is_none());
         assert!(wait_for(&app, "fine-16"), "{}", screen(&app));
         app.focused_mut().live = false;
+        app.focused_mut().host = None;
         let _ = insert(&mut app, "Danger");
         assert!(app.w.pending_run.is_none());
         assert!(wait_for(&app, "lv-27"));

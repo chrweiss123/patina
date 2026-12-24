@@ -655,8 +655,9 @@ mod tests {
         let dir = TempDir::new();
         let path = dir.path().join(FILE_NAME);
         let backup = crate::config::backup_path(&path);
-        // One entry breaks a rule: it is left out, and the first save keeps the file as it was.
-        let hand = r#"{"version":1,"selections":[{"name":"a","hosts":["web01"]},{"name":"bad","hosts":["web_01"]}]}"#;
+        // One entry breaks a rule (no host, no pattern): it is left out, and the first save keeps
+        // the file as it was.
+        let hand = r#"{"version":1,"selections":[{"name":"a","hosts":["web01"]},{"name":"bad"}]}"#;
         std::fs::write(&path, hand).unwrap();
         let (mut store, notices) = Store::open(Some(path.clone()));
         assert_eq!(notices.len(), 1);
