@@ -68,6 +68,7 @@ fn alt_screen<T>(term: &Term<T>) -> bool {
 }
 
 impl Bookmarks {
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
