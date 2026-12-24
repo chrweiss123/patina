@@ -9,6 +9,7 @@
 //! shown at a wrong place. They exist on the main screen only and only in memory; terminal
 //! output never sets, moves or uses them.
 
+use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
@@ -156,7 +157,7 @@ impl Bookmarks {
 
     /// Scrolls the previous or next bookmark to the first row (forward past the last one: to
     /// the bottom, like the prompt jumps). Whether the view moved.
-    pub fn jump<T>(&mut self, term: &mut Term<T>, forward: bool) -> bool {
+    pub fn jump<T: EventListener>(&mut self, term: &mut Term<T>, forward: bool) -> bool {
         if alt_screen(term) {
             return false;
         }
@@ -173,7 +174,7 @@ impl Bookmarks {
     }
 
     /// Scrolls bookmark `id` to the first row. Whether it is (still) there.
-    pub fn jump_to<T>(&mut self, term: &mut Term<T>, id: u64) -> bool {
+    pub fn jump_to<T: EventListener>(&mut self, term: &mut Term<T>, id: u64) -> bool {
         if alt_screen(term) {
             return false;
         }
@@ -382,7 +383,8 @@ mod tests {
         // Backward to it again; with nothing above it the view stays.
         assert!(marks.jump(&mut term, false));
         assert!(!marks.jump(&mut term, false));
-        let label = &marks.infos(&term)[0];
+        let infos = marks.infos(&term);
+        let label = &infos[0];
         assert_eq!(label.label, "line 1");
         assert!(label.hint.starts_with("29 lines up · "), "{}", label.hint);
     }
