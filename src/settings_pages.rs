@@ -416,6 +416,18 @@ pub(crate) fn setting<'a>(
     }
 }
 
+/// The label of an option that is no [`setting`] row (a list or text field below its label):
+/// the search finds it like a row and highlights it when a hit leads to it.
+pub(crate) fn row_label<'a>(label: &str) -> Element<'a, Message> {
+    record(RecordKind::Row, label);
+    let shown: Element<'a, Message> = text(label.to_owned()).size(dim::font_ui()).into();
+    if target_hit(RecordKind::Row, label) {
+        highlighted(shown)
+    } else {
+        shown
+    }
+}
+
 /// A group of rows below a small upper-case heading, with a hairline between the rows.
 pub(crate) fn section<'a>(
     title: Option<&str>,

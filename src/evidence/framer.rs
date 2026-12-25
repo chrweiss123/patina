@@ -8,6 +8,11 @@
 //!   typed line; its output lines follow; `D` writes the exit code and the duration.
 //! * Without marks: every output line is recorded (prompt lines included); a line that looks
 //!   like a `user@host` prompt updates the context.
+//! * Marks that do not come in the full order lose nothing: lines after `A` that no `B`
+//!   follows (a shell that sends only `A`) are written as output at the next `A`; echoed lines
+//!   after `B` that are not the command (a background job printing at the prompt, a shell that
+//!   sends no `C`) are written as output before the command or at the next `A`. Both buffers
+//!   are bounded: past [`MAX_HELD`] bytes they are written out at once.
 //! * A full-screen program writes one note per switch and nothing of its screen.
 //! * After a line that asks for a password (see `broadcast_history::asks_secret`) and waits
 //!   for input, what follows on that line is never written, only a note: a remote host may
@@ -20,6 +25,10 @@ use super::Context;
 use crate::blocks::Typed;
 use crate::osc133::Mark;
 use crate::recorder::{Piece, Stripper};
+
+/// Most bytes of lines kept after `A` (until `B` shows they were the prompt) or after `B`
+/// (until `C` shows which of them were the command); past it they are written as output.
+pub const MAX_HELD: usize = 64 << 10;
 
 /// Where the shell is, as the marks tell it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +54,79 @@ enum Cut {
     Dropped,
 }
 
+/// An output record: a new line, or more of the previous one (`continued`).
+fn output_record(text: String, continued: bool, at: Millis) -> Record {
+    if continued {
+        Record::More { at, text }
+    } else {
+        Record::Output { at, text }
+    }
+}
+
+/// The text of kept lines: one line per output record, more pieces appended.
+fn joined(records: &[Record]) -> String {
+    let mut text = String::new();
+    for record in records {
+        match record {
+            Record::Output { text: line, .. } => {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text += line;
+            }
+            Record::More { text: more, .. } => text += more,
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The kept lines without the last `keep` lines (each with its more pieces).
+fn all_but_last_lines(mut records: Vec<Record>, keep: usize) -> Vec<Record> {
+    let mut left = keep;
+    let mut split = records.len();
+    for (index, record) in records.iter().enumerate().rev() {
+        if left == 0 {
+            break;
+        }
+        if matches!(record, Record::Output { .. }) {
+            left -= 1;
+            split = index;
+        }
+    }
+    if left > 0 {
+        split = 0;
+    }
+    records.truncate(split);
+    records
+}
+
+/// The kept lines without blank ones and without lines broken off with Ctrl+C (`^C`): a typed
+/// line that never ran is not output.
+fn without_abandoned(records: Vec<Record>) -> Vec<Record> {
+    let mut kept = Vec::new();
+    let mut line: Vec<Record> = Vec::new();
+    for record in records {
+        if matches!(record, Record::Output { .. }) {
+            keep_unless_abandoned(&mut line, &mut kept);
+        }
+        line.push(record);
+    }
+    keep_unless_abandoned(&mut line, &mut kept);
+    kept
+}
+
+/// Moves one kept line (its records) to `kept` unless it is blank or broken off with Ctrl+C.
+fn keep_unless_abandoned(line: &mut Vec<Record>, kept: &mut Vec<Record>) {
+    let text = joined(line);
+    let text = text.trim_end();
+    if text.trim().is_empty() || text.ends_with("^C") {
+        line.clear();
+    } else {
+        kept.append(line);
+    }
+}
+
 /// Whether `text` goes on after a password prompt that ends at byte `cut`.
 fn has_input_after(text: &str, cut: usize) -> bool {
     text.len() > cut && text.get(cut..).is_none_or(|rest| !rest.trim().is_empty())
@@ -64,8 +146,15 @@ pub struct Framer {
     dropping: bool,
     /// Input after a password prompt was left out of the typed line.
     typed_secret: bool,
-    /// The echo of the typed lines (after `B`): the command when the screen gave none.
-    echo: String,
+    /// The echo of the typed lines (after `B`), as output records: the command when the screen
+    /// gave none; lines that are not the command are written as output.
+    echo: Vec<Record>,
+    /// Lines of a marked prompt (after `A`): dropped at `B`, written as output when none comes.
+    held: Vec<Record>,
+    /// Bytes in `echo` and `held`.
+    kept_len: usize,
+    /// The stamp of the last record written.
+    written: Millis,
     pieces: Vec<Piece>,
 }
 
@@ -82,7 +171,10 @@ impl Framer {
             secret_cut: None,
             dropping: false,
             typed_secret: false,
-            echo: String::new(),
+            echo: Vec::new(),
+            held: Vec::new(),
+            kept_len: 0,
+            written: started,
             pieces: Vec::new(),
         }
     }
@@ -95,7 +187,27 @@ impl Framer {
 
     fn push(&mut self, record: Record, out: &mut Vec<Record>) {
         self.last_at = self.last_at.max(record.at());
+        self.written = self.written.max(record.at());
         out.push(record);
+    }
+
+    /// Kept lines written as output now; a stamp before the last one written is held at it.
+    fn release(&mut self, records: Vec<Record>, out: &mut Vec<Record>) {
+        for mut record in records {
+            if let Record::Output { at, .. } | Record::More { at, .. } = &mut record {
+                *at = (*at).max(self.written);
+            }
+            self.push(record, out);
+        }
+    }
+
+    /// The kept echo and prompt lines, emptied.
+    fn take_kept(&mut self) -> (Vec<Record>, Vec<Record>) {
+        self.kept_len = 0;
+        (
+            std::mem::take(&mut self.held),
+            std::mem::take(&mut self.echo),
+        )
     }
 
     /// Output bytes as the program sent them, read at `at`.
@@ -180,18 +292,40 @@ impl Framer {
                 };
                 self.output(text, continued, at, out);
             }
-            Phase::Prompt => self.prompt_line(&text, at, out),
+            Phase::Prompt => {
+                self.prompt_line(&text, at, out);
+                let text = if complete {
+                    text.trim_end_matches(' ').to_owned()
+                } else {
+                    text
+                };
+                self.kept_len += text.len() + 1;
+                self.held.push(output_record(text, continued, at));
+                if self.kept_len > MAX_HELD {
+                    // This much without `B` is not a prompt: the shell sends only `A`.
+                    let (held, _) = self.take_kept();
+                    self.release(held, out);
+                    self.phase = Phase::Output;
+                }
+            }
             Phase::Typing { prompt_len } => {
                 let start = if continued { 0 } else { prompt_len };
-                let typed = text.get(start.min(text.len())..).unwrap_or_default();
-                if !self.echo.is_empty() && !continued {
-                    self.echo.push('\n');
-                }
-                self.echo += typed;
+                let typed = text
+                    .get(start.min(text.len())..)
+                    .unwrap_or_default()
+                    .to_owned();
+                self.kept_len += typed.len() + 1;
+                self.echo.push(output_record(typed, continued, at));
                 // The rest of a multi-line command has no prompt of the shell's own length.
                 self.phase = Phase::Typing { prompt_len: 0 };
                 if cut == Cut::New {
                     self.typed_secret = true;
+                }
+                if self.kept_len > MAX_HELD {
+                    // Far more than a command: output while the prompt waits (a background job,
+                    // a shell that sends no `C`).
+                    let (_, echo) = self.take_kept();
+                    self.release(echo, out);
                 }
             }
         }
@@ -201,12 +335,15 @@ impl Framer {
     }
 
     fn output(&mut self, text: String, continued: bool, at: Millis, out: &mut Vec<Record>) {
-        let record = if continued {
-            Record::More { at, text }
-        } else {
-            Record::Output { at, text }
-        };
-        self.push(record, out);
+        self.push(output_record(text, continued, at), out);
+    }
+
+    /// At `A` or the end: lines kept at a prompt that got no `B`, and echoed lines that never
+    /// became a command (but not a blank line or one broken off with Ctrl+C), are output.
+    fn release_kept(&mut self, out: &mut Vec<Record>) {
+        let (held, echo) = self.take_kept();
+        self.release(held, out);
+        self.release(without_abandoned(echo), out);
     }
 
     fn note_secret(&mut self, at: Millis, out: &mut Vec<Record>) {
@@ -315,6 +452,7 @@ impl Framer {
         match mark {
             Mark::PromptStart => {
                 self.flush_pending(at, out);
+                self.release_kept(out);
                 if let Phase::Running { at: started } = self.phase {
                     self.push(
                         Record::End {
@@ -326,11 +464,12 @@ impl Framer {
                     );
                 }
                 self.phase = Phase::Prompt;
-                self.echo.clear();
                 self.typed_secret = false;
             }
             Mark::PromptEnd => {
                 if matches!(self.phase, Phase::Prompt) {
+                    // The lines since `A` were the prompt.
+                    self.take_kept();
                     let pending = self.stripper.pending().to_owned();
                     self.prompt_line(&pending, at, out);
                     self.phase = Phase::Typing {
@@ -342,7 +481,7 @@ impl Framer {
                 if matches!(self.phase, Phase::Running { .. }) {
                     return;
                 }
-                let (text, cut) = self.command_text(typed);
+                let (text, cut) = self.command_text(typed, out);
                 self.stripper.take_line();
                 self.continuing = false;
                 self.dropping = false;
@@ -351,7 +490,6 @@ impl Framer {
                     self.note_secret(at, out);
                 }
                 self.phase = Phase::Running { at };
-                self.echo.clear();
                 self.typed_secret = false;
             }
             Mark::Finished(exit) => {
@@ -375,7 +513,9 @@ impl Framer {
     /// The command at `C`: what the screen showed, unless input after a password prompt is
     /// involved; else the echo of the typed lines; else what is typed on the pending line.
     /// `true` with it: input after a password prompt was left out of the pending line.
-    fn command_text(&mut self, typed: Option<Typed>) -> (String, bool) {
+    /// Kept lines that are not the command are written as output first: with the screen's text,
+    /// all but its last lines (the command's own), else the lines kept at a prompt without `B`.
+    fn command_text(&mut self, typed: Option<Typed>, out: &mut Vec<Record>) -> (String, bool) {
         let prompt_len = match self.phase {
             Phase::Typing { prompt_len } => prompt_len,
             _ => 0,
@@ -387,11 +527,25 @@ impl Framer {
         let from_screen = typed
             .map(|typed| typed.text)
             .filter(|text| !text.trim().is_empty());
+        let (held, echo) = self.take_kept();
         if let Some(text) = from_screen.filter(|_| !self.typed_secret && !pending_secret) {
             self.secret_cut = None;
+            let typed_here = pending
+                .get(prompt_len.min(pending.len())..)
+                .is_some_and(|rest| !rest.trim().is_empty());
+            let lines = text
+                .trim()
+                .lines()
+                .count()
+                .saturating_sub(usize::from(typed_here));
+            let mut kept = held;
+            kept.extend(echo);
+            let stray = all_but_last_lines(kept, lines);
+            self.release(stray, out);
             return (text, false);
         }
-        let mut text = std::mem::take(&mut self.echo);
+        self.release(held, out);
+        let mut text = joined(&echo);
         let (rest, cut) = self.cut_secret(pending, true);
         let start = if text.is_empty() { prompt_len } else { 0 };
         let rest = rest.get(start.min(rest.len())..).unwrap_or_default();
@@ -410,6 +564,7 @@ impl Framer {
         let at = self.time(at);
         self.stripper.finish_pieces(&mut self.pieces);
         self.take_pieces(at, out);
+        self.release_kept(out);
         if let Phase::Running { at: started } = self.phase {
             self.push(
                 Record::End {
@@ -759,6 +914,105 @@ mod tests {
         assert_eq!(texts(&out), ["@ host db-1", "| late"]);
         // The second context changed nothing, but its time counts.
         assert_eq!(out[1].at(), T0 + 60);
+    }
+
+    #[test]
+    fn a_background_job_printing_at_a_marked_prompt_is_recorded() {
+        // Full marks: the job's lines come between `B` and `C`, the command is typed after them.
+        for typed_line in [&b"ls\r\n"[..], b"ls"] {
+            let mut framer = framer();
+            let mut out = Vec::new();
+            framer.mark(Mark::PromptStart, None, T0, &mut out);
+            framer.data(b"$ ", T0, &mut out);
+            framer.mark(Mark::PromptEnd, None, T0, &mut out);
+            framer.data(b"bg line 1\r\nbg line 2\r\n", T0 + 1, &mut out);
+            framer.data(typed_line, T0 + 2, &mut out);
+            framer.mark(Mark::OutputStart, typed("ls"), T0 + 3, &mut out);
+            framer.data(b"file1\r\n", T0 + 4, &mut out);
+            framer.mark(Mark::Finished(Some(0)), None, T0 + 5, &mut out);
+            assert_eq!(
+                texts(&out),
+                ["| bg line 1", "| bg line 2", "$ ls", "| file1", "= 0 2"],
+                "{typed_line:?}"
+            );
+        }
+        // The job prints and the user never runs a command: written at the next prompt, but
+        // not a line broken off with Ctrl+C.
+        let mut framer = framer();
+        let mut out = Vec::new();
+        framer.mark(Mark::PromptStart, None, T0, &mut out);
+        framer.data(b"$ ", T0, &mut out);
+        framer.mark(Mark::PromptEnd, None, T0, &mut out);
+        framer.data(b"tail line\r\nhalf^C\r\n", T0 + 1, &mut out);
+        framer.mark(Mark::PromptStart, None, T0 + 2, &mut out);
+        assert_eq!(texts(&out), ["| tail line"]);
+        // A multi-line command keeps all its lines as the command.
+        let mut framer = self::framer();
+        let mut out = Vec::new();
+        framer.mark(Mark::PromptStart, None, T0, &mut out);
+        framer.data(b"$ ", T0, &mut out);
+        framer.mark(Mark::PromptEnd, None, T0, &mut out);
+        framer.data(b"for i in 1; do\r\n> echo $i; done\r\n", T0, &mut out);
+        framer.mark(
+            Mark::OutputStart,
+            typed("for i in 1; do\necho $i; done"),
+            T0,
+            &mut out,
+        );
+        assert_eq!(texts(&out), ["$ for i in 1; do\n> echo $i; done"]);
+    }
+
+    #[test]
+    fn a_shell_that_sends_only_a_loses_no_output() {
+        let mut framer = framer();
+        let mut out = Vec::new();
+        framer.mark(Mark::PromptStart, None, T0, &mut out);
+        framer.data(b"$ ls\r\nfile1\r\n", T0 + 1, &mut out);
+        framer.mark(Mark::PromptStart, None, T0 + 2, &mut out);
+        framer.data(b"$ ", T0 + 3, &mut out);
+        framer.finish(T0 + 4, None, &mut out);
+        // As without marks: the prompt still pending at the end is written too.
+        assert_eq!(texts(&out), ["| $ ls", "| file1", "| $"]);
+        // A multi-line prompt with `B` is still not recorded.
+        let mut framer = self::framer();
+        let mut out = Vec::new();
+        framer.mark(Mark::PromptStart, None, T0, &mut out);
+        framer.data(b"~/src\r\n$ ", T0, &mut out);
+        framer.mark(Mark::PromptEnd, None, T0, &mut out);
+        framer.data(b"true\r\n", T0, &mut out);
+        framer.mark(Mark::OutputStart, typed("true"), T0, &mut out);
+        assert_eq!(texts(&out), ["$ true"]);
+    }
+
+    #[test]
+    fn a_shell_that_sends_no_c_keeps_its_buffers_bounded_and_loses_no_output() {
+        // `A` and `B` but never `C`: a long-running command's output comes while "typing".
+        let mut framer = framer();
+        let mut out = Vec::new();
+        framer.mark(Mark::PromptStart, None, T0, &mut out);
+        framer.data(b"$ ", T0, &mut out);
+        framer.mark(Mark::PromptEnd, None, T0, &mut out);
+        framer.data(b"tail -f app.log\r\n", T0, &mut out);
+        for index in 0..10_000 {
+            framer.data(format!("line {index}\r\n").as_bytes(), T0 + 1, &mut out);
+            assert!(framer.kept_len <= MAX_HELD + crate::recorder::MAX_LINE + 1);
+        }
+        framer.mark(Mark::PromptStart, None, T0 + 2, &mut out);
+        let all = texts(&out);
+        assert_eq!(all.len(), 10_001, "{:?}", &all[..3]);
+        assert_eq!(all[0], "| tail -f app.log");
+        assert_eq!(all[10_000], "| line 9999");
+        // After `A` only, the same: past the bound the lines are written at once.
+        let mut framer = self::framer();
+        let mut out = Vec::new();
+        framer.mark(Mark::PromptStart, None, T0, &mut out);
+        for index in 0..10_000 {
+            framer.data(format!("line {index}\r\n").as_bytes(), T0 + 1, &mut out);
+            assert!(framer.kept_len <= MAX_HELD + crate::recorder::MAX_LINE + 1);
+        }
+        assert!(!out.is_empty());
+        framer.finish(T0 + 2, None, &mut out);
+        assert_eq!(texts(&out).len(), 10_000);
     }
 
     #[test]

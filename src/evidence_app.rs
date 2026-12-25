@@ -72,6 +72,21 @@ fn export_label(log: &format::Log) -> String {
         .unwrap_or_else(|| "log".to_owned())
 }
 
+/// The label of a redacted export's file name: [`export_label`], unless the redaction chosen
+/// for the export changes it (a host, user or own pattern in it): then "log", so the file
+/// name does not give away what the text hides.
+fn redacted_label(log: &format::Log, mut options: redact::Options) -> String {
+    let label = export_label(log);
+    let (hosts, users) = format::hosts_and_users(log);
+    options.known_hosts.extend(hosts);
+    options.known_users.extend(users);
+    if redact::Redactor::new(options).line(&label) == label {
+        label
+    } else {
+        "log".to_owned()
+    }
+}
+
 /// The name of a log's viewer pane: its pane or host, else the file name.
 fn viewer_name(log: &format::Log, path: &std::path::Path) -> String {
     log.header
@@ -110,11 +125,19 @@ pub(crate) fn pane_context(pane: &Pane) -> evidence::Context {
         .name
         .clone()
         .or_else(|| Some(pane.title.clone()).filter(|title| !title.is_empty()));
-    let (host, user) = if let Some(identity) = pane.prompt.current() {
+    let foreground = pane.foreground_connection();
+    let prompt = pane.prompt.current().filter(|_| {
+        prompt_names_the_pane(
+            pane.prompt.fresh(),
+            pane.launch.is_some(),
+            foreground.is_some(),
+        )
+    });
+    let (host, user) = if let Some(identity) = prompt {
         (Some(identity.host.clone()), Some(identity.user.clone()))
     } else if let Some(launch) = &pane.launch {
         (Some(launch.host.clone()), launch.user.clone())
-    } else if let Some(seen) = pane.foreground_connection() {
+    } else if let Some(seen) = foreground {
         (Some(seen.host), seen.user)
     } else {
         (
@@ -128,6 +151,40 @@ pub(crate) fn pane_context(pane: &Pane) -> evidence::Context {
         user,
     }
     .cleaned()
+}
+
+/// Whether the newest prompt's `user@host` says where a pane is: not while it is stale (its
+/// command runs) and that command is an ssh/tsh connection the pane's own shell started
+/// (`connection`): the prompt is then the one the connection was started from. In a pane
+/// opened for a host the connection in the foreground is that pane's own and says no more.
+fn prompt_names_the_pane(fresh: bool, launched: bool, connection: bool) -> bool {
+    fresh || launched || !connection
+}
+
+/// The first `user@host` in a block's own prompt text (each row read as a marked prompt).
+fn prompt_identity(text: &str) -> Option<crate::userhost::Identity> {
+    text.lines().find_map(|row| {
+        let chars: Vec<char> = row.chars().collect();
+        crate::userhost::parse_marked(&chars).map(|found| found.identity)
+    })
+}
+
+/// Who and where for "Copy block as evidence": the pane's name, and the `user@host` of the
+/// block's own prompt (`prompt`, its text); without one, the host the pane was opened for
+/// while no prompt of it showed a `user@host`; else no host and no user. Never the newest
+/// prompt's: the block may have run before an ssh to another host, or after it ended.
+fn block_context(pane: &Pane, prompt: Option<&str>) -> evidence::Context {
+    let mut context = pane_context(pane);
+    let (host, user) = match (prompt.and_then(prompt_identity), &pane.launch) {
+        (Some(identity), _) => (Some(identity.host), Some(identity.user)),
+        (None, Some(launch)) if pane.prompt.current().is_none() => {
+            (Some(launch.host.clone()), launch.user.clone())
+        }
+        (None, _) => (None, None),
+    };
+    context.host = host;
+    context.user = user;
+    context.cleaned()
 }
 
 /// The host of `pane` that matches `pattern` (see `guard::is_live`): the one it was opened
@@ -826,13 +883,13 @@ impl App {
         let Some(view) = self.export_view() else {
             return Task::none();
         };
-        view.generation += 1;
+        // The rendering for the choices before stops.
+        let (generation, cancel) = view.next_render();
         view.rendered = None;
         let (Some(Ok(log)), Some(chosen)) = (&view.log, view.chosen_parts()) else {
             return Task::none();
         };
         let log = Arc::clone(log);
-        let generation = view.generation;
         let categories: Vec<Category> = view.redact.iter().copied().collect();
         let (format, line_times) = (view.format, view.line_times);
         self.evidence_work(move || {
@@ -841,7 +898,9 @@ impl App {
                 line_times,
                 redact: redact_options(&categories, &patterns),
             };
-            let rendered = export::render(&log, &chosen, &options, &Meta::now(lang));
+            // A stopped rendering's (empty) result has an older number: it is not taken.
+            let rendered = export::render_until(&log, &chosen, &options, &Meta::now(lang), &cancel)
+                .unwrap_or_default();
             Event::Rendered(generation, Arc::new(rendered))
         })
     }
@@ -870,14 +929,16 @@ impl App {
     /// Saves the export into a new file in the folder of the logs (never over another file;
     /// a name with "-evidence" is never taken for a log or cleaned up).
     fn save_evidence(&mut self) -> Task<Message> {
+        let patterns = self.settings.recording.redact_patterns.clone();
         let Some((text, label, extension, cut)) = self.export_view().and_then(|view| {
             let rendered = view.rendered.as_ref()?;
             let Some(Ok(log)) = &view.log else {
                 return None;
             };
+            let categories: Vec<Category> = view.redact.iter().copied().collect();
             Some((
                 rendered.text.clone(),
-                export_label(log),
+                redacted_label(log, redact_options(&categories, &patterns)),
                 view.format.extension(),
                 rendered.cut,
             ))
@@ -911,7 +972,8 @@ impl App {
     }
 
     /// "Copy block as evidence": the block's command and output with its time, duration, exit
-    /// code and the pane's host and user, redacted as the settings say (in the background).
+    /// code and the host and user of its own prompt (see [`block_context`]), redacted as the
+    /// settings say (in the background).
     pub(crate) fn copy_block_evidence(&mut self, target: menu::BlockRef) -> Task<Message> {
         let Some(pane) = self.pane_by_id(target.pane) else {
             return Task::none();
@@ -925,8 +987,9 @@ impl App {
             return Task::none();
         }
         let (started, duration, exit) = pane.session.block_facts(target.block).unwrap_or_default();
+        let prompt = pane.session.block_prompt(target.block);
         let block = BlockEvidence {
-            context: pane_context(pane),
+            context: block_context(pane, prompt.as_deref()),
             started: started
                 .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|since| since.as_millis() as format::Millis),
@@ -1375,6 +1438,78 @@ mod tests {
             .unwrap()
             .contains("token=abc123"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_copied_block_names_the_host_and_user_of_its_own_prompt() {
+        let shell =
+            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let app = App::with_shell(Some(shell)).0;
+        let pane = app.focused();
+        let session = &pane.session;
+        // A command at the laptop's prompt, then the prompt of the host connected to after.
+        crate::blocks::tests::feed_session(
+            session,
+            "\x1b]133;A\x07me@laptop:~$ \x1b]133;B\x07kubectl delete pod x\r\n\x1b]133;C\x07deleted\r\n\x1b]133;D;0\x07",
+        );
+        crate::blocks::tests::feed_session(
+            session,
+            "\x1b]133;A\x07root@db-live-1:~# \x1b]133;B\x07",
+        );
+        let ids: Vec<_> = crate::blocks::lock(session.blocks())
+            .iter()
+            .map(|block| block.id)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        let first = super::block_context(pane, session.block_prompt(ids[0]).as_deref());
+        assert_eq!(first.host.as_deref(), Some("laptop"));
+        assert_eq!(first.user.as_deref(), Some("me"));
+        let second = super::block_context(pane, session.block_prompt(ids[1]).as_deref());
+        assert_eq!(second.host.as_deref(), Some("db-live-1"));
+        assert_eq!(second.user.as_deref(), Some("root"));
+        // A prompt without `user@host` (or one that left the history): rather nothing than
+        // another host's name.
+        let plain = super::block_context(pane, Some("$ "));
+        assert_eq!((plain.host, plain.user), (None, None));
+        assert_eq!(super::block_context(pane, None).host, None);
+    }
+
+    #[test]
+    fn a_stale_prompt_does_not_name_the_host_of_a_connection_started_from_it() {
+        use super::prompt_names_the_pane as names;
+        // Fresh: the prompt says where the pane is.
+        assert!(names(true, false, true));
+        // Stale while `ssh web-live-1` runs from the local shell: the prompt is the laptop's.
+        assert!(!names(false, false, true));
+        // Stale while another command runs: still the prompt's host.
+        assert!(names(false, false, false));
+        // A pane opened for a host: its own connection is in the foreground anyway.
+        assert!(names(false, true, true));
+    }
+
+    #[test]
+    fn a_redacted_export_is_saved_under_a_name_that_does_not_give_away_the_host() {
+        use crate::evidence::format;
+        let log = format::parse(&log_text(
+            "root@db-finance-1.corp.example",
+            "db-finance-1.corp.example",
+            1_798_192_801_123,
+            &["fine"],
+        ));
+        let options = |categories: &[Category]| super::redact_options(categories, &[]);
+        assert_eq!(
+            super::redacted_label(&log, options(&[Category::Secret])),
+            "root@db-finance-1.corp.example"
+        );
+        assert_eq!(
+            super::redacted_label(&log, options(&[Category::Host])),
+            "log"
+        );
+        let plain = format::parse(&log_text("build", "db-finance-1", 1_798_192_801_123, &[]));
+        assert_eq!(
+            super::redacted_label(&plain, options(&[Category::Host, Category::User])),
+            "build"
+        );
     }
 
     #[test]

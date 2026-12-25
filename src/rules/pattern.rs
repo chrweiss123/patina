@@ -225,8 +225,10 @@ impl Matcher {
 
     /// The byte ranges of group `group` (0: the whole match) of every match in `text`, left to
     /// right and not overlapping, at most `max` of them; a match the group took no part in
-    /// gives none. Searched in windows like [`Matcher::find`] (a match longer than
-    /// [`OVERLAP`] may be cut where a window ends), with the same time limit.
+    /// gives none. Searched in windows like [`Matcher::find`], with the same time limit. A
+    /// match cut where a window ends is searched again from its start, so it is found whole
+    /// when it is no longer than a window and its overlap; a longer one is cut there, and its
+    /// group then runs on to the next white space (for redaction: no tail is left in clear).
     pub fn find_spans(
         &self,
         text: &str,
@@ -242,12 +244,23 @@ impl Matcher {
             self.regex
                 .search_captures(&Input::new(text).span(start..end), &mut caps);
             match caps.get_match() {
+                // Cut by the window's end: again from where it starts, in a window of its own.
+                Some(whole) if whole.end() == end && end < text.len() && whole.start() > start => {
+                    start = whole.start();
+                }
                 Some(whole) => {
+                    let cut = whole.end() == end && end < text.len();
+                    let mut stop = whole.end();
                     if let Some(span) = caps.get_group(group) {
-                        spans.push(span.range());
+                        let mut range = span.range();
+                        if cut && range.end == end {
+                            range.end = next_space(text, end);
+                            stop = stop.max(range.end);
+                        }
+                        spans.push(range);
                     }
-                    start = if whole.end() > whole.start() {
-                        whole.end()
+                    start = if stop > whole.start() {
+                        stop
                     } else {
                         // An empty match: on to the next character.
                         text[whole.end()..]
@@ -265,6 +278,14 @@ impl Matcher {
         }
         Ok(spans)
     }
+}
+
+/// Where the first white space at or after `at` (a char boundary) is, else the end of `text`.
+fn next_space(text: &str, at: usize) -> usize {
+    text[at..]
+        .char_indices()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(text.len(), |(offset, _)| at + offset)
 }
 
 /// `at`, or the char boundary of `text` right before it (at most its length).
@@ -478,6 +499,15 @@ mod tests {
             .unwrap();
         let second = 3 * WINDOW - 1;
         assert_eq!(spans, [WINDOW - 1..WINDOW + 1, second..second + 2]);
+        // A match the window's end cuts is searched again from its start and found whole.
+        let password = compile(r"password=(\S+)", true, false).unwrap();
+        let text = format!("{}password={}", "x ".repeat(2035), "v".repeat(100));
+        let spans = password.find_spans(&text, 1, usize::MAX).unwrap();
+        assert_eq!(spans, [4079..text.len()]);
+        // One longer than a window and its overlap: its group runs on to the next blank.
+        let long = format!("password={} next", "v".repeat(2 * (WINDOW + OVERLAP)));
+        let spans = password.find_spans(&long, 1, usize::MAX).unwrap();
+        assert_eq!(spans, [9..long.len() - 5]);
         // Too slow: stopped.
         let slow = compile(r"([a-z]*a[a-z]{2000}[^a-z])", true, false).unwrap();
         let text = "a".repeat(super::super::engine::MAX_SCAN_BYTES);

@@ -116,6 +116,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The log is larger than 64 MB; only the first 64 MB are used.", "Das Protokoll ist größer als 64 MB; nur die ersten 64 MB werden verwendet."),
     ("The log viewer could not be started.", "Die Protokollanzeige konnte nicht gestartet werden."),
     ("The original log stays unchanged.", "Das Original-Protokoll bleibt unverändert."),
+    ("The whole log is exported.", "Das ganze Protokoll wird exportiert."),
+    (
+        "This log has more than {count} parts; it is exported whole.",
+        "Dieses Protokoll hat mehr als {count} Abschnitte; es wird ganz exportiert.",
+    ),
     ("The preview shows the first 500 lines.", "Die Vorschau zeigt die ersten 500 Zeilen."),
     ("The search stopped after 1 GB of logs.", "Die Suche wurde nach 1 GB Protokollen beendet."),
     ("Time on every line", "Zeit in jeder Zeile"),

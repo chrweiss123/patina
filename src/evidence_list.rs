@@ -114,7 +114,16 @@ pub struct ExportView {
     pub rendered: Option<Arc<Rendered>>,
     /// Counts the renderings; only the newest one's result is taken.
     pub generation: u64,
+    /// Set to stop the running rendering (a newer one replaced it, or the view closed).
+    pub cancel: Arc<AtomicBool>,
     pub preview_id: Id,
+}
+
+impl Drop for ExportView {
+    fn drop(&mut self) {
+        // A rendering still running for a closed view stops.
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl ExportView {
@@ -134,8 +143,23 @@ impl ExportView {
             redact: redact.iter().copied().collect(),
             rendered: None,
             generation: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
             preview_id: Id::unique(),
         }
+    }
+
+    /// A new rendering replaces the running one: that one stops, and its result is not taken.
+    pub fn next_render(&mut self) -> (u64, Arc<AtomicBool>) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.generation += 1;
+        (self.generation, Arc::clone(&self.cancel))
+    }
+
+    /// Whether the parts can be chosen one by one: more than one, and not too many to list
+    /// (else the log is exported whole, and there is nothing to choose).
+    pub fn offers_parts(&self) -> bool {
+        (2..=MAX_PART_ROWS).contains(&self.parts.len())
     }
 
     /// The parts to export as `export::render` takes them (empty: all); `None` when none is
@@ -630,13 +654,24 @@ fn part_label(part: &Part, kind: LogKind) -> String {
 }
 
 fn parts_view(view: &ExportView, kind: LogKind) -> Element<'_, Msg> {
-    let mut parts = column![switch(
-        view.chosen.is_none(),
-        tr("Whole log").to_owned(),
-        Msg::Whole
-    )]
-    .spacing(dim::space_xs());
-    if view.parts.len() <= MAX_PART_ROWS && view.parts.len() > 1 {
+    let mut parts = column![].spacing(dim::space_xs());
+    if !view.offers_parts() {
+        // Nothing to choose: no switch that would only lead to "Choose at least one block".
+        let hint = if view.parts.len() > MAX_PART_ROWS {
+            fill(
+                tr("This log has more than {count} parts; it is exported whole."),
+                &[("count", &MAX_PART_ROWS.to_string())],
+            )
+        } else {
+            tr("The whole log is exported.").to_owned()
+        };
+        parts = parts.push(overlay::hint(hint));
+    } else {
+        parts = parts.push(switch(
+            view.chosen.is_none(),
+            tr("Whole log").to_owned(),
+            Msg::Whole,
+        ));
         for (index, part) in view.parts.iter().enumerate() {
             let on = view.is_chosen(index);
             parts = parts.push(switch(on, part_label(part, kind), move |on| {
@@ -935,6 +970,61 @@ mod tests {
             part_label(&view.parts[0], LogKind::Evidence),
             "Output without command marks (1 lines)"
         );
+    }
+
+    /// The messages the export view's controls send, as the keyboard sees them.
+    fn export_messages(parts: usize) -> Vec<Msg> {
+        let mut state = State::new("~/logs".into());
+        let mut view = ExportView::new(PathBuf::from("/logs/a-20261225-100000.log"), &[]);
+        view.parts = (0..parts)
+            .map(|index| Part::Block {
+                records: index..index + 1,
+                at: NOW,
+                command: format!("cmd {index}"),
+                exit: Some(0),
+                millis: None,
+            })
+            .collect();
+        view.log = Some(Ok(Arc::new(format::Log {
+            kind: LogKind::Evidence,
+            header: Header::default(),
+            records: Vec::new(),
+            ended: None,
+            skipped: 0,
+            cut: false,
+        })));
+        state.export = Some(view);
+        rebuild(&state, NOW);
+        (0..focus::slots(Scope::EvidenceLogs).len())
+            .filter_map(|index| focus::press::<Msg>(Scope::EvidenceLogs, index))
+            .collect()
+    }
+
+    #[test]
+    fn a_log_whose_parts_cannot_be_listed_offers_no_dead_end_switch() {
+        // Too many parts, or only one: no "Whole log" switch to untick.
+        for parts in [MAX_PART_ROWS + 1, 1] {
+            let messages = export_messages(parts);
+            assert!(
+                !messages
+                    .iter()
+                    .any(|msg| matches!(msg, Msg::Whole(_) | Msg::Part(..))),
+                "{parts}: {messages:?}"
+            );
+        }
+        // A few parts: the switch and one per part.
+        let messages = export_messages(3);
+        assert!(messages.contains(&Msg::Whole(false)), "{messages:?}");
+        assert!(messages.contains(&Msg::Part(2, false)), "{messages:?}");
+        let mut view = ExportView::new(PathBuf::from("/logs/x.log"), &[]);
+        assert!(!view.offers_parts());
+        // A new rendering stops the one before.
+        let (first, cancel) = view.next_render();
+        let (second, _) = view.next_render();
+        assert!(cancel.load(Ordering::Relaxed) && second > first);
+        let (_, running) = view.next_render();
+        drop(view);
+        assert!(running.load(Ordering::Relaxed), "closing the view stops it");
     }
 
     #[test]

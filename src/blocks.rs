@@ -50,6 +50,8 @@ pub const MAX_TEXT_BYTES: usize = 10 * 1024 * 1024;
 
 /// Longest command text that is read from the grid (for notifications and copying).
 const MAX_COMMAND_CHARS: usize = 2000;
+/// Most bytes of a prompt's text read for its `user@host` (see [`Blocks::prompt_text`]).
+const MAX_PROMPT_BYTES: usize = 4096;
 
 /// Finished blocks that nobody has fetched yet are limited to this many.
 const MAX_UNREPORTED: usize = 64;
@@ -926,6 +928,33 @@ impl Blocks {
         })
     }
 
+    /// The text of a block's prompt as the grid shows it: from where it starts (`A`) to where
+    /// the command begins (`B`); a guessed block's whole first row. `None` for a block that
+    /// is gone, a prompt that left the history, and over a full-screen program.
+    pub fn prompt_text<T>(&mut self, term: &Term<T>, id: BlockId) -> Option<String> {
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        self.sync(term);
+        let block = self.get(id)?;
+        let scrolled = self.tracker.scrolled;
+        let grid = term.grid();
+        let top = i64::from(grid.topmost_line().0);
+        let bottom = i64::from(grid.bottommost_line().0);
+        let first = block.prompt_line - scrolled;
+        let (last, last_col) = match block.cmd_start {
+            Some(start) if start.col > 0 => (start.line - scrolled, Column(start.col - 1)),
+            Some(start) => (start.line - scrolled - 1, term.last_column()),
+            None => (first, term.last_column()),
+        };
+        if first < top || first > bottom || last < first {
+            return None;
+        }
+        let from = Point::new(Line(first as i32), Column(block.prompt_col));
+        let to = Point::new(Line(last.min(bottom) as i32), last_col);
+        Some(range_text_capped(term, from, to, MAX_PROMPT_BYTES).0)
+    }
+
     /// The plain text of a finished block's output without trailing blanks, and
     /// whether it was cut at `cap` bytes.
     pub fn output_text<T>(
@@ -1637,6 +1666,30 @@ pub(crate) mod tests {
             (blocks[1].prompt_line, blocks[1].state()),
             (3, State::Prompt)
         );
+    }
+
+    #[test]
+    fn the_prompt_text_of_each_block_is_its_own() {
+        let mut h = Harness::new(10, 40, 100);
+        h.feed(
+            "\x1b]133;A\x07me@laptop:~$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07",
+        );
+        h.feed("\x1b]133;A\x07root@db-live-1:~# \x1b]133;B\x07id\r\n\x1b]133;C\x07uid=0\r\n\x1b]133;D;0\x07");
+        let ids = ids(&h.blocks);
+        assert_eq!(ids.len(), 2);
+        let prompt = |h: &mut Harness, id| {
+            h.blocks
+                .prompt_text(&h.term, id)
+                .map(|text| text.trim_end().to_owned())
+        };
+        assert_eq!(prompt(&mut h, ids[0]).as_deref(), Some("me@laptop:~$"));
+        assert_eq!(prompt(&mut h, ids[1]).as_deref(), Some("root@db-live-1:~#"));
+        // A prompt that left the history is not known.
+        let mut h = Harness::new(3, 40, 0);
+        h.feed("\x1b]133;A\x07me@laptop:~$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\nb\r\nc\r\nd\r\n\x1b]133;D;0\x07");
+        if let Some(id) = ids(&h.blocks).first().copied() {
+            assert_eq!(prompt(&mut h, id), None);
+        }
     }
 
     #[test]

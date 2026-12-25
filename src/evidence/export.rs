@@ -7,6 +7,7 @@
 //! texts of the log stay as they are. The log file itself is never changed.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::format::{self, ContextKey, Log, LogKind, Millis, Part, Record};
 use super::redact::{Category, Options, Redactor};
@@ -164,7 +165,10 @@ fn part_body(
     let mut context = Vec::new();
     let mut body = String::new();
     let times = log.kind == LogKind::Evidence;
-    for record in &log.records[part.records()] {
+    let records = &log.records[part.records()];
+    let mut index = 0;
+    while let Some(record) = records.get(index) {
+        index += 1;
         let at = times.then(|| record.at());
         match record {
             Record::Command { text, .. } => {
@@ -175,11 +179,19 @@ fn part_body(
                 }
             }
             Record::Output { text, .. } => {
-                let line = redaction.line(text);
+                // A very long line with its rest (`More`) is redacted as one line, so a
+                // secret that the cut splits is found whole.
+                let mut whole = text.clone();
+                while let Some(Record::More { text: more, .. }) = records.get(index) {
+                    whole += more;
+                    index += 1;
+                }
+                let line = redaction.line(&whole);
                 body_line(&mut body, at, &line, options);
             }
             Record::More { text, .. } => {
-                // The rest of a very long line: joined back without a line break.
+                // The rest of a very long line whose start is not here: joined back without a
+                // line break.
                 if body.ends_with('\n') {
                     body.pop();
                 }
@@ -260,13 +272,38 @@ fn period(log: &Log, parts: &[&Part]) -> Option<(Millis, Millis)> {
 
 /// The export of `log`: the parts at `chosen` (indices into `format::parts`; empty: all).
 pub fn render(log: &Log, chosen: &[usize], options: &ExportOptions, meta: &Meta) -> Rendered {
+    render_until(log, chosen, options, meta, &AtomicBool::new(false)).unwrap_or_default()
+}
+
+/// As [`render`], but it stops (`None`) once `cancel` is set: a newer rendering replaced it.
+pub fn render_until(
+    log: &Log,
+    chosen: &[usize],
+    options: &ExportOptions,
+    meta: &Meta,
+    cancel: &AtomicBool,
+) -> Option<Rendered> {
     let lang = meta.language;
     let all = format::parts(log);
-    let parts: Vec<&Part> = if chosen.is_empty() {
-        all.iter().collect()
+    let indices: Vec<usize> = if chosen.is_empty() {
+        (0..all.len()).collect()
     } else {
-        chosen.iter().filter_map(|index| all.get(*index)).collect()
+        chosen
+            .iter()
+            .copied()
+            .filter(|index| *index < all.len())
+            .collect()
     };
+    let parts: Vec<&Part> = indices.iter().map(|index| &all[*index]).collect();
+    // Commands are numbered in the whole log (the output between them is not).
+    let mut numbers = Vec::with_capacity(all.len());
+    let mut commands = 0;
+    for part in &all {
+        if matches!(part, Part::Block { .. }) {
+            commands += 1;
+        }
+        numbers.push(commands);
+    }
     // The names the log itself gives are found wherever they stand.
     let mut redact = options.redact.clone();
     let (hosts, users) = format::hosts_and_users(log);
@@ -276,16 +313,20 @@ pub fn render(log: &Log, chosen: &[usize], options: &ExportOptions, meta: &Meta)
         redactor: Redactor::new(redact),
     };
     // The header first: its names get the first numbers.
-    let mut text = export_header(log, &parts, &mut redaction, meta, options.format);
+    let mut text = export_header(
+        log,
+        &parts,
+        chosen.is_empty(),
+        &mut redaction,
+        meta,
+        options.format,
+    );
     let mut body = String::new();
-    for part in &parts {
-        // Commands are numbered in the whole log (the output between them is not).
-        let number = all
-            .iter()
-            .take_while(|known| *known != *part)
-            .filter(|known| matches!(known, Part::Block { .. }))
-            .count()
-            + 1;
+    for (index, part) in indices.iter().zip(&parts) {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let number = numbers[*index];
         let heading = part_heading(log, part, number, lang);
         let (context, lines) = part_body(log, part, options, &mut redaction, lang);
         match options.format {
@@ -330,17 +371,69 @@ pub fn render(log: &Log, chosen: &[usize], options: &ExportOptions, meta: &Meta)
     text += &redacted_line(&counts, lang);
     text.push('\n');
     text += &body;
-    Rendered {
+    Some(Rendered {
         text,
         counts,
         cut: log.cut,
+    })
+}
+
+/// The hosts and users of the chosen parts: those in force where each of them starts (the
+/// log's header and the context records before it) and those named inside them, each once,
+/// in order.
+fn chosen_hosts_and_users(log: &Log, parts: &[&Part]) -> (Vec<String>, Vec<String>) {
+    let mut starts = vec![false; log.records.len()];
+    let mut inside = vec![false; log.records.len()];
+    for part in parts {
+        let records = part.records();
+        if let Some(start) = starts.get_mut(records.start) {
+            *start = true;
+        }
+        for index in records {
+            if let Some(chosen) = inside.get_mut(index) {
+                *chosen = true;
+            }
+        }
     }
+    let mut hosts: Vec<String> = Vec::new();
+    let mut users: Vec<String> = Vec::new();
+    let add = |list: &mut Vec<String>, value: Option<&str>| {
+        let Some(value) = value.filter(|value| !value.is_empty()) else {
+            return;
+        };
+        if !list.iter().any(|known| known == value) {
+            list.push(value.to_owned());
+        }
+    };
+    let mut host = log.header.host.clone();
+    let mut user = log.header.user.clone();
+    for (index, record) in log.records.iter().enumerate() {
+        if starts[index] {
+            add(&mut hosts, host.as_deref());
+            add(&mut users, user.as_deref());
+        }
+        if let Record::Context { key, value, .. } = record {
+            match key {
+                ContextKey::Host => host = Some(value.clone()),
+                ContextKey::User => user = Some(value.clone()),
+                ContextKey::Pane => continue,
+            }
+            if inside[index] {
+                match key {
+                    ContextKey::Host => add(&mut hosts, Some(value.as_str())),
+                    _ => add(&mut users, Some(value.as_str())),
+                }
+            }
+        }
+    }
+    (hosts, users)
 }
 
 /// The lines at the top: what, where, when, by which Patina (the redaction line follows).
 fn export_header(
     log: &Log,
     parts: &[&Part],
+    whole: bool,
     redaction: &mut Redaction,
     meta: &Meta,
     format: Format,
@@ -364,7 +457,12 @@ fn export_header(
         out += &label;
         out.push('\n');
     };
-    let (hosts, users) = format::hosts_and_users(log);
+    // Only the names of what is exported (all names are still redacted wherever they stand).
+    let (hosts, users) = if whole {
+        format::hosts_and_users(log)
+    } else {
+        chosen_hosts_and_users(log, parts)
+    };
     let hosts: Vec<String> = hosts.iter().map(|host| redaction.line(host)).collect();
     let users: Vec<String> = users.iter().map(|user| redaction.line(user)).collect();
     match hosts.len() {
@@ -728,6 +826,70 @@ mod tests {
         );
         assert!(!rendered.text.contains("Period"), "{}", rendered.text);
         assert_eq!(duration(185_000, Lang::En), "3 min 5 s");
+    }
+
+    #[test]
+    fn chosen_parts_name_only_their_own_hosts_and_users() {
+        let rendered = render(&log(), &[0], &options(Format::Text, false, &[]), &meta());
+        let text = &rendered.text;
+        assert!(text.contains("\nHost: db-live-1.example.com\n"), "{text}");
+        assert!(!text.contains("db-live-2"), "{text}");
+        // The part with the change names both: where it starts, and where it goes.
+        let rendered = render(&log(), &[1], &options(Format::Text, false, &[]), &meta());
+        assert!(
+            rendered
+                .text
+                .contains("Hosts: db-live-1.example.com, db-live-2\n"),
+            "{}",
+            rendered.text
+        );
+        // Redaction still knows every name of the log.
+        let rendered = render(
+            &log(),
+            &[0],
+            &options(Format::Text, false, &[Category::Host]),
+            &meta(),
+        );
+        assert!(!rendered.text.contains("db-live"), "{}", rendered.text);
+    }
+
+    #[test]
+    fn a_secret_split_over_a_long_line_and_its_rest_is_redacted() {
+        let mut log = log();
+        log.records = vec![
+            Record::Output {
+                at: AT,
+                text: format!("{} password=", "x".repeat(40)),
+            },
+            Record::More {
+                at: AT,
+                text: "hunter2-rest of the line".into(),
+            },
+        ];
+        let rendered = render(
+            &log,
+            &[],
+            &options(Format::Text, false, &[Category::Secret]),
+            &meta(),
+        );
+        assert!(!rendered.text.contains("hunter2"), "{}", rendered.text);
+        assert!(
+            rendered.text.contains(" password=[SECRET] of the line\n"),
+            "{}",
+            rendered.text
+        );
+    }
+
+    #[test]
+    fn a_cancelled_rendering_stops() {
+        let options = options(Format::Text, false, &[]);
+        let cancel = AtomicBool::new(true);
+        assert_eq!(render_until(&log(), &[], &options, &meta(), &cancel), None);
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(
+            render_until(&log(), &[], &options, &meta(), &cancel),
+            Some(render(&log(), &[], &options, &meta()))
+        );
     }
 
     #[test]

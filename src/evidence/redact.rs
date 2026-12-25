@@ -100,8 +100,7 @@ impl Category {
 
 /// Most own patterns (`[recording] redact_patterns`).
 pub const MAX_REDACT_PATTERNS: usize = 16;
-/// Most finds of one pattern in one line (the rest of the line is still searched by the
-/// other patterns; a line has at most `recorder::MAX_LINE` bytes).
+/// Most finds of one pattern in one line; a line with more is replaced whole (fail closed).
 const MAX_SPANS: usize = 4096;
 /// The placeholder of a secret.
 const SECRET: &str = "[SECRET]";
@@ -147,6 +146,7 @@ struct Detectors {
     email: Matcher,
     token: Matcher,
     key_begin: Matcher,
+    key_end: Matcher,
 }
 
 fn built_in(source: &str) -> Matcher {
@@ -173,12 +173,21 @@ fn detectors() -> &'static Detectors {
         .map(|(source, group)| (built_in(source), group))
         .collect(),
         secret: [
+            // `password=x`, `DB_PASSWORD=x`, `AWS_SECRET_ACCESS_KEY: x`, `PGPASSWORD=x`, JSON's
+            // `"password": "x"`; not `bypass=1` or `compass: north`.
             (
-                r#"(?i)\b(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?:_token)?)\b\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
+                r#"(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:[A-Za-z0-9]*passw(?:or)?d|pass(?:phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?:_token)?)(?:[_-][A-Za-z0-9]+)*["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
                 1,
             ),
-            (r"(?i)--password[= ](\S+)", 1),
+            (
+                r"(?i)--(?:password|passwd|token|secret|api[_-]?key|access[_-]?key)[= ](\S+)",
+                1,
+            ),
+            // What an echoing host shows after sudo's question.
+            (r"(?i)\bpassword for \S+:\s*(\S+)", 1),
             (r"\b(?:mysql|mysqldump|mariadb|mysqladmin)\b.*?\s-p(\S+)", 1),
+            (r"\bsshpass\b.*?\s-p\s?(\S+)", 1),
+            (r"\bcurl\b.*?\s(?:-u|--user)\s*[^\s:]+:(\S+)", 1),
             (
                 r"(?i)\b(?:proxy-)?authorization\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?(\S+)",
                 1,
@@ -206,6 +215,7 @@ fn detectors() -> &'static Detectors {
         email: built_in(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b"),
         token: built_in(r"\[(?:IP|HOST|USER|EMAIL)-[0-9]+\]|\[SECRET\]|\[REDACTED\]"),
         key_begin: built_in(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
+        key_end: built_in(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
     })
 }
 
@@ -226,6 +236,8 @@ pub struct Redactor {
     users: Vec<String>,
     /// The number of each value seen (lowercase), per category.
     numbering: HashMap<(Category, String), usize>,
+    /// The numbers given so far, per category.
+    numbered: BTreeMap<Category, usize>,
     /// Inside a private key block (its lines are replaced whole).
     in_private_key: bool,
     counts: BTreeMap<Category, usize>,
@@ -239,8 +251,12 @@ impl Redactor {
         let mut hosts: Vec<String> = Vec::new();
         for host in &options.known_hosts {
             let host = host.trim().to_ascii_lowercase();
+            // `db-live-1` of `db-live-1.example.com`; not `10` of `10.20.30.40`.
             if let Some((first, _)) = host.split_once('.') {
-                hosts.push(first.to_owned());
+                let address = host.parse::<std::net::IpAddr>().is_ok();
+                if !address && !first.bytes().all(|byte| byte.is_ascii_digit()) {
+                    hosts.push(first.to_owned());
+                }
             }
             hosts.push(host);
         }
@@ -260,6 +276,7 @@ impl Redactor {
             hosts,
             users,
             numbering: HashMap::new(),
+            numbered: BTreeMap::new(),
             in_private_key: false,
             counts: BTreeMap::new(),
         }
@@ -277,23 +294,29 @@ impl Redactor {
     /// The line redacted (the finds are merged first, so no byte of any find is left).
     pub fn line(&mut self, text: &str) -> String {
         if self.wants(Category::Secret) && self.in_private_key {
-            if text.contains("-----END ") {
+            if text.contains("-----END ") || !pem_body_line(text) {
+                // The key ended (or what follows is no part of one).
                 self.in_private_key = false;
             } else if !text.trim().is_empty() {
                 return self.whole(Category::Secret);
             }
         }
-        let spans = match self.spans(text) {
+        let mut spans = match self.spans(text) {
             Ok(spans) => spans,
             Err(TooSlow) => return self.whole(Category::Custom),
         };
-        if self.wants(Category::Secret)
-            && detectors()
-                .key_begin
-                .find_spans(text, 0, 1)
-                .is_ok_and(|found| !found.is_empty())
-        {
-            self.in_private_key = true;
+        if self.wants(Category::Secret) {
+            match private_key_on_line(text) {
+                Ok(KeyOnLine::No) => {}
+                Ok(KeyOnLine::Inside(range)) => spans = merge_one(spans, range),
+                Ok(KeyOnLine::Starts(range)) => {
+                    if let Some(range) = range {
+                        spans = merge_one(spans, range);
+                    }
+                    self.in_private_key = true;
+                }
+                Err(TooSlow) => return self.whole(Category::Custom),
+            }
         }
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
@@ -318,13 +341,13 @@ impl Redactor {
             return category.replacement(0);
         }
         let key = (category, value.to_lowercase());
-        let next = self
-            .numbering
-            .keys()
-            .filter(|(seen, _)| *seen == category)
-            .count()
-            + 1;
-        let number = *self.numbering.entry(key).or_insert(next);
+        if let Some(number) = self.numbering.get(&key) {
+            return category.replacement(*number);
+        }
+        let numbered = self.numbered.entry(category).or_default();
+        *numbered += 1;
+        let number = *numbered;
+        self.numbering.insert(key, number);
         category.replacement(number)
     }
 
@@ -342,10 +365,8 @@ impl Redactor {
             );
         };
         if self.wants(Category::Ip) {
-            add(found.ipv4.find_spans(text, 0, MAX_SPANS)?, Category::Ip);
-            let ipv6 = found
-                .ipv6
-                .find_spans(text, 0, MAX_SPANS)?
+            add(finds(&found.ipv4, text, 0)?, Category::Ip);
+            let ipv6 = finds(&found.ipv6, text, 0)?
                 .into_iter()
                 .filter_map(|range| ipv6_address(text, range))
                 .collect();
@@ -353,13 +374,12 @@ impl Redactor {
         }
         if self.wants(Category::Host) {
             add(known_names(text, &self.hosts, host_char), Category::Host);
-            add(found.fqdn.find_spans(text, 0, MAX_SPANS)?, Category::Host);
+            add(finds(&found.fqdn, text, 0)?, Category::Host);
         }
         if self.wants(Category::User) {
             add(known_names(text, &self.users, user_char), Category::User);
             for (matcher, group) in &found.user {
-                let ranges = matcher
-                    .find_spans(text, *group, MAX_SPANS)?
+                let ranges = finds(matcher, text, *group)?
                     .into_iter()
                     .filter(|range| &text[range.clone()] != "root")
                     .collect();
@@ -368,21 +388,15 @@ impl Redactor {
         }
         if self.wants(Category::Secret) {
             for (matcher, group) in &found.secret {
-                add(
-                    matcher.find_spans(text, *group, MAX_SPANS)?,
-                    Category::Secret,
-                );
+                add(finds(matcher, text, *group)?, Category::Secret);
             }
         }
         if self.wants(Category::Email) {
-            add(found.email.find_spans(text, 0, MAX_SPANS)?, Category::Email);
+            add(finds(&found.email, text, 0)?, Category::Email);
         }
         if self.wants(Category::Custom) {
             for custom in &self.options.custom {
-                add(
-                    custom.matcher.find_spans(text, 0, MAX_SPANS)?,
-                    Category::Custom,
-                );
+                add(finds(&custom.matcher, text, 0)?, Category::Custom);
             }
         }
         let tokens = found.token.find_spans(text, 0, MAX_SPANS)?;
@@ -393,6 +407,71 @@ impl Redactor {
         });
         Ok(merge(spans))
     }
+}
+
+/// The finds of `matcher` (its group `group`). A pattern that stopped at its most finds may
+/// have left more: the line is then replaced whole (fail closed).
+fn finds(matcher: &Matcher, text: &str, group: usize) -> Result<Vec<Range<usize>>, TooSlow> {
+    let ranges = matcher.find_spans(text, group, MAX_SPANS)?;
+    if ranges.len() >= MAX_SPANS {
+        Err(TooSlow)
+    } else {
+        Ok(ranges)
+    }
+}
+
+/// A private key's marker on a line.
+#[derive(Debug, PartialEq, Eq)]
+enum KeyOnLine {
+    No,
+    /// Begin and end on the same line (a key inside JSON with `\n` in it): what is between.
+    Inside(Range<usize>),
+    /// A key begins and goes on in the next lines; what follows the marker on this line.
+    Starts(Option<Range<usize>>),
+}
+
+/// Where a private key is on `text`.
+fn private_key_on_line(text: &str) -> Result<KeyOnLine, TooSlow> {
+    let found = detectors();
+    let Some(begin) = found.key_begin.find_spans(text, 0, 1)?.pop() else {
+        return Ok(KeyOnLine::No);
+    };
+    let rest = &text[begin.end..];
+    if let Some(end) = found.key_end.find_spans(rest, 0, 1)?.pop() {
+        let inside = begin.end..begin.end + end.start;
+        return Ok(if inside.is_empty() {
+            KeyOnLine::No
+        } else {
+            KeyOnLine::Inside(inside)
+        });
+    }
+    let after = (!rest.trim().is_empty()).then_some(begin.end..text.len());
+    Ok(KeyOnLine::Starts(after))
+}
+
+/// Whether a line can be part of a PEM key's body: base64 (also inside quotes, with a `\n`,
+/// a comma or a backslash around it), a header (`Proc-Type: …`, `DEK-Info: …`), or blank.
+fn pem_body_line(text: &str) -> bool {
+    let line = text
+        .trim()
+        .trim_matches(['"', '\'', ',', ';', '+', '\\', ' '])
+        .trim_end_matches("\\n")
+        .trim_matches(['"', '\'', ',', ';', '\\', ' ']);
+    line.is_empty()
+        || line.starts_with("Proc-Type:")
+        || line.starts_with("DEK-Info:")
+        || line
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+}
+
+/// `spans` with `range` (a secret) added, merged again.
+fn merge_one(
+    mut spans: Vec<(Range<usize>, Category)>,
+    range: Range<usize>,
+) -> Vec<(Range<usize>, Category)> {
+    spans.push((range, Category::Secret));
+    merge(spans)
 }
 
 /// Overlapping spans become one, named by the category of best priority.
@@ -563,6 +642,14 @@ mod tests {
         assert_eq!(line(&mut known, "root@db-live-1:~#"), "root@[HOST-2]:~#");
         assert_eq!(line(&mut known, "on WEB01."), "on [HOST-3].");
         assert_eq!(line(&mut known, "again web01"), "again [HOST-3]");
+        // A host known by its address: its first number is no name.
+        let mut address = Redactor::new(Options {
+            categories: [Category::Host].into(),
+            known_hosts: vec!["10.20.30.40".into()],
+            ..Options::default()
+        });
+        assert_eq!(line(&mut address, "total 10"), "total 10");
+        assert_eq!(line(&mut address, "ping 10.20.30.40"), "ping [HOST-1]");
         // Not inside longer names, and not names of one letter.
         for kept in [
             "db-live-10",
@@ -635,10 +722,39 @@ mod tests {
                 ("AKIAABCDEFGHIJKLMNOP", "[SECRET]"),
                 (format!("t={jwt}").as_str(), "t=[SECRET]"),
                 ("root:$6$salt$abcdefghijkl:1", "root:[SECRET]:1"),
+                // Prefixed names (env, docker inspect, .env files), JSON keys, flags.
+                ("DB_PASSWORD=hunter2", "DB_PASSWORD=[SECRET]"),
+                (
+                    "MYSQL_ROOT_PASSWORD=hunter2 x",
+                    "MYSQL_ROOT_PASSWORD=[SECRET] x",
+                ),
+                (
+                    "AWS_SECRET_ACCESS_KEY=abc",
+                    "AWS_SECRET_ACCESS_KEY=[SECRET]",
+                ),
+                ("GITLAB_TOKEN=glx1", "GITLAB_TOKEN=[SECRET]"),
+                ("PGPASSWORD=x psql", "PGPASSWORD=[SECRET] psql"),
+                ("{\"password\": \"hunter2\"}", "{\"password\": [SECRET]}"),
+                ("\"api_key\":\"k\"", "\"api_key\":[SECRET]"),
+                ("app --token abc123 -v", "app --token [SECRET] -v"),
+                ("app --secret=abc", "app --secret=[SECRET]"),
+                (
+                    "[sudo] password for admin: hunter2",
+                    "[sudo] password for admin: [SECRET]",
+                ),
+                ("sshpass -p hunter2 ssh h", "sshpass -p [SECRET] ssh h"),
+                (
+                    "curl -u bob:hunter2 https://x",
+                    "curl -u bob:[SECRET] https://x",
+                ),
             ],
             &[
                 "Password:",
                 "password reset done",
+                "bypass=1",
+                "compass: north",
+                "author: John",
+                "[sudo] password for admin:",
                 "the token is valid",
                 "https://example.com/a:b",
                 "mysql -u root db",
@@ -675,6 +791,76 @@ mod tests {
         let mut off = redactor_without_secret();
         assert_eq!(off.line(lines[0]), lines[0]);
         assert_eq!(off.line(lines[1]), lines[1]);
+    }
+
+    #[test]
+    fn a_private_key_on_one_line_is_redacted_and_the_lines_after_it_stay() {
+        // A service account file: the key inside JSON, with `\n` in it.
+        let mut json = redactor(&[Category::Secret]);
+        let line = r#"  "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n","#;
+        let out = json.line(line);
+        assert!(!out.contains("MIIEvQ"), "{out}");
+        let next = r#"  "client_email": "a@b.example","#;
+        assert_eq!(json.line(next), next);
+        // Begin and end on one line without a key name before them.
+        let mut plain = redactor(&[Category::Secret]);
+        assert_eq!(
+            plain.line(
+                "x -----BEGIN RSA PRIVATE KEY-----\\nMIIEabc\\n-----END RSA PRIVATE KEY----- y"
+            ),
+            "x -----BEGIN RSA PRIVATE KEY-----[SECRET]-----END RSA PRIVATE KEY----- y"
+        );
+        assert_eq!(plain.line("after"), "after");
+        // A marker that only names a key (grep) does not swallow what follows.
+        let mut grep = redactor(&[Category::Secret]);
+        let found = "x.pem:-----BEGIN RSA PRIVATE KEY-----";
+        assert_eq!(grep.line(found), found);
+        let other = "y.txt: plain words here";
+        assert_eq!(grep.line(other), other);
+        // The rest of a line after the marker is part of the key.
+        let mut rest = redactor(&[Category::Secret]);
+        assert_eq!(
+            rest.line("-----BEGIN EC PRIVATE KEY-----MHcCAQEE"),
+            "-----BEGIN EC PRIVATE KEY-----[SECRET]"
+        );
+        assert_eq!(rest.line("AwEHoUQDQgAE"), "[SECRET]");
+        assert_eq!(
+            rest.line("-----END EC PRIVATE KEY-----"),
+            "-----END EC PRIVATE KEY-----"
+        );
+    }
+
+    #[test]
+    fn a_secret_across_a_search_window_is_redacted_whole() {
+        let text = format!("{}password={}", "x ".repeat(2035), "v".repeat(100));
+        let out = redacted(&[Category::Secret], &text);
+        assert!(!out.contains("vvvv"), "{}", &out[out.len() - 40..]);
+        assert!(out.ends_with("password=[SECRET]"));
+    }
+
+    #[test]
+    fn a_pattern_with_more_finds_than_its_limit_replaces_the_line() {
+        let (custom, _) = compile_custom(&["[0-9]".to_owned()]);
+        let mut redactor = Redactor::new(Options {
+            categories: [Category::Custom].into(),
+            custom,
+            ..Options::default()
+        });
+        assert_eq!(redactor.line(&"7".repeat(5000)), "[REDACTED]");
+    }
+
+    #[test]
+    fn numbers_stay_the_same_across_many_values() {
+        let mut redactor = redactor(&[Category::Ip]);
+        let address = |index: u32| format!("10.{}.{}.1", index / 256, index % 256);
+        for index in 0..3000 {
+            assert_eq!(
+                redactor.line(&address(index)),
+                format!("[IP-{}]", index + 1)
+            );
+        }
+        assert_eq!(redactor.line(&address(0)), "[IP-1]");
+        assert_eq!(redactor.line(&address(2999)), "[IP-3000]");
     }
 
     fn redactor_without_secret() -> Redactor {

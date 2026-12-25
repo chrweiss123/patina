@@ -29,9 +29,9 @@ use crate::i18n::{count_text, fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, card_row, confirm_row, error_hint, field, muted, page, range_hint, section,
-    segmented, segmented_of, setting, step_targets, stepper, stepper_value, switch, switch_with,
-    text_area, value_input, SaveTimer,
+    button_of, card_row, confirm_row, error_hint, field, muted, page, range_hint, row_label,
+    section, segmented, segmented_of, setting, step_targets, stepper, stepper_value, switch,
+    switch_with, text_area, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
@@ -1132,7 +1132,7 @@ pub(crate) fn recording_changed(settings: &Settings) -> usize {
 fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
     let mut list = column![
-        text(tr("Redact by default")).size(dim::font_ui()),
+        row_label(tr("Redact by default")),
         muted(tr("Ticked in the export and used by “Copy block as evidence”.").to_owned()),
     ]
     .spacing(dim::space_s());
@@ -1147,7 +1147,7 @@ fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
             .align_y(iced::Alignment::Center),
         );
     }
-    list = list.push(text(tr("Own patterns")).size(dim::font_ui()));
+    list = list.push(row_label(tr("Own patterns")));
     list = list.push(muted(
         tr("One regular expression per line (no look-around, no backreferences).").to_owned(),
     ));
@@ -1278,7 +1278,7 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
         count_text(commands.len(), "1 command", "{count} commands")
     };
     let mut list = column![
-        text(tr("Commands that need confirmation on live hosts")).size(dim::font_ui()),
+        row_label(tr("Commands that need confirmation on live hosts")),
         muted(
             tr("One per line. Options may come in any order; sudo and the like are ignored.")
                 .to_owned()

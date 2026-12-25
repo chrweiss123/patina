@@ -30,7 +30,10 @@ is only written locally, and nothing of it goes anywhere unless you export it.
 - With the [shell integration](command-blocks.md) (bash, zsh, fish): each
   command as Patina read it from the screen when it started, its output, and
   its exit code and duration when it ends. The prompt itself is not written;
-  the `user@host` in it becomes a context record when it changes.
+  the `user@host` in it becomes a context record when it changes. Output that
+  comes while the prompt waits (a background job) is written as output, and so
+  is everything after a prompt of a shell whose integration sends only part of
+  the marks.
 - Without it (ssh into a server, other shells): every output line, prompt lines
   included. A line that looks like a `user@host` prompt updates the host and
   user.
@@ -104,23 +107,27 @@ the list to the last 24 hours, 7 or 30 days or to days you type (UTC). The
 files are only read, never changed; at most 64 MiB of a log are read, and a
 search stops after 1 GB of logs.
 
-**Open** shows a log in a new pane, in `$EDITOR` (or `less`), started directly,
-never through a shell. It gets a temporary copy (mode 600, in
-`$XDG_RUNTIME_DIR/patina/scrollback`), deleted when that pane closes; the log
-itself is never opened by the viewer.
+**Open** shows a log in a new pane. Patina writes a temporary copy of it (mode
+600, in `$XDG_RUNTIME_DIR/patina/scrollback`) and opens only that copy, in
+`$EDITOR` if it is set, else in `less` (the same order as "Open scrollback in a
+new pane"), started directly, never through a shell. The original log is never
+opened, neither by `$EDITOR` nor by `less`: changes saved in the editor go to
+the copy, which is deleted when that pane closes.
 
 ## Export
 
 **Export…** on a log: the whole log or chosen commands (and the output between
-them), as **Markdown** (a short header, one heading per command, the lines in
+them; a log with more than 200 parts is exported whole), as **Markdown** (a short header, one heading per command, the lines in
 code blocks) or **Text**, optionally with the time on every line. The header
 names host, user, pane, the period in UTC and the Patina version (both versions
-if the log was written by another one). The words are in the language of the
+if the log was written by another one); for chosen commands only the hosts and
+users of those. The words are in the language of the
 interface; the texts of the log stay as they are.
 
 **Copy to clipboard** (up to 10 MB) or **Save to file**: a new file
 `<pane or host>-evidence-<YYYYmmdd-HHMMSS>.md` (or `.txt`) with mode 600 in the
-log folder, never overwriting one. The preview shows the first 500 lines of
+log folder, never overwriting one. When the chosen redaction would change that
+name (a host or user in it), the file is called `log-evidence-...` instead. The preview shows the first 500 lines of
 exactly what is copied or saved.
 
 ### Redaction
@@ -132,14 +139,15 @@ Redaction applies to the export only; the log file stays unchanged.
 | IP addresses | IPv4 and IPv6 addresses (not times like `10:30:00`) | `[IP-1]`, `[IP-2]`, ... |
 | Host names | the hosts the log names, names like `db.example.com` | `[HOST-1]`, ... |
 | User names | the users the log names, `user@host`, `/home/user`, `~user` (never `root`) | `[USER-1]`, ... |
-| Tokens and passwords | `password=…`, `token: …`, `--password …`, `mysql -p…`, `Authorization:` and `Bearer` values, passwords in URLs, typical API tokens (GitHub, GitLab, AWS, Slack, Google, Stripe, npm, JWT), password hashes, private key blocks | `[SECRET]` |
+| Tokens and passwords | `password=…`, `token: …` (also `DB_PASSWORD=…`, `AWS_SECRET_ACCESS_KEY=…`, JSON `"password": "…"`), `--password …`, `--token …`, `mysql -p…`, `sshpass -p …`, `curl -u user:…`, an echoed `password for user: …`, `Authorization:` and `Bearer` values, passwords in URLs, typical API tokens (GitHub, GitLab, AWS, Slack, Google, Stripe, npm, JWT), password hashes, private keys (also inside one line of JSON) | `[SECRET]` |
 | E-mail addresses | `name@example.com` | `[EMAIL-1]`, ... |
 | Own patterns | your regular expressions (Settings → Terminal → Evidence log, one per line, at most 16; no look-around, no backreferences) | `[REDACTED]` |
 
 The same value gets the same number in one export, so a reader can still follow
 "the same host". Overlapping finds are merged, so nothing of a find is left.
 The patterns run on the linear engine of the [rules](rules.md) with a time
-limit per line; a line that takes too long is replaced whole by `[REDACTED]`.
+limit per line; a line that takes too long, or in which one pattern finds more
+than 4096 places, is replaced whole by `[REDACTED]`.
 Redaction finds typical patterns only: check the preview before you pass an
 export on. **Redact by default** (Settings → Terminal → Evidence log;
 `[recording] redact`, tokens and passwords by default) chooses what is ticked
@@ -150,7 +158,9 @@ when an export opens.
 In the menu of a [command block](command-blocks.md) (or "Command block: copy as
 evidence" in the palette): the command and its output as Markdown with the
 short header, redacted with the default choice, to the clipboard. It works
-without a running log.
+without a running log. Host and user are the ones the block's own prompt shows
+(else, in a pane opened for a host whose prompts show none, that host); without
+either they are left out rather than guessed from a later prompt.
 
 ## Settings and config
 

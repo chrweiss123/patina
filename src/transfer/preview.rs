@@ -21,7 +21,7 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 6] = [
+const SENSITIVE: [&str; 10] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
@@ -29,6 +29,12 @@ const SENSITIVE: [&str; 6] = [
     "general.check_updates",
     // Starts a program (notify-send).
     "notifications.desktop",
+    // Evidence logs that start by themselves, and what is redacted from evidence by default.
+    "recording.auto_hosts",
+    "recording.redact",
+    "recording.redact_patterns",
+    // The input editor's commands kept on the disk.
+    "editor.history",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -916,6 +922,44 @@ mod tests {
         assert!(find("notifications.desktop").sensitive);
         assert!(!find("notifications.enabled").sensitive);
         assert!(!config::is_device_key("notifications.desktop"));
+    }
+
+    #[test]
+    fn evidence_log_and_input_history_settings_are_checked() {
+        let mut current = current();
+        current.settings.recording.auto_hosts = String::new();
+        current.settings.recording.redact = vec![crate::evidence::redact::Category::Secret];
+        current.settings.recording.redact_patterns = Vec::new();
+        current.settings.editor.history = config::HistoryMode::Off;
+        let mut other = current.settings.clone();
+        other.recording.auto_hosts = "*".into();
+        other.recording.redact = Vec::new();
+        other.recording.redact_patterns = vec!["ticket-[0-9]+".into()];
+        other.editor.history = config::HistoryMode::File;
+        other.editor.suggestions = !current.settings.editor.suggestions;
+        let mut imported = imported();
+        imported.settings = Some(config::serialize_portable(&other));
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        let marked: Vec<&str> = settings.changes[..settings.sensitive]
+            .iter()
+            .map(|change| change.label.as_str())
+            .collect();
+        for key in [
+            "recording.auto_hosts",
+            "recording.redact",
+            "recording.redact_patterns",
+            "editor.history",
+        ] {
+            assert!(marked.contains(&key), "{key}: {marked:?}");
+            assert!(!config::is_device_key(key), "{key}");
+        }
+        let suggestions = settings
+            .changes
+            .iter()
+            .find(|change| change.label == "editor.suggestions")
+            .expect("listed");
+        assert!(!suggestions.sensitive);
     }
 
     #[test]
