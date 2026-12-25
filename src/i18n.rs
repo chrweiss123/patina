@@ -40,6 +40,7 @@ mod de_panes;
 mod de_picker;
 mod de_plugin_net;
 mod de_plugin_repos;
+mod de_plugin_ui;
 mod de_plugins;
 mod de_policy;
 mod de_polish;
@@ -58,7 +59,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 47] = [
+const TABLES: [&[(&str, &str)]; 48] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -106,6 +107,7 @@ const TABLES: [&[(&str, &str)]; 47] = [
     de_policy::ENTRIES,
     de_rules::ENTRIES,
     de_rule_editor::ENTRIES,
+    de_plugin_ui::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -505,6 +507,8 @@ pub(crate) mod tests {
             include_str!("settings_extras.rs"),
             include_str!("settings_plugins.rs"),
             include_str!("plugin_app.rs"),
+            include_str!("settings_plugins/form.rs"),
+            include_str!("plugin/settings.rs"),
             include_str!("hostcopy.rs"),
             include_str!("broadcast_menu.rs"),
             include_str!("compare_card.rs"),
