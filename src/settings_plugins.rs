@@ -55,6 +55,8 @@ pub const EXTENSION: &str = "patina-plugin";
 pub const LOG_SHOWN: usize = 200;
 /// The id of the review section (the page scrolls to it when a review opens).
 pub const REVIEW_ID: &str = "plugins-review";
+/// The plugin documentation (how plugins work, writing one, running a repository).
+pub const DOCS_URL: &str = "https://chrweiss123.github.io/patina/docs/plugins/";
 
 /// What the user wants done; the application does it (`App::plugin_request`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +109,8 @@ pub enum Request {
         values: Values,
     },
     ClearLog,
+    /// Open the plugin documentation in the browser.
+    OpenDocs,
     /// Fetch the lists of the enabled repositories (the only way the page contacts them).
     Fetch,
     /// "Check" a repository the user wants to add: its key (the one typed, if any) and list.
@@ -181,6 +185,8 @@ pub enum Msg {
     RemoveConfirm,
     RemoveCancel,
     ClearLog,
+    /// "Plugin documentation".
+    OpenDocs,
     /// "Fetch".
     Fetch,
     /// The switch "Check for plugin updates once a day".
@@ -380,11 +386,11 @@ pub struct ReviewInfo {
     /// The servers approved before the user changes anything (an update signed with the same key
     /// keeps the approvals of the installed version; otherwise none).
     pub default_hosts: BTreeSet<String>,
-    /// The token it asks for: its label and the servers it goes to.
-    pub secret: Option<(String, Vec<String>)>,
-    /// The token saved for the installed version stays (an update signed with the same key that
-    /// sends it the same way to the same servers); otherwise it is removed and entered anew.
-    pub token_kept: bool,
+    /// The tokens it asks for (its `[secret]` and its secret settings fields): label, the
+    /// servers it goes to, and whether the token saved for it stays (an update signed with the
+    /// same key that sends it the same way to the same servers; otherwise it is removed and
+    /// entered anew).
+    pub secrets: Vec<(String, Vec<String>, bool)>,
     /// The channels it publishes: full name and description.
     pub publishes: Vec<(String, String)>,
     /// The channels of other plugins it reads.
@@ -536,6 +542,13 @@ impl State {
         self.acknowledged = false;
     }
 
+    /// Leaves the page of a plugin for the list (where a review, its error and the errors of
+    /// the repositories are shown).
+    pub fn show_list(&mut self) {
+        self.form = None;
+        self.close_token();
+    }
+
     /// A file dropped on the window goes into the path field.
     pub fn set_path(&mut self, path: &Path) {
         self.path = path.display().to_string();
@@ -558,6 +571,17 @@ impl State {
         {
             self.form = None;
             self.close_token();
+        }
+        // The fields of the open page changed underneath it (an update was installed): the page
+        // is built again from the new fields (unsaved edits go).
+        if let Some(form) = &self.form {
+            let old = self.data.rows.iter().find(|row| row.name == form.plugin);
+            let new = data.rows.iter().find(|row| row.name == form.plugin);
+            if let (Some(old), Some(new)) = (old, new) {
+                if old.settings != new.settings {
+                    self.form = Some(Form::new(new));
+                }
+            }
         }
         if data.review.is_none() {
             self.review_opened();
@@ -869,6 +893,7 @@ impl State {
                 })
             }
             Msg::ClearLog => Some(Request::ClearLog),
+            Msg::OpenDocs => Some(Request::OpenDocs),
             Msg::Fetch => (!self.data.fetching).then_some(Request::Fetch),
             Msg::CheckDaily(on) => Some(Request::SetCheckDaily(on)),
             Msg::RepoEnabled(id, on) => {
@@ -889,6 +914,8 @@ impl State {
                 self.confirm_repo_remove = None;
                 None
             }
+            // Not while a fetch runs: it would write the removed repository's list back.
+            Msg::RepoRemoveConfirm if self.data.fetching => None,
             Msg::RepoRemoveConfirm => self.confirm_repo_remove.take().map(Request::RemoveRepo),
             Msg::AddOpen => {
                 if !policy::current().user_repos_allowed() {
@@ -1353,6 +1380,11 @@ fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
             tr("Safe mode: Patina was started with --no-plugins, no plugin runs.").to_owned(),
         ));
     }
+    rows.push(setting(
+        tr("Plugin documentation").to_owned(),
+        Some(DOCS_URL.to_owned()),
+        action_button(tr("Open"), Some(Msg::OpenDocs), ButtonKind::Secondary),
+    ));
     section(None, rows)
 }
 
@@ -1533,18 +1565,21 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         servers,
         |right, on| msg(Msg::ReviewRight(right, on)),
     ));
-    let token_hosts = review
-        .secret
-        .as_ref()
-        .map_or(&[][..], |(_, hosts)| hosts.as_slice());
+    // The servers any of its tokens goes to.
+    let mut token_hosts: Vec<String> = Vec::new();
+    for host in review.secrets.iter().flat_map(|(_, hosts, _)| hosts.iter()) {
+        if !token_hosts.contains(host) {
+            token_hosts.push(host.clone());
+        }
+    }
     rows.extend(host_rows(
         &review.hosts,
         state.review_hosts(),
-        token_hosts,
+        &token_hosts,
         |host, on| msg(Msg::ReviewHost(host, on)),
     ));
-    if let Some((label, hosts)) = &review.secret {
-        rows.push(muted(token_text(label, hosts, review.token_kept)));
+    for (label, hosts, kept) in &review.secrets {
+        rows.push(muted(token_text(label, hosts, *kept)));
     }
     rows.extend(publish_rows(&review.publishes));
     rows.extend(read_rows(
@@ -1969,8 +2004,7 @@ mod tests {
             defaults: [Right::Palette].into(),
             hosts: Vec::new(),
             default_hosts: BTreeSet::new(),
-            secret: None,
-            token_kept: false,
+            secrets: Vec::new(),
             publishes: Vec::new(),
             reads: Vec::new(),
             default_reads: BTreeSet::new(),
@@ -2366,6 +2400,7 @@ mod tests {
             None
         );
         assert_eq!(state.update(Msg::ClearLog), Some(Request::ClearLog));
+        assert_eq!(state.update(Msg::OpenDocs), Some(Request::OpenDocs));
     }
 
     #[test]
@@ -2524,7 +2559,10 @@ mod tests {
         }
         let mut review = network_review(&["x.test:8443"]).data.review;
         if let Some(review) = &mut review {
-            review.secret = Some(("API token".into(), vec!["alarms.example.com".into()]));
+            review.secrets = vec![
+                ("API token".into(), vec!["alarms.example.com".into()], false),
+                ("Ticket".into(), vec!["x.test:8443".into()], true),
+            ];
             review.publishes = vec![("demo.alarms".into(), "Open alarms".into())];
             review.reads = vec![read("feed.alarms", None)];
             review.default_reads = ["feed.alarms".to_owned()].into();
@@ -2877,6 +2915,56 @@ hosts = ["tickets.example.com"]
     }
 
     #[test]
+    fn the_open_page_of_a_plugin_is_built_again_when_its_fields_change() {
+        use crate::plugin::settings::Value;
+        use iced::widget::text_editor::{Action, Edit as TextEdit};
+        // The installed version has no list field yet.
+        let mut old = fields_row();
+        old.settings.retain(|def| def.key != "hosts");
+        old.values.0.remove("hosts");
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![old.clone()],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        // The same fields again: the page and its edits stay.
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "3".into()));
+        state.set_data(Snapshot {
+            rows: vec![old],
+            ..Snapshot::default()
+        });
+        assert!(edit(&mut state, Edit::Save).is_some(), "the edit stayed");
+        // An update adds the list field: the page is built again and the field takes input.
+        state.set_data(Snapshot {
+            rows: vec![fields_row()],
+            ..Snapshot::default()
+        });
+        let _ = edit(
+            &mut state,
+            Edit::List(
+                "hosts".into(),
+                Action::Edit(TextEdit::Paste(std::sync::Arc::new("db-1".to_owned()))),
+            ),
+        );
+        let Some(Request::SaveSettings { values, .. }) = edit(&mut state, Edit::Save) else {
+            panic!("the new field is saved");
+        };
+        assert_eq!(
+            values.0.get("hosts"),
+            Some(&Value::List(vec!["db-1".into()]))
+        );
+        assert_eq!(
+            values.0.get("min-count"),
+            Some(&Value::Number(1)),
+            "edits went"
+        );
+        // Back to the list.
+        state.show_list();
+        assert!(state.form.is_none());
+    }
+
+    #[test]
     fn the_page_of_a_plugin_opens_unless_the_policy_blocks_it_and_has_its_tokens() {
         let mut state = State::default();
         let mut blocked = fields_row();
@@ -3203,6 +3291,10 @@ hosts = ["tickets.example.com"]
         let _ = state.update(Msg::RepoRemoveCancel);
         assert_eq!(state.update(Msg::RepoRemoveConfirm), None);
         let _ = state.update(Msg::RepoRemove("team".into()));
+        // Not while a fetch runs: the question stays open until it is done.
+        assert_eq!(state.update(Msg::RepoRemoveConfirm), None);
+        assert_eq!(state.confirm_repo_remove.as_deref(), Some("team"));
+        state.data.fetching = false;
         assert_eq!(
             state.update(Msg::RepoRemoveConfirm),
             Some(Request::RemoveRepo("team".into()))

@@ -1699,6 +1699,14 @@ hosts = ["tickets.example.com"]
             ("max_length = 100", "max_length = 513".into()),
             ("max_length = 100", "max_length = 5".into()),
             ("pattern = \"/[A-Za-z0-9/_.-]*\"", "pattern = \"(\"".into()),
+            (
+                "pattern = \"/[A-Za-z0-9/_.-]*\"",
+                "pattern = \"/[a-z]+)|(.*\"".into(),
+            ),
+            (
+                "pattern = \"/[A-Za-z0-9/_.-]*\"",
+                "pattern = \"/a)|(b\"".into(),
+            ),
             ("pattern = \"/[A-Za-z0-9/_.-]*\"", "pattern = \"\"".into()),
             (
                 "pattern = \"/[A-Za-z0-9/_.-]*\"",

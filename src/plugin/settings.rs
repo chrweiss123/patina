@@ -126,6 +126,9 @@ impl Pattern {
         if source.is_empty() || source.chars().count() > MAX_PATTERN {
             return None;
         }
+        // The source must be a valid expression by itself: one that closes the wrapping group
+        // (`a)|(b`) would escape it and match any text.
+        crate::rules::pattern::compile(source, true, false).ok()?;
         let whole = format!(r"\A(?:{source})\z");
         let matcher = crate::rules::pattern::compile(&whole, true, false).ok()?;
         Some(Pattern {
@@ -833,5 +836,9 @@ mod tests {
         // An alternative cannot escape the anchors.
         let alt = Pattern::new("a|b").unwrap();
         assert!(alt.matches("a") && !alt.matches("ab"));
+        // Nor can a source that closes the wrapping group.
+        for escape in ["[a-z]+)|(.*", "a)|(b", ")(", "a)(?:b"] {
+            assert!(Pattern::new(escape).is_none(), "{escape}");
+        }
     }
 }

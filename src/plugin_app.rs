@@ -481,7 +481,8 @@ pub(crate) struct Plugins {
     /// Counts the loads; the answer of an older one is dropped, and so is a call's reply that
     /// was started before the latest load.
     pub(crate) generation: u64,
-    /// Grants were changed since the latest load started: what it read is stale.
+    /// Grants or the values of settings fields were changed since the latest load started: what
+    /// it read is stale.
     grants_changed: bool,
     /// The plugin file waiting for the user's decision (the install review).
     pub(crate) review: Option<Review>,
@@ -852,8 +853,8 @@ impl App {
                 if generation != self.plugins.generation {
                     return Task::none();
                 }
-                // The user changed grants while this load read them (a revoked server or right
-                // would come back): they are read again.
+                // The user changed grants or saved settings while this load read them (a revoked
+                // server or right, or the old values, would come back): they are read again.
                 if self.plugins.grants_changed {
                     return self.reload_plugins();
                 }
@@ -880,6 +881,10 @@ impl App {
                 }
                 self.plugins.inspecting = false;
                 let from_repo = std::mem::take(&mut self.plugins.repos.installing);
+                // The review and the errors are shown on the list, not on a plugin's page.
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.plugins.show_list();
+                }
                 match &*result {
                     Ok(review) => {
                         let mut review = review.clone();
@@ -1284,13 +1289,14 @@ impl App {
         let reads = plugin.may(Right::ScreenRead);
         let pane = self.focused();
         let id = pane.id;
-        let context = reads.then(|| Context {
+        // The console of an SSH tunnel is never handed to plugins (as rules leave it out).
+        let context = (reads && !pane.is_tunnel()).then(|| Context {
             screen: pane.session.screen_text(api::MAX_SCREEN),
             selection: pane.session.copy_text(false),
             live: pane.live,
             host: pane.host.clone(),
         });
-        if reads {
+        if context.is_some() {
             self.plugins
                 .record(name, Right::ScreenRead, Some(id), Outcome::Ok);
         }
@@ -1873,6 +1879,10 @@ impl App {
                 self.plugin_log_clear();
                 Task::none()
             }
+            Request::OpenDocs => {
+                self.open_link(settings_plugins::DOCS_URL);
+                Task::none()
+            }
             Request::Fetch => self.repo_fetch(false),
             Request::ProbeRepo { url, key } => self.repo_probe(&url, key),
             Request::ClearProbe => {
@@ -1911,6 +1921,7 @@ impl App {
         let shown =
             self.settings_message(settings_ui::Message::Select(settings_ui::Category::Plugins));
         if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.show_list();
             dialog.plugins.set_path(&file);
         }
         Task::batch([shown, self.plugin_inspect(file)])
@@ -2024,18 +2035,23 @@ impl App {
                 imported,
                 hosts: manifest.network.iter().map(HostEntry::id).collect(),
                 default_hosts: self.plugin_review_default_hosts(),
-                secret: manifest.secret.as_ref().map(|spec| {
-                    (
-                        spec.label_in(lang).to_owned(),
-                        spec.hosts.iter().map(HostEntry::id).collect(),
-                    )
-                }),
-                token_kept: token_stays(
-                    review,
-                    self.plugins
+                secrets: {
+                    let installed = self
+                        .plugins
                         .find(&manifest.name)
-                        .map(|plugin| &plugin.installed),
-                ),
+                        .map(|plugin| &plugin.installed);
+                    manifest
+                        .tokens()
+                        .into_iter()
+                        .map(|(which, spec)| {
+                            (
+                                spec.label_in(lang).to_owned(),
+                                spec.hosts.iter().map(HostEntry::id).collect(),
+                                token_kept(review, installed, &which),
+                            )
+                        })
+                        .collect()
+                },
                 publishes: self.plugin_publish_rows(manifest),
                 reads: self.plugin_read_rows(manifest),
                 default_reads: self.plugin_review_default_reads(),
@@ -2175,7 +2191,8 @@ impl App {
     /// The rights of the reviewed plugin that are on before the user changes anything: the
     /// low-risk ones it asks for, and of an update signed with the installed version's key also
     /// the rights the installed version has that it still asks for (a new sensitive right stays
-    /// off). Of an imported plugin, only those the other device granted too.
+    /// off). A right the installed version asked for but the user revoked stays off. Of an
+    /// imported plugin, only those the other device granted too.
     pub(crate) fn plugin_review_defaults(&self) -> BTreeSet<Right> {
         let mut defaults = self
             .plugins
@@ -2197,6 +2214,14 @@ impl App {
                             .filter(|right| review.manifest.rights.contains(right)),
                     );
                 }
+                // A low-risk right the user revoked for the installed version stays off (as the
+                // channels to read do); the switches of servers and channels decide the others.
+                let installed = &plugin.installed;
+                defaults.retain(|right| {
+                    matches!(right, Right::Network | Right::ChannelRead)
+                        || !installed.manifest.rights.contains(right)
+                        || installed.grants.rights.contains(right)
+                });
             }
         }
         let defaults = defaults
@@ -2311,6 +2336,7 @@ impl App {
             .iter()
             .any(|(which, _)| !token_kept(&review, installed, which));
         let forget = (!forget.is_empty()).then(|| (self.plugins.store(), forget));
+        let drop_values = self.plugin_values_to_drop(&review);
         self.plugins.token_notice =
             asks.then(|| review.manifest.title_in(crate::i18n::language()).to_owned());
         if review.trust.is_danger() {
@@ -2328,7 +2354,15 @@ impl App {
                 let forget = forget
                     .as_ref()
                     .map(|(store, slots)| (&**store, slots.as_slice()));
-                install_plugin(&review, &granted, &hosts, &reads, &dir, forget)
+                install_plugin(
+                    &review,
+                    &granted,
+                    &hosts,
+                    &reads,
+                    &dir,
+                    forget,
+                    drop_values.as_deref(),
+                )
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -2336,6 +2370,22 @@ impl App {
                 )))
             },
         )
+    }
+
+    /// The values file of the settings fields that goes before `review` is installed: the saved
+    /// values are not handed to a file of another publisher (a changed key, or an unsigned file
+    /// where a signed one was); it starts with the defaults. An unsigned update of an unsigned
+    /// plugin keeps them.
+    fn plugin_values_to_drop(&self, review: &Review) -> Option<PathBuf> {
+        use plugin::trust::Trust;
+        if !matches!(
+            review.trust,
+            Trust::Changed { .. } | Trust::Unsigned { was_signed: true }
+        ) {
+            return None;
+        }
+        let home = self.plugins.config_home.as_deref()?;
+        Some(fields::values_path(home, &review.manifest.name))
     }
 
     /// Drops the install review.
@@ -2639,6 +2689,11 @@ impl App {
         let manifest = &plugin.installed.manifest;
         let Some(values) = checked_values(manifest, values) else {
             log::warn!("plugins: {name}: settings not saved, a value is not valid");
+            let title = plugin.title().to_owned();
+            self.add_notice(fill(
+                tr("Plugin “{plugin}”: settings not saved, a value is not valid."),
+                &[("plugin", &title)],
+            ));
             return;
         };
         let mut file = plugin.fields.file;
@@ -2655,6 +2710,8 @@ impl App {
             file = true;
         }
         plugin.fields = Fields::new(manifest, values, Vec::new(), file);
+        // A load running now read the values before this save.
+        self.plugins.grants_changed = true;
         self.show_toast(tr("Settings saved.").to_owned());
     }
 
@@ -2758,14 +2815,6 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
     i32::from(!ok)
 }
 
-/// Whether the token saved for `installed` stays with the reviewed version: only when both ask
-/// for one, the new one is signed with the installed version's key (an unsigned file or a
-/// changed key may come from anyone) and it sends the token the same way (header and prefix) to
-/// the same servers. A changed `[secret]` is a new token.
-pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> bool {
-    token_kept(review, installed, &SecretRef::Main)
-}
-
 /// The spec of a token of `manifest`: the `[secret]` one or that of a secret settings field.
 fn spec_of<'a>(
     manifest: &'a plugin::manifest::Manifest,
@@ -2790,15 +2839,24 @@ fn token_spec<'a>(
     spec_of(&plugin.installed.manifest, &which)
 }
 
-/// [`token_stays`] for any token of the plugin (the `[secret]` one or that of a secret settings
-/// field, the same rule for each).
+/// Whether the token `which` saved for `installed` (the `[secret]` one or that of a secret
+/// settings field, the same rule for each) stays with the reviewed version: only when both ask
+/// for it, the new one is signed with the installed version's key (an unsigned file or a changed
+/// key may come from anyone) and it sends the token the same way (header and prefix) to the same
+/// servers. A changed token is a new token.
+///
+/// With nothing installed (the plugin was removed and its tokens kept), a token of the new
+/// version stays when the file is signed with the remembered key: keyring items are bound to that
+/// key, so only that publisher's plugins read them, and the review shows the servers each token
+/// goes to.
 pub(crate) fn token_kept(
     review: &Review,
     installed: Option<&Installed>,
     which: &SecretRef,
 ) -> bool {
     let Some(installed) = installed else {
-        return false;
+        return matches!(review.trust, plugin::trust::Trust::Known { .. })
+            && spec_of(&review.manifest, which).is_some();
     };
     let (Some(new), Some(old)) = (
         spec_of(&review.manifest, which),
@@ -2859,7 +2917,8 @@ fn checked_values(manifest: &plugin::manifest::Manifest, values: Values) -> Opti
 }
 
 /// The background half of `plugin_install`. With `forget`, those keyring slots are emptied
-/// first (a keyring that is not there holds no token); if that fails, nothing is installed.
+/// first (a keyring that is not there holds no token); if that fails, nothing is installed. With
+/// `values`, that values file of the settings fields is removed before the install.
 fn install_plugin(
     review: &Review,
     granted: &BTreeSet<Right>,
@@ -2867,6 +2926,7 @@ fn install_plugin(
     reads: &BTreeSet<String>,
     dir: &Path,
     forget: Option<(&dyn SecretStore, &[String])>,
+    values: Option<&Path>,
 ) -> Result<String, String> {
     let name = &review.manifest.name;
     let deleted = forget.map(|(store, slots)| {
@@ -2886,6 +2946,18 @@ fn install_plugin(
             return Err(fill(
                 tr("Not installed: the token saved for this plugin could not be removed from the system keyring: {error}"),
                 &[("error", &error.message())],
+            ));
+        }
+    }
+    if let Some(path) = values {
+        if let Err(error) = fields::delete(path) {
+            log::warn!(
+                "plugins: {name} not installed: its old settings file {} could not be removed: {error}",
+                path.display()
+            );
+            return Err(fill(
+                tr("Plugin “{plugin}”: {error}"),
+                &[("plugin", name), ("error", &error.to_string())],
             ));
         }
     }
@@ -3719,6 +3791,13 @@ mod tests {
         let mut app = app_with(&["palette", "screen.read"]);
         let _ = app.run_plugin_command("demo", "go");
         assert_eq!(outcomes(&app, Right::ScreenRead), [Outcome::Ok]);
+        // The console of an SSH tunnel is never read for a plugin.
+        let mut app = app_with(&["palette", "screen.read"]);
+        let id = app.focused().id;
+        app.pane_mut(id).unwrap().tunnel = Some("db".into());
+        let _ = app.run_plugin_command("demo", "go");
+        assert!(app.plugins.list[0].busy, "the command runs");
+        assert!(outcomes(&app, Right::ScreenRead).is_empty());
     }
 
     #[test]
@@ -3784,6 +3863,61 @@ mod tests {
         assert!(app.w.plugin_hint.is_none());
         assert_eq!(app.plugins.list[0].state, State::Disabled);
         assert!(app.plugin_palette_commands().is_empty());
+    }
+
+    thread_local! {
+        static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn fake_opener(url: &str) -> Result<(), String> {
+        OPENED.with(|opened| opened.borrow_mut().push(url.to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn the_plugin_documentation_opens_in_the_browser() {
+        use crate::settings_plugins::Msg as PageMsg;
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let mut app = app_with(&["palette"]);
+        app.link_opener = fake_opener;
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        let _ = app.update(Message::Settings(UiMessage::Plugins(PageMsg::OpenDocs)));
+        assert_eq!(
+            OPENED.with(|opened| opened.borrow().clone()),
+            [crate::settings_plugins::DOCS_URL]
+        );
+    }
+
+    #[test]
+    fn a_review_that_arrives_while_a_plugin_page_is_open_shows_the_list() {
+        use crate::settings_plugins::Msg as PageMsg;
+        use crate::settings_ui::{Category, Message as UiMessage};
+        let mut app = app_with(&["palette"]);
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(Category::Plugins)));
+        let form_open = |app: &App| app.settings_dialog.as_ref().unwrap().plugins.form.is_some();
+        for result in [Err("broken".to_owned()), Ok(())] {
+            let _ = app.update(Message::Settings(UiMessage::Plugins(
+                PageMsg::OpenSettings("demo".into()),
+            )));
+            assert!(form_open(&app));
+            let result = match result {
+                Err(error) => Err(error),
+                Ok(()) => {
+                    let dir = crate::test_dir::TempDir::new();
+                    let manifest = fixtures::manifest("other", &["palette"], &["go"]);
+                    crate::plugin::install::inspect_bytes(
+                        &fixtures::unsigned(&manifest, fixtures::WASM),
+                        std::path::Path::new("/x/other.patina-plugin"),
+                        dir.path(),
+                    )
+                }
+            };
+            let generation = app.plugins.review_generation;
+            let _ = app.update(Message::Plugin(Msg::Reviewed(generation, Arc::new(result))));
+            assert!(!form_open(&app), "the review or its error is on the list");
+        }
     }
 
     #[test]
@@ -4980,7 +5114,7 @@ mod tests {
             let review = changed(from, to);
             app.plugins.review = Some(review.clone());
             let shown = app.plugin_snapshot().review.expect("the review");
-            assert_eq!(shown.token_kept, kept, "{to}");
+            assert_eq!(shown.secrets[0].2, kept, "{to}");
             assert_eq!(install(&mut app, review).is_none(), kept, "{to}");
         }
         // Another key or no signature: a new token.
@@ -5048,7 +5182,7 @@ mod tests {
         let slots = ["net".to_owned()];
         let run = |forget: Option<&dyn SecretStore>| {
             let forget = forget.map(|store| (store, &slots[..]));
-            install_plugin(&review, &granted, &none, &none, dir.path(), forget)
+            install_plugin(&review, &granted, &none, &none, dir.path(), forget, None)
         };
         let installed = || install::list(dir.path()).0.len();
         // The token stays: the keyring is not asked.
@@ -5398,6 +5532,27 @@ mod tests {
         assert!(defaults.contains(&Right::Palette));
     }
 
+    #[test]
+    fn an_update_keeps_a_revoked_low_risk_right_off() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        let mut installed = fixtures::installed("demo", &["palette", "snippets"], &["go"]);
+        installed.grants.rights.remove(&Right::Snippets);
+        app.plugins = Plugins::with(vec![installed], Arc::new(Fake::default()));
+        let manifest = fixtures::manifest("demo", &["palette", "snippets", "status"], &["go"]);
+        let review = crate::plugin::install::inspect_bytes(
+            &fixtures::unsigned(&manifest, fixtures::WASM),
+            std::path::Path::new("/x/demo.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        app.plugins.review = Some(review);
+        let defaults = app.plugin_review_defaults();
+        assert!(!defaults.contains(&Right::Snippets), "revoked: stays off");
+        assert!(defaults.contains(&Right::Palette), "granted: stays on");
+        assert!(defaults.contains(&Right::Status), "new and low-risk: on");
+    }
+
     /// Settings fields for the plugin `net`: two plain ones and a secret one.
     const FIELDS: &str = "\n[[setting]]\nkey = \"path\"\ntype = \"text\"\nlabel = \"Path\"\ndefault = \"/v1/alarms\"\nrequired = true\n\n[[setting]]\nkey = \"min-count\"\ntype = \"number\"\nlabel = \"From\"\ndefault = 1\nmin = 0\nmax = 10\n\n[[setting]]\nkey = \"ticket\"\ntype = \"secret\"\nlabel = \"Ticket token\"\nheader = \"X-Ticket\"\nhosts = [\"other.example\"]\n";
 
@@ -5414,6 +5569,107 @@ mod tests {
                 .map(|(key, value)| ((*key).to_owned(), value.clone()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn settings_saved_while_the_plugins_load_are_read_again_and_a_refused_save_is_told() {
+        use super::Startup;
+        use crate::plugin::settings::Value;
+        let home = crate::test_dir::TempDir::new();
+        let dir = crate::test_dir::TempDir::new();
+        let manifest = format!("{NET}{FIELDS}");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&manifest)],
+            Arc::new(Fake::default()),
+        );
+        app.plugins.config_home = Some(home.path().to_owned());
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let _ = app.reload_plugins();
+        let first = app.plugins.generation;
+        // The load read the old values; then the user saves new ones.
+        app.plugin_save_settings("net", values(&[("min-count", Value::Number(4))]));
+        let stale = Arc::new(Startup {
+            plugins: vec![(fixtures::installed_from(&manifest), Some(Ok(())))],
+            ..Startup::default()
+        });
+        let _ = app.plugin_message(Msg::Loaded(first, stale));
+        assert_eq!(app.plugins.generation, first + 1, "loaded again");
+        assert_eq!(
+            settings_of(&app, &Call::Status),
+            serde_json::json!({"path": "/v1/alarms", "min-count": 4}),
+            "the saved values stay"
+        );
+        // A value that is not valid is not saved, and the user is told.
+        app.notices.clear();
+        app.plugin_save_settings("net", values(&[("min-count", Value::Number(11))]));
+        assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
+        assert!(app.notices[0].contains("not saved"), "{:?}", app.notices);
+    }
+
+    #[test]
+    fn a_file_of_another_publisher_does_not_get_the_saved_settings() {
+        use crate::plugin::settings::Value;
+        use crate::plugin::trust::Trust;
+        let home = crate::test_dir::TempDir::new();
+        let dir = crate::test_dir::TempDir::new();
+        let manifest = format!("{NET}{FIELDS}");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&manifest)],
+            Arc::new(Fake::default()),
+        );
+        app.plugins.config_home = Some(home.path().to_owned());
+        let path = crate::plugin::settings::values_path(home.path(), "net");
+        let review = |trust: Trust| crate::plugin::install::Review {
+            trust,
+            ..crate::plugin::install::inspect_bytes(
+                &fixtures::unsigned(&manifest, &fixtures::echo_wasm()),
+                std::path::Path::new("/x/net.patina-plugin"),
+                dir.path(),
+            )
+            .unwrap()
+        };
+        // The same publisher (or an unsigned update of an unsigned plugin) keeps them.
+        for trust in [
+            Trust::Known { key: "K1".into() },
+            Trust::NewKey { key: "K1".into() },
+            Trust::Unsigned { was_signed: false },
+        ] {
+            assert_eq!(
+                app.plugin_values_to_drop(&review(trust.clone())),
+                None,
+                "{trust:?}"
+            );
+        }
+        // Another key, or unsigned where a signed one was: the values file goes before the
+        // install.
+        for trust in [
+            Trust::Changed {
+                old: "K1".into(),
+                new: "K2".into(),
+            },
+            Trust::Unsigned { was_signed: true },
+        ] {
+            app.plugin_save_settings("net", values(&[("min-count", Value::Number(4))]));
+            assert!(path.exists());
+            let review = review(trust.clone());
+            let drop = app.plugin_values_to_drop(&review);
+            assert_eq!(drop.as_deref(), Some(path.as_path()), "{trust:?}");
+            let rights = std::collections::BTreeSet::new();
+            let none = std::collections::BTreeSet::new();
+            let installed = super::install_plugin(
+                &review,
+                &rights,
+                &none,
+                &none,
+                dir.path(),
+                None,
+                drop.as_deref(),
+            );
+            assert_eq!(installed, Ok("net".to_owned()));
+            assert!(!path.exists(), "{trust:?}");
+        }
     }
 
     #[test]
@@ -5548,9 +5804,12 @@ mod tests {
 
     #[test]
     fn an_update_keeps_or_drops_each_token_by_itself() {
-        use super::{token_kept, token_stays, tokens_to_forget};
+        use super::{token_kept, tokens_to_forget};
         use crate::plugin::install;
         use crate::plugin::trust::Trust;
+        fn token_stays(review: &install::Review, installed: Option<&install::Installed>) -> bool {
+            token_kept(review, installed, &SecretRef::Main)
+        }
         let dir = crate::test_dir::TempDir::new();
         let review_of = |manifest: &str| {
             let mut review = install::inspect_bytes(
@@ -5590,7 +5849,28 @@ mod tests {
             tokens_to_forget(&other, Some(&installed)),
             ["net", "net/ticket"]
         );
-        assert_eq!(tokens_to_forget(&same, None), ["net", "net/ticket"]);
+        // A first install signed with a new key: every slot is emptied first.
+        let mut first = review_of(&format!("{NET}{TOKEN}{FIELDS}"));
+        first.trust = Trust::NewKey { key: "K".into() };
+        assert_eq!(tokens_to_forget(&first, None), ["net", "net/ticket"]);
+        // Removed with its tokens kept, then installed again with the remembered key: the
+        // tokens of the new version stay (a slot only the removed version had is not known
+        // any more and stays as the user chose).
+        assert!(tokens_to_forget(&same, None).is_empty());
+        assert!(token_stays(&same, None));
+        assert!(tokens_to_forget(&dropped, None).is_empty());
+        // Unsigned or another key after the removal: a new token.
+        for trust in [
+            Trust::Unsigned { was_signed: true },
+            Trust::Changed {
+                old: "K".into(),
+                new: "L".into(),
+            },
+        ] {
+            let mut again = review_of(&format!("{NET}{TOKEN}{FIELDS}"));
+            again.trust = trust;
+            assert_eq!(tokens_to_forget(&again, None), ["net", "net/ticket"]);
+        }
     }
 
     #[test]

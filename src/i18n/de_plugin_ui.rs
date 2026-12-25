@@ -63,6 +63,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur auf diesem Gerät gespeichert; das Plugin bekommt sie bei jedem Aufruf.",
     ),
     ("Settings saved.", "Einstellungen gespeichert."),
+    ("Plugin documentation", "Plugin-Dokumentation"),
+    (
+        "Plugin “{plugin}”: settings not saved, a value is not valid.",
+        "Plugin „{plugin}“: Einstellungen nicht gespeichert, ein Wert ist ungültig.",
+    ),
     // The tiles of the installed plugins
     ("Palette", "Palette"),
     ("Status", "Status"),
