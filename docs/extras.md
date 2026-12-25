@@ -66,3 +66,20 @@ Display and control:
 
 Copying never includes text a program hid (SGR 8): hidden cells are copied as
 blanks, with or without the extras.
+
+## Context menu
+
+The pane menu and the command block menu leave out what is not set up:
+"Snippets…" without snippets (your own or a plugin's), "SSH tunnels…" without
+[tunnels](tunnels.md), "Plugin commands…" while no plugin offers commands,
+"Exclude from or include in broadcast" outside a broadcast, "Copy selection as
+Markdown" and the block's "Copy command and output" while their extra above is
+off, and "Create rule from this block" without [rules](rules.md).
+
+The list **Context menu** on this page hides any other entry as well: untick
+it. Each row names the other way to it, its shortcut or the command palette,
+and when it is left out anyway. "Settings" always stays in the menu (its tick cannot
+be taken away), so the way back is never lost. "Show all again" brings every entry back. Hiding only tidies the menu: the
+action still works from the palette and its shortcut, and every safeguard
+(live hosts, paste confirmation, broadcast) stays as it is. The ids are stored
+in `[menu] hidden` (see [Configuration file](configuration.md#context-menu-entries)).

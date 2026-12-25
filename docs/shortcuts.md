@@ -69,7 +69,10 @@ settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
-shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and
+shell (cursor forward), like every Ctrl+letter; only inside the settings dialog
+it moves to the dialog's search field (see
+[Searching the settings](settings.md#searching-the-settings)). It is a fixed key
+and not in the list above. Zoom changes the font size and
 is saved. In the rename field, Enter applies the name (empty clears it) and Esc
 cancels.
 

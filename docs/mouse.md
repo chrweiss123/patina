@@ -18,7 +18,11 @@
   line; while broadcasting also exclude / include the pane, and
   with a recording option, see [Recording output](recording.md); with
   [SSH tunnels](tunnels.md) set up also "SSH tunnels…", which for a host pane
-  lists the tunnels via that host).
+  lists the tunnels via that host; "Plugin commands…" while a plugin offers
+  some). Entries for things that are not set up are left out, and any entry but
+  "Settings" can be hidden in Settings, Extras, Context menu (see
+  [Context menu](extras.md#context-menu)); a hidden action stays in the command
+  palette and on its shortcut.
 - The "Tunnels" pill in the header (only with SSH tunnels set up) opens the
   list of the tunnels.
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
