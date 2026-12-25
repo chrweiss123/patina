@@ -3331,8 +3331,10 @@ mod tests {
             .collect();
         assert_eq!(targets.len(), 1, "{recorded:?}");
         // Changes are never dropped: the editor stays and says why.
-        let mut form = crate::rule_form::Form::default();
-        form.name = "Disk".to_owned();
+        let form = crate::rule_form::Form {
+            name: "Disk".to_owned(),
+            ..Default::default()
+        };
         state.rules.editor = Some(settings_rules::Editor::new(None, form));
         let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
         let editor = state.rules.editor.as_ref().expect("kept");
