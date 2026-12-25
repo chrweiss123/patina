@@ -67,6 +67,8 @@ pub enum Glyph {
     Swap,
     /// Trigger → action (the Rules page, "Create rule from this block").
     Rule,
+    /// A pipe with an arrow through it: SSH tunnels.
+    Tunnel,
 }
 
 impl Glyph {
@@ -94,7 +96,8 @@ impl Glyph {
             | Glyph::Server
             | Glyph::Snippet
             | Glyph::Sparkle
-            | Glyph::Rule => (16.0, 2.0),
+            | Glyph::Rule
+            | Glyph::Tunnel => (16.0, 2.0),
             Glyph::Lock | Glyph::Pin | Glyph::Bell => (15.0, 2.0),
             Glyph::Cpu
             | Glyph::Memory
@@ -610,6 +613,19 @@ impl<M> Program<M> for GlyphProgram {
                 line(&mut frame, (6.0, 15.0), (19.0, 15.0));
                 line(&mut frame, (15.5, 11.5), (19.0, 15.0));
                 line(&mut frame, (15.5, 18.5), (19.0, 15.0));
+            }
+            Glyph::Tunnel => {
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(2.0, 6.0),
+                        Size::new(20.0 * k, 12.0 * k),
+                        (6.0 * k).into(),
+                    ),
+                    stroke,
+                );
+                line(&mut frame, (7.0, 12.0), (17.0, 12.0));
+                line(&mut frame, (13.5, 9.0), (17.0, 12.0));
+                line(&mut frame, (13.5, 15.0), (17.0, 12.0));
             }
             Glyph::Swap => {
                 line(&mut frame, (4.0, 8.0), (18.0, 8.0));

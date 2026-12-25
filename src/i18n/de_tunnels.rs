@@ -140,4 +140,82 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Any address", "Jede Adresse"),
     ("SSH tunnels", "SSH-Tunnel"),
     ("Tunnel listen addresses", "Lauschadressen von Tunneln"),
+    // Settings page
+    ("Tunnels", "Tunnel"),
+    ("New tunnel", "Neuer Tunnel"),
+    ("Add tunnel", "Tunnel hinzufügen"),
+    (
+        "Tunnels start only when you click Start: in the header bar, the command palette or the context menu. ssh reads your ~/.ssh/config as usual.",
+        "Tunnel starten nur, wenn du auf „Starten“ klickst: in der Kopfleiste, der Befehlspalette oder dem Kontextmenü. ssh liest wie gewohnt deine ~/.ssh/config.",
+    ),
+    (
+        "No tunnels yet. Add one with “Add tunnel”.",
+        "Noch keine Tunnel. Lege einen mit „Tunnel hinzufügen“ an.",
+    ),
+    ("cannot start", "kann nicht starten"),
+    ("Delete this tunnel?", "Diesen Tunnel löschen?"),
+    (
+        "Shown in the list, the header bar and the command palette.",
+        "Erscheint in der Liste, der Kopfleiste und der Befehlspalette.",
+    ),
+    ("e.g. Postgres prod", "z. B. Postgres prod"),
+    ("Kind of tunnel", "Tunnelart"),
+    (
+        "Local: a port here leads to a target seen from the SSH host. SOCKS: a proxy here. Remote: a port on the SSH host leads to a target seen from here.",
+        "Lokal: ein Port hier führt zu einem Ziel, wie es der SSH-Host sieht. SOCKS: ein Proxy hier. Remote: ein Port auf dem SSH-Host führt zu einem Ziel, wie es dieser Rechner sieht.",
+    ),
+    ("SSH host", "SSH-Host"),
+    (
+        "An alias of your ~/.ssh/config, a host name or an IP address.",
+        "Ein Alias aus deiner ~/.ssh/config, ein Hostname oder eine IP-Adresse.",
+    ),
+    ("Choose from your hosts", "Aus deinen Hosts wählen"),
+    ("SSH port (optional)", "SSH-Port (optional)"),
+    ("Jump hosts (optional)", "Jump-Hosts (optional)"),
+    (
+        "[user@]host[:port], in order, separated by commas.",
+        "[benutzer@]host[:port], in dieser Reihenfolge, durch Kommas getrennt.",
+    ),
+    (
+        "On the SSH host. 127.0.0.1 unless others there need it.",
+        "Auf dem SSH-Host. 127.0.0.1, außer andere dort brauchen ihn.",
+    ),
+    (
+        "On this computer. 127.0.0.1 unless other computers need it.",
+        "Auf diesem Rechner. 127.0.0.1, außer andere Rechner brauchen ihn.",
+    ),
+    ("Listen address", "Lauschadresse"),
+    ("Listen port", "Lauschport"),
+    (
+        "Seen from this computer, e.g. localhost.",
+        "So, wie dieser Rechner es sieht, z. B. localhost.",
+    ),
+    (
+        "Seen from the SSH host, e.g. db.internal or localhost.",
+        "So, wie der SSH-Host es sieht, z. B. db.internal oder localhost.",
+    ),
+    ("Target host", "Zielhost"),
+    ("Target port", "Zielport"),
+    ("Tunnel “{name}”", "Tunnel „{name}“"),
+    // Saving and reading the file
+    (
+        "The tunnels file is full: {count} tunnels were not saved.",
+        "Die Tunneldatei ist voll: {count} Tunnel wurden nicht gespeichert.",
+    ),
+    (
+        "The tunnels file was changed on disk and has been reloaded. Please repeat your change.",
+        "Die Tunneldatei wurde auf der Festplatte geändert und neu geladen. Bitte wiederhole deine Änderung.",
+    ),
+    (
+        "The tunnels file had content Patina could not keep; the previous version was saved as {path}.",
+        "Die Tunneldatei hatte Inhalt, den Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
+    ),
+    (
+        "Tunnels could not be saved: {error}",
+        "Tunnel konnten nicht gespeichert werden: {error}",
+    ),
+    (
+        "Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away.",
+        "Tunnel wurden nicht gespeichert: Die Tunneldatei hat Inhalt, den Patina nicht übernehmen kann, und {path} enthält schon eine frühere Sicherung. Korrigiere die Datei oder verschiebe die Sicherung.",
+    ),
 ];
