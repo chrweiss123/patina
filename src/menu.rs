@@ -367,14 +367,14 @@ pub const ENTRIES: &[EntryDef] = &[
         "Turn the input editor on or off",
         Place::Pane,
         Elsewhere::Shortcut(Action::ToggleEditor),
-        None,
+        Some("Not in SSH tunnel consoles"),
     ),
     def(
         "recording",
         "Start or stop the evidence log",
         Place::Pane,
-        Elsewhere::Palette("recording:toggle"),
-        None,
+        Elsewhere::Shortcut(Action::ToggleEvidenceLog),
+        Some("Only while a program runs and evidence logs are allowed"),
     ),
     def(
         "scrollback_save",
@@ -478,6 +478,12 @@ pub const ENTRIES: &[EntryDef] = &[
 
 /// The most entries [`Hidden`] can hold (one bit each).
 pub const MAX_ENTRIES: usize = 64;
+
+/// Whether `id` names an entry the settings list can hide (not "Settings", not an id of
+/// another version).
+pub fn is_hideable(id: &str) -> bool {
+    ENTRIES.iter().any(|entry| entry.hideable && entry.id == id)
+}
 
 /// The entries the user hid, as bits over [`ENTRIES`] (Copy, so `State` stays Copy).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1620,6 +1626,27 @@ mod tests {
         }
         assert_eq!(extra_id(&Message::Close), None);
         assert_eq!(extra_id(&Message::Choose(Action::Copy)), None);
+    }
+
+    #[test]
+    fn entries_left_out_by_themselves_say_when_and_show_their_shortcut() {
+        let find = |id: &str| ENTRIES.iter().find(|entry| entry.id == id).expect(id);
+        // Left out in tunnel consoles, and with no program or a policy against evidence logs.
+        assert_eq!(
+            find("input_editor").only,
+            Some("Not in SSH tunnel consoles")
+        );
+        assert_eq!(
+            find("recording").only,
+            Some("Only while a program runs and evidence logs are allowed")
+        );
+        assert_eq!(
+            find("recording").elsewhere,
+            Elsewhere::Shortcut(Action::ToggleEvidenceLog)
+        );
+        assert!(is_hideable("recording"));
+        assert!(!is_hideable("open_settings"));
+        assert!(!is_hideable("future.thing"));
     }
 
     #[test]

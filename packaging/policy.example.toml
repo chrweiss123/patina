@@ -13,7 +13,7 @@
 #
 # If Patina cannot read the file or understand a line, it uses its strictest settings
 # (no plugins, no automatic rules, no rules from plugins, no update checks, no SSH tunnels,
-# no evidence logs) until the file is fixed. A value it does not understand makes that one
+# no evidence logs, no input history) until the file is fixed. A value it does not understand makes that one
 # setting as strict as possible.
 # Settings it does not know (from a newer Patina) are ignored.
 #

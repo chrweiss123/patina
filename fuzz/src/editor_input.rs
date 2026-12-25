@@ -79,7 +79,7 @@ fn submit(raw: &str) {
 
 /// What the input history keeps.
 fn keep(raw: &str) {
-    if raw.starts_with(' ')
+    if raw.split('\n').any(|line| line.starts_with(' '))
         || raw
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))

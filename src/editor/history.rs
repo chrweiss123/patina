@@ -18,7 +18,8 @@
 //! `host` is the history's key: `""` for this computer, else the host name a pane is guessed
 //! to be on (as `hosts::comparable_host` gives it). Hosts are ordered by their last use.
 //!
-//! Like bash's `ignorespace`, a command that starts with a space is never kept; nor is a blank
+//! Like bash's `ignorespace`, a command with a line that starts with a space is never kept
+//! (in a text of several lines any of them); nor is a blank
 //! one, one longer than 4096 characters or one with a control character other than Tab and line
 //! breaks, nor a line sent while a pane waited for a password. A command already in the host's
 //! list moves to the front. "memory" keeps the history for this session only, "off" keeps
@@ -79,7 +80,7 @@ pub type Parsed = (Vec<(String, Vec<Entry>)>, usize);
 /// Whether a command is kept at all (see the module comment).
 pub fn keepable(command: &str) -> bool {
     !command.trim().is_empty()
-        && !command.starts_with(' ')
+        && !command.split('\n').any(|line| line.starts_with(' '))
         && command.chars().count() <= MAX_COMMAND_CHARS
         && !command
             .chars()
@@ -414,6 +415,16 @@ impl History {
             .collect()
     }
 
+    /// A history file from before is still on disk while the history is not kept there (a
+    /// system policy holds "memory" or "off"): only "delete all" removes it then.
+    pub fn file_left(&self) -> bool {
+        self.mode != HistoryMode::File
+            && self
+                .path
+                .as_ref()
+                .is_some_and(|path| path.symlink_metadata().is_ok())
+    }
+
     /// Forgets the commands of `key`; the file is written again (an error to show, if any).
     pub fn forget_host(&mut self, key: &str) -> Option<String> {
         let before = self.hosts.len();
@@ -504,6 +515,10 @@ mod tests {
         assert!(keepable("uptime"));
         assert!(keepable("for f in *; do\n\techo \"$f\"\ndone"));
         assert!(!keepable(" export TOKEN=x"), "a leading space keeps it out");
+        // Any line of several: a secret on the second line, or after a blank first line.
+        assert!(!keepable("ls\n export TOKEN=x"));
+        assert!(!keepable("\n export TOKEN=x"));
+        assert!(keepable("ls\nexport PATH=$PATH"));
         assert!(!keepable(""));
         assert!(!keepable("  \n\t"));
         assert!(!keepable("echo \x1b[31m"));
@@ -561,7 +576,7 @@ mod tests {
                 VecDeque::from([
                     Entry {
                         at: 2,
-                        command: "for f in *; do\n  gzip \"$f\"\ndone".to_owned(),
+                        command: "for f in *; do\ngzip \"$f\"\ndone".to_owned(),
                     },
                     Entry {
                         at: 1,
@@ -588,7 +603,8 @@ mod tests {
         // Broken entries, bad keys, repeats and leading-space lines are left out and counted.
         let text = r#"{"version":1,"hosts":[
             {"host":"web01","entries":[{"at":1,"command":" export TOKEN=x"},{"at":2,"command":"ls"},
-                                       {"at":3,"command":"ls"},{"at":"x","command":"pwd"},{"at":4,"command":"a\u001bb"}]},
+                                       {"at":3,"command":"ls"},{"at":"x","command":"pwd"},{"at":4,"command":"a\u001bb"},
+                                       {"at":5,"command":"for f in *; do\n  gzip $f\ndone"}]},
             {"host":"bad host","entries":[{"at":1,"command":"ls"}]},
             {"host":"web01","entries":[{"at":1,"command":"df"}]},
             {"nohost":1}
@@ -604,7 +620,7 @@ mod tests {
                 }]
             )]
         );
-        assert_eq!(dropped, 7);
+        assert_eq!(dropped, 8);
         // Per host at most `max`.
         let (read, dropped) = parse(&serialize(&hosts), 1).unwrap();
         assert_eq!(read[0].1.len(), 1);
@@ -673,6 +689,7 @@ mod tests {
         std::fs::write(&path, serialize(&[("web01".to_owned(), VecDeque::new())])).unwrap();
         let (mut memory, _) = History::open(Some(path.clone()), HistoryMode::Memory, 1000, false);
         assert!(path.exists() && memory.hosts().is_empty());
+        assert!(memory.file_left(), "offered for deleting");
         // The policy held memory; once the user picks it too, the file goes.
         assert_eq!(memory.set_mode(HistoryMode::Memory, 1000, false), None);
         assert!(path.exists());

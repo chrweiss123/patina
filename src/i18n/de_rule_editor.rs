@@ -9,6 +9,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Regeln reagieren auf das, was in deinen Panes passiert: Ausgabe, das Ende eines Befehls, ssh-Verbindungen und Plugin-Daten. Sie werden in {path} gespeichert.",
     ),
     ("The rule was changed outside the editor.", "Die Regel wurde außerhalb des Editors geändert."),
+    (
+        "Save or cancel the rule first to see the rest of the page.",
+        "Speichere oder verwirf die Regel zuerst, um den Rest der Seite zu sehen.",
+    ),
     ("Automatic runs", "Automatik"),
     ("Run without asking", "Ohne Rückfrage ausführen"),
     (

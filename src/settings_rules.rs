@@ -256,6 +256,26 @@ impl State {
         self.note = None;
     }
 
+    /// A search hit elsewhere on the page: an unchanged rule editor closes so the page shows;
+    /// one with changes stays (they are never dropped), saying why the hit is not shown.
+    pub fn leave_unchanged_editor(&mut self, settings: &Settings) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let unchanged = editor.suggestion.is_none()
+            && match &editor.original {
+                Some((index, name)) => at(&settings.rules.list, *index, name)
+                    .is_some_and(|spec| Form::from_spec(spec) == editor.form),
+                None => editor.form == Form::default(),
+            };
+        if unchanged {
+            self.editor = None;
+        } else if let Some(editor) = &mut self.editor {
+            editor.error =
+                Some(tr("Save or cancel the rule first to see the rest of the page.").to_owned());
+        }
+    }
+
     /// The rules file was read again: the allow list box shows the list as it is now.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         self.allow = text_editor::Content::with_text(&allow_text(&settings.rules));

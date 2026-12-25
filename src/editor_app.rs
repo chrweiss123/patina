@@ -172,6 +172,8 @@ pub(crate) enum Msg {
     Key(Command),
     /// A click on an entry of the list of suggestions.
     ListClick(usize),
+    /// The paste key in the field: the clipboard comes as a paste (cleaned like every paste).
+    PasteKey,
 }
 
 /// The text field's padding.
@@ -184,10 +186,12 @@ fn field_height(lines: usize, metrics: CellMetrics) -> f32 {
     lines as f32 * metrics.height + 2.0 * pad()
 }
 
-/// Whether nothing on top of the window (a question, a menu) takes the keys: the field then
-/// takes none either.
-pub(crate) fn keys_free(win: &Win) -> bool {
-    win.pending_run.is_none()
+/// Whether nothing on top of the window (a question, a menu, a dialog, a card, the palette;
+/// `settings`: the settings dialog is open in it) takes the keys: the field then takes none
+/// either, and never takes the keyboard focus from it.
+pub(crate) fn keys_free(win: &Win, settings: bool) -> bool {
+    !settings
+        && win.pending_run.is_none()
         && win.pending_paste.is_none()
         && win.pending_close.is_none()
         && win.pending_group.is_none()
@@ -197,6 +201,17 @@ pub(crate) fn keys_free(win: &Win) -> bool {
         && win.profile_menu.is_none()
         && win.broadcast_menu.is_none()
         && win.tab_menu.is_none()
+        && win.whats_new.is_none()
+        && win.failures.is_none()
+        && win.tunnel_list.is_none()
+        && win.evidence_logs.is_none()
+        && win.host_dialog.is_none()
+        && win.snippet_card.is_none()
+        && win.broadcast_card.is_none()
+        && win.picker.is_none()
+        && win.broadcast_pick.is_none()
+        && win.palette.is_none()
+        && win.all_search.is_none()
 }
 
 /// The bar of `pane`'s editor below its terminal, if it has one that shows. `focused`: the pane
@@ -296,18 +311,23 @@ pub(crate) fn bar<'a>(
             parts.push(overlay::pill(label, theme::PillKind::Copper));
         }
     }
-    // A text that waits: why the field does not take the keys now, beside it.
+    // A text that waits: why the field does not take the keys now, beside it. Never taller
+    // than the field (the bar keeps its height whatever the gate); the whole text as a tip.
     if let Some(state) = state.filter(|_| !empty) {
-        parts.push(
-            container(
-                text(state)
-                    .size(dim::font_caption())
-                    .color(t.text_tertiary)
-                    .wrapping(Wrapping::WordOrGlyph),
-            )
-            .max_width(dim::scaled(260.0))
-            .into(),
-        );
+        let note = container(
+            text(state)
+                .size(dim::font_caption())
+                .color(t.text_tertiary)
+                .wrapping(Wrapping::WordOrGlyph),
+        )
+        .max_width(dim::scaled(260.0))
+        .max_height(field_height(ed.visible_lines(), metrics))
+        .clip(true);
+        parts.push(crate::tip::tip(
+            note,
+            state.to_owned(),
+            crate::tip::Position::Top,
+        ));
     }
     Some(
         row(parts)
@@ -540,6 +560,9 @@ fn key_binding(
     let action = keymap.action_for(&key, press.modifiers, text);
     match keys::outcome(&key, press.modifiers, text, ctx, action) {
         Outcome::App => None,
+        // The clipboard is read by the app, so that only a real paste is cleaned (the field's
+        // own paste also carries what an input method composed).
+        Outcome::Edit(EditKey::Paste) => Some(Binding::Custom(Message::Editor(id, Msg::PasteKey))),
         Outcome::Edit(edit) => Some(binding_of(edit)),
         Outcome::Msg(command) => Some(Binding::Custom(Message::Editor(id, Msg::Key(command)))),
         Outcome::Default => Binding::from_key_press(press),
@@ -598,6 +621,14 @@ impl App {
         self.editor_refresh(pane, true)
     }
 
+    /// [`keys_free`] for `win`, with the settings dialog if it is open there.
+    pub(crate) fn editor_free(&self, win: &Win) -> bool {
+        keys_free(
+            win,
+            self.settings_dialog.is_some() && self.settings_window == Some(win.key),
+        )
+    }
+
     /// The context menu's "Turn on/off the input editor": the pane and whether it has one
     /// (`None` for the consoles of SSH tunnels).
     pub(crate) fn editor_menu_entry(&self, pane: PaneId) -> Option<(PaneId, bool)> {
@@ -610,7 +641,9 @@ impl App {
     /// shell's line, the end of Esc's normal input. When the field becomes able to take the
     /// keys (or `focus` asks for it) in the focused pane, the task gives it the keyboard focus.
     pub(crate) fn editor_refresh(&mut self, pane: PaneId, focus: bool) -> Task<Message> {
-        let focused_pane = self.focused().id == pane && self.open_field().is_none();
+        // Never under something that has the keys (a palette, a dialog, a card).
+        let focused_pane =
+            self.focused().id == pane && self.open_field().is_none() && self.editor_free(&self.w);
         let Some(found) = self.any_pane_mut(pane) else {
             return Task::none();
         };
@@ -805,8 +838,17 @@ impl App {
     pub(crate) fn editor_message(&mut self, pane: PaneId, msg: Msg) -> Task<Message> {
         // A question or a menu on top has the keys (the field is disabled then; a message
         // that was on its way is dropped).
-        if !keys_free(&self.w) {
+        if !self.editor_free(&self.w) {
             return Task::none();
+        }
+        // The wheel over another pane's field scrolls it and leaves the focus where it is.
+        if let Msg::Action(action @ text_editor::Action::Scroll { .. }) = &msg {
+            if self.focused().id != pane {
+                if let Some(ed) = self.editor_of(pane) {
+                    ed.content.perform(action.clone());
+                }
+                return Task::none();
+            }
         }
         // A click into the field of another pane gives that pane the focus.
         if self.focused().id != pane {
@@ -816,10 +858,14 @@ impl App {
             }
         }
         let task = match msg {
+            // What an input method composed (the paste key comes as `PasteKey`): typed text,
+            // not cleaned like a paste.
             Msg::Action(text_editor::Action::Edit(text_editor::Edit::Paste(text))) => {
-                let text = Arc::try_unwrap(text).unwrap_or_else(|text| (*text).clone());
-                self.editor_paste(pane, text)
+                self.editor_insert(pane, &text, false);
+                self.editor_suggest(pane);
+                Task::none()
             }
+            Msg::PasteKey => iced::clipboard::read().map(Message::Paste),
             Msg::Action(action) => {
                 if let Some(ed) = self.editor_of(pane) {
                     // Typing leaves the ↑/↓ entry: it is the text now.
@@ -981,7 +1027,17 @@ impl App {
         match item.snippet {
             Some(name) => {
                 ed.clear();
-                let task = self.insert_snippet(&name);
+                // Only into the field: its "Send Enter" waits for the user's own Enter.
+                let snippet = self
+                    .settings
+                    .snippets
+                    .get(&name)
+                    .cloned()
+                    .map(|mut snippet| {
+                        snippet.enter = false;
+                        snippet
+                    });
+                let task = self.insert_snippet_checked(snippet, None);
                 self.editor_suggest(pane);
                 Task::batch([task, self.editor_refocus(pane)])
             }
@@ -1051,7 +1107,9 @@ impl App {
     /// The settings' input history section shows the history's hosts as they are now.
     fn editor_page_refresh(&mut self) {
         let hosts = self.editor_history.hosts();
+        let file_left = self.editor_history.file_left();
         if let Some(dialog) = &mut self.settings_dialog {
+            dialog.editor.file_left = file_left;
             dialog.editor.show(hosts);
         }
     }
@@ -1060,6 +1118,12 @@ impl App {
     /// live host guard, held input); a text with line breaks for several panes asks first.
     /// The field is cleared once the text went out; held back or asked about, it stays.
     pub(crate) fn editor_submit(&mut self, pane: PaneId) -> Task<Message> {
+        self.editor_send(pane, false)
+    }
+
+    /// [`Self::editor_submit`]; `snippet`: a snippet's Enter sends it, which asks before it
+    /// goes to several panes whatever its lines (as a snippet without the editor).
+    fn editor_send(&mut self, pane: PaneId, snippet: bool) -> Task<Message> {
         if self.w.pending_run.is_some() {
             return Task::none();
         }
@@ -1079,7 +1143,7 @@ impl App {
         if self.held_elsewhere(&targets) || self.guard_hold(&targets, text.as_bytes(), origin) {
             return Task::none();
         }
-        if text.contains('\n') && targets.len() > 1 {
+        if (snippet || text.contains('\n')) && targets.len() > 1 {
             self.w.menu = None;
             self.w.profile_menu = None;
             self.w.pending_paste = Some(broadcast::PendingPaste {
@@ -1183,7 +1247,7 @@ impl App {
         };
         self.editor_insert(pane, &text, false);
         if enter {
-            return Ok(self.editor_submit(pane));
+            return Ok(self.editor_send(pane, true));
         }
         Ok(self.editor_refocus(pane))
     }
@@ -1201,10 +1265,13 @@ impl App {
         active
     }
 
-    /// Gives the field of `pane` the keyboard focus, if it is the focused pane's and takes keys.
+    /// Gives the field of `pane` the keyboard focus, if it is the focused pane's and takes keys
+    /// (never under a palette, a dialog or a card: those keep the focus).
     pub(crate) fn editor_refocus(&self, pane: PaneId) -> Task<Message> {
         match self.editor_field() {
-            Some(id) if self.focused().id == pane => iced::widget::operation::focus(id.clone()),
+            Some(id) if self.focused().id == pane && self.editor_free(&self.w) => {
+                iced::widget::operation::focus(id.clone())
+            }
             _ => Task::none(),
         }
     }
@@ -1221,7 +1288,7 @@ impl App {
         modifiers: Modifiers,
         text: Option<&str>,
     ) -> Option<Task<Message>> {
-        if self.open_field().is_some() || !keys_free(&self.w) {
+        if self.open_field().is_some() || !self.editor_free(&self.w) {
             return None;
         }
         let pane = self.focused().id;
@@ -1251,8 +1318,12 @@ impl App {
         let outcome = keys::outcome(key, modifiers, text, ctx, action);
         let focus = iced::widget::operation::focus(id);
         let task = match outcome {
-            Outcome::App if action.is_some() => return None,
-            // Never typed into the shell while the field takes the keys.
+            // A shortcut that applies now is left to its action.
+            Outcome::App if action.is_some_and(|action| self.shortcut_applies(action)) => {
+                return None;
+            }
+            // Never typed into the shell while the field takes the keys (nor a shortcut that
+            // does nothing here, such as a prompt jump without marks).
             Outcome::App => return Some(Task::none()),
             Outcome::Msg(command) => self.editor_command(pane, command),
             Outcome::Edit(edit) => self.editor_perform(pane, binding_of(edit)),
@@ -1360,8 +1431,39 @@ impl App {
                 pane.cache.clear();
             }
         }
-        let focused = self.focused().id;
-        let _ = self.editor_refresh(focused, false);
+        self.editor_refresh_all();
+    }
+
+    /// The snippets changed: every editor that takes the keys looks again which ones fit its
+    /// pane (its grey suggestion and list never offer an old, re-scoped or deleted one).
+    pub(crate) fn editor_snippets_changed(&mut self) {
+        let ids: Vec<PaneId> = crate::windows::all_tabs_mut(&mut self.w, &mut self.parked)
+            .flat_map(|tab| tab.panes.iter())
+            .filter(|(_, pane)| {
+                pane.editor
+                    .as_ref()
+                    .is_some_and(|ed| ed.gate == Gate::Active)
+            })
+            .map(|(_, pane)| pane.id)
+            .collect();
+        for id in ids {
+            self.editor_look_around(id);
+            self.editor_suggest(id);
+        }
+    }
+
+    /// Looks at the gate of every editor again (the setting switched them, a tab was shown):
+    /// a pane idle at its prompt takes the keys at once, without waiting for output or a key.
+    /// No focus is moved.
+    pub(crate) fn editor_refresh_all(&mut self) {
+        let ids: Vec<PaneId> = crate::windows::all_tabs_mut(&mut self.w, &mut self.parked)
+            .flat_map(|tab| tab.panes.iter())
+            .filter(|(_, pane)| pane.editor.is_some())
+            .map(|(_, pane)| pane.id)
+            .collect();
+        for id in ids {
+            let _ = self.editor_refresh(id, false);
+        }
     }
 }
 

@@ -79,7 +79,7 @@ off, and "Create rule from this block" without [rules](rules.md).
 The list **Context menu** on this page hides any other entry as well: untick
 it. Each row names the other way to it, its shortcut or the command palette,
 and when it is left out anyway. "Settings" always stays in the menu (its tick cannot
-be taken away), so the way back is never lost. "Show all again" brings every entry back. Hiding only tidies the menu: the
+be taken away), so the way back is never lost. "Show all again" brings every entry back (ids written by another version stay stored). Hiding only tidies the menu: the
 action still works from the palette and its shortcut, and every safeguard
 (live hosts, paste confirmation, broadcast) stays as it is. The ids are stored
 in `[menu] hidden` (see [Configuration file](configuration.md#context-menu-entries)).

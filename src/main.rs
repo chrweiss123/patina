@@ -2017,6 +2017,10 @@ impl App {
         if panelayout::settle_maximise(&mut tab.panes, handle) {
             tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
         }
+        // Its input editor looks at the prompt again (it may have come while it was not looked at).
+        if let Some(id) = tab.panes.get(handle).map(|pane| pane.id) {
+            let _ = self.editor_refresh(id, false);
+        }
     }
 
     /// The pane whose program has the keyboard focus: the focused pane of the shown tab of the
@@ -4031,6 +4035,7 @@ impl App {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
             dialog.selections.open(&self.selections.list);
+            dialog.editor.file_left = self.editor_history.file_left();
             dialog.editor.show(self.editor_history.hosts());
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
@@ -4961,6 +4966,7 @@ impl App {
                 win.snippet_card = None;
             }
         }
+        self.editor_snippets_changed();
     }
 
     fn add_notice(&mut self, text: String) {
@@ -5596,16 +5602,11 @@ impl App {
             None => canvas,
         };
         // The input editor below the terminal (the terminal gives it the room).
-        let canvas: Element<'_, Message> = match editor_app::bar(
-            pane,
-            metrics,
-            &self.keymap,
-            focused,
-            editor_app::keys_free(win),
-        ) {
-            Some(bar) => column![canvas, bar].spacing(theme::dim::space_s()).into(),
-            None => canvas,
-        };
+        let canvas: Element<'_, Message> =
+            match editor_app::bar(pane, metrics, &self.keymap, focused, self.editor_free(win)) {
+                Some(bar) => column![canvas, bar].spacing(theme::dim::space_s()).into(),
+                None => canvas,
+            };
         // An ended or disconnected connection: its bar below the terminal.
         // The bar sits in the canvas's padded container: as wide as the grid.
         let size = pane.session.window_size();
@@ -6421,6 +6422,7 @@ impl App {
     /// arrived meanwhile, so they are drawn afresh and searched now.
     fn tab_shown(&mut self) {
         self.catch_up_prompts();
+        self.editor_refresh_all();
         let Some(tab) = self.w.tabs.get_mut(self.w.active) else {
             return;
         };
@@ -8930,6 +8932,7 @@ impl App {
                     misses,
                     total: reached.len(),
                     plugin: plugin.map(str::to_owned),
+                    enter: snippet.enter,
                 });
                 // Cancel (the first button) has the focus; Enter keeps cancelling.
                 self.w.confirm_focus = focus::Ring::starting_at(0);
@@ -9041,7 +9044,11 @@ impl App {
             None => self.settings.snippets.get(&pending.name).cloned(),
         };
         match snippet {
-            Some(snippet) => self.insert_snippet_now(snippet),
+            Some(mut snippet) => {
+                // Picked from the input editor's list: still only into the field.
+                snippet.enter &= pending.enter;
+                self.insert_snippet_now(snippet)
+            }
             None => Task::none(),
         }
     }

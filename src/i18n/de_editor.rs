@@ -49,6 +49,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("No input history yet.", "Noch kein Eingabeverlauf."),
     (
+        "A history file from before is still on disk.",
+        "Eine Verlaufsdatei von früher liegt noch auf der Festplatte.",
+    ),
+    (
         "The system policy keeps the input history off the disk.",
         "Die Systemrichtlinie hält den Eingabeverlauf von der Festplatte fern.",
     ),

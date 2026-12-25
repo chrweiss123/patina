@@ -56,6 +56,9 @@ pub struct State {
     /// The host chosen in the list.
     pub picked: Option<String>,
     pub confirm: Option<Confirm>,
+    /// A history file from before is still on disk while the history is not kept there (the
+    /// application fills this in): "Delete all" is offered for it.
+    pub file_left: bool,
 }
 
 impl State {
@@ -72,7 +75,7 @@ impl State {
                 self.confirm = None;
             }
         }
-        if self.hosts.is_empty() {
+        if self.hosts.is_empty() && !self.file_left {
             self.confirm = None;
         }
     }
@@ -211,7 +214,7 @@ pub fn section<'a>(
 /// Deleting the history of a host, or all of it.
 fn history_rows(state: &State) -> Element<'_, Message> {
     let label = tr("Delete the history of a host").to_owned();
-    if state.hosts.is_empty() {
+    if state.hosts.is_empty() && !state.file_left {
         return setting(label, None, muted(tr("No input history yet.").to_owned()));
     }
     let ask = |confirm: Confirm| Message::Editor(Msg::AskDelete(confirm));
@@ -246,6 +249,20 @@ fn history_rows(state: &State) -> Element<'_, Message> {
         .and_then(|picked| state.hosts.iter().position(|(host, _)| host == picked))
         .unwrap_or(0);
     let picked = state.hosts.get(selected).map(|(host, _)| host.clone());
+    // Only a file from before: it can go as a whole.
+    if state.hosts.is_empty() {
+        let controls = row![
+            muted(tr("A history file from before is still on disk.").to_owned()),
+            button_of(
+                tr("Delete all"),
+                ButtonKind::Danger,
+                Some(ask(Confirm::All))
+            ),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+        return setting(label, None, controls.into());
+    }
     let controls = row![
         choice_pick(
             options,
@@ -310,6 +327,24 @@ mod tests {
         state.show(Vec::new());
         assert_eq!(state.confirm, None);
         assert_eq!(state.picked, None);
+    }
+
+    #[test]
+    fn a_file_left_from_before_can_be_deleted_as_a_whole() {
+        let mut state = State {
+            file_left: true,
+            ..State::default()
+        };
+        state.show(Vec::new());
+        state.update(Msg::AskDelete(Confirm::All));
+        state.show(Vec::new());
+        assert_eq!(
+            state.confirm,
+            Some(Confirm::All),
+            "the question stays for the file"
+        );
+        assert_eq!(state.update(Msg::Confirmed), Some(Request::DeleteAll));
+        let _ = history_rows(&state);
     }
 
     #[test]

@@ -315,7 +315,7 @@ fn live_protection_holds_the_editors_command_and_keeps_its_text() {
     assert_eq!(held.warning.rule, "rm -rf");
     assert_eq!(field(&app, pane), "rm -rf /tmp/x");
     // While it is open, the field takes nothing.
-    assert!(!keys_free(&app.w));
+    assert!(!app.editor_free(&app.w));
     type_into(&mut app, pane, "zzz");
     assert_eq!(field(&app, pane), "rm -rf /tmp/x");
     let _ = app.update(Message::Guard(crate::guard::Msg::Cancel));
@@ -394,10 +394,14 @@ fn a_paste_goes_into_the_field_cleaned_and_sends_nothing() {
     assert!(app.w.toast.is_some(), "the cleaning says so");
     assert!(app.any_pane(pane).unwrap().line.line().is_empty());
     no_echo(&app, pane, "echo");
-    // The field's own paste (Ctrl+V) is cleaned the same way.
-    let pasted = text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new("\u{7}x".to_owned())));
-    let _ = app.update(Message::Editor(pane, Msg::Action(pasted)));
-    assert_eq!(field(&app, pane), "echo ab[31m\nlsx");
+    // What an input method composes is typed text: not cleaned (typographic quotes stay, no
+    // toast), but control characters still never get in.
+    app.w.toast = None;
+    let composed =
+        text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new("\u{7}„x“".to_owned())));
+    let _ = app.update(Message::Editor(pane, Msg::Action(composed)));
+    assert_eq!(field(&app, pane), "echo ab[31m\nls„x“");
+    assert!(app.w.toast.is_none());
 }
 
 #[test]
@@ -603,6 +607,12 @@ fn the_fields_key_binding_follows_the_mapping() {
         true,
     );
     assert!(key_binding(new_tab, ctx, &app.keymap, true, id).is_none());
+    // The paste key reads the clipboard through the app (a paste, cleaned there).
+    let paste = press_of(Key::Character("v".into()), Modifiers::CTRL, None, true);
+    assert!(matches!(
+        key_binding(paste, ctx, &app.keymap, true, id),
+        Some(Binding::Custom(Message::Editor(pane, Msg::PasteKey))) if pane == id
+    ));
     let kill = press_of(Key::Character("u".into()), Modifiers::CTRL, None, true);
     assert!(matches!(
         key_binding(kill, ctx, &app.keymap, true, id),
@@ -681,6 +691,12 @@ fn the_history_keeps_what_went_out_per_host_and_never_a_password() {
     assert_eq!(kept(&app, HOST), ["uptime"]);
     // A line that starts with a space is sent, never kept.
     send(&mut app, pane, " export TOKEN=x");
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    // So is a text of several lines with such a line.
+    type_into(&mut app, pane, "echo a\n export TOKEN=y");
+    command(&mut app, pane, Command::Submit);
+    wait_for_echo(&app, pane, "TOKEN=y");
+    feed(&mut app, pane, &format!("\r\n{PROMPT}"));
     assert_eq!(kept(&app, HOST), ["uptime"]);
     let file = std::fs::read_to_string(&path).unwrap();
     assert!(file.contains("uptime") && !file.contains("TOKEN"), "{file}");
@@ -980,4 +996,192 @@ fn the_marks_follow_the_cursor_over_lines() {
     let pane = ready(&mut app);
     type_into(&mut app, pane, "rm -rf /");
     assert_eq!(app.focused().editor.as_ref().unwrap().live, None);
+}
+
+#[test]
+fn under_a_palette_dialog_or_card_the_field_takes_neither_focus_nor_keys() {
+    let mut app = app();
+    let pane = app.focused().id;
+    // The palette opens while a command runs; the prompt comes back under it.
+    let _ = app.toggle_palette();
+    assert!(app.w.palette.is_some());
+    feed(&mut app, pane, PROMPT);
+    assert_eq!(gate(&app, pane), Gate::Active);
+    assert!(!app.editor_free(&app.w));
+    assert_eq!(
+        app.editor_refocus(pane).units(),
+        0,
+        "the palette keeps the focus"
+    );
+    assert_eq!(app.editor_refresh(pane, true).units(), 0);
+    app.editor_of(pane).unwrap().set_text("echo stolen");
+    command(&mut app, pane, Command::Submit);
+    type_into(&mut app, pane, "x");
+    assert_eq!(field(&app, pane), "echo stolen");
+    no_echo(&app, pane, "echo stolen");
+    // Closed: the field has the keys again.
+    let _ = app.toggle_palette();
+    assert!(app.w.palette.is_none() && app.editor_free(&app.w));
+    assert!(app.editor_refocus(pane).units() > 0);
+    // The settings dialog in this window does the same.
+    app.open_settings();
+    assert!(!app.editor_free(&app.w));
+    assert_eq!(app.editor_refocus(pane).units(), 0);
+}
+
+#[test]
+fn a_snippet_picked_from_the_list_only_fills_the_field_even_with_send_enter() {
+    let mut settings = config::Settings::default();
+    settings.editor.enabled = true;
+    settings.snippets.list = vec![
+        crate::snippets::Snippet {
+            name: "deploy".to_owned(),
+            text: "echo deployed".to_owned(),
+            enter: true,
+            ..crate::snippets::Snippet::default()
+        },
+        crate::snippets::Snippet {
+            name: "restart".to_owned(),
+            text: "echo restart {{unit}}".to_owned(),
+            enter: true,
+            ..crate::snippets::Snippet::default()
+        },
+    ];
+    let mut app = app_with(settings, program());
+    let pane = ready(&mut app);
+    command(&mut app, pane, Command::OpenList);
+    type_into(&mut app, pane, "deploy");
+    command(&mut app, pane, Command::ListPick);
+    assert_eq!(field(&app, pane), "echo deployed");
+    no_echo(&app, pane, "echo deployed");
+    // With placeholders: the card asks, and keeps the focus; its result goes into the field.
+    command(&mut app, pane, Command::Clear);
+    command(&mut app, pane, Command::OpenList);
+    type_into(&mut app, pane, "restart");
+    command(&mut app, pane, Command::ListPick);
+    assert!(app.w.snippet_card.is_some());
+    assert!(!app.editor_free(&app.w));
+    command(&mut app, pane, Command::Submit);
+    let _ = app.update(Message::SnippetCard(crate::snippet_card::Msg::Input(
+        0,
+        "nginx".to_owned(),
+    )));
+    let _ = app.update(Message::SnippetCard(crate::snippet_card::Msg::Insert));
+    assert!(app.w.snippet_card.is_none());
+    assert_eq!(field(&app, pane), "echo restart nginx");
+    no_echo(&app, pane, "echo restart");
+    // The user's own Enter sends it.
+    command(&mut app, pane, Command::Submit);
+    wait_for_echo(&app, pane, "echo restart nginx");
+}
+
+#[test]
+fn a_send_enter_snippet_through_the_editor_asks_before_it_reaches_several_panes() {
+    let mut app = app();
+    let first = app.focused().id;
+    app.split_focused(Axis::Vertical);
+    let ids: Vec<PaneId> = app.tab().ordered_panes().map(|pane| pane.id).collect();
+    let index = app.w.active;
+    app.set_broadcast(index, true);
+    let (_, handle) = app.locate(first).unwrap();
+    app.set_focus(handle);
+    for id in &ids {
+        feed(&mut app, *id, PROMPT);
+    }
+    assert_eq!(gate(&app, first), Gate::Active);
+    let _ = app.snippet_send("echo one".to_owned(), true);
+    let pending = app.w.pending_paste.clone().expect("the question is open");
+    assert!(pending.editor && pending.source == first);
+    assert_eq!(broadcast::question(&pending), "Send 1 line to 2 panes?");
+    assert_eq!(field(&app, first), "echo one");
+    for id in &ids {
+        no_echo(&app, *id, "echo one");
+    }
+    let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+    for id in &ids {
+        wait_for_echo(&app, *id, "echo one");
+    }
+    assert_eq!(field(&app, first), "");
+}
+
+#[test]
+fn a_shortcut_that_does_nothing_here_never_reaches_the_shell() {
+    let mut app = app();
+    let pane = ready(&mut app);
+    // No failed command: the jump to one does not apply, and its key is not typed into the
+    // shell.
+    assert!(!app.focused().session.has_failed_blocks());
+    let key_up = Key::Named(Named::ArrowUp);
+    let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
+    assert_eq!(
+        app.key_action(&key_up, shift_alt, None),
+        Some(crate::keymap::Action::PrevFailedPrompt)
+    );
+    key(&mut app, key_up, shift_alt, None);
+    no_echo(&app, pane, "[1;4A");
+    assert_eq!(gate(&app, pane), Gate::Active);
+}
+
+#[test]
+fn editors_switched_on_at_an_idle_prompt_take_the_keys_at_once() {
+    let mut app = app_with(config::Settings::default(), program());
+    let first = app.focused().id;
+    app.split_focused(Axis::Vertical);
+    let second = app.focused().id;
+    for id in [first, second] {
+        feed(&mut app, id, PROMPT);
+    }
+    let mut settings = app.settings.clone();
+    settings.editor.enabled = true;
+    let _ = app.update(Message::settings_changed(settings));
+    // No output and no key since: both look at their prompt when the setting switches them.
+    assert_eq!(gate(&app, first), Gate::Active);
+    assert_eq!(gate(&app, second), Gate::Active);
+}
+
+#[test]
+fn the_wheel_over_another_panes_field_leaves_the_focus() {
+    let mut app = app();
+    let first = app.focused().id;
+    app.split_focused(Axis::Vertical);
+    let second = app.focused().id;
+    for id in [first, second] {
+        feed(&mut app, id, PROMPT);
+    }
+    let focus = app.tab().focus;
+    let _ = app.update(Message::Editor(
+        first,
+        Msg::Action(text_editor::Action::Scroll { lines: 1 }),
+    ));
+    assert_eq!(app.tab().focus, focus);
+    assert_eq!(app.focused().id, second);
+    // A click into it moves the focus.
+    let _ = app.update(Message::Editor(
+        first,
+        Msg::Action(text_editor::Action::Click(iced::Point::ORIGIN)),
+    ));
+    assert_eq!(app.focused().id, first);
+}
+
+#[test]
+fn changed_snippets_reach_the_suggestions_at_once() {
+    let mut settings = config::Settings::default();
+    settings.editor.enabled = true;
+    settings.editor.suggestions = true;
+    settings.snippets.list = vec![crate::snippets::Snippet {
+        name: "zap".to_owned(),
+        text: "zap-all-caches".to_owned(),
+        ..crate::snippets::Snippet::default()
+    }];
+    let mut app = app_with(settings, program());
+    let pane = ready(&mut app);
+    type_into(&mut app, pane, "zap-");
+    let ghost = |app: &App| app.focused().editor.as_ref().unwrap().ghost.clone();
+    assert_eq!(ghost(&app).as_deref(), Some("all-caches"));
+    // Deleted in the settings: no longer offered, without a new prompt.
+    let mut settings = app.settings.clone();
+    settings.snippets.list.clear();
+    let _ = app.update(Message::settings_changed(settings));
+    assert!(app.focused().editor.as_ref().unwrap().snippets.is_empty());
+    assert_eq!(ghost(&app), None);
 }

@@ -356,7 +356,11 @@ impl Change {
                     list.retain(|entry| entry != id);
                 }
             }
-            Change::MenuShowAll => settings.menu.hidden.clear(),
+            // Ids of other versions (and "open_settings") stay for the version that knows them.
+            Change::MenuShowAll => settings
+                .menu
+                .hidden
+                .retain(|id| !crate::menu::is_hideable(id)),
         }
         settings.clamped()
     }
@@ -605,6 +609,8 @@ impl State {
                 | Message::FieldBlurred
                 | Message::FieldSubmitted
                 | Message::ToggleAdvanced(_)
+                // The tunnel page's hosts arrive on their own after it opened.
+                | Message::Tunnels(settings_tunnels::Msg::Hosts(_))
         ) {
             self.target = None;
         }
@@ -771,6 +777,18 @@ impl State {
                     return Outcome::Nothing;
                 };
                 let outcome = self.update(Message::Select(entry.page), current, keymap);
+                // The hit replaced the page's controls: the ring starts again (Enter must not
+                // press whatever control took the hit's place).
+                self.focus.reset();
+                // A plugin's page or the rule editor would hide the row: back to the list (an
+                // edited rule stays, with a note).
+                if entry.anchor != settings_index::Anchor::Page {
+                    match entry.page {
+                        Category::Plugins => self.plugins.show_list(),
+                        Category::Rules => self.rules.leave_unchanged_editor(current),
+                        _ => {}
+                    }
+                }
                 if entry.advanced {
                     self.advanced.insert(entry.page);
                 }
@@ -1314,19 +1332,22 @@ impl State {
             return false;
         }
         if self.focus.in_text() {
-            self.escape_in_field();
+            let _ = self.escape_in_field();
             return true;
         }
         false
     }
 
     /// Escape in a text field: in the search field with text it empties the field first (the
-    /// focus stays there); otherwise it leaves the field.
-    pub fn escape_in_field(&mut self) {
+    /// focus stays there: `true`, the caller gives the field its keyboard focus back, which the
+    /// text field dropped on Escape); otherwise it leaves the field.
+    pub fn escape_in_field(&mut self) -> bool {
         if self.focus.current() == Some(SEARCH_STOP) && !self.search.is_empty() {
             self.clear_search();
+            true
         } else {
             self.leave_field();
+            false
         }
     }
 }
@@ -2459,6 +2480,30 @@ mod tests {
         focus::clear(Scope::Settings);
     }
 
+    #[test]
+    fn show_all_again_keeps_the_ids_of_other_versions() {
+        let mut state = state();
+        let offered = |state: &mut State, settings: &Settings| {
+            let slots = slots_of(state, Category::Extras, settings);
+            (0..slots.len()).any(|index| {
+                focus::press::<Message>(Scope::Settings, index)
+                    == Some(Message::Set(Change::MenuShowAll))
+            })
+        };
+        // Only ids this version does not know (or cannot hide): every tick is set, nothing to
+        // show again.
+        let mut foreign = Settings::default();
+        foreign.menu.hidden = vec!["future.thing".to_owned(), "open_settings".to_owned()];
+        assert!(!offered(&mut state, &foreign));
+        // With a known one too, the button clears that one and keeps the others.
+        let mut mixed = foreign.clone();
+        mixed.menu.hidden.insert(1, "recording".to_owned());
+        assert!(offered(&mut state, &mixed));
+        let all = apply(&mut state, Message::Set(Change::MenuShowAll), &mixed);
+        assert_eq!(all.menu.hidden, ["future.thing", "open_settings"]);
+        focus::clear(Scope::Settings);
+    }
+
     /// The pages with an "Advanced" block.
     const ADVANCED_PAGES: [Category; 11] = [
         Category::General,
@@ -3226,5 +3271,92 @@ mod tests {
         assert_eq!(panel_size(Size::new(1920.0, 1080.0)), preferred_size());
         assert_eq!(panel_size(Size::new(500.0, 300.0)), Size::new(468.0, 268.0));
         assert_eq!(panel_size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
+    }
+
+    /// The index of the search entry with `label` on `page`.
+    fn entry_of(page: Category, label: &str) -> usize {
+        settings_index::ENTRIES
+            .iter()
+            .position(|entry| entry.page == page && entry.label == label)
+            .expect("listed")
+    }
+
+    #[test]
+    fn a_search_hit_on_the_shown_page_leaves_no_control_under_the_ring() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+        let _ = state.update(
+            Message::SearchInput("scrollback".into()),
+            &settings,
+            &keymap,
+        );
+        let index = entry_of(Category::Terminal, "Scrollback lines");
+        assert!(state.hits.contains(&index));
+        state.rebuild(&settings, &keymap);
+        let slots = focus::slots(Scope::Settings);
+        let at = (0..slots.len())
+            .find(|&i| {
+                focus::press::<Message>(Scope::Settings, i) == Some(Message::SearchOpen(index))
+            })
+            .expect("the hit is a control");
+        state.focus.set(at, &slots);
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        assert_eq!(state.category, Category::Terminal);
+        assert_eq!(state.focus.current(), None, "Enter presses nothing now");
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn a_rules_hit_closes_an_unchanged_rule_editor_and_keeps_a_changed_one() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let index = entry_of(Category::Rules, "Run without asking");
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Rules), &settings, &keymap);
+        state.rules.editor = Some(settings_rules::Editor::new(
+            None,
+            crate::rule_form::Form::default(),
+        ));
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        assert!(state.rules.editor.is_none());
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let targets: Vec<_> = recorded
+            .iter()
+            .filter(|seen| seen.kind == RecordKind::Target)
+            .collect();
+        assert_eq!(targets.len(), 1, "{recorded:?}");
+        // Changes are never dropped: the editor stays and says why.
+        let form = crate::rule_form::Form {
+            name: "Disk".to_owned(),
+            ..Default::default()
+        };
+        state.rules.editor = Some(settings_rules::Editor::new(None, form));
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        let editor = state.rules.editor.as_ref().expect("kept");
+        assert_eq!(editor.form.name, "Disk");
+        assert!(editor.error.is_some());
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_tunnel_hosts_arriving_keep_the_search_highlight() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let index = entry_of(Category::Tunnels, "Jump hosts (optional)");
+        let mut state = state();
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        assert_eq!(state.target, Some(index));
+        let _ = state.update(
+            Message::Tunnels(settings_tunnels::Msg::Hosts(Vec::new())),
+            &settings,
+            &keymap,
+        );
+        assert_eq!(state.target, Some(index));
     }
 }
