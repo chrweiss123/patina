@@ -45,6 +45,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Immer sichtbar, damit das Menü zurück zu den Einstellungen führt.",
     ),
     ("Show all again", "Alle wieder anzeigen"),
+    // "Advanced" blocks of the settings pages
+    ("Advanced", "Erweitert"),
+    ("· {n} changed", "· {n} geändert"),
     // Palette entries for what only the menu offered
     (
         "Exclude this pane from broadcast",

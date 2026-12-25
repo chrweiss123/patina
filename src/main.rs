@@ -4111,6 +4111,16 @@ impl App {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y },
             )
         });
+        // An "Advanced" block that opened (and later a search target) is scrolled into view.
+        let scroll = dialog
+            .take_scroll_to()
+            .into_iter()
+            .fold(Task::none(), |task, id| {
+                task.chain(focus::scroll_into_view(
+                    settings_ui::PAGE_SCROLL.into(),
+                    id.into(),
+                ))
+            });
         let saved_notes = dialog.hosts.take_saved_notes();
         // The Plugins page shows the application's plugins (after it was chosen, too), the
         // Export & Import page what the application did.
@@ -4143,7 +4153,7 @@ impl App {
         let tokens = self.plugin_token_check();
         // The Tunnels page offers the hosts of the host sources.
         let hosts = self.tunnel_hosts_task();
-        Task::batch([task, reveal, tokens, hosts])
+        Task::batch([task, reveal, scroll, tokens, hosts])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -16267,6 +16277,8 @@ mod tests {
         let mut flipped = 0;
         for category in [Category::General, Category::Terminal, Category::Hosts] {
             let mut app = settings_app();
+            // With the "Advanced" blocks open: their switches too.
+            app.settings_dialog.as_mut().unwrap().advanced = Category::ALL.into_iter().collect();
             select_page(&mut app, category);
             let count = focus::slots(focus::Scope::Settings).len();
             for index in Category::ALL.len()..count {

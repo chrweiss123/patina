@@ -15,12 +15,11 @@ use crate::extras::{valid_separators, Extras, WordBoundaries, DIM_MAX, DIM_MIN, 
 use crate::i18n::{fill, tr};
 use crate::keymap::Keymap;
 use crate::menu::{self, Elsewhere, EntryDef, Place};
-use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, locked_tick, muted, page, section, segmented, setting,
-    step_targets, stepper, stepper_value, switch, tick, SaveTimer,
+    advanced, button_of, error_hint, field, heading, locked_tick, muted, page, section, segmented,
+    setting, step_targets, stepper, stepper_value, switch, tick, SaveTimer,
 };
-use crate::settings_ui::{Change, Message};
+use crate::settings_ui::{Category, Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 
 /// The id of the field for the user's own word separators.
@@ -272,11 +271,39 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings, keymap: &Keymap) -> El
     ];
     let mut hosts: Vec<Element<'a, Message>> =
         HOST_SWITCHES.iter().map(|s| s.row(extras)).collect();
-    hosts.push(setting(
+    hosts.push(TAB_NAME_SWITCH.row(extras));
+    page(vec![
+        section(Some(tr("Copy and paste")), copy),
+        section(Some(tr("Hosts and groups")), hosts),
+        section(Some(tr("Display and control")), display(settings)),
+        section(Some(tr("Context menu")), context_menu(settings, keymap)),
+        advanced(Category::Extras, changed(extras), || {
+            vec![section(
+                Some(tr("Hosts and groups")),
+                boundary_rows(state, extras, modes),
+            )]
+        }),
+    ])
+}
+
+/// How many options of the page's "Advanced" block differ from the default: the word
+/// boundaries (the characters belong to them).
+pub(crate) fn changed(extras: &Extras) -> usize {
+    usize::from(extras.word_boundaries != Extras::default().word_boundaries)
+}
+
+/// The word boundaries for a double click, and the user's own characters while "Custom" is
+/// chosen (in the page's "Advanced" block).
+fn boundary_rows<'a>(
+    state: &'a State,
+    extras: &'a Extras,
+    modes: Vec<(WordBoundaries, String)>,
+) -> Vec<Element<'a, Message>> {
+    let mut hosts = vec![setting(
         tr("Word boundaries for double click").to_owned(),
         Some(boundaries_hint(extras.word_boundaries).to_owned()),
         segmented(modes, extras.word_boundaries, Change::WordBoundaries),
-    ));
+    )];
     if extras.word_boundaries == WordBoundaries::Custom {
         let typed = state.separators_text(extras);
         hosts.push(setting(
@@ -297,13 +324,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings, keymap: &Keymap) -> El
             )));
         }
     }
-    hosts.push(TAB_NAME_SWITCH.row(extras));
-    page(vec![
-        section(Some(tr("Copy and paste")), copy),
-        section(Some(tr("Hosts and groups")), hosts),
-        section(Some(tr("Display and control")), display(settings)),
-        section(Some(tr("Context menu")), context_menu(settings, keymap)),
-    ])
+    hosts
 }
 
 /// The rows of "Context menu": a tick per entry of the pane menu and the command block menu
@@ -317,7 +338,7 @@ fn context_menu<'a>(settings: &Settings, keymap: &Keymap) -> Vec<Element<'a, Mes
         (Place::Pane, tr("Pane menu")),
         (Place::Block, tr("Command block menu")),
     ] {
-        rows.push(overlay::section_label(title));
+        rows.push(heading(title));
         for entry in menu::ENTRIES.iter().filter(|entry| entry.place == place) {
             let shown = !hidden.iter().any(|id| id == entry.id);
             rows.push(menu_entry_row(entry, shown, keymap));
@@ -476,7 +497,7 @@ mod tests {
         let state = State::default();
         let keymap = Keymap::default();
         let mut settings = Settings::default();
-        let _ = view(&state, &settings, &keymap);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &keymap)));
         settings.extras = Extras {
             copy_markdown: true,
             copy_without_prompt: true,
@@ -496,7 +517,7 @@ mod tests {
             confirm_close_running: true,
         };
         settings.menu.hidden = vec!["copy".into(), "block.run_again".into(), "future.id".into()];
-        let _ = view(&state, &settings, &keymap);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &keymap)));
     }
 
     #[test]
