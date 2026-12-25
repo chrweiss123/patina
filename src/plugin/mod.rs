@@ -20,12 +20,16 @@ pub mod install;
 pub mod limits;
 pub mod manifest;
 pub mod net;
+pub mod repo;
 pub mod secret;
+pub mod settings;
 pub mod source;
 pub mod trust;
 
 #[cfg(test)]
 pub mod fixtures;
+#[cfg(test)]
+pub mod test_sign;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

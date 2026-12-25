@@ -78,3 +78,29 @@ loopback_only = false
 # [[allowed_plugin]]
 # name = "jira-status"
 # key = "RWT...the author's key..."
+
+# ---- Plugin repositories (Patina 0.12) ----
+# Plugin repositories are signed lists of plugins on a web server (HTTPS only). Patina
+# contacts them only when the user presses "Fetch" (or turns on the daily check).
+# allowed_servers above does not apply to them; these settings do.
+[plugin_repos]
+# false: no plugin repositories at all, plugins only from files.
+enabled = true
+
+# false: the official repository (the example plugins of Patina) is switched off.
+official = true
+
+# false: users cannot add repositories of their own.
+user_repos = true
+
+# Users may add only repositories signed with one of these keys (the second line of the
+# repository's minisign.pub). Without this line: any key.
+# allowed_keys = ["RWQ...the key of your team's repository..."]
+
+# Repositories every user gets; users cannot remove or change them. One [[plugin_repo]]
+# table per repository, with its name, its address and its key.
+#
+# [[plugin_repo]]
+# name = "Company plugins"
+# url = "https://plugins.example.com/patina/"
+# key = "RWQ...the key of the repository..."

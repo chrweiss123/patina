@@ -26,6 +26,7 @@ use std::path::Path;
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr};
 use crate::plugin::net::{parse_host_entry, HostEntry};
+use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
 use crate::tunnels::allowed::TunnelRules;
 
@@ -39,6 +40,8 @@ pub const MAX_PROBLEMS: usize = 20;
 pub const MAX_ALLOWED_PLUGINS: usize = 64;
 /// At most this many entries of `allowed_servers` are used.
 pub const MAX_SERVERS: usize = 128;
+/// At most this many `[[plugin_repo]]` entries are used.
+pub const MAX_POLICY_REPOS: usize = 16;
 
 /// The folders below the root on the way to the file, and the file.
 const FOLDERS: [&str; 2] = ["etc", "patina"];
@@ -134,6 +137,54 @@ impl Server {
     }
 }
 
+// ---- Plugin repositories (Patina 0.12) ----
+
+/// A `[[plugin_repo]]`: a repository every user gets and cannot remove or change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyRepo {
+    pub name: String,
+    /// Normalized as `repo::RepoUrl` writes it (with the trailing `/`).
+    pub url: String,
+    /// The pinned key line.
+    pub key: String,
+}
+
+/// `[plugin_repos]` and `[[plugin_repo]]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoPolicy {
+    /// Plugin repositories at all (`enabled`).
+    pub enabled: bool,
+    /// The official repository (`official`).
+    pub official: bool,
+    /// Repositories the user adds (`user_repos`).
+    pub user_repos: bool,
+    /// `None`: user repositories with any key; `Some(list)`: only with these keys.
+    pub allowed_keys: Option<Vec<String>>,
+    pub repos: Vec<PolicyRepo>,
+}
+
+impl RepoPolicy {
+    pub fn unrestricted() -> Self {
+        Self {
+            enabled: true,
+            official: true,
+            user_repos: true,
+            allowed_keys: None,
+            repos: Vec::new(),
+        }
+    }
+
+    pub fn strictest() -> Self {
+        Self {
+            enabled: false,
+            official: false,
+            user_repos: false,
+            allowed_keys: Some(Vec::new()),
+            repos: Vec::new(),
+        }
+    }
+}
+
 /// What the policy allows. `Policy::unrestricted()` when there is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -147,6 +198,8 @@ pub struct Policy {
     /// Plugins may suggest rules, and rules that came from a plugin run.
     pub plugin_rules: bool,
     pub updates: Updates,
+    /// Plugin repositories.
+    pub repos: RepoPolicy,
     // SSH tunnels
     /// `[tunnels]`: whether and which tunnels may start.
     pub tunnels: TunnelRules,
@@ -163,6 +216,33 @@ pub enum Locked {
     Automatic,
     /// Rules: accepting rules that plugins suggest.
     PluginRules,
+    /// Plugins: plugin repositories at all (and fetching them).
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the plugin settings page uses it; it comes in a later commit"
+        )
+    )]
+    Repos,
+    /// Plugins: the switch of the official repository.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the plugin settings page uses it; it comes in a later commit"
+        )
+    )]
+    OfficialRepo,
+    /// Plugins: adding repositories of one's own.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the plugin settings page uses it; it comes in a later commit"
+        )
+    )]
+    UserRepos,
     // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
@@ -178,6 +258,7 @@ impl Policy {
             automatic: true,
             plugin_rules: true,
             updates: Updates::Auto,
+            repos: RepoPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
         }
     }
@@ -193,6 +274,7 @@ impl Policy {
             automatic: false,
             plugin_rules: false,
             updates: Updates::Off,
+            repos: RepoPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
         }
     }
@@ -262,6 +344,63 @@ impl Policy {
         self.updates != Updates::Auto
     }
 
+    // ---- Plugin repositories ----
+
+    /// Plugin repositories may be used at all (plugins allowed and `[plugin_repos] enabled`).
+    pub fn repos_allowed(&self) -> bool {
+        self.plugins_allowed() && self.repos.enabled
+    }
+
+    /// The official repository may be used.
+    pub fn official_repo_allowed(&self) -> bool {
+        self.repos_allowed() && self.repos.official
+    }
+
+    /// The user may add repositories of their own.
+    pub fn user_repos_allowed(&self) -> bool {
+        self.repos_allowed() && self.repos.user_repos
+    }
+
+    /// Whether a user repository may have the key line `key` (`allowed_keys`).
+    pub fn user_repo_key_allowed(&self, key: &str) -> bool {
+        self.repos
+            .allowed_keys
+            .as_ref()
+            .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
+    }
+
+    /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
+    /// with the reason for the user. Checked again before every request.
+    pub fn check_repo(&self, origin: RepoOrigin, url: &str, key: &str) -> Result<(), String> {
+        if !self.plugins_allowed() {
+            return Err(tr("The system policy does not allow plugins.").to_owned());
+        }
+        if !self.repos.enabled {
+            return Err(tr("The system policy does not allow plugin repositories.").to_owned());
+        }
+        match origin {
+            RepoOrigin::Official if !self.repos.official => {
+                Err(tr("The system policy switched off the official repository.").to_owned())
+            }
+            RepoOrigin::Policy
+                if !self
+                    .repos
+                    .repos
+                    .iter()
+                    .any(|repo| repo.url == url && repo.key == key) =>
+            {
+                Err(tr("The system policy no longer lists this repository.").to_owned())
+            }
+            RepoOrigin::User if !self.repos.user_repos => {
+                Err(tr("The system policy does not allow repositories of your own.").to_owned())
+            }
+            RepoOrigin::User if !self.user_repo_key_allowed(key) => {
+                Err(tr("The system policy does not allow repositories with this key.").to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Whether the policy holds `setting` (the settings show it greyed out).
     pub fn locked(&self, setting: Locked) -> bool {
         match setting {
@@ -269,6 +408,9 @@ impl Policy {
             Locked::Plugins => self.plugins == PluginAccess::Off,
             Locked::Automatic => !self.automatic,
             Locked::PluginRules => !self.plugin_rules,
+            Locked::Repos => !self.repos_allowed(),
+            Locked::OfficialRepo => !self.official_repo_allowed(),
+            Locked::UserRepos => !self.user_repos_allowed(),
             // SSH tunnels
             Locked::Tunnels => !self.tunnels.any(),
         }
@@ -329,9 +471,58 @@ impl Policy {
             ),
             (tr("Updates").to_owned(), updates.to_owned()),
         ];
+        rows.extend(self.repo_summary());
         // SSH tunnels
         rows.extend(self.tunnels.summary());
         rows
+    }
+
+    /// The summary lines of `[plugin_repos]` and `[[plugin_repo]]`.
+    fn repo_summary(&self) -> Vec<(String, String)> {
+        let allowed = |on: bool| {
+            if on {
+                tr("Allowed").to_owned()
+            } else {
+                tr("Not allowed").to_owned()
+            }
+        };
+        let official = if self.official_repo_allowed() {
+            tr("Allowed")
+        } else {
+            tr("Off")
+        };
+        let own = match &self.repos.allowed_keys {
+            _ if !self.user_repos_allowed() => allowed(false),
+            None => allowed(true),
+            Some(keys) if keys.is_empty() => tr("None").to_owned(),
+            Some(keys) => {
+                let keys: Vec<String> = keys.iter().map(|key| repo::short_key(key)).collect();
+                fill(
+                    tr("Only with these keys: {list}"),
+                    &[("list", &keys.join(", "))],
+                )
+            }
+        };
+        let set = if self.repos.repos.is_empty() {
+            tr("None").to_owned()
+        } else {
+            let names: Vec<&str> = self
+                .repos
+                .repos
+                .iter()
+                .map(|repo| repo.name.as_str())
+                .collect();
+            names.join(", ")
+        };
+        vec![
+            (
+                tr("Plugin repositories").to_owned(),
+                allowed(self.repos_allowed()),
+            ),
+            (tr("Official repository").to_owned(), official.to_owned()),
+            (tr("Your own repositories").to_owned(), own),
+            (tr("Repositories set by the administrator").to_owned(), set),
+        ]
     }
 }
 
@@ -353,6 +544,9 @@ pub enum Problem {
     BadServer { line: usize, entry: String },
     /// An `[[allowed_plugin]]` (starting at `line`) without a valid name or key: left out.
     BadPlugin { line: usize },
+    /// A `[[plugin_repo]]` (starting at `line`) without a valid name, address or key, or with
+    /// an address given before: left out.
+    BadRepo { line: usize },
     /// More entries than `count` in `key`: the rest is left out.
     TooMany { key: &'static str, count: usize },
     /// `version` is newer than this Patina knows.
@@ -384,6 +578,10 @@ impl Problem {
             ),
             Problem::BadPlugin { line } => fill(
                 tr("Line {line}: plugin entry without a valid name or key (left out)."),
+                &[("line", &number(line))],
+            ),
+            Problem::BadRepo { line } => fill(
+                tr("Line {line}: plugin repository without a valid name, address or key, or given twice (left out)."),
                 &[("line", &number(line))],
             ),
             Problem::TooMany { key, count } => fill(
@@ -519,6 +717,8 @@ enum Table {
     // SSH tunnels
     Tunnels,
     AllowedPlugin,
+    PluginRepos,
+    PluginRepo,
     Unknown,
 }
 
@@ -526,6 +726,16 @@ enum Table {
 struct Draft {
     line: usize,
     name: Option<String>,
+    key: Option<String>,
+    bad: bool,
+    seen: BTreeSet<String>,
+}
+
+/// A `[[plugin_repo]]` being read.
+struct RepoDraft {
+    line: usize,
+    name: Option<String>,
+    url: Option<String>,
     key: Option<String>,
     bad: bool,
     seen: BTreeSet<String>,
@@ -539,6 +749,8 @@ struct Reader {
     allowed: Vec<AllowedPlugin>,
     allowed_full: bool,
     draft: Option<Draft>,
+    repo_draft: Option<RepoDraft>,
+    repos_full: bool,
     seen: HashSet<(Table, String)>,
     problems: Vec<Problem>,
     more: usize,
@@ -570,6 +782,8 @@ impl Reader {
             allowed: Vec::new(),
             allowed_full: false,
             draft: None,
+            repo_draft: None,
+            repos_full: false,
             seen: HashSet::new(),
             problems: Vec::new(),
             more: 0,
@@ -597,6 +811,12 @@ impl Reader {
             (Table::Rules, "allow_automatic") => self.policy.automatic = false,
             (Table::Rules, "allow_plugin_rules") => self.policy.plugin_rules = false,
             (Table::Updates, "mode") => self.policy.updates = Updates::Off,
+            (Table::PluginRepos, "enabled") => self.policy.repos.enabled = false,
+            (Table::PluginRepos, "official") => self.policy.repos.official = false,
+            (Table::PluginRepos, "user_repos") => self.policy.repos.user_repos = false,
+            (Table::PluginRepos, "allowed_keys") => {
+                self.policy.repos.allowed_keys = Some(Vec::new());
+            }
             // SSH tunnels
             (Table::Tunnels, key) => return self.policy.tunnels.make_strictest(key),
             _ => return false,
@@ -608,6 +828,10 @@ impl Reader {
         match table {
             Table::AllowedPlugin => {
                 self.plugin_entry(key, value);
+                return;
+            }
+            Table::PluginRepo => {
+                self.repo_entry(key, value);
                 return;
             }
             // The section was reported once; its content is skipped.
@@ -665,6 +889,19 @@ impl Reader {
                 }
                 updates.is_some()
             }
+            (Table::PluginRepos, "enabled", Value::Bool(on)) => {
+                self.policy.repos.enabled = on;
+                true
+            }
+            (Table::PluginRepos, "official", Value::Bool(on)) => {
+                self.policy.repos.official = on;
+                true
+            }
+            (Table::PluginRepos, "user_repos", Value::Bool(on)) => {
+                self.policy.repos.user_repos = on;
+                true
+            }
+            (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => self.allowed_keys(&keys),
             // SSH tunnels
             (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
             _ => false,
@@ -745,7 +982,68 @@ impl Reader {
         }
     }
 
+    /// `allowed_keys`; false if an entry is not a key line (then no key is allowed).
+    fn allowed_keys(&mut self, keys: &[String]) -> bool {
+        let mut list: Vec<String> = Vec::new();
+        for key in keys {
+            let key = key.trim();
+            if !repo::key_ok(key) {
+                return false;
+            }
+            if !list.iter().any(|known| known == key) {
+                list.push(key.to_owned());
+            }
+        }
+        self.policy.repos.allowed_keys = Some(list);
+        true
+    }
+
+    fn repo_entry(&mut self, key: &str, value: Value) {
+        let Some(draft) = self.repo_draft.as_mut() else {
+            return;
+        };
+        if !draft.seen.insert(key.to_owned()) {
+            draft.bad = true;
+            return;
+        }
+        match (key, value) {
+            ("name", Value::Str(name)) if repo::one_line(&name, repo::MAX_REPO_NAME) => {
+                draft.name = Some(name);
+            }
+            ("url", Value::Str(text)) => match repo::RepoUrl::parse(text.trim()) {
+                Ok(url) => draft.url = Some(url.as_str().to_owned()),
+                Err(_) => draft.bad = true,
+            },
+            ("key", Value::Str(text)) if repo::key_ok(text.trim()) => {
+                draft.key = Some(text.trim().to_owned());
+            }
+            _ => draft.bad = true,
+        }
+    }
+
+    fn finish_repo_draft(&mut self) {
+        let Some(draft) = self.repo_draft.take() else {
+            return;
+        };
+        let taken = |url: &str| self.policy.repos.repos.iter().any(|repo| repo.url == url);
+        match (draft.bad, draft.name, draft.url, draft.key) {
+            (false, Some(name), Some(url), Some(key)) if !taken(&url) => {
+                if self.policy.repos.repos.len() < MAX_POLICY_REPOS {
+                    self.policy.repos.repos.push(PolicyRepo { name, url, key });
+                } else if !self.repos_full {
+                    self.repos_full = true;
+                    self.problem(Problem::TooMany {
+                        key: "plugin_repo",
+                        count: MAX_POLICY_REPOS,
+                    });
+                }
+            }
+            _ => self.problem(Problem::BadRepo { line: draft.line }),
+        }
+    }
+
     fn finish_draft(&mut self) {
+        self.finish_repo_draft();
         let Some(draft) = self.draft.take() else {
             return;
         };
@@ -819,6 +1117,7 @@ pub fn parse(text: &str) -> Parsed {
                     "plugins" => Table::Plugins,
                     "rules" => Table::Rules,
                     "updates" => Table::Updates,
+                    "plugin_repos" => Table::PluginRepos,
                     // SSH tunnels
                     "tunnels" => Table::Tunnels,
                     _ => Table::Unknown,
@@ -839,6 +1138,16 @@ pub fn parse(text: &str) -> Parsed {
                     reader.draft = Some(Draft {
                         line: number,
                         name: None,
+                        key: None,
+                        bad: false,
+                        seen: BTreeSet::new(),
+                    });
+                } else if name == "plugin_repo" {
+                    table = Table::PluginRepo;
+                    reader.repo_draft = Some(RepoDraft {
+                        line: number,
+                        name: None,
+                        url: None,
                         key: None,
                         bad: false,
                         seen: BTreeSet::new(),
@@ -1329,6 +1638,7 @@ mod tests {
                 automatic: false,
                 plugin_rules: false,
                 updates: Updates::Notice,
+                repos: RepoPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
             }
         );
@@ -1901,7 +2211,7 @@ mod tests {
     fn the_summary_names_what_applies() {
         let open = Policy::unrestricted().summary();
         assert_eq!(
-            open,
+            open[..6],
             [
                 ("Plugins".to_owned(), "Allowed".to_owned()),
                 ("Plugin rights never granted".to_owned(), "None".to_owned()),
@@ -1951,6 +2261,288 @@ mod tests {
         assert_eq!(values[5], "Not checked");
     }
 
+    // ---- Plugin repositories ----
+
+    const REPO_KEY: &str = "RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx";
+
+    #[test]
+    fn plugin_repositories_read_their_settings() {
+        let open = Policy::unrestricted();
+        assert!(open.repos_allowed() && open.official_repo_allowed() && open.user_repos_allowed());
+        assert!(open.user_repo_key_allowed(KEY_A));
+        let text = format!(
+            "[plugin_repos]\nenabled = true\nofficial = false\nuser_repos = true\n\
+             allowed_keys = [\"{KEY_A}\", \" {KEY_A} \"]\n\
+             [[plugin_repo]]\nname = \"Company plugins\"\nurl = \"https://Plugins.Example.com/patina\"\nkey = \"{KEY_B}\"\n\
+             [[plugin_repo]]\nname = \"Second\"\nurl = \"https://b.example/\"\nkey = \"{REPO_KEY}\"\n"
+        );
+        let parsed = parse(&text);
+        assert_eq!(parsed.problems, []);
+        let repos = &parsed.policy.repos;
+        assert_eq!(
+            *repos,
+            RepoPolicy {
+                enabled: true,
+                official: false,
+                user_repos: true,
+                allowed_keys: Some(vec![KEY_A.to_owned()]),
+                repos: vec![
+                    PolicyRepo {
+                        name: "Company plugins".into(),
+                        url: "https://plugins.example.com/patina/".into(),
+                        key: KEY_B.into(),
+                    },
+                    PolicyRepo {
+                        name: "Second".into(),
+                        url: "https://b.example/".into(),
+                        key: REPO_KEY.into(),
+                    },
+                ],
+            }
+        );
+        let policy = &parsed.policy;
+        assert!(policy.repos_allowed() && !policy.official_repo_allowed());
+        assert!(policy.user_repo_key_allowed(KEY_A) && !policy.user_repo_key_allowed(KEY_B));
+        let url = "https://plugins.example.com/patina/";
+        assert_eq!(policy.check_repo(RepoOrigin::Policy, url, KEY_B), Ok(()));
+        assert!(policy.check_repo(RepoOrigin::Policy, url, KEY_A).is_err());
+        assert!(policy
+            .check_repo(RepoOrigin::Policy, "https://x.example/", KEY_B)
+            .is_err());
+        assert!(policy
+            .check_repo(RepoOrigin::Official, repo::OFFICIAL_URL, REPO_KEY)
+            .is_err());
+        assert_eq!(
+            policy.check_repo(RepoOrigin::User, "https://u.example/", KEY_A),
+            Ok(())
+        );
+        let refused = policy
+            .check_repo(RepoOrigin::User, "https://u.example/", KEY_B)
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            "The system policy does not allow repositories with this key."
+        );
+        assert!(policy.locked(Locked::OfficialRepo));
+        assert!(!policy.locked(Locked::Repos) && !policy.locked(Locked::UserRepos));
+        // Plugins off: no repositories either, whatever [plugin_repos] says.
+        let off = policy_of("[plugins]\nenabled = false\n[plugin_repos]\nenabled = true\n");
+        assert!(!off.repos_allowed() && !off.official_repo_allowed() && !off.user_repos_allowed());
+        assert!(off.locked(Locked::Repos) && off.locked(Locked::UserRepos));
+        assert_eq!(
+            off.check_repo(RepoOrigin::Official, repo::OFFICIAL_URL, REPO_KEY),
+            Err("The system policy does not allow plugins.".to_owned())
+        );
+        let no_repos = policy_of("[plugin_repos]\nenabled = false\n");
+        assert!(no_repos.plugins_allowed() && !no_repos.repos_allowed());
+        assert_eq!(
+            no_repos.check_repo(RepoOrigin::User, "https://u.example/", KEY_A),
+            Err("The system policy does not allow plugin repositories.".to_owned())
+        );
+        let no_own = policy_of("[plugin_repos]\nuser_repos = false\n");
+        assert!(no_own.official_repo_allowed() && !no_own.user_repos_allowed());
+        assert!(no_own
+            .check_repo(RepoOrigin::User, "https://u.example/", KEY_A)
+            .is_err());
+        for setting in [Locked::Repos, Locked::OfficialRepo, Locked::UserRepos] {
+            assert!(!open.locked(setting));
+            assert!(Policy::strictest().locked(setting));
+        }
+        let strict = Policy::strictest();
+        assert!(!strict.repos_allowed() && !strict.user_repo_key_allowed(KEY_A));
+    }
+
+    #[test]
+    fn invalid_repository_values_make_that_setting_strictest() {
+        for (text, key, expected) in [
+            (
+                "[plugin_repos]\nenabled = \"no\"\n",
+                "enabled",
+                RepoPolicy {
+                    enabled: false,
+                    ..RepoPolicy::unrestricted()
+                },
+            ),
+            (
+                "[plugin_repos]\nofficial = 0\n",
+                "official",
+                RepoPolicy {
+                    official: false,
+                    ..RepoPolicy::unrestricted()
+                },
+            ),
+            (
+                "[plugin_repos]\nuser_repos = \"yes\"\n",
+                "user_repos",
+                RepoPolicy {
+                    user_repos: false,
+                    ..RepoPolicy::unrestricted()
+                },
+            ),
+            (
+                "[plugin_repos]\nallowed_keys = [\"RWQ\"]\n",
+                "allowed_keys",
+                RepoPolicy {
+                    allowed_keys: Some(Vec::new()),
+                    ..RepoPolicy::unrestricted()
+                },
+            ),
+            (
+                "[plugin_repos]\nallowed_keys = \"RWQ\"\n",
+                "allowed_keys",
+                RepoPolicy {
+                    allowed_keys: Some(Vec::new()),
+                    ..RepoPolicy::unrestricted()
+                },
+            ),
+        ] {
+            let parsed = parse(text);
+            assert_eq!(parsed.policy.repos, expected, "{text}");
+            assert_eq!(
+                parsed.problems,
+                [Problem::Invalid {
+                    line: 2,
+                    key: key.into()
+                }],
+                "{text}"
+            );
+        }
+        let twice = parse("[plugin_repos]\nofficial = true\nofficial = true\n");
+        assert!(!twice.policy.repos.official);
+        assert_eq!(
+            twice.problems,
+            [Problem::Twice {
+                line: 3,
+                key: "official".into()
+            }]
+        );
+        let unknown = parse("[plugin_repos]\ncolour = 1\n");
+        assert_eq!(unknown.policy, Policy::unrestricted());
+        assert_eq!(
+            unknown.problems,
+            [Problem::Unknown {
+                line: 2,
+                key: "colour".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn broken_repository_entries_are_left_out() {
+        let good = |name: &str, url: &str| {
+            format!("[[plugin_repo]]\nname = \"{name}\"\nurl = \"{url}\"\nkey = \"{KEY_A}\"\n")
+        };
+        let text = [
+            good("Good", "https://good.example/"),
+            "[[plugin_repo]]\nname = \"No key\"\nurl = \"https://a.example/\"\n".to_owned(),
+            good("Plain HTTP", "http://a.example/"),
+            good("An IP", "https://10.0.0.1/"),
+            good("", "https://b.example/"),
+            good("Same address", "https://good.example"),
+            "[[plugin_repo]]\nname = \"Bad key\"\nurl = \"https://c.example/\"\nkey = \"RWQ\"\n"
+                .to_owned(),
+            format!(
+                "[[plugin_repo]]\nname = \"Twice\"\nname = \"Twice\"\nurl = \"https://d.example/\"\nkey = \"{KEY_A}\"\n"
+            ),
+            format!(
+                "[[plugin_repo]]\nname = \"Extra\"\nurl = \"https://e.example/\"\nkey = \"{KEY_A}\"\nmirror = \"x\"\n"
+            ),
+        ]
+        .concat();
+        let parsed = parse(&text);
+        assert_eq!(parsed.policy.repos.repos.len(), 1);
+        assert_eq!(parsed.policy.repos.repos[0].name, "Good");
+        assert_eq!(parsed.problems.len(), 8, "{:?}", parsed.problems);
+        assert!(parsed
+            .problems
+            .iter()
+            .all(|problem| matches!(problem, Problem::BadRepo { .. })));
+        assert_eq!(parsed.problems[0], Problem::BadRepo { line: 5 });
+        assert_eq!(
+            Problem::BadRepo { line: 5 }.text(),
+            "Line 5: plugin repository without a valid name, address or key, or given twice (left out)."
+        );
+        // At most MAX_POLICY_REPOS.
+        let many: String = (0..MAX_POLICY_REPOS + 4)
+            .map(|n| good("R", &format!("https://r{n}.example/")))
+            .collect();
+        let parsed = parse(&many);
+        assert_eq!(parsed.policy.repos.repos.len(), MAX_POLICY_REPOS);
+        assert_eq!(
+            parsed.problems,
+            [Problem::TooMany {
+                key: "plugin_repo",
+                count: MAX_POLICY_REPOS
+            }]
+        );
+        // A repository entry does not leak into the tables after it.
+        let after = parse(&format!(
+            "{}[plugin_repos]\nofficial = false\n",
+            good("Good", "https://good.example/")
+        ));
+        assert_eq!(after.problems, []);
+        assert!(!after.policy.repos.official && after.policy.repos.repos.len() == 1);
+    }
+
+    #[test]
+    fn the_summary_names_the_repository_settings() {
+        let labels = [
+            "Plugin repositories",
+            "Official repository",
+            "Your own repositories",
+            "Repositories set by the administrator",
+        ];
+        let lines = |policy: &Policy| -> Vec<(String, String)> {
+            policy
+                .summary()
+                .into_iter()
+                .filter(|(label, _)| labels.contains(&label.as_str()))
+                .collect()
+        };
+        let pair = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+        assert_eq!(
+            lines(&Policy::unrestricted()),
+            [
+                pair("Plugin repositories", "Allowed"),
+                pair("Official repository", "Allowed"),
+                pair("Your own repositories", "Allowed"),
+                pair("Repositories set by the administrator", "None"),
+            ]
+        );
+        assert_eq!(
+            lines(&Policy::strictest()),
+            [
+                pair("Plugin repositories", "Not allowed"),
+                pair("Official repository", "Off"),
+                pair("Your own repositories", "Not allowed"),
+                pair("Repositories set by the administrator", "None"),
+            ]
+        );
+        let policy = policy_of(&format!(
+            "[plugin_repos]\nofficial = false\nallowed_keys = [\"{KEY_A}\", \"{KEY_B}\"]\n\
+             [[plugin_repo]]\nname = \"Company plugins\"\nurl = \"https://c.example/\"\nkey = \"{KEY_B}\"\n\
+             [[plugin_repo]]\nname = \"Lab\"\nurl = \"https://lab.example/\"\nkey = \"{KEY_B}\"\n"
+        ));
+        assert_eq!(
+            lines(&policy),
+            [
+                pair("Plugin repositories", "Allowed"),
+                pair("Official repository", "Off"),
+                pair(
+                    "Your own repositories",
+                    "Only with these keys: …u70pmE91, …8B5EByTK"
+                ),
+                pair(
+                    "Repositories set by the administrator",
+                    "Company plugins, Lab"
+                ),
+            ]
+        );
+        let none = policy_of("[plugin_repos]\nallowed_keys = []\n");
+        assert_eq!(lines(&none)[2], pair("Your own repositories", "None"));
+        let report = report_details(&policy, &[]);
+        assert!(report.contains("  Official repository: Off\n"), "{report}");
+    }
     #[test]
     fn the_check_reports_what_applies_and_the_problems() {
         let tmp = tree(b"[rules]\nallow_automatic = false\n");

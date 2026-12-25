@@ -38,8 +38,9 @@ use crate::plugin::channels::{Board, PublishError, SharedBoard};
 use crate::plugin::exchange::{self, Job, Note};
 use crate::plugin::install::{self, Installed, Review};
 use crate::plugin::limits::{Failures, RateLimit};
-use crate::plugin::net::{Fetcher, HostEntry, TokenRule};
+use crate::plugin::net::{Fetcher, HostEntry, SecretRef, TokenRule};
 use crate::plugin::secret::{self, SecretError, SecretStore, SecretText, TokenState};
+use crate::plugin::settings::{self as fields, Invalid, Values};
 use crate::plugin::{self, CallError, Caller, Right, Sender};
 use crate::plugin_rt::Runtime;
 use crate::policy::Policy;
@@ -135,7 +136,7 @@ pub(crate) enum Msg {
     /// A file was dropped on the window: a plugin file opens the install review.
     Dropped(PathBuf),
     /// Where the tokens of the plugins stand in the keyring (asked when the page shows them),
-    /// answering the query number `u64` (`Plugins::token_generation`).
+    /// by keyring slot, answering the query number `u64` (`Plugins::token_generation`).
     TokenStates(u64, Arc<Vec<(String, TokenStatus)>>),
     /// A token was saved (`saved`), removed or unlocked for plugin `plugin`, or why not.
     TokenDone {
@@ -152,7 +153,69 @@ pub(crate) struct Startup {
     /// Each installed plugin, and whether it was loaded (`None`: not loaded, it is disabled or
     /// all plugins are off).
     plugins: Vec<(Installed, Option<Result<(), String>>)>,
+    /// The values of the plugins' settings fields, by plugin (missing: the defaults).
+    fields: BTreeMap<String, Fields>,
     problems: Vec<String>,
+}
+
+/// The values of a plugin's settings fields.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fields {
+    pub(crate) values: Values,
+    /// Fields whose saved value was not valid (the default is used).
+    pub(crate) problems: Vec<(String, Invalid)>,
+    /// What its requests carry (`None`: it has no settings fields that are not secrets).
+    json: Option<Arc<api::SettingsJson>>,
+    /// A values file exists.
+    pub(crate) file: bool,
+}
+
+impl Fields {
+    /// `values` of a plugin with `manifest`.
+    fn new(
+        manifest: &plugin::manifest::Manifest,
+        values: Values,
+        problems: Vec<(String, Invalid)>,
+        file: bool,
+    ) -> Self {
+        let json = manifest
+            .has_plain_settings()
+            .then(|| Arc::new(fields::to_json(&values)));
+        Self {
+            values,
+            problems,
+            json,
+            file,
+        }
+    }
+
+    /// The defaults of `manifest`.
+    fn defaults(manifest: &plugin::manifest::Manifest) -> Self {
+        Self::new(
+            manifest,
+            fields::defaults(&manifest.settings),
+            Vec::new(),
+            false,
+        )
+    }
+
+    /// Read from the values file of `manifest`'s plugin below `config_home` (the defaults
+    /// without one).
+    fn load(manifest: &plugin::manifest::Manifest, config_home: Option<&Path>) -> Self {
+        let Some(home) = config_home.filter(|_| !manifest.settings.is_empty()) else {
+            return Self::defaults(manifest);
+        };
+        let path = fields::values_path(home, &manifest.name);
+        let file = std::fs::symlink_metadata(&path).is_ok();
+        let loaded = fields::load(&path, &manifest.settings);
+        for (key, _) in &loaded.problems {
+            log::warn!(
+                "plugins: {}: the saved value of the setting “{key}” is not valid, the default is used",
+                manifest.name
+            );
+        }
+        Self::new(manifest, loaded.values, loaded.problems, file)
+    }
 }
 
 /// Where a plugin stands.
@@ -195,11 +258,14 @@ pub(crate) struct Plugin {
     pub(crate) snippets: Vec<snippets::Snippet>,
     /// The rules the plugin suggests (its answer to the rules call).
     pub(crate) rule_suggestions: Vec<crate::rules_suggest::Suggestion>,
+    /// The values of its settings fields.
+    pub(crate) fields: Fields,
 }
 
 impl Plugin {
     fn new(installed: Installed, state: State) -> Self {
         Self {
+            fields: Fields::defaults(&installed.manifest),
             installed,
             state,
             failures: Failures::default(),
@@ -380,7 +446,7 @@ pub(crate) struct Plugins {
     notes: Arc<Mutex<Vec<(String, Note)>>>,
     /// The notes shown in this session: each once per plugin (again after its token changed).
     notes_shown: BTreeSet<(String, Note)>,
-    /// Where the tokens stand, by plugin (for the page).
+    /// Where the tokens stand, by keyring slot (for the page).
     token_states: BTreeMap<String, TokenStatus>,
     /// The keyring was asked since the page showed up.
     tokens_checked: bool,
@@ -391,6 +457,9 @@ pub(crate) struct Plugins {
     token_notice: Option<String>,
     /// Where the plugins are installed (`None`: no home, or tests).
     pub(crate) data_dir: Option<PathBuf>,
+    /// Where the values of the settings fields are saved (`None`: no home, or tests; then they
+    /// are kept in memory only).
+    pub(crate) config_home: Option<PathBuf>,
     /// Counts the loads; the answer of an older one is dropped, and so is a call's reply that
     /// was started before the latest load.
     pub(crate) generation: u64,
@@ -515,7 +584,7 @@ pub(crate) fn env_safe_mode(value: Option<&str>) -> bool {
 /// Reads the installed plugins and, with `load`, loads the enabled ones that `policy` allows;
 /// the runtime starts only for them. A plugin the policy does not allow is listed, never loaded
 /// (a plugin allowed by its key still has its signature checked with that key when it loads).
-fn startup(data_dir: &Path, load: bool, policy: &Policy) -> Startup {
+fn startup(data_dir: &Path, config_home: Option<&Path>, load: bool, policy: &Policy) -> Startup {
     let (installed, mut problems) = install::list(data_dir);
     let mut startup = Startup::default();
     let allowed = |plugin: &Installed| policy.plugin_allowed(plugin.name(), plugin.key.as_deref());
@@ -545,6 +614,10 @@ fn startup(data_dir: &Path, load: bool, policy: &Policy) -> Startup {
             (None, true) => Some(Err(tr("The plugin runtime is not running.").to_owned())),
             (_, false) => None,
         };
+        startup.fields.insert(
+            plugin.name().to_owned(),
+            Fields::load(&plugin.manifest, config_home),
+        );
         startup.plugins.push((plugin, loaded));
     }
     startup.problems = problems;
@@ -572,6 +645,7 @@ impl App {
     /// unless the safe mode or the setting says no (then they are only listed).
     pub(crate) fn start_plugins(&mut self, safe_mode: bool) -> Task<Message> {
         self.plugins.data_dir = plugin::data_dir();
+        self.plugins.config_home = fields::config_home();
         if !crate::policy::current().plugins_allowed() {
             log::info!("plugins: off by the system policy, no plugin is loaded");
             self.plugins.off = Some(Off::Policy);
@@ -595,10 +669,11 @@ impl App {
         };
         let load = self.plugins.off.is_none();
         let generation = self.plugins.generation;
+        let config_home = self.plugins.config_home.clone();
         // The loading thread gets the policy of this one (tests set theirs per thread).
         let policy = crate::policy::current().clone();
         Task::perform(
-            updater::blocking(move || startup(&dir, load, &policy)),
+            updater::blocking(move || startup(&dir, config_home.as_deref(), load, &policy)),
             move |result| {
                 Message::Plugin(Msg::Loaded(
                     generation,
@@ -634,7 +709,9 @@ impl App {
         for plugin in &mut self.plugins.list {
             plugin.cancel.store(true, Ordering::Relaxed);
             let installed = plugin.installed.clone();
+            let fields = std::mem::take(&mut plugin.fields);
             *plugin = Plugin::new(installed, State::Disabled);
+            plugin.fields = fields;
         }
         *self.plugins.board() = Board::default();
         for win in self.windows_mut() {
@@ -697,12 +774,14 @@ impl App {
             .plugins
             .list
             .iter()
-            .filter(|plugin| plugin.installed.manifest.secret.is_some())
-            .map(|plugin| {
-                (
-                    plugin.name().to_owned(),
-                    secret::key_attr(plugin.installed.key.as_deref()),
-                )
+            .flat_map(|plugin| {
+                let key = secret::key_attr(plugin.installed.key.as_deref());
+                plugin
+                    .installed
+                    .manifest
+                    .token_slots()
+                    .into_iter()
+                    .map(move |slot| (slot, key.clone()))
             })
             .collect();
         if asked.is_empty() {
@@ -713,9 +792,9 @@ impl App {
             updater::blocking(move || {
                 asked
                     .into_iter()
-                    .map(|(name, key)| {
-                        let status = token_status(store.state(&name, &key));
-                        (name, status)
+                    .map(|(slot, key)| {
+                        let status = token_status(store.state(&slot, &key));
+                        (slot, status)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -864,6 +943,9 @@ impl App {
                     _ => State::Disabled,
                 };
                 let mut plugin = Plugin::new(installed.clone(), state);
+                if let Some(fields) = startup.fields.get(installed.name()) {
+                    plugin.fields = fields.clone();
+                }
                 if plugin.may(Right::Status) && installed.manifest.status_interval > 0 {
                     plugin.next_status = Some(now);
                 }
@@ -945,7 +1027,7 @@ impl App {
             return Task::none();
         };
         let net = self.plugins.net.clone();
-        let secrets = job.secret.is_some().then(|| self.plugins.store());
+        let secrets = (!job.secrets.is_empty()).then(|| self.plugins.store());
         let notes = self.plugins.notes.clone();
         let log = self.plugins.log.clone();
         let plugin = name.to_owned();
@@ -994,16 +1076,27 @@ impl App {
         };
         let manifest = &plugin.installed.manifest;
         let channels = self.plugins.channels_for(plugin);
-        let secret = manifest
-            .secret
-            .as_ref()
-            .filter(|_| !hosts.is_empty())
-            .map(|spec| exchange::Secret {
-                header: spec.header.clone(),
-                prefix: spec.prefix.clone(),
-                hosts: spec.hosts.clone(),
-                key: secret::key_attr(plugin.installed.key.as_deref()),
-            });
+        let secrets = if hosts.is_empty() {
+            Vec::new()
+        } else {
+            let key = secret::key_attr(plugin.installed.key.as_deref());
+            manifest
+                .tokens()
+                .into_iter()
+                .map(|(which, spec)| {
+                    let slot = secret::slot(name, which.setting());
+                    let secret = exchange::Secret {
+                        header: spec.header.clone(),
+                        prefix: spec.prefix.clone(),
+                        hosts: spec.hosts.clone(),
+                        key: key.clone(),
+                        slot,
+                    };
+                    (which, secret)
+                })
+                .collect()
+        };
+        let settings = plugin.fields.json.clone();
         Some(Job {
             plugin: name.to_owned(),
             api,
@@ -1013,13 +1106,20 @@ impl App {
                 Call::Command { id, .. } => Some(id.clone()),
                 _ => None,
             },
-            request: api::request_fitted(call, manifest.api, lang, channels),
+            request: api::request_fitted_with(
+                call,
+                manifest.api,
+                lang,
+                channels,
+                settings.as_deref(),
+            ),
             timeout: CALL_TIMEOUT,
             hosts,
             budget: plugin::net::EXCHANGE_BUDGET,
             cancel: plugin.cancel.clone(),
             limiter: plugin.net_limit.clone(),
-            secret,
+            secrets,
+            settings,
         })
     }
 
@@ -1041,7 +1141,8 @@ impl App {
                         caller.clone(),
                         self.plugins.log.clone(),
                     )
-                    .reading(self.plugins.board.clone(), plugin.readable()),
+                    .reading(self.plugins.board.clone(), plugin.readable())
+                    .with_settings(plugin.fields.json.clone()),
                 ) as Box<dyn hosts::HostSource>
             })
             .collect()
@@ -1691,10 +1792,26 @@ impl App {
                 self.plugin_set_read(&name, &channel, on);
                 Task::none()
             }
-            Request::SetToken(name, text) => self.plugin_set_token(&name, &text),
-            Request::RemoveToken(name) => self.plugin_token_job(&name, false),
-            Request::UnlockToken(name) => self.plugin_token_job(&name, true),
-            Request::Remove(name) => self.plugin_remove(&name),
+            Request::SetSecret {
+                name,
+                setting,
+                text,
+            } => self.plugin_set_token(&name, setting.as_deref(), &text),
+            Request::RemoveSecret { name, setting } => {
+                self.plugin_token_job(&name, setting.as_deref(), false)
+            }
+            Request::UnlockSecret { name, setting } => {
+                self.plugin_token_job(&name, setting.as_deref(), true)
+            }
+            Request::Remove {
+                name,
+                settings,
+                secrets,
+            } => self.plugin_remove(&name, settings, secrets),
+            Request::SaveSettings { name, values } => {
+                self.plugin_save_settings(&name, values);
+                Task::none()
+            }
             Request::ClearLog => {
                 self.plugin_log_clear();
                 Task::none()
@@ -1774,16 +1891,20 @@ impl App {
                     secret: manifest
                         .secret
                         .as_ref()
-                        .map(|spec| settings_plugins::SecretRow {
-                            label: spec.label_in(lang).to_owned(),
-                            hosts: spec.hosts.iter().map(HostEntry::id).collect(),
-                            status: self
-                                .plugins
-                                .token_states
-                                .get(plugin.name())
-                                .cloned()
-                                .unwrap_or(TokenStatus::Checking),
-                        }),
+                        .map(|spec| self.plugin_secret_row(plugin.name(), None, spec)),
+                    secret_settings: manifest
+                        .secret_settings()
+                        .map(|(key, spec)| {
+                            (
+                                key.to_owned(),
+                                self.plugin_secret_row(plugin.name(), Some(key), spec),
+                            )
+                        })
+                        .collect(),
+                    settings: manifest.settings.clone(),
+                    values: plugin.fields.values.clone(),
+                    value_problems: plugin.fields.problems.clone(),
+                    has_settings_file: plugin.fields.file,
                     publishes: self.plugin_publish_rows(manifest),
                     reads: self.plugin_read_rows(manifest),
                     approved_reads: plugin.installed.grants.reads.clone(),
@@ -2058,21 +2179,21 @@ impl App {
         let Some(review) = self.plugins.review.take() else {
             return Task::none();
         };
-        // Where to enter the token, unless the installed version's token stays. A token that
+        // Where to enter the tokens, unless the installed version's tokens stay. A token that
         // does not stay is removed before the install, so no other file of that name gets it.
-        let kept = token_stays(
-            &review,
-            self.plugins
-                .find(&review.manifest.name)
-                .map(|plugin| &plugin.installed),
-        );
-        let forget = (!kept).then(|| self.plugins.store());
-        self.plugins.token_notice = review
+        let installed = self
+            .plugins
+            .find(&review.manifest.name)
+            .map(|plugin| &plugin.installed);
+        let forget = tokens_to_forget(&review, installed);
+        let asks = review
             .manifest
-            .secret
-            .as_ref()
-            .filter(|_| !kept)
-            .map(|_| review.manifest.title_in(crate::i18n::language()).to_owned());
+            .tokens()
+            .iter()
+            .any(|(which, _)| !token_kept(&review, installed, which));
+        let forget = (!forget.is_empty()).then(|| (self.plugins.store(), forget));
+        self.plugins.token_notice =
+            asks.then(|| review.manifest.title_in(crate::i18n::language()).to_owned());
         if review.trust.is_danger() {
             log::warn!(
                 "plugins: installing {} ({})",
@@ -2085,7 +2206,10 @@ impl App {
         }
         Task::perform(
             updater::blocking(move || {
-                install_plugin(&review, &granted, &hosts, &reads, &dir, forget.as_deref())
+                let forget = forget
+                    .as_ref()
+                    .map(|(store, slots)| (&**store, slots.as_slice()));
+                install_plugin(&review, &granted, &hosts, &reads, &dir, forget)
             }),
             |result| {
                 Message::Plugin(Msg::Changed(Arc::new(
@@ -2101,12 +2225,19 @@ impl App {
         self.plugins.review_error = None;
     }
 
-    /// Removes the installed plugin `name` and its token, then loads the plugins again. A token
-    /// that stays in the keyring is told to the user.
-    pub(crate) fn plugin_remove(&mut self, name: &str) -> Task<Message> {
+    /// Removes the installed plugin `name`, with `settings` the values of its settings fields
+    /// and with `secrets` its tokens, then loads the plugins again. A token that stays in the
+    /// keyring is told to the user.
+    pub(crate) fn plugin_remove(
+        &mut self,
+        name: &str,
+        settings: bool,
+        secrets: bool,
+    ) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
             return Task::none();
         };
+        let (slots, values) = self.plugin_removal(name, settings, secrets);
         if let Some(runtime) = &self.plugins.runtime {
             runtime.unload(name);
         }
@@ -2114,13 +2245,14 @@ impl App {
             plugin.cancel_exchanges();
         }
         self.plugins.board().clear_plugin(name);
-        // Its token goes with it whether or not this version asks for one: an older version may
-        // have saved one. The keyring asks to unlock only if it holds one of the plugin's.
+        // The keyring asks to unlock only if it holds one of the plugin's tokens.
         let store = self.plugins.store();
         let owner = name.to_owned();
         let plugin = name.to_owned();
         Task::perform(
-            updater::blocking(move || remove_plugin(&dir, owner, &*store)),
+            updater::blocking(move || {
+                remove_plugin(&dir, owner, &*store, &slots, values.as_deref())
+            }),
             |result| result.unwrap_or_else(|error| (Err(error), None)),
         )
         .then(move |(removed, token)| {
@@ -2134,6 +2266,32 @@ impl App {
                 None => changed,
             }
         })
+    }
+
+    /// What goes with plugin `name` when it is removed: with `secrets` the keyring slots of its
+    /// tokens (those of this version, and the `[secret]` one whether or not this version asks for
+    /// one: an older version may have saved one), with `settings` its values file.
+    pub(crate) fn plugin_removal(
+        &self,
+        name: &str,
+        settings: bool,
+        secrets: bool,
+    ) -> (Vec<String>, Option<PathBuf>) {
+        let mut slots = vec![secret::slot(name, None)];
+        if let Some(plugin) = self.plugins.find(name) {
+            for slot in plugin.installed.manifest.token_slots() {
+                if !slots.contains(&slot) {
+                    slots.push(slot);
+                }
+            }
+        }
+        let values = self
+            .plugins
+            .config_home
+            .as_deref()
+            .filter(|_| settings)
+            .map(|home| fields::values_path(home, name));
+        (if secrets { slots } else { Vec::new() }, values)
     }
 
     /// Switches plugin `name` on or off (saved in its folder); the plugins are loaded again.
@@ -2295,13 +2453,18 @@ impl App {
         true
     }
 
-    /// Saves the token the user typed for plugin `name` in the keyring (in the background; the
-    /// keyring may ask to be unlocked).
-    pub(crate) fn plugin_set_token(&mut self, name: &str, text: &SecretText) -> Task<Message> {
+    /// Saves the token the user typed for plugin `name` (its `[secret]`, or the secret settings
+    /// field `setting`) in the keyring (in the background; the keyring may ask to be unlocked).
+    pub(crate) fn plugin_set_token(
+        &mut self,
+        name: &str,
+        setting: Option<&str>,
+        text: &SecretText,
+    ) -> Task<Message> {
         let Some(plugin) = self.plugins.find(name) else {
             return Task::none();
         };
-        let (Some(spec), Some(token)) = (&plugin.installed.manifest.secret, text.token()) else {
+        let (Some(spec), Some(token)) = (token_spec(plugin, setting), text.token()) else {
             return Task::none();
         };
         let label = fill(
@@ -2312,47 +2475,104 @@ impl App {
             ],
         );
         let key = secret::key_attr(plugin.installed.key.as_deref());
-        self.plugin_keyring_task(name, key, true, move |store, owner, key| {
-            store.set(owner, key, &label, &token)
+        let slot = secret::slot(name, setting);
+        self.plugin_keyring_task(name, slot, key, true, move |store, slot, key| {
+            store.set(slot, key, &label, &token)
         })
     }
 
-    /// Removes the token of plugin `name` from the keyring, or (`unlock`) asks the keyring to
-    /// unlock for it. Removing it ends the plugin's running exchanges.
-    pub(crate) fn plugin_token_job(&mut self, name: &str, unlock: bool) -> Task<Message> {
+    /// Removes a token of plugin `name` (its `[secret]`, or the secret settings field
+    /// `setting`) from the keyring, or (`unlock`) asks the keyring to unlock for it. Removing it
+    /// ends the plugin's running exchanges.
+    pub(crate) fn plugin_token_job(
+        &mut self,
+        name: &str,
+        setting: Option<&str>,
+        unlock: bool,
+    ) -> Task<Message> {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
-        if plugin.installed.manifest.secret.is_none() {
+        if token_spec(plugin, setting).is_none() {
             return Task::none();
         }
         if !unlock {
             plugin.cancel_exchanges();
         }
         let key = secret::key_attr(plugin.installed.key.as_deref());
-        self.plugin_keyring_task(name, key, false, move |store, owner, key| {
+        let slot = secret::slot(name, setting);
+        self.plugin_keyring_task(name, slot, key, false, move |store, slot, key| {
             if unlock {
-                store.unlock(owner, key)
+                store.unlock(slot, key)
             } else {
-                store.delete(owner)
+                store.delete(slot)
             }
         })
     }
 
-    /// Runs `job` on the keyring in the background, for plugin `name` and its keyring attribute
-    /// `key`; the outcome comes back as `Msg::TokenDone` (`saved`: a token was saved).
+    /// Saves the values of the settings fields of plugin `name` (checked again here: a value that
+    /// is not valid keeps the saved ones) and uses them from its next call on.
+    pub(crate) fn plugin_save_settings(&mut self, name: &str, values: Values) {
+        let config_home = self.plugins.config_home.clone();
+        let Some(plugin) = self.plugins.find_mut(name) else {
+            return;
+        };
+        let manifest = &plugin.installed.manifest;
+        let Some(values) = checked_values(manifest, values) else {
+            log::warn!("plugins: {name}: settings not saved, a value is not valid");
+            return;
+        };
+        let mut file = plugin.fields.file;
+        if let Some(home) = config_home {
+            let path = fields::values_path(&home, name);
+            if let Err(error) = fields::save(&path, name, &values) {
+                let title = plugin.title().to_owned();
+                self.add_notice(fill(
+                    tr("Plugin “{plugin}”: {error}"),
+                    &[("plugin", &title), ("error", &error.to_string())],
+                ));
+                return;
+            }
+            file = true;
+        }
+        plugin.fields = Fields::new(manifest, values, Vec::new(), file);
+        self.show_toast(tr("Settings saved.").to_owned());
+    }
+
+    /// The row of a token of plugin `name` for the page (`setting`: a secret settings field).
+    fn plugin_secret_row(
+        &self,
+        name: &str,
+        setting: Option<&str>,
+        spec: &plugin::manifest::SecretSpec,
+    ) -> settings_plugins::SecretRow {
+        settings_plugins::SecretRow {
+            label: spec.label_in(crate::i18n::language()).to_owned(),
+            hosts: spec.hosts.iter().map(HostEntry::id).collect(),
+            status: self
+                .plugins
+                .token_states
+                .get(&secret::slot(name, setting))
+                .cloned()
+                .unwrap_or(TokenStatus::Checking),
+        }
+    }
+
+    /// Runs `job` on the keyring in the background, for keyring slot `slot` of plugin `name`
+    /// and its keyring attribute `key`; the outcome comes back as `Msg::TokenDone` (`saved`: a
+    /// token was saved).
     fn plugin_keyring_task(
         &self,
         name: &str,
+        slot: String,
         key: String,
         saved: bool,
         job: impl FnOnce(&dyn SecretStore, &str, &str) -> Result<(), SecretError> + Send + 'static,
     ) -> Task<Message> {
         let store = self.plugins.store();
-        let owner = name.to_owned();
         let plugin = name.to_owned();
         Task::perform(
-            updater::blocking(move || job(&*store, &owner, &key).map_err(|error| error.message())),
+            updater::blocking(move || job(&*store, &slot, &key).map_err(|error| error.message())),
             move |result| {
                 Message::Plugin(Msg::TokenDone {
                     plugin: plugin.clone(),
@@ -2424,10 +2644,47 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
 /// changed key may come from anyone) and it sends the token the same way (header and prefix) to
 /// the same servers. A changed `[secret]` is a new token.
 pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> bool {
+    token_kept(review, installed, &SecretRef::Main)
+}
+
+/// The spec of a token of `manifest`: the `[secret]` one or that of a secret settings field.
+fn spec_of<'a>(
+    manifest: &'a plugin::manifest::Manifest,
+    which: &SecretRef,
+) -> Option<&'a plugin::manifest::SecretSpec> {
+    manifest
+        .tokens()
+        .into_iter()
+        .find(|(token, _)| token == which)
+        .map(|(_, spec)| spec)
+}
+
+/// The spec of the token of `plugin` that `setting` names (`None`: the `[secret]` one).
+fn token_spec<'a>(
+    plugin: &'a Plugin,
+    setting: Option<&str>,
+) -> Option<&'a plugin::manifest::SecretSpec> {
+    let which = match setting {
+        Some(key) => SecretRef::Setting(key.to_owned()),
+        None => SecretRef::Main,
+    };
+    spec_of(&plugin.installed.manifest, &which)
+}
+
+/// [`token_stays`] for any token of the plugin (the `[secret]` one or that of a secret settings
+/// field, the same rule for each).
+pub(crate) fn token_kept(
+    review: &Review,
+    installed: Option<&Installed>,
+    which: &SecretRef,
+) -> bool {
     let Some(installed) = installed else {
         return false;
     };
-    let (Some(new), Some(old)) = (&review.manifest.secret, &installed.manifest.secret) else {
+    let (Some(new), Some(old)) = (
+        spec_of(&review.manifest, which),
+        spec_of(&installed.manifest, which),
+    ) else {
         return false;
     };
     let servers = |spec: &plugin::manifest::SecretSpec| -> BTreeSet<HostEntry> {
@@ -2441,19 +2698,66 @@ pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> boo
         && servers(new) == servers(old)
 }
 
-/// The background half of `plugin_install`. With `forget`, every token of the plugin is removed
-/// from the keyring first (a keyring that is not there holds none); if that fails, nothing is
-/// installed.
+/// The keyring slots of the plugin of `review` whose tokens do not stay with the install: the
+/// `[secret]` slot (an older version may have saved one) and every slot of the installed and the
+/// new version, except those whose token stays ([`token_kept`]).
+pub(crate) fn tokens_to_forget(review: &Review, installed: Option<&Installed>) -> Vec<String> {
+    let name = &review.manifest.name;
+    let mut which = vec![SecretRef::Main];
+    let mut add = |manifest: &plugin::manifest::Manifest| {
+        for (token, _) in manifest.tokens() {
+            if !which.contains(&token) {
+                which.push(token);
+            }
+        }
+    };
+    add(&review.manifest);
+    if let Some(installed) = installed {
+        add(&installed.manifest);
+    }
+    which
+        .iter()
+        .filter(|token| !token_kept(review, installed, token))
+        .map(|token| secret::slot(name, token.setting()))
+        .collect()
+}
+
+/// The values of the settings fields as they are saved: each must be valid for its field and
+/// all of them together small enough; only the fields of `manifest` (not secrets) count, a
+/// missing one gets its default.
+fn checked_values(manifest: &plugin::manifest::Manifest, values: Values) -> Option<Values> {
+    let mut checked = Values::default();
+    for def in manifest.settings.iter().filter(|def| !def.is_secret()) {
+        let value = match values.0.get(&def.key) {
+            Some(value) => value.clone(),
+            None => def.default_value()?,
+        };
+        fields::validate(def, &value).ok()?;
+        checked.0.insert(def.key.clone(), value);
+    }
+    fields::check_total(&checked).ok()?;
+    Some(checked)
+}
+
+/// The background half of `plugin_install`. With `forget`, those keyring slots are emptied
+/// first (a keyring that is not there holds no token); if that fails, nothing is installed.
 fn install_plugin(
     review: &Review,
     granted: &BTreeSet<Right>,
     hosts: &BTreeSet<String>,
     reads: &BTreeSet<String>,
     dir: &Path,
-    forget: Option<&dyn SecretStore>,
+    forget: Option<(&dyn SecretStore, &[String])>,
 ) -> Result<String, String> {
     let name = &review.manifest.name;
-    match forget.map(|store| store.delete(name)) {
+    let deleted = forget.map(|(store, slots)| {
+        slots
+            .iter()
+            .map(|slot| store.delete(slot))
+            .find(|result| !matches!(result, Ok(()) | Err(SecretError::Unavailable)))
+            .unwrap_or(Ok(()))
+    });
+    match deleted {
         None | Some(Ok(()) | Err(SecretError::Unavailable)) => {}
         Some(Err(error)) => {
             log::warn!(
@@ -2470,18 +2774,32 @@ fn install_plugin(
         .map(|installed| installed.name().to_owned())
 }
 
-/// Removes the files of plugin `name` and then its token (background thread): the plugin's name
-/// or why it stays, and why its token stays if it does. A keyring problem does not keep the
-/// plugin (no keyring: there is no token).
+/// Removes the files of plugin `name`, then the tokens in keyring slots `slots` and the values
+/// file `values` (background thread): the plugin's name or why it stays, and why a token stays if
+/// one does. A keyring problem does not keep the plugin (no keyring: there is no token).
 fn remove_plugin(
     dir: &Path,
     name: String,
     store: &dyn SecretStore,
+    slots: &[String],
+    values: Option<&Path>,
 ) -> (Result<String, String>, Option<String>) {
     if let Err(error) = install::remove(dir, &name) {
         return (Err(error.to_string()), None);
     }
-    let token = match store.delete(&name) {
+    if let Some(path) = values {
+        if let Err(error) = fields::delete(path) {
+            log::warn!(
+                "plugins: the settings file {} could not be removed: {error}",
+                path.display()
+            );
+        }
+    }
+    let failed = slots
+        .iter()
+        .map(|slot| store.delete(slot))
+        .find(|result| !matches!(result, Ok(()) | Err(SecretError::Unavailable)));
+    let token = match failed.unwrap_or(Ok(())) {
         Ok(()) | Err(SecretError::Unavailable) => None,
         Err(error) => {
             log::warn!(
@@ -2495,6 +2813,55 @@ fn remove_plugin(
         }
     };
     (Ok(name), token)
+}
+
+/// The request of `--check-plugin` for `call`: no channels, the defaults of the settings fields.
+fn check_request(
+    call: &Call,
+    manifest: &plugin::manifest::Manifest,
+    settings: Option<&api::SettingsJson>,
+) -> Vec<u8> {
+    api::request_json_full(
+        call,
+        manifest.api,
+        crate::i18n::language(),
+        &plugin::channels::Channels::new(),
+        settings,
+    )
+}
+
+/// A settings field as `--check-plugin` lists it: key, type, default (or where a secret goes).
+fn setting_line(def: &fields::SettingDef) -> String {
+    use fields::Kind;
+    let quoted = |text: &str| format!("\"{}\"", plugin::shown(text, 60));
+    let what = match &def.kind {
+        Kind::Text { default, .. } => format!("text, default {}", quoted(default)),
+        Kind::Number { default, min, max } => {
+            format!("number {min}..{max}, default {default}")
+        }
+        Kind::Switch { default } => format!("switch, default {default}"),
+        Kind::Choice { default, options } => {
+            let values: Vec<&str> = options.iter().map(|option| option.value.as_str()).collect();
+            format!(
+                "choice of {}, default {}",
+                values.join("|"),
+                quoted(default)
+            )
+        }
+        Kind::List { default, .. } => {
+            let items: Vec<String> = default.iter().map(|item| quoted(item)).collect();
+            format!("list, default [{}]", items.join(", "))
+        }
+        Kind::Secret(spec) => {
+            let hosts: Vec<String> = spec.hosts.iter().map(HostEntry::id).collect();
+            format!("secret in {} for {}", spec.header, hosts.join(", "))
+        }
+    };
+    format!(
+        "setting: {} “{}” ({what})",
+        def.key,
+        plugin::shown(&def.label, fields::MAX_LABEL)
+    )
 }
 
 /// The report of `check_plugin`: whether the plugin passed, and the lines to print.
@@ -2547,6 +2914,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             hosts.join(", ")
         ));
     }
+    lines.extend(manifest.settings.iter().map(setting_line));
     if !manifest.channels.is_empty() {
         lines.push(format!("publishes: {}", manifest.published().join(", ")));
     }
@@ -2618,8 +2986,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             },
         ));
     }
+    // The plugin gets the defaults of its settings fields, as after installing it.
+    let settings = manifest
+        .has_plain_settings()
+        .then(|| fields::to_json(&fields::defaults(&manifest.settings)));
+    let settings = settings.as_ref();
     for (label, call) in calls {
-        let request = api::request_json(&call, manifest.api, crate::i18n::language());
+        let request = check_request(&call, &manifest, settings);
         let answer = match runtime.call(&manifest.name, request, CALL_TIMEOUT) {
             Ok(answer) => answer,
             Err(error) => {
@@ -2628,7 +3001,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 continue;
             }
         };
-        let answer = match check_fetch(&manifest, &label, &call, answer, runtime, &mut lines) {
+        let answer = match check_fetch(
+            &manifest, settings, &label, &call, answer, runtime, &mut lines,
+        ) {
             Some(answer) => answer,
             None => {
                 ok = false;
@@ -2696,6 +3071,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
 /// answer to go on with, or `None` after an error (already reported).
 fn check_fetch(
     manifest: &plugin::manifest::Manifest,
+    settings: Option<&api::SettingsJson>,
     label: &str,
     call: &Call,
     answer: Vec<u8>,
@@ -2715,12 +3091,19 @@ fn check_fetch(
     };
     let mut fine = true;
     let mut servers: Vec<String> = Vec::new();
-    let rule = manifest.secret.as_ref().map(|spec| TokenRule {
-        header: &spec.header,
-        hosts: &spec.hosts,
-    });
+    let rules: Vec<(SecretRef, TokenRule<'_>)> = manifest
+        .tokens()
+        .into_iter()
+        .map(|(which, spec)| {
+            let rule = TokenRule {
+                header: &spec.header,
+                hosts: &spec.hosts,
+            };
+            (which, rule)
+        })
+        .collect();
     for raw in &fetch.requests {
-        match plugin::net::plan(&manifest.network, raw, rule) {
+        match plugin::net::plan(&manifest.network, raw, &rules) {
             Ok(plan) => servers.push(plan.host.id()),
             Err(_) => {
                 lines.push(format!(
@@ -2759,7 +3142,7 @@ fn check_fetch(
             })
             .collect(),
     };
-    let request = api::request_json(&fetched, manifest.api, crate::i18n::language());
+    let request = check_request(&fetched, manifest, settings);
     match runtime.call(&manifest.name, request, CALL_TIMEOUT) {
         Ok(answer) => Some(answer),
         Err(error) => {
@@ -2780,7 +3163,7 @@ mod tests {
     use crate::plugin::actlog::Outcome;
     use crate::plugin::api::Call;
     use crate::plugin::exchange;
-    use crate::plugin::net::{FetchError, Fetched, Fetcher, Plan};
+    use crate::plugin::net::{FetchError, Fetched, Fetcher, Plan, SecretRef};
     use crate::plugin::{fixtures, CallError, Caller, Right};
     use crate::plugin_rt::Runtime;
     use crate::session::PaneId;
@@ -4214,7 +4597,10 @@ mod tests {
         app.plugins.set_store(store.clone());
         // The job knows where the token may go; a call without servers has none.
         let job = app.plugin_job("net", &Call::Status).unwrap();
-        let secret = job.secret.as_ref().expect("the job has the [secret]");
+        assert_eq!(job.secrets.len(), 1, "the job has the [secret]");
+        let (which, secret) = &job.secrets[0];
+        assert_eq!(*which, SecretRef::Main);
+        assert_eq!(secret.slot, "net");
         assert_eq!(
             (
                 secret.header.as_str(),
@@ -4226,7 +4612,7 @@ mod tests {
         let ids: Vec<String> = secret.hosts.iter().map(|host| host.id()).collect();
         assert_eq!(ids, ["alarms.example.com"]);
         let snippets = app.plugin_job("net", &Call::Snippets).unwrap();
-        assert!(snippets.secret.is_none());
+        assert!(snippets.secrets.is_empty());
         // No token saved: nothing is sent, the plugin gets an answer and the user a note.
         let script = Script::new(&[ASK, SHOW]);
         let ran = exchange::execute(job, &script, Some(&*echo), Some(&*store), None);
@@ -4312,33 +4698,36 @@ mod tests {
         assert!(entry.net.unwrap().token, "the log says a token went along");
         // Removing the token ends the plugin's running requests.
         let old = app.plugins.list[0].cancel.clone();
-        let _ = app.plugin_token_job("net", false);
+        let _ = app.plugin_token_job("net", None, false);
         assert!(old.load(std::sync::atomic::Ordering::Relaxed));
         // Removing the plugin removes its token; without a keyring it goes all the same.
         let dir = crate::test_dir::TempDir::new();
+        let slots = ["net".to_owned()];
         assert_eq!(
-            remove_plugin(dir.path(), "net".into(), &*store),
+            remove_plugin(dir.path(), "net".into(), &*store, &slots, None),
             (Ok("net".to_owned()), None)
         );
         assert!(store.kept("net").is_empty());
         let missing = MemoryStore::missing();
         assert_eq!(
-            remove_plugin(dir.path(), "net".into(), &missing),
+            remove_plugin(dir.path(), "net".into(), &missing, &slots, None),
             (Ok("net".to_owned()), None)
         );
         store
             .set("net", "unsigned", "label", &Token::new("tok3n").unwrap())
             .unwrap();
-        assert!(remove_plugin(dir.path(), "../net".into(), &*store)
-            .0
-            .is_err());
+        assert!(
+            remove_plugin(dir.path(), "../net".into(), &*store, &slots, None)
+                .0
+                .is_err()
+        );
         assert_eq!(store.kept("net").len(), 1, "kept while the plugin stays");
         // A locked keyring asks to be unlocked; if the user says no, the plugin goes, the token
         // stays and the user is told.
         use std::sync::atomic::Ordering::Relaxed;
         store.locked.store(true, Relaxed);
         store.refuse.store(true, Relaxed);
-        let (removed, token) = remove_plugin(dir.path(), "net".into(), &*store);
+        let (removed, token) = remove_plugin(dir.path(), "net".into(), &*store, &slots, None);
         assert_eq!(removed, Ok("net".to_owned()));
         let token = token.expect("the user hears of the token that stays");
         assert!(token.contains("could not be removed"), "{token}");
@@ -4359,7 +4748,7 @@ mod tests {
         // Said yes: the token goes.
         store.refuse.store(false, Relaxed);
         assert_eq!(
-            remove_plugin(dir.path(), "net".into(), &*store),
+            remove_plugin(dir.path(), "net".into(), &*store, &slots, None),
             (Ok("net".to_owned()), None)
         );
         assert!(store.kept("net").is_empty());
@@ -4525,7 +4914,9 @@ mod tests {
         };
         let granted = BTreeSet::from([Right::Status]);
         let none = BTreeSet::new();
+        let slots = ["net".to_owned()];
         let run = |forget: Option<&dyn SecretStore>| {
+            let forget = forget.map(|store| (store, &slots[..]));
             install_plugin(&review, &granted, &none, &none, dir.path(), forget)
         };
         let installed = || install::list(dir.path()).0.len();
@@ -4874,5 +5265,229 @@ mod tests {
         let defaults = app.plugin_review_defaults();
         assert!(!defaults.contains(&Right::Status));
         assert!(defaults.contains(&Right::Palette));
+    }
+
+    /// Settings fields for the plugin `net`: two plain ones and a secret one.
+    const FIELDS: &str = "\n[[setting]]\nkey = \"path\"\ntype = \"text\"\nlabel = \"Path\"\ndefault = \"/v1/alarms\"\nrequired = true\n\n[[setting]]\nkey = \"min-count\"\ntype = \"number\"\nlabel = \"From\"\ndefault = 1\nmin = 0\nmax = 10\n\n[[setting]]\nkey = \"ticket\"\ntype = \"secret\"\nlabel = \"Ticket token\"\nheader = \"X-Ticket\"\nhosts = [\"other.example\"]\n";
+
+    fn settings_of(app: &App, call: &Call) -> serde_json::Value {
+        let job = app.plugin_job("net", call).expect("a job");
+        let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+        request["settings"].clone()
+    }
+
+    fn values(pairs: &[(&str, crate::plugin::settings::Value)]) -> crate::plugin::settings::Values {
+        crate::plugin::settings::Values(
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), value.clone()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_values_of_the_settings_fields_go_into_every_call_and_are_saved_checked() {
+        use crate::plugin::settings::Value;
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&format!("{NET}{TOKEN}{FIELDS}"))],
+            Arc::new(Fake::default()),
+        );
+        // The defaults until something is saved; the secret field is not among them.
+        let defaults = serde_json::json!({"path": "/v1/alarms", "min-count": 1});
+        assert_eq!(settings_of(&app, &Call::Status), defaults);
+        assert_eq!(settings_of(&app, &Call::Snippets), defaults);
+        // The job knows both tokens, each with its own keyring slot.
+        let job = app.plugin_job("net", &Call::Status).unwrap();
+        let slots: Vec<(SecretRef, String)> = job
+            .secrets
+            .iter()
+            .map(|(which, secret)| (which.clone(), secret.slot.clone()))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                (SecretRef::Main, "net".to_owned()),
+                (SecretRef::Setting("ticket".into()), "net/ticket".to_owned())
+            ]
+        );
+        assert!(job.settings.is_some(), "the fetched calls get them too");
+        // A value that is not valid is not saved (the page never sends one; the app checks).
+        app.plugin_save_settings("net", values(&[("path", Value::Text(String::new()))]));
+        assert_eq!(settings_of(&app, &Call::Status), defaults);
+        app.plugin_save_settings("net", values(&[("min-count", Value::Number(11))]));
+        assert_eq!(settings_of(&app, &Call::Status), defaults);
+        // Without a config folder they are kept in memory; a missing field gets its default.
+        app.plugin_save_settings("net", values(&[("min-count", Value::Number(3))]));
+        assert_eq!(
+            settings_of(&app, &Call::Status),
+            serde_json::json!({"path": "/v1/alarms", "min-count": 3})
+        );
+        assert!(!app.plugins.list[0].fields.file);
+        // With one they go into the values file (600 in a 700 folder) ...
+        app.plugins.config_home = Some(home.path().to_owned());
+        let saved = values(&[
+            ("path", Value::Text("/v2/open".into())),
+            ("min-count", Value::Number(5)),
+            ("unknown", Value::Switch(true)),
+        ]);
+        app.plugin_save_settings("net", saved);
+        let expected = serde_json::json!({"path": "/v2/open", "min-count": 5});
+        assert_eq!(settings_of(&app, &Call::Refresh), expected);
+        let path = crate::plugin::settings::values_path(home.path(), "net");
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("path = \"/v2/open\""), "{text}");
+        assert!(
+            !text.contains("unknown") && !text.contains("ticket"),
+            "{text}"
+        );
+        let row = &app.plugin_snapshot().rows[0];
+        assert!(row.has_settings_file);
+        assert_eq!(row.settings.len(), 3);
+        assert_eq!(row.secret_settings.len(), 1);
+        assert_eq!(row.secret_settings[0].0, "ticket");
+        // ... they stay when the plugins stop and are read again when they load.
+        app.stop_plugins();
+        assert_eq!(settings_of(&app, &Call::Status), expected);
+        let loaded =
+            super::Fields::load(&app.plugins.list[0].installed.manifest, Some(home.path()));
+        assert_eq!(
+            serde_json::Value::Object((*loaded.json.unwrap()).clone()),
+            expected
+        );
+        assert!(loaded.file && loaded.problems.is_empty());
+    }
+
+    #[test]
+    fn removing_a_plugin_takes_its_settings_and_tokens_only_when_asked() {
+        use super::remove_plugin;
+        use crate::plugin::secret::{MemoryStore, SecretStore, Token};
+        use crate::plugin::settings::{self, Value};
+        let home = crate::test_dir::TempDir::new();
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![fixtures::installed_from(&format!("{NET}{FIELDS}"))],
+            Arc::new(Fake::default()),
+        );
+        app.plugins.config_home = Some(home.path().to_owned());
+        let path = settings::values_path(home.path(), "net");
+        // The `[secret]` slot is always among them (an older version may have saved one).
+        assert_eq!(
+            app.plugin_removal("net", true, true),
+            (
+                vec!["net".to_owned(), "net/ticket".to_owned()],
+                Some(path.clone())
+            )
+        );
+        assert_eq!(app.plugin_removal("net", false, false), (Vec::new(), None));
+        let store = MemoryStore::default();
+        let fill = || {
+            for slot in ["net", "net/ticket", "other/ticket"] {
+                store
+                    .set(slot, "unsigned", "x", &Token::new("tok3n").unwrap())
+                    .unwrap();
+            }
+            settings::save(&path, "net", &values(&[("min-count", Value::Number(2))])).unwrap();
+        };
+        let remove = |settings: bool, secrets: bool| {
+            let (slots, values) = app.plugin_removal("net", settings, secrets);
+            remove_plugin(dir.path(), "net".into(), &store, &slots, values.as_deref())
+        };
+        let kept = |slot: &str| !store.kept(slot).is_empty();
+        fill();
+        assert_eq!(remove(false, false), (Ok("net".to_owned()), None));
+        assert!(path.exists() && kept("net") && kept("net/ticket"));
+        assert_eq!(remove(true, false), (Ok("net".to_owned()), None));
+        assert!(!path.exists() && kept("net") && kept("net/ticket"));
+        fill();
+        assert_eq!(remove(false, true), (Ok("net".to_owned()), None));
+        assert!(path.exists() && !kept("net") && !kept("net/ticket"));
+        fill();
+        assert_eq!(remove(true, true), (Ok("net".to_owned()), None));
+        assert!(!path.exists() && !kept("net") && !kept("net/ticket"));
+        assert!(kept("other/ticket"), "another plugin's token stays");
+    }
+
+    #[test]
+    fn an_update_keeps_or_drops_each_token_by_itself() {
+        use super::{token_kept, token_stays, tokens_to_forget};
+        use crate::plugin::install;
+        use crate::plugin::trust::Trust;
+        let dir = crate::test_dir::TempDir::new();
+        let review_of = |manifest: &str| {
+            let mut review = install::inspect_bytes(
+                &fixtures::unsigned(manifest, fixtures::WASM),
+                std::path::Path::new("/x/net.patina-plugin"),
+                dir.path(),
+            )
+            .unwrap();
+            review.trust = Trust::Known { key: "K".into() };
+            review
+        };
+        let mut installed = fixtures::installed_from(&format!("{NET}{TOKEN}{FIELDS}"));
+        installed.key = Some("K".into());
+        // The same tokens, the same way, the same key: everything stays.
+        let same = review_of(&format!("{NET}{TOKEN}{FIELDS}"));
+        assert!(token_stays(&same, Some(&installed)));
+        assert!(tokens_to_forget(&same, Some(&installed)).is_empty());
+        // The secret field now goes in another header: only its token goes.
+        let moved = review_of(&format!(
+            "{NET}{TOKEN}{}",
+            FIELDS.replace("X-Ticket", "X-Other")
+        ));
+        assert!(token_stays(&moved, Some(&installed)));
+        assert!(!token_kept(
+            &moved,
+            Some(&installed),
+            &SecretRef::Setting("ticket".into())
+        ));
+        assert_eq!(tokens_to_forget(&moved, Some(&installed)), ["net/ticket"]);
+        // The new version has no secret field any more: its old token goes too.
+        let dropped = review_of(&format!("{NET}{TOKEN}"));
+        assert_eq!(tokens_to_forget(&dropped, Some(&installed)), ["net/ticket"]);
+        // Another key, or a first install: every slot is emptied first.
+        let mut other = review_of(&format!("{NET}{TOKEN}{FIELDS}"));
+        other.trust = Trust::Known { key: "L".into() };
+        assert_eq!(
+            tokens_to_forget(&other, Some(&installed)),
+            ["net", "net/ticket"]
+        );
+        assert_eq!(tokens_to_forget(&same, None), ["net", "net/ticket"]);
+    }
+
+    #[test]
+    fn check_plugin_lists_the_settings_fields_and_gives_their_defaults() {
+        let runtime = Runtime::start().unwrap();
+        let file = fixtures::unsigned(&format!("{NET}{FIELDS}"), &fixtures::answer_wasm(SHOW));
+        let (ok, lines) = check_report(&file, &runtime);
+        assert!(ok, "{lines:?}");
+        for line in [
+            "setting: path “Path” (text, default \"/v1/alarms\")",
+            "setting: min-count “From” (number 0..10, default 1)",
+            "setting: ticket “Ticket token” (secret in X-Ticket for other.example)",
+        ] {
+            assert!(lines.iter().any(|seen| seen == line), "{line}: {lines:?}");
+        }
+        // A request with the token of the secret field to its own server passes, to another
+        // server it is refused.
+        let ticket = r#"{"fetch":[{"id":"a","url":"https://other.example/t","secret":"ticket"}]}"#;
+        let (ok, lines) = check_report(
+            &fixtures::unsigned(&format!("{NET}{FIELDS}"), &fixtures::answer_wasm(ticket)),
+            &runtime,
+        );
+        assert!(ok, "{lines:?}");
+        let wrong = ticket.replace("other.example", "alarms.example.com");
+        let (ok, _) = check_report(
+            &fixtures::unsigned(&format!("{NET}{FIELDS}"), &fixtures::answer_wasm(&wrong)),
+            &runtime,
+        );
+        assert!(!ok);
     }
 }

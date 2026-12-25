@@ -29,6 +29,8 @@ pub struct PluginSource {
     /// The data channels, and the ones the plugin may read (full names).
     board: Option<SharedBoard>,
     readable: BTreeSet<String>,
+    /// The values of its settings fields (its requests carry them).
+    settings: Option<Arc<api::SettingsJson>>,
 }
 
 impl PluginSource {
@@ -48,7 +50,14 @@ impl PluginSource {
             log,
             board: None,
             readable: BTreeSet::new(),
+            settings: None,
         }
+    }
+
+    /// Its requests carry these values of its settings fields.
+    pub fn with_settings(mut self, settings: Option<Arc<api::SettingsJson>>) -> Self {
+        self.settings = settings;
+        self
     }
 
     /// Its requests carry the channels of `readable` (full names) that hold data on `board`.
@@ -88,11 +97,12 @@ impl HostSource for PluginSource {
     }
 
     fn load(&self) -> Result<Vec<Host>, String> {
-        let request = api::request_fitted(
+        let request = api::request_fitted_with(
             &Call::Hosts,
             self.api,
             crate::i18n::language(),
             self.channels(),
+            self.settings.as_deref(),
         );
         let answer = self
             .caller

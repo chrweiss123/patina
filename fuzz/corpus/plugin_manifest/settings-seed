@@ -1,0 +1,66 @@
+# A source plugin: fetches the open alarms from a server every minute, with an API token that
+# Patina keeps in the system keyring and adds to the request (the plugin never sees it), and
+# publishes a summary in its channel "alarms" for other plugins. It shows nothing itself; the
+# example "alarm-hint" does. alarms.example.com stands for your own monitoring server. Its
+# settings fields (Settings → Plugins → Settings…) choose the path of the list, the severity
+# that counts and the hosts it watches.
+api = 2
+name = "alarm-feed"
+version = "0.2.0"
+title = "Alarm feed"
+title_de = "Alarm-Feed"
+author = "Patina examples"
+description = "Fetches the open alarms from alarms.example.com every minute and publishes them for other plugins."
+description_de = "Holt jede Minute die offenen Alarme von alarms.example.com und veröffentlicht sie für andere Plugins."
+rights = ["network", "channel.publish"]
+refresh_interval = 60
+
+[network]
+hosts = ["alarms.example.com"]
+
+[secret]
+label = "API token"
+label_de = "API-Token"
+header = "Authorization"
+prefix = "Bearer "
+hosts = ["alarms.example.com"]
+
+[[setting]]
+key = "path"
+type = "text"
+label = "Path of the alarm list"
+label_de = "Pfad der Alarmliste"
+description = "Where the open alarms are on alarms.example.com."
+description_de = "Wo die offenen Alarme auf alarms.example.com liegen."
+default = "/api/v1/alarms"
+required = true
+max_length = 100
+pattern = "/[A-Za-z0-9/_.-]*"
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Count from severity"
+label_de = "Zählen ab Schweregrad"
+description = "Alarms without a severity always count."
+description_de = "Alarme ohne Schweregrad zählen immer."
+options = ["minor", "major", "critical"]
+option_labels = ["Minor", "Major", "Critical"]
+option_labels_de = ["Gering", "Hoch", "Kritisch"]
+default = "minor"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Only these hosts"
+label_de = "Nur diese Hosts"
+description = "Host names or their first part, one per line; empty: every host."
+description_de = "Hostnamen oder ihr erster Teil, einer pro Zeile; leer: alle Hosts."
+max_items = 32
+max_length = 253
+pattern = "[A-Za-z0-9._-]+"
+
+[[channel]]
+name = "alarms"
+description = "Open alarms: count and affected hosts"
+description_de = "Offene Alarme: Anzahl und betroffene Hosts"

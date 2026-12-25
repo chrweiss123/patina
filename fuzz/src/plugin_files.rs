@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::plugin::archive::{self, Archive};
 use crate::plugin::manifest::{self, Manifest};
-use crate::plugin::net::{self, HostEntry, RawRequest, TokenRule};
+use crate::plugin::net::{self, HostEntry, RawRequest, SecretRef, TokenRule};
 use crate::plugin::{valid_name, Right};
 
 /// Headers a token may never go in (as the manifest's rules say).
@@ -40,8 +40,8 @@ fn check_text(text: &str, max: usize) {
     assert!(text.chars().count() <= max, "{text:?}");
 }
 
-/// A plain GET request of the server `host`, with or without the token.
-fn request_to(host: &HostEntry, secret: bool) -> RawRequest {
+/// A plain GET request of the server `host`, with or without a token.
+fn request_to(host: &HostEntry, secret: SecretRef) -> RawRequest {
     RawRequest {
         id: "check".into(),
         method: None,
@@ -50,6 +50,63 @@ fn request_to(host: &HostEntry, secret: bool) -> RawRequest {
         body: None,
         secret,
     }
+}
+
+/// The settings fields of an accepted manifest: few, named like plugins, each once, with a
+/// valid default; the token of a secret one goes in an allowed header, only to its servers.
+fn check_settings(manifest: &Manifest) {
+    use crate::plugin::settings;
+    if manifest.api == 1 {
+        assert!(manifest.settings.is_empty());
+    }
+    assert!(manifest.settings.len() <= settings::MAX_SETTINGS);
+    assert!(
+        manifest
+            .settings
+            .iter()
+            .filter(|def| def.is_secret())
+            .count()
+            <= settings::MAX_SECRET_SETTINGS
+    );
+    for (at, def) in manifest.settings.iter().enumerate() {
+        assert!(valid_name(&def.key), "{:?}", def.key);
+        assert!(!manifest.settings[..at]
+            .iter()
+            .any(|known| known.key == def.key));
+        check_text(&def.label, settings::MAX_LABEL);
+        if let Some(text) = &def.description {
+            check_text(text, settings::MAX_DESCRIPTION);
+        }
+        match (&def.kind, def.default_value()) {
+            (settings::Kind::Secret(spec), None) => {
+                assert!(!manifest.network.is_empty() && !spec.hosts.is_empty());
+                assert!(
+                    !FORBIDDEN_SECRET_HEADERS.contains(&spec.header.to_ascii_lowercase().as_str())
+                );
+                let which = SecretRef::Setting(def.key.clone());
+                let rule = TokenRule {
+                    header: &spec.header,
+                    hosts: &spec.hosts,
+                };
+                for host in &spec.hosts {
+                    assert!(manifest.network.contains(host), "{host:?}");
+                    let request = request_to(host, which.clone());
+                    assert!(
+                        net::plan(&manifest.network, &request, &[(which.clone(), rule)]).is_ok()
+                    );
+                }
+            }
+            (_, Some(value)) => assert_eq!(settings::validate(def, &value), Ok(()), "{def:?}"),
+            (kind, None) => panic!("no default: {kind:?}"),
+        }
+    }
+    let defaults = settings::defaults(&manifest.settings);
+    assert_eq!(settings::check_total(&defaults), Ok(()));
+    // A values file written from the defaults reads back as they are.
+    let text = settings::serialize_values(&manifest.name, &defaults);
+    let loaded = settings::parse_values(&text, &manifest.settings);
+    assert_eq!(loaded.values, defaults);
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
 }
 
 /// What every accepted manifest promises.
@@ -85,7 +142,7 @@ fn check_manifest(manifest: &Manifest) {
             "{host:?}"
         );
         assert!(
-            net::plan(&manifest.network, &request_to(host, false), None).is_ok(),
+            net::plan(&manifest.network, &request_to(host, SecretRef::None), &[]).is_ok(),
             "{host:?}"
         );
     }
@@ -116,9 +173,11 @@ fn check_manifest(manifest: &Manifest) {
         for (at, host) in spec.hosts.iter().enumerate() {
             assert!(manifest.network.contains(host), "{host:?}");
             assert!(!spec.hosts[..at].contains(host), "a token server twice");
-            assert!(net::plan(&manifest.network, &request_to(host, true), Some(rule)).is_ok());
+            let request = request_to(host, SecretRef::Main);
+            assert!(net::plan(&manifest.network, &request, &[(SecretRef::Main, rule)]).is_ok());
         }
     }
+    check_settings(manifest);
     // Channels: few, named like plugins, each once, with a description.
     assert!(manifest.channels.len() <= manifest::MAX_CHANNELS);
     for (at, def) in manifest.channels.iter().enumerate() {
@@ -222,6 +281,17 @@ pub fn plugin_manifest(data: &[u8]) {
         for right in &manifest.rights {
             assert_eq!(Right::from_id(right.id()), Some(*right));
         }
+        // The text read as a values file for its own fields: every field that is not a secret
+        // gets a valid value, and nothing else.
+        use crate::plugin::settings;
+        let loaded = settings::parse_values(text, &manifest.settings);
+        for def in &manifest.settings {
+            match loaded.values.0.get(&def.key) {
+                Some(value) => assert_eq!(settings::validate(def, value), Ok(())),
+                None => assert!(def.is_secret()),
+            }
+        }
+        assert!(loaded.values.0.len() <= manifest.settings.len());
     }
 }
 
@@ -239,10 +309,23 @@ pub fn plugin_fetch(data: &[u8]) {
         net::parse_host_entry("x.test:8443").expect("a host"),
     ];
     let token_hosts = [approved[0].clone()];
-    let rule = TokenRule {
-        header: "Authorization",
-        hosts: &token_hosts,
-    };
+    let ticket_hosts = [approved[1].clone()];
+    let rules = [
+        (
+            SecretRef::Main,
+            TokenRule {
+                header: "Authorization",
+                hosts: &token_hosts,
+            },
+        ),
+        (
+            SecretRef::Setting("ticket".into()),
+            TokenRule {
+                header: "X-Ticket",
+                hosts: &ticket_hosts,
+            },
+        ),
+    ];
     let Ok(Some(fetch)) = api::parse_fetch(data) else {
         return;
     };
@@ -253,7 +336,7 @@ pub fn plugin_fetch(data: &[u8]) {
     for (at, raw) in fetch.requests.iter().enumerate() {
         assert!(valid_name(&raw.id), "{:?}", raw.id);
         assert!(!fetch.requests[..at].iter().any(|known| known.id == raw.id));
-        let Ok(plan) = net::plan(&approved, raw, Some(rule)) else {
+        let Ok(plan) = net::plan(&approved, raw, &rules) else {
             continue;
         };
         let url = plan.url();
@@ -286,7 +369,10 @@ pub fn plugin_fetch(data: &[u8]) {
                     | "if-none-match"
                     | "if-modified-since"
             ) || (name.starts_with("x-") && name.len() > 2);
-            assert!(allowed && name != "authorization", "{name:?}");
+            assert!(
+                allowed && name != "authorization" && name != "x-ticket",
+                "{name:?}"
+            );
             assert_eq!(*name, name.to_ascii_lowercase());
             assert!(value.len() <= net::MAX_HEADER_VALUE);
             assert!(
@@ -295,8 +381,13 @@ pub fn plugin_fetch(data: &[u8]) {
             );
             assert!(!plan.headers[..at].iter().any(|(known, _)| known == name));
         }
-        if plan.secret {
-            assert!(token_hosts.contains(&plan.host), "{url}");
+        match &plan.secret {
+            SecretRef::None => {}
+            SecretRef::Main => assert!(token_hosts.contains(&plan.host), "{url}"),
+            SecretRef::Setting(key) => {
+                assert_eq!(key, "ticket");
+                assert!(ticket_hosts.contains(&plan.host), "{url}");
+            }
         }
     }
 }

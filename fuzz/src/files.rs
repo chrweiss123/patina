@@ -10,6 +10,7 @@ use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
 use crate::layouts;
+use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::Right;
 use crate::policy::{self, PluginAccess, Policy, Server};
 use crate::schemes::CUSTOM_PREFIX;
@@ -368,4 +369,53 @@ pub fn policy_toml(data: &[u8]) {
     }
     assert!(!strict.automatic_allowed() && !strict.plugin_rules_allowed());
     assert!(!strict.update_checks_allowed() && strict.updater_notice_only());
+    // Plugin repositories: the strictest settings allow none; every repository the policy sets
+    // has a normalized address and a key, is there once and passes the policy's own check.
+    assert!(!strict.repos_allowed() && !strict.official_repo_allowed());
+    assert!(!strict.user_repos_allowed());
+    if !policy.plugins_allowed() {
+        assert!(
+            !policy.repos_allowed(),
+            "plugins are off, repositories are not"
+        );
+    }
+    let repos = &policy.repos;
+    assert!(repos.repos.len() <= policy::MAX_POLICY_REPOS);
+    for (at, entry) in repos.repos.iter().enumerate() {
+        let url = repo::RepoUrl::parse(&entry.url).expect("a valid address");
+        assert_eq!(url.as_str(), entry.url);
+        assert!(repo::key_ok(&entry.key), "{:?}", entry.key);
+        assert!(repo::one_line(&entry.name, repo::MAX_REPO_NAME));
+        assert!(!repos.repos[..at].iter().any(|other| other.url == entry.url));
+        assert_eq!(
+            policy
+                .check_repo(RepoOrigin::Policy, &entry.url, &entry.key)
+                .is_ok(),
+            policy.repos_allowed()
+        );
+        assert!(strict
+            .check_repo(RepoOrigin::Policy, &entry.url, &entry.key)
+            .is_err());
+    }
+    if let Some(keys) = &repos.allowed_keys {
+        for key in keys {
+            assert!(repo::key_ok(key), "{key:?}");
+            assert_eq!(
+                policy
+                    .check_repo(RepoOrigin::User, "https://u.example/", key)
+                    .is_ok(),
+                policy.user_repos_allowed()
+            );
+        }
+    }
+    for key in KEYS {
+        assert!(strict
+            .check_repo(RepoOrigin::User, "https://u.example/", key)
+            .is_err());
+        if policy.user_repos_allowed() && repos.allowed_keys.is_none() {
+            assert!(policy
+                .check_repo(RepoOrigin::User, "https://u.example/", key)
+                .is_ok());
+        }
+    }
 }
