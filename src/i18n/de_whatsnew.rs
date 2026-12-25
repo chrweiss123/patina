@@ -13,6 +13,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Hinweise zu den Versionen sind auf Englisch.",
     ),
     ("scroll", "scrollen"),
+    ("Highlights", "Das Wichtigste"),
     ("Added", "Hinzugefügt"),
     ("Changed", "Geändert"),
     ("Deprecated", "Veraltet"),
