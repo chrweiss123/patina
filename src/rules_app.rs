@@ -42,6 +42,8 @@ const MAX_SHOWN_COMMAND_CHARS: usize = 80;
 pub(crate) struct RulesState {
     pub(crate) engine: Engine,
     pub(crate) runtime: Runtime,
+    /// The rule log on disk (`rules.log`), shown on the Rules page.
+    pub(crate) log_file: crate::rulelog::RuleLog,
     queue: Vec<Queued>,
     /// Commands that ran without asking (pane, command), for the tests.
     #[cfg(test)]
@@ -103,6 +105,7 @@ impl RulesState {
     pub(crate) fn new(set: &RuleSet) -> Self {
         Self {
             engine: Engine::build(set, build_options()),
+            log_file: crate::rulelog::RuleLog::open(crate::logging::state_dir().as_deref()),
             ..Self::default()
         }
     }
@@ -197,9 +200,11 @@ impl App {
         }
     }
 
-    /// One line of the rule log.
+    /// One line of the rule log (memory and `rules.log`); the Rules page shows it at once.
     pub(crate) fn rule_record(&mut self, fired: Fired) {
+        self.rules.log_file.push(&fired);
         self.rules.runtime.record(fired);
+        self.rules_page_refresh();
     }
 
     fn rule_line(

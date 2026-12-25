@@ -155,10 +155,6 @@ pub struct Policy {
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "the rule engine and its editor (Part A) lock their switches with these"
-)]
 pub enum Locked {
     /// General: "Check for updates automatically" (held off with `mode = "off"`).
     CheckUpdates,

@@ -1,0 +1,815 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The form of the rule editor (Settings → Rules) and its dry run. Plain data and logic, no
+//! window: the page (`settings_rules.rs`) draws it.
+//!
+//! The form keeps every field as typed, also those of the other triggers and actions, so that
+//! switching back and forth loses nothing; [`Form::to_spec`] takes only the fields of the chosen
+//! kinds. The engine's own check (`rules::check`) decides what is valid; the form adds only the
+//! unique name. The dry run compiles the rule and tests it against one finished command block:
+//! it shows what would happen and does nothing (nothing is run, typed, counted, marked or logged).
+
+use crate::cleantext::{one_line_max, same_name};
+use crate::i18n::{fill, tr};
+use crate::rules::engine::{self, Event, Facts, Trigger};
+use crate::rules::gate::{self, Gate, Why};
+use crate::rules::template::{self, Part};
+use crate::rules::{
+    check, ActionKind, ConnEvent, MarkTarget, Origin, PaneKind, Spec, TriggerKind,
+    DEFAULT_COOLDOWN_SECS,
+};
+use crate::snippet_scope::split_list;
+
+/// Longest pattern or command shown in a summary, in characters.
+const SUMMARY_CHARS: usize = 40;
+/// Longest match shown by the dry run, in characters.
+const MATCH_CHARS: usize = 120;
+
+/// The fields of the form, as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Form {
+    pub name: String,
+    pub trigger: TriggerKind,
+    pub pattern: String,
+    pub regex: bool,
+    pub ignore_case: bool,
+    pub exit: String,
+    pub command_match: String,
+    pub event: ConnEvent,
+    pub channel: String,
+    pub panes: PaneKind,
+    /// Comma-separated host patterns.
+    pub hosts: String,
+    /// Comma-separated tab group names.
+    pub groups: String,
+    pub action: ActionKind,
+    pub message: String,
+    pub mark: MarkTarget,
+    pub command: String,
+    pub snippet: String,
+    pub plugin: String,
+    pub automatic: bool,
+    pub cooldown: String,
+    /// Kept from the rule being edited.
+    pub enabled: bool,
+    pub origin: Origin,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            trigger: TriggerKind::Output,
+            pattern: String::new(),
+            regex: false,
+            ignore_case: false,
+            exit: String::new(),
+            command_match: String::new(),
+            event: ConnEvent::Opened,
+            channel: String::new(),
+            panes: PaneKind::All,
+            hosts: String::new(),
+            groups: String::new(),
+            action: ActionKind::Notice,
+            message: String::new(),
+            mark: MarkTarget::Block,
+            command: String::new(),
+            snippet: String::new(),
+            plugin: String::new(),
+            automatic: false,
+            cooldown: DEFAULT_COOLDOWN_SECS.to_string(),
+            enabled: true,
+            origin: Origin::User,
+        }
+    }
+}
+
+impl Form {
+    /// The form of an existing rule. Values the form cannot show (an unknown trigger, action or
+    /// pane kind) fall back to the defaults.
+    pub fn from_spec(spec: &Spec) -> Self {
+        let defaults = Form::default();
+        Self {
+            name: spec.name.clone(),
+            trigger: spec.trigger_kind().unwrap_or(defaults.trigger),
+            pattern: spec.pattern.clone(),
+            regex: spec.regex,
+            ignore_case: spec.ignore_case,
+            exit: spec.exit.clone(),
+            command_match: spec.command_match.clone(),
+            event: ConnEvent::from_id(&spec.event).unwrap_or(defaults.event),
+            channel: spec.channel.clone(),
+            panes: spec.pane_kind().unwrap_or(defaults.panes),
+            hosts: spec.hosts.join(", "),
+            groups: spec.groups.join(", "),
+            action: spec.action_kind().unwrap_or(defaults.action),
+            message: spec.message.clone(),
+            mark: MarkTarget::from_id(&spec.mark).unwrap_or(defaults.mark),
+            command: spec.command.clone(),
+            snippet: spec.snippet.clone(),
+            plugin: spec.plugin.clone(),
+            automatic: spec.automatic,
+            cooldown: spec.cooldown.to_string(),
+            enabled: spec.enabled,
+            origin: spec.origin.clone(),
+        }
+    }
+
+    /// Whether the command has a `{{placeholder}}` (such a command never runs without asking).
+    pub fn has_placeholders(&self) -> bool {
+        !crate::snippets::placeholders(&self.command).is_empty()
+    }
+
+    /// Whether "Run without asking" can be chosen for this rule.
+    pub fn automatic_possible(&self) -> bool {
+        self.action == ActionKind::Run && !self.has_placeholders()
+    }
+
+    /// The rule as the form describes it: only the fields of the chosen trigger and action
+    /// (the rest is empty), not yet checked. A cooldown that is no number is an error.
+    pub fn to_spec(&self) -> Result<Spec, String> {
+        let cooldown = self
+            .cooldown
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| check::Problem::CooldownRange.message())?;
+        let trigger = self.trigger;
+        let blocks = matches!(trigger, TriggerKind::Output | TriggerKind::CommandEnd);
+        let pattern_here = matches!(trigger, TriggerKind::Output | TriggerKind::Channel);
+        let scoped = trigger != TriggerKind::Channel;
+        let action = self.action;
+        let commands = matches!(action, ActionKind::Suggest | ActionKind::Run);
+        let text = |on: bool, value: &str| if on { value.to_owned() } else { String::new() };
+        Ok(Spec {
+            name: self.name.trim().to_owned(),
+            enabled: self.enabled,
+            origin: self.origin.clone(),
+            hosts: if scoped {
+                split_list(&self.hosts)
+            } else {
+                Vec::new()
+            },
+            groups: if scoped {
+                split_list(&self.groups)
+            } else {
+                Vec::new()
+            },
+            panes: if scoped {
+                self.panes.id().to_owned()
+            } else {
+                String::new()
+            },
+            trigger: trigger.id().to_owned(),
+            pattern: text(pattern_here, &self.pattern),
+            regex: pattern_here && self.regex,
+            ignore_case: pattern_here && self.ignore_case,
+            exit: text(blocks, self.exit.trim()),
+            command_match: text(blocks, self.command_match.trim()),
+            event: text(trigger == TriggerKind::Connection, self.event.id()),
+            channel: text(trigger == TriggerKind::Channel, self.channel.trim()),
+            action: action.id().to_owned(),
+            message: text(action == ActionKind::Notice, &self.message),
+            mark: text(action == ActionKind::Mark, self.mark.id()),
+            command: text(commands, self.command.trim()),
+            snippet: text(action == ActionKind::Suggest, self.snippet.trim()),
+            plugin: text(action == ActionKind::Plugin, self.plugin.trim()),
+            automatic: self.automatic && self.automatic_possible(),
+            cooldown,
+            ..Spec::default()
+        })
+    }
+
+    /// The checked rule, or the message of its first problem. `others`: the rules there are;
+    /// `original`: the name of the rule being edited (it may keep its name).
+    pub fn validate(&self, others: &[Spec], original: Option<&str>) -> Result<Spec, String> {
+        let spec = self.to_spec()?;
+        check::check(&spec).map_err(|problem| problem.message())?;
+        let taken = others.iter().any(|other| {
+            same_name(&other.name, &spec.name)
+                && original.is_none_or(|original| !same_name(&other.name, original))
+        });
+        if taken {
+            return Err(check::Problem::NameTaken.message());
+        }
+        Ok(spec)
+    }
+}
+
+/// A shown value: one line, control and invisible characters removed, cut.
+fn shown(text: &str, max: usize) -> String {
+    one_line_max(text, max)
+}
+
+/// What the rule does, in a few words (also the "Would …" of the dry run).
+fn action_text(spec: &Spec) -> String {
+    let command = || shown(&spec.command, SUMMARY_CHARS);
+    match spec.action_kind() {
+        Some(ActionKind::Notice) => fill(
+            tr("show the notice “{text}”"),
+            &[("text", &shown(&spec.message, SUMMARY_CHARS))],
+        ),
+        Some(ActionKind::Mark) => match MarkTarget::from_id(&spec.mark) {
+            Some(MarkTarget::Pane) => tr("mark the pane").to_owned(),
+            Some(MarkTarget::Tab) => tr("mark the tab").to_owned(),
+            _ => tr("mark the block").to_owned(),
+        },
+        Some(ActionKind::HostNote) => tr("show the host note").to_owned(),
+        Some(ActionKind::Suggest) if spec.command.is_empty() => fill(
+            tr("suggest the snippet “{name}”"),
+            &[("name", &shown(&spec.snippet, SUMMARY_CHARS))],
+        ),
+        Some(ActionKind::Suggest) => fill(tr("suggest “{command}”"), &[("command", &command())]),
+        Some(ActionKind::Run) => fill(
+            tr("run “{command}” after asking"),
+            &[("command", &command())],
+        ),
+        Some(ActionKind::Plugin) => fill(
+            tr("call the plugin “{plugin}”"),
+            &[("plugin", &shown(&spec.plugin, SUMMARY_CHARS))],
+        ),
+        None => shown(&spec.action, SUMMARY_CHARS),
+    }
+}
+
+/// One line about a rule: when it fires, where, and what it does.
+pub fn summary(spec: &Spec) -> String {
+    let pattern = || shown(&spec.pattern, SUMMARY_CHARS);
+    let when = match spec.trigger_kind() {
+        Some(TriggerKind::Output) if spec.regex => fill(
+            tr("When the output matches /{pattern}/"),
+            &[("pattern", &pattern())],
+        ),
+        Some(TriggerKind::Output) => fill(
+            tr("When the output contains “{pattern}”"),
+            &[("pattern", &pattern())],
+        ),
+        Some(TriggerKind::CommandEnd) if !spec.exit.is_empty() => fill(
+            tr("When a command ends with exit code {exit}"),
+            &[("exit", &shown(&spec.exit, SUMMARY_CHARS))],
+        ),
+        Some(TriggerKind::CommandEnd) => tr("When a command ends").to_owned(),
+        Some(TriggerKind::Connection) => match ConnEvent::from_id(&spec.event) {
+            Some(ConnEvent::Closed) => tr("When an ssh connection closes").to_owned(),
+            Some(ConnEvent::Failed) => tr("When an ssh connection fails").to_owned(),
+            _ => tr("When an ssh connection opens").to_owned(),
+        },
+        Some(TriggerKind::Channel) => fill(
+            tr("When “{channel}” gets data"),
+            &[("channel", &shown(&spec.channel, SUMMARY_CHARS))],
+        ),
+        None => shown(&spec.trigger, SUMMARY_CHARS),
+    };
+    let mut text = when;
+    if spec.trigger_kind() != Some(TriggerKind::Channel) {
+        let panes = match spec.pane_kind() {
+            Some(PaneKind::Local) => tr("in local panes"),
+            Some(PaneKind::Ssh) => tr("in ssh panes"),
+            _ => tr("in all panes"),
+        };
+        text += " · ";
+        text += panes;
+        if !spec.hosts.is_empty() {
+            text += " · ";
+            text += &fill(
+                tr("on {hosts}"),
+                &[("hosts", &shown(&spec.hosts.join(", "), SUMMARY_CHARS))],
+            );
+        }
+    }
+    text += " → ";
+    text += &action_text(spec);
+    text
+}
+
+/// A finished command block to test a rule against (taken when the Rules page shows up, held
+/// only in the dialog, never logged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockInfo {
+    pub command: String,
+    /// The start of its output (as much as output rules look at); `None`: no longer readable.
+    pub output: Option<String>,
+    pub exit: Option<i32>,
+    /// Guessed without the shell integration (no exit code).
+    pub estimated: bool,
+    pub facts: Facts,
+    pub live: bool,
+    pub broadcast: bool,
+    /// How the pane is named.
+    pub pane: String,
+    /// The selected block (else the newest one).
+    pub selected: bool,
+}
+
+impl BlockInfo {
+    /// "“make” · exit 2 · web-1" for the head of the dry run.
+    pub fn label(&self) -> String {
+        let mut text = fill(
+            tr("“{command}”"),
+            &[("command", &shown(&self.command, SUMMARY_CHARS))],
+        );
+        if let Some(exit) = self.exit {
+            text += " · ";
+            text += &fill(tr("exit {code}"), &[("code", &exit.to_string())]);
+        }
+        text += " · ";
+        text += &shown(&self.pane, SUMMARY_CHARS);
+        text
+    }
+}
+
+/// What the dry run needs to know about automatic runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DryEnv {
+    pub automatic: bool,
+    pub paused: bool,
+    pub policy_allows: bool,
+    pub allow: Vec<String>,
+}
+
+/// The result of a dry run, ready to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DryRun {
+    /// Whether the rule fires for the block.
+    pub fires: bool,
+    /// What was found (or why nothing fires).
+    pub verdict: String,
+    /// The placeholders of the command with the values they would get (quoted).
+    pub values: Vec<(String, String)>,
+    /// What the rule would do.
+    pub would: Option<String>,
+    /// The command as it would be typed, in pieces: `true` for a value from the event.
+    pub command: Vec<(String, bool)>,
+    /// Further lines (live host, automatic).
+    pub notes: Vec<String>,
+}
+
+impl DryRun {
+    fn verdict(verdict: String) -> Self {
+        Self {
+            fires: false,
+            verdict,
+            values: Vec::new(),
+            would: None,
+            command: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+}
+
+/// Tests the checked rule `spec` against `block`: whether it fires, with which values and what it
+/// would do. Pure: nothing happens. Rate limits, the cooldown and the loop protection are left
+/// out.
+pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
+    let rule = match check::compile(spec) {
+        Ok(rule) => rule,
+        Err(problem) => return DryRun::verdict(problem.message()),
+    };
+    if matches!(
+        rule.trigger,
+        Trigger::Connection { .. } | Trigger::Channel { .. }
+    ) {
+        return DryRun::verdict(
+            tr("Connection and plugin channel rules cannot be tested against a command block.")
+                .to_owned(),
+        );
+    }
+    if !engine::in_scope(&rule, &block.facts) {
+        return DryRun::verdict(tr("The rule does not apply to this pane.").to_owned());
+    }
+    let event = Event::CommandEnd {
+        command: &block.command,
+        exit: block.exit,
+        output: block.output.as_deref(),
+    };
+    let Some(values) = engine::dry_run(&rule, &block.facts, &event) else {
+        let reason = if matches!(rule.trigger, Trigger::Output { .. }) && block.output.is_none() {
+            tr("No match: the output of this block can no longer be read.")
+        } else {
+            tr("No match.")
+        };
+        return DryRun::verdict(reason.to_owned());
+    };
+    let verdict = match values.0.get("match") {
+        Some(found) => fill(
+            tr("Match: “{text}”"),
+            &[("text", &shown(found, MATCH_CHARS))],
+        ),
+        None => tr("The rule fires for this block.").to_owned(),
+    };
+    let mut out = DryRun {
+        fires: true,
+        verdict,
+        values: Vec::new(),
+        would: Some(fill(
+            tr("Would: {action}"),
+            &[("action", &action_text(spec))],
+        )),
+        command: Vec::new(),
+        notes: Vec::new(),
+    };
+    let commands = matches!(
+        spec.action_kind(),
+        Some(ActionKind::Suggest | ActionKind::Run)
+    ) && !spec.command.is_empty();
+    if !commands {
+        return out;
+    }
+    for name in crate::snippets::placeholders(&spec.command) {
+        if let Some(value) = values.0.get(&name) {
+            let quoted = template::shell_quote(&template::clean_value(value).0);
+            out.values.push((name, shown(&quoted, MATCH_CHARS)));
+        }
+    }
+    let rendered = match template::render(&spec.command, &values) {
+        Ok(rendered) => rendered,
+        Err(_) => {
+            out.notes
+                .push(tr("The command cannot be built from these values.").to_owned());
+            return out;
+        }
+    };
+    out.command = rendered
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => (text.clone(), false),
+            Part::Value { quoted, .. } => (quoted.clone(), true),
+        })
+        .collect();
+    if spec.action_kind() != Some(ActionKind::Run) {
+        return out;
+    }
+    if block.live {
+        out.notes
+            .push(tr("The pane is a live host: the live warning applies as well.").to_owned());
+    }
+    let decision = gate::gate(&gate::Inputs {
+        global_on: env.automatic,
+        paused: env.paused,
+        policy_allows: env.policy_allows,
+        rule_allows: spec.automatic,
+        has_placeholders: rendered
+            .parts
+            .iter()
+            .any(|part| matches!(part, Part::Value { .. })),
+        command: &rendered.command,
+        allow: &env.allow,
+        live: block.live,
+        broadcast: block.broadcast,
+        depth: 0,
+        budget_left: true,
+    });
+    out.notes.push(match decision {
+        Gate::Run => tr("Would run without asking.").to_owned(),
+        Gate::Ask(Why::NotInRule) => tr("Would ask before running.").to_owned(),
+        Gate::Ask(why) => fill(
+            tr("Would ask before running: {reason}"),
+            &[("reason", why.message())],
+        ),
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(edit: impl FnOnce(&mut Form)) -> Form {
+        let mut form = Form {
+            name: "Disk full".into(),
+            pattern: "No space left".into(),
+            message: "Check the disk".into(),
+            ..Form::default()
+        };
+        edit(&mut form);
+        form
+    }
+
+    #[test]
+    fn every_kind_round_trips_through_the_form() {
+        for trigger in TriggerKind::ALL {
+            for action in ActionKind::ALL {
+                let mut f = form(|f| {
+                    f.trigger = *trigger;
+                    f.action = *action;
+                    f.event = ConnEvent::Failed;
+                    f.channel = "mon.alerts".into();
+                    f.mark = MarkTarget::Pane;
+                    f.command = "df -h".into();
+                    f.plugin = "mon".into();
+                    f.exit = "!=0".into();
+                    f.command_match = "make*".into();
+                    f.hosts = "web-*, db1".into();
+                    f.panes = PaneKind::Ssh;
+                });
+                if *trigger == TriggerKind::CommandEnd {
+                    f.pattern.clear();
+                }
+                let Ok(spec) = f.validate(&[], None) else {
+                    continue;
+                };
+                let back = Form::from_spec(&spec);
+                assert_eq!(back.to_spec(), Ok(spec.clone()), "{trigger:?} {action:?}");
+                assert_eq!(back.trigger, *trigger);
+                assert_eq!(back.action, *action);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_fields_of_the_chosen_kinds_are_taken() {
+        let f = form(|f| {
+            f.trigger = TriggerKind::CommandEnd;
+            f.exit = " !=0 ".into();
+            f.event = ConnEvent::Closed;
+            f.channel = "a.b".into();
+            f.command = "df".into();
+        });
+        let spec = f.validate(&[], None).unwrap();
+        assert_eq!(spec.pattern, "");
+        assert_eq!(spec.exit, "!=0");
+        assert_eq!(spec.event, "");
+        assert_eq!(spec.channel, "");
+        assert_eq!(spec.command, "");
+        assert_eq!(spec.message, "Check the disk");
+        // Switching back keeps what was typed.
+        let back = Form {
+            trigger: TriggerKind::Output,
+            ..f
+        };
+        assert_eq!(back.to_spec().unwrap().pattern, "No space left");
+        // A channel rule has no scope.
+        let channel = form(|f| {
+            f.trigger = TriggerKind::Channel;
+            f.channel = "mon.alerts".into();
+            f.hosts = "web-*".into();
+            f.panes = PaneKind::Local;
+        });
+        let spec = channel.validate(&[], None).unwrap();
+        assert!(spec.hosts.is_empty() && spec.panes.is_empty());
+    }
+
+    #[test]
+    fn the_engine_check_and_the_unique_name_give_the_messages() {
+        let others = vec![form(|_| {}).to_spec().unwrap()];
+        let taken = form(|f| f.name = "DISK FULL".into());
+        assert_eq!(
+            taken.validate(&others, None),
+            Err(check::Problem::NameTaken.message())
+        );
+        assert!(taken.validate(&others, Some("disk full")).is_ok());
+        let cases: Vec<(Form, check::Problem)> = vec![
+            (form(|f| f.name = " ".into()), check::Problem::NameMissing),
+            (form(|f| f.pattern.clear()), check::Problem::PatternMissing),
+            (
+                form(|f| {
+                    f.pattern = "(".into();
+                    f.regex = true;
+                }),
+                check::Problem::RegexInvalid(String::new()),
+            ),
+            (form(|f| f.exit = "x".into()), check::Problem::ExitInvalid),
+            (form(|f| f.message.clear()), check::Problem::MessageMissing),
+            (
+                form(|f| {
+                    f.action = ActionKind::Run;
+                    f.command = "echo {{nope}}".into();
+                }),
+                check::Problem::PlaceholderUnknown("nope".into()),
+            ),
+            (
+                form(|f| {
+                    f.trigger = TriggerKind::Connection;
+                    f.pattern.clear();
+                    f.panes = PaneKind::Local;
+                }),
+                check::Problem::PanesNotHere,
+            ),
+        ];
+        for (f, problem) in cases {
+            let err = f.validate(&[], None).unwrap_err();
+            if let check::Problem::RegexInvalid(_) = problem {
+                assert!(
+                    err.starts_with("The regular expression is not valid"),
+                    "{err}"
+                );
+            } else {
+                assert_eq!(err, problem.message());
+            }
+        }
+        let bad_cooldown = form(|f| f.cooldown = "soon".into());
+        assert_eq!(
+            bad_cooldown.validate(&[], None),
+            Err(check::Problem::CooldownRange.message())
+        );
+    }
+
+    #[test]
+    fn automatic_only_for_run_without_placeholders() {
+        let run = form(|f| {
+            f.action = ActionKind::Run;
+            f.command = "systemctl restart nginx".into();
+            f.automatic = true;
+            f.cooldown = "60".into();
+        });
+        assert!(run.validate(&[], None).unwrap().automatic);
+        let with_value = Form {
+            command: "echo {{host}}".into(),
+            ..run.clone()
+        };
+        assert!(!with_value.automatic_possible());
+        assert!(!with_value.validate(&[], None).unwrap().automatic);
+        let suggest = Form {
+            action: ActionKind::Suggest,
+            ..run.clone()
+        };
+        assert!(!suggest.validate(&[], None).unwrap().automatic);
+        let short = Form {
+            cooldown: "10".into(),
+            ..run
+        };
+        assert_eq!(
+            short.validate(&[], None),
+            Err(check::Problem::AutomaticCooldown.message())
+        );
+    }
+
+    #[test]
+    fn summaries_are_short_and_clean() {
+        let spec = form(|f| {
+            f.pattern = format!("disk\u{202E}full{}", "x".repeat(100));
+            f.hosts = "web-*".into();
+            f.panes = PaneKind::Ssh;
+        })
+        .to_spec()
+        .unwrap();
+        let text = summary(&spec);
+        assert!(
+            text.starts_with("When the output contains “diskfullxxx"),
+            "{text}"
+        );
+        assert!(!text.contains('\u{202E}'));
+        assert!(text.contains(" · in ssh panes · on web-* → show the notice “Check the disk”"));
+        let run = form(|f| {
+            f.trigger = TriggerKind::CommandEnd;
+            f.pattern.clear();
+            f.exit = "!=0".into();
+            f.action = ActionKind::Run;
+            f.command = "make clean\nrm -rf /".into();
+        })
+        .to_spec()
+        .unwrap();
+        let text = summary(&run);
+        assert!(text.starts_with(
+            "When a command ends with exit code !=0 · in all panes → run “make clean"
+        ));
+        assert!(!text.contains('\n'));
+    }
+
+    fn block(output: &str) -> BlockInfo {
+        BlockInfo {
+            command: "systemctl status nginx".into(),
+            output: Some(output.into()),
+            exit: Some(3),
+            estimated: false,
+            facts: Facts {
+                hosts: vec!["web-1".into()],
+                user: Some("ops".into()),
+                group: None,
+                ssh: true,
+            },
+            live: false,
+            broadcast: false,
+            pane: "web-1".into(),
+            selected: true,
+        }
+    }
+
+    fn env() -> DryEnv {
+        DryEnv {
+            automatic: true,
+            paused: false,
+            policy_allows: true,
+            allow: vec!["systemctl restart nginx".into()],
+        }
+    }
+
+    #[test]
+    fn the_dry_run_shows_the_match_the_values_and_the_command() {
+        let spec = form(|f| {
+            f.pattern = r"unit (\S+) failed".into();
+            f.regex = true;
+            f.action = ActionKind::Suggest;
+            f.command = "systemctl restart {{g1}} {{host}}".into();
+        })
+        .validate(&[], None)
+        .unwrap();
+        let dry = dry_run(&spec, &block("x\nunit it's failed\n"), &env());
+        assert!(dry.fires);
+        assert_eq!(dry.verdict, "Match: “unit it's failed”");
+        assert_eq!(
+            dry.values,
+            [
+                ("g1".to_owned(), "'it'\\''s'".to_owned()),
+                ("host".to_owned(), "'web-1'".to_owned())
+            ]
+        );
+        assert_eq!(
+            dry.command,
+            [
+                ("systemctl restart ".to_owned(), false),
+                ("'it'\\''s'".to_owned(), true),
+                (" ".to_owned(), false),
+                ("'web-1'".to_owned(), true),
+            ]
+        );
+        assert!(dry.notes.is_empty(), "suggest never runs: {:?}", dry.notes);
+        let none = dry_run(&spec, &block("all fine"), &env());
+        assert!(!none.fires);
+        assert_eq!(none.verdict, "No match.");
+    }
+
+    #[test]
+    fn the_dry_run_says_what_automatic_would_do() {
+        let run = form(|f| {
+            f.pattern = "failed".into();
+            f.action = ActionKind::Run;
+            f.command = "systemctl restart nginx".into();
+            f.automatic = true;
+            f.cooldown = "60".into();
+        })
+        .validate(&[], None)
+        .unwrap();
+        let notes = |block: &BlockInfo, env: &DryEnv| dry_run(&run, block, env).notes;
+        assert_eq!(
+            notes(&block("failed"), &env()),
+            ["Would run without asking."]
+        );
+        let mut live = block("failed");
+        live.live = true;
+        assert_eq!(
+            notes(&live, &env()),
+            [
+                "The pane is a live host: the live warning applies as well.",
+                "Would ask before running: The pane is a live host."
+            ]
+        );
+        let mut broadcast = block("failed");
+        broadcast.broadcast = true;
+        assert_eq!(
+            notes(&broadcast, &env()),
+            ["Would ask before running: The pane is part of a broadcast."]
+        );
+        let off = DryEnv {
+            automatic: false,
+            ..env()
+        };
+        assert_eq!(
+            notes(&block("failed"), &off),
+            ["Would ask before running: Automatic is switched off."]
+        );
+        let asking = Spec {
+            automatic: false,
+            ..run.clone()
+        };
+        assert_eq!(
+            dry_run(&asking, &block("failed"), &env()).notes,
+            ["Would ask before running."]
+        );
+    }
+
+    #[test]
+    fn the_dry_run_checks_the_scope_and_the_kind() {
+        let local = form(|f| f.panes = PaneKind::Local)
+            .validate(&[], None)
+            .unwrap();
+        let dry = dry_run(&local, &block("No space left"), &env());
+        assert_eq!(dry.verdict, "The rule does not apply to this pane.");
+        let connection = form(|f| {
+            f.trigger = TriggerKind::Connection;
+            f.pattern.clear();
+        })
+        .validate(&[], None)
+        .unwrap();
+        assert!(!dry_run(&connection, &block(""), &env()).fires);
+        let mut gone = block("");
+        gone.output = None;
+        let plain = form(|_| {}).validate(&[], None).unwrap();
+        assert_eq!(
+            dry_run(&plain, &gone, &env()).verdict,
+            "No match: the output of this block can no longer be read."
+        );
+        let dry = dry_run(&plain, &block("No space left on device"), &env());
+        assert_eq!(
+            dry.would.as_deref(),
+            Some("Would: show the notice “Check the disk”")
+        );
+        assert!(block("x")
+            .label()
+            .starts_with("“systemctl status nginx” · exit 3 · web-1"));
+    }
+
+    #[test]
+    fn the_texts_are_translated() {
+        crate::i18n::tests::assert_translated(include_str!("rule_form.rs"));
+    }
+}

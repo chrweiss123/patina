@@ -1244,6 +1244,41 @@ pub(crate) fn profile_scheme_pick<'a>(
     )
 }
 
+/// A pick list of `options` (value, text) for any page message; the arrow keys choose the
+/// previous or next option like the stepper does.
+pub(crate) fn choice_pick<'a, T: Copy + PartialEq + 'static>(
+    options: Vec<(T, String)>,
+    selected: T,
+    on: impl Fn(T) -> Message + 'a,
+    width: f32,
+) -> Element<'a, Message> {
+    let choices: Vec<Choice<T>> = options
+        .into_iter()
+        .map(|(value, label)| Choice { value, label })
+        .collect();
+    let position = choices
+        .iter()
+        .position(|choice| choice.value == selected)
+        .unwrap_or(0);
+    let previous = position
+        .checked_sub(1)
+        .and_then(|index| choices.get(index))
+        .map(|choice| on(choice.value));
+    let next = choices.get(position + 1).map(|choice| on(choice.value));
+    let current = choices.get(position).cloned();
+    let list = pick_list(choices, current, move |choice: Choice<T>| on(choice.value))
+        .width(Length::Fixed(dim::scaled(width)))
+        .text_size(dim::font_ui())
+        .padding([dim::scaled(8.0), dim::space_l()])
+        .style(pick_style)
+        .menu_style(pick_menu_style);
+    focus::control(
+        list,
+        Spec::adjust(previous, next),
+        dim::radius_button_large(),
+    )
+}
+
 /// The cards, three to a row; the arrow keys walk through them in reading order.
 fn scheme_grid<'a>(group: u32, current: SchemeSetting) -> Element<'a, Message> {
     let choices = scheme_choices();

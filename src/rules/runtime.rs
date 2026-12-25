@@ -184,10 +184,6 @@ impl Runtime {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the rule editor shows the statistics")
-    )]
     pub fn stats(&self, rule: &str) -> Option<&Stats> {
         self.stats.get(rule)
     }
