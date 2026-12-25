@@ -216,8 +216,11 @@ pub const ENTRIES: &[Entry] = &[
     .keywords(&["history", "verlauf", "clear"]),
     part(Terminal, "Evidence log").keywords(&["recording", "aufzeichnung", "protokoll"]),
     row(Terminal, Some("Evidence log"), "Folder for evidence logs")
-        .keywords(&["recording", "aufzeichnung"]),
-    row(Terminal, Some("Evidence log"), "Delete evidence logs after").keywords(&["retention"]),
+        .keywords(&["recording", "aufzeichnung"])
+        .advanced(),
+    row(Terminal, Some("Evidence log"), "Delete evidence logs after")
+        .keywords(&["retention"])
+        .advanced(),
     row(
         Terminal,
         Some("Evidence log"),

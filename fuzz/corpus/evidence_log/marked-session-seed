@@ -1,0 +1,21 @@
+# Patina evidence log 1
+# Started: 2026-12-25T09:59:58.000Z
+# Pane: web-1
+# Host: db-live-1.example.com
+# User: root
+# Patina: 0.13.0
+2026-12-25T10:00:00.500Z | Welcome to db-live-1
+2026-12-25T10:00:01.123Z $ for i in 1 2; do
+2026-12-25T10:00:01.123Z > echo "$i ```"; done
+2026-12-25T10:00:01.130Z | 1 ```
+2026-12-25T10:00:01.131Z | 2 ```
+2026-12-25T10:00:01.131Z + continued	line
+2026-12-25T10:00:01.300Z = 0 177
+2026-12-25T10:00:09.500Z @ host db-live-2
+2026-12-25T10:00:09.500Z @ user admin
+2026-12-25T10:00:10.000Z $ mysql -u admin -pS3cret db
+2026-12-25T10:00:15.000Z ! input at a password prompt not recorded
+2026-12-25T10:00:16.000Z | ERROR 1045 from 10.0.0.12
+2026-12-25T10:00:16.100Z = 1 6100
+2026-12-25T10:00:20.000Z ! full-screen program: output not recorded
+# Ended: 2026-12-25T10:01:00.000Z

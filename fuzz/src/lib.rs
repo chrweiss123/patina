@@ -147,6 +147,7 @@ pub(crate) use patina::*;
 mod blocks_marks;
 mod broadcasting;
 mod editor_input;
+mod evidence_files;
 mod export;
 mod files;
 mod images;
@@ -160,6 +161,7 @@ mod tunnel_files;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use editor_input::editor_input;
+pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
     config_toml, hosts_toml, layouts_toml, policy_toml, session_json, snippets_toml, theme_file,

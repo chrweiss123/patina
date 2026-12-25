@@ -1041,10 +1041,34 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
     section(Some(tr("Groups")), rows)
 }
 
-/// The rows of the evidence log section on the Terminal page: the folder field with the
-/// default as its placeholder, what to know about the files, the retention and the automatic
-/// start (held off by the system policy's `[recording] enabled = false`).
+/// The rows of the evidence log section on the Terminal page: the way to the saved logs, the
+/// automatic start (held off by the system policy's `[recording] enabled = false`) and what
+/// exports redact. The folder and the retention are in the page's "Advanced" block
+/// ([`recording_advanced_rows`]).
 pub(crate) fn recording_rows<'a>(
+    state: &'a State,
+    settings: &'a Settings,
+) -> Vec<Element<'a, Message>> {
+    let mut rows = vec![setting(
+        tr("Saved evidence logs").to_owned(),
+        Some(
+            tr("Search, read and export the logs in the folder. The files are never changed.")
+                .to_owned(),
+        ),
+        button_of(
+            tr("Show evidence logs…"),
+            ButtonKind::Secondary,
+            Some(Message::ShowEvidenceLogs),
+        ),
+    )];
+    rows.extend(auto_hosts_rows(state, settings));
+    rows.push(redaction_rows(state, settings));
+    rows
+}
+
+/// The rarely changed rows of the evidence log ("Advanced" block of the Terminal page): the
+/// folder field with the default as its placeholder, and the retention.
+pub(crate) fn recording_advanced_rows<'a>(
     state: &'a State,
     settings: &'a Settings,
 ) -> Vec<Element<'a, Message>> {
@@ -1073,18 +1097,6 @@ pub(crate) fn recording_rows<'a>(
     } else if !crate::recorder::folder_setting_is_absolute(trimmed) {
         rows.push(error_hint(tr("Use an absolute path (or one starting with ~/); otherwise the default folder is used.").to_owned()));
     }
-    rows.push(setting(
-        tr("Saved evidence logs").to_owned(),
-        Some(
-            tr("Search, read and export the logs in the folder. The files are never changed.")
-                .to_owned(),
-        ),
-        button_of(
-            tr("Show evidence logs…"),
-            ButtonKind::Secondary,
-            Some(Message::ShowEvidenceLogs),
-        ),
-    ));
     let days = settings.recording.keep_days;
     let (down, up) = keep_days_steps(days);
     let shown = if days == 0 {
@@ -1106,9 +1118,14 @@ pub(crate) fn recording_rows<'a>(
             false,
         ),
     ));
-    rows.extend(auto_hosts_rows(state, settings));
-    rows.push(redaction_rows(state, settings));
     rows
+}
+
+/// How many options of the evidence log's "Advanced" rows differ from the default (counted
+/// on the Terminal page's "Advanced" header).
+pub(crate) fn recording_changed(settings: &Settings) -> usize {
+    usize::from(!settings.recording.folder.trim().is_empty())
+        + usize::from(settings.recording.keep_days != 0)
 }
 
 /// What exports and "Copy block as evidence" redact by default, and the own patterns.
