@@ -191,10 +191,6 @@ pub(crate) fn switch_with<'a>(
 }
 
 /// A switch the system policy holds: greyed out, shows `on`, skipped by the keyboard focus.
-#[allow(
-    dead_code,
-    reason = "used by the policy controls of the settings (stage B2, Part A)"
-)]
 pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
     focus::control(
         overlay::switch_locked(on),
@@ -204,10 +200,6 @@ pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
 }
 
 /// The hint of a row the system policy holds.
-#[allow(
-    dead_code,
-    reason = "used by the policy controls of the settings (stage B2, Part A)"
-)]
 pub(crate) fn policy_hint() -> String {
     tr("Set by the system policy.").to_owned()
 }
@@ -748,9 +740,29 @@ pub fn general<'a>(
         (LanguageSetting::English, "English".to_owned()),
         (LanguageSetting::German, "Deutsch".to_owned()),
     ];
-    let updates_hint = env.no_update.then(|| {
-        tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.").to_owned()
-    });
+    let policy = crate::policy::current();
+    let (updates_hint, updates_switch) = if policy.locked(crate::policy::Locked::CheckUpdates) {
+        (
+            Some(tr("Set by the system policy: Patina does not check for updates.").to_owned()),
+            locked_switch(false),
+        )
+    } else {
+        let hint = if env.no_update {
+            Some(
+                tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.")
+                    .to_owned(),
+            )
+        } else {
+            policy.updater_notice_only().then(|| {
+                tr("Set by the system policy: Patina shows new versions, your administrator installs them.")
+                    .to_owned()
+            })
+        };
+        (
+            hint,
+            switch(settings.general.check_updates, Change::CheckUpdates),
+        )
+    };
     page(vec![section(
         None,
         vec![
@@ -762,7 +774,7 @@ pub fn general<'a>(
             setting(
                 tr("Check for updates automatically").to_owned(),
                 updates_hint,
-                switch(settings.general.check_updates, Change::CheckUpdates),
+                updates_switch,
             ),
             update_check_row(check, env.no_update),
             setting(

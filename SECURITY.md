@@ -135,6 +135,47 @@ Patina has: code from someone else that runs inside it. They are kept small:
   without installing it or touching the installed plugins; it reports servers,
   requests, token and channels but never sends a request or reads a token.
 
+## System policy
+
+An administrator can limit Patina for every user of a machine with
+`/etc/patina/policy.toml` (see [System policy](README.md#system-policy-administrators)):
+plugins off or only those signed with listed keys (or with listed names), plugin
+rights that are never granted, the servers plugins may reach, no rule commands
+run without asking, no rules from plugins, updates only announced or not
+checked.
+
+- **Trusted file only.** The file is used only if it is a regular file owned
+  by root that only root can change, and `/`, `/etc` and `/etc/patina` are
+  owned by root and only root can change them (group and others may not
+  write: mode `& 022 == 0`, which also catches ACLs that grant writing). The
+  check walks the path through open folder handles with `O_NOFOLLOW` and
+  checks the open file, so no link and no rename in between can swap it. A
+  file that fails is ignored, with a notice: whoever can write it could write
+  a lax policy as well.
+- **Fail closed.** A trusted file that cannot be read completely (no
+  permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
+  understand gives the strictest settings (no plugins, every right denied, no
+  servers, no automatic runs, no rules from plugins, no update checks) until
+  it is fixed. A value Patina does not understand makes that one setting as
+  strict as possible; a setting it does not know (from a newer version) is
+  ignored and reported. `patina --check-policy` shows what applies and every
+  problem.
+- **Fixed path.** No environment variable or option changes the path; tests
+  use a constructor that exists only in test builds and never read `/etc`.
+  The policy is read once at start (changes apply from the next start).
+- **Enforced where it happens.** The plugin review and the install refuse a
+  plugin that is not allowed; loading skips it (a plugin allowed by its key
+  still has its signature checked with that key); every plugin action goes
+  through the rights check, which includes the policy; every plugin request is
+  checked against the allowed servers right before it would be made; the
+  update install refuses, and so does the root step that pkexec starts (it
+  reads the policy with the same check). The settings only show it (greyed
+  out, "Set by the system policy"). The user's own choices stay in their
+  files and count again when the policy allows them.
+- **Limit.** The policy binds Patina, not the user: a user can run another
+  build of Patina without it. It is a guardrail against accidents, plugins
+  and remote parties, not a sandbox against the local user.
+
 ## Other protections
 
 See also the [Security](README.md#security) section of the README.
@@ -331,7 +372,8 @@ CI runs on every push to `main`, every pull request and every release tag:
   detection, the instance socket's requests, the plugin archive, manifest,
   answers and request check, the performance meter's `/proc` and `/sys`
   readers, the text tools, host lists, the broadcast filter, the output
-  comparison and its report, the export file, the command blocks):
+  comparison and its report, the export file, the command blocks, the system
+  policy):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`.

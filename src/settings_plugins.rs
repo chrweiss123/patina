@@ -26,9 +26,10 @@ use crate::plugin::actlog::Entry;
 use crate::plugin::secret::{SecretError, SecretText};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
+use crate::policy::{self, Locked, PluginAccess};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, muted, page, path_field_padding_y, path_row,
-    section, setting, switch, switch_with,
+    button_of, confirm_row, error_hint, field_button, locked_switch, muted, page,
+    path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -158,6 +159,8 @@ pub struct Row {
     pub reads: Vec<ReadRow>,
     /// The approved ones (full names).
     pub approved_reads: BTreeSet<String>,
+    /// The system policy does not allow it: listed, never loaded, cannot be switched on.
+    pub blocked: bool,
 }
 
 /// A channel of another plugin that a plugin reads.
@@ -195,7 +198,7 @@ pub enum TokenStatus {
 
 impl Row {
     fn powerful(&self) -> bool {
-        plugin::powerful(&self.granted)
+        plugin::powerful(&allowed_rights(&self.granted))
     }
 }
 
@@ -368,7 +371,8 @@ impl State {
     }
 
     /// What the plugin of the review could do with the choices so far (the network right with
-    /// any approved server, the right to read channels with any approved channel).
+    /// any approved server, the right to read channels with any approved channel), as far as
+    /// the system policy allows it.
     fn review_effective(&self) -> BTreeSet<Right> {
         let mut rights = self.review_rights().clone();
         rights.remove(&Right::Network);
@@ -379,7 +383,7 @@ impl State {
         if !self.review_reads().is_empty() {
             rights.insert(Right::ChannelRead);
         }
-        rights
+        allowed_rights(&rights)
     }
 
     /// Whether "Install" may be pressed: a danger (unsigned, changed key) needs the box ticked.
@@ -671,6 +675,21 @@ fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element
     focus::control(item, Spec::press(Some(flipped)), radius)
 }
 
+/// The rights of `rights` the system policy does not deny.
+fn allowed_rights(rights: &BTreeSet<Right>) -> BTreeSet<Right> {
+    let policy = policy::current();
+    rights
+        .iter()
+        .copied()
+        .filter(|right| policy.right_allowed(*right))
+        .collect()
+}
+
+/// A row the system policy holds off: greyed-out switch, "Set by the system policy."
+fn locked_row<'a>(label: String) -> Element<'a, Message> {
+    setting(label, Some(policy_hint()), locked_switch(false))
+}
+
 /// Whether a right has a switch of its own: one this version can grant, except the network
 /// right and the right to read channels (they follow the servers and channels the user
 /// approves).
@@ -748,6 +767,9 @@ fn right_rows<'a>(
         .filter(|right| !(servers && **right == Right::Network) && **right != Right::ChannelRead)
         .map(|right| {
             let right = *right;
+            if switchable(right) && !policy::current().right_allowed(right) {
+                return locked_row(right.label().to_owned());
+            }
             let control: Element<'a, Message> = if switchable(right) {
                 let message = message.clone();
                 switch_with(granted.contains(&right), move |on| message(right, on))
@@ -771,7 +793,14 @@ fn host_rows<'a>(
         return Vec::new();
     }
     let mut rows = vec![sub_heading(tr("Servers it may contact"))];
+    let policy = policy::current();
     for host in hosts {
+        let allowed =
+            plugin::net::parse_host_entry(host).is_some_and(|entry| policy.host_allowed(&entry));
+        if !allowed {
+            rows.push(locked_row(host.clone()));
+            continue;
+        }
         let message = message.clone();
         let id = host.clone();
         rows.push(setting(
@@ -823,7 +852,12 @@ fn read_rows<'a>(
         return Vec::new();
     }
     let mut rows = vec![sub_heading(tr("Reads from other plugins"))];
+    let readable = policy::current().right_allowed(Right::ChannelRead);
     for read in reads {
+        if !readable {
+            rows.push(locked_row(read.channel.clone()));
+            continue;
+        }
         let message = message.clone();
         let id = read.channel.clone();
         let hint = match &read.title {
@@ -846,6 +880,7 @@ fn read_rows<'a>(
 
 /// Why the rights together make a plugin powerful.
 fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
+    let rights = &allowed_rights(rights);
     let mut rows = Vec::new();
     if !rights.contains(&Right::ScreenRead) {
         return rows;
@@ -879,11 +914,25 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
 }
 
 fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let control = if policy::current().locked(Locked::Plugins) {
+        locked_switch(false)
+    } else {
+        switch(settings.plugins.enabled, Change::PluginsEnabled)
+    };
     let mut rows = vec![setting(
         tr("Plugins").to_owned(),
         Some(tr("Plugins run in a sandbox and can only do what you allow.").to_owned()),
-        switch(settings.plugins.enabled, Change::PluginsEnabled),
+        control,
     )];
+    if state.data.off == Some(Off::Policy) || policy::current().locked(Locked::Plugins) {
+        rows.push(error_hint(
+            tr("The system policy does not allow plugins.").to_owned(),
+        ));
+    } else if let PluginAccess::Listed(_) = &policy::current().plugins {
+        rows.push(muted(
+            tr("The system policy allows only some plugins (Settings → Policy).").to_owned(),
+        ));
+    }
     if state.data.off == Some(Off::SafeMode) {
         rows.push(error_hint(
             tr("Safe mode: Patina was started with --no-plugins, no plugin runs.").to_owned(),
@@ -894,6 +943,12 @@ fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
 
 fn install_section(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
+    if policy::current().locked(Locked::Plugins) {
+        rows.push(muted(
+            tr("The system policy does not allow plugins.").to_owned(),
+        ));
+        return section(Some(tr("Install from file")), rows);
+    }
     if !state.data.available {
         rows.push(muted(
             tr("Plugins cannot be installed: there is no home folder.").to_owned(),
@@ -1140,7 +1195,14 @@ fn list_section(state: &State) -> Element<'_, Message> {
         if row.key.is_none() {
             line = line.push(overlay::pill(tr("Unsigned"), PillKind::Copper));
         }
-        line = line.push(state_pill(row));
+        if row.blocked {
+            line = line.push(overlay::pill(
+                tr("Not allowed by the system policy"),
+                PillKind::Live,
+            ));
+        } else {
+            line = line.push(state_pill(row));
+        }
         let select = msg(Msg::Select(row.name.clone()));
         let radius = dim::radius_button();
         let item = button(container(line).center_y(Length::Fill))
@@ -1151,7 +1213,11 @@ fn list_section(state: &State) -> Element<'_, Message> {
             .style(overlay::row_style(selected, radius));
         let item = focus::control(item, Spec::list_row(group, Some(select)), radius);
         let name = row.name.clone();
-        let enabled = switch_with(row.enabled, move |on| msg(Msg::Enabled(name.clone(), on)));
+        let enabled = if row.blocked {
+            locked_switch(false)
+        } else {
+            switch_with(row.enabled, move |on| msg(Msg::Enabled(name.clone(), on)))
+        };
         rows.push(
             row![item, enabled]
                 .spacing(dim::space_m())
@@ -1185,6 +1251,12 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
     if row.state == RowState::Suspended {
         rows.push(error_hint(
             tr("Stopped after repeated errors. Switch it off and on again to restart it.")
+                .to_owned(),
+        ));
+    }
+    if row.blocked {
+        rows.push(error_hint(
+            tr("The system policy does not allow this plugin (its name or signing key is not listed).")
                 .to_owned(),
         ));
     }
@@ -1495,6 +1567,7 @@ mod tests {
             publishes: Vec::new(),
             reads: Vec::new(),
             approved_reads: BTreeSet::new(),
+            blocked: false,
         }
     }
 
@@ -1986,6 +2059,51 @@ mod tests {
         }
         state.set_data(Snapshot::default());
         let _ = view(&state, &settings);
+    }
+
+    #[test]
+    fn the_page_builds_under_every_policy() {
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let mut blocked = row("b");
+        blocked.blocked = true;
+        let mut powerful = row("c");
+        powerful.granted = [Right::ScreenRead, Right::Network, Right::ChannelRead].into();
+        powerful.requested = vec![Right::ScreenRead, Right::Network, Right::ChannelRead];
+        powerful.hosts = vec!["x.test:8443".into()];
+        powerful.approved = ["x.test:8443".to_owned()].into();
+        powerful.reads = vec![read("feed.alarms", None)];
+        powerful.approved_reads = ["feed.alarms".to_owned()].into();
+        let listed = policy::Policy {
+            plugins: PluginAccess::Listed(vec![policy::AllowedPlugin {
+                name: Some("c".into()),
+                key: None,
+            }]),
+            ..policy::Policy::unrestricted()
+        };
+        let denied = policy::Policy {
+            denied_rights: [Right::ScreenRead, Right::ChannelRead].into(),
+            servers: Some(Vec::new()),
+            ..policy::Policy::unrestricted()
+        };
+        for current in [policy::Policy::strictest(), listed, denied] {
+            policy::set_policy_for_test(current);
+            let mut state = State::default();
+            for off in [None, Some(Off::Policy)] {
+                state.set_data(Snapshot {
+                    available: true,
+                    off,
+                    rows: vec![row("a"), blocked.clone(), powerful.clone()],
+                    review: network_review(&["x.test:8443"]).data.review,
+                    ..Snapshot::default()
+                });
+                for name in ["a", "b", "c"] {
+                    state.selected = Some(name.into());
+                    let _ = view(&state, &settings);
+                }
+            }
+        }
+        policy::set_policy_for_test(policy::Policy::unrestricted());
     }
 
     fn token_row(status: TokenStatus) -> Row {

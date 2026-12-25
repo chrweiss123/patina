@@ -37,6 +37,7 @@ use crate::settings_layouts;
 use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
+use crate::settings_policy;
 use crate::settings_profiles;
 use crate::settings_selections;
 use crate::settings_snippets;
@@ -76,10 +77,12 @@ pub enum Category {
     Keys,
     Plugins,
     Transfer,
+    /// Always the last page.
+    Policy,
 }
 
 impl Category {
-    pub const ALL: [Category; 12] = [
+    pub const ALL: [Category; 13] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -92,6 +95,7 @@ impl Category {
         Category::Keys,
         Category::Plugins,
         Category::Transfer,
+        Category::Policy,
     ];
 
     /// English name of the page (the translation key).
@@ -109,6 +113,7 @@ impl Category {
             Category::Keys => "Keyboard shortcuts",
             Category::Plugins => "Plugins",
             Category::Transfer => "Export & Import",
+            Category::Policy => "Policy",
         }
     }
 
@@ -132,6 +137,7 @@ impl Category {
             Category::Keys => Glyph::Keyboard,
             Category::Plugins => Glyph::Bolt,
             Category::Transfer => Glyph::Swap,
+            Category::Policy => Glyph::Shield,
         }
     }
 }
@@ -798,6 +804,7 @@ impl State {
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
                 Category::Plugins => settings_plugins::view(&self.plugins, settings),
                 Category::Transfer => settings_transfer::view(&self.transfer),
+                Category::Policy => settings_policy::view(),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {
@@ -1675,6 +1682,28 @@ mod tests {
 
     fn state() -> State {
         State::with_hosts(settings_hosts::State::with_paths(None, None))
+    }
+
+    #[test]
+    fn the_policy_page_comes_last() {
+        assert_eq!(Category::ALL.last(), Some(&Category::Policy));
+    }
+
+    #[test]
+    fn a_switch_the_policy_holds_is_skipped_by_the_focus() {
+        let settings = Settings::default();
+        let disabled = |policy: crate::policy::Policy| {
+            crate::policy::set_policy_for_test(policy);
+            let mut state = state();
+            slots_of(&mut state, Category::General, &settings)
+                .iter()
+                .filter(|slot| !slot.enabled)
+                .count()
+        };
+        let free = disabled(crate::policy::Policy::unrestricted());
+        let held = disabled(crate::policy::Policy::strictest());
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        assert_eq!(held, free + 1);
     }
 
     #[test]

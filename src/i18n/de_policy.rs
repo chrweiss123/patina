@@ -85,4 +85,79 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The system policy {path} cannot be used ({reason}). Patina uses its strictest settings until it is fixed.",
         "Die Systemrichtlinie {path} kann nicht verwendet werden ({reason}). Patina nutzt die strengsten Einstellungen, bis sie korrigiert ist.",
     ),
+    // Settings → Policy and the controls the policy holds
+    ("Policy", "Richtlinie"),
+    (
+        "No system policy is in effect. Administrators can set one in {path} (see the README).",
+        "Es gilt keine Systemrichtlinie. Die Administration kann eine in {path} festlegen (siehe README).",
+    ),
+    (
+        "Your administrator set these rules in {path}. They win over your settings and apply from the next start of Patina.",
+        "Die Administration hat diese Regeln in {path} festgelegt. Sie haben Vorrang vor deinen Einstellungen und gelten ab dem nächsten Start von Patina.",
+    ),
+    ("What applies", "Was gilt"),
+    ("Problems in the file", "Fehler in der Datei"),
+    ("Allowed", "Erlaubt"),
+    ("Not allowed", "Nicht erlaubt"),
+    ("Only these: {list}", "Nur diese: {list}"),
+    ("key …{key}", "Schlüssel …{key}"),
+    ("Any server you approve", "Jeder Server, den du freigibst"),
+    (
+        "Checked and installed by Patina",
+        "Von Patina gesucht und installiert",
+    ),
+    (
+        "Shown; your administrator installs them",
+        "Angezeigt; die Administration installiert sie",
+    ),
+    ("Not checked", "Keine Suche"),
+    ("Plugin rights never granted", "Nie gewährte Plugin-Rechte"),
+    (
+        "Servers plugins may reach",
+        "Server, die Plugins erreichen dürfen",
+    ),
+    (
+        "Run rule commands without asking",
+        "Regel-Befehle ohne Rückfrage ausführen",
+    ),
+    (
+        "Rules suggested by plugins",
+        "Von Plugins vorgeschlagene Regeln",
+    ),
+    ("Updates", "Updates"),
+    (
+        "The system policy allows only some plugins (Settings → Policy).",
+        "Die Systemrichtlinie erlaubt nur bestimmte Plugins (Einstellungen → Richtlinie).",
+    ),
+    (
+        "Not allowed by the system policy",
+        "Von der Systemrichtlinie nicht erlaubt",
+    ),
+    (
+        "Set by the system policy: Patina does not check for updates.",
+        "Durch die Systemrichtlinie festgelegt: Patina sucht nicht nach Updates.",
+    ),
+    (
+        "Set by the system policy: Patina shows new versions, your administrator installs them.",
+        "Durch die Systemrichtlinie festgelegt: Patina zeigt neue Versionen, die Administration installiert sie.",
+    ),
+    // patina --check-policy
+    ("System policy: {path}", "Systemrichtlinie: {path}"),
+    ("Status: {status}", "Status: {status}"),
+    (
+        "none, nothing is restricted",
+        "keine, nichts ist eingeschränkt",
+    ),
+    ("in effect", "in Kraft"),
+    ("ignored: {reason}", "ignoriert: {reason}"),
+    (
+        "strictest settings: {reason}",
+        "strengste Einstellungen: {reason}",
+    ),
+    ("Problems:", "Fehler:"),
+    (
+        "File: {path} (only its text is checked: not its owner, and nothing is applied)",
+        "Datei: {path} (nur der Text wird geprüft, nicht der Besitzer; nichts wird angewendet)",
+    ),
+    ("the file does not exist", "die Datei existiert nicht"),
 ];

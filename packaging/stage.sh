@@ -25,6 +25,8 @@ install -Dm644 "$root/README.md" "$dest/usr/share/doc/patina/README.md"
 install -Dm644 "$root/THIRDPARTY.md" "$dest/usr/share/doc/patina/THIRDPARTY.md"
 install -Dm644 "$root/CHANGELOG.md" "$dest/usr/share/doc/patina/CHANGELOG.md"
 install -Dm644 "$root/SECURITY.md" "$dest/usr/share/doc/patina/SECURITY.md"
+# The commented example of /etc/patina/policy.toml (no package installs a policy).
+install -Dm644 "$root/packaging/policy.example.toml" "$dest/usr/share/doc/patina/policy.example.toml"
 install -Dm644 "$root/assets/fonts/LICENSE-DejaVu.txt" "$dest/usr/share/doc/patina/LICENSE-DejaVu.txt"
 install -Dm644 "$root/assets/fonts/LICENSE-Inter.txt" "$dest/usr/share/doc/patina/LICENSE-Inter.txt"
 install -Dm644 "$root/assets/fonts/LICENSE-JetBrainsMono.txt" "$dest/usr/share/doc/patina/LICENSE-JetBrainsMono.txt"

@@ -1626,6 +1626,8 @@ impl App {
                     publishes: self.plugin_publish_rows(manifest),
                     reads: self.plugin_read_rows(manifest),
                     approved_reads: plugin.installed.grants.reads.clone(),
+                    blocked: !crate::policy::current()
+                        .plugin_allowed(plugin.name(), plugin.installed.key.as_deref()),
                 }
             })
             .collect();
