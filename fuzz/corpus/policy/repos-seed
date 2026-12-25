@@ -1,0 +1,16 @@
+version = 1
+[plugins]
+enabled = true
+[plugin_repos]
+enabled = true
+official = false
+user_repos = true
+allowed_keys = ["RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"]
+[[plugin_repo]]
+name = "Company plugins"
+url = "https://plugins.example.com/patina/"
+key = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK"
+[[plugin_repo]]
+name = "Lab"
+url = "https://lab.example:8443/repo"
+key = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
