@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The export of an evidence log (or of chosen commands of it) as Markdown or plain text,
+//! redacted as chosen, and "Copy block as evidence" for one command block of a pane.
+//! Everything here works on copies in memory.
+//!
+//! The words of the export are in the language chosen for it (the UI's at the time); the
+//! texts of the log stay as they are. The log file itself is never changed.
+
+use std::collections::BTreeMap;
+
+use super::format::{self, ContextKey, Log, LogKind, Millis, Part, Record};
+use super::redact::{Category, Options, Redactor};
+use super::Context;
+use crate::i18n::{fill, tr_in, Lang};
+
+/// Largest export put on the clipboard (a larger one can be saved to a file).
+pub const MAX_CLIPBOARD: usize = 10 << 20;
+/// Lines of the preview.
+pub const PREVIEW_LINES: usize = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Markdown,
+    Text,
+}
+
+impl Format {
+    /// The file extension of a saved export.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Markdown => "md",
+            Format::Text => "txt",
+        }
+    }
+}
+
+/// How to export.
+#[derive(Clone, Debug)]
+pub struct ExportOptions {
+    pub format: Format,
+    /// Every command and output line gets its time.
+    pub line_times: bool,
+    pub redact: Options,
+}
+
+/// What the export says about itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Meta {
+    pub version: &'static str,
+    pub language: Lang,
+}
+
+impl Meta {
+    /// This Patina, in `language`.
+    pub fn now(language: Lang) -> Meta {
+        Meta {
+            version: env!("CARGO_PKG_VERSION"),
+            language,
+        }
+    }
+}
+
+/// An export: the text, and how many places were redacted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rendered {
+    pub text: String,
+    pub counts: BTreeMap<Category, usize>,
+    /// The log was cut (too big to read whole).
+    pub cut: bool,
+}
+
+impl Rendered {
+    /// All redacted places.
+    pub fn redacted(&self) -> usize {
+        self.counts.values().sum()
+    }
+}
+
+/// `2026-12-25T10:00:01Z`: a time of the export's header and headings (UTC, seconds).
+fn second_stamp(ms: Millis) -> String {
+    let full = format::stamp(ms);
+    format!("{}Z", &full[..19])
+}
+
+/// `10:00:01.123`: the time in front of a line (`line_times`).
+fn line_time(ms: Millis) -> String {
+    format::stamp(ms)[11..23].to_owned()
+}
+
+/// `0.2 s`, `12 s`, `3 min 5 s`.
+fn duration(millis: u64, lang: Lang) -> String {
+    if millis < 10_000 {
+        let tenths = millis.div_ceil(100);
+        let text = format!("{}.{} s", tenths / 10, tenths % 10);
+        return if lang == Lang::De {
+            text.replace('.', ",")
+        } else {
+            text
+        };
+    }
+    let seconds = millis / 1000;
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min {} s", seconds / 60, seconds % 60)
+    }
+}
+
+/// The redaction of one export (one numbering for all its lines).
+struct Redaction {
+    redactor: Redactor,
+}
+
+impl Redaction {
+    fn line(&mut self, text: &str) -> String {
+        self.redactor.line(text)
+    }
+}
+
+/// The list of what was redacted: "IP addresses, tokens and passwords (7 places)".
+fn redacted_line(counts: &BTreeMap<Category, usize>, lang: Lang) -> String {
+    let total: usize = counts.values().sum();
+    if total == 0 {
+        return tr_in(lang, "Redacted: nothing").to_owned();
+    }
+    let labels: Vec<&str> = counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .map(|(category, _)| tr_in(lang, category.label()))
+        .collect();
+    fill(
+        tr_in(lang, "Redacted: {list} ({count} places)"),
+        &[("list", &labels.join(", ")), ("count", &total.to_string())],
+    )
+}
+
+/// One line of the body: the text, with its time in front when asked for.
+fn body_line(out: &mut String, at: Option<Millis>, text: &str, options: &ExportOptions) {
+    if let (true, Some(at)) = (options.line_times, at) {
+        match options.format {
+            Format::Markdown => {
+                *out += &line_time(at);
+                out.push(' ');
+            }
+            Format::Text => {
+                out.push('[');
+                *out += &format::stamp(at);
+                *out += "] ";
+            }
+        }
+    }
+    *out += text;
+    out.push('\n');
+}
+
+/// The body of a part (the lines inside its fence), and the context changes before it.
+fn part_body(
+    log: &Log,
+    part: &Part,
+    options: &ExportOptions,
+    redaction: &mut Redaction,
+    lang: Lang,
+) -> (Vec<String>, String) {
+    let mut context = Vec::new();
+    let mut body = String::new();
+    let times = log.kind == LogKind::Evidence;
+    for record in &log.records[part.records()] {
+        let at = times.then(|| record.at());
+        match record {
+            Record::Command { text, .. } => {
+                for (index, line) in text.split('\n').enumerate() {
+                    let prefix = if index == 0 { "$ " } else { "> " };
+                    let line = format!("{prefix}{}", redaction.line(line));
+                    body_line(&mut body, at, &line, options);
+                }
+            }
+            Record::Output { text, .. } => {
+                let line = redaction.line(text);
+                body_line(&mut body, at, &line, options);
+            }
+            Record::More { text, .. } => {
+                // The rest of a very long line: joined back without a line break.
+                if body.ends_with('\n') {
+                    body.pop();
+                }
+                body += &redaction.line(text);
+                body.push('\n');
+            }
+            Record::Note { text, .. } => {
+                body_line(&mut body, at, &format!("[{text}]"), options);
+            }
+            Record::Context { key, value, .. } => {
+                let value = redaction.line(value);
+                let line = match key {
+                    ContextKey::Host => {
+                        fill(tr_in(lang, "Host from here: {host}"), &[("host", &value)])
+                    }
+                    ContextKey::User => {
+                        fill(tr_in(lang, "User from here: {user}"), &[("user", &value)])
+                    }
+                    ContextKey::Pane => continue,
+                };
+                context.push(line);
+            }
+            Record::End { .. } => {}
+        }
+    }
+    (context, body)
+}
+
+/// The heading of a part: `1 · 2026-12-25T10:00:01Z · exit 0 · 0.2 s`, or
+/// `Output · 2026-12-25T10:00:09Z`.
+fn part_heading(log: &Log, part: &Part, number: usize, lang: Lang) -> String {
+    let times = log.kind == LogKind::Evidence;
+    match part {
+        Part::Block {
+            at, exit, millis, ..
+        } => {
+            let mut heading = number.to_string();
+            if times {
+                heading += " · ";
+                heading += &second_stamp(*at);
+            }
+            if let Some(code) = exit {
+                heading += " · ";
+                heading += &fill(tr_in(lang, "exit {code}"), &[("code", &code.to_string())]);
+            }
+            if let Some(ms) = millis {
+                heading += " · ";
+                heading += &duration(*ms, lang);
+            }
+            heading
+        }
+        Part::Loose { records, .. } => {
+            let mut heading = tr_in(lang, "Output").to_owned();
+            if let (true, Some(record)) = (times, log.records.get(records.start)) {
+                heading += " · ";
+                heading += &second_stamp(record.at());
+            }
+            heading
+        }
+    }
+}
+
+/// The period of the chosen parts (or of the whole log).
+fn period(log: &Log, parts: &[&Part]) -> Option<(Millis, Millis)> {
+    if log.kind == LogKind::Legacy {
+        let start = log.header.started?;
+        return Some((start, log.ended.unwrap_or(start).max(start)));
+    }
+    let mut times = parts
+        .iter()
+        .flat_map(|part| log.records[part.records()].iter().map(Record::at));
+    let first = times.next()?;
+    let (low, high) = times.fold((first, first), |(low, high), at| {
+        (low.min(at), high.max(at))
+    });
+    Some((low, high))
+}
+
+/// The export of `log`: the parts at `chosen` (indices into `format::parts`; empty: all).
+pub fn render(log: &Log, chosen: &[usize], options: &ExportOptions, meta: &Meta) -> Rendered {
+    let lang = meta.language;
+    let all = format::parts(log);
+    let parts: Vec<&Part> = if chosen.is_empty() {
+        all.iter().collect()
+    } else {
+        chosen.iter().filter_map(|index| all.get(*index)).collect()
+    };
+    // The names the log itself gives are found wherever they stand.
+    let mut redact = options.redact.clone();
+    let (hosts, users) = format::hosts_and_users(log);
+    redact.known_hosts.extend(hosts);
+    redact.known_users.extend(users);
+    let mut redaction = Redaction {
+        redactor: Redactor::new(redact),
+    };
+    // The header first: its names get the first numbers.
+    let mut text = export_header(log, &parts, &mut redaction, meta, options.format);
+    let mut body = String::new();
+    for part in &parts {
+        // Commands are numbered in the whole log (the output between them is not).
+        let number = all
+            .iter()
+            .take_while(|known| *known != *part)
+            .filter(|known| matches!(known, Part::Block { .. }))
+            .count()
+            + 1;
+        let heading = part_heading(log, part, number, lang);
+        let (context, lines) = part_body(log, part, options, &mut redaction, lang);
+        match options.format {
+            Format::Markdown => {
+                body += "\n## ";
+                body += &heading;
+                body += "\n\n";
+                for line in &context {
+                    body += "- ";
+                    body += line;
+                    body.push('\n');
+                }
+                if !lines.is_empty() {
+                    if !context.is_empty() {
+                        body.push('\n');
+                    }
+                    let hint = if matches!(part, Part::Block { .. }) {
+                        "console"
+                    } else {
+                        ""
+                    };
+                    body += &crate::copyfmt::markdown_block(&lines, hint);
+                    body.push('\n');
+                }
+            }
+            Format::Text => {
+                body += "\n== ";
+                body += &heading;
+                body += " ==\n";
+                for line in &context {
+                    body += line;
+                    body.push('\n');
+                }
+                body += &lines;
+            }
+        }
+    }
+    let counts = redaction.redactor.counts().clone();
+    if options.format == Format::Markdown {
+        text += "- ";
+    }
+    text += &redacted_line(&counts, lang);
+    text.push('\n');
+    text += &body;
+    Rendered {
+        text,
+        counts,
+        cut: log.cut,
+    }
+}
+
+/// The lines at the top: what, where, when, by which Patina (the redaction line follows).
+fn export_header(
+    log: &Log,
+    parts: &[&Part],
+    redaction: &mut Redaction,
+    meta: &Meta,
+    format: Format,
+) -> String {
+    let lang = meta.language;
+    let mut out = String::new();
+    match format {
+        Format::Markdown => {
+            out += "# ";
+            out += tr_in(lang, "Evidence");
+            out += "\n\n";
+        }
+        Format::Text => {
+            out += tr_in(lang, "Evidence");
+            out += "\n\n";
+        }
+    }
+    let bullet = if format == Format::Markdown { "- " } else { "" };
+    let mut line = |label: String| {
+        out += bullet;
+        out += &label;
+        out.push('\n');
+    };
+    let (hosts, users) = format::hosts_and_users(log);
+    let hosts: Vec<String> = hosts.iter().map(|host| redaction.line(host)).collect();
+    let users: Vec<String> = users.iter().map(|user| redaction.line(user)).collect();
+    match hosts.len() {
+        0 => {}
+        1 => line(fill(tr_in(lang, "Host: {host}"), &[("host", &hosts[0])])),
+        _ => line(fill(
+            tr_in(lang, "Hosts: {list}"),
+            &[("list", &hosts.join(", "))],
+        )),
+    }
+    match users.len() {
+        0 => {}
+        1 => line(fill(tr_in(lang, "User: {user}"), &[("user", &users[0])])),
+        _ => line(fill(
+            tr_in(lang, "Users: {list}"),
+            &[("list", &users.join(", "))],
+        )),
+    }
+    if let Some(pane) = &log.header.pane {
+        let pane = redaction.line(pane);
+        line(fill(tr_in(lang, "Pane: {name}"), &[("name", &pane)]));
+    }
+    if let Some((from, to)) = period(log, parts) {
+        let range = format!("{} – {}", second_stamp(from), second_stamp(to));
+        line(fill(
+            tr_in(lang, "Period (UTC): {period}"),
+            &[("period", &range)],
+        ));
+    }
+    match log.header.patina.as_deref() {
+        Some(recorded) if recorded != meta.version => {
+            line(fill(
+                tr_in(lang, "Recorded with Patina {version}"),
+                &[("version", recorded)],
+            ));
+            line(fill(
+                tr_in(lang, "Exported with Patina {version}"),
+                &[("version", meta.version)],
+            ));
+        }
+        _ => line(format!("Patina: {}", meta.version)),
+    }
+    out
+}
+
+/// One command block of a pane, for "Copy block as evidence".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockEvidence {
+    pub context: Context,
+    pub started: Option<Millis>,
+    pub millis: Option<u64>,
+    pub exit: Option<i32>,
+    pub command: String,
+    pub output: String,
+}
+
+/// A command block as evidence (Markdown): a short header, then the command and its output.
+pub fn block_evidence(block: &BlockEvidence, options: &ExportOptions, meta: &Meta) -> Rendered {
+    let mut log = Log {
+        kind: LogKind::Evidence,
+        header: format::Header {
+            started: block.started,
+            pane: block.context.pane.clone(),
+            host: block.context.host.clone(),
+            user: block.context.user.clone(),
+            patina: Some(meta.version.to_owned()),
+        },
+        records: Vec::new(),
+        ended: None,
+        skipped: 0,
+        cut: false,
+    };
+    let at = block.started.unwrap_or(0);
+    log.records.push(Record::Command {
+        at,
+        text: block.command.clone(),
+    });
+    for line in block.output.lines() {
+        log.records.push(Record::Output {
+            at,
+            text: format::clean_text(line),
+        });
+    }
+    log.records.push(Record::End {
+        at: at + block.millis.unwrap_or(0),
+        exit: block.exit,
+        millis: block.millis,
+    });
+    if block.started.is_none() {
+        log.kind = LogKind::Legacy;
+    }
+    let options = ExportOptions {
+        format: Format::Markdown,
+        line_times: false,
+        redact: options.redact.clone(),
+    };
+    render(&log, &[], &options, meta)
+}
+
+/// The first `lines` lines of `text` (the preview).
+pub fn preview(text: &str, lines: usize) -> (&str, bool) {
+    match text.match_indices('\n').nth(lines.saturating_sub(1)) {
+        Some((at, _)) if at + 1 < text.len() => (&text[..=at], true),
+        _ => (text, false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::evidence::format::{Header, NOTE_SECRET};
+
+    /// 2026-12-25T10:00:01.123Z
+    const AT: Millis = 1_798_192_801_123;
+
+    fn log() -> Log {
+        Log {
+            kind: LogKind::Evidence,
+            header: Header {
+                started: Some(AT - 3_123),
+                pane: Some("web-1".into()),
+                host: Some("db-live-1.example.com".into()),
+                user: Some("alice".into()),
+                patina: Some(env!("CARGO_PKG_VERSION").into()),
+            },
+            records: vec![
+                Record::Command {
+                    at: AT,
+                    text: "ping -c1 10.0.0.7".into(),
+                },
+                Record::Output {
+                    at: AT + 7,
+                    text: "64 bytes from 10.0.0.7: icmp_seq=1".into(),
+                },
+                Record::Note {
+                    at: AT + 8,
+                    text: NOTE_SECRET.into(),
+                },
+                Record::End {
+                    at: AT + 177,
+                    exit: Some(0),
+                    millis: Some(177),
+                },
+                Record::Context {
+                    at: AT + 500,
+                    key: ContextKey::Host,
+                    value: "db-live-2".into(),
+                },
+                Record::Output {
+                    at: AT + 9_000,
+                    text: "Welcome to db-live-2".into(),
+                },
+            ],
+            ended: Some(AT + 60_000),
+            skipped: 0,
+            cut: false,
+        }
+    }
+
+    fn options(format: Format, line_times: bool, categories: &[Category]) -> ExportOptions {
+        ExportOptions {
+            format,
+            line_times,
+            redact: Options {
+                categories: categories.iter().copied().collect::<BTreeSet<_>>(),
+                ..Options::default()
+            },
+        }
+    }
+
+    fn meta() -> Meta {
+        Meta::now(Lang::En)
+    }
+
+    #[test]
+    fn a_markdown_export_names_where_and_when_and_fences_each_command() {
+        let rendered = render(&log(), &[], &options(Format::Markdown, false, &[]), &meta());
+        let version = env!("CARGO_PKG_VERSION");
+        let expected = format!(
+            "# Evidence\n\n- Hosts: db-live-1.example.com, db-live-2\n- User: alice\n- Pane: web-1\n- Period (UTC): 2026-12-25T10:00:01Z – 2026-12-25T10:00:10Z\n- Patina: {version}\n- Redacted: nothing\n\n## 1 · 2026-12-25T10:00:01Z · exit 0 · 0.2 s\n\n```console\n$ ping -c1 10.0.0.7\n64 bytes from 10.0.0.7: icmp_seq=1\n[input at a password prompt not recorded]\n```\n\n## Output · 2026-12-25T10:00:01Z\n\n- Host from here: db-live-2\n\n```\nWelcome to db-live-2\n```\n"
+        );
+        assert_eq!(rendered.text, expected);
+        assert_eq!(rendered.redacted(), 0);
+        assert!(!rendered.cut);
+        // Only the chosen part, still with its number.
+        let rendered = render(
+            &log(),
+            &[1],
+            &options(Format::Markdown, false, &[]),
+            &meta(),
+        );
+        assert!(rendered
+            .text
+            .contains("2026-12-25T10:00:01Z – 2026-12-25T10:00:10Z"));
+        assert!(!rendered.text.contains("ping"));
+        let rendered = render(
+            &log(),
+            &[0],
+            &options(Format::Markdown, false, &[]),
+            &meta(),
+        );
+        assert!(rendered.text.contains("## 1 · "));
+        assert!(rendered
+            .text
+            .contains("2026-12-25T10:00:01Z – 2026-12-25T10:00:01Z"));
+    }
+
+    #[test]
+    fn a_text_export_with_times_redacts_consistently() {
+        let rendered = render(
+            &log(),
+            &[],
+            &options(Format::Text, true, &[Category::Ip, Category::Host]),
+            &meta(),
+        );
+        let text = &rendered.text;
+        assert!(
+            text.starts_with("Evidence\n\nHosts: [HOST-1], [HOST-2]\nUser: alice\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\n== 1 · 2026-12-25T10:00:01Z · exit 0 · 0.2 s ==\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[2026-12-25T10:00:01.123Z] $ ping -c1 [IP-1]\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[2026-12-25T10:00:01.130Z] 64 bytes from [IP-1]: icmp_seq=1\n"),
+            "{text}"
+        );
+        assert!(text.contains("Host from here: [HOST-2]\n"), "{text}");
+        assert!(
+            text.contains("[2026-12-25T10:00:10.123Z] Welcome to [HOST-2]\n"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("10.0.0.7") && !text.contains("db-live"),
+            "{text}"
+        );
+        assert_eq!(rendered.counts.get(&Category::Ip), Some(&2));
+        assert_eq!(rendered.counts.get(&Category::Host), Some(&4));
+        assert!(
+            text.contains("Redacted: IP addresses, Host names (6 places)\n"),
+            "{text}"
+        );
+        // The Markdown times are short and inside the fence.
+        let rendered = render(&log(), &[0], &options(Format::Markdown, true, &[]), &meta());
+        assert!(
+            rendered.text.contains("```console\n10:00:01.123 $ ping"),
+            "{}",
+            rendered.text
+        );
+    }
+
+    #[test]
+    fn the_export_speaks_the_chosen_language_and_names_both_versions() {
+        let mut old = log();
+        old.header.patina = Some("0.12.0".into());
+        let rendered = render(
+            &old,
+            &[],
+            &options(Format::Markdown, false, &[Category::Ip]),
+            &Meta::now(Lang::De),
+        );
+        let text = &rendered.text;
+        assert!(
+            text.starts_with(&format!("# {}\n", tr_in(Lang::De, "Evidence"))),
+            "{text}"
+        );
+        assert_ne!(tr_in(Lang::De, "Evidence"), "Evidence");
+        assert!(text.contains(&fill(
+            tr_in(Lang::De, "Recorded with Patina {version}"),
+            &[("version", "0.12.0")]
+        )));
+        assert!(text.contains(&fill(
+            tr_in(Lang::De, "Exported with Patina {version}"),
+            &[("version", env!("CARGO_PKG_VERSION"))]
+        )));
+        assert!(text.contains("0,2 s"), "{text}");
+        for key in [
+            "Redacted: nothing",
+            "Redacted: {list} ({count} places)",
+            "Host from here: {host}",
+            "User from here: {user}",
+            "exit {code}",
+            "Output",
+            "Host: {host}",
+            "Hosts: {list}",
+            "User: {user}",
+            "Users: {list}",
+            "Pane: {name}",
+            "Period (UTC): {period}",
+        ] {
+            assert!(crate::i18n::tests::has_german(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn older_logs_and_single_blocks_export_without_invented_times() {
+        let old = format::parse(
+            "# Patina output log\n# Pane: build\n# Started: 2026-12-23T05:26:40+01:00\n# Patina 0.12.0\n\nmake\n# Recording ended 2026-12-23T05:30:00+01:00\n",
+        );
+        let rendered = render(&old, &[], &options(Format::Text, true, &[]), &meta());
+        assert!(
+            rendered
+                .text
+                .contains("Period (UTC): 2026-12-23T04:26:40Z – 2026-12-23T04:30:00Z\n"),
+            "{}",
+            rendered.text
+        );
+        assert!(
+            rendered.text.contains("\n== Output ==\nmake\n"),
+            "{}",
+            rendered.text
+        );
+        let block = BlockEvidence {
+            context: Context {
+                pane: Some("web-1".into()),
+                host: Some("db-1".into()),
+                user: Some("root".into()),
+            },
+            started: Some(AT),
+            millis: Some(12_500),
+            exit: Some(2),
+            command: "cat /etc/app.conf".into(),
+            output: "password=hunter2\nport=80\n".into(),
+        };
+        let rendered = block_evidence(
+            &block,
+            &options(Format::Text, true, &[Category::Secret]),
+            &meta(),
+        );
+        let text = &rendered.text;
+        assert!(text.starts_with("# Evidence\n"), "{text}");
+        assert!(
+            text.contains("## 1 · 2026-12-25T10:00:01Z · exit 2 · 12 s\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("```console\n$ cat /etc/app.conf\npassword=[SECRET]\nport=80\n```"),
+            "{text}"
+        );
+        assert_eq!(rendered.redacted(), 1);
+        // Without a start time: no times at all.
+        let rendered = block_evidence(
+            &BlockEvidence {
+                started: None,
+                ..block
+            },
+            &options(Format::Markdown, false, &[]),
+            &meta(),
+        );
+        assert!(
+            rendered.text.contains("## 1 · exit 2 · 12 s\n"),
+            "{}",
+            rendered.text
+        );
+        assert!(!rendered.text.contains("Period"), "{}", rendered.text);
+        assert_eq!(duration(185_000, Lang::En), "3 min 5 s");
+    }
+
+    #[test]
+    fn the_preview_is_the_start_of_the_text() {
+        assert_eq!(preview("a\nb\nc\n", 2), ("a\nb\n", true));
+        assert_eq!(preview("a\nb\n", 2), ("a\nb\n", false));
+        assert_eq!(preview("a\nb", 5), ("a\nb", false));
+        assert_eq!(Format::Markdown.extension(), "md");
+        assert_eq!(Format::Text.extension(), "txt");
+    }
+}

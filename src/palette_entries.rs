@@ -39,7 +39,7 @@ pub enum Kind {
     Action,
     /// Start or stop a broadcast (the broadcast menu's choices).
     Broadcast,
-    /// Start or stop the evidence log of the focused pane.
+    /// Start or stop the evidence log of the focused pane, or open the list of the logs.
     Recording,
     /// Open a new tab with a profile.
     Profile,
@@ -141,6 +141,8 @@ pub enum Command {
     TunnelStop(String),
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
+    /// The card "Evidence logs" (list, search, export).
+    EvidenceLogs,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -521,6 +523,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     scrollback(snapshot, &mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
+    evidence_logs(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
@@ -599,6 +602,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "copy_markdown",
             "Command block: copy as Markdown",
             BlockOp::CopyMarkdown,
+            true,
+        ),
+        (
+            "copy_evidence",
+            "Command block: copy as evidence",
+            BlockOp::CopyEvidence,
             true,
         ),
         (
@@ -790,6 +799,19 @@ fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     entry.shortcut = Some(snapshot.keymap.shortcut_label(Action::ToggleEvidenceLog))
         .filter(|key| !key.is_empty());
     out.push(entry);
+}
+
+/// "Evidence logs…": the list of the logs, always (the files are the user's own, also when the
+/// system policy allows no new ones).
+fn evidence_logs(out: &mut Vec<PaletteEntry>) {
+    out.push(bilingual_entry(
+        "recording:logs".to_owned(),
+        Kind::Recording,
+        "Evidence logs…",
+        None,
+        None,
+        Command::EvidenceLogs,
+    ));
 }
 
 /// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
@@ -1585,6 +1607,7 @@ mod tests {
                 "block:copy_output",
                 "block:copy_command",
                 "block:copy_markdown",
+                "block:copy_evidence",
                 "block:save_output",
                 "block:select_output",
                 "block:create_rule"

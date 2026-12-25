@@ -3,21 +3,92 @@
 //! the writer): starting and stopping a pane's log (context menu, Ctrl+Shift+Alt+L, palette,
 //! REC pill), the automatic start for host patterns (`[recording] auto_hosts`, off by
 //! default), what the log's header names, the system policy's `[recording] enabled`, and the
-//! clean-up of old logs.
+//! clean-up of old logs. Then the card "Evidence logs" (`evidence_list.rs`: list, search,
+//! export) and "Copy block as evidence", whose work runs in the background.
 //!
 //! The log is fed by the PTY output and the shell-integration marks only: never by keys,
-//! pastes, snippets or the broadcast input.
+//! pastes, snippets or the broadcast input. Logs are only read here, never changed; a log is
+//! shown in a pane through a temporary copy (see `comfort_app::open_text_in_pane`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
+use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::evidence::{self, format::Header};
-use crate::i18n::{self, tr};
+use crate::comfort_app::Viewed;
+use crate::evidence::export::{self, BlockEvidence, ExportOptions, Format, Meta, Rendered};
+use crate::evidence::redact::{self, Category};
+use crate::evidence::{self, format, format::Header, store};
+use crate::evidence_list::{self, ExportView, Listing, Msg};
+use crate::focus::{self, Scope};
+use crate::i18n::{self, fill, tr};
 use crate::session::PaneId;
-use crate::{clock, guard, policy, recorder, snippet_scope};
+use crate::{blocks, clock, guard, menu, policy, recorder, snippet_scope, updater};
 use crate::{printable, reason_text, App, Message, Pane, RecordingInfo};
+
+/// How long the search waits after the last key before it runs.
+const SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The card "Evidence logs" and the answers of its work in the background.
+#[derive(Clone)]
+pub(crate) enum Event {
+    Ui(Msg),
+    /// The logs of the folder (or why they could not be listed).
+    Listed(Result<Arc<Vec<store::Summary>>, String>),
+    /// The pause after typing is over for the search of this number.
+    SearchDue(u64),
+    Searched(u64, Arc<store::Searched>),
+    /// A log for the export was read.
+    Loaded(PathBuf, Result<Arc<format::Log>, String>),
+    /// The export of this number is rendered.
+    Rendered(u64, Arc<Rendered>),
+    /// An export was saved (its path), or why not.
+    Saved(Result<PathBuf, String>),
+    /// A log to show in a pane: its name, its text and whether it was cut; or why not.
+    Viewed(Result<Arc<(String, String, bool)>, String>),
+    /// A command block as evidence, and whether its output was cut.
+    BlockReady(Arc<Rendered>, bool),
+    /// The work in the background ended without an answer.
+    Aborted(String),
+}
+
+/// The redaction settings of `[recording]` for the categories `categories`.
+fn redact_options(categories: &[Category], patterns: &[String]) -> redact::Options {
+    redact::Options {
+        categories: categories.iter().copied().collect(),
+        custom: redact::compile_custom(patterns).0,
+        ..redact::Options::default()
+    }
+}
+
+/// The label of an export's file name: the log's pane, else its host, else "log".
+fn export_label(log: &format::Log) -> String {
+    log.header
+        .pane
+        .clone()
+        .or_else(|| log.header.host.clone())
+        .unwrap_or_else(|| "log".to_owned())
+}
+
+/// The name of a log's viewer pane: its pane or host, else the file name.
+fn viewer_name(log: &format::Log, path: &std::path::Path) -> String {
+    log.header
+        .pane
+        .clone()
+        .or_else(|| log.header.host.clone())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+}
+
+/// The reason of an error of the folder or a file, in the current language.
+fn io_reason(err: &std::io::Error) -> String {
+    reason_text(&recorder::reason_of(err))
+}
 
 /// Whether a pane's evidence log was started automatically in its current session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -397,6 +468,488 @@ impl App {
     }
 }
 
+/// The card "Evidence logs" and "Copy block as evidence".
+impl App {
+    /// The paths of the logs being written now.
+    fn running_logs(&self) -> Vec<PathBuf> {
+        self.windows()
+            .flat_map(|win| &win.tabs)
+            .flat_map(|tab| tab.panes.iter())
+            .filter_map(|(_, pane)| pane.recording.as_ref().map(|info| info.path.clone()))
+            .collect()
+    }
+
+    /// Runs `work` on a thread; its event comes back to this window.
+    fn evidence_work(&self, work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
+        let key = self.w.key;
+        Task::perform(updater::blocking(work), move |result| {
+            let event = result.unwrap_or_else(Event::Aborted);
+            Message::For(key, Box::new(Message::Evidence(event)))
+        })
+    }
+
+    /// Opens the card "Evidence logs" (palette, settings): the folder is listed in the
+    /// background. The folder is not created or changed for it.
+    pub(crate) fn open_evidence_logs(&mut self) -> Task<Message> {
+        self.close_for_card();
+        self.w.input_line_focused = false;
+        focus::clear(Scope::EvidenceLogs);
+        let (folder, _) =
+            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
+        let shown = folder
+            .as_ref()
+            .map(|folder| {
+                printable(&recorder::display_path(
+                    folder,
+                    self.recording_env.home.as_deref(),
+                ))
+            })
+            .unwrap_or_default();
+        let mut card = evidence_list::State::new(shown);
+        // The keys start in the search field (the first control); Tab goes on from there.
+        card.focus = focus::Ring::starting_at(0);
+        let task = match folder {
+            Some(folder) => {
+                let running = self.running_logs();
+                self.evidence_work(move || {
+                    Event::Listed(
+                        store::list(&folder, &running)
+                            .map(Arc::new)
+                            .map_err(|err| io_reason(&err)),
+                    )
+                })
+            }
+            None => {
+                card.listing = Listing::Failed(
+                    tr("No folder for recordings could be found (no home folder).").to_owned(),
+                );
+                Task::none()
+            }
+        };
+        self.w.evidence_logs = Some(card);
+        Task::batch([
+            task,
+            iced::widget::operation::focus(evidence_list::text_id()),
+        ])
+    }
+
+    fn close_evidence_logs(&mut self) -> Task<Message> {
+        self.w.evidence_logs = None;
+        focus::clear(Scope::EvidenceLogs);
+        self.refocus_open_field().unwrap_or_else(Task::none)
+    }
+
+    /// Keys while the card is open.
+    pub(crate) fn evidence_logs_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        let Some(card) = self.w.evidence_logs.as_mut() else {
+            return Task::none();
+        };
+        let (message, task) = card.key(key, modifiers);
+        let task = task.map(|msg| Message::Evidence(Event::Ui(msg)));
+        match message {
+            Some(message) => Task::batch([task, self.evidence_ui(message)]),
+            None => task,
+        }
+    }
+
+    /// A message of the card or an answer of its work.
+    pub(crate) fn evidence_event(&mut self, event: Event) -> Task<Message> {
+        match event {
+            Event::Ui(msg) => return self.evidence_ui(msg),
+            Event::Listed(result) => {
+                if let Some(card) = self.w.evidence_logs.as_mut() {
+                    card.listing = match result {
+                        Ok(logs) => Listing::Ready(logs),
+                        Err(reason) => Listing::Failed(fill(
+                            tr("Could not read the folder: {reason}."),
+                            &[("reason", &reason)],
+                        )),
+                    };
+                }
+                // Typed while the list was read.
+                return self.evidence_search();
+            }
+            Event::SearchDue(generation) => {
+                if self
+                    .w
+                    .evidence_logs
+                    .as_ref()
+                    .is_some_and(|card| card.generation == generation)
+                {
+                    return self.evidence_search();
+                }
+            }
+            Event::Searched(generation, searched) => {
+                if let Some(card) = self
+                    .w
+                    .evidence_logs
+                    .as_mut()
+                    .filter(|card| card.generation == generation)
+                {
+                    card.searching = false;
+                    card.limit_reached = searched.limit_reached;
+                    card.found = Some(searched.found.clone());
+                }
+            }
+            Event::Loaded(path, result) => {
+                if let Some(view) = self.export_view().filter(|view| view.path == path) {
+                    if let Ok(log) = &result {
+                        view.parts = format::parts(log);
+                    }
+                    view.log = Some(result);
+                    return self.evidence_render();
+                }
+            }
+            Event::Rendered(generation, rendered) => {
+                if let Some(view) = self
+                    .export_view()
+                    .filter(|view| view.generation == generation)
+                {
+                    view.rendered = Some(rendered);
+                }
+            }
+            Event::Saved(result) => match result {
+                Ok(path) => {
+                    let shown = printable(&recorder::display_path(
+                        &path,
+                        self.recording_env.home.as_deref(),
+                    ));
+                    log::info!("evidence saved");
+                    self.add_notice(fill(tr("Evidence saved: {path}"), &[("path", &shown)]));
+                }
+                Err(reason) => self.add_notice(fill(
+                    tr("Could not save the evidence: {reason}."),
+                    &[("reason", &reason)],
+                )),
+            },
+            Event::Viewed(result) => match result {
+                Ok(viewed) => {
+                    let (name, text, cut) = &*viewed;
+                    if *cut {
+                        self.add_notice(
+                            tr("The log is larger than 64 MB; only the first 64 MB are used.")
+                                .to_owned(),
+                        );
+                    }
+                    let close = self.close_evidence_logs();
+                    let near = self.focused().id;
+                    let title = fill(tr("Log: {name}"), &[("name", name)]);
+                    if self.open_text_in_pane(near, &title, text, Viewed::Log) {
+                        log::info!("evidence log opened in a new pane");
+                    }
+                    return close;
+                }
+                Err(reason) => self.add_notice(fill(
+                    tr("Could not read the log: {reason}."),
+                    &[("reason", &reason)],
+                )),
+            },
+            Event::BlockReady(rendered, cut) => {
+                if cut {
+                    self.add_notice(
+                        tr("The output is larger than 10 MB; only the first 10 MB were copied.")
+                            .to_owned(),
+                    );
+                }
+                return self.copy_evidence(&rendered);
+            }
+            Event::Aborted(reason) => self.add_notice(reason),
+        }
+        Task::none()
+    }
+
+    /// The open export view of this window's card.
+    fn export_view(&mut self) -> Option<&mut ExportView> {
+        self.w
+            .evidence_logs
+            .as_mut()
+            .and_then(|card| card.export.as_mut())
+    }
+
+    fn evidence_ui(&mut self, msg: Msg) -> Task<Message> {
+        let redact = self.settings.recording.redact.clone();
+        let Some(card) = self.w.evidence_logs.as_mut() else {
+            return Task::none();
+        };
+        match msg {
+            Msg::Close => return self.close_evidence_logs(),
+            Msg::Text(text) => {
+                card.text = text;
+                return self.evidence_search_later();
+            }
+            Msg::Host(host) => {
+                card.host = host;
+                return self.evidence_search_later();
+            }
+            Msg::Period(period) => {
+                card.period = period;
+                return self.evidence_search();
+            }
+            Msg::From(text) => {
+                card.from = text;
+                return self.evidence_search_later();
+            }
+            Msg::To(text) => {
+                card.to = text;
+                return self.evidence_search_later();
+            }
+            Msg::Open(path) => {
+                let lang = i18n::language();
+                return self.evidence_work(move || {
+                    let viewed = store::read_log(&path).map(|log| {
+                        let options = ExportOptions {
+                            format: Format::Text,
+                            line_times: true,
+                            redact: redact::Options::default(),
+                        };
+                        let rendered = export::render(&log, &[], &options, &Meta::now(lang));
+                        Arc::new((viewer_name(&log, &path), rendered.text, log.cut))
+                    });
+                    Event::Viewed(viewed.map_err(|err| io_reason(&err)))
+                });
+            }
+            Msg::Export(path) => {
+                card.export = Some(ExportView::new(path.clone(), &redact));
+                card.focus.reset();
+                return self.evidence_work(move || {
+                    let log = store::read_log(&path)
+                        .map(Arc::new)
+                        .map_err(|err| io_reason(&err));
+                    Event::Loaded(path, log)
+                });
+            }
+            Msg::Back => {
+                card.export = None;
+                card.focus.reset();
+            }
+            Msg::Format(format) => {
+                if let Some(view) = card.export.as_mut() {
+                    view.format = format;
+                }
+                return self.evidence_render();
+            }
+            Msg::LineTimes(on) => {
+                if let Some(view) = card.export.as_mut() {
+                    view.line_times = on;
+                }
+                return self.evidence_render();
+            }
+            Msg::Redact(category, on) => {
+                if let Some(view) = card.export.as_mut() {
+                    if on {
+                        view.redact.insert(category);
+                    } else {
+                        view.redact.remove(&category);
+                    }
+                }
+                return self.evidence_render();
+            }
+            Msg::Whole(on) => {
+                if let Some(view) = card.export.as_mut() {
+                    view.chosen = if on {
+                        None
+                    } else {
+                        Some(std::collections::BTreeSet::new())
+                    };
+                }
+                return self.evidence_render();
+            }
+            Msg::Part(index, on) => {
+                if let Some(view) = card.export.as_mut() {
+                    view.choose(index, on);
+                }
+                return self.evidence_render();
+            }
+            Msg::Copy => {
+                let rendered = card.export.as_ref().and_then(|view| view.rendered.clone());
+                if let Some(rendered) = rendered {
+                    if rendered.cut {
+                        self.add_notice(
+                            tr("The log is larger than 64 MB; only the first 64 MB are used.")
+                                .to_owned(),
+                        );
+                    }
+                    return self.copy_evidence(&rendered);
+                }
+            }
+            Msg::Save => return self.save_evidence(),
+        }
+        Task::none()
+    }
+
+    /// Starts the search after the pause (if nothing was typed meanwhile).
+    fn evidence_search_later(&mut self) -> Task<Message> {
+        let Some(card) = self.w.evidence_logs.as_mut() else {
+            return Task::none();
+        };
+        let (generation, _) = card.next_search();
+        let key = self.w.key;
+        Task::perform(
+            updater::blocking(|| std::thread::sleep(SEARCH_PAUSE)),
+            move |_| {
+                Message::For(
+                    key,
+                    Box::new(Message::Evidence(Event::SearchDue(generation))),
+                )
+            },
+        )
+    }
+
+    /// Searches the listed logs for the text and the host (in the background; one that runs
+    /// stops). Without either the list shows every log of the period.
+    fn evidence_search(&mut self) -> Task<Message> {
+        let Some(card) = self.w.evidence_logs.as_mut() else {
+            return Task::none();
+        };
+        let query = card.query(clock::now_millis());
+        let (generation, cancel) = card.next_search();
+        let Listing::Ready(logs) = &card.listing else {
+            return Task::none();
+        };
+        if query.is_empty() {
+            card.found = None;
+            card.searching = false;
+            card.limit_reached = false;
+            return Task::none();
+        }
+        let logs = Arc::clone(logs);
+        card.searching = true;
+        self.evidence_work(move || {
+            Event::Searched(generation, Arc::new(store::search(&logs, &query, &cancel)))
+        })
+    }
+
+    /// Renders the export with the current choices in the background.
+    fn evidence_render(&mut self) -> Task<Message> {
+        let patterns = self.settings.recording.redact_patterns.clone();
+        let lang = i18n::language();
+        let Some(view) = self.export_view() else {
+            return Task::none();
+        };
+        view.generation += 1;
+        view.rendered = None;
+        let (Some(Ok(log)), Some(chosen)) = (&view.log, view.chosen_parts()) else {
+            return Task::none();
+        };
+        let log = Arc::clone(log);
+        let generation = view.generation;
+        let categories: Vec<Category> = view.redact.iter().copied().collect();
+        let (format, line_times) = (view.format, view.line_times);
+        self.evidence_work(move || {
+            let options = ExportOptions {
+                format,
+                line_times,
+                redact: redact_options(&categories, &patterns),
+            };
+            let rendered = export::render(&log, &chosen, &options, &Meta::now(lang));
+            Event::Rendered(generation, Arc::new(rendered))
+        })
+    }
+
+    /// Puts evidence on the clipboard (at most 10 MB), with a short hint.
+    fn copy_evidence(&mut self, rendered: &Rendered) -> Task<Message> {
+        if rendered.text.len() > export::MAX_CLIPBOARD {
+            self.add_notice(
+                tr("The export is larger than 10 MB and was not copied; save it to a file instead.")
+                    .to_owned(),
+            );
+            return Task::none();
+        }
+        let count = rendered.redacted();
+        self.show_toast(if count == 0 {
+            tr("Copied as evidence.").to_owned()
+        } else {
+            fill(
+                tr("Copied as evidence ({count} places redacted)."),
+                &[("count", &count.to_string())],
+            )
+        });
+        iced::clipboard::write(rendered.text.clone())
+    }
+
+    /// Saves the export into a new file in the folder of the logs (never over another file;
+    /// a name with "-evidence" is never taken for a log or cleaned up).
+    fn save_evidence(&mut self) -> Task<Message> {
+        let Some((text, label, extension, cut)) = self.export_view().and_then(|view| {
+            let rendered = view.rendered.as_ref()?;
+            let Some(Ok(log)) = &view.log else {
+                return None;
+            };
+            Some((
+                rendered.text.clone(),
+                export_label(log),
+                view.format.extension(),
+                rendered.cut,
+            ))
+        }) else {
+            return Task::none();
+        };
+        let folder = match self.recording_folder_checked() {
+            Ok(folder) => folder,
+            Err(err) => {
+                if let Some(err) = err {
+                    self.add_notice(fill(
+                        tr("Could not save the evidence: {reason}."),
+                        &[("reason", &io_reason(&err))],
+                    ));
+                }
+                return Task::none();
+            }
+        };
+        if cut {
+            self.add_notice(
+                tr("The log is larger than 64 MB; only the first 64 MB are used.").to_owned(),
+            );
+        }
+        let name = recorder::stamped_name(&label, Some("evidence"), extension, clock::now_secs());
+        self.evidence_work(move || {
+            Event::Saved(
+                recorder::write_new_file(&folder, &name, &text, false)
+                    .map_err(|err| io_reason(&err)),
+            )
+        })
+    }
+
+    /// "Copy block as evidence": the block's command and output with its time, duration, exit
+    /// code and the pane's host and user, redacted as the settings say (in the background).
+    pub(crate) fn copy_block_evidence(&mut self, target: menu::BlockRef) -> Task<Message> {
+        let Some(pane) = self.pane_by_id(target.pane) else {
+            return Task::none();
+        };
+        let command = pane.session.block_command(target.block).unwrap_or_default();
+        let (output, cut) = pane
+            .session
+            .block_output(target.block, blocks::MAX_TEXT_BYTES)
+            .unwrap_or_default();
+        if command.is_empty() && output.is_empty() {
+            return Task::none();
+        }
+        let (started, duration, exit) = pane.session.block_facts(target.block).unwrap_or_default();
+        let block = BlockEvidence {
+            context: pane_context(pane),
+            started: started
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|since| since.as_millis() as format::Millis),
+            millis: duration.map(|ran| ran.as_millis() as u64),
+            exit,
+            command,
+            output,
+        };
+        let categories = self.settings.recording.redact.clone();
+        let patterns = self.settings.recording.redact_patterns.clone();
+        let lang = i18n::language();
+        self.evidence_work(move || {
+            let options = ExportOptions {
+                format: Format::Markdown,
+                line_times: false,
+                redact: redact_options(&categories, &patterns),
+            };
+            let rendered = export::block_evidence(&block, &options, &Meta::now(lang));
+            Event::BlockReady(Arc::new(rendered), cut)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -405,7 +958,8 @@ mod tests {
     use iced::keyboard::key::Named;
     use iced::keyboard::{Key, Modifiers};
 
-    use super::AutoRecord;
+    use super::{AutoRecord, Event, Msg};
+    use crate::evidence::redact::Category;
     use crate::palette_entries::{self, Command};
     use crate::policy::{self, Policy};
     use crate::session::PaneId;
@@ -601,6 +1155,10 @@ mod tests {
             ..Policy::unrestricted()
         });
         assert!(start_entries(&app).is_empty(), "no entry to start");
+        // The logs already written stay at hand.
+        assert!(palette_entries::build(&app.palette_snapshot())
+            .iter()
+            .any(|entry| entry.command == Command::EvidenceLogs));
         shortcut(&mut app);
         assert!(!app.focused().session.is_recording());
         assert!(
@@ -616,6 +1174,267 @@ mod tests {
         assert!(!app.focused().session.is_recording());
         assert_eq!(app.focused().auto_record, AutoRecord::Idle);
         policy::set_policy_for_test(Policy::unrestricted());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An evidence log as Patina writes it.
+    fn log_text(pane: &str, host: &str, started: u64, output: &[&str]) -> String {
+        use crate::evidence::format::{self, Header, Record};
+        let mut text = format::header_text(&Header {
+            started: Some(started),
+            pane: Some(pane.into()),
+            host: Some(host.into()),
+            user: Some("root".into()),
+            patina: Some(env!("CARGO_PKG_VERSION").into()),
+        });
+        format::write_record(
+            &Record::Command {
+                at: started + 1,
+                text: "cat notes".into(),
+            },
+            &mut text,
+        );
+        for (index, line) in output.iter().enumerate() {
+            format::write_record(
+                &Record::Output {
+                    at: started + 2 + index as u64,
+                    text: (*line).to_owned(),
+                },
+                &mut text,
+            );
+        }
+        format::write_record(
+            &Record::End {
+                at: started + 100,
+                exit: Some(0),
+                millis: Some(99),
+            },
+            &mut text,
+        );
+        text + &format::footer_text(started + 1000)
+    }
+
+    fn ui(app: &mut App, msg: Msg) {
+        let _ = app.update(Message::Evidence(Event::Ui(msg)));
+    }
+
+    #[test]
+    fn the_card_lists_searches_and_exports_the_logs() {
+        use std::sync::Arc;
+
+        use crate::evidence::{export, store};
+        use crate::evidence_list::Listing;
+
+        let dir = crate::test_dir::TempDir::sub("evidence-card");
+        let mut app = app_in(&dir);
+        let folder = dir.path().join("logs");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        // 2026-12-25T10:00:01.123Z and a day before.
+        let at = 1_798_192_801_123;
+        let web = folder.join("web-1-20261225-100001.log");
+        std::fs::write(
+            &web,
+            log_text("web-1", "db-live-1", at, &["token=abc123", "fine"]),
+        )
+        .unwrap();
+        let db = folder.join("db-20261224-100001.log");
+        std::fs::write(
+            &db,
+            log_text("db", "db-2", at - 86_400_000, &["nothing here"]),
+        )
+        .unwrap();
+        app.settings.recording.folder = folder.to_string_lossy().into_owned();
+        app.settings.recording.redact = vec![Category::Secret];
+
+        let _ = app.run_command(Command::EvidenceLogs);
+        let card = app.w.evidence_logs.as_ref().expect("the card opens");
+        assert_eq!(card.listing, Listing::Loading);
+        assert!(card.folder.ends_with("logs"), "{}", card.folder);
+        // The list (read in the background).
+        let listed = store::list(&folder, &[])
+            .map(Arc::new)
+            .map_err(|err| err.to_string());
+        let _ = app.update(Message::Evidence(Event::Listed(listed)));
+        let now = crate::clock::now_millis();
+        let card = app.w.evidence_logs.as_ref().unwrap();
+        assert_eq!(card.shown(now).len(), 2);
+        // A search after the pause; an older search's answer is not taken.
+        ui(&mut app, Msg::Text("TOKEN".into()));
+        let generation = app.w.evidence_logs.as_ref().unwrap().generation;
+        let _ = app.update(Message::Evidence(Event::SearchDue(generation)));
+        let card = app.w.evidence_logs.as_ref().unwrap();
+        assert!(card.searching);
+        let Listing::Ready(logs) = &card.listing else {
+            panic!("listed");
+        };
+        let searched = store::search(
+            logs,
+            &card.query(now),
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        let stale = card.generation - 1;
+        let _ = app.update(Message::Evidence(Event::Searched(
+            stale,
+            Arc::new(store::Searched::default()),
+        )));
+        assert!(app.w.evidence_logs.as_ref().unwrap().found.is_none());
+        let generation = app.w.evidence_logs.as_ref().unwrap().generation;
+        let _ = app.update(Message::Evidence(Event::Searched(
+            generation,
+            Arc::new(searched),
+        )));
+        let card = app.w.evidence_logs.as_ref().unwrap();
+        assert!(!card.searching);
+        let shown = card.shown(now);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].0.path, web);
+        assert_eq!(shown[0].1.map(|found| found.hits), Some(1));
+        // The export view: the log is read, the redaction starts from the settings.
+        ui(&mut app, Msg::Export(web.clone()));
+        let view = app
+            .w
+            .evidence_logs
+            .as_ref()
+            .unwrap()
+            .export
+            .as_ref()
+            .unwrap();
+        assert!(view.redact.contains(&Category::Secret) && view.log.is_none());
+        let log = store::read_log(&web)
+            .map(Arc::new)
+            .map_err(|err| err.to_string());
+        let _ = app.update(Message::Evidence(Event::Loaded(web.clone(), log)));
+        let view = app
+            .w
+            .evidence_logs
+            .as_ref()
+            .unwrap()
+            .export
+            .as_ref()
+            .unwrap();
+        assert_eq!(view.parts.len(), 1);
+        assert_eq!(view.chosen_parts(), Some(Vec::new()));
+        ui(&mut app, Msg::Whole(false));
+        let view = app
+            .w
+            .evidence_logs
+            .as_ref()
+            .unwrap()
+            .export
+            .as_ref()
+            .unwrap();
+        assert_eq!(view.chosen_parts(), None);
+        assert!(view.rendered.is_none());
+        ui(&mut app, Msg::Whole(true));
+        ui(&mut app, Msg::Redact(Category::Ip, true));
+        let view = app
+            .w
+            .evidence_logs
+            .as_ref()
+            .unwrap()
+            .export
+            .as_ref()
+            .unwrap();
+        assert!(view.redact.contains(&Category::Ip));
+        // A rendering for older choices is not taken; the newest one is.
+        let rendered = Arc::new(export::Rendered {
+            text: "# Evidence\n".into(),
+            ..export::Rendered::default()
+        });
+        let generation = view.generation;
+        let _ = app.update(Message::Evidence(Event::Rendered(
+            generation - 1,
+            Arc::clone(&rendered),
+        )));
+        assert!(app
+            .w
+            .evidence_logs
+            .as_ref()
+            .unwrap()
+            .export
+            .as_ref()
+            .unwrap()
+            .rendered
+            .is_none());
+        let _ = app.update(Message::Evidence(Event::Rendered(generation, rendered)));
+        ui(&mut app, Msg::Copy);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Copied as evidence.")
+        );
+        // Escape goes back to the list, then closes the card.
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        let card = app.w.evidence_logs.as_ref().expect("still open");
+        assert!(card.export.is_none());
+        let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+        assert!(app.w.evidence_logs.is_none());
+        // The files were only read.
+        assert!(std::fs::read_to_string(&web)
+            .unwrap()
+            .contains("token=abc123"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn answers_of_the_background_work_become_notices() {
+        use std::sync::Arc;
+
+        use crate::evidence::export;
+
+        let dir = crate::test_dir::TempDir::sub("evidence-answers");
+        let mut app = app_in(&dir);
+        let saved = dir.path().join("web-1-evidence-20261225-100001.md");
+        let _ = app.update(Message::Evidence(Event::Saved(Ok(saved))));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with("Evidence saved: ")
+                && notice.ends_with("web-1-evidence-20261225-100001.md")));
+        let _ = app.update(Message::Evidence(Event::Saved(Err(
+            "the disk is full".into()
+        ))));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice == "Could not save the evidence: the disk is full."));
+        let _ = app.update(Message::Evidence(Event::Viewed(Err(
+            "permission denied".into()
+        ))));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice == "Could not read the log: permission denied."));
+        // A copied block says how much was redacted; a too large one is not copied.
+        let mut counts = std::collections::BTreeMap::new();
+        counts.insert(Category::Secret, 2);
+        let rendered = export::Rendered {
+            text: "x".into(),
+            counts,
+            cut: false,
+        };
+        let _ = app.update(Message::Evidence(Event::BlockReady(
+            Arc::new(rendered),
+            true,
+        )));
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Copied as evidence (2 places redacted).")
+        );
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with("The output is larger than 10 MB")));
+        let huge = export::Rendered {
+            text: "x".repeat(export::MAX_CLIPBOARD + 1),
+            ..export::Rendered::default()
+        };
+        let _ = app.update(Message::Evidence(Event::BlockReady(Arc::new(huge), false)));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with("The export is larger than 10 MB")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

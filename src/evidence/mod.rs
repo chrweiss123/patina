@@ -7,12 +7,17 @@
 //! * [`framer`]: turns the PTY output and the shell-integration marks into those records.
 //! * [`redact`]: replaces IP addresses, names, secrets and the user's own patterns in what
 //!   is exported or copied (the log files are never changed).
+//! * [`store`]: the logs in the folder: the list, reading one, the search.
+//! * [`export`]: a log (or chosen commands of it) as Markdown or text, and a command block
+//!   of a pane as evidence.
 //!
 //! Only PTY output and marks ever reach it: never keystrokes, pastes or other input.
 
+pub mod export;
 pub mod format;
 pub mod framer;
 pub mod redact;
+pub mod store;
 
 /// Who and where, as far as Patina knows it. Values are one line, at most [`MAX_CONTEXT`]
 /// characters.
