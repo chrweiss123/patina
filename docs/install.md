@@ -26,6 +26,7 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 | `patina --no-plugins` | Start a Patina of its own without [plugins](plugins.md) (safe mode) |
 | `patina --check-plugin <file>` | Check a plugin file and print a report; installs nothing |
 | `patina --check-policy [file]` | Check the [system policy](policy.md) (or a draft file) and print what applies |
+| `patina --plugin-tool …` | Pack and sign plugins, build and check plugin repositories (see the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/)); uses no network |
 | `patina --version`, `--help` | Print the version or the help |
 
 ## Arch Linux and CachyOS

@@ -12,9 +12,12 @@
 - The socket of the running Patina (see
   [One Patina, dropdown window](windows.md#one-patina-dropdown-window)) accepts only your
   own user and only two requests: open a window, show or hide the dropdown.
-- Network only for the update check (HTTPS, GitHub only, signed packages) and
-  for requests of plugins to servers you approved one by one (HTTPS only, see
-  [Plugins](plugins.md)); no telemetry. Patina never sends screen contents
+- Network only for the update check (HTTPS, GitHub only, signed packages),
+  for plugin repositories (HTTPS, signed lists; only when you press Fetch or
+  Check, install or update from one, or turn on the daily check), for requests
+  of plugins to servers you approved one by one (HTTPS only, see
+  [Plugins](plugins.md)) and for the SSH connections and tunnels you start; no
+  telemetry. Patina never sends screen contents
   anywhere by itself; a plugin with screen reading and network access could,
   which is why it is marked as powerful.
 - The configuration, session, host list and history files have mode 600 in
@@ -58,6 +61,17 @@
   them only to servers you approved, and only with the rights you grant;
   text they type into live panes or several panes needs your confirmation.
   `patina --no-plugins` starts without them.
+- Plugin repositories (see [Plugin repositories](plugins.md#plugin-repositories))
+  are contacted only when you ask (Fetch, Check, install, update, or the daily
+  check, which is off by default). Their key is pinned when you add one (the
+  official repository is signed with Patina's release key), every list must be
+  signed with it and may not be older than the last one, and every plugin file
+  must match the list's size and checksum and be signed. Nothing is installed
+  without your review.
+- SSH tunnels (see [SSH tunnels](tunnels.md)) start only on your click, never
+  by themselves, and stop when Patina quits. `ssh` is started directly (never
+  through a shell) with checked values and the host after `--`; passwords and
+  keys stay with ssh.
 - Hosts: `ssh` and `tsh` run as separate programs, started directly (never
   through a shell) with `--` before the host. Host and user names are checked
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No

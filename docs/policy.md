@@ -4,8 +4,10 @@ An administrator can limit Patina for every user of a machine with
 `/etc/patina/policy.toml`: switch plugins off or allow only plugins signed
 with certain keys, never grant some plugin rights (for example network or
 screen reading), limit the servers plugins may reach, forbid running rule
-commands without asking, forbid rules from plugins, and let Patina only
-announce updates (or not check at all). The policy wins over the user's
+commands without asking, forbid rules from plugins, limit plugin repositories
+(the official one, the user's own, only certain keys, repositories every user
+gets), limit SSH tunnels (all, by kind, loopback listen addresses only), and
+let Patina only announce updates (or not check at all). The policy wins over the user's
 settings; what it holds is greyed out with "Set by the system policy", and
 Settings → Policy shows what applies.
 
@@ -23,3 +25,45 @@ Settings → Policy shows what applies.
   checks a draft before it goes to `/etc`.
 - Patina reads the policy when it starts: changes apply from the next start.
 - It limits Patina, not the user (see [SECURITY.md](../SECURITY.md#system-policy)).
+
+## Plugin repositories and SSH tunnels
+
+The keys as Patina reads them (Patina 0.12; the commented example has them
+too):
+
+```toml
+[plugin_repos]
+enabled = true        # false: no plugin repositories, plugins only from files
+official = true       # false: the official repository is off
+user_repos = true     # false: users cannot add repositories of their own
+# Users may add only repositories with one of these keys (line 2 of the
+# repository's minisign.pub). Without this line: any key; empty: none.
+# allowed_keys = ["RWQ..."]
+
+# Repositories every user gets; users cannot remove or change them.
+[[plugin_repo]]
+name = "Company plugins"
+url = "https://plugins.example.com/patina/"
+key = "RWQ...the key of the repository..."
+
+[tunnels]
+enabled = true                                # false: no SSH tunnels at all
+allowed_kinds = ["local", "socks", "remote"]  # the kinds that may start
+loopback_only = false                         # true: listen on 127.0.0.1 or ::1 only
+```
+
+- `[plugins] enabled = false` switches the repositories off as well.
+  `allowed_servers` does not apply to repositories; plugins installed from a
+  repository still need to pass `[[allowed_plugin]]` and `deny_rights`.
+- A `[[plugin_repo]]` without a valid name (one line, at most 60
+  characters), `https://` address and key, or with an address given before, is
+  left out and reported. At most 16 are used.
+- `loopback_only` decides the listen address Patina asks for. For remote
+  tunnels the SSH server decides in the end: with `GatewayPorts yes` it
+  listens on all its addresses anyway. To rule out listeners on SSH hosts,
+  leave `"remote"` out of `allowed_kinds`.
+- A value that is not understood makes that setting strictest (repositories
+  off, no tunnel kind allowed, loopback only).
+
+More in [Plugins](plugins.md#plugin-repositories) and
+[SSH tunnels](tunnels.md#system-policy).

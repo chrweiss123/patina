@@ -48,11 +48,13 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](hosts.md#host-notes)) |
 | Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](broadcast.md#saved-selections-and-the-broadcast-history)) |
 | Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](broadcast.md#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |
+| Tunnels            | list, editor           | add, delete; name, kind, SSH host (or choose from your hosts), user, SSH port, jump hosts, listen address and port, target host and port; read only when the system policy allows no tunnels (see [SSH tunnels](tunnels.md)) |
 | Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](performance-meter.md) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](extras.md)) |
 | Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Rules              | Automatic runs, allow list, rules, rule log | automatic runs off; rule list with form editor and dry run, suggestions of plugins (see [Rules](rules.md)) |
-| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, servers, channels and token, activity (see [Plugins](plugins.md)) |
+| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins as tiles, the page of a plugin (its settings, rights, servers, channels and token, about), remove, activity (see [Plugins](plugins.md)) |
+| Plugins            | Repositories           | Fetch, available plugins (install, update, replace), the repositories (add with Check, switch off, remove), check for plugin updates once a day: off / on (see [Plugin repositories](plugins.md#plugin-repositories)) |
 | Export & Import    | Export, Import         | areas and file; preview of the changes, Merge or Replace per area (see [Export and import](export-import.md)) |
 | Policy             | –                      | read only: what the [system policy](policy.md) holds, or that there is none |
 
