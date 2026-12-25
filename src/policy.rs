@@ -203,6 +203,9 @@ pub struct Policy {
     // SSH tunnels
     /// `[tunnels]`: whether and which tunnels may start.
     pub tunnels: TunnelRules,
+    // Evidence logs
+    /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
+    pub recording: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -225,6 +228,9 @@ pub enum Locked {
     // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
+    // Evidence logs
+    /// Terminal: starting evidence logs automatically (no log may start).
+    Recording,
 }
 
 impl Policy {
@@ -239,6 +245,7 @@ impl Policy {
             updates: Updates::Auto,
             repos: RepoPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
+            recording: true,
         }
     }
 
@@ -255,6 +262,7 @@ impl Policy {
             updates: Updates::Off,
             repos: RepoPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
+            recording: false,
         }
     }
 
@@ -301,6 +309,11 @@ impl Policy {
     /// denied and the server is allowed.
     pub fn host_allowed(&self, host: &HostEntry) -> bool {
         self.right_allowed(Right::Network) && self.network_target_allowed(&host.name, host.port)
+    }
+
+    /// Evidence logs may be started (`[recording] enabled`); existing ones stay readable.
+    pub fn recording_allowed(&self) -> bool {
+        self.recording
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -392,6 +405,8 @@ impl Policy {
             Locked::UserRepos => !self.user_repos_allowed(),
             // SSH tunnels
             Locked::Tunnels => !self.tunnels.any(),
+            // Evidence logs
+            Locked::Recording => !self.recording,
         }
     }
 
@@ -453,6 +468,8 @@ impl Policy {
         rows.extend(self.repo_summary());
         // SSH tunnels
         rows.extend(self.tunnels.summary());
+        // Evidence logs
+        rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
     }
 
@@ -695,6 +712,8 @@ enum Table {
     Updates,
     // SSH tunnels
     Tunnels,
+    // Evidence logs
+    Recording,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -798,6 +817,8 @@ impl Reader {
             }
             // SSH tunnels
             (Table::Tunnels, key) => return self.policy.tunnels.make_strictest(key),
+            // Evidence logs
+            (Table::Recording, "enabled") => self.policy.recording = false,
             _ => return false,
         }
         true
@@ -883,6 +904,11 @@ impl Reader {
             (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => self.allowed_keys(&keys),
             // SSH tunnels
             (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
+            // Evidence logs
+            (Table::Recording, "enabled", Value::Bool(on)) => {
+                self.policy.recording = on;
+                true
+            }
             _ => false,
         };
         if !understood {
@@ -1099,6 +1125,8 @@ pub fn parse(text: &str) -> Parsed {
                     "plugin_repos" => Table::PluginRepos,
                     // SSH tunnels
                     "tunnels" => Table::Tunnels,
+                    // Evidence logs
+                    "recording" => Table::Recording,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1619,6 +1647,7 @@ mod tests {
                 updates: Updates::Notice,
                 repos: RepoPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
+                recording: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2765,5 +2794,39 @@ mod tests {
         );
         set_policy_for_test(Policy::unrestricted());
         assert!(notices().is_empty());
+    }
+
+    #[test]
+    fn evidence_logs_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().recording_allowed());
+        assert!(!Policy::strictest().recording_allowed());
+        let policy = policy_of("[recording]\nenabled = false\n");
+        assert!(!policy.recording_allowed());
+        assert!(policy.locked(Locked::Recording));
+        assert!(policy
+            .summary()
+            .contains(&("Evidence logs".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[recording]\nenabled = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(!policy.locked(Locked::Recording));
+        assert_eq!(
+            Policy::unrestricted().summary().last(),
+            Some(&("Evidence logs".to_owned(), "Allowed".to_owned()))
+        );
+        // An invalid value takes them away.
+        let parsed = parse("[recording]\nenabled = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.recording_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "enabled".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[recording]\nforce = true\n");
+        assert!(parsed.policy.recording_allowed());
+        assert_eq!(parsed.problems.len(), 1);
     }
 }

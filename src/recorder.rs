@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Recording the output of a pane to a plain-text file.
+//! Recording a pane: the evidence log (see `evidence/`).
 //!
-//! The PTY reader (see `tap.rs`) hands every chunk it reads to a [`Slot`]; while a
-//! recording runs, the slot copies the chunk into a channel and a small writer thread
-//! turns it into text and writes it, so the terminal never waits for the disk.
+//! The PTY reader (see `tap.rs`) hands every chunk it reads to a [`Slot`], and the
+//! shell-integration marks it finds, at their place in the stream; while a recording runs,
+//! the slot copies them into a channel and a small writer thread turns them into timestamped
+//! records (`evidence::framer`) and writes them, so the terminal never waits for the disk.
 //!
 //! * [`Stripper`] converts the raw byte stream into plain text: escape sequences are
 //!   dropped, a lone carriage return restarts the line (a progress bar leaves its last
@@ -11,11 +12,11 @@
 //!   It is a small tolerant state machine that handles sequences and UTF-8 characters
 //!   split across reads.
 //! * While a full-screen program has the alternate screen, nothing is recorded; one
-//!   marker line is written per switch.
+//!   note is written per switch.
 //! * The folder, the file name and the way the file is created are decided here, too
 //!   (mode 0600, never overwriting, never following a symbolic link).
 //!
-//! Nothing recorded is logged; nothing leaves the machine.
+//! Nothing recorded is logged; nothing leaves the machine. Keystrokes never reach the slot.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -27,7 +28,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::blocks::Typed;
+use crate::evidence::format::{self, Header, Millis, Record};
+use crate::evidence::framer::Framer;
+use crate::evidence::Context;
 use crate::logging;
+use crate::osc133::Mark;
 
 /// The line written once per switch to a full-screen program.
 pub const ALT_SCREEN_MARKER: &str = "[full-screen program: output not recorded]";
@@ -41,7 +47,7 @@ const MAX_STRING: usize = 64 * 1024;
 /// Parameter bytes of a control sequence that are kept (only mode numbers matter).
 const MAX_PARAMS: usize = 32;
 /// A line that grows beyond this many bytes is written out without waiting for its end.
-const MAX_LINE: usize = 8192;
+pub const MAX_LINE: usize = 8192;
 /// Longest label used in a file name.
 const MAX_LABEL: usize = 40;
 /// How long stopping waits for the writer to finish before it lets it finish on its own.
@@ -64,6 +70,17 @@ enum State {
     Str(bool),
     /// ESC inside such a string: `\` ends it, anything else starts a new sequence.
     StrEsc(bool),
+}
+
+/// What the stripper makes of the output (see [`Stripper::feed_pieces`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// A line that ended (without its line end).
+    Line(String),
+    /// The start (or more) of a line that grew beyond [`MAX_LINE`] bytes; it goes on.
+    Partial(String),
+    /// A full-screen program took the screen; nothing is recorded until it gives it back.
+    AltScreen,
 }
 
 /// Converts terminal output into plain text, byte chunk by byte chunk.
@@ -103,61 +120,88 @@ impl Stripper {
         }
     }
 
-    /// Takes the next chunk of output; the text it completes is appended to `out`.
+    /// Takes the next chunk of output; the text it completes is appended to `out` (lines with
+    /// their line end, the marker line for a full-screen program).
     pub fn feed(&mut self, bytes: &[u8], out: &mut String) {
+        let mut pieces = Vec::new();
+        self.feed_pieces(bytes, &mut pieces);
+        append_text(pieces, out, false);
+    }
+
+    /// Takes the next chunk of output; the pieces it completes are appended to `out`.
+    pub fn feed_pieces(&mut self, bytes: &[u8], out: &mut Vec<Piece>) {
         self.announce(out);
         for &byte in bytes {
             self.byte(byte, out);
         }
     }
 
+    /// The unfinished last line as it stands; empty while it is about to be written over
+    /// after a carriage return, and inside a full-screen program.
+    pub fn pending(&self) -> &str {
+        if self.cr || self.alt {
+            ""
+        } else {
+            &self.line
+        }
+    }
+
+    /// Takes the unfinished last line (also one about to be written over): the next text
+    /// starts a new line.
+    pub fn take_line(&mut self) -> String {
+        self.cr = false;
+        self.mid_line = false;
+        std::mem::take(&mut self.line)
+    }
+
+    /// Whether a full-screen program has the screen.
+    pub fn alt_screen(&self) -> bool {
+        self.alt
+    }
+
     /// Whether the unfinished last line is empty (or only blanks), or is about to be written
     /// over after a carriage return: then no prompt (or other text waiting for input) is shown.
     pub fn pending_is_blank(&self) -> bool {
-        self.cr || self.line.trim().is_empty()
+        self.pending().trim().is_empty()
     }
 
-    /// The stream ends: the unfinished last line is written out.
+    /// The stream ends: the unfinished last line is written out (without a line end).
     pub fn finish(&mut self, out: &mut String) {
+        let mut pieces = Vec::new();
+        self.finish_pieces(&mut pieces);
+        append_text(pieces, out, true);
+    }
+
+    /// The stream ends: the unfinished last line becomes a [`Piece::Line`].
+    pub fn finish_pieces(&mut self, out: &mut Vec<Piece>) {
         self.announce(out);
         if !self.alt && !self.line.is_empty() {
-            out.push_str(&self.line);
+            out.push(Piece::Line(std::mem::take(&mut self.line)));
         }
         self.line.clear();
         self.state = State::Ground;
         self.utf8_len = 0;
         self.cr = false;
+        self.mid_line = false;
     }
 
-    fn announce(&mut self, out: &mut String) {
+    fn announce(&mut self, out: &mut Vec<Piece>) {
         if self.announce_alt {
             self.announce_alt = false;
             self.marker(out);
         }
     }
 
-    /// The marker line, on a line of its own.
-    fn marker(&mut self, out: &mut String) {
-        self.commit_line(out);
-        if self.mid_line {
-            out.push('\n');
-            self.mid_line = false;
+    /// The switch to a full-screen program; the unfinished line is ended before it.
+    fn marker(&mut self, out: &mut Vec<Piece>) {
+        if !self.line.is_empty() || self.mid_line {
+            out.push(Piece::Line(std::mem::take(&mut self.line)));
         }
-        out.push_str(ALT_SCREEN_MARKER);
-        out.push('\n');
+        self.mid_line = false;
+        out.push(Piece::AltScreen);
     }
 
-    /// Writes the unfinished line out with a line end (if there is one).
-    fn commit_line(&mut self, out: &mut String) {
-        if !self.line.is_empty() {
-            out.push_str(&self.line);
-            out.push('\n');
-            self.line.clear();
-            self.mid_line = false;
-        }
-    }
-
-    fn byte(&mut self, byte: u8, out: &mut String) {
+    fn byte(&mut self, byte: u8, out: &mut Vec<Piece>) {
         match self.state {
             State::Ground => self.ground(byte, out),
             State::Esc => match byte {
@@ -244,7 +288,7 @@ impl Stripper {
         self.state = State::Str(osc);
     }
 
-    fn ground(&mut self, byte: u8, out: &mut String) {
+    fn ground(&mut self, byte: u8, out: &mut Vec<Piece>) {
         if self.utf8_len > 0 && !(0x80..0xc0).contains(&byte) {
             // The character was cut short.
             self.utf8_len = 0;
@@ -258,7 +302,7 @@ impl Stripper {
     }
 
     /// An ASCII byte in the ground state.
-    fn control_or_text(&mut self, byte: u8, out: &mut String) {
+    fn control_or_text(&mut self, byte: u8, out: &mut Vec<Piece>) {
         match byte {
             0x20..=0x7e => self.text(char::from(byte), out),
             _ => self.control(byte, out),
@@ -266,12 +310,11 @@ impl Stripper {
     }
 
     /// A control character: line ends, carriage return, tab and backspace act; the rest is dropped.
-    fn control(&mut self, byte: u8, out: &mut String) {
+    fn control(&mut self, byte: u8, out: &mut Vec<Piece>) {
         match byte {
             b'\n' | 0x0b | 0x0c => {
                 if !self.alt {
-                    out.push_str(&self.line);
-                    out.push('\n');
+                    out.push(Piece::Line(std::mem::take(&mut self.line)));
                 }
                 self.line.clear();
                 self.cr = false;
@@ -289,7 +332,7 @@ impl Stripper {
     }
 
     /// A character of text.
-    fn text(&mut self, c: char, out: &mut String) {
+    fn text(&mut self, c: char, out: &mut Vec<Piece>) {
         if self.alt || is_dropped(c) {
             return;
         }
@@ -299,13 +342,12 @@ impl Stripper {
         }
         self.line.push(c);
         if self.line.len() >= MAX_LINE {
-            out.push_str(&self.line);
-            self.line.clear();
+            out.push(Piece::Partial(std::mem::take(&mut self.line)));
             self.mid_line = true;
         }
     }
 
-    fn utf8_byte(&mut self, byte: u8, out: &mut String) {
+    fn utf8_byte(&mut self, byte: u8, out: &mut Vec<Piece>) {
         if self.utf8_len == 0 {
             self.utf8_need = match byte {
                 0xc2..=0xdf => 2,
@@ -338,7 +380,7 @@ impl Stripper {
     }
 
     /// A control sequence ended with `final_byte`; only the switches of the alternate screen matter.
-    fn finish_csi(&mut self, final_byte: u8, out: &mut String) {
+    fn finish_csi(&mut self, final_byte: u8, out: &mut Vec<Piece>) {
         if !matches!(final_byte, b'h' | b'l') || self.params.first() != Some(&b'?') {
             return;
         }
@@ -356,6 +398,27 @@ impl Stripper {
             self.alt = false;
             self.line.clear();
             self.cr = false;
+        }
+    }
+}
+
+/// Pieces as plain text: lines with their line end (the last one without it when `last_open`),
+/// the switch to a full-screen program as [`ALT_SCREEN_MARKER`] on a line of its own.
+fn append_text(pieces: Vec<Piece>, out: &mut String, last_open: bool) {
+    let count = pieces.len();
+    for (index, piece) in pieces.into_iter().enumerate() {
+        match piece {
+            Piece::Line(text) => {
+                *out += &text;
+                if !(last_open && index + 1 == count) {
+                    out.push('\n');
+                }
+            }
+            Piece::Partial(text) => *out += &text,
+            Piece::AltScreen => {
+                *out += ALT_SCREEN_MARKER;
+                out.push('\n');
+            }
         }
     }
 }
@@ -867,48 +930,18 @@ pub fn sweep(
     Ok(deleted)
 }
 
-/// The first lines of a log: what was recorded, where and since when (local time with its
-/// offset from UTC, `offset` seconds east; file names stay in UTC, so they sort).
-pub fn header(pane_name: Option<&str>, host: Option<&str>, started: u64, offset: i32) -> String {
-    let mut text = String::from("# Patina output log\n");
-    match (pane_name, host) {
-        (None, None) => text.push_str("# Pane: (unnamed)\n"),
-        (name, host) => {
-            if let Some(name) = name {
-                text.push_str(&format!("# Pane: {}\n", one_line(name)));
-            }
-            if let Some(host) = host {
-                text.push_str(&format!("# Host: {}\n", one_line(host)));
-            }
-        }
-    }
-    text.push_str(&format!(
-        "# Started: {}\n",
-        logging::iso_time_with_offset(started, offset)
-    ));
-    text.push_str(&format!("# Patina {}\n\n", env!("CARGO_PKG_VERSION")));
-    text
-}
-
-/// `# Recording ended <time>` (local time with its offset, like the header).
-pub fn footer(ended: u64, offset: i32) -> String {
-    format!(
-        "# Recording ended {}\n",
-        logging::iso_time_with_offset(ended, offset)
-    )
-}
-
-/// A name or host as one safe line of the header.
-fn one_line(text: &str) -> String {
-    crate::cleantext::strip_hidden(text).take(120).collect()
-}
-
 // ---------------------------------------------------------------------------
 // The recording: slot (reader side) and writer thread
 // ---------------------------------------------------------------------------
 
 enum Msg {
-    Data(Vec<u8>),
+    /// Output bytes, read at this time (milliseconds since the epoch).
+    Data(Vec<u8>, Millis),
+    /// A shell-integration mark at this place in the stream, with the command as read from the
+    /// screen (for `C`).
+    Mark(Mark, Option<Typed>, Millis),
+    /// Who and where changed (the GUI's view).
+    Context(Context, Millis),
     Stop,
 }
 
@@ -1046,10 +1079,45 @@ impl Slot {
             return;
         }
         feed.shared.pending.fetch_add(bytes.len(), Ordering::AcqRel);
-        if feed.tx.send(Msg::Data(bytes.to_vec())).is_err() {
+        let message = Msg::Data(bytes.to_vec(), crate::clock::now_millis());
+        if feed.tx.send(message).is_err() {
             *guard = None;
             self.active.store(false, Ordering::Release);
         }
+    }
+
+    /// Whether a recording takes what the slot gets (one atomic load).
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Relaxed)
+    }
+
+    /// Hands a message to the running recording, if there is one; never blocks for long.
+    fn send(&self, message: impl FnOnce() -> Msg) {
+        if !self.is_active() {
+            return;
+        }
+        let Ok(mut guard) = self.feed.lock() else {
+            return;
+        };
+        let Some(feed) = guard.as_ref() else {
+            return;
+        };
+        if feed.tx.send(message()).is_err() {
+            *guard = None;
+            self.active.store(false, Ordering::Release);
+        }
+    }
+
+    /// A shell-integration mark the reader found, right after the bytes up to it were fed;
+    /// `typed`: the command as read from the screen (for `C`). Without a recording it costs
+    /// one atomic load.
+    pub fn mark(&self, mark: Mark, typed: Option<Typed>) {
+        self.send(|| Msg::Mark(mark, typed, crate::clock::now_millis()));
+    }
+
+    /// Who and where changed (the pane was renamed, the prompt shows another host).
+    pub fn context(&self, context: Context) {
+        self.send(|| Msg::Context(context, crate::clock::now_millis()));
     }
 
     /// Ends the feed of the recording `own`, if it is still the one in the slot (a later
@@ -1080,12 +1148,13 @@ pub struct Recording {
     join: Option<JoinHandle<()>>,
 }
 
-/// Starts writing to `out`: the writer thread gets the header first. `alt_screen`: a
-/// full-screen program has the screen right now (the first line is its marker).
+/// Starts writing to `out`: the writer thread gets the header first (its context is where
+/// the records start from). `alt_screen`: a full-screen program has the screen right now (the
+/// first record is its note).
 pub fn start(
     slot: &Arc<Slot>,
     out: Box<dyn Output>,
-    header: String,
+    header: Header,
     alt_screen: bool,
 ) -> io::Result<Recording> {
     let (tx, rx) = mpsc::channel::<Msg>();
@@ -1146,43 +1215,56 @@ pub fn reason_of(err: &io::Error) -> String {
     }
 }
 
-/// The writer thread: header, then text for every chunk, then the end. Each burst of
-/// output is handed to the kernel as soon as it has been taken (one `write` for all chunks
-/// that wait), so even a Patina that is killed loses only what it had not taken yet; the
-/// end is synced to the disk.
+/// The writer thread: header, then the records of every message (see `evidence::framer`), then
+/// the end. Each burst of output is handed to the kernel as soon as it has been taken (one
+/// `write` for all messages that wait), so even a Patina that is killed loses only what it had
+/// not taken yet; the end is synced to the disk.
 fn write_loop(
     rx: mpsc::Receiver<Msg>,
     out: Box<dyn Output>,
-    header: &str,
+    header: &Header,
     alt_screen: bool,
     shared: &Shared,
 ) -> io::Result<()> {
     let mut out = io::BufWriter::with_capacity(32 * 1024, out);
-    out.write_all(header.as_bytes())?;
+    out.write_all(format::header_text(header).as_bytes())?;
     out.flush()?;
-    let mut stripper = Stripper::new(alt_screen);
+    let started = header.started.unwrap_or_else(crate::clock::now_millis);
+    let mut framer = Framer::new(header.context(), alt_screen, started);
+    let mut records = Vec::new();
     let mut text = String::new();
-    let mut at_line_start = true;
-    let mut take = |out: &mut io::BufWriter<Box<dyn Output>>, bytes: Vec<u8>| -> io::Result<()> {
-        shared.pending.fetch_sub(bytes.len(), Ordering::AcqRel);
-        stripper.feed(&bytes, &mut text);
-        if !text.is_empty() {
-            out.write_all(text.as_bytes())?;
-            at_line_start = text.ends_with('\n');
-            text.clear();
+    let mut take = |out: &mut io::BufWriter<Box<dyn Output>>, message: Msg| -> io::Result<bool> {
+        match message {
+            Msg::Data(bytes, at) => {
+                shared.pending.fetch_sub(bytes.len(), Ordering::AcqRel);
+                framer.data(&bytes, at, &mut records);
+            }
+            Msg::Mark(mark, typed, at) => framer.mark(mark, typed, at, &mut records),
+            Msg::Context(context, at) => framer.context(context, at, &mut records),
+            Msg::Stop => return Ok(false),
         }
-        Ok(())
+        write_records(out, &mut records, &mut text)?;
+        Ok(true)
     };
     let mut ended = false;
     while !ended {
         match rx.recv() {
-            Ok(Msg::Data(bytes)) => take(&mut out, bytes)?,
-            Ok(Msg::Stop) | Err(_) => break,
+            Ok(message) => {
+                if !take(&mut out, message)? {
+                    break;
+                }
+            }
+            Err(_) => break,
         }
         loop {
             match rx.try_recv() {
-                Ok(Msg::Data(bytes)) => take(&mut out, bytes)?,
-                Ok(Msg::Stop) | Err(TryRecvError::Disconnected) => {
+                Ok(message) => {
+                    if !take(&mut out, message)? {
+                        ended = true;
+                        break;
+                    }
+                }
+                Err(TryRecvError::Disconnected) => {
                     ended = true;
                     break;
                 }
@@ -1191,21 +1273,29 @@ fn write_loop(
         }
         out.flush()?;
     }
-    stripper.finish(&mut text);
-    if !text.is_empty() {
-        out.write_all(text.as_bytes())?;
-        at_line_start = text.ends_with('\n');
-    }
-    if !at_line_start {
-        out.write_all(b"\n")?;
-    }
-    if let Some(reason) = shared.reason() {
-        out.write_all(format!("# Recording stopped early: {reason}\n").as_bytes())?;
-    }
-    let ended = crate::clock::now_secs();
-    out.write_all(footer(ended, crate::clock::local_offset(ended)).as_bytes())?;
+    let now = crate::clock::now_millis();
+    framer.finish(now, shared.reason().as_deref(), &mut records);
+    write_records(&mut out, &mut records, &mut text)?;
+    out.write_all(format::footer_text(now).as_bytes())?;
     out.flush()?;
     out.get_mut().sync()
+}
+
+/// Writes the records waiting in `records` (and empties it); `text` is a reused buffer.
+fn write_records(
+    out: &mut impl Write,
+    records: &mut Vec<Record>,
+    text: &mut String,
+) -> io::Result<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    for record in records.drain(..) {
+        format::write_record(&record, text);
+    }
+    out.write_all(text.as_bytes())?;
+    text.clear();
+    Ok(())
 }
 
 impl Recording {
@@ -1942,28 +2032,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn header_and_footer_say_what_was_recorded() {
-        let text = header(Some("build"), Some("web-01"), 1_798_000_000, 3600);
-        assert_eq!(
-            text,
-            format!("# Patina output log\n# Pane: build\n# Host: web-01\n# Started: 2026-12-23T05:26:40+01:00\n# Patina {}\n\n", env!("CARGO_PKG_VERSION"))
-        );
-        assert!(header(None, None, 0, 0).contains("# Pane: (unnamed)\n"));
-        assert!(!header(None, Some("h"), 0, 0).contains("Pane:"));
-        // Control characters of a name never break the header apart.
-        let odd = header(Some("a\nb\u{1b}[31m\u{202e}c\u{200b}"), None, 0, 0);
-        assert_eq!(odd.lines().nth(1), Some("# Pane: ab[31mc"));
-        assert_eq!(
-            footer(1_798_000_000, 0),
-            "# Recording ended 2026-12-23T04:26:40+00:00\n"
-        );
-        assert_eq!(
-            footer(1_798_000_000, -5 * 3600),
-            "# Recording ended 2026-12-22T23:26:40-05:00\n"
-        );
-    }
-
     // ---- the writer ----
 
     /// A writer into memory that tests can look into.
@@ -2003,6 +2071,18 @@ mod tests {
         slot.feed(bytes);
     }
 
+    /// The records of a log without their stamps (header and footer lines left out).
+    fn records_of(text: &str) -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| line.get(25..).unwrap_or(line).to_owned())
+            .collect()
+    }
+
+    fn blank() -> Header {
+        Header::default()
+    }
+
     #[test]
     fn the_capture_gets_the_bytes_with_and_without_a_recording() {
         let (slot, _) = no_wake();
@@ -2013,49 +2093,48 @@ mod tests {
         assert_eq!(slot.capture.take(1).unwrap().bytes, b"\x1b[1mup\x1b[0m\r\n");
         // With one: both get the same bytes.
         let sink = Memory::default();
-        let recording = start(&slot, Box::new(sink.clone()), String::new(), false).unwrap();
+        let recording = start(&slot, Box::new(sink.clone()), blank(), false).unwrap();
         slot.capture.arm(2, 1024, now);
         feed(&slot, b"load 0.1\r\n");
         assert_eq!(slot.capture.take(2).unwrap().bytes, b"load 0.1\r\n");
         assert_eq!(recording.stop(), None);
-        assert!(sink.text().starts_with("load 0.1\n"));
+        assert_eq!(records_of(&sink.text()), ["| load 0.1"]);
         // Unarmed it keeps nothing.
         feed(&slot, b"later");
         assert_eq!(slot.capture.take(2), None);
     }
 
     #[test]
-    fn a_recording_has_header_text_and_footer() {
+    fn a_recording_has_header_records_and_footer() {
         let (slot, _) = no_wake();
         let sink = Memory::default();
-        let recording = start(
-            &slot,
-            Box::new(sink.clone()),
-            header(Some("p"), None, 0, 0),
-            false,
-        )
-        .unwrap();
+        let header = Header {
+            started: Some(0),
+            pane: Some("p".into()),
+            ..Header::default()
+        };
+        let recording = start(&slot, Box::new(sink.clone()), header, false).unwrap();
         feed(&slot, b"\x1b[32mhello\x1b[0m\r\nwor");
         feed(&slot, b"ld");
         assert_eq!(recording.stop(), None);
         let text = sink.text();
         assert!(
             text.starts_with(
-                "# Patina output log\n# Pane: p\n# Started: 1970-01-01T00:00:00+00:00\n"
+                "# Patina evidence log 1\n# Started: 1970-01-01T00:00:00.000Z\n# Pane: p\n"
             ),
             "{text}"
         );
-        let body = text.split_once("\n\n").unwrap().1;
-        // The unfinished last line is closed before the footer.
+        // The unfinished last line is closed before the footer; every record has a UTC stamp.
+        assert_eq!(records_of(&text), ["| hello", "| world"]);
+        for line in text.lines().filter(|line| !line.starts_with('#')) {
+            assert!(
+                line.len() > 25 && line.as_bytes()[23] == b'Z' && line.as_bytes()[10] == b'T',
+                "{line}"
+            );
+        }
         assert!(
-            body.starts_with("hello\nworld\n# Recording ended 20"),
-            "{body:?}"
-        );
-        // Local time with its offset: `...+01:00` or `...-05:00`.
-        let tail = &body.as_bytes()[body.len() - 7..];
-        assert!(
-            matches!(tail[0], b'+' | b'-') && tail[3] == b':' && tail[6] == b'\n',
-            "{body:?}"
+            text.lines().last().unwrap().starts_with("# Ended: 20"),
+            "{text}"
         );
         // After the stop nothing more is taken.
         feed(&slot, b"late");
@@ -2063,16 +2142,52 @@ mod tests {
     }
 
     #[test]
+    fn marks_and_context_reach_the_writer_in_stream_order() {
+        let (slot, _) = no_wake();
+        // Without a recording, marks and context cost nothing and go nowhere.
+        slot.mark(Mark::PromptStart, None);
+        slot.context(Context::default());
+        let sink = Memory::default();
+        let recording = start(&slot, Box::new(sink.clone()), blank(), false).unwrap();
+        assert!(slot.is_active());
+        slot.mark(Mark::PromptStart, None);
+        feed(&slot, b"$ ");
+        slot.mark(Mark::PromptEnd, None);
+        feed(&slot, b"ls\r\n");
+        slot.mark(
+            Mark::OutputStart,
+            Some(Typed {
+                text: "ls".into(),
+                certain: true,
+            }),
+        );
+        feed(&slot, b"out-42\r\n");
+        slot.mark(Mark::Finished(Some(0)), None);
+        slot.context(Context {
+            pane: Some("renamed".into()),
+            ..Context::default()
+        });
+        assert_eq!(recording.stop(), None);
+        let records = records_of(&sink.text());
+        assert_eq!(records.len(), 4, "{records:?}");
+        assert_eq!(records[..2], ["$ ls", "| out-42"]);
+        assert!(records[2].starts_with("= 0 "), "{records:?}");
+        assert_eq!(records[3], "@ pane renamed");
+        assert!(!slot.is_active());
+    }
+
+    #[test]
     fn dropping_the_recording_finishes_the_file() {
         let (slot, _) = no_wake();
         let sink = Memory::default();
-        let recording = start(&slot, Box::new(sink.clone()), String::new(), false).unwrap();
+        let recording = start(&slot, Box::new(sink.clone()), blank(), false).unwrap();
         feed(&slot, b"line\n");
         drop(recording);
+        let text = sink.text();
+        assert_eq!(records_of(&text), ["| line"]);
         assert!(
-            sink.text().starts_with("line\n# Recording ended "),
-            "{}",
-            sink.text()
+            text.lines().last().unwrap().starts_with("# Ended: "),
+            "{text}"
         );
     }
 
@@ -2113,15 +2228,15 @@ mod tests {
     fn output_reaches_the_file_at_once_and_the_end_is_synced() {
         let (slot, _) = no_wake();
         let sink = Counting::default();
-        let recording = start(&slot, Box::new(sink.clone()), String::new(), false).unwrap();
+        let recording = start(&slot, Box::new(sink.clone()), blank(), false).unwrap();
         feed(&slot, b"first line\n");
         // Handed on without waiting for a timer or for the end of the recording.
         eventually("the line was written", || {
-            sink.data.text() == "first line\n"
+            records_of(&sink.data.text()) == ["| first line"]
         });
         assert_eq!(sink.syncs.load(Ordering::SeqCst), 0);
         recording.stop();
-        assert!(sink.data.text().contains("# Recording ended "));
+        assert!(sink.data.text().contains("# Ended: "));
         assert_eq!(sink.syncs.load(Ordering::SeqCst), 1);
         assert!(sink.flushes.load(Ordering::SeqCst) >= 2);
     }
@@ -2147,7 +2262,7 @@ mod tests {
         let recording = start(
             &slot,
             Box::new(SlowMemory(release.clone(), sink.clone())),
-            "head\n".into(),
+            blank(),
             false,
         )
         .unwrap();
@@ -2165,32 +2280,31 @@ mod tests {
         // Before the process ends, the writers are waited for.
         wait_for_writers(Duration::from_secs(10));
         let text = sink.text();
-        assert!(text.starts_with("head\nthe very last output\n"), "{text}");
-        assert!(text.contains("# Recording ended "), "{text}");
+        assert!(text.starts_with(format::MAGIC), "{text}");
+        assert_eq!(records_of(&text), ["| the very last output"]);
+        assert!(text.contains("# Ended: "), "{text}");
         releaser.join().unwrap();
     }
 
     #[test]
     fn only_one_recording_per_slot() {
         let (slot, _) = no_wake();
-        let first = start(&slot, Box::new(Memory::default()), String::new(), false).unwrap();
-        assert!(start(&slot, Box::new(Memory::default()), String::new(), false).is_err());
+        let first = start(&slot, Box::new(Memory::default()), blank(), false).unwrap();
+        assert!(start(&slot, Box::new(Memory::default()), blank(), false).is_err());
         drop(first);
-        assert!(start(&slot, Box::new(Memory::default()), String::new(), false).is_ok());
+        assert!(start(&slot, Box::new(Memory::default()), blank(), false).is_ok());
     }
 
     #[test]
     fn a_full_screen_program_at_the_start_is_marked() {
         let (slot, _) = no_wake();
         let sink = Memory::default();
-        let recording = start(&slot, Box::new(sink.clone()), String::new(), true).unwrap();
+        let recording = start(&slot, Box::new(sink.clone()), blank(), true).unwrap();
         feed(&slot, b"vim stuff");
         recording.stop();
-        assert!(
-            sink.text()
-                .starts_with(&format!("{ALT_SCREEN_MARKER}\n# Recording ended")),
-            "{}",
-            sink.text()
+        assert_eq!(
+            records_of(&sink.text()),
+            ["! full-screen program: output not recorded"]
         );
     }
 
@@ -2227,7 +2341,7 @@ mod tests {
     #[test]
     fn a_failing_disk_ends_the_recording_without_a_crash_and_wakes_the_gui() {
         let (slot, wakes) = no_wake();
-        let recording = start(&slot, Box::new(Failing(100)), "head\n".into(), false).unwrap();
+        let recording = start(&slot, Box::new(Failing(100)), blank(), false).unwrap();
         // Output that does not fit: the writer fails.
         for _ in 0..50 {
             feed(&slot, &[b'x'; 4000]);
@@ -2246,7 +2360,7 @@ mod tests {
     #[test]
     fn a_failing_header_write_is_reported_too() {
         let (slot, wakes) = no_wake();
-        let recording = start(&slot, Box::new(Failing(0)), "header\n".into(), false).unwrap();
+        let recording = start(&slot, Box::new(Failing(0)), blank(), false).unwrap();
         wait_for_failure(&recording, &wakes);
         assert!(recording.failed());
         assert!(wakes.load(Ordering::SeqCst) >= 1);
@@ -2278,14 +2392,18 @@ mod tests {
         let first = start(
             &slot,
             Box::new(StallThenFail(release.clone())),
-            "head\n".into(),
+            blank(),
             false,
         )
         .unwrap();
         // `stop` gives up waiting for the blocked writer; a new recording starts at once.
         assert_eq!(first.stop(), None);
         let sink = Memory::default();
-        let second = start(&slot, Box::new(sink.clone()), "second\n".into(), false).unwrap();
+        let second_header = Header {
+            pane: Some("second".into()),
+            ..Header::default()
+        };
+        let second = start(&slot, Box::new(sink.clone()), second_header, false).unwrap();
         // Now the old writer fails.
         release.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -2300,8 +2418,8 @@ mod tests {
         feed(&slot, b"still here\n");
         assert_eq!(second.stop(), None);
         let text = sink.text();
-        assert!(text.starts_with("second\n"), "{text}");
-        assert!(text.contains("still here\n"), "{text}");
+        assert!(text.contains("# Pane: second\n"), "{text}");
+        assert!(text.contains(" | still here\n"), "{text}");
         assert!(!text.contains("stopped early"), "{text}");
     }
 
@@ -2329,13 +2447,7 @@ mod tests {
     fn a_stalled_disk_never_stalls_the_reader_and_overflow_stops_the_recording() {
         let (slot, wakes) = no_wake();
         let release = Arc::new(AtomicBool::new(false));
-        let recording = start(
-            &slot,
-            Box::new(Slow(release.clone())),
-            "head\n".into(),
-            false,
-        )
-        .unwrap();
+        let recording = start(&slot, Box::new(Slow(release.clone())), blank(), false).unwrap();
         // Flood far beyond the limit while the writer is blocked: every call returns at once.
         let started = Instant::now();
         let chunk = vec![b'y'; 1 << 20];

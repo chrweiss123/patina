@@ -56,6 +56,8 @@ pub enum Msg {
     PatternInput(String),
     /// Text typed into the folder field of the recording section (Terminal page).
     FolderInput(String),
+    /// Text typed into the field of the host patterns that start the evidence log by themselves.
+    AutoHostsInput(String),
     SampleInput(String),
     Commands(text_editor::Action),
     ResetCommands,
@@ -231,6 +233,10 @@ pub struct State {
     pub folder: Option<String>,
     /// The folder recordings go to when the setting is empty, as shown (`~` for the home folder).
     pub default_folder: String,
+    /// Typed host patterns for the automatic evidence log, not applied yet (`None`: the
+    /// setting is shown); applied like the folder.
+    pub auto_hosts: Option<String>,
+    auto_hosts_edited: bool,
     /// Which of the pending texts were edited (the others are not read: their fields may never have been shown).
     pattern_edited: bool,
     commands_edited: bool,
@@ -287,6 +293,8 @@ impl State {
             pattern: String::new(),
             folder: None,
             default_folder: String::new(),
+            auto_hosts: None,
+            auto_hosts_edited: false,
             pattern_edited: false,
             commands_edited: false,
             folder_edited: false,
@@ -334,6 +342,8 @@ impl State {
         // shows the setting again.
         self.folder_edited = false;
         self.folder = None;
+        self.auto_hosts_edited = false;
+        self.auto_hosts = None;
         self.pattern = settings.broadcast.live_pattern.clone();
         self.commands =
             text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
@@ -378,6 +388,7 @@ impl State {
             return;
         }
         self.folder = None;
+        self.auto_hosts = None;
         self.pattern = settings.broadcast.live_pattern.clone();
         if commands_from_text(&self.commands.text()).0 != settings.broadcast.confirm_commands {
             self.commands = text_editor::Content::with_text(&commands_text(
@@ -416,9 +427,19 @@ impl State {
         {
             settings = Change::RecordingFolder(folder.to_owned()).applied_to(&settings);
         }
+        if let Some(hosts) = self
+            .auto_hosts
+            .as_deref()
+            .filter(|_| self.auto_hosts_edited)
+            .map(str::trim)
+            .filter(|hosts| config::usable_text(hosts))
+        {
+            settings = Change::RecordingAutoHosts(hosts.to_owned()).applied_to(&settings);
+        }
         self.pattern_edited = false;
         self.commands_edited = false;
         self.folder_edited = false;
+        self.auto_hosts_edited = false;
         (settings != *current).then_some(settings)
     }
 
@@ -444,6 +465,12 @@ impl State {
             Msg::FolderInput(text) => {
                 self.folder = Some(text);
                 self.folder_edited = true;
+                self.save.touch();
+                None
+            }
+            Msg::AutoHostsInput(text) => {
+                self.auto_hosts = Some(text);
+                self.auto_hosts_edited = true;
                 self.save.touch();
                 None
             }
@@ -880,8 +907,9 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
     section(Some(tr("Groups")), rows)
 }
 
-/// The rows of the recording section on the Terminal page: the folder field with the
-/// default as its placeholder, and what to know about the files.
+/// The rows of the evidence log section on the Terminal page: the folder field with the
+/// default as its placeholder, what to know about the files, the retention and the automatic
+/// start (held off by the system policy's `[recording] enabled = false`).
 pub(crate) fn recording_rows<'a>(
     state: &'a State,
     settings: &'a Settings,
@@ -891,14 +919,14 @@ pub(crate) fn recording_rows<'a>(
         .as_deref()
         .unwrap_or(&settings.recording.folder);
     let placeholder = if state.default_folder.is_empty() {
-        tr("Folder for recordings")
+        tr("Folder for evidence logs")
     } else {
         state.default_folder.as_str()
     };
     let mut rows = vec![setting(
-        tr("Recording folder").to_owned(),
+        tr("Folder for evidence logs").to_owned(),
         Some(
-            tr("Where Record output saves its text files (plain text, readable only by you). Empty: the default shown in grey. The recordings can contain sensitive data.")
+            tr("Where evidence logs are saved (readable only by you). Empty: the default shown in grey. The logs can contain sensitive data.")
                 .to_owned(),
         ),
         field("recording-folder", placeholder, shown, |text| msg(Msg::FolderInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH))),
@@ -919,9 +947,9 @@ pub(crate) fn recording_rows<'a>(
         days.to_string()
     };
     rows.push(setting(
-        tr("Delete recordings after").to_owned(),
+        tr("Delete evidence logs after").to_owned(),
         Some(
-            tr("Recordings in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running recordings. Off: kept forever.")
+            tr("Logs in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running logs. Off: kept forever.")
                 .to_owned(),
         ),
         stepper(
@@ -932,16 +960,54 @@ pub(crate) fn recording_rows<'a>(
             false,
         ),
     ));
+    rows.extend(auto_hosts_rows(state, settings));
     rows
 }
 
-/// Width of the value of the "Delete recordings after" stepper (before scaling).
+/// The host patterns for which the evidence log starts by itself; the system policy can hold
+/// it off (then the field only shows the setting).
+fn auto_hosts_rows<'a>(state: &'a State, settings: &'a Settings) -> Vec<Element<'a, Message>> {
+    let shown = state
+        .auto_hosts
+        .as_deref()
+        .unwrap_or(&settings.recording.auto_hosts);
+    let label = tr("Start automatically for hosts").to_owned();
+    if crate::policy::current().locked(crate::policy::Locked::Recording) {
+        return vec![setting(
+            label,
+            Some(crate::settings_pages::policy_hint()),
+            muted(shown.to_owned()),
+        )];
+    }
+    let mut rows = vec![setting(
+        label,
+        Some(
+            tr("Host patterns separated by commas, as for live hosts. Empty: never starts by itself.")
+                .to_owned(),
+        ),
+        field(
+            "recording-auto-hosts",
+            tr("e.g. *-live-*"),
+            shown,
+            |text| msg(Msg::AutoHostsInput(text)),
+            Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH)),
+        ),
+    )];
+    if !config::usable_text(shown.trim()) {
+        rows.push(error_hint(
+            tr("The patterns are too long (at most 200 characters).").to_owned(),
+        ));
+    }
+    rows
+}
+
+/// Width of the value of the "Delete evidence logs after" stepper (before scaling).
 const KEEP_DAYS_VALUE_WIDTH: f32 = 44.0;
 
-/// The rungs of the "Delete recordings after" stepper; 0 is off.
+/// The rungs of the "Delete evidence logs after" stepper; 0 is off.
 const KEEP_DAYS_STEPS: [u32; 11] = [0, 1, 2, 3, 7, 14, 30, 60, 90, 180, 365];
 
-/// The values the "−" and "+" buttons of "Delete recordings after" lead to: the next lower
+/// The values the "−" and "+" buttons of "Delete evidence logs after" lead to: the next lower
 /// and higher rung (`None` at the ends; a value from the file between rungs moves to them).
 pub(crate) fn keep_days_steps(days: u32) -> (Option<u32>, Option<u32>) {
     let down = KEEP_DAYS_STEPS
@@ -1651,6 +1717,24 @@ mod tests {
         state.open(&next);
         assert_eq!(state.folder, None);
         assert_eq!(state.flush(&next), None);
+    }
+
+    #[test]
+    fn typed_auto_hosts_are_applied_once_and_reset_on_opening() {
+        let settings = Settings::default();
+        let mut state = State::with_paths(None, None);
+        state.open(&settings);
+        assert_eq!(state.flush(&settings), None);
+        let _ = state.update(Msg::AutoHostsInput("  *-live-* ".into()), &settings);
+        let applied = state.flush(&settings).expect("the patterns are applied");
+        assert_eq!(applied.recording.auto_hosts, "*-live-*");
+        assert_eq!(state.flush(&applied), None, "once");
+        // Too long: not applied.
+        let _ = state.update(Msg::AutoHostsInput("x".repeat(300)), &applied);
+        assert_eq!(state.flush(&applied), None);
+        // Opening the page again shows the setting.
+        state.open(&applied);
+        assert_eq!(state.auto_hosts, None);
     }
 
     #[test]

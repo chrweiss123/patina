@@ -447,6 +447,15 @@ impl Blocks {
             .saturating_sub(2)
     }
 
+    /// The command of the newest block while it runs (a marked one: read from the grid at
+    /// `C`), for the evidence log.
+    pub fn running_typed(&self) -> Option<Typed> {
+        self.list
+            .back()
+            .filter(|block| !block.estimated && block.state() == State::Running)
+            .and_then(|block| block.typed.clone())
+    }
+
     /// Takes the finished blocks nobody has looked at yet.
     pub fn take_finished(&mut self) -> Vec<FinishedBlock> {
         self.unreported.drain(..).collect()
@@ -2796,6 +2805,21 @@ pub(crate) mod tests {
     fn typed_of_first(h: &mut Harness) -> Typed {
         let id = h.blocks.iter().next().unwrap().id;
         h.blocks.typed(&h.term, id).expect("a block")
+    }
+
+    #[test]
+    fn the_running_command_is_known_while_it_runs_only() {
+        let mut h = Harness::new(6, 40, 100);
+        assert_eq!(h.blocks.running_typed(), None);
+        h.feed("\x1b]133;A\x07$ \x1b]133;B\x07make test");
+        assert_eq!(h.blocks.running_typed(), None);
+        h.feed("\r\n\x1b]133;C\x07");
+        assert_eq!(
+            h.blocks.running_typed().map(|typed| typed.text),
+            Some("make test".to_owned())
+        );
+        h.feed("ok\r\n\x1b]133;D;0\x07");
+        assert_eq!(h.blocks.running_typed(), None);
     }
 
     #[test]

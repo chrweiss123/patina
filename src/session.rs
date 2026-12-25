@@ -565,12 +565,12 @@ impl Session {
         self.recording.is_some()
     }
 
-    /// Starts recording the output into `out`, beginning with `header`. Fails for an idle
-    /// session or while a recording exists.
+    /// Starts the evidence log of this session's output into `out`, beginning with `header`
+    /// (see `evidence::format`). Fails for an idle session or while a recording exists.
     pub fn start_recording(
         &mut self,
         out: Box<dyn recorder::Output>,
-        header: String,
+        header: crate::evidence::format::Header,
     ) -> io::Result<()> {
         if self.io.is_none() || self.recording.is_some() {
             return Err(io::Error::other("cannot record"));
@@ -583,6 +583,13 @@ impl Session {
             alt_screen,
         )?);
         Ok(())
+    }
+
+    /// Tells a running recording who and where the pane is now (renamed, connected).
+    pub fn recording_context(&self, context: crate::evidence::Context) {
+        if self.recording.is_some() {
+            self.recorder_slot.context(context);
+        }
     }
 
     /// The output capture of the broadcast comparison (see `capture.rs`).

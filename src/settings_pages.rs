@@ -1647,7 +1647,7 @@ pub fn terminal<'a>(
             ],
         ),
         section(Some(tr("Notifications")), notification_rows(settings)),
-        section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),
+        section(Some(tr("Evidence log")), crate::settings_hosts::recording_rows(hosts, settings)),
     ])
 }
 

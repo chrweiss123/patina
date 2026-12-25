@@ -46,6 +46,7 @@ mod patina {
     pub mod crashlog;
     pub mod divider;
     pub mod envpath;
+    pub mod evidence;
     pub mod extras;
     pub mod focus;
     pub mod fonts;

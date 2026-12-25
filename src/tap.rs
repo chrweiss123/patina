@@ -43,7 +43,9 @@
 //! be split.
 //!
 //! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
-//! copied to the recorder's slot; without a recording that costs one atomic load.
+//! copied to the recorder's slot, and every mark recorded goes there too, right after the
+//! bytes up to it (with the command as read from the screen for `C`); without a recording
+//! that costs one atomic load each.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -61,7 +63,7 @@ use polling::{Event as PollEvent, PollMode, Poller};
 
 use crate::blocks;
 use crate::graphics;
-use crate::osc133::{Found, Scanner};
+use crate::osc133::{Found, Mark, Scanner};
 use crate::recorder;
 use crate::session::Listener;
 
@@ -511,9 +513,25 @@ pub struct PtySink {
     registration: Arc<Mutex<Registration>>,
     /// The PTY's own descriptor (the one registered with the poller; owned by [`TapPty`]).
     pty_fd: RawFd,
+    /// The pane's recorder: marks go there too while a recording runs (see `recorder.rs`).
+    recorder: Arc<recorder::Slot>,
 }
 
 impl PtySink {
+    /// Hands a recorded mark on to a running recording (the terminal is locked by the caller:
+    /// lock order terminal, then blocks).
+    fn forward_mark(&self, mark: Mark) {
+        if !self.recorder.is_active() {
+            return;
+        }
+        let typed = if mark == Mark::OutputStart {
+            blocks::lock(&self.blocks).running_typed()
+        } else {
+            None
+        };
+        self.recorder.mark(mark, typed);
+    }
+
     fn set_reading(&self, on: bool) {
         // SAFETY: the descriptor belongs to the `Pty` of the `TapPty` that owns this sink (as
         // its reader's sink); it is open as long as that `TapPty` exists, and this is only
@@ -533,6 +551,7 @@ impl Sink for PtySink {
                 // Lock order: terminal, then blocks.
                 let term = self.term.lock_unfair();
                 blocks::record_guarded(&self.blocks, &term, mark, at);
+                self.forward_mark(mark);
             }
             // Images go through `start_decode`.
             Found::Graphics(_) => {}
@@ -586,6 +605,7 @@ impl Sink for PtySink {
                     return false;
                 };
                 blocks::record_guarded(&self.blocks, &term, mark, at);
+                self.forward_mark(mark);
             }
             // After the child has ended there is no pass to place an image in.
             Found::Graphics(_) => return false,
@@ -686,6 +706,7 @@ impl TapPty {
             wake_rx,
             registration: registration.clone(),
             pty_fd: pty.file().as_raw_fd(),
+            recorder: recorder.clone(),
         };
         Ok(Self {
             pty,
@@ -1221,6 +1242,18 @@ mod tests {
 
     impl recorder::Output for Buffer {}
 
+    impl Buffer {
+        /// The records written, without their stamps; the file must have its footer.
+        fn records(&self) -> Vec<String> {
+            let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+            assert!(text.contains("\n# Ended: "), "{text:?}");
+            text.lines()
+                .filter(|line| !line.starts_with('#'))
+                .map(|line| line.get(25..).unwrap_or(line).to_owned())
+                .collect()
+        }
+    }
+
     impl Write for Buffer {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(bytes);
@@ -1238,8 +1271,13 @@ mod tests {
             let world = Rc::new(RefCell::new(World::default()));
             let slot = recorder::Slot::new(|| {});
             let buffer = Buffer::default();
-            let recording =
-                recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
+            let recording = recorder::start(
+                &slot,
+                Box::new(buffer.clone()),
+                crate::evidence::format::Header::default(),
+                false,
+            )
+            .unwrap();
             let pipe = Pipe(stream.chunks(chunk).map(<[u8]>::to_vec).collect());
             let mut reader =
                 TapReader::new(pipe, TestSink(world.clone())).with_recorder(slot.clone());
@@ -1252,12 +1290,12 @@ mod tests {
             // The terminal got the stream unchanged, the marks were found as before ...
             assert_eq!(world.borrow().parsed, stream, "chunk {chunk}");
             assert_eq!(world.borrow().marks.len(), 3);
-            // ... and the recording is its plain text.
+            // ... and the recording is its plain text (this sink hands no marks on).
             assert_eq!(recording.stop(), None);
-            let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-            assert!(
-                text.starts_with("plain bold$ ls\nout\ntail\n# Recording ended "),
-                "chunk {chunk}: {text:?}"
+            assert_eq!(
+                buffer.records(),
+                ["| plain bold$ ls", "| out", "| tail"],
+                "chunk {chunk}"
             );
         }
     }
@@ -1788,8 +1826,13 @@ mod tests {
         let world = Rc::new(RefCell::new(World::default()));
         let slot = recorder::Slot::new(|| {});
         let buffer = Buffer::default();
-        let recording =
-            recorder::start(&slot, Box::new(buffer.clone()), String::new(), false).unwrap();
+        let recording = recorder::start(
+            &slot,
+            Box::new(buffer.clone()),
+            crate::evidence::format::Header::default(),
+            false,
+        )
+        .unwrap();
         let shared = graphics::Shared::with_limits(
             graphics::PolicySetting::default(),
             graphics::Limits::DEFAULT,
@@ -1809,7 +1852,6 @@ mod tests {
             stream.len() + SYNC_END.len() + SYNC_BEGIN.len()
         );
         assert_eq!(recording.stop(), None);
-        let text = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
-        assert!(text.starts_with("xy\n# Recording ended "), "{text:?}");
+        assert_eq!(buffer.records(), ["| xy"]);
     }
 }

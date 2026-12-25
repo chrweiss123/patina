@@ -33,6 +33,8 @@ mod divider;
 mod done_notice;
 mod dropdown;
 mod envpath;
+mod evidence;
+mod evidence_app;
 mod extras;
 mod extras_app;
 mod failures;
@@ -506,6 +508,8 @@ struct Pane {
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
+    /// Whether its evidence log was started automatically in this session (see `evidence_app.rs`).
+    auto_record: evidence_app::AutoRecord,
     /// The temporary file a scrollback viewer shows (deleted with the pane).
     view_file: Option<scrollback_io::TempFile>,
     /// Lines marked in the scrollback (see `bookmarks.rs`). A `RefCell` because the canvas,
@@ -3432,6 +3436,7 @@ impl App {
             Message::Housekeeping => {
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
+                self.auto_record_panes();
                 self.catch_up_prompts();
                 self.save_session();
                 let net = self.net_probe_task();
@@ -3496,7 +3501,7 @@ impl App {
                 }
             }
             Message::PaneRestore => self.toggle_maximise(),
-            Message::RecordingStop(id) => return self.stop_recording(id),
+            Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.w.window_width = size.width;
@@ -3671,6 +3676,7 @@ impl App {
             | Action::ToggleBookmark
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
+            Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
@@ -3845,6 +3851,7 @@ impl App {
             Action::PrevFailedPrompt | Action::NextFailedPrompt => {
                 self.focused().session.has_failed_blocks()
             }
+            Action::ToggleEvidenceLog => self.evidence_shortcut_applies(),
             // Otherwise the key reaches the program.
             Action::PauseAutomatic => self.automatic_active(),
             _ => {
@@ -5024,6 +5031,10 @@ impl App {
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
+            pane.session.recording_context(evidence::Context {
+                pane: pane.name.clone(),
+                ..evidence::Context::default()
+            });
         }
         pane.strip_changed(had_strip, maximised, metrics);
     }
@@ -6196,6 +6207,7 @@ impl App {
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
             || self.recording_sweep.waiting()
+            || self.auto_record_wanted()
             || self.net_watch_wanted()
     }
 
@@ -7964,6 +7976,7 @@ impl App {
             return Task::none();
         };
         pane.session = session;
+        pane.auto_record = evidence_app::AutoRecord::Idle;
         pane.status = connection::Status::Running;
         pane.net_warning = None;
         pane.line = guard::LineBuffer::new();
@@ -7983,7 +7996,7 @@ impl App {
             event: rules::ConnEvent::Opened,
             facts: None,
         });
-        Task::none()
+        self.auto_record_if_due(id)
     }
 
     /// A pane for `launch` that is not connected yet: an idle terminal (no
@@ -8960,231 +8973,6 @@ impl App {
     }
 }
 
-/// Recording the output of panes (see `recorder.rs`).
-impl App {
-    /// Whether the pane's output can be recorded: its process runs.
-    fn can_record(pane: &Pane) -> bool {
-        // Never the console of an SSH tunnel (it is hidden and dropped without a stop).
-        pane.session.can_record() && pane.status.is_running() && !pane.is_tunnel()
-    }
-
-    /// Changes something about a pane that may add or remove its header row (the REC pill),
-    /// and adapts the terminal's size to it.
-    fn with_strip_update<R>(
-        &mut self,
-        id: PaneId,
-        change: impl FnOnce(&mut Pane) -> R,
-    ) -> Option<R> {
-        let metrics = self.metrics;
-        let (index, handle) = self.locate(id)?;
-        let panes = &mut self.w.tabs[index].panes;
-        let maximised = panes.maximized() == Some(handle);
-        Some(
-            panes
-                .get_mut(handle)?
-                .change_strip(maximised, metrics, change),
-        )
-    }
-
-    fn toggle_recording(&mut self, id: PaneId) -> Task<Message> {
-        if self
-            .pane_by_id(id)
-            .is_some_and(|pane| pane.session.is_recording())
-        {
-            self.stop_recording(id)
-        } else {
-            self.start_recording(id)
-        }
-    }
-
-    /// Starts recording the output of pane `id` into a new file (never overwriting one).
-    /// Problems become notices; the pane is never affected by them.
-    fn start_recording(&mut self, id: PaneId) -> Task<Message> {
-        let Some(pane) = self
-            .pane_by_id(id)
-            .filter(|pane| Self::can_record(pane) && !pane.session.is_recording())
-        else {
-            return Task::none();
-        };
-        let label = pane
-            .name
-            .clone()
-            .or_else(|| pane.host.clone())
-            .unwrap_or_default();
-        let folder = match self.recording_folder_checked() {
-            Ok(folder) => folder,
-            Err(err) => {
-                if let Some(err) = err {
-                    self.recording_start_failed(&err);
-                }
-                return Task::none();
-            }
-        };
-        self.sweep_recordings_if_due(Instant::now());
-        let now = clock::now_secs();
-        let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
-            Ok(created) => created,
-            Err(err) => {
-                self.recording_start_failed(&err);
-                return Task::none();
-            }
-        };
-        let shown = printable(&recorder::display_path(
-            &path,
-            self.recording_env.home.as_deref(),
-        ));
-        let started_notice = i18n::fill(
-            tr("Recording to {path} — the log may contain sensitive data (e.g. typed commands, secrets shown on screen)."),
-            &[("path", &shown)],
-        );
-        let started = self.with_strip_update(id, |pane| {
-            let header = recorder::header(
-                pane.name.as_deref(),
-                pane.host.as_deref(),
-                now,
-                clock::local_offset(now),
-            );
-            let result = pane.session.start_recording(Box::new(file), header);
-            if result.is_ok() {
-                pane.recording = Some(RecordingInfo {
-                    path: path.clone(),
-                    started_notice: started_notice.clone(),
-                });
-            }
-            result
-        });
-        match started {
-            Some(Ok(())) => {
-                self.add_notice(started_notice);
-                // No file name: it contains the pane's label, which can be `user@host`.
-                log::info!("recording started");
-            }
-            Some(Err(err)) => {
-                // The empty file is of no use.
-                let _ = std::fs::remove_file(&path);
-                self.recording_start_failed(&err);
-            }
-            None => {}
-        }
-        Task::none()
-    }
-
-    fn recording_start_failed(&mut self, err: &std::io::Error) {
-        log::warn!("could not start a recording: {}", err.kind());
-        let reason = reason_text(&recorder::reason_of(err));
-        self.add_notice(i18n::fill(
-            tr("Could not start the recording: {reason}."),
-            &[("reason", &reason)],
-        ));
-    }
-
-    /// Stops recording pane `id` (also called when the recording ended by itself): the file is
-    /// finished and a notice says where it is.
-    fn stop_recording(&mut self, id: PaneId) -> Task<Message> {
-        let ended = self
-            .with_strip_update(id, |pane| {
-                let reason = pane.session.stop_recording()?;
-                Some((reason, pane.recording.take()))
-            })
-            .flatten();
-        let Some((reason, info)) = ended else {
-            return Task::none();
-        };
-        let Some(info) = info else {
-            return Task::none();
-        };
-        self.notices.retain(|notice| *notice != info.started_notice);
-        let shown = printable(&recorder::display_path(
-            &info.path,
-            self.recording_env.home.as_deref(),
-        ));
-        // The log never gets the file name: it contains the pane's label, which can be `user@host`.
-        match reason {
-            None => {
-                log::info!("recording saved");
-                self.add_notice(i18n::fill(
-                    tr("Recording saved: {path}"),
-                    &[("path", &shown)],
-                ));
-            }
-            Some(reason) => {
-                log::warn!("recording stopped early: {reason}");
-                self.add_notice(i18n::fill(
-                    tr("Recording stopped: {reason}. Saved so far: {path}"),
-                    &[("reason", &reason_text(&reason)), ("path", &shown)],
-                ));
-            }
-        }
-        Task::none()
-    }
-
-    /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: at start,
-    /// then at most once a day, and after a change once the new value has settled (see
-    /// `recorder::SweepPlan`); checked when the settings are applied, on the housekeeping tick
-    /// and when a recording starts. Running recordings are never deleted.
-    fn sweep_recordings_if_due(&mut self, now: Instant) {
-        let days = self.settings.recording.keep_days;
-        let editing = self.settings_dialog.is_some();
-        if !self.recording_sweep.due(days, now, editing) || days == 0 {
-            return;
-        }
-        let (Some(folder), _) =
-            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env)
-        else {
-            return;
-        };
-        let running: Vec<PathBuf> = self
-            .windows()
-            .flat_map(|win| &win.tabs)
-            .flat_map(|tab| tab.panes.iter())
-            .filter_map(|(_, pane)| pane.recording.as_ref().map(|info| info.path.clone()))
-            .collect();
-        let spawned = std::thread::Builder::new()
-            .name("patina-sweep".into())
-            .spawn(move || {
-                match recorder::sweep(&folder, days, std::time::SystemTime::now(), &running) {
-                    Ok(0) => {}
-                    Ok(count) => log::info!("{count} old recording(s) deleted"),
-                    Err(err) => log::warn!(
-                        "old recordings were not cleaned up: {}",
-                        recorder::reason_of(&err)
-                    ),
-                }
-            });
-        if spawned.is_err() {
-            log::warn!("old recordings were not cleaned up: no thread");
-        }
-    }
-
-    /// Finishes the recordings of the panes of tab `index` (the tab closes).
-    fn stop_recordings_in_tab(&mut self, index: usize) {
-        let ids: Vec<PaneId> = self.w.tabs[index]
-            .panes
-            .iter()
-            .filter(|(_, pane)| pane.session.is_recording())
-            .map(|(_, pane)| pane.id)
-            .collect();
-        for id in ids {
-            let _ = self.stop_recording(id);
-        }
-    }
-
-    /// Finishes every recording (the window closes).
-    fn stop_all_recordings(&mut self) {
-        // All writers are told first, so the waiting for them overlaps.
-        for tab in self.windows().flat_map(|win| &win.tabs) {
-            tab.panes
-                .iter()
-                .for_each(|(_, pane)| pane.session.signal_stop_recording());
-        }
-        self.for_each_window(|app| {
-            for index in 0..app.w.tabs.len() {
-                app.stop_recordings_in_tab(index);
-            }
-        });
-    }
-}
-
 /// Text for a notice: control characters and those that reorder or hide text removed.
 fn printable(text: &str) -> String {
     crate::cleantext::strip_hidden(text).collect()
@@ -9595,6 +9383,7 @@ impl Pane {
             broadcast_excluded: false,
             connection: None,
             recording: None,
+            auto_record: evidence_app::AutoRecord::Idle,
             view_file: None,
             bookmarks: Default::default(),
             profile: None,
@@ -15271,8 +15060,11 @@ mod tests {
         assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
         assert!(recorder::wait_for_writers(Duration::from_secs(10)));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.lines().any(|line| line == "signal-42"), "{text}");
-        assert!(text.contains("# Recording ended "), "{text}");
+        assert!(
+            text.lines().any(|line| line.ends_with(" | signal-42")),
+            "{text}"
+        );
+        assert!(text.contains("# Ended: "), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18037,12 +17829,12 @@ mod tests {
         let hint = app
             .notices
             .iter()
-            .find(|notice| notice.starts_with("Recording to "))
+            .find(|notice| notice.starts_with("Evidence log: "))
             .expect("start hint")
             .clone();
         assert!(
             hint.contains(&path.display().to_string())
-                && hint.contains("may contain sensitive data"),
+                && hint.contains("may contain secrets shown on screen"),
             "{hint}"
         );
         // The header row cost the shell one row of its size.
@@ -18075,25 +17867,30 @@ mod tests {
         assert!(
             !app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Recording to ")),
+                .any(|notice| notice.starts_with("Evidence log: ")),
             "{:?}",
             app.notices
         );
         assert!(
             app.notices
                 .iter()
-                .any(|notice| *notice == format!("Recording saved: {}", path.display())),
+                .any(|notice| *notice == format!("Evidence log saved: {}", path.display())),
             "{:?}",
             app.notices
         );
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.starts_with("# Patina output log\n# Pane: (unnamed)\n# Started: 20"),
+            text.starts_with("# Patina evidence log 1\n# Started: 20"),
             "{text}"
         );
-        assert!(text.contains(&format!("# Patina {}\n\n", env!("CARGO_PKG_VERSION"))));
-        assert!(text.lines().any(|line| line == "recorded-42"), "{text}");
+        assert!(text.contains(&format!("\n# Patina: {}\n", env!("CARGO_PKG_VERSION"))));
+        // The header names this computer's user (the prompt shows no other).
+        assert!(text.contains("\n# User: "), "{text}");
+        assert!(
+            text.lines().any(|line| line.ends_with(" | recorded-42")),
+            "{text}"
+        );
         assert!(
             text.contains("echo recorded-$((6*7))"),
             "the shell's echo of the typed command is in it"
@@ -18103,7 +17900,7 @@ mod tests {
                 .lines()
                 .last()
                 .unwrap()
-                .starts_with("# Recording ended 20"),
+                .starts_with("# Ended: 20"),
             "{text}"
         );
         assert!(
@@ -18127,13 +17924,13 @@ mod tests {
                 .map(|entry| entry.title)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(find(&app), ["Record output"]);
+        assert_eq!(find(&app), ["Start evidence log"]);
         let _ = app.run_command(palette_entries::Command::ToggleRecording);
         assert!(app.focused().session.is_recording());
-        assert_eq!(find(&app), ["Stop recording"]);
+        assert_eq!(find(&app), ["Stop evidence log"]);
         let _ = app.run_command(palette_entries::Command::ToggleRecording);
         assert!(!app.focused().session.is_recording());
-        assert_eq!(find(&app), ["Record output"]);
+        assert_eq!(find(&app), ["Start evidence log"]);
         // Through the palette's own list, in German too.
         i18n::set_language(i18n::Lang::De);
         let entries = palette_entries::build(&app.palette_snapshot());
@@ -18141,7 +17938,7 @@ mod tests {
             .iter()
             .find(|entry| entry.command == palette_entries::Command::ToggleRecording)
             .unwrap();
-        assert_eq!(entry.title, "Ausgabe aufzeichnen");
+        assert_eq!(entry.title, "Nachweis-Protokoll starten");
         i18n::set_language(i18n::Lang::En);
         // An ended pane cannot be recorded.
         let id = app.focused().id;
@@ -18231,13 +18028,13 @@ mod tests {
         assert!(
             app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Recording saved: ")),
+                .any(|notice| notice.starts_with("Evidence log saved: ")),
             "{:?}",
             app.notices
         );
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
         assert_eq!(lines_of(&app, id), lines);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -18259,13 +18056,13 @@ mod tests {
                 .lines()
                 .last()
                 .unwrap()
-                .starts_with("# Recording ended "),
+                .starts_with("# Ended: "),
             "{text}"
         );
         assert!(
             app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Recording saved: ")),
+                .any(|notice| notice.starts_with("Evidence log saved: ")),
             "{:?}",
             app.notices
         );
@@ -18279,7 +18076,7 @@ mod tests {
         assert!(app.pane_by_id(third).is_none());
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
 
         // A whole tab.
         app.new_tab();
@@ -18289,7 +18086,7 @@ mod tests {
         let _ = app.close_tab(1);
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
         assert!(app.pane_by_id(first).is_some());
         // Quitting finishes what still runs.
         let _ = app.start_recording(first);
@@ -18297,7 +18094,7 @@ mod tests {
         let _ = app.update(Message::CloseRequested);
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18341,16 +18138,20 @@ mod tests {
         );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.starts_with("# Patina output log\n# Pane: admin@web01\n"),
+            text.starts_with("# Patina evidence log 1\n# Started: ")
+                && text.contains("\n# Pane: admin@web01\n"),
             "{text}"
         );
-        assert!(text.lines().any(|line| line == "got-x"), "{text}");
+        assert!(
+            text.lines().any(|line| line.ends_with(" | got-x")),
+            "{text}"
+        );
         assert!(text
             .trim_end()
             .lines()
             .last()
             .unwrap()
-            .starts_with("# Recording ended "));
+            .starts_with("# Ended: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18397,7 +18198,7 @@ mod tests {
         let notice = app
             .notices
             .iter()
-            .find(|notice| notice.starts_with("Recording stopped:"))
+            .find(|notice| notice.starts_with("Evidence log stopped:"))
             .expect("notice")
             .clone();
         assert!(
@@ -18446,7 +18247,7 @@ mod tests {
         assert!(
             app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Could not start the recording:")),
+                .any(|notice| notice.starts_with("Could not start the evidence log:")),
             "{:?}",
             app.notices
         );
@@ -18495,13 +18296,17 @@ mod tests {
             (kept_path, "window-last-42"),
         ] {
             let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.lines().any(|line| line == needle), "{text}");
+            assert!(
+                text.lines()
+                    .any(|line| line.ends_with(&format!(" | {needle}"))),
+                "{text}"
+            );
             assert!(
                 text.trim_end()
                     .lines()
                     .last()
                     .unwrap()
-                    .starts_with("# Recording ended "),
+                    .starts_with("# Ended: "),
                 "{text}"
             );
         }
@@ -18524,7 +18329,7 @@ mod tests {
         assert!(!app.focused().session.is_recording());
         assert!(
             app.notices.iter().any(|notice| notice
-                == "Could not start the recording: the recording folder is a symbolic link."),
+                == "Could not start the evidence log: the recording folder is a symbolic link."),
             "{:?}",
             app.notices
         );
@@ -20976,7 +20781,7 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice.starts_with("Recording saved: ")));
+            .any(|notice| notice.starts_with("Evidence log saved: ")));
         assert!(!app.notices.contains(&started), "{:?}", app.notices);
     }
 

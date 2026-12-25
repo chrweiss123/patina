@@ -132,6 +132,9 @@ pub struct RecordingSettings {
     /// Recordings older than this many days are deleted (at start and once a day);
     /// 0: never (the default). At most `MAX_RECORDING_KEEP_DAYS`.
     pub keep_days: u32,
+    /// Host patterns (as `broadcast.live_pattern`) for which the evidence log starts by
+    /// itself; empty (the default): never.
+    pub auto_hosts: String,
 }
 
 /// Smallest and largest height of the dropdown window, in percent of the screen.
@@ -1654,6 +1657,11 @@ impl Reader<'_> {
                 );
                 true
             }
+            ("recording", "auto_hosts") => {
+                self.out.recording.auto_hosts =
+                    self.text(&name, &value, &base.recording.auto_hosts);
+                true
+            }
             ("hosts", "ssh_config") => {
                 self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
                 true
@@ -2407,8 +2415,12 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str("[recording]\n");
     out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
     out.push_str(&format!(
-        "keep_days = {}\n\n",
+        "keep_days = {}\n",
         settings.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS)
+    ));
+    out.push_str(&format!(
+        "auto_hosts = {}\n\n",
+        quote(&settings.recording.auto_hosts)
     ));
 
     let dropdown = settings.dropdown.clone().clamped();
@@ -4076,6 +4088,26 @@ mod tests {
             "an invalid value keeps the default"
         );
         assert_eq!(report.notices.len(), 1);
+    }
+
+    #[test]
+    fn recording_auto_hosts_is_off_by_default_and_round_trips() {
+        assert_eq!(parse("").settings.recording.auto_hosts, "");
+        assert!(serialize(&Settings::default()).contains("auto_hosts = \"\"\n"));
+        let report = parse("[recording]\nauto_hosts = \"  *-live-*, db-? \"\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.recording.auto_hosts, "*-live-*, db-?");
+        let text = serialize(&report.settings);
+        assert_eq!(parse(&text).settings.recording.auto_hosts, "*-live-*, db-?");
+        // Not text, or too long: the default (off), with a notice.
+        let report = parse("[recording]\nauto_hosts = 3\n");
+        assert_eq!(report.settings.recording.auto_hosts, "");
+        assert!(report.notices[0].contains("recording.auto_hosts"));
+        let long = format!(
+            "[recording]\nauto_hosts = \"{}\"\n",
+            "x".repeat(MAX_TEXT_LEN + 1)
+        );
+        assert_eq!(parse(&long).settings.recording.auto_hosts, "");
     }
 
     #[test]
