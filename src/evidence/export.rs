@@ -626,7 +626,7 @@ mod tests {
     #[test]
     fn the_export_speaks_the_chosen_language_and_names_both_versions() {
         let mut old = log();
-        old.header.patina = Some("0.12.0".into());
+        old.header.patina = Some("0.9.1".into());
         let rendered = render(
             &old,
             &[],
@@ -641,7 +641,7 @@ mod tests {
         assert_ne!(tr_in(Lang::De, "Evidence"), "Evidence");
         assert!(text.contains(&fill(
             tr_in(Lang::De, "Recorded with Patina {version}"),
-            &[("version", "0.12.0")]
+            &[("version", "0.9.1")]
         )));
         assert!(text.contains(&fill(
             tr_in(Lang::De, "Exported with Patina {version}"),
