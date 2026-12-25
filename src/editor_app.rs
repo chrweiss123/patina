@@ -37,8 +37,8 @@ use crate::config::{EditorSettings, HistoryMode};
 use crate::editor::history::{self, History};
 use crate::editor::keys::{self, Command, EditKey, Motion, Outcome};
 use crate::editor::suggest::{self, Candidate, SnippetCandidate, Source};
-use crate::editor::{self, Gate, PromptKey};
-use crate::i18n::tr;
+use crate::editor::{self, highlight, lex, Gate, PromptKey};
+use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::session::PaneId;
@@ -70,6 +70,17 @@ pub(crate) struct PaneEditor {
     pub(crate) snippets: Vec<SnippetCandidate>,
     /// The id of the list's scroll area (keeps the selected entry in view).
     list_id: iced::widget::Id,
+    /// Sending the text would ask first on a live host (a hint; the check runs at Enter).
+    pub(crate) live: Option<LiveHint>,
+}
+
+/// What the live host confirmation would ask about the text in the field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LiveHint {
+    /// The rule of `confirm_commands` the text matches.
+    pub(crate) rule: String,
+    /// The live hosts that would run it.
+    pub(crate) hosts: Vec<String>,
 }
 
 /// The open list of suggestions.
@@ -94,6 +105,7 @@ impl PaneEditor {
             list: None,
             snippets: Vec::new(),
             list_id: iced::widget::Id::unique(),
+            live: None,
         }
     }
 
@@ -114,6 +126,7 @@ impl PaneEditor {
     /// Puts `text` into the field, the cursor at its end; ↑/↓, the suggestion and the list
     /// start afresh.
     fn set_text(&mut self, text: &str) {
+        self.live = None;
         self.content = Content::with_text(text);
         self.content
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
@@ -209,6 +222,12 @@ pub(crate) fn bar<'a>(
         _ => tr("Command – Enter sends, Shift+Enter new line"),
     };
     let ctx = ed.ctx();
+    let typed = ed.text();
+    let (pair, unclosed) = if active {
+        marks(&typed, ed.content.cursor().position)
+    } else {
+        (None, None)
+    };
     let mut field = text_editor(&ed.content)
         .id(ed.id.clone())
         .placeholder(placeholder)
@@ -219,13 +238,22 @@ pub(crate) fn bar<'a>(
         .padding(pad())
         .height(Length::Fixed(field_height(ed.visible_lines(), metrics)))
         .style(field_style(active))
+        .highlight_with::<highlight::Shell>(
+            highlight::Settings {
+                pair: pair.map(|(open, close)| [place(&typed, open), place(&typed, close)]),
+                unclosed: unclosed.map(|found| place(&typed, found.at)),
+                scheme: crate::colors::scheme(),
+                font: metrics.font,
+            },
+            highlight::format,
+        )
         .key_binding(move |press| key_binding(press, ctx, keymap, focused && enabled, id));
     if enabled {
         field = field.on_action(move |action| Message::Editor(id, Msg::Action(action)));
     }
     // The grey rest of a suggestion, laid over the field exactly where the text goes on.
     let field: Element<'a, Message> = match ed.ghost.as_deref().filter(|_| enabled) {
-        Some(rest) => iced::widget::stack![field, ghost(ed.text(), rest, metrics)].into(),
+        Some(rest) => iced::widget::stack![field, ghost(typed.clone(), rest, metrics)].into(),
         None => field.into(),
     };
     let t = theme::tokens();
@@ -238,6 +266,36 @@ pub(crate) fn bar<'a>(
         .height(Length::Fixed(field_height(1, metrics)))
         .align_y(iced::alignment::Vertical::Center);
     let mut parts: Vec<Element<'a, Message>> = vec![glyph.into(), field];
+    // Hints beside the field while it takes the keys: the live host question Enter would
+    // bring, a quote or bracket left open.
+    if active {
+        if let Some(live) = &ed.live {
+            let label = fill(tr("Live: asks before “{rule}”"), &[("rule", &live.rule)]);
+            let tip = match live.hosts.as_slice() {
+                [host] => fill(
+                    tr("Sending this runs “{rule}” on the live host {host}; Patina asks first."),
+                    &[("rule", &live.rule), ("host", host)],
+                ),
+                hosts => fill(
+                    tr("Sending this runs “{rule}” on {count} live hosts; Patina asks first."),
+                    &[("rule", &live.rule), ("count", &hosts.len().to_string())],
+                ),
+            };
+            parts.push(crate::tip::tip(
+                overlay::pill(&label, theme::PillKind::Live),
+                tip,
+                crate::tip::Position::Top,
+            ));
+        }
+        if let Some(found) = unclosed {
+            let label = if found.quote {
+                tr("Unclosed quote")
+            } else {
+                tr("Unclosed bracket")
+            };
+            parts.push(overlay::pill(label, theme::PillKind::Copper));
+        }
+    }
     // A text that waits: why the field does not take the keys now, beside it.
     if let Some(state) = state.filter(|_| !empty) {
         parts.push(
@@ -258,6 +316,32 @@ pub(crate) fn bar<'a>(
             .width(Length::Fill)
             .into(),
     )
+}
+
+/// The pair at the cursor (`cursor`: line and byte in the line) and the first quote or bracket
+/// left open in `text`, as byte offsets.
+fn marks(
+    text: &str,
+    cursor: text_editor::Position,
+) -> (Option<(usize, usize)>, Option<lex::Unclosed>) {
+    let mut offset = 0;
+    for (index, line) in text.split('\n').enumerate() {
+        if index == cursor.line {
+            offset += cursor.column.min(line.len());
+            break;
+        }
+        offset += line.len() + 1;
+    }
+    (lex::matching_pair(text, offset), lex::unclosed(text))
+}
+
+/// A byte offset of `text` as (line, byte in the line).
+fn place(text: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(text.len());
+    let before = &text[..offset];
+    let line = before.matches('\n').count();
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    (line, offset - start)
 }
 
 /// The grey suggestion: the typed text in transparent characters, then the rest, in the
@@ -633,9 +717,9 @@ impl App {
         }
     }
 
-    /// Looks for suggestions after the field changed: the grey rest (while the cursor is at the
-    /// end of a single line, no ↑/↓ entry is shown and the list is closed), and the list's
-    /// entries for the text typed now.
+    /// Looks again after the field changed: the grey rest (while the cursor is at the end of a
+    /// single line, no ↑/↓ entry is shown and the list is closed), the list's entries for the
+    /// text typed now, and whether Enter would bring the live host question.
     fn editor_suggest(&mut self, pane: PaneId) {
         let suggestions = self.settings.editor.suggestions;
         let Some(ed) = self.any_pane(pane).and_then(|found| found.editor.as_ref()) else {
@@ -663,14 +747,35 @@ impl App {
             .as_ref()
             .filter(|list| list.query != text)
             .map(|_| suggest::list(&text, &commands, &ed.snippets));
+        let live = self.editor_live_hint(pane, &text);
         if let Some(ed) = self.editor_of(pane) {
             ed.ghost = ghost;
+            ed.live = live;
             if let (Some(list), Some(items)) = (ed.list.as_mut(), items) {
                 list.query = text;
                 list.items = items;
                 list.selected = 0;
             }
         }
+    }
+
+    /// What the live host confirmation would ask if `text` were sent from `pane` now: a dry
+    /// run of the check Enter makes (`live_warning`), only while dangerous commands are listed.
+    fn editor_live_hint(&self, pane: PaneId, text: &str) -> Option<LiveHint> {
+        if self.settings.broadcast.confirm_commands.is_empty() {
+            return None;
+        }
+        let text = editor::submit_text(text);
+        if text.is_empty() {
+            return None;
+        }
+        let origin = Origin::Editor(pane);
+        let targets = self.input_targets(origin);
+        self.live_warning(&targets, text.as_bytes(), origin)
+            .map(|warning| LiveHint {
+                rule: warning.rule,
+                hosts: warning.hosts,
+            })
     }
 
     /// The field of the focused pane while it takes the keys.

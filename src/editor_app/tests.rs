@@ -295,7 +295,16 @@ fn live_protection_holds_the_editors_command_and_keeps_its_text() {
     let mut app = app_with(settings, program());
     let pane = ready(&mut app);
     app.any_pane_mut(pane).unwrap().live = true;
-    type_into(&mut app, pane, "rm -rf /tmp/x");
+    type_into(&mut app, pane, "rm -rf");
+    // The hint beside the field says it before Enter.
+    let live = app.focused().editor.as_ref().unwrap().live.clone();
+    assert_eq!(
+        live.map(|hint| (hint.rule, hint.hosts.len())),
+        Some(("rm -rf".to_owned(), 1))
+    );
+    let found = app.any_pane(pane).unwrap();
+    assert!(bar(found, app.metrics, &app.keymap, true, true).is_some());
+    type_into(&mut app, pane, " /tmp/x");
     command(&mut app, pane, Command::Submit);
     let held = app
         .w
@@ -940,4 +949,35 @@ fn a_hosts_history_is_deleted_from_the_settings_or_the_palette() {
     assert_eq!(app.palette_editor_history(), None);
     assert!(shown(&app).is_empty());
     let _ = pane;
+}
+
+#[test]
+fn the_marks_follow_the_cursor_over_lines() {
+    let at = |line, column| text_editor::Position { line, column };
+    let text = "echo (a)\nls \"b";
+    assert_eq!(
+        marks(text, at(0, 5)),
+        (
+            Some((5, 7)),
+            Some(lex::Unclosed {
+                at: 12,
+                quote: true
+            })
+        )
+    );
+    assert_eq!(
+        marks(text, at(0, 8)).0,
+        Some((5, 7)),
+        "just left of the cursor"
+    );
+    assert_eq!(marks(text, at(1, 0)).0, None);
+    assert_eq!(marks(text, at(7, 99)).0, None);
+    assert_eq!(place(text, 5), (0, 5));
+    assert_eq!(place(text, 12), (1, 3));
+    assert_eq!(place(text, 99), (1, 5));
+    // Without a live rule there is no hint.
+    let mut app = app();
+    let pane = ready(&mut app);
+    type_into(&mut app, pane, "rm -rf /");
+    assert_eq!(app.focused().editor.as_ref().unwrap().live, None);
 }
