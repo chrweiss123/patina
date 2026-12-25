@@ -13,7 +13,7 @@ use iced::{Alignment, Background, Border, Element, Length};
 
 use super::{
     action_button, allowed_rights, msg, powerful_pill, state_hints, state_pill, tick, Msg, Row,
-    State,
+    Source, State,
 };
 use crate::focus::{self, Spec};
 use crate::fonts;
@@ -118,6 +118,7 @@ fn tile<'a>(state: &'a State, plugin: &'a Row, group: u32) -> Element<'a, Messag
                     (!blocked).then(|| Msg::OpenSettings(plugin.name.clone())),
                     ButtonKind::Secondary,
                 ),
+                update_button(state, plugin),
                 space::horizontal(),
                 action_button(
                     tr("Remove"),
@@ -151,6 +152,23 @@ fn tile<'a>(state: &'a State, plugin: &'a Row, group: u32) -> Element<'a, Messag
             }
         })
         .into()
+}
+
+/// "Update to …" when the repository the plugin came from has a newer version (off while a
+/// review is being prepared or the policy blocks it); nothing otherwise.
+fn update_button<'a>(state: &'a State, plugin: &'a Row) -> Element<'a, Message> {
+    let (Some(version), Source::Repo { id, .. }) = (&plugin.update, &plugin.source) else {
+        return space::horizontal().width(Length::Shrink).into();
+    };
+    let press = (!plugin.blocked && !state.data.inspecting).then(|| Msg::InstallFromRepo {
+        repo: id.clone(),
+        name: plugin.name.clone(),
+    });
+    action_button(
+        &fill(tr("Update to {version}"), &[("version", version)]),
+        press,
+        ButtonKind::Primary,
+    )
 }
 
 /// Source, signature and state of a plugin.

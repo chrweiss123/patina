@@ -511,6 +511,8 @@ pub(crate) mod tests {
             include_str!("plugin_app.rs"),
             include_str!("settings_plugins/form.rs"),
             include_str!("settings_plugins/tiles.rs"),
+            include_str!("settings_plugins/repos.rs"),
+            include_str!("plugin_app/repos.rs"),
             include_str!("plugin/settings.rs"),
             include_str!("plugin/mod.rs"),
             include_str!("hostcopy.rs"),

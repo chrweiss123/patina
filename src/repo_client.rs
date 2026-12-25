@@ -12,11 +12,6 @@
 //! The cache (`<data>/repos/<id>/`) holds the last accepted list with its signature and
 //! `state.toml`; it is checked with the pinned key again whenever it is read.
 
-#![allow(
-    dead_code,
-    reason = "the plugin settings page uses the client; it comes in a later commit"
-)]
-
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::fs;

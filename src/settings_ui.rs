@@ -49,7 +49,7 @@ use crate::tip;
 use crate::update_check::ManualCheck;
 
 /// Id of the scrollable around a page.
-const PAGE_SCROLL: &str = "settings-page";
+pub(crate) const PAGE_SCROLL: &str = "settings-page";
 /// The category list, which scrolls in a low window or at a large interface size.
 const SIDEBAR_SCROLL: &str = "settings-sidebar";
 

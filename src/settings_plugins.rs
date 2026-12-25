@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
-//! review of what it asks for, the installed plugins as tiles (`tiles.rs`), and the action log.
+//! The "Plugins" page of the settings dialog: the master switch, installing a plugin after a
+//! review of what it asks for, the installed plugins as tiles (`tiles.rs`), the plugins of the
+//! repositories and the repositories themselves (`repos.rs`), installing from a file, and the
+//! action log.
 //! Each plugin has a page of its own: its settings fields (`form.rs`) and API tokens (entered
 //! there, kept in the system keyring), its rights and the servers it may contact (each approved
 //! on its own, off at first), the data channels it publishes and the ones of other plugins it
@@ -24,19 +26,21 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::actlog::Entry;
+use crate::plugin::repo::{IndexEntry, Offer, Probe, RepoOrigin, RepoState, RightsDiff};
 use crate::plugin::secret::{SecretError, SecretText};
 use crate::plugin::settings::{Invalid, SettingDef, Values};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::policy::{self, Locked, PluginAccess};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, locked_switch, muted, page,
+    button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint, page,
     path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
 mod form;
+mod repos;
 mod tiles;
 
 pub use form::{Edit, Form};
@@ -49,6 +53,8 @@ pub const TOKEN_FIELD: &str = "plugins-token";
 pub const EXTENSION: &str = "patina-plugin";
 /// Entries of the action log the page shows (newest first).
 pub const LOG_SHOWN: usize = 200;
+/// The id of the review section (the page scrolls to it when a review opens).
+pub const REVIEW_ID: &str = "plugins-review";
 
 /// What the user wants done; the application does it (`App::plugin_request`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +107,29 @@ pub enum Request {
         values: Values,
     },
     ClearLog,
+    /// Fetch the lists of the enabled repositories (the only way the page contacts them).
+    Fetch,
+    /// "Check" a repository the user wants to add: its key (the one typed, if any) and list.
+    ProbeRepo {
+        url: String,
+        key: Option<String>,
+    },
+    /// Forget what "Check" found (the form was closed or its address changed).
+    ClearProbe,
+    /// Add a repository with the key "Check" showed (pinned from now on).
+    AddRepo {
+        name: String,
+        url: String,
+        key: String,
+    },
+    RemoveRepo(String),
+    SetRepoEnabled(String, bool),
+    SetCheckDaily(bool),
+    /// Download a plugin of a repository (install, update or replace) and open its review.
+    InstallFromRepo {
+        repo: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +181,33 @@ pub enum Msg {
     RemoveConfirm,
     RemoveCancel,
     ClearLog,
+    /// "Fetch".
+    Fetch,
+    /// The switch "Check for plugin updates once a day".
+    CheckDaily(bool),
+    /// The switch of a repository (id).
+    RepoEnabled(String, bool),
+    /// "Remove" on a repository (id), then the answer.
+    RepoRemove(String),
+    RepoRemoveConfirm,
+    RepoRemoveCancel,
+    /// "Add repository…", its fields, "Check", "Cancel" and "Add".
+    AddOpen,
+    AddName(String),
+    AddUrl(String),
+    AddKey(String),
+    AddCheck,
+    AddCancel,
+    AddConfirm,
+    /// Text typed into the search field of the available plugins.
+    Search(String),
+    /// The repository the available plugins are filtered by (`None`: all).
+    RepoFilter(Option<String>),
+    /// "Install", "Update" or "Replace" for a plugin of a repository.
+    InstallFromRepo {
+        repo: String,
+        name: String,
+    },
 }
 
 /// Where an installed plugin stands, as the page shows it.
@@ -237,6 +293,8 @@ pub struct Row {
     pub approved_reads: BTreeSet<String>,
     /// The system policy does not allow it: listed, never loaded, cannot be switched on.
     pub blocked: bool,
+    /// The newer version its repository offers (only the repository it came from).
+    pub update: Option<String>,
 }
 
 /// A channel of another plugin that a plugin reads.
@@ -336,6 +394,10 @@ pub struct ReviewInfo {
     pub default_reads: BTreeSet<String>,
     /// From an export file (`None`: a plugin file).
     pub imported: Option<ImportInfo>,
+    /// The repository it comes from (its name; `None`: a file).
+    pub repo: Option<String>,
+    /// What changed against the installed version (an update or a replacement).
+    pub diff: Option<RightsDiff>,
 }
 
 /// A plugin of an export file under review.
@@ -378,6 +440,49 @@ pub struct Snapshot {
     pub review_error: Option<String>,
     /// The action log, newest first (at most [`LOG_SHOWN`]).
     pub log: Vec<Entry>,
+    /// The repositories: the official one, those of the system policy, the user's.
+    pub repos: Vec<RepoRow>,
+    /// The plugins of the repositories' lists.
+    pub plugins: Vec<AvailableRow>,
+    /// The lists are being fetched.
+    pub fetching: bool,
+    /// "Check" of a new repository is running.
+    pub probing: bool,
+    /// What the last "Check" found, or why it failed.
+    pub probe: Option<Result<Probe, String>>,
+    pub check_daily: bool,
+    /// Why the last change of a repository or the last install from one failed.
+    pub repo_error: Option<String>,
+}
+
+/// A plugin repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoRow {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// Its pinned key line.
+    pub key: String,
+    pub origin: RepoOrigin,
+    pub enabled: bool,
+    /// Fetched, not yet, failed, or not allowed by the system policy.
+    pub state: RepoState,
+}
+
+/// A plugin of a repository's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AvailableRow {
+    pub repo: String,
+    pub repo_name: String,
+    pub entry: IndexEntry,
+    /// Its title and description in the language of the interface (made safe to show).
+    pub title: String,
+    pub description: String,
+    pub offer: Offer,
+    /// It is installed, but from another source: installing it from here replaces it.
+    pub elsewhere: bool,
+    /// The system policy allows it (the plugin and the repository).
+    pub allowed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -408,6 +513,13 @@ pub struct State {
     pub confirm_token_remove: bool,
     /// Why "Load" did nothing (an empty or relative path).
     pub path_error: Option<String>,
+    /// The search text and the repository filter of the available plugins.
+    pub search: String,
+    pub repo_filter: Option<String>,
+    /// The form "Add repository", while it is open.
+    pub add: Option<repos::AddForm>,
+    /// The repository whose "Remove" waits for the answer (id).
+    pub confirm_repo_remove: Option<String>,
     pub data: Snapshot,
 }
 
@@ -449,6 +561,20 @@ impl State {
         }
         if data.review.is_none() {
             self.review_opened();
+        }
+        if self
+            .repo_filter
+            .as_ref()
+            .is_some_and(|id| !data.repos.iter().any(|repo| repo.id == *id))
+        {
+            self.repo_filter = None;
+        }
+        if self
+            .confirm_repo_remove
+            .as_ref()
+            .is_some_and(|id| !data.repos.iter().any(|repo| repo.id == *id))
+        {
+            self.confirm_repo_remove = None;
         }
         self.data = data;
     }
@@ -743,6 +869,113 @@ impl State {
                 })
             }
             Msg::ClearLog => Some(Request::ClearLog),
+            Msg::Fetch => (!self.data.fetching).then_some(Request::Fetch),
+            Msg::CheckDaily(on) => Some(Request::SetCheckDaily(on)),
+            Msg::RepoEnabled(id, on) => {
+                let repo = self.data.repos.iter().find(|repo| repo.id == id)?;
+                // The repositories of the system policy are always on.
+                (repo.origin != RepoOrigin::Policy).then_some(Request::SetRepoEnabled(id, on))
+            }
+            Msg::RepoRemove(id) => {
+                self.confirm_repo_remove = self
+                    .data
+                    .repos
+                    .iter()
+                    .find(|repo| repo.id == id && repo.origin == RepoOrigin::User)
+                    .map(|repo| repo.id.clone());
+                None
+            }
+            Msg::RepoRemoveCancel => {
+                self.confirm_repo_remove = None;
+                None
+            }
+            Msg::RepoRemoveConfirm => self.confirm_repo_remove.take().map(Request::RemoveRepo),
+            Msg::AddOpen => {
+                if !policy::current().user_repos_allowed() {
+                    return None;
+                }
+                self.add = Some(repos::AddForm::default());
+                Some(Request::ClearProbe)
+            }
+            Msg::AddName(text) => {
+                let form = self.add.as_mut()?;
+                form.name = text;
+                form.error = None;
+                None
+            }
+            Msg::AddUrl(text) => {
+                let form = self.add.as_mut()?;
+                form.url = text;
+                form.error = None;
+                // What "Check" found was for the old address.
+                form.checked = None;
+                Some(Request::ClearProbe)
+            }
+            Msg::AddKey(text) => {
+                let form = self.add.as_mut()?;
+                form.key = text;
+                form.error = None;
+                form.checked = None;
+                Some(Request::ClearProbe)
+            }
+            Msg::AddCheck => {
+                if self.data.probing {
+                    return None;
+                }
+                let form = self.add.as_mut()?;
+                match form.check() {
+                    Ok((url, key)) => {
+                        form.checked = Some(url.clone());
+                        Some(Request::ProbeRepo { url, key })
+                    }
+                    Err(error) => {
+                        form.error = Some(error);
+                        None
+                    }
+                }
+            }
+            Msg::AddCancel => {
+                self.add = None;
+                Some(Request::ClearProbe)
+            }
+            Msg::AddConfirm => {
+                let form = self.add.as_ref()?;
+                let url = form.checked.clone()?;
+                let Some(Ok(probe)) = &self.data.probe else {
+                    return None;
+                };
+                let name = match form.name.trim() {
+                    "" => probe.name.clone(),
+                    typed => typed.to_owned(),
+                };
+                let request = Request::AddRepo {
+                    name,
+                    url,
+                    key: probe.key.clone(),
+                };
+                self.add = None;
+                Some(request)
+            }
+            Msg::Search(text) => {
+                self.search = text;
+                None
+            }
+            Msg::RepoFilter(id) => {
+                self.repo_filter = id;
+                None
+            }
+            Msg::InstallFromRepo { repo, name } => {
+                if self.data.inspecting {
+                    return None;
+                }
+                let installable = self.data.plugins.iter().any(|row| {
+                    row.repo == repo
+                        && row.entry.name == name
+                        && row.allowed
+                        && repos::installable(&row.offer, row.elsewhere)
+                });
+                installable.then_some(Request::InstallFromRepo { repo, name })
+            }
         }
     }
 }
@@ -1070,9 +1303,16 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     }
     let mut sections = vec![master_section(state, settings)];
     if let Some(review) = &state.data.review {
-        sections.push(review_section(state, review));
+        // Named, so the page can scroll to it when it opens.
+        sections.push(
+            container(review_section(state, review))
+                .id(REVIEW_ID)
+                .into(),
+        );
     }
     sections.push(tiles::tiles_section(state));
+    sections.extend(repos::available_section(state));
+    sections.push(repos::repos_section(state));
     sections.push(install_section(state));
     sections.push(log_section(state));
     page(sections)
@@ -1243,7 +1483,13 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
             &[("version", installed)],
         )));
     }
-    rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
+    match &review.repo {
+        Some(name) => rows.push(muted(fill(
+            tr("Source: repository “{name}”"),
+            &[("name", name)],
+        ))),
+        None => rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)]))),
+    }
     if let Some(imported) = &review.imported {
         rows.push(muted(
             tr("From the import: its rights are asked for again. Only those on by default that the other device allowed are on.")
@@ -1276,6 +1522,9 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         }
     }
     rows.extend(trust_rows(state, &review.trust));
+    if let Some(diff) = review.diff.as_ref().filter(|diff| !diff.is_empty()) {
+        rows.extend(diff_rows(diff));
+    }
     rows.push(sub_heading(tr("What it may do")));
     let servers = !review.hosts.is_empty();
     rows.extend(right_rows(
@@ -1329,6 +1578,68 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         Some(&title),
         vec![column(rows).spacing(dim::space_m()).into()],
     )
+}
+
+/// What an update asks for that the installed version did not (in copper), and what it no
+/// longer asks for.
+fn diff_rows<'a>(diff: &RightsDiff) -> Vec<Element<'a, Message>> {
+    let mut rows = vec![sub_heading(tr("Changes"))];
+    let labels = |rights: &[Right]| {
+        rights
+            .iter()
+            .map(|right| right.label())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut new = Vec::new();
+    if !diff.added.is_empty() {
+        new.push(fill(
+            tr("New rights: {names}"),
+            &[("names", &labels(&diff.added))],
+        ));
+    }
+    if !diff.added_hosts.is_empty() {
+        new.push(fill(
+            tr("New servers: {names}"),
+            &[("names", &diff.added_hosts.join(", "))],
+        ));
+    }
+    if !diff.added_reads.is_empty() {
+        new.push(fill(
+            tr("New channels to read: {names}"),
+            &[("names", &diff.added_reads.join(", "))],
+        ));
+    }
+    if !diff.added_secrets.is_empty() {
+        new.push(fill(
+            tr("New token fields: {names}"),
+            &[("names", &diff.added_secrets.join(", "))],
+        ));
+    }
+    rows.extend(new.into_iter().map(note_hint));
+    let mut gone: Vec<String> = diff
+        .removed
+        .iter()
+        .map(|right| right.label().to_owned())
+        .collect();
+    gone.extend(diff.removed_hosts.iter().cloned());
+    if !gone.is_empty() {
+        rows.push(muted(fill(
+            tr("No longer asked for: {names}"),
+            &[("names", &gone.join(", "))],
+        )));
+    }
+    if diff.settings_changed {
+        rows.push(muted(
+            tr("Its settings fields changed; check them after installing.").to_owned(),
+        ));
+    }
+    if diff.needs_attention() {
+        rows.push(muted(
+            tr("New rights and servers start off; you switch them on.").to_owned(),
+        ));
+    }
+    rows
 }
 
 /// The state of a plugin as a pill.
@@ -1556,7 +1867,9 @@ pub fn log_line(entry: &Entry) -> String {
         .replace('T', " ")
         .trim_end_matches('Z')
         .to_owned();
-    let mut parts = vec![time, entry.plugin.clone(), entry.right.id().to_owned()];
+    // A request to a repository names what it fetched instead of the right.
+    let what = entry.repo.map_or(entry.right.id(), |what| what.id());
+    let mut parts = vec![time, entry.plugin.clone(), what.to_owned()];
     if let Some(pane) = entry.pane {
         parts.push(fill(tr("pane {id}"), &[("id", &pane.to_string())]));
     }
@@ -1662,6 +1975,8 @@ mod tests {
             reads: Vec::new(),
             default_reads: BTreeSet::new(),
             imported: None,
+            repo: None,
+            diff: None,
         }
     }
 
@@ -1691,6 +2006,7 @@ mod tests {
             reads: Vec::new(),
             approved_reads: BTreeSet::new(),
             blocked: false,
+            update: None,
         }
     }
 
@@ -2194,6 +2510,7 @@ mod tests {
                     net: None,
                     repo: None,
                 }],
+                ..Snapshot::default()
             });
             // The list with a question on one tile, and the page of each plugin.
             for name in ["a", "b", "c"] {
@@ -2741,5 +3058,399 @@ hosts = ["tickets.example.com"]
             let _ = ui.key(&Key::Named(Named::Tab), Modifiers::empty());
             assert_eq!(ui.focus.current(), Some(stops[0]), "wraps");
         }
+    }
+
+    fn entry(name: &str, rights: Vec<Right>) -> IndexEntry {
+        IndexEntry {
+            name: name.into(),
+            version: "0.2.0".into(),
+            title: name.to_uppercase(),
+            title_de: None,
+            description: format!("{name} does things."),
+            description_de: None,
+            author: "Team".into(),
+            api: 2,
+            rights,
+            unknown_rights: false,
+            network: Vec::new(),
+            min_patina: "0.12.0".into(),
+            file: format!("files/{name}-0.2.0.patina-plugin"),
+            size: 10,
+            sha256: "0".repeat(64),
+            key: "RWQ".into(),
+        }
+    }
+
+    fn available(repo: &str, name: &str, offer: Offer, elsewhere: bool) -> AvailableRow {
+        AvailableRow {
+            repo: repo.into(),
+            repo_name: repo.to_uppercase(),
+            entry: entry(
+                name,
+                vec![Right::Status, Right::ScreenRead, Right::PaneSend],
+            ),
+            title: name.to_uppercase(),
+            description: format!("{name} does things."),
+            offer,
+            elsewhere,
+            allowed: true,
+        }
+    }
+
+    fn repo_row(id: &str, origin: RepoOrigin, state: RepoState) -> RepoRow {
+        RepoRow {
+            id: id.into(),
+            name: id.to_uppercase(),
+            url: format!("https://plugins.example.com/{id}/"),
+            key: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            origin,
+            enabled: true,
+            state,
+        }
+    }
+
+    /// A page with every kind of repository and offer.
+    fn repos_page() -> State {
+        use crate::plugin::repo::RepoError;
+        let mut state = State::default();
+        let mut updatable = row("feed");
+        updatable.source = Source::Repo {
+            id: "team".into(),
+            name: Some("Team".into()),
+        };
+        updatable.update = Some("0.3.0".into());
+        let mut blocked = available("team", "nope", Offer::Install, false);
+        blocked.allowed = false;
+        state.set_data(Snapshot {
+            available: true,
+            rows: vec![updatable, row("plain")],
+            repos: vec![
+                repo_row("official", RepoOrigin::Official, RepoState::NotFetched),
+                repo_row(
+                    "company",
+                    RepoOrigin::Policy,
+                    RepoState::Fetched {
+                        at: 1_700_000_000,
+                        plugins: 3,
+                        skipped: 1,
+                    },
+                ),
+                repo_row(
+                    "team",
+                    RepoOrigin::User,
+                    RepoState::Failed(RepoError::KeyChanged),
+                ),
+                repo_row("old", RepoOrigin::User, RepoState::Blocked("No.".into())),
+                repo_row(
+                    "slow",
+                    RepoOrigin::User,
+                    RepoState::Failed(RepoError::Timeout),
+                ),
+            ],
+            plugins: vec![
+                available("company", "alpha", Offer::Install, false),
+                available(
+                    "team",
+                    "feed",
+                    Offer::Update {
+                        from: "0.1.0".into(),
+                    },
+                    false,
+                ),
+                available("team", "plain", Offer::Installed, true),
+                available("team", "same", Offer::Installed, false),
+                available(
+                    "team",
+                    "older",
+                    Offer::Older {
+                        installed: "1.0.0".into(),
+                    },
+                    false,
+                ),
+                available("team", "future", Offer::NeedsPatina("9.0.0".into()), false),
+                available("team", "newer", Offer::NeedsNewer, false),
+                available("team", "odd", Offer::Replace { from: "dev".into() }, false),
+                blocked,
+            ],
+            ..Snapshot::default()
+        });
+        state
+    }
+
+    #[test]
+    fn the_repositories_are_fetched_added_and_removed_only_on_request() {
+        let mut state = repos_page();
+        assert_eq!(state.update(Msg::Fetch), Some(Request::Fetch));
+        state.data.fetching = true;
+        assert_eq!(state.update(Msg::Fetch), None, "one fetch at a time");
+        assert_eq!(
+            state.update(Msg::CheckDaily(true)),
+            Some(Request::SetCheckDaily(true))
+        );
+        assert_eq!(
+            state.update(Msg::RepoEnabled("official".into(), false)),
+            Some(Request::SetRepoEnabled("official".into(), false))
+        );
+        assert_eq!(
+            state.update(Msg::RepoEnabled("company".into(), false)),
+            None,
+            "a repository of the system policy stays on"
+        );
+        // Only the user's repositories can be removed, after the question.
+        let _ = state.update(Msg::RepoRemove("official".into()));
+        assert_eq!(state.confirm_repo_remove, None);
+        let _ = state.update(Msg::RepoRemove("team".into()));
+        let _ = state.update(Msg::RepoRemoveCancel);
+        assert_eq!(state.update(Msg::RepoRemoveConfirm), None);
+        let _ = state.update(Msg::RepoRemove("team".into()));
+        assert_eq!(
+            state.update(Msg::RepoRemoveConfirm),
+            Some(Request::RemoveRepo("team".into()))
+        );
+        // Adding: "Check" first, then "Add" pins the key it found.
+        assert_eq!(state.update(Msg::AddOpen), Some(Request::ClearProbe));
+        let _ = state.update(Msg::AddUrl("http://plugins.example.com/".into()));
+        assert_eq!(state.update(Msg::AddCheck), None);
+        assert!(state.add.as_ref().unwrap().error.is_some());
+        let _ = state.update(Msg::AddUrl("https://plugins.example.com/new".into()));
+        assert_eq!(state.update(Msg::AddConfirm), None, "not checked yet");
+        assert_eq!(
+            state.update(Msg::AddCheck),
+            Some(Request::ProbeRepo {
+                url: "https://plugins.example.com/new/".into(),
+                key: None
+            })
+        );
+        let probe = Probe {
+            key: "RWQkey".into(),
+            name: "New list".into(),
+            plugins: 2,
+        };
+        state.data.probe = Some(Ok(probe.clone()));
+        let settings = Settings::default();
+        let _ = view(&state, &settings);
+        assert_eq!(
+            state.update(Msg::AddConfirm),
+            Some(Request::AddRepo {
+                name: "New list".into(),
+                url: "https://plugins.example.com/new/".into(),
+                key: "RWQkey".into(),
+            })
+        );
+        assert!(state.add.is_none());
+        // A changed address needs a new check.
+        let _ = state.update(Msg::AddOpen);
+        let _ = state.update(Msg::AddName("Mine".into()));
+        let _ = state.update(Msg::AddUrl("https://plugins.example.com/new".into()));
+        let _ = state.update(Msg::AddCheck);
+        state.data.probe = Some(Ok(probe));
+        assert_eq!(
+            state.update(Msg::AddUrl("https://plugins.example.com/other".into())),
+            Some(Request::ClearProbe)
+        );
+        state.data.probe = None;
+        assert_eq!(state.update(Msg::AddConfirm), None);
+        assert_eq!(state.update(Msg::AddCancel), Some(Request::ClearProbe));
+        assert!(state.add.is_none());
+        // Users may not add repositories: no form.
+        let mut policy = policy::Policy::unrestricted();
+        policy.repos.user_repos = false;
+        policy::set_policy_for_test(policy);
+        assert_eq!(state.update(Msg::AddOpen), None);
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn the_available_plugins_are_searched_filtered_and_installed_through_the_review() {
+        let mut state = repos_page();
+        let names = |state: &State| -> Vec<String> {
+            repos::matching(state)
+                .iter()
+                .map(|row| row.entry.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&state).len(), 9);
+        let _ = state.update(Msg::Search(" ALP ".into()));
+        assert_eq!(names(&state), ["alpha"]);
+        let _ = state.update(Msg::Search("team".into()));
+        assert_eq!(names(&state).len(), 9, "the author matches too");
+        let _ = state.update(Msg::Search(String::new()));
+        let _ = state.update(Msg::RepoFilter(Some("company".into())));
+        assert_eq!(names(&state), ["alpha"]);
+        let _ = state.update(Msg::RepoFilter(None));
+        let install = |state: &mut State, repo: &str, name: &str| {
+            state.update(Msg::InstallFromRepo {
+                repo: repo.into(),
+                name: name.into(),
+            })
+        };
+        for (repo, name, offered) in [
+            ("company", "alpha", true),
+            ("team", "feed", true),
+            ("team", "plain", true),
+            ("team", "odd", true),
+            ("team", "same", false),
+            ("team", "older", false),
+            ("team", "future", false),
+            ("team", "newer", false),
+            ("team", "nope", false),
+            ("company", "feed", false),
+        ] {
+            let request = install(&mut state, repo, name);
+            assert_eq!(request.is_some(), offered, "{repo}/{name}");
+        }
+        state.data.inspecting = true;
+        assert_eq!(
+            install(&mut state, "company", "alpha"),
+            None,
+            "one review at a time"
+        );
+        // A filter for a repository that went away is dropped.
+        let _ = state.update(Msg::RepoFilter(Some("old".into())));
+        state.set_data(Snapshot::default());
+        assert_eq!(state.repo_filter, None);
+    }
+
+    #[test]
+    fn the_repository_parts_build_in_every_state_and_under_every_policy() {
+        use crate::plugin::repo::RepoError;
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let mut state = repos_page();
+        let mut review = review(Trust::Known { key: "K".into() });
+        review.repo = Some("Team".into());
+        review.diff = Some(RightsDiff {
+            added: vec![Right::Network],
+            removed: vec![Right::Palette],
+            added_hosts: vec!["alarms.example.com".into()],
+            removed_hosts: vec!["old.example".into()],
+            added_reads: vec!["feed.alarms".into()],
+            added_secrets: vec!["Ticket".into()],
+            settings_changed: true,
+        });
+        state.data.review = Some(review);
+        state.data.repo_error = Some("broken".into());
+        for current in [
+            policy::Policy::unrestricted(),
+            policy::Policy::strictest(),
+            policy::Policy {
+                repos: policy::RepoPolicy {
+                    user_repos: false,
+                    ..policy::RepoPolicy::unrestricted()
+                },
+                ..policy::Policy::unrestricted()
+            },
+        ] {
+            policy::set_policy_for_test(current);
+            for probe in [
+                None,
+                Some(Ok(Probe {
+                    key: "RWQkey".into(),
+                    name: "New".into(),
+                    plugins: 1,
+                })),
+                Some(Err(RepoError::KeyMismatch.message())),
+            ] {
+                state.data.probe = probe;
+                for add in [None, Some(repos::AddForm::default())] {
+                    state.add = add.map(|mut form| {
+                        form.checked = Some("https://x.example/".into());
+                        form.error = Some("bad".into());
+                        form
+                    });
+                    state.confirm_repo_remove = Some("team".into());
+                    let _ = view(&state, &settings);
+                }
+            }
+            // More plugins than are shown; none fits the search; no list yet.
+            let many: Vec<AvailableRow> = (0..repos::SHOWN_MAX + 3)
+                .map(|i| available("team", &format!("p{i}"), Offer::Install, false))
+                .collect();
+            let mut big = state.clone();
+            big.data.plugins = many;
+            let _ = view(&big, &settings);
+            big.search = "nothing like it".into();
+            let _ = view(&big, &settings);
+            big.data.plugins.clear();
+            big.data.fetching = true;
+            let _ = view(&big, &settings);
+        }
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn a_repository_request_is_a_log_line_of_its_own() {
+        let entry = Entry {
+            time: 0,
+            plugin: "team".into(),
+            right: Right::Network,
+            pane: None,
+            outcome: Outcome::Ok,
+            count: None,
+            net: Some(crate::plugin::actlog::NetInfo {
+                host: Some("plugins.example.com".into()),
+                status: Some(200),
+                bytes: 2048,
+                token: false,
+            }),
+            repo: Some(crate::plugin::actlog::RepoWhat::Index),
+        };
+        assert_eq!(
+            log_line(&entry),
+            "1970-01-01 00:00:00 · team · repo.index · plugins.example.com · 200 · 2.0 KiB · done"
+        );
+    }
+
+    #[test]
+    fn the_keyboard_reaches_the_repositories_and_the_available_plugins() {
+        use crate::keymap::Keymap;
+        use crate::settings_ui::{Category, State as UiState};
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
+        ui.category = Category::Plugins;
+        ui.plugins = repos_page();
+        ui.rebuild(&settings, &keymap);
+        // Something sends it, and every control that does is a Tab stop.
+        let reachable = |wanted: &dyn Fn(&Msg) -> bool| {
+            let stops = tab_stops();
+            let slots = pressing(wanted);
+            !slots.is_empty() && slots.iter().all(|slot| stops.contains(slot))
+        };
+        let stops = tab_stops();
+        assert!(reachable(&|msg| *msg == Msg::Fetch));
+        assert!(reachable(&|msg| matches!(msg, Msg::CheckDaily(_))));
+        assert!(reachable(&|msg| *msg == Msg::AddOpen));
+        assert_eq!(
+            pressing(|msg| matches!(msg, Msg::RepoEnabled(..))).len(),
+            3,
+            "official, team and slow (the policy's and the blocked one are locked)"
+        );
+        assert_eq!(pressing(|msg| matches!(msg, Msg::RepoRemove(_))).len(), 3);
+        // Install, Update, Replace (twice) and the tile's "Update to".
+        assert_eq!(
+            pressing(|msg| matches!(msg, Msg::InstallFromRepo { .. })).len(),
+            5
+        );
+        assert!(reachable(&|msg| matches!(msg, Msg::InstallFromRepo { .. })));
+        let slots = focus::slots(focus::Scope::Settings);
+        let texts: Vec<_> = stops
+            .iter()
+            .filter(|&&i| slots[i].kind == focus::Kind::Text)
+            .collect();
+        assert_eq!(texts.len(), 2, "the search field and the path field");
+        // The form: its three fields, Cancel and Check.
+        let _ = ui.plugins.update(Msg::AddOpen);
+        ui.rebuild(&settings, &keymap);
+        let stops = tab_stops();
+        let slots = focus::slots(focus::Scope::Settings);
+        let texts = stops
+            .iter()
+            .filter(|&&i| slots[i].kind == focus::Kind::Text)
+            .count();
+        assert_eq!(texts, 5, "search, name, address, key, path");
+        assert!(reachable(&|msg| *msg == Msg::AddCheck));
+        assert!(reachable(&|msg| *msg == Msg::AddCancel));
     }
 }
