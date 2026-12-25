@@ -62,6 +62,7 @@ mod links;
 mod listwindow;
 mod logging;
 mod menu;
+mod menu_app;
 mod meter;
 mod meter_app;
 mod modal;
@@ -3572,6 +3573,7 @@ impl App {
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
+            menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -3711,7 +3713,7 @@ impl App {
             self.menu_copy_extras(),
             scrollback,
         );
-        state.tunnels = self.tunnel_menu_entry(state_pane);
+        self.finish_menu(state_pane, &mut state);
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
@@ -3732,17 +3734,15 @@ impl App {
     ) -> menu::State {
         let id = pane.id;
         menu::State {
-            position,
             can_copy: pane.session.has_copyable_selection(),
             broadcast: pane.ring.is_some().then_some((id, pane.broadcast_excluded)),
             recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
             block,
-            block_only: false,
             copy_extras: copy.map(|copy| (id, copy)),
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
-            tunnels: None,
             scrollback,
+            ..menu::State::at(position)
         }
     }
 
@@ -5169,17 +5169,9 @@ impl App {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let click = Some((position, pane.metrics(metrics).height));
                 let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
-                self.w.menu = Some(Self::pane_menu(
-                    pane,
-                    position,
-                    block,
-                    copy_extras,
-                    scrollback,
-                ));
-                let tunnels = self.tunnel_menu_entry(id);
-                if let Some(menu) = self.w.menu.as_mut() {
-                    menu.tunnels = tunnels;
-                }
+                let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
+                self.finish_menu(id, &mut state);
+                self.w.menu = Some(state);
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -5193,19 +5185,17 @@ impl App {
                 let rerun = pane.rerun_command(block).is_ok();
                 let block_output = pane.session.block_has_output(block);
                 let block = Some(menu::BlockRef { pane: id, block });
-                self.w.menu = Some(menu::State {
-                    position,
-                    can_copy: false,
-                    broadcast: None,
-                    recording: None,
+                let mut state = menu::State {
                     block,
                     block_only: true,
                     copy_extras: copy_extras.map(|copy| (id, copy)),
                     rerun,
                     block_output,
-                    tunnels: None,
-                    scrollback: None,
-                });
+                    ..menu::State::at(position)
+                };
+                self.finish_menu(id, &mut state);
+                // Nothing left in it (all hidden or left out): no menu, the block stays selected.
+                self.w.menu = (!menu::choices(&state, &self.keymap).is_empty()).then_some(state);
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -8297,6 +8287,7 @@ impl App {
             plugin_commands: self.plugin_palette_commands(),
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
+            copy_whole_block: self.settings.extras.copy_without_prompt,
             can_jump_failed: self.focused().session.has_failed_blocks(),
             automatic: self.automatic_active(),
             block: self
@@ -8320,6 +8311,11 @@ impl App {
                 on: ring.is_some(),
                 grouped: self.tab().group.is_some(),
                 result: self.compare.has_result_for(ring),
+                focused_excluded: self
+                    .focused()
+                    .ring
+                    .is_some()
+                    .then_some(self.focused().broadcast_excluded),
             },
             saved_selections: self
                 .selections
@@ -8557,6 +8553,11 @@ impl App {
                 self.toggle_recording(id)
             }
             Command::Broadcast(choice) => self.broadcast_choice(choice),
+            Command::ToggleBroadcastPane => {
+                let id = self.focused().id;
+                self.toggle_excluded(id);
+                Task::none()
+            }
             Command::BroadcastSelection(name) => {
                 self.apply_selection(&name);
                 Task::none()
@@ -11088,19 +11089,7 @@ mod tests {
                 _ => app.anim_env_off = true,
             }
             app.w.picker = Some(picker::Picker::new());
-            app.w.menu = Some(menu::State {
-                position: iced::Point::new(1.0, 1.0),
-                can_copy: false,
-                broadcast: None,
-                recording: None,
-                block: None,
-                block_only: false,
-                copy_extras: None,
-                rerun: false,
-                block_output: false,
-                tunnels: None,
-                scrollback: None,
-            });
+            app.w.menu = Some(menu::State::at(iced::Point::new(1.0, 1.0)));
             let _ = app.update(Message::AnimTick);
             assert!(!app.w.anims.is_active(), "case {case}");
             assert_eq!(
@@ -11191,17 +11180,9 @@ mod tests {
             theme::dim::set_ui_scale(percent);
             let id = app.focused().id;
             app.w.menu = Some(menu::State {
-                position: iced::Point::new(10.0, 20.0),
                 can_copy: true,
                 broadcast: Some((id, false)),
-                recording: None,
-                block: None,
-                block_only: false,
-                copy_extras: None,
-                rerun: false,
-                block_output: false,
-                tunnels: None,
-                scrollback: None,
+                ..menu::State::at(iced::Point::new(10.0, 20.0))
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
@@ -11333,17 +11314,16 @@ mod tests {
         assert_eq!(
             app.w.menu,
             Some(menu::State {
-                position,
-                can_copy: false,
-                broadcast: None,
-                recording: None,
                 block: Some(target),
                 block_only: true,
-                copy_extras: None,
                 rerun: app.focused().rerun_command(block).is_ok(),
                 block_output: true,
-                tunnels: None,
-                scrollback: None,
+                setup: menu::Setup {
+                    no_snippets: true,
+                    no_rules: true,
+                    plugin_commands: false,
+                },
+                ..menu::State::at(position)
             })
         );
         let _ = app.view();
@@ -11431,21 +11411,18 @@ mod tests {
         assert_eq!(
             app.w.menu,
             Some(menu::State {
-                position,
-                can_copy: false,
-                broadcast: None,
                 recording: Some((first_id, false)),
-                block: None,
-                block_only: false,
-                copy_extras: None,
-                rerun: false,
-                block_output: false,
-                tunnels: None,
                 scrollback: Some(menu::Scrollback {
                     pane: first_id,
                     viewer: app.view_env.viewer_name().is_some(),
                     line: None,
                 }),
+                setup: menu::Setup {
+                    no_snippets: true,
+                    no_rules: true,
+                    plugin_commands: false,
+                },
+                ..menu::State::at(position)
             })
         );
 

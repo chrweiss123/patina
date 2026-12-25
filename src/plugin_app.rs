@@ -3738,6 +3738,37 @@ mod tests {
     }
 
     #[test]
+    fn the_context_menu_offers_plugin_commands_while_a_plugin_has_some() {
+        let open = |app: &mut App| {
+            let id = app.focused().id;
+            let _ = app.update(Message::View(
+                id,
+                crate::view::ViewEvent::ContextMenu {
+                    position: iced::Point::new(10.0, 20.0),
+                    block: None,
+                },
+            ));
+            app.w.menu.take().expect("the menu opens")
+        };
+        let offered = |state: &crate::menu::State| {
+            crate::menu::extras(state)
+                .iter()
+                .any(|extra| extra.message == crate::menu::Message::PluginCommands)
+        };
+        let mut app = crate::test_env::app();
+        assert!(!offered(&open(&mut app)), "no plugins, no plugin entries");
+        // Without the right `palette` the plugin offers no commands.
+        let mut app = app_with(&["snippets"]);
+        assert!(!offered(&open(&mut app)));
+        let mut app = app_with(&["palette"]);
+        assert!(offered(&open(&mut app)));
+        let _ = app.update(Message::Menu(crate::menu::Message::PluginCommands));
+        let palette = app.w.palette.as_ref().expect("the palette opens");
+        assert_eq!(palette.only(), Some(palette_entries::Kind::Plugin));
+        assert!(app.w.menu.is_none());
+    }
+
+    #[test]
     fn commands_and_snippets_reach_the_palette_only_with_their_rights() {
         let mut app = app_with(&["palette", "snippets", "screen.read", "pane.send"]);
         reply(
