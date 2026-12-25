@@ -2813,6 +2813,7 @@ dependencies = [
  "polling",
  "rcgen",
  "regex-automata",
+ "ring",
  "rustls",
  "secret-service",
  "serde",
