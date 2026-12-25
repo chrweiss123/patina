@@ -26,6 +26,7 @@ for writing plugins.
 ## Commands and the shell
 
 - [Command blocks](command-blocks.md), shell integration
+- [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
 - [user@host in the prompt](user-host.md)
 - [Rules](rules.md)

@@ -38,6 +38,8 @@ Enter chooses, Esc closes it:
   Enter to all participating panes, also those in other tabs and windows; in
   red it shows how many of them are live. Opening it starts a broadcast if the
   tab has none (as Enter in the menu would); stopping the broadcast closes it.
+- The [input editor](input-editor.md) of a participating pane (Ctrl+Shift+J)
+  sends its text to all participating panes, like typing there.
 - Hosts whose names match the live pattern are marked, and dangerous commands
   ask before they reach them, see [Live hosts](live-hosts.md).
 - When ssh/tsh ends in a pane opened for a host, the pane stays open with its

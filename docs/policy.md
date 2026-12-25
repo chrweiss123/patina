@@ -6,7 +6,8 @@ with certain keys, never grant some plugin rights (for example network or
 screen reading), limit the servers plugins may reach, forbid running rule
 commands without asking, forbid rules from plugins, limit plugin repositories
 (the official one, the user's own, only certain keys, repositories every user
-gets), limit SSH tunnels (all, by kind, loopback listen addresses only), and
+gets), limit SSH tunnels (all, by kind, loopback listen addresses only), keep
+the input editor's history off the disk or switch it off, and
 let Patina only announce updates (or not check at all). The policy wins over the user's
 settings; what it holds is greyed out with "Set by the system policy", and
 Settings → Policy shows what applies.
@@ -67,3 +68,19 @@ loopback_only = false                         # true: listen on 127.0.0.1 or ::1
 
 More in [Plugins](plugins.md#plugin-repositories) and
 [SSH tunnels](tunnels.md#system-policy).
+
+## Input editor
+
+```toml
+[input_editor]
+history = "file"      # "file", "memory" (this session only) or "off"
+```
+
+- `history` is the most the [input editor](input-editor.md)'s history may
+  keep. `"memory"` keeps it off the disk (the user can still choose "off"),
+  `"off"` keeps nothing. Patina then neither reads nor writes
+  `input-history.json`; a file left from before stays until the user also
+  picks "this session only" or off (or deletes the whole history).
+- A value that is not understood means `"off"`.
+- The input editor itself stays available; its text goes the same way as
+  typed input.
