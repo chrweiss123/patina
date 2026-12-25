@@ -37,6 +37,7 @@ mod editor_app;
 mod envpath;
 mod evidence;
 mod evidence_app;
+mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
@@ -738,6 +739,8 @@ struct Win {
     failures: Option<failures::State>,
     /// The open list of SSH tunnels, otherwise `None`.
     tunnel_list: Option<tunnel_list::State>,
+    /// The open card "Evidence logs", otherwise `None`.
+    evidence_logs: Option<evidence_list::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -1048,6 +1051,8 @@ enum Message {
     PaneRestore,
     /// The "REC" pill of a pane was clicked: stop recording its output.
     RecordingStop(PaneId),
+    /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
+    Evidence(evidence_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -3530,6 +3535,7 @@ impl App {
             }
             Message::PaneRestore => self.toggle_maximise(),
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
+            Message::Evidence(event) => return self.evidence_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.w.window_width = size.width;
@@ -3641,6 +3647,7 @@ impl App {
             menu::BlockOp::CopyBlock | menu::BlockOp::CopyMarkdown => {
                 self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
             }
+            menu::BlockOp::CopyEvidence => self.copy_block_evidence(target),
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
@@ -4150,6 +4157,10 @@ impl App {
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
+            settings_ui::Outcome::EvidenceLogs => {
+                let close = self.close_settings();
+                Task::batch([close, self.open_evidence_logs()])
+            }
         };
         // The Plugins page asks the keyring where the tokens stand when it shows up.
         let tokens = self.plugin_token_check();
@@ -5917,6 +5928,12 @@ impl App {
                     card.focus.shown(),
                 )
                 .map(Message::Tunnel),
+            );
+        }
+        if let Some(card) = &win.evidence_logs {
+            layers.push(
+                evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
+                    .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -8686,6 +8703,7 @@ impl App {
                 let id = self.focused().id;
                 self.toggle_recording(id)
             }
+            Command::EvidenceLogs => self.open_evidence_logs(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::ToggleBroadcastPane => {
                 let id = self.focused().id;

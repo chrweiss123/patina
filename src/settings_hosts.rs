@@ -1073,6 +1073,18 @@ pub(crate) fn recording_rows<'a>(
     } else if !crate::recorder::folder_setting_is_absolute(trimmed) {
         rows.push(error_hint(tr("Use an absolute path (or one starting with ~/); otherwise the default folder is used.").to_owned()));
     }
+    rows.push(setting(
+        tr("Saved evidence logs").to_owned(),
+        Some(
+            tr("Search, read and export the logs in the folder. The files are never changed.")
+                .to_owned(),
+        ),
+        button_of(
+            tr("Show evidence logs…"),
+            ButtonKind::Secondary,
+            Some(Message::ShowEvidenceLogs),
+        ),
+    ));
     let days = settings.recording.keep_days;
     let (down, up) = keep_days_steps(days);
     let shown = if days == 0 {

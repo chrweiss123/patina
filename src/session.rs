@@ -783,6 +783,21 @@ impl Session {
         blocks::lock(&self.blocks).typed(&term, id)
     }
 
+    /// When a block's command started (wall clock), how long it ran and its exit code, as far
+    /// as they are known.
+    pub fn block_facts(
+        &self,
+        id: BlockId,
+    ) -> Option<(
+        Option<std::time::SystemTime>,
+        Option<std::time::Duration>,
+        Option<i32>,
+    )> {
+        let blocks = blocks::lock(&self.blocks);
+        let block = blocks.get(id)?;
+        Some((block.started_wall, block.duration(), block.exit))
+    }
+
     /// Whether a finished block has output that is still in the grid (its output entries).
     pub fn block_has_output(&self, id: BlockId) -> bool {
         self.block_output(id, 1).is_some()

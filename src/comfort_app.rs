@@ -21,6 +21,14 @@ use crate::{clock, envpath, keyhelp, palette, panename, recorder, reopen, update
 use crate::{printable, reason_text, scrollback_io, session_state};
 use crate::{App, Message, Pane};
 
+/// What a viewer pane of `open_text_in_pane` shows (for its notices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Viewed {
+    Scrollback,
+    /// An evidence log (a copy of it, never the file itself).
+    Log,
+}
+
 /// A full-screen program (vim, less, mc) has the pane's screen: it has no scrollback then.
 fn in_full_screen(pane: &Pane) -> bool {
     pane.session
@@ -429,16 +437,36 @@ impl App {
             return Task::none();
         };
         let label = Self::closed_pane_label(pane);
-        let cwd = pane.session.working_directory();
-        let size = crate::grid_size_of(&pane.session);
         let Some((text, _)) = self.scrollback_of(id) else {
             return Task::none();
         };
+        let name = fill(tr("Scrollback: {name}"), &[("name", &label)]);
+        if self.open_text_in_pane(id, &name, &text, Viewed::Scrollback) {
+            log::info!("scrollback opened in a new pane");
+        }
+        Task::none()
+    }
+
+    /// Opens `text` in a new pane named `name` beside pane `near`: `$EDITOR` (else `less`) with
+    /// a temporary copy (mode 0600 in a private folder), deleted when that pane goes. Problems
+    /// become notices (`what` says what was opened); `false` then.
+    pub(crate) fn open_text_in_pane(
+        &mut self,
+        near: PaneId,
+        name: &str,
+        text: &str,
+        what: Viewed,
+    ) -> bool {
+        let Some(pane) = self.pane_by_id(near) else {
+            return false;
+        };
+        let cwd = pane.session.working_directory();
+        let size = crate::grid_size_of(&pane.session);
         let Some(dir) = self.view_env.temp_dir() else {
             self.add_notice(
                 tr("No private folder for the temporary file could be found.").to_owned(),
             );
-            return Task::none();
+            return false;
         };
         if !self.view_swept {
             self.view_swept = true;
@@ -448,15 +476,15 @@ impl App {
             match recorder::create_file(&dir, &scrollback_io::view_name(clock::now_secs())) {
                 Ok(created) => created,
                 Err(err) => {
-                    self.scrollback_failed(&err, false);
-                    return Task::none();
+                    self.view_failed(&err, what);
+                    return false;
                 }
             };
         // From here on the file goes with `temp` (also on every way out below).
         let temp = scrollback_io::TempFile::new(path, &self.view_env.pending);
         if let Err(err) = file.write_all(text.as_bytes()) {
-            self.scrollback_failed(&err, false);
-            return Task::none();
+            self.view_failed(&err, what);
+            return false;
         }
         drop(file);
         let Some((program, args)) = scrollback_io::viewer_argv(
@@ -465,20 +493,39 @@ impl App {
             temp.path(),
         ) else {
             self.add_notice(tr("Neither $EDITOR nor less could be found.").to_owned());
-            return Task::none();
+            return false;
         };
         // Started directly with the file as its last argument, never through a shell.
         let Some(mut viewer) = self.spawn_pane_with(size, cwd, Some(Shell::new(program, args)))
         else {
-            self.add_notice(tr("The scrollback viewer could not be started.").to_owned());
-            return Task::none();
+            self.add_notice(
+                match what {
+                    Viewed::Scrollback => tr("The scrollback viewer could not be started."),
+                    Viewed::Log => tr("The log viewer could not be started."),
+                }
+                .to_owned(),
+            );
+            return false;
         };
         viewer.launched = true;
-        viewer.name = panename::sanitize_name(&fill(tr("Scrollback: {name}"), &[("name", &label)]));
+        viewer.name = panename::sanitize_name(name);
         viewer.view_file = Some(temp);
         self.split_in(Axis::Vertical, viewer);
-        log::info!("scrollback opened in a new pane");
-        Task::none()
+        true
+    }
+
+    /// The notice when the temporary copy for a viewer could not be written.
+    fn view_failed(&mut self, err: &std::io::Error, what: Viewed) {
+        match what {
+            Viewed::Scrollback => self.scrollback_failed(err, false),
+            Viewed::Log => {
+                log::warn!("could not open an evidence log: {}", err.kind());
+                self.add_notice(fill(
+                    tr("Could not read the log: {reason}."),
+                    &[("reason", &reason_text(&recorder::reason_of(err)))],
+                ));
+            }
+        }
     }
 
     // ---------------------------------------------------------------------------------------
