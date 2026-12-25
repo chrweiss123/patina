@@ -206,6 +206,9 @@ pub struct Policy {
     // Input editor
     /// `[input_editor] history`: the most the input history may keep (`File`: no limit).
     pub editor_history: HistoryMode,
+    // Evidence logs
+    /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
+    pub recording: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -231,6 +234,9 @@ pub enum Locked {
     // Input editor
     /// Terminal: the input history's mode (held to "this session only" or "off").
     EditorHistory,
+    // Evidence logs
+    /// Terminal: starting evidence logs automatically (no log may start).
+    Recording,
 }
 
 impl Policy {
@@ -246,6 +252,7 @@ impl Policy {
             repos: RepoPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
             editor_history: HistoryMode::File,
+            recording: true,
         }
     }
 
@@ -263,6 +270,7 @@ impl Policy {
             repos: RepoPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
             editor_history: HistoryMode::Off,
+            recording: false,
         }
     }
 
@@ -309,6 +317,11 @@ impl Policy {
     /// denied and the server is allowed.
     pub fn host_allowed(&self, host: &HostEntry) -> bool {
         self.right_allowed(Right::Network) && self.network_target_allowed(&host.name, host.port)
+    }
+
+    /// Evidence logs may be started (`[recording] enabled`); existing ones stay readable.
+    pub fn recording_allowed(&self) -> bool {
+        self.recording
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -409,6 +422,8 @@ impl Policy {
             Locked::Tunnels => !self.tunnels.any(),
             // Input editor
             Locked::EditorHistory => self.editor_history != HistoryMode::File,
+            // Evidence logs
+            Locked::Recording => !self.recording,
         }
     }
 
@@ -477,6 +492,8 @@ impl Policy {
             HistoryMode::Off => tr("Off"),
         };
         rows.push((tr("Input history").to_owned(), history.to_owned()));
+        // Evidence logs
+        rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
     }
 
@@ -721,6 +738,8 @@ enum Table {
     Tunnels,
     // Input editor
     InputEditor,
+    // Evidence logs
+    Recording,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -826,6 +845,8 @@ impl Reader {
             (Table::Tunnels, key) => return self.policy.tunnels.make_strictest(key),
             // Input editor
             (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
+            // Evidence logs
+            (Table::Recording, "enabled") => self.policy.recording = false,
             _ => return false,
         }
         true
@@ -919,6 +940,11 @@ impl Reader {
                 }
                 None => false,
             },
+            // Evidence logs
+            (Table::Recording, "enabled", Value::Bool(on)) => {
+                self.policy.recording = on;
+                true
+            }
             _ => false,
         };
         if !understood {
@@ -1137,6 +1163,8 @@ pub fn parse(text: &str) -> Parsed {
                     "tunnels" => Table::Tunnels,
                     // Input editor
                     "input_editor" => Table::InputEditor,
+                    // Evidence logs
+                    "recording" => Table::Recording,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1658,6 +1686,7 @@ mod tests {
                 repos: RepoPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
                 editor_history: HistoryMode::File,
+                recording: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2858,5 +2887,39 @@ mod tests {
         );
         set_policy_for_test(Policy::unrestricted());
         assert!(notices().is_empty());
+    }
+
+    #[test]
+    fn evidence_logs_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().recording_allowed());
+        assert!(!Policy::strictest().recording_allowed());
+        let policy = policy_of("[recording]\nenabled = false\n");
+        assert!(!policy.recording_allowed());
+        assert!(policy.locked(Locked::Recording));
+        assert!(policy
+            .summary()
+            .contains(&("Evidence logs".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[recording]\nenabled = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(!policy.locked(Locked::Recording));
+        assert_eq!(
+            Policy::unrestricted().summary().last(),
+            Some(&("Evidence logs".to_owned(), "Allowed".to_owned()))
+        );
+        // An invalid value takes them away.
+        let parsed = parse("[recording]\nenabled = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.recording_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "enabled".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[recording]\nforce = true\n");
+        assert!(parsed.policy.recording_allowed());
+        assert_eq!(parsed.problems.len(), 1);
     }
 }

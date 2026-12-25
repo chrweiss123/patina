@@ -39,7 +39,7 @@ pub enum Kind {
     Action,
     /// Start or stop a broadcast (the broadcast menu's choices).
     Broadcast,
-    /// Start or stop recording the output of the focused pane.
+    /// Start or stop the evidence log of the focused pane.
     Recording,
     /// Open a new tab with a profile.
     Profile,
@@ -509,6 +509,8 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         Action::PrevBookmark | Action::NextBookmark => !snapshot.comfort.bookmarks.is_empty(),
         Action::ToggleBookmark => snapshot.comfort.scrollback,
         Action::PauseAutomatic => snapshot.automatic,
+        // The recording entry is the palette's way (it shows the shortcut).
+        Action::ToggleEvidenceLog => false,
         _ => true,
     }
 }
@@ -772,24 +774,28 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "Record output" or "Stop recording", depending on the focused pane.
+/// "Start evidence log" or "Stop evidence log", depending on the focused pane, with the
+/// shortcut of `Action::ToggleEvidenceLog`.
 fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let Some(active) = snapshot.recording else {
         return;
     };
     let english = if active {
-        "Stop recording"
+        "Stop evidence log"
     } else {
-        "Record output"
+        "Start evidence log"
     };
-    out.push(bilingual_entry(
+    let mut entry = bilingual_entry(
         "recording:toggle".to_owned(),
         Kind::Recording,
         english,
         None,
         None,
         Command::ToggleRecording,
-    ));
+    );
+    entry.shortcut = Some(snapshot.keymap.shortcut_label(Action::ToggleEvidenceLog))
+        .filter(|key| !key.is_empty());
+    out.push(entry);
 }
 
 /// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
@@ -1649,6 +1655,7 @@ mod tests {
                     | Action::CommandPalette
                     | Action::OpenSnippets
                     | Action::ContextMenu
+                    | Action::ToggleEvidenceLog
             );
             assert_eq!(offered, expected, "{action:?}");
         }
@@ -1657,7 +1664,7 @@ mod tests {
             .iter()
             .filter(|entry| matches!(entry.command, Command::Action(_)))
             .count();
-        assert_eq!(actions, Action::ALL.len() - 7);
+        assert_eq!(actions, Action::ALL.len() - 8);
     }
 
     #[test]
@@ -1737,10 +1744,10 @@ mod tests {
             shortcut(&entries, Action::NewTab).as_deref(),
             Some("Ctrl+Alt+N")
         );
-        // Entries of other kinds have no shortcut.
+        // Entries of other kinds have no shortcut (but the evidence log's start and stop).
         assert!(entries
             .iter()
-            .filter(|entry| entry.kind != Kind::Action)
+            .filter(|entry| !matches!(entry.kind, Kind::Action | Kind::Recording))
             .all(|entry| entry.shortcut.is_none()));
     }
 
@@ -2020,19 +2027,28 @@ mod tests {
         );
         assert_eq!(
             (start[0].title.as_str(), start[0].alt_title.as_deref()),
-            ("Record output", Some("Ausgabe aufzeichnen"))
+            ("Start evidence log", Some("Nachweis-Protokoll starten"))
         );
         let stop = find(Some(true));
         assert_eq!(stop.len(), 1);
         assert_eq!(
             (stop[0].title.as_str(), stop[0].alt_title.as_deref()),
-            ("Stop recording", Some("Aufzeichnung beenden"))
+            ("Stop evidence log", Some("Nachweis-Protokoll beenden"))
         );
         assert_eq!(start[0].id, stop[0].id, "one id for the recent list");
-        // A pane that cannot be recorded (no process) offers nothing.
+        // A pane that cannot be recorded (no process, or the policy is against it) offers nothing.
         assert!(find(None).is_empty());
-        // It is not an action of the keymap: no shortcut, no duplicate in the action list.
-        assert!(start[0].shortcut.is_none());
+        // It shows the shortcut; the action itself is not listed a second time.
+        let shortcut = keymap.shortcut_label(Action::ToggleEvidenceLog);
+        assert!(
+            shortcut.contains("Alt") && shortcut.ends_with('L'),
+            "{shortcut}"
+        );
+        assert_eq!(start[0].shortcut.as_deref(), Some(shortcut.as_str()));
+        let all = build(&snapshot(&keymap));
+        assert!(!all
+            .iter()
+            .any(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog)));
     }
 
     fn scoped(name: &str, misses: &[&str], panes: usize) -> SnippetInfo {

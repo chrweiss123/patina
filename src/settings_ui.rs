@@ -205,6 +205,8 @@ pub enum Change {
     RecordingFolder(String),
     /// Days old recordings are kept (0: forever).
     RecordingKeepDays(u32),
+    /// Host patterns that start the evidence log by themselves (empty: never).
+    RecordingAutoHosts(String),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -285,6 +287,7 @@ impl Change {
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
+            Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -1301,6 +1304,10 @@ mod tests {
             (
                 Change::RecordingKeepDays(30),
                 Box::new(|s| s.recording.keep_days = 30),
+            ),
+            (
+                Change::RecordingAutoHosts("*-live-*".into()),
+                Box::new(|s| s.recording.auto_hosts = "*-live-*".into()),
             ),
             (
                 Change::HostsSshConfig(false),

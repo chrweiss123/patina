@@ -22,6 +22,7 @@ mod de_crash;
 mod de_display;
 mod de_dropdown;
 mod de_editor;
+mod de_evidence;
 mod de_extras;
 mod de_fixes;
 mod de_groups;
@@ -62,7 +63,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 51] = [
+const TABLES: [&[(&str, &str)]; 52] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -85,6 +86,7 @@ const TABLES: [&[(&str, &str)]; 51] = [
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
     de_recording::ENTRIES,
+    de_evidence::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_snippets::ENTRIES,
@@ -535,6 +537,7 @@ pub(crate) mod tests {
             include_str!("editor_app.rs"),
             include_str!("settings_editor.rs"),
             include_str!("editor/history.rs"),
+            include_str!("evidence_app.rs"),
         ] {
             assert_translated(source);
         }

@@ -129,13 +129,15 @@ pub enum Action {
     PrevBookmark,
     /// Scroll to the next bookmark of the focused pane.
     NextBookmark,
+    /// Start or stop the evidence log of the focused pane (see `evidence_app.rs`).
+    ToggleEvidenceLog,
     /// Pause or resume the rules that run commands without asking (only while automatic is on).
     PauseAutomatic,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 53] = [
+    pub const ALL: [Action; 54] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -188,6 +190,7 @@ impl Action {
         Action::ToggleBookmark,
         Action::PrevBookmark,
         Action::NextBookmark,
+        Action::ToggleEvidenceLog,
         Action::PauseAutomatic,
     ];
 
@@ -246,6 +249,7 @@ impl Action {
             Action::ToggleBookmark => "toggle_bookmark",
             Action::PrevBookmark => "prev_bookmark",
             Action::NextBookmark => "next_bookmark",
+            Action::ToggleEvidenceLog => "toggle_evidence_log",
             Action::PauseAutomatic => "pause_automatic",
         }
     }
@@ -309,6 +313,7 @@ impl Action {
             Action::ToggleBookmark => "Toggle bookmark",
             Action::PrevBookmark => "Previous bookmark",
             Action::NextBookmark => "Next bookmark",
+            Action::ToggleEvidenceLog => "Start or stop the evidence log",
             Action::PauseAutomatic => "Pause or resume automatic rules",
         }
     }
@@ -395,6 +400,8 @@ impl Action {
             Action::ToggleBookmark => ctrl_shift('k'),
             Action::PrevBookmark => alt(NamedKey::PageUp),
             Action::NextBookmark => alt(NamedKey::PageDown),
+            // "L as in log", like Ctrl+Shift+Alt+T (GNOME keeps Shift+Ctrl+Alt+R for itself).
+            Action::ToggleEvidenceLog => Chord::new(true, true, true, ChordKey::Char('l')),
             // Free in every default; taken only while automatic rules are on (see
             // `App::shortcut_applies`), otherwise the key reaches the program.
             Action::PauseAutomatic => ctrl_shift('z'),
@@ -858,7 +865,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 12] = [
+const ADDED_DEFAULTS: [Action; 13] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -879,6 +886,8 @@ const ADDED_DEFAULTS: [Action; 12] = [
     Action::PauseAutomatic,
     // 0.13.0: Ctrl+Shift+J switches the input editor.
     Action::ToggleEditor,
+    // 0.13.0: Ctrl+Shift+Alt+L starts or stops the evidence log.
+    Action::ToggleEvidenceLog,
 ];
 
 /// The current assignment of chords to actions.
@@ -1465,8 +1474,13 @@ mod tests {
                 None,
                 "{letter}"
             );
-            // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0).
-            let with_alt = (letter == "t").then_some(Action::ReopenClosed);
+            // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0), Ctrl+Shift+Alt+L starts
+            // or stops the evidence log (0.13.0).
+            let with_alt = match letter {
+                "t" => Some(Action::ReopenClosed),
+                "l" => Some(Action::ToggleEvidenceLog),
+                _ => None,
+            };
             assert_eq!(
                 pressed(&keymap, character(letter), CS | Modifiers::ALT),
                 with_alt,
@@ -1786,6 +1800,33 @@ mod tests {
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(keymap.chord(added), None);
         assert_eq!(keymap.overrides(), own);
+    }
+
+    #[test]
+    fn the_evidence_log_chord_is_new_and_yields_to_own_shortcuts() {
+        let keymap = Keymap::default();
+        assert_eq!(
+            keymap.chord(Action::ToggleEvidenceLog),
+            Some(chord("ctrl+shift+alt+l"))
+        );
+        assert_eq!(
+            pressed(&keymap, character("L"), CS | Modifiers::ALT),
+            Some(Action::ToggleEvidenceLog)
+        );
+        assert!(Action::ToggleEvidenceLog
+            .default_chord()
+            .check_assignable()
+            .is_ok());
+        // A config that already gave the chord to something else keeps it.
+        let own = BTreeMap::from([("new_tab".to_owned(), "ctrl+shift+alt+l".to_owned())]);
+        let (keymap, notices) = Keymap::from_overrides(&own);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(keymap.chord(Action::ToggleEvidenceLog), None);
+        assert_eq!(
+            keymap.chord(Action::NewTab),
+            Some(chord("ctrl+shift+alt+l"))
+        );
+        assert_eq!(Action::ToggleEvidenceLog.id(), "toggle_evidence_log");
     }
 
     #[test]

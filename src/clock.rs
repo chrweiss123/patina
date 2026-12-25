@@ -118,6 +118,13 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Milliseconds since the epoch now (0 if the clock is before 1970).
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// Offset of the local time zone from UTC at `unix`, in seconds east (0 if it is not known).
 pub fn local_offset(unix: u64) -> i32 {
     let Ok(time) = libc::time_t::try_from(unix) else {

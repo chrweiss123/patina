@@ -37,7 +37,7 @@ pub enum Message {
     Choose(Action),
     /// Exclude the pane from broadcast or include it again.
     ToggleBroadcastPane(PaneId),
-    /// Start or stop recording the output of the pane.
+    /// Start or stop the evidence log of the pane.
     ToggleRecording(PaneId),
     /// Something to do with a command block.
     Block(BlockOp, BlockRef),
@@ -356,7 +356,7 @@ pub const ENTRIES: &[EntryDef] = &[
     ),
     def(
         "recording",
-        "Start or stop recording",
+        "Start or stop the evidence log",
         Place::Pane,
         Elsewhere::Palette("recording:toggle"),
         None,
@@ -604,9 +604,9 @@ pub fn extras(state: &State) -> Vec<Extra> {
     if let (Some((pane, active)), false) = (state.recording, state.block_only) {
         extras.push(Extra {
             label: if active {
-                "Stop recording"
+                "Stop evidence log"
             } else {
-                "Record output"
+                "Start evidence log"
             },
             glyph: Glyph::List,
             message: Message::ToggleRecording(pane),
@@ -1189,14 +1189,14 @@ mod tests {
         assert_eq!(
             start,
             [Extra {
-                label: "Record output",
+                label: "Start evidence log",
                 glyph: Glyph::List,
                 message: Message::ToggleRecording(4)
             }]
         );
         let stop = extras(&state(Some((4, true)), Some((4, false))));
         let labels: Vec<_> = stop.iter().map(|extra| extra.label).collect();
-        assert_eq!(labels, ["Exclude from broadcast", "Stop recording"]);
+        assert_eq!(labels, ["Exclude from broadcast", "Stop evidence log"]);
         assert_eq!(stop[1].message, Message::ToggleRecording(4));
         // The marker menu of a command block has no recording entry.
         let target = BlockRef { pane: 4, block: 1 };
@@ -1208,9 +1208,9 @@ mod tests {
         };
         assert!(extras(&block_menu)
             .iter()
-            .all(|extra| !extra.label.contains("ecord")));
+            .all(|extra| !extra.label.contains("evidence log")));
         // Both labels are translated.
-        for label in ["Record output", "Stop recording"] {
+        for label in ["Start evidence log", "Stop evidence log"] {
             assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
         }
     }
@@ -1380,7 +1380,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Record output",
+                "Start evidence log",
                 "Save scrollback to a file",
                 "Toggle bookmark"
             ]

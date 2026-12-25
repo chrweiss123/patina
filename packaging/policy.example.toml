@@ -12,9 +12,9 @@
 # Check the file after every change:   patina --check-policy
 #
 # If Patina cannot read the file or understand a line, it uses its strictest settings
-# (no plugins, no automatic rules, no rules from plugins, no update checks, no SSH tunnels)
-# until the file is fixed. A value it does not understand makes that one setting as strict as
-# possible.
+# (no plugins, no automatic rules, no rules from plugins, no update checks, no SSH tunnels,
+# no evidence logs) until the file is fixed. A value it does not understand makes that one
+# setting as strict as possible.
 # Settings it does not know (from a newer Patina) are ignored.
 #
 # The policy can only take things away, never switch anything on.
@@ -70,6 +70,12 @@ loopback_only = false
 # The most the input history (the commands sent with the input editor) may keep:
 # "file" (on disk, the default), "memory" (this session only) or "off".
 history = "file"
+
+# ---- Evidence log (Patina 0.13) ----
+[recording]
+# false: no evidence logs ("Start evidence log" and the automatic start are switched off).
+# Logs written before stay where they are, and users can still read them.
+enabled = true
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.

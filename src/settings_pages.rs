@@ -1688,7 +1688,7 @@ pub fn terminal<'a>(
         ),
         crate::settings_editor::section(editor, settings, keymap),
         section(Some(tr("Notifications")), notification_rows(settings)),
-        section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),
+        section(Some(tr("Evidence log")), crate::settings_hosts::recording_rows(hosts, settings)),
     ])
 }
 
