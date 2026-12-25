@@ -353,3 +353,23 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | zmij | 1.0.23 | MIT |
 | zocket | 0.2.1 | MIT |
 | zruntime | 0.2.5 | MIT |
+
+## Plugin documentation (website)
+
+The plugin documentation at https://chrweiss123.github.io/patina/docs/plugins/ is not part
+of the packages. It is built with mdBook 0.5.4 and rustdoc, which add these files of their
+own to the pages:
+
+- mdBook's scripts, styles and favicon (MPL-2.0), including its syntax highlighting themes;
+  each theme names the theme it is based on in its header.
+- highlight.js 10.1.1, Copyright (c) 2006-2020 Ivan Sagalaev, BSD-3-Clause.
+- clipboard.js 2.0.4, Copyright Zeno Rocha, MIT.
+- elasticlunr 0.9.5, Copyright (C) 2017 Oliver Nightingale and Wei Song, MIT.
+- mark.js 8.11.1, Copyright (c) 2014-2018 Julian Kühnel, MIT.
+- Icons of Font Awesome Free 6.2.0 as inline SVG, Copyright 2022 Fonticons, Inc., CC BY 4.0.
+- The fonts Open Sans (Apache-2.0) and Source Code Pro (SIL Open Font License 1.1), with
+  their license files in `fonts/`.
+- In the API reference (`api/`, made by rustdoc): rustdoc's scripts and styles
+  (MIT OR Apache-2.0), normalize.css (MIT) and the fonts Fira Sans, Source Code Pro,
+  Source Serif 4 and Nanum Barun Gothic (SIL Open Font License 1.1), with their notices in
+  `api/static.files/`.

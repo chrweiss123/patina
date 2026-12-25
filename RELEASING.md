@@ -54,6 +54,8 @@ highlights, the security entries, the changes and removals, a block "Install / v
 package commands of this version, the minisign check, the package repositories) and a link
 to the whole section in `CHANGELOG.md` at the tag.
 
+- The changelog link points to the tag. For releases before 0.6.0, whose tags hold no
+  `CHANGELOG.md`, it points to `main` instead (`CHANGELOG_SINCE` in the script).
 - Highlights: the entries of `### Highlights` as written (at most 8). Without that section
   the script takes the first five entries of Added (entries starting with "CI:" left out),
   topped up to three from Changed, then Fixed, each cut to its first sentence. For a larger

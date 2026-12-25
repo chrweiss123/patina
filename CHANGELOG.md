@@ -8,6 +8,71 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.12.0] - 2026-12-25
+
+### Highlights
+
+- Plugins can have settings fields (text, number, switch, choice, list and secret tokens) on a page of their own for each plugin; an update keeps the values.
+- Settings → Plugins shows each plugin as a tile with where it came from, its signature, state and rights; Remove can also delete its settings and tokens.
+- Plugin repositories: install and update signed plugins from the official repository or your own, always through the review and with a pinned key. Patina only contacts them when you ask.
+- SSH tunnels (Settings → Tunnels): local, SOCKS and remote port forwards with jump hosts, started and stopped only by a click from the header bar, the command palette or the pane menu.
+- When the network or a VPN goes away, tunnels and ssh panes are marked with **Reconnect**; nothing reconnects by itself.
+- The system policy can also govern plugin repositories (`[plugin_repos]`) and tunnels (`[tunnels]`).
+- Plugin documentation for authors on the web, with a tutorial and references, and `patina --plugin-tool` to pack, sign and publish plugins and repositories.
+- A shorter README with screenshots; the detailed documentation is in `docs/`, one page per topic, and comes with the packages.
+
+### Added
+
+- Settings fields for plugins (`[[setting]]` in the manifest, API 2): text, number, switch, choice, list and secret, at most 16 (3 of them secret). The plugin's page has a control for each field, checked as you type, with Save, Cancel and Reset to defaults; Enter in a field saves. A saved value that is no longer valid falls back to the default with a note on the page.
+- The values are saved in `~/.config/patina/plugin-settings/<plugin>.toml`, outside the plugin's folder, so an update keeps them; they are not part of an export. Every request of the plugin carries them in `settings`; secret fields never appear there.
+- Secret settings fields are tokens in the system keyring, each in a slot of its own (`<plugin>/<field>`). A request can carry one (`"secret": "<key>"`) like the `[secret]` token; an update keeps or removes each one by itself, and the review lists every token and says whether it stays.
+- Every plugin has a page of its own ("Settings…" on its tile): its settings and tokens, what it may do (rights, servers, channels) and About (source, signing key, folder).
+- `patina --check-plugin` lists the settings fields and calls the plugin with their defaults.
+- Plugin SDK 0.4: `Request::setting_text`, `setting_number`, `setting_switch`, `setting_list` and `Fetch::secret_named`. Patina 0.11 and older refuse a manifest with `[[setting]]`.
+- Plugin repositories: signed lists of plugins on a web server (HTTPS, for example GitHub Pages). "Available plugins" lists the plugins of the enabled repositories with search and a repository filter; Install, Update (from the repository a plugin came from) or Replace, always through the review, which names the repository and lists the changes of an update (new rights, servers, channels and token fields, and what it no longer asks for).
+- An update signed with the installed version's key keeps the rights the installed version had and still asks for; new sensitive rights and servers start off. Tiles show "Update to X" when the plugin's repository has a newer version.
+- "Repositories": the official one, those of the system policy and your own, with their state, a switch and Remove. Patina contacts them only on Fetch, Check, Install, Update or Replace, or with "Check for plugin updates once a day" (off by default; it fetches only the lists and tells you). "Add repository…" checks the repository, shows its key to compare and pins it. Each repository request is a line in the Activity log.
+- The official repository "Patina examples" at `https://chrweiss123.github.io/patina/plugins/` holds the example plugins, signed with the release key and published with every release; it can be switched off.
+- `patina --plugin-tool` for plugin authors: `pack`, `sign`, `index` and `verify` plugins and repositories with the checks Patina applies when it installs (offline; signing with minisign).
+- Plugin documentation for authors at `https://chrweiss123.github.io/patina/docs/plugins/`: how plugins work and the security model, a tutorial "Your first plugin in 15 minutes", references for the manifest, rights, calls, network, secrets, channels, rules, settings fields and limits, testing, signing, your own plugin repository with a GitHub Pages template, a security checklist, the annotated example plugins and the API reference of the SDK. Settings → Plugins has a "Plugin documentation" row that opens it.
+- SSH tunnels (Settings → Tunnels): local (`-L`), SOCKS (`-D`) and remote (`-R`) port forwards with user, SSH port, jump hosts (`-J`), listen address and target; the host can be picked from your host lists. Remote tunnels always show a warning, listen addresses other than 127.0.0.1 and ::1 a note. Saved in `tunnels.toml`.
+- Tunnels start and stop only on a click: the "Tunnels" pill in the header bar opens their list (state, reason, Start, Stop, Console, Reconnect), the command palette has "SSH tunnels…" and Start, Stop and Reconnect for each tunnel, and the pane menu has "SSH tunnels…" for the pane's host. A small console pane takes passwords, one-time codes and host keys, and hides itself once the tunnel is active.
+- A local tunnel shows "Active" only once its port listens. Failed tunnels say why (port in use, login refused, host key, host not found or not reachable, remote port refused, connection lost). Quitting Patina stops all tunnels and asks first while one runs.
+- Connection loss: when the network or a VPN goes away, running tunnels and ssh panes are marked with **Reconnect** (in the tunnel list and the bar of the pane), and one notice says so. Nothing reconnects by itself.
+- System policy: `[plugin_repos]` (`enabled`, `official`, `user_repos`, `allowed_keys`) and `[[plugin_repo]]` (repositories every user gets), and `[tunnels]` (`enabled`, `allowed_kinds`, `loopback_only`; the strictest settings allow no tunnels). Settings → Policy and `patina --check-policy` show them.
+- Export and import carry the SSH tunnels as an area of their own. Tunnels through hosts that are kept only on this device are left out, and imported tunnels never start by themselves.
+- Documentation: `docs/tunnels.md`, and the pages on plugins, the system policy, settings, export and import, and security cover plugin settings, repositories and tunnels.
+- GitHub releases get a description made from this changelog: the highlights, security entries and changes, how to install and verify the files, and a link to the full changelog. The releases 0.2.0 to 0.11.0 got their descriptions the same way.
+- "What's new" shows a version's highlights first (the new optional changelog part "Highlights"), written for 0.6.0, 0.6.1 and 0.8.0 to 0.11.0.
+- CI: fuzz targets for plugin settings, repository lists and `tunnels.toml`; tunnel tests with a fake ssh; the job `plugin-docs` builds and link-checks the plugin documentation (pinned mdBook 0.5.4) and the SDK's API reference; a tag without a changelog section fails before anything is signed or published; `RELEASING.md` describes how a release is made and checked.
+
+### Changed
+
+- Settings → Plugins shows the installed plugins as tiles, two to a row: monogram, name, version and author, switch, where it came from (File, Imported, Official, a repository's name), Signed or Unsigned, its state, its rights and "Powerful plugin". Up and Down walk the tiles; Tab reaches every control. The plugin's own page replaces the details below the list.
+- "Remove" asks on the tile, with "Also delete its settings" and "Also delete its saved tokens" (both ticked at first). A plugin the system policy does not allow is greyed out on its tile and can still be removed.
+- Patina writes `origin.toml` into a plugin's folder at install; plugins installed before 0.12 count as installed from a file.
+- Export files with SSH tunnels use format 3, which older versions of Patina cannot read; an export without tunnels keeps the older format.
+- The example plugins alarm-feed and alarm-hint (0.2.0) have settings fields; send-selection (0.2.0) uses plugin API 2 and asks which pane it types into.
+- The README is a short introduction with screenshots: what Patina is, why, how to install it, the first shortcuts and an overview of the features. The detailed documentation moved into `docs/`, one page per topic with an index (`docs/README.md`); the packages install it under `/usr/share/doc/patina/docs/`.
+- The Policy page of the settings names the installed guide (`/usr/share/doc/patina/docs/policy.md`) and its web address; the hint of the dropdown window says where GNOME keeps custom keyboard shortcuts.
+- The package repository page links to the official plugin repository and the plugin documentation.
+- CI: the example plugins are packed, signed, indexed and verified with `patina --plugin-tool`; every relative link and anchor of the README, `SECURITY.md`, `RELEASING.md`, `ROADMAP.md` and `docs/` is checked.
+
+### Fixed
+
+- Plugins: an update no longer turns low-risk rights back on that you had revoked for the installed version.
+- With many tabs open while automatic runs are active, tab titles, dragging tabs and scrolling to the active tab take the "Automatic active" pill into account.
+
+### Security
+
+- Secret settings fields go only to that field's servers, in its header, and are replaced with `•••` in every response, like the `[secret]` token; the plugin never sees them. The settings file has mode 600, is never written through a link, and its values are dropped when a plugin of the same name comes with another signing key.
+- Settings field patterns are checked like rule patterns, so a pattern cannot escape its anchors.
+- Plugin repositories are pinned to their key: a list signed with another key or older than the last one blocks the repository, and a bad signature is not used. Every plugin file is checked against its entry (size, SHA-256, signature and key, manifest) before anything is written; plugins from repositories must be signed, an update is offered only when it is signed with the installed plugin's key, and no downgrade is installed.
+- Repository requests use HTTPS only and follow no redirects. The `[plugin_repos]` part of the system policy is checked again before every request (`allowed_servers` does not apply to them).
+- The repository cache is verified with the pinned key on every read, opened without following links and tied to the repository's address and key.
+- SSH tunnels run `ssh` directly, never through a shell. Every value from `tunnels.toml` is checked (no spaces, quotes or shell characters, no leading `-`, an IPv6 address only as the last jump host), the host is the last argument after `--`, a line that cannot be read refuses its tunnel, and the policy is checked again at every start.
+- Tunnel consoles never join a broadcast, cannot be recorded, are not reachable for plugins (not even with `screen.read`) and rules, and are not saved in sessions or layouts.
+
 ## [0.11.0] - 2026-12-25
 
 ### Highlights
