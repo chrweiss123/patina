@@ -2199,16 +2199,16 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            3,
-            "scrollback, the commands the input history keeps per host and the days recordings \
-             are kept"
+            2,
+            "scrollback and the commands the input history keeps per host"
         );
         state.advanced.insert(Category::Terminal);
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
             4,
-            "and the notification delay in the \"Advanced\" block"
+            "and the notification delay and the days evidence logs are kept in the \"Advanced\" \
+             block"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(
