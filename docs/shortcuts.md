@@ -56,7 +56,7 @@ vim) F1 stays with the program; Ctrl+Shift+? always opens the overview.
 host, name, colour; host panes come back disconnected), the palette lists the
 last 10. The list is kept in memory only.
 **Ctrl+Shift+J** opens or closes the [input editor](input-editor.md) of the
-focused pane (once it is on under Settings → Terminal). Its own keys (Enter,
+focused pane (for new panes: Settings → Terminal). Its own keys (Enter,
 Shift+Enter, Tab, Up/Down, Esc) only apply while the field has the focus; they
 are listed in the overview as fixed keys.
 

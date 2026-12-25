@@ -39,6 +39,8 @@ pub enum Message {
     ToggleBroadcastPane(PaneId),
     /// Start or stop recording the output of the pane.
     ToggleRecording(PaneId),
+    /// Turn the pane's input editor on or off.
+    ToggleEditor(PaneId),
     /// Something to do with a command block.
     Block(BlockOp, BlockRef),
     /// "Copy as Markdown": the pane's selection as a Markdown code block.
@@ -143,6 +145,8 @@ pub struct State {
     pub broadcast: Option<(PaneId, bool)>,
     /// The clicked pane, if it can be recorded, and whether it is being recorded.
     pub recording: Option<(PaneId, bool)>,
+    /// The clicked pane, if it can have an input editor, and whether it has one.
+    pub editor: Option<(PaneId, bool)>,
     /// The finished command block under the pointer.
     pub block: Option<BlockRef>,
     /// Only the block's entries (the menu of its exit marker), not the usual ones.
@@ -172,6 +176,7 @@ impl State {
             can_copy: false,
             broadcast: None,
             recording: None,
+            editor: None,
             block: None,
             block_only: false,
             copy_extras: None,
@@ -355,6 +360,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only during a broadcast"),
     ),
     def(
+        "input_editor",
+        "Turn the input editor on or off",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ToggleEditor),
+        None,
+    ),
+    def(
         "recording",
         "Start or stop recording",
         Place::Pane,
@@ -496,6 +508,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Close | Message::Choose(_) => None,
         Message::ToggleBroadcastPane(_) => Some("broadcast_pane"),
         Message::ToggleRecording(_) => Some("recording"),
+        Message::ToggleEditor(_) => Some("input_editor"),
         Message::Block(op, _) => Some(op.id()),
         Message::CopyMarkdown(_) => Some("copy_markdown"),
         Message::SaveScrollback(_) => Some("scrollback_save"),
@@ -599,6 +612,17 @@ pub fn extras(state: &State) -> Vec<Extra> {
             },
             glyph: Glyph::Broadcast,
             message: Message::ToggleBroadcastPane(pane),
+        });
+    }
+    if let (Some((pane, on)), false) = (state.editor, state.block_only) {
+        extras.push(Extra {
+            label: if on {
+                "Turn off the input editor"
+            } else {
+                "Turn on the input editor"
+            },
+            glyph: Glyph::Prompt,
+            message: Message::ToggleEditor(pane),
         });
     }
     if let (Some((pane, active)), false) = (state.recording, state.block_only) {
@@ -1211,6 +1235,49 @@ mod tests {
             .all(|extra| !extra.label.contains("ecord")));
         // Both labels are translated.
         for label in ["Record output", "Stop recording"] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
+        }
+    }
+
+    #[test]
+    fn editor_entry_turns_it_on_or_off_and_stays_out_of_block_menus() {
+        let state = |editor, recording| State {
+            editor,
+            recording,
+            ..State::at(Point::ORIGIN)
+        };
+        assert!(extras(&state(None, None)).is_empty());
+        assert_eq!(
+            extras(&state(Some((5, false)), None)),
+            [Extra {
+                label: "Turn on the input editor",
+                glyph: Glyph::Prompt,
+                message: Message::ToggleEditor(5)
+            }]
+        );
+        let off = extras(&state(Some((5, true)), Some((5, false))));
+        let labels: Vec<_> = off.iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Turn off the input editor", "Record output"]);
+        assert_eq!(extra_id(&off[0].message), Some("input_editor"));
+        let block_menu = State {
+            block: Some(BlockRef { pane: 5, block: 1 }),
+            block_only: true,
+            ..state(Some((5, true)), None)
+        };
+        assert!(extras(&block_menu)
+            .iter()
+            .all(|extra| !matches!(extra.message, Message::ToggleEditor(_))));
+        // Hidden with the others: the entry has its own id.
+        let hidden = State {
+            hidden: Hidden::from_ids(["input_editor"]),
+            ..state(Some((5, false)), None)
+        };
+        assert!(hidden.hidden.hides("input_editor"));
+        for label in [
+            "Turn on the input editor",
+            "Turn off the input editor",
+            "Turn the input editor on or off",
+        ] {
             assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
         }
     }

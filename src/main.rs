@@ -3596,6 +3596,7 @@ impl App {
                 Task::none()
             }
             menu::Message::ToggleRecording(id) => self.toggle_recording(id),
+            menu::Message::ToggleEditor(id) => self.toggle_editor(id),
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
@@ -11515,6 +11516,7 @@ mod tests {
             app.w.menu,
             Some(menu::State {
                 recording: Some((first_id, false)),
+                editor: Some((first_id, false)),
                 scrollback: Some(menu::Scrollback {
                     pane: first_id,
                     viewer: app.view_env.viewer_name().is_some(),

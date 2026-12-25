@@ -8,7 +8,8 @@ it. It is off by default.
 
 ## Turning it on
 
-- **One pane**: Ctrl+Shift+J (`toggle_editor`), or "Toggle input editor" in the
+- **One pane**: Ctrl+Shift+J (`toggle_editor`), "Turn on the input editor" in
+  the pane's context menu, or "Toggle input editor" in the
   [command palette](command-palette.md). The pane keeps it until you switch it
   off again or close the pane; it is not saved in the session.
 - **New panes**: Settings → Terminal → Input editor → "Use the input editor in
