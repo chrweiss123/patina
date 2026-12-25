@@ -122,6 +122,8 @@ pub enum Key {
     GroupConfirm,
     /// The overview of failed connections.
     Failures,
+    /// The list of SSH tunnels.
+    Tunnels,
     WhatsNew,
     SnippetCard,
     /// The card that chooses the panes of a broadcast.

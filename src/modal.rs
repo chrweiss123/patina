@@ -31,6 +31,8 @@ pub(crate) enum Modal {
     WhatsNew,
     /// The overview of failed connections.
     Failures,
+    /// The list of SSH tunnels.
+    Tunnels,
     /// The "Open hosts" dialog.
     HostDialog,
     /// The snippet card (placeholders).
@@ -53,7 +55,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 17] = [
+    pub(crate) const KEY_ORDER: [Modal; 18] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -62,6 +64,7 @@ impl Modal {
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
+        Modal::Tunnels,
         Modal::HostDialog,
         Modal::SnippetCard,
         Modal::BroadcastCard,
@@ -75,7 +78,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 17] = [
+    pub(crate) const FIELD_ORDER: [Modal; 18] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -84,6 +87,7 @@ impl Modal {
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
+        Modal::Tunnels,
         Modal::HostDialog,
         Modal::SnippetCard,
         Modal::BroadcastCard,
@@ -126,6 +130,7 @@ impl Modal {
             Modal::SnippetScope => anim::Key::SnippetScopeConfirm,
             Modal::WhatsNew => anim::Key::WhatsNew,
             Modal::Failures => anim::Key::Failures,
+            Modal::Tunnels => anim::Key::Tunnels,
             Modal::HostDialog => anim::Key::HostDialog,
             Modal::SnippetCard => anim::Key::SnippetCard,
             Modal::BroadcastCard => anim::Key::BroadcastCard,
@@ -152,6 +157,7 @@ impl App {
             Modal::SnippetScope => w.snippet_scope_confirm.is_some(),
             Modal::WhatsNew => w.whats_new.is_some(),
             Modal::Failures => w.failures.is_some(),
+            Modal::Tunnels => w.tunnel_list.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
             Modal::BroadcastCard => w.broadcast_card.is_some(),
@@ -213,6 +219,7 @@ impl App {
             // Esc and Enter close it, the arrow keys scroll it.
             Modal::WhatsNew => self.whats_new_key(key, modifiers),
             Modal::Failures => self.failures_key(key, modifiers),
+            Modal::Tunnels => self.tunnel_list_key(key, modifiers),
             // Its fields take the keys; Escape (which a text field captures) still cancels.
             Modal::HostDialog if captured => {
                 if escape {

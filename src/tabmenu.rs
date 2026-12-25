@@ -473,6 +473,8 @@ pub struct PendingClose {
     pub pane: Option<crate::session::PaneId>,
     /// The programs that still run in what closes (shown below the question).
     pub running: Vec<String>,
+    /// SSH tunnels that stop too, because closing ends Patina (shown below the question).
+    pub tunnels: usize,
 }
 
 impl PendingClose {
@@ -483,6 +485,7 @@ impl PendingClose {
             ended: Vec::new(),
             pane: None,
             running: Vec::new(),
+            tunnels: 0,
         }
     }
 
@@ -548,6 +551,8 @@ pub enum CloseWhy {
     EndedMany(usize),
     /// Nothing is protected, but programs other than the shell still run.
     Running(RunScope),
+    /// Closing ends Patina while this many SSH tunnels run.
+    Tunnels(usize),
 }
 
 /// The answer to the question.
@@ -605,6 +610,11 @@ pub fn question(why: &CloseWhy) -> String {
         CloseWhy::Running(RunScope::Window) => {
             tr("Programs are still running in this window. Close it anyway?").to_owned()
         }
+        CloseWhy::Tunnels(1) => tr("An SSH tunnel is active. Quit Patina and stop it?").to_owned(),
+        CloseWhy::Tunnels(count) => fill(
+            tr("{n} SSH tunnels are active. Quit Patina and stop them?"),
+            &[("n", &count.to_string())],
+        ),
     }
 }
 
@@ -621,6 +631,7 @@ pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
             (tr("Cancel"), tr("Close tabs"))
         }
         CloseWhy::Running(RunScope::Pane(_)) => (tr("Cancel"), tr("Close pane")),
+        CloseWhy::Tunnels(_) => (tr("Cancel"), tr("Quit Patina")),
     }
 }
 
@@ -630,10 +641,10 @@ pub fn confirm_dialog(
     anim: f32,
     shown: Option<usize>,
 ) -> Element<'_, CloseMsg> {
-    let glyph = if matches!(pending.why, CloseWhy::Running(_)) {
-        Glyph::Prompt
-    } else {
-        Glyph::Lock
+    let glyph = match pending.why {
+        CloseWhy::Running(_) => Glyph::Prompt,
+        CloseWhy::Tunnels(_) => Glyph::Tunnel,
+        _ => Glyph::Lock,
     };
     let mut hints = Vec::new();
     match pending.why {
@@ -651,6 +662,12 @@ pub fn confirm_dialog(
     }
     if !pending.running.is_empty() {
         hints.push(overlay::hint(running_hint(&pending.running)));
+    }
+    if pending.tunnels > 0 {
+        hints.push(overlay::hint(fill(
+            tr("Patina ends: the SSH tunnels that run stop too ({count})."),
+            &[("count", &pending.tunnels.to_string())],
+        )));
     }
     confirm_card(
         glyph,
@@ -838,6 +855,9 @@ mod tests {
         assert_eq!(buttons(&CloseWhy::EndedMany(2)).0, "Keep tabs");
         assert_eq!(buttons(&CloseWhy::Ended(String::new())).0, "Keep tab");
         assert_eq!(buttons(&CloseWhy::Tab(String::new())).0, "Cancel");
+        assert!(question(&CloseWhy::Tunnels(1)).contains("An SSH tunnel"));
+        assert!(question(&CloseWhy::Tunnels(3)).contains('3'));
+        assert_eq!(buttons(&CloseWhy::Tunnels(2)).1, "Quit Patina");
     }
 
     #[test]
@@ -871,8 +891,11 @@ mod tests {
                         CloseWhy::Window { protected: 1 },
                         CloseWhy::Ended("b".into()),
                         CloseWhy::EndedMany(3),
+                        CloseWhy::Tunnels(2),
                     ] {
-                        let pending = PendingClose::new(vec![1], why);
+                        let mut pending = PendingClose::new(vec![1], why);
+                        let _ = confirm_dialog(&pending, 1.0, Some(0));
+                        pending.tunnels = 1;
                         let _ = confirm_dialog(&pending, 1.0, Some(0));
                     }
                     for color in TabColor::ALL {

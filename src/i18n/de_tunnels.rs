@@ -231,4 +231,135 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Imported tunnels start only when you click Start.",
         "Importierte Tunnel starten erst, wenn du auf „Starten“ klickst.",
     ),
+    // Running tunnels
+    (
+        "{address} is already in use by another program.",
+        "{address} wird schon von einem anderen Programm benutzt.",
+    ),
+    (
+        "Port {port} can only be used with administrator rights; choose a port from 1024 up.",
+        "Port {port} geht nur mit Administratorrechten; wähle einen Port ab 1024.",
+    ),
+    (
+        "{address} is not an address of this computer.",
+        "{address} ist keine Adresse dieses Computers.",
+    ),
+    (
+        "The tunnel “{name}” already listens on this address.",
+        "Der Tunnel „{name}“ lauscht schon auf dieser Adresse.",
+    ),
+    (
+        "The login was refused: check the user, the key or the password.",
+        "Die Anmeldung wurde abgelehnt: Prüfe Benutzer, Schlüssel oder Passwort.",
+    ),
+    (
+        "The host key could not be verified; see the console and ~/.ssh/known_hosts.",
+        "Der Host-Schlüssel konnte nicht bestätigt werden; siehe Konsole und ~/.ssh/known_hosts.",
+    ),
+    (
+        "The host name could not be resolved.",
+        "Der Hostname konnte nicht aufgelöst werden.",
+    ),
+    ("The host cannot be reached.", "Der Host ist nicht erreichbar."),
+    (
+        "The SSH host refused to listen on the remote port.",
+        "Der SSH-Host hat abgelehnt, auf dem entfernten Port zu lauschen.",
+    ),
+    ("The connection was lost.", "Die Verbindung ist abgebrochen."),
+    (
+        "ssh could not be started: {error}",
+        "ssh konnte nicht gestartet werden: {error}",
+    ),
+    (
+        "ssh ended with exit code {code}.",
+        "ssh wurde mit Exit-Code {code} beendet.",
+    ),
+    ("ssh was ended by a signal.", "ssh wurde durch ein Signal beendet."),
+    (
+        "Tunnel “{name}” failed: {reason}",
+        "Tunnel „{name}“ ist fehlgeschlagen: {reason}",
+    ),
+    (
+        "Tunnel “{name}” is active: {forward}",
+        "Tunnel „{name}“ ist aktiv: {forward}",
+    ),
+    (
+        "Tunnel “{name}” lost its connection.",
+        "Tunnel „{name}“ hat die Verbindung verloren.",
+    ),
+    // The tunnel list, the console bar, the header pill, the palette, the quit question
+    ("Stopped", "Gestoppt"),
+    ("Starting…", "Startet …"),
+    ("Active", "Aktiv"),
+    ("Stopping…", "Stoppt …"),
+    ("SSH tunnels via {host}", "SSH-Tunnel über {host}"),
+    ("Start", "Starten"),
+    ("Stop", "Stoppen"),
+    ("Console", "Konsole"),
+    ("Hide", "Ausblenden"),
+    ("Show all", "Alle zeigen"),
+    ("No longer in the settings", "Nicht mehr in den Einstellungen"),
+    ("No tunnels via this host.", "Keine Tunnel über diesen Host."),
+    (
+        "No tunnels yet. Add them under Settings → Tunnels.",
+        "Noch keine Tunnel. Unter Einstellungen → Tunnel anlegen.",
+    ),
+    (
+        "Tunnel “{name}”: log in above if asked.",
+        "Tunnel „{name}“: oben anmelden, falls gefragt.",
+    ),
+    ("Tunnel “{name}” is active.", "Tunnel „{name}“ ist aktiv."),
+    (
+        "Tunnel “{name}” is stopping…",
+        "Tunnel „{name}“ wird gestoppt …",
+    ),
+    ("Tunnel “{name}”: {reason}", "Tunnel „{name}“: {reason}"),
+    ("Tunnels {count}", "Tunnel {count}"),
+    (
+        "{active} of {total} SSH tunnels active – click for the list",
+        "{active} von {total} SSH-Tunneln aktiv – Klick zeigt die Liste",
+    ),
+    ("Tunnel", "Tunnel"),
+    ("SSH tunnels…", "SSH-Tunnel …"),
+    ("Start tunnel “{name}”", "Tunnel „{name}“ starten"),
+    ("Stop tunnel “{name}”", "Tunnel „{name}“ stoppen"),
+    (
+        "Reconnect tunnel “{name}”",
+        "Tunnel „{name}“ neu verbinden",
+    ),
+    (
+        "An SSH tunnel is active. Quit Patina and stop it?",
+        "Ein SSH-Tunnel ist aktiv. Patina beenden und ihn stoppen?",
+    ),
+    (
+        "{n} SSH tunnels are active. Quit Patina and stop them?",
+        "{n} SSH-Tunnel sind aktiv. Patina beenden und sie stoppen?",
+    ),
+    ("Quit Patina", "Patina beenden"),
+    (
+        "Patina ends: the SSH tunnels that run stop too ({count}).",
+        "Patina endet: Die laufenden SSH-Tunnel werden auch gestoppt ({count}).",
+    ),
+    (
+        "Running: changes apply when you start it again.",
+        "Läuft: Änderungen gelten beim nächsten Start.",
+    ),
+    // Connection loss
+    (
+        "The network connection was lost.",
+        "Die Netzwerkverbindung ist weg.",
+    ),
+    ("The VPN “{name}” went down.", "Das VPN „{name}“ ist getrennt."),
+    (
+        "{cause} The connection may be broken.",
+        "{cause} Die Verbindung ist womöglich unterbrochen.",
+    ),
+    (
+        "{cause} The tunnel may be broken.",
+        "{cause} Der Tunnel ist womöglich unterbrochen.",
+    ),
+    (
+        "{cause} SSH tunnels and connections may be broken.",
+        "{cause} SSH-Tunnel und Verbindungen sind womöglich unterbrochen.",
+    ),
 ];

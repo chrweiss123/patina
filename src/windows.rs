@@ -68,6 +68,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::SnippetScope(_)
             | Message::WhatsNew(_)
             | Message::Failures(_)
+            | Message::Tunnel(_)
             | Message::Menu(_)
             | Message::TabMenu(_)
             | Message::ProfileMenu(_)
@@ -343,6 +344,8 @@ impl App {
             return Some((key, message));
         }
         let key = match pane {
+            // A hidden tunnel console is in no window: the current one handles its events.
+            Some(pane) if self.tunnels.owns(pane) => self.current,
             Some(pane) => self.owner_of(pane)?,
             None if matches!(message, Message::Settings(_) | Message::SettingsClick) => self
                 .settings_window
@@ -580,20 +583,42 @@ impl App {
         // With "Ask before closing running programs": the programs other than the shells.
         let all: Vec<usize> = (0..self.w.tabs.len()).collect();
         let names = crate::extras_app::program_names(&self.running_programs(&all));
+        // Closing the last window ends Patina: running SSH tunnels stop too.
+        let tunnels = if self.window_close_quits() && !self.tunnels.quit_confirmed {
+            self.tunnels.running()
+        } else {
+            0
+        };
         let why = match protected {
-            0 if names.is_empty() => return self.close_window(),
+            0 if names.is_empty() && tunnels == 0 => return self.close_window(),
+            0 if names.is_empty() => tabmenu::CloseWhy::Tunnels(tunnels),
             0 => tabmenu::CloseWhy::Running(tabmenu::RunScope::Window),
             _ => tabmenu::CloseWhy::Window { protected },
         };
-        self.ask_close(tabmenu::PendingClose::new(Vec::new(), why).running(names))
+        let named = !matches!(why, tabmenu::CloseWhy::Tunnels(_));
+        let mut pending = tabmenu::PendingClose::new(Vec::new(), why).running(names);
+        if named {
+            pending.tunnels = tunnels;
+        }
+        self.ask_close(pending)
+    }
+
+    /// Whether closing the acting window ends Patina: it is the last one, or only hidden
+    /// windows stay that no later start can show again.
+    fn window_close_quits(&self) -> bool {
+        let nothing_shown = self.parked.iter().all(|win| win.hidden());
+        self.parked.is_empty() || (nothing_shown && !self.serving)
     }
 
     /// Closes the acting window with its tabs (their recordings are finished first) and writes
     /// the session without them. The last window ends Patina instead (`quit`).
     pub(crate) fn close_window(&mut self) -> Task<Message> {
         // Hidden windows alone keep Patina only if a later start can show them again.
-        let nothing_shown = self.parked.iter().all(|win| win.hidden());
-        if self.parked.is_empty() || (nothing_shown && !self.serving) {
+        if self.window_close_quits() {
+            // Running SSH tunnels stop with Patina: asked first (once).
+            if let Some(task) = self.tunnel_quit_guard(Vec::new()) {
+                return task;
+            }
             return self.quit();
         }
         // Its tabs can be opened again, the first one first (the history keeps the ten newest:
@@ -627,9 +652,14 @@ impl App {
             .max_by_key(|(_, win)| (!win.hidden(), win.serial))
             .map(|(index, _)| index)
         else {
+            self.stop_all_tunnels();
             self.view_env.pending.delete_all();
             return iced::exit();
         };
+        // Tunnels belong to the application: the consoles of its tabs hide, the tunnels run on.
+        for index in 0..self.w.tabs.len() {
+            self.park_consoles(index);
+        }
         let next = self.parked.swap_remove(next);
         let closed = std::mem::replace(&mut self.w, next);
         if self.current == closed.key {

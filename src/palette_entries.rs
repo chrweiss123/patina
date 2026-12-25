@@ -49,6 +49,8 @@ pub enum Kind {
     Plugin,
     /// Open a saved layout, or save the tab or the window as one.
     Layout,
+    /// Start or stop an SSH tunnel, or open their list.
+    Tunnel,
     Tab,
     /// Open a closed tab or pane again (the last ten, newest first).
     Reopen,
@@ -73,6 +75,7 @@ impl Kind {
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
+            Kind::Tunnel => Some(tr("Tunnel")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Reopen => Some(tr("Closed")),
             Kind::Bookmark => Some(tr("Bookmark")),
@@ -90,6 +93,7 @@ impl Kind {
             Kind::Snippet => Some("Snippet"),
             Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
+            Kind::Tunnel => Some("Tunnel"),
             Kind::Tab => Some("Tab"),
             Kind::Reopen => Some("Closed"),
             Kind::Bookmark => Some("Bookmark"),
@@ -129,6 +133,12 @@ pub enum Command {
     WhatsNew,
     /// The overview of failed host connections (all of them).
     Failures,
+    /// The list of SSH tunnels.
+    Tunnels,
+    /// Start the SSH tunnel of this name (again, after a failure); a click like the list's.
+    TunnelStart(String),
+    /// Stop the SSH tunnel of this name.
+    TunnelStop(String),
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
@@ -276,6 +286,17 @@ pub struct LayoutInfo {
     pub hint: String,
 }
 
+/// An SSH tunnel as the palette sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TunnelInfo {
+    pub name: String,
+    /// What it does, in one line.
+    pub summary: String,
+    pub shown: crate::tunnel_list::Shown,
+    /// It may start (the policy allows it and its settings have no problem).
+    pub allowed: bool,
+}
+
 /// A saved host list as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListInfo {
@@ -337,6 +358,8 @@ pub struct Snapshot<'a> {
     pub saved_selections: Vec<SelectionInfo>,
     /// The broadcast history, newest first.
     pub broadcast_history: Vec<HistoryInfo>,
+    /// The SSH tunnels (none while the policy allows none).
+    pub tunnels: Vec<TunnelInfo>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -494,6 +517,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
+    tunnels(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
@@ -1036,6 +1060,56 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
+/// "SSH tunnels…", then per tunnel "Start tunnel “x”", "Reconnect tunnel “x”" (it failed) or
+/// "Stop tunnel “x”" (starting or active), with what it does as the hint. A tunnel that may not
+/// start is not offered (the list shows why).
+fn tunnels(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    use crate::tunnel_list::Shown;
+    if snapshot.tunnels.is_empty() {
+        return;
+    }
+    out.push(bilingual_entry(
+        "tunnels".to_owned(),
+        Kind::Tunnel,
+        "SSH tunnels…",
+        None,
+        None,
+        Command::Tunnels,
+    ));
+    for tunnel in snapshot.tunnels.iter().take(crate::tunnels::MAX_TUNNELS) {
+        let name = plain(&tunnel.name);
+        if name.is_empty() {
+            continue;
+        }
+        let start = || {
+            (
+                format!("tunnel:start:{}", tunnel.name),
+                Command::TunnelStart(tunnel.name.clone()),
+            )
+        };
+        let (english, (id, command)) = match tunnel.shown {
+            Shown::Starting | Shown::Active => (
+                "Stop tunnel “{name}”",
+                (
+                    format!("tunnel:stop:{}", tunnel.name),
+                    Command::TunnelStop(tunnel.name.clone()),
+                ),
+            ),
+            Shown::Failed if tunnel.allowed => ("Reconnect tunnel “{name}”", start()),
+            Shown::Stopped if tunnel.allowed => ("Start tunnel “{name}”", start()),
+            Shown::Stopping | Shown::Failed | Shown::Stopped => continue,
+        };
+        out.push(bilingual_entry(
+            id,
+            Kind::Tunnel,
+            english,
+            Some(("name", &name)),
+            Some(plain(&tunnel.summary)).filter(|hint| !hint.is_empty()),
+            command,
+        ));
+    }
+}
+
 fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for tab in snapshot.tabs.iter().take(MAX_TABS) {
         let mut hint = tab
@@ -1361,6 +1435,7 @@ mod tests {
             broadcast: BroadcastState::default(),
             saved_selections: Vec::new(),
             broadcast_history: Vec::new(),
+            tunnels: Vec::new(),
         }
     }
 

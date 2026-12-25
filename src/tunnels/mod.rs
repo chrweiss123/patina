@@ -12,6 +12,8 @@
 pub mod allowed;
 pub mod argv;
 pub mod file;
+pub mod probe;
+pub mod status;
 
 use std::net::{IpAddr, Ipv6Addr};
 

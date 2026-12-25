@@ -360,9 +360,11 @@ impl App {
             .iter()
             .filter_map(|&index| {
                 let tab = self.w.tabs.get(index)?;
+                // A tunnel console hides when its tab closes: its ssh runs on.
                 let names = tab
                     .panes
                     .iter()
+                    .filter(|(_, pane)| !pane.is_tunnel())
                     .filter_map(|(_, pane)| pane.session.foreground_job())
                     .collect();
                 Some((index, names))
@@ -558,6 +560,7 @@ mod tests {
             copy_extras: copy,
             rerun: false,
             block_output: true,
+            tunnels: None,
             scrollback: None,
         };
         let labels = |state: &crate::menu::State| -> Vec<&'static str> {
