@@ -49,4 +49,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The patterns are too long (at most 200 characters).",
         "Die Muster sind zu lang (höchstens 200 Zeichen).",
     ),
+    ("Redact by default", "Standardmäßig schwärzen"),
+    (
+        "Ticked in the export and used by “Copy block as evidence”.",
+        "Im Export vorausgewählt und von „Block als Nachweis kopieren“ verwendet.",
+    ),
+    ("IP addresses", "IP-Adressen"),
+    ("User names", "Benutzernamen"),
+    ("Tokens and passwords", "Tokens und Passwörter"),
+    ("E-mail addresses", "E-Mail-Adressen"),
+    ("Own patterns", "Eigene Muster"),
+    (
+        "One regular expression per line (no look-around, no backreferences).",
+        "Ein regulärer Ausdruck pro Zeile (keine Lookarounds, keine Rückverweise).",
+    ),
+    ("Line {line}: {error}", "Zeile {line}: {error}"),
+    ("Only the first 16 patterns are used.", "Nur die ersten 16 Muster werden verwendet."),
+    ("The pattern contains invisible characters.", "Das Muster enthält unsichtbare Zeichen."),
 ];

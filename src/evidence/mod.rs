@@ -5,11 +5,14 @@
 //! * [`format`]: the line format "Patina evidence log 1" (UTC stamps in milliseconds, one
 //!   record per line: command, output, end, context, note).
 //! * [`framer`]: turns the PTY output and the shell-integration marks into those records.
+//! * [`redact`]: replaces IP addresses, names, secrets and the user's own patterns in what
+//!   is exported or copied (the log files are never changed).
 //!
 //! Only PTY output and marks ever reach it: never keystrokes, pastes or other input.
 
 pub mod format;
 pub mod framer;
+pub mod redact;
 
 /// Who and where, as far as Patina knows it. Values are one line, at most [`MAX_CONTEXT`]
 /// characters.

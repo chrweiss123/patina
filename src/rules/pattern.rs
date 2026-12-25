@@ -222,6 +222,49 @@ impl Matcher {
     pub fn is_match(&self, text: &str) -> Result<bool, TooSlow> {
         self.windows(text, |input| self.regex.is_match(input))
     }
+
+    /// The byte ranges of group `group` (0: the whole match) of every match in `text`, left to
+    /// right and not overlapping, at most `max` of them; a match the group took no part in
+    /// gives none. Searched in windows like [`Matcher::find`] (a match longer than
+    /// [`OVERLAP`] may be cut where a window ends), with the same time limit.
+    pub fn find_spans(
+        &self,
+        text: &str,
+        group: usize,
+        max: usize,
+    ) -> Result<Vec<std::ops::Range<usize>>, TooSlow> {
+        let started = Instant::now();
+        let mut caps = self.regex.create_captures();
+        let mut spans = Vec::new();
+        let mut start = 0;
+        while start <= text.len() && spans.len() < max {
+            let end = floor_boundary(text, start.saturating_add(WINDOW + OVERLAP));
+            self.regex
+                .search_captures(&Input::new(text).span(start..end), &mut caps);
+            match caps.get_match() {
+                Some(whole) => {
+                    if let Some(span) = caps.get_group(group) {
+                        spans.push(span.range());
+                    }
+                    start = if whole.end() > whole.start() {
+                        whole.end()
+                    } else {
+                        // An empty match: on to the next character.
+                        text[whole.end()..]
+                            .chars()
+                            .next()
+                            .map_or(text.len() + 1, |c| whole.end() + c.len_utf8())
+                    };
+                }
+                None if end >= text.len() => break,
+                None => start = floor_boundary(text, start + WINDOW),
+            }
+            if started.elapsed() >= SEARCH_LIMIT {
+                return Err(TooSlow);
+            }
+        }
+        Ok(spans)
+    }
 }
 
 /// `at`, or the char boundary of `text` right before it (at most its length).
@@ -406,6 +449,39 @@ mod tests {
             compile(r"([a-z]*a[a-z]{15000})", true, false).unwrap_err(),
             PatternError::TooComplex
         );
+    }
+
+    #[test]
+    fn find_spans_gives_every_match_or_its_group() {
+        let matcher = compile(r"key=(\w+)|(x)", true, false).unwrap();
+        let text = "key=a1 x key=ä b key=z";
+        assert_eq!(
+            matcher.find_spans(text, 0, 10),
+            Ok(vec![0..6, 7..8, 9..15, 18..23])
+        );
+        // The group: matches it took no part in give nothing.
+        assert_eq!(
+            matcher.find_spans(text, 1, 10),
+            Ok(vec![4..6, 13..15, 22..23])
+        );
+        assert_eq!(matcher.find_spans(text, 0, 2), Ok(vec![0..6, 7..8]));
+        assert_eq!(matcher.find_spans("nothing", 0, 10), Ok(vec![]));
+        // Empty matches move on by one character, also over multi-byte ones.
+        let empty = compile(r"y*", true, false).unwrap();
+        assert_eq!(empty.find_spans("äy", 0, 10), Ok(vec![0..0, 2..3, 3..3]));
+        // A match where a window ends is found whole, and so is one in a later window.
+        let x = "x".repeat(WINDOW - 1);
+        let text = format!("{x}ab{x}{x}ab");
+        let spans = compile("ab", false, false)
+            .unwrap()
+            .find_spans(&text, 0, usize::MAX)
+            .unwrap();
+        let second = 3 * WINDOW - 1;
+        assert_eq!(spans, [WINDOW - 1..WINDOW + 1, second..second + 2]);
+        // Too slow: stopped.
+        let slow = compile(r"([a-z]*a[a-z]{2000}[^a-z])", true, false).unwrap();
+        let text = "a".repeat(super::super::engine::MAX_SCAN_BYTES);
+        assert_eq!(slow.find_spans(&text, 0, 10), Err(TooSlow));
     }
 
     #[test]
