@@ -1675,15 +1675,18 @@ pub(crate) mod tests {
             "\x1b]133;A\x07me@laptop:~$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\n\x1b]133;D;0\x07",
         );
         h.feed("\x1b]133;A\x07root@db-live-1:~# \x1b]133;B\x07id\r\n\x1b]133;C\x07uid=0\r\n\x1b]133;D;0\x07");
-        let ids = ids(&h.blocks);
-        assert_eq!(ids.len(), 2);
+        let found = ids(&h.blocks);
+        assert_eq!(found.len(), 2);
         let prompt = |h: &mut Harness, id| {
             h.blocks
                 .prompt_text(&h.term, id)
                 .map(|text| text.trim_end().to_owned())
         };
-        assert_eq!(prompt(&mut h, ids[0]).as_deref(), Some("me@laptop:~$"));
-        assert_eq!(prompt(&mut h, ids[1]).as_deref(), Some("root@db-live-1:~#"));
+        assert_eq!(prompt(&mut h, found[0]).as_deref(), Some("me@laptop:~$"));
+        assert_eq!(
+            prompt(&mut h, found[1]).as_deref(),
+            Some("root@db-live-1:~#")
+        );
         // A prompt that left the history is not known.
         let mut h = Harness::new(3, 40, 0);
         h.feed("\x1b]133;A\x07me@laptop:~$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\nb\r\nc\r\nd\r\n\x1b]133;D;0\x07");
