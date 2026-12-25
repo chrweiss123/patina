@@ -2,8 +2,6 @@
 //! German translations (recording the output of a pane). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("Record output", "Ausgabe aufzeichnen"),
-    ("Stop recording", "Aufzeichnung beenden"),
     ("The folder is too long (at most 200 characters).", "Der Ordner ist zu lang (höchstens 200 Zeichen)."),
     (
         "Use an absolute path (or one starting with ~/); otherwise the default folder is used.",

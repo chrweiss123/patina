@@ -39,7 +39,7 @@ pub enum Kind {
     Action,
     /// Start or stop a broadcast (the broadcast menu's choices).
     Broadcast,
-    /// Start or stop recording the output of the focused pane.
+    /// Start or stop the evidence log of the focused pane.
     Recording,
     /// Open a new tab with a profile.
     Profile,

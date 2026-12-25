@@ -17766,7 +17766,9 @@ mod tests {
             .iter()
             .map(|extra| extra.label)
             .collect();
-        let record = labels.iter().position(|label| *label == "Record output");
+        let record = labels
+            .iter()
+            .position(|label| *label == "Start evidence log");
         assert_eq!(
             record.map(|at| labels[at + 1]),
             Some("Save scrollback to a file"),
@@ -17830,7 +17832,7 @@ mod tests {
         ));
         assert!(menu::extras(&app.w.menu.unwrap())
             .iter()
-            .any(|extra| extra.label == "Stop recording"));
+            .any(|extra| extra.label == "Stop evidence log"));
         app.w.menu = None;
 
         type_text(&mut app, "echo recorded-$((6*7))");

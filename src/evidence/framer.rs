@@ -241,9 +241,7 @@ impl Framer {
             return;
         }
         let pending = self.stripper.pending();
-        let ends_like_prompt = pending
-            .trim_end()
-            .ends_with(['$', '#', '%', '>']);
+        let ends_like_prompt = pending.trim_end().ends_with(['$', '#', '%', '>']);
         if !ends_like_prompt {
             return;
         }
