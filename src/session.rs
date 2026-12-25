@@ -267,6 +267,17 @@ impl EventListener for Listener {
 const DA1: &str = "\x1b[?6c";
 const DA1_SIXEL: &str = "\x1b[?6;4c";
 
+/// One look at the screen for the input editor (see `Session::editor_look`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditorLook {
+    /// A full-screen program has the screen (the alternate screen is on).
+    pub full_screen: bool,
+    /// The marked prompt that waits for a command, if one does (never in full-screen mode).
+    pub marked: Option<BlockId>,
+    /// The text of the cursor's row up to the cursor, without blanks at either end.
+    pub cursor_row: String,
+}
+
 /// Size of the grid in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridSize {
@@ -721,6 +732,31 @@ impl Session {
     /// full-screen program has it, else whether a prompt the shell integration marked waits.
     pub fn marked_prompt_waits(&self) -> Option<bool> {
         self.with_main_blocks(|term, blocks| blocks.open_prompt(term).is_some())
+    }
+
+    /// What the input editor's gate reads from the screen (see `editor_app.rs`), in one look and
+    /// without waiting for the PTY thread: `None` while it holds the terminal.
+    pub fn editor_look(&self) -> Option<EditorLook> {
+        let term = self.term.try_lock_unfair()?;
+        let full_screen = term.mode().contains(TermMode::ALT_SCREEN);
+        let marked = if full_screen {
+            None
+        } else {
+            blocks::lock(&self.blocks)
+                .open_prompt(&term)
+                .map(|open| open.id)
+        };
+        let grid = term.grid();
+        let point = grid.cursor.point;
+        let columns = point.column.0.min(grid.columns());
+        let cursor_row = row_text(&grid[point.line], columns, false)
+            .trim()
+            .to_owned();
+        Some(EditorLook {
+            full_screen,
+            marked,
+            cursor_row,
+        })
     }
 
     /// The block of the marked prompt that waits for a command, if one does.

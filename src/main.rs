@@ -32,6 +32,8 @@ mod crashlog;
 mod divider;
 mod done_notice;
 mod dropdown;
+mod editor;
+mod editor_app;
 mod envpath;
 mod extras;
 mod extras_app;
@@ -105,6 +107,7 @@ mod search;
 mod selection_text;
 mod session;
 mod session_state;
+mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
 mod settings_keys;
@@ -542,6 +545,8 @@ struct Pane {
     /// The network or a VPN went away while the pane's connection ran: it may be broken (a bar
     /// offers Reconnect; see `netwatch.rs`).
     net_warning: Option<netwatch::Cause>,
+    /// The input editor below the terminal while it is switched on (see `editor_app.rs`).
+    editor: Option<editor_app::PaneEditor>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -1047,6 +1052,8 @@ enum Message {
     SearchKey(keyboard::Event),
     /// Input in the rename field of a pane.
     Rename(PaneId, RenameMsg),
+    /// The input editor of a pane: its field, its own keys (see `editor_app.rs`).
+    Editor(PaneId, editor_app::Msg),
     /// The window manager asked to close the window.
     CloseRequested,
     /// SIGTERM or SIGHUP: save the session, finish the recordings and end (`quit_signal.rs`).
@@ -2137,7 +2144,9 @@ impl App {
         ) {
             Ok(session) => {
                 self.next_id += 1;
-                Some(Pane::new(id, session))
+                let mut pane = Pane::new(id, session);
+                pane.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
+                Some(pane)
             }
             Err(err) => {
                 eprintln!("Could not start new shell: {err}");
@@ -3023,10 +3032,12 @@ impl App {
         if let Some(duration) = prompt_back {
             self.prompt_ended(pane_id, duration);
         }
+        // The input editor follows the prompt, the terminal's modes and the shell's line.
+        let editor = self.editor_refresh(pane_id, false);
         if !finished.is_empty() {
-            return Task::batch(finished);
+            return Task::batch(finished.into_iter().chain([editor]));
         }
-        Task::none()
+        editor
     }
 
     /// A key pressed in a window (not taken by a text field).
@@ -3171,6 +3182,7 @@ impl App {
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
                     self.apply_extras(&old.extras, old.meter.clock);
+                    self.sync_editor_settings(&old.editor);
                     return self.sync_plugins_setting();
                 }
                 return Task::none();
@@ -3439,6 +3451,7 @@ impl App {
             }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
+            Message::Editor(id, msg) => return self.editor_message(id, msg),
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
@@ -3449,6 +3462,11 @@ impl App {
                 {
                     return Task::none();
                 }
+                // The input editor that takes the keys takes the paste into its field.
+                let text = match self.editor_takes_paste(text) {
+                    Ok(task) => return task,
+                    Err(text) => text,
+                };
                 let source = self.focused().id;
                 return self.paste(source, text);
             }
@@ -3664,6 +3682,7 @@ impl App {
             Action::OpenSnippets => return self.open_snippets(),
             Action::ToggleBroadcast => return self.open_broadcast_menu(),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
+            Action::ToggleEditor => return self.toggle_editor(self.focused().id),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
             Action::ShowShortcuts
@@ -4301,6 +4320,10 @@ impl App {
                 return task;
             }
         }
+        // The input editor's field takes the keys even when it lost the keyboard focus.
+        if let Some(task) = self.editor_key(key, modifiers, text) {
+            return task;
+        }
         // A paste while an input field is open is dropped in `Message::Paste`.
         if let Some(action) = self
             .key_action(key, modifiers, text)
@@ -4684,6 +4707,7 @@ impl App {
                 }
                 self.apply_settings();
                 self.apply_extras(&old.extras, old.meter.clock);
+                self.sync_editor_settings(&old.editor);
                 self.dialog_reload();
             }
         }
@@ -5508,6 +5532,17 @@ impl App {
                 .into()
         } else {
             canvas
+        };
+        // The input editor below the terminal (the terminal gives it the room).
+        let canvas: Element<'_, Message> = match editor_app::bar(
+            pane,
+            metrics,
+            &self.keymap,
+            focused,
+            editor_app::keys_free(win),
+        ) {
+            Some(bar) => column![canvas, bar].spacing(theme::dim::space_s()).into(),
+            None => canvas,
         };
         // An ended or disconnected connection: its bar below the terminal.
         // The bar sits in the canvas's padded container: as wide as the grid.
@@ -7234,6 +7269,10 @@ impl App {
                     bytes.to_vec()
                 }
                 Origin::InputLine(_) => bytes.to_vec(),
+                // The editor's text as a paste, then Enter (as a snippet with "Send Enter").
+                Origin::Editor(_) => {
+                    editor::submit_bytes(&String::from_utf8_lossy(bytes), pane.session.mode())
+                }
             };
             // A full-screen program (vim, less) is not a shell prompt: its keys
             // say nothing about the next command line.
@@ -7323,6 +7362,12 @@ impl App {
                     if !complete.is_empty() {
                         candidates.push(format!("{}{complete}", pane.line.line()));
                     }
+                }
+                // The input editor's text runs with its Enter, like a snippet that sends Enter.
+                Origin::Editor(_) => {
+                    let full = format!("{text}\n");
+                    let complete = guard::pasted_complete_lines(&full);
+                    candidates.push(format!("{}{complete}", pane.line.line()));
                 }
                 // A snippet counts like a paste that ends with a line break when it sends Enter.
                 // (Plugin text is always confirmed for live panes before it gets here.)
@@ -7494,6 +7539,13 @@ impl App {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
         self.plugin_answered(&pending, run);
+        // The input editor keeps its text when the command was not sent.
+        if let Origin::Editor(pane) = pending.origin {
+            if run {
+                self.editor_sent(pane);
+            }
+            return self.editor_refocus(pane);
+        }
         let Origin::InputLine(tab) = pending.origin else {
             return Task::none();
         };
@@ -7614,6 +7666,7 @@ impl App {
             text,
             panes: targets.len(),
             snippet,
+            editor: false,
         };
         if broadcast::needs_confirmation(&pending.effective_text(), pending.panes) {
             self.w.menu = None;
@@ -7708,6 +7761,14 @@ impl App {
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
+                    // The input editor's text: sent with its checks, the field cleared once it went out.
+                    if pending.editor {
+                        let source = pending.source;
+                        if self.send_input(pending.text.as_bytes(), Origin::Editor(source)) {
+                            self.editor_sent(source);
+                        }
+                        return self.editor_refocus(source);
+                    }
                     let origin = match pending.snippet {
                         Some(enter) => Origin::Snippet(pending.source, enter),
                         None => Origin::Paste(pending.source),
@@ -8015,6 +8076,7 @@ impl App {
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
+        pane.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
         Some(pane)
     }
 
@@ -8815,6 +8877,11 @@ impl App {
         if text.is_empty() && !enter {
             return Task::none();
         }
+        // Into the input editor that takes the keys; with Enter it is sent from there.
+        let text = match self.editor_takes_snippet(text, enter) {
+            Ok(task) => return task,
+            Err(text) => text,
+        };
         let source = self.focused().id;
         self.paste_with(source, text, Some(enter))
     }
@@ -9609,6 +9676,7 @@ impl Pane {
             own_metrics: None,
             tunnel: None,
             net_warning: None,
+            editor: None,
         }
     }
 
@@ -11208,6 +11276,7 @@ mod tests {
                 text: "a\nb".into(),
                 panes: 3,
                 snippet: None,
+                editor: false,
             });
             app.w.pending_run = Some(guard::PendingRun {
                 origin: Origin::InputLine(app.tab().id),
@@ -17131,6 +17200,7 @@ mod tests {
                 text: "echo pasted-$((6*7))\n".into(),
                 panes: 2,
                 snippet: None,
+                editor: false,
             };
             let _ = broadcast::confirm_dialog(&pending, 1.0, None);
             app.w.pending_paste = Some(pending);
@@ -17417,6 +17487,7 @@ mod tests {
                     text: "a\nb".into(),
                     panes: 3,
                     snippet: None,
+                    editor: false,
                 };
                 let _ = broadcast::confirm_dialog(&paste, 1.0, shown);
             }

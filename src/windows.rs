@@ -886,6 +886,7 @@ impl App {
             return self.search_focus_target();
         }
         self.open_field()
+            .or_else(|| self.editor_field())
             .cloned()
             .or_else(|| self.search_focus_target())
     }

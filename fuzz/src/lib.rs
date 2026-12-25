@@ -45,6 +45,7 @@ mod patina {
     pub mod copyfmt;
     pub mod crashlog;
     pub mod divider;
+    pub mod editor;
     pub mod envpath;
     pub mod extras;
     pub mod focus;
@@ -96,6 +97,7 @@ mod patina {
     pub mod selection_text;
     pub mod session;
     pub mod session_state;
+    pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
     pub mod settings_keys;

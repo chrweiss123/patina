@@ -24,7 +24,7 @@ struct Fixed {
 }
 
 /// The fixed keys, as they are shown after the actions.
-const FIXED: [Fixed; 9] = [
+const FIXED: [Fixed; 17] = [
     Fixed {
         key: "Menu",
         label: "Open context menu",
@@ -69,6 +69,46 @@ const FIXED: [Fixed; 9] = [
         key: "Escape",
         label: "Close pane",
         context: Some("In a host pane whose connection ended"),
+    },
+    Fixed {
+        key: "Enter",
+        label: "Send the command",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "Shift+Enter",
+        label: "New line",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "Tab",
+        label: "Take the suggestion; without one: complete in the shell",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "→",
+        label: "Take the suggestion",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "Ctrl+R",
+        label: "List of suggestions",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "↑/↓",
+        label: "Previous or next command of this host",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "Ctrl+C",
+        label: "Clear the editor (empty: to the program)",
+        context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "Escape",
+        label: "Normal input for a moment",
+        context: Some("In the input editor"),
     },
 ];
 

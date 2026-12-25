@@ -187,6 +187,8 @@ pub enum Change {
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
+    /// New panes start with the input editor.
+    EditorEnabled(bool),
     NotifyEnabled(bool),
     /// Also a desktop notification.
     NotifyDesktop(bool),
@@ -260,6 +262,7 @@ impl Change {
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
+            Change::EditorEnabled(value) => settings.editor.enabled = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
@@ -830,7 +833,9 @@ impl State {
                 Category::Appearance => {
                     settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
                 }
-                Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
+                Category::Terminal => {
+                    settings_pages::terminal(settings, &self.edits, &self.hosts, keymap)
+                }
                 Category::Meter => settings_meter::view(&self.meter, settings),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),

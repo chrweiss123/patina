@@ -21,6 +21,7 @@ mod de_core;
 mod de_crash;
 mod de_display;
 mod de_dropdown;
+mod de_editor;
 mod de_extras;
 mod de_fixes;
 mod de_groups;
@@ -60,7 +61,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 49] = [
+const TABLES: [&[(&str, &str)]; 50] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -110,6 +111,7 @@ const TABLES: [&[(&str, &str)]; 49] = [
     de_rule_editor::ENTRIES,
     de_plugin_ui::ENTRIES,
     de_tunnels::ENTRIES,
+    de_editor::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,6 +530,8 @@ pub(crate) mod tests {
             include_str!("rule_form.rs"),
             include_str!("rulelog.rs"),
             include_str!("rules_editor_app.rs"),
+            include_str!("editor_app.rs"),
+            include_str!("settings_editor.rs"),
         ] {
             assert_translated(source);
         }
