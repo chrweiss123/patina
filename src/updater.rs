@@ -1050,23 +1050,70 @@ fn root_checked(
         })
         .ok_or("the package file name does not fit")?
         .to_owned();
-    let read = |path: &Path, max: u64| {
-        crate::config::read_capped_to(path, max)
-            .map_err(|error| format!("{}: {error}", path.display()))
-            .and_then(|bytes| {
-                if bytes.len() as u64 > max {
-                    Err(format!("{}: too large", path.display()))
-                } else {
-                    Ok(bytes)
-                }
-            })
-    };
-    let data = read(package, MAX_PACKAGE_BYTES)?;
-    let signature = String::from_utf8(read(signature, MAX_SIGNATURE_BYTES)?)
+    let data = root_read(package, MAX_PACKAGE_BYTES)?;
+    let signature = String::from_utf8(root_read(signature, MAX_SIGNATURE_BYTES)?)
         .map_err(|_| tr("Signature is not text").to_owned())?;
     verify_with(public_key, &data, &signature, tag)?;
     check_format(&kind.install_kind(), &data)?;
     Ok((kind, name, data))
+}
+
+/// What the install step says when it cannot read a package file: never the path or the reason,
+/// because as root it would tell the user about files and folders they cannot see.
+const ROOT_UNREADABLE: &str = "the package files could not be read";
+
+/// Reads a package file of at most `max` bytes for the install step (as root). The file is in the
+/// user's cache folder, so neither that folder nor the file may be a symbolic link (root would
+/// open whatever it points at, devices included), nobody else may write to the folder, and the
+/// file must be a regular file. It is opened without blocking and without becoming the
+/// controlling terminal, and checked through the open handle.
+fn root_read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let read = || -> std::io::Result<Option<Vec<u8>>> {
+        let file = root_open(path)?;
+        if !file.metadata()?.is_file() {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.take(max + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 <= max).then_some(bytes))
+    };
+    match read() {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) | Err(_) => Err(ROOT_UNREADABLE.to_owned()),
+    }
+}
+
+/// Opens `path` for [`root_read`]: its folder with `O_DIRECTORY | O_NOFOLLOW` (and only if no
+/// one but its owner can write to it), then the file in that open folder with `O_NOFOLLOW`, so
+/// neither can be swapped for a link in between.
+fn root_open(path: &Path) -> std::io::Result<fs::File> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let (Some(dir), Some(name)) = (
+        path.parent().filter(|dir| !dir.as_os_str().is_empty()),
+        path.file_name(),
+    ) else {
+        return Err(std::io::Error::other("no folder"));
+    };
+    let dir = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | crate::logging::NO_FOLLOW)
+        .open(dir)?;
+    if dir.metadata()?.permissions().mode() & 0o022 != 0 {
+        return Err(std::io::Error::other("the folder is writable by others"));
+    }
+    let name = CString::new(name.as_bytes())?;
+    let flags =
+        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY;
+    // SAFETY: `name` is a valid C string and `dir` an open descriptor, both alive for the call.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just opened by the call above and nothing else owns it.
+    Ok(unsafe { fs::File::from_raw_fd(fd) })
 }
 
 /// Writes `data` as `name` into a fresh folder in `base` that only root can change (the step
@@ -1891,6 +1938,51 @@ mod tests {
         fs::write(&package, b"!<arch>\ndebian-binary other").unwrap();
         let error = check("deb", "v0.2.1", "0.2.0", package.as_path()).unwrap_err();
         assert_ne!(error, not_a_package);
+    }
+
+    #[test]
+    fn the_install_step_follows_no_links_and_names_nothing_it_found() {
+        use std::os::unix::fs::symlink;
+        let temp = crate::test_dir::TempDir::new();
+        let dir = temp.path().join("update");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let file = dir.join("patina_0.2.1_amd64.deb");
+        fs::write(&file, DATA).unwrap();
+        assert_eq!(root_read(&file, DATA.len() as u64).unwrap(), DATA);
+        let unreadable = Err(ROOT_UNREADABLE.to_owned());
+        // Larger than allowed, missing, not a regular file.
+        assert_eq!(root_read(&file, DATA.len() as u64 - 1), unreadable);
+        assert_eq!(root_read(&dir.join("missing.deb"), 10), unreadable);
+        fs::create_dir(dir.join("folder.deb")).unwrap();
+        assert_eq!(root_read(&dir.join("folder.deb"), 10), unreadable);
+        // The file is a link (to a regular file here; it could be a device).
+        let link = dir.join("link.deb");
+        symlink(&file, &link).unwrap();
+        assert!(fs::read(&link).is_ok());
+        assert_eq!(root_read(&link, 1 << 20), unreadable);
+        // The folder is a link.
+        let linked_dir = temp.path().join("linked");
+        symlink(&dir, &linked_dir).unwrap();
+        let through_link = linked_dir.join("patina_0.2.1_amd64.deb");
+        assert!(fs::read(&through_link).is_ok());
+        assert_eq!(root_read(&through_link, 1 << 20), unreadable);
+        // Others may write to the folder.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o770)).unwrap();
+        assert_eq!(root_read(&file, 1 << 20), unreadable);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(root_read(&file, 1 << 20).is_ok());
+        // The whole step does not name the path either.
+        let error = root_checked(
+            TEST_KEY,
+            "0.2.0",
+            OsStr::new("deb"),
+            OsStr::new("v0.2.1"),
+            &through_link,
+            &dir.join("missing.minisig"),
+        )
+        .unwrap_err();
+        assert_eq!(error, ROOT_UNREADABLE);
+        assert!(!error.contains("update"), "{error}");
     }
 
     #[test]
