@@ -2217,6 +2217,7 @@ dependencies = [
  "png",
  "polling",
  "regex-automata",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

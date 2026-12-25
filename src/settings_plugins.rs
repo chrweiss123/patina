@@ -1908,6 +1908,7 @@ mod tests {
             outcome: Outcome::Sent,
             count: Some(2),
             net: None,
+            repo: None,
         };
         assert_eq!(
             log_line(&entry),
@@ -2016,6 +2017,7 @@ mod tests {
                     outcome: Outcome::Ok,
                     count: None,
                     net: None,
+                    repo: None,
                 }],
             });
             for name in ["a", "b", "c"] {
