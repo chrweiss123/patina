@@ -548,21 +548,32 @@ fn knob_on(t: &theme::Tokens) -> Color {
     }
 }
 
-/// Style of a switch: verdigris when on, a neutral track when off.
+/// How much of a disabled switch shows (one the system policy holds).
+const DISABLED_SWITCH_ALPHA: f32 = 0.45;
+
+/// Style of a switch: verdigris when on, a neutral track when off; faded when disabled.
 pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
     let t = theme::tokens();
-    let on = match status {
-        toggler::Status::Active { is_toggled }
-        | toggler::Status::Hovered { is_toggled }
-        | toggler::Status::Disabled { is_toggled } => is_toggled,
+    let (on, disabled) = match status {
+        toggler::Status::Active { is_toggled } | toggler::Status::Hovered { is_toggled } => {
+            (is_toggled, false)
+        }
+        toggler::Status::Disabled { is_toggled } => (is_toggled, true),
+    };
+    let fade = |color: Color| {
+        if disabled {
+            theme::with_alpha(color, color.a * DISABLED_SWITCH_ALPHA)
+        } else {
+            color
+        }
     };
     toggler::Style {
-        background: Background::Color(if on { t.verdigris } else { t.fill_button_hover }),
+        background: Background::Color(fade(if on { t.verdigris } else { t.fill_button_hover })),
         background_border_width: 0.0,
         background_border_color: Color::TRANSPARENT,
         // The knob is the warm white of the dark scheme (a dark knob on the light track reads badly);
         // on a very light accent (high contrast) it takes the dark text colour of the accent fill.
-        foreground: Background::Color(if on { knob_on(t) } else { t.text_tertiary }),
+        foreground: Background::Color(fade(if on { knob_on(t) } else { t.text_tertiary })),
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         text_color: Some(t.text_secondary),
@@ -575,6 +586,18 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
 pub fn switch_bare<'a, M: 'a>(on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
     toggler(on)
         .on_toggle(on_toggle)
+        .size(dim::scaled(20.0))
+        .style(switch_style)
+        .into()
+}
+
+/// A switch that cannot be changed (the system policy holds it): greyed out, shows `on`.
+#[allow(
+    dead_code,
+    reason = "used by the policy controls of the settings (stage B2, Part A)"
+)]
+pub fn switch_locked<'a, M: 'a>(on: bool) -> Element<'a, M> {
+    toggler(on)
         .size(dim::scaled(20.0))
         .style(switch_style)
         .into()

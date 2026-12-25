@@ -42,6 +42,7 @@ use crate::plugin::net::{Fetcher, HostEntry, TokenRule};
 use crate::plugin::secret::{self, SecretError, SecretStore, SecretText, TokenState};
 use crate::plugin::{self, CallError, Caller, Right, Sender};
 use crate::plugin_rt::Runtime;
+use crate::policy::Policy;
 use crate::session::PaneId;
 use crate::settings_plugins::{self, Request, RowState, Snapshot, TokenStatus};
 use crate::{guard, hosts, palette_entries, session_state, settings_ui, snippets, ticker, updater};
@@ -205,9 +206,11 @@ impl Plugin {
         self.installed.manifest.title_in(crate::i18n::language())
     }
 
-    /// Running, and the user granted `right`.
+    /// Running, the user granted `right`, and the system policy does not deny it.
     pub(crate) fn may(&self, right: Right) -> bool {
-        self.state == State::Running && self.installed.has(right)
+        self.state == State::Running
+            && self.installed.has(right)
+            && crate::policy::current().right_allowed(right)
     }
 
     fn sender(&self) -> Sender {
@@ -217,16 +220,19 @@ impl Plugin {
         }
     }
 
-    /// The servers its requests may go to now (none unless it runs with the network right).
+    /// The servers its requests may go to now (none unless it runs with the network right):
+    /// those the user approved and the system policy allows.
     fn approved_hosts(&self) -> Vec<HostEntry> {
         if !self.may(Right::Network) {
             return Vec::new();
         }
+        let policy = crate::policy::current();
         self.installed
             .manifest
             .network
             .iter()
             .filter(|host| self.installed.grants.hosts.contains(&host.id()))
+            .filter(|host| policy.network_target_allowed(&host.name, host.port))
             .cloned()
             .collect()
     }
@@ -466,12 +472,18 @@ pub(crate) fn env_safe_mode(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "1")
 }
 
-/// Reads the installed plugins and, with `load`, loads the enabled ones; the runtime starts only
-/// for them.
-fn startup(data_dir: &Path, load: bool) -> Startup {
+/// Reads the installed plugins and, with `load`, loads the enabled ones that `policy` allows;
+/// the runtime starts only for them. A plugin the policy does not allow is listed, never loaded
+/// (a plugin allowed by its key still has its signature checked with that key when it loads).
+fn startup(data_dir: &Path, load: bool, policy: &Policy) -> Startup {
     let (installed, mut problems) = install::list(data_dir);
     let mut startup = Startup::default();
-    if load && installed.iter().any(|plugin| plugin.grants.enabled) {
+    let allowed = |plugin: &Installed| policy.plugin_allowed(plugin.name(), plugin.key.as_deref());
+    if load
+        && installed
+            .iter()
+            .any(|plugin| plugin.grants.enabled && allowed(plugin))
+    {
         match Runtime::start() {
             Ok(runtime) => startup.runtime = Some(runtime),
             Err(err) => problems.push(fill(
@@ -482,7 +494,10 @@ fn startup(data_dir: &Path, load: bool) -> Startup {
     }
     let keys = install::read_keys(data_dir).unwrap_or_default();
     for plugin in installed {
-        let loaded = match (&startup.runtime, load && plugin.grants.enabled) {
+        let loaded = match (
+            &startup.runtime,
+            load && plugin.grants.enabled && allowed(&plugin),
+        ) {
             (Some(runtime), true) => Some(
                 install::load_wasm(&plugin, &keys)
                     .and_then(|wasm| runtime.load(plugin.name(), wasm, LOAD_TIMEOUT)),
@@ -517,7 +532,10 @@ impl App {
     /// unless the safe mode or the setting says no (then they are only listed).
     pub(crate) fn start_plugins(&mut self, safe_mode: bool) -> Task<Message> {
         self.plugins.data_dir = plugin::data_dir();
-        if safe_mode {
+        if !crate::policy::current().plugins_allowed() {
+            log::info!("plugins: off by the system policy, no plugin is loaded");
+            self.plugins.off = Some(Off::Policy);
+        } else if safe_mode {
             log::info!("plugins: safe mode, no plugin is loaded");
             self.plugins.off = Some(Off::SafeMode);
         } else if !self.settings.plugins.enabled {
@@ -537,8 +555,10 @@ impl App {
         };
         let load = self.plugins.off.is_none();
         let generation = self.plugins.generation;
+        // The loading thread gets the policy of this one (tests set theirs per thread).
+        let policy = crate::policy::current().clone();
         Task::perform(
-            updater::blocking(move || startup(&dir, load)),
+            updater::blocking(move || startup(&dir, load, &policy)),
             move |result| {
                 Message::Plugin(Msg::Loaded(
                     generation,
@@ -561,6 +581,7 @@ impl App {
                 self.stop_plugins();
                 Task::none()
             }
+            // The safe mode and the system policy keep plugins off whatever the switch says.
             _ => Task::none(),
         }
     }
@@ -1775,7 +1796,10 @@ impl App {
             .review
             .as_ref()
             .map(Review::default_grants)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|right| crate::policy::current().right_allowed(*right))
+            .collect::<BTreeSet<Right>>();
         match &self.plugins.imported {
             Some(from) => defaults.intersection(&from.granted).copied().collect(),
             None => defaults,
@@ -1796,10 +1820,12 @@ impl App {
         if review.trust.is_danger() || review.trust.key() != installed.installed.key.as_deref() {
             return BTreeSet::new();
         }
+        let policy = crate::policy::current();
         review
             .manifest
             .network
             .iter()
+            .filter(|host| policy.host_allowed(host))
             .map(HostEntry::id)
             .filter(|id| installed.installed.grants.hosts.contains(id))
             .filter(|id| {
@@ -1818,6 +1844,9 @@ impl App {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
         };
+        if !crate::policy::current().right_allowed(Right::ChannelRead) {
+            return BTreeSet::new();
+        }
         let installed = self
             .plugins
             .find(&review.manifest.name)
@@ -1949,6 +1978,12 @@ impl App {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
+        // A plugin the system policy does not allow cannot be switched on.
+        if enabled
+            && !crate::policy::current().plugin_allowed(name, plugin.installed.key.as_deref())
+        {
+            return Task::none();
+        }
         plugin.installed.grants.enabled = enabled;
         if let Err(error) = install::save_grants(&plugin.installed) {
             self.add_notice(fill(
@@ -1965,6 +2000,10 @@ impl App {
     /// channels follow the approved servers and channels (they have no switch of their own).
     pub(crate) fn plugin_set_right(&mut self, name: &str, right: Right, on: bool) -> Task<Message> {
         if matches!(right, Right::Network | Right::ChannelRead) {
+            return Task::none();
+        }
+        // A right the system policy denies cannot be granted (revoking always works).
+        if on && !crate::policy::current().right_allowed(right) {
             return Task::none();
         }
         let changed = self.plugin_change_grants(name, |plugin| {
@@ -2010,6 +2049,13 @@ impl App {
     /// Approves or revokes the server `host` (`HostEntry::id`) of plugin `name` (saved in its
     /// folder); the network right follows. A revoked server ends the running exchanges at once.
     pub(crate) fn plugin_set_host(&mut self, name: &str, host: &str, on: bool) {
+        // A server the system policy does not allow cannot be approved (revoking always works).
+        if on
+            && !plugin::net::parse_host_entry(host)
+                .is_some_and(|entry| crate::policy::current().host_allowed(&entry))
+        {
+            return;
+        }
         self.plugin_change_grants(name, |plugin| {
             let manifest = &plugin.installed.manifest;
             let known = manifest.network.iter().any(|entry| entry.id() == host);
@@ -2031,6 +2077,10 @@ impl App {
     /// (saved in its folder); the right to read channels follows. Its next request carries only
     /// what it may read then.
     pub(crate) fn plugin_set_read(&mut self, name: &str, channel: &str, on: bool) {
+        // Not with the right to read channels denied by the system policy.
+        if on && !crate::policy::current().right_allowed(Right::ChannelRead) {
+            return;
+        }
         self.plugin_change_grants(name, |plugin| {
             let manifest = &plugin.installed.manifest;
             let known = manifest.reads.iter().any(|id| id == channel);
@@ -4426,5 +4476,129 @@ mod tests {
         assert_eq!(app.plugins.list[0].state, State::Running, "no failure");
         reply(&mut app, Kind::Command, None, r#"{"actions":[]}"#);
         assert!(!app.plugins.list[0].busy);
+    }
+
+    #[test]
+    fn denied_rights_are_refused_although_granted() {
+        use crate::policy::{self, Policy};
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::PaneSend, Right::ScreenRead].into_iter().collect(),
+            ..Policy::unrestricted()
+        });
+        let mut app = app_with(&["palette", "pane.send", "screen.read"]);
+        assert!(
+            app.plugins.list[0].installed.has(Right::PaneSend),
+            "granted"
+        );
+        assert!(!app.plugins.list[0].may(Right::PaneSend));
+        assert!(app.plugins.list[0].may(Right::Palette));
+        let id = app.focused().id;
+        send(&mut app, id, "active", "echo no");
+        assert_eq!(app.focused().line.line(), "");
+        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Refused]);
+        let _ = app.run_plugin_command("demo", "go");
+        assert!(app.plugins.list[0].busy, "the command runs");
+        assert!(
+            outcomes(&app, Right::ScreenRead).is_empty(),
+            "the request carries no screen"
+        );
+    }
+
+    #[test]
+    fn approved_hosts_follow_the_policy() {
+        use crate::plugin::net::parse_host_entry;
+        use crate::policy::{self, Policy, Server};
+        let mut app = net_app(Arc::new(Offline));
+        policy::set_policy_for_test(Policy {
+            servers: Some(vec![Server::Exact(
+                parse_host_entry("other.example").unwrap(),
+            )]),
+            ..Policy::unrestricted()
+        });
+        assert_eq!(hosts_of(&app, &Call::Refresh), ["other.example"]);
+        // A server the policy does not allow cannot be approved again; revoking works.
+        app.plugin_set_host("net", "alarms.example.com", false);
+        app.plugin_set_host("net", "alarms.example.com", true);
+        let hosts = |app: &App| app.plugins.list[0].installed.grants.hosts.clone();
+        assert!(!hosts(&app).contains("alarms.example.com"));
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Network].into_iter().collect(),
+            ..Policy::unrestricted()
+        });
+        assert!(hosts_of(&app, &Call::Refresh).is_empty());
+        app.plugin_set_host("net", "alarms.example.com", true);
+        assert!(!hosts(&app).contains("alarms.example.com"));
+        policy::set_policy_for_test(Policy::unrestricted());
+        app.plugin_set_host("net", "alarms.example.com", true);
+        assert!(hosts(&app).contains("alarms.example.com"));
+    }
+
+    #[test]
+    fn the_policy_keeps_plugins_off() {
+        use crate::policy::{self, PluginAccess, Policy};
+        policy::set_policy_for_test(Policy {
+            plugins: PluginAccess::Off,
+            ..Policy::unrestricted()
+        });
+        let mut app = crate::test_env::app();
+        let _ = app.start_plugins(false);
+        assert_eq!(app.plugins.off, Some(Off::Policy));
+        assert!(!app.plugins.running());
+        // The switch "Plugins" does not bring them back.
+        assert!(app.settings.plugins.enabled);
+        let _ = app.sync_plugins_setting();
+        assert_eq!(app.plugins.off, Some(Off::Policy));
+    }
+
+    #[test]
+    fn denied_items_cannot_be_switched_on() {
+        use crate::policy::{self, AllowedPlugin, PluginAccess, Policy};
+        let mut app = app_with(&["palette", "status"]);
+        app.plugins.list[0]
+            .installed
+            .grants
+            .rights
+            .remove(&Right::Status);
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Status].into_iter().collect(),
+            plugins: PluginAccess::Listed(vec![AllowedPlugin {
+                name: Some("other".into()),
+                key: None,
+            }]),
+            ..Policy::unrestricted()
+        });
+        let _ = app.plugin_set_right("demo", Right::Status, true);
+        assert!(!app.plugins.list[0].installed.has(Right::Status));
+        let _ = app.plugin_set_right("demo", Right::Palette, false);
+        assert!(
+            !app.plugins.list[0].installed.has(Right::Palette),
+            "revoking works"
+        );
+        app.plugins.list[0].installed.grants.enabled = false;
+        let _ = app.plugin_set_enabled("demo", true);
+        assert!(!app.plugins.list[0].installed.grants.enabled);
+    }
+
+    #[test]
+    fn the_review_starts_without_denied_items() {
+        use crate::policy::{self, Policy};
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        let manifest = fixtures::manifest("demo", &["palette", "status"], &["go"]);
+        let review = crate::plugin::install::inspect_bytes(
+            &fixtures::unsigned(&manifest, fixtures::WASM),
+            std::path::Path::new("/x/demo.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        app.plugins.review = Some(review);
+        assert!(app.plugin_review_defaults().contains(&Right::Status));
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Status].into_iter().collect(),
+            ..Policy::unrestricted()
+        });
+        let defaults = app.plugin_review_defaults();
+        assert!(!defaults.contains(&Right::Status));
+        assert!(defaults.contains(&Right::Palette));
     }
 }

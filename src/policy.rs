@@ -1,0 +1,1744 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The system policy (`/etc/patina/policy.toml`): what an administrator allows Patina for every
+//! user of the machine. It only ever takes things away; the user's own settings stay as they
+//! are (nothing is written into the user's files) and count again once the policy allows them.
+//!
+//! The file is read once, when Patina starts, and only if it is a regular file that root owns
+//! and only root can change, in folders that root owns and only root can change, with no
+//! symbolic link on the way, all checked through open handles ([`load`]). A file that fails this
+//! is ignored with a notice: whoever could write it could write a lax policy as well. A trusted
+//! file that cannot be read completely, or has a line Patina does not understand, gives the
+//! strictest settings. A value Patina does not understand makes that one setting as strict as
+//! possible; settings it does not know (from a newer Patina) are ignored and reported.
+//!
+//! The path is fixed: no environment variable and no option changes it. Tests and the fuzz
+//! targets never read it: [`current`] is the unrestricted policy there unless a test sets one
+//! for its thread.
+//!
+//! Plain Rust without iced (the fuzz crate compiles it too).
+
+use std::collections::{BTreeSet, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+use crate::config::{parse_line, scan_array, Line, Value};
+use crate::i18n::{fill, tr};
+use crate::plugin::net::{parse_host_entry, HostEntry};
+use crate::plugin::{valid_name, Right};
+
+/// Where the system policy is. Fixed: nothing changes it.
+pub const SYSTEM_PATH: &str = "/etc/patina/policy.toml";
+/// The largest policy file read.
+pub const MAX_FILE: u64 = 64 << 10;
+/// At most this many problems are kept (then one line says how many more there are).
+pub const MAX_PROBLEMS: usize = 20;
+/// At most this many `[[allowed_plugin]]` entries are used.
+pub const MAX_ALLOWED_PLUGINS: usize = 64;
+/// At most this many entries of `allowed_servers` are used.
+pub const MAX_SERVERS: usize = 128;
+
+/// The folders below the root on the way to the file, and the file.
+const FOLDERS: [&str; 2] = ["etc", "patina"];
+const FILE: &str = "policy.toml";
+
+/// Right ids a policy may name in `deny_rights` although this build may not have the right
+/// (the rights of the rule engine): they deny nothing here and are no problem. Ids of rights
+/// this build has are found through `Right::from_id` first.
+const PENDING_RIGHTS: [&str; 2] = ["rule.events", "rule.suggest"];
+
+/// What the updater may do. Ordered: a stricter mode is greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Updates {
+    /// Check for new versions and install them when the user agrees (the default).
+    Auto,
+    /// Check and tell; never install (the administrator does).
+    Notice,
+    /// No checks at all.
+    Off,
+}
+
+/// An entry of `[[allowed_plugin]]`: at least one of the two is set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllowedPlugin {
+    pub name: Option<String>,
+    /// The signing key line (the second line of the plugin's `minisign.pub`).
+    pub key: Option<String>,
+}
+
+impl AllowedPlugin {
+    /// `key`: the plugin's verified signing key line (`None`: unsigned).
+    fn matches(&self, name: &str, key: Option<&str>) -> bool {
+        (self.name.is_some() || self.key.is_some())
+            && self.name.as_deref().is_none_or(|own| own == name)
+            && self.key.as_deref().is_none_or(|own| key == Some(own))
+    }
+}
+
+/// Which plugins may be installed and run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginAccess {
+    All,
+    /// Only those matching an entry (none if the list is empty).
+    Listed(Vec<AllowedPlugin>),
+    Off,
+}
+
+/// An entry of `allowed_servers`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Server {
+    /// `name` or `name:port` (port 443 if none is given).
+    Exact(HostEntry),
+    /// `*.suffix` or `*.suffix:port`: every name ending in `.suffix` (not `suffix` itself).
+    Below { suffix: String, port: u16 },
+}
+
+impl Server {
+    fn allows(&self, host: &str, port: u16) -> bool {
+        match self {
+            Server::Exact(entry) => entry.name == host && entry.port == port,
+            Server::Below {
+                suffix,
+                port: allowed,
+            } => {
+                *allowed == port
+                    && host
+                        .strip_suffix(suffix.as_str())
+                        .is_some_and(|head| head.len() > 1 && head.ends_with('.'))
+            }
+        }
+    }
+}
+
+/// What the policy allows. `Policy::unrestricted()` when there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Policy {
+    pub plugins: PluginAccess,
+    /// Rights no plugin gets, whatever the user granted.
+    pub denied_rights: BTreeSet<Right>,
+    /// `None`: no restriction; `Some(list)`: only these servers (an empty list: none).
+    pub servers: Option<Vec<Server>>,
+    /// Rules may run a command without asking (if the user allows it too).
+    pub automatic: bool,
+    /// Plugins may suggest rules, and rules that came from a plugin run.
+    pub plugin_rules: bool,
+    pub updates: Updates,
+}
+
+/// Controls of the settings the policy can hold (see [`Policy::locked`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "the rule engine and its editor (Part A) lock their switches with these"
+)]
+pub enum Locked {
+    /// General: "Check for updates automatically" (held off with `mode = "off"`).
+    CheckUpdates,
+    /// Plugins: the switch "Plugins" and installing (held off with `enabled = false`).
+    Plugins,
+    /// Rules: the global switch for automatic runs and each rule's "run without asking".
+    Automatic,
+    /// Rules: accepting rules that plugins suggest.
+    PluginRules,
+}
+
+impl Policy {
+    /// No policy: nothing is restricted.
+    pub fn unrestricted() -> Self {
+        Self {
+            plugins: PluginAccess::All,
+            denied_rights: BTreeSet::new(),
+            servers: None,
+            automatic: true,
+            plugin_rules: true,
+            updates: Updates::Auto,
+        }
+    }
+
+    /// The strictest settings (a trusted file that cannot be used): no plugins, every right
+    /// denied, no servers, no automatic runs, no rules from plugins, no update checks.
+    pub fn strictest() -> Self {
+        Self {
+            plugins: PluginAccess::Off,
+            denied_rights: Right::ALL.into_iter().collect(),
+            servers: Some(Vec::new()),
+            automatic: false,
+            plugin_rules: false,
+            updates: Updates::Off,
+        }
+    }
+
+    /// Plugins may run at all (`[plugins] enabled`).
+    pub fn plugins_allowed(&self) -> bool {
+        self.plugins != PluginAccess::Off
+    }
+
+    /// Whether plugin `name` may be installed and run. `key`: its verified signing key line
+    /// (`None`: unsigned). False whenever plugins are off.
+    pub fn plugin_allowed(&self, name: &str, key: Option<&str>) -> bool {
+        match &self.plugins {
+            PluginAccess::All => true,
+            PluginAccess::Off => false,
+            PluginAccess::Listed(list) => list.iter().any(|entry| entry.matches(name, key)),
+        }
+    }
+
+    /// [`Policy::plugin_allowed`] with the reason for the user (install review, install).
+    pub fn check_plugin(&self, name: &str, key: Option<&str>) -> Result<(), String> {
+        match &self.plugins {
+            PluginAccess::Off => Err(tr("The system policy does not allow plugins.").to_owned()),
+            _ if self.plugin_allowed(name, key) => Ok(()),
+            _ => Err(tr(
+                "The system policy does not allow this plugin (its name or signing key is not listed).",
+            )
+            .to_owned()),
+        }
+    }
+
+    /// Whether a plugin may use `right` (if the user granted it).
+    pub fn right_allowed(&self, right: Right) -> bool {
+        !self.denied_rights.contains(&right)
+    }
+
+    /// Whether a plugin request may go to `host` (lower case, as `HostEntry::name`) on `port`.
+    pub fn network_target_allowed(&self, host: &str, port: u16) -> bool {
+        self.servers
+            .as_ref()
+            .is_none_or(|list| list.iter().any(|server| server.allows(host, port)))
+    }
+
+    /// Whether the user may approve the server `host` for a plugin: the network right is not
+    /// denied and the server is allowed.
+    pub fn host_allowed(&self, host: &HostEntry) -> bool {
+        self.right_allowed(Right::Network) && self.network_target_allowed(&host.name, host.port)
+    }
+
+    /// Rules may run a command without asking (if the user allows it too).
+    #[allow(dead_code, reason = "used by the rule engine (Part A)")]
+    pub fn automatic_allowed(&self) -> bool {
+        self.automatic
+    }
+
+    /// Plugins may suggest rules, and rules that came from a plugin run.
+    #[allow(dead_code, reason = "used by the rule engine and its editor (Part A)")]
+    pub fn plugin_rules_allowed(&self) -> bool {
+        self.plugin_rules
+    }
+
+    /// Patina looks for new versions (false with `mode = "off"`).
+    pub fn update_checks_allowed(&self) -> bool {
+        self.updates != Updates::Off
+    }
+
+    /// Patina never installs an update itself (`mode = "notice"` or `"off"`).
+    pub fn updater_notice_only(&self) -> bool {
+        self.updates != Updates::Auto
+    }
+
+    /// Whether the policy holds `setting` (the settings show it greyed out).
+    #[allow(dead_code, reason = "used by the settings pages (stage B2, Part A)")]
+    pub fn locked(&self, setting: Locked) -> bool {
+        match setting {
+            Locked::CheckUpdates => self.updates == Updates::Off,
+            Locked::Plugins => self.plugins == PluginAccess::Off,
+            Locked::Automatic => !self.automatic,
+            Locked::PluginRules => !self.plugin_rules,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Problems and states
+// ---------------------------------------------------------------------------
+
+/// Something in the file Patina did not take as it stands (the policy still applies).
+/// Keys and entries from the file are shown as one short line without hidden characters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// A setting or section Patina does not know: ignored.
+    Unknown { line: usize, key: String },
+    /// A value Patina does not understand: that setting is as strict as possible.
+    Invalid { line: usize, key: String },
+    /// A setting given twice: it is as strict as possible.
+    Twice { line: usize, key: String },
+    /// An entry of `allowed_servers` that is not a server: left out.
+    BadServer { line: usize, entry: String },
+    /// An `[[allowed_plugin]]` (starting at `line`) without a valid name or key: left out.
+    BadPlugin { line: usize },
+    /// More entries than `count` in `key`: the rest is left out.
+    TooMany { key: &'static str, count: usize },
+    /// `version` is newer than this Patina knows.
+    Newer { version: i64 },
+    /// This many more problems were found (only the first `MAX_PROBLEMS` are kept).
+    More { count: usize },
+}
+
+impl Problem {
+    /// One line for the Policy page and `patina --check-policy`.
+    #[allow(
+        dead_code,
+        reason = "shown by the Policy page and --check-policy (stage B2)"
+    )]
+    pub fn text(&self) -> String {
+        let number = |line: &usize| line.to_string();
+        match self {
+            Problem::Unknown { line, key } => fill(
+                tr("Line {line}: unknown setting “{key}” (ignored)."),
+                &[("line", &number(line)), ("key", key)],
+            ),
+            Problem::Invalid { line, key } => fill(
+                tr("Line {line}: invalid value for “{key}”; the strictest value applies."),
+                &[("line", &number(line)), ("key", key)],
+            ),
+            Problem::Twice { line, key } => fill(
+                tr("Line {line}: “{key}” is given twice; the strictest value applies."),
+                &[("line", &number(line)), ("key", key)],
+            ),
+            Problem::BadServer { line, entry } => fill(
+                tr("Line {line}: “{entry}” is not a valid server (left out)."),
+                &[("line", &number(line)), ("entry", entry)],
+            ),
+            Problem::BadPlugin { line } => fill(
+                tr("Line {line}: plugin entry without a valid name or key (left out)."),
+                &[("line", &number(line))],
+            ),
+            Problem::TooMany { key, count } => fill(
+                tr("More than {count} entries in “{key}”; the rest is left out."),
+                &[("count", &count.to_string()), ("key", key)],
+            ),
+            Problem::Newer { version } => fill(
+                tr("The policy was written for a newer Patina (version {version}); settings it does not know are ignored."),
+                &[("version", &version.to_string())],
+            ),
+            Problem::More { count } => {
+                fill(tr("and {count} more"), &[("count", &count.to_string())])
+            }
+        }
+    }
+}
+
+/// Why a file that is there is not trusted (and so ignored).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Untrusted {
+    NotOwner,
+    Writable,
+    Link,
+    UnsafeFolder,
+    NotRegular,
+}
+
+impl Untrusted {
+    /// For the user (completes "… is ignored: {reason}").
+    pub fn reason(self) -> &'static str {
+        match self {
+            Untrusted::NotOwner => tr("it is not owned by root"),
+            Untrusted::Writable => tr("users other than root can change it"),
+            Untrusted::Link => tr("it or a folder above it is a symbolic link"),
+            Untrusted::UnsafeFolder => {
+                tr("a folder above it is not owned by root or others can change it")
+            }
+            Untrusted::NotRegular => tr("it is not a regular file"),
+        }
+    }
+
+    /// For the log (English).
+    fn id(self) -> &'static str {
+        match self {
+            Untrusted::NotOwner => "not owned by root",
+            Untrusted::Writable => "writable by others",
+            Untrusted::Link => "symbolic link",
+            Untrusted::UnsafeFolder => "unsafe folder",
+            Untrusted::NotRegular => "not a regular file",
+        }
+    }
+}
+
+/// Why a trusted file cannot be used (the strictest settings apply).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unusable {
+    PermissionDenied,
+    TooLarge,
+    NotUtf8,
+    /// Another error while opening or reading it.
+    Io(String),
+    /// The first line that is not understood.
+    Line(usize),
+}
+
+impl Unusable {
+    /// For the user (completes "… cannot be used ({reason})").
+    pub fn reason(&self) -> String {
+        match self {
+            Unusable::PermissionDenied => tr("permission denied").to_owned(),
+            Unusable::TooLarge => tr("the file is too large").to_owned(),
+            Unusable::NotUtf8 => tr("the file is not valid UTF-8").to_owned(),
+            Unusable::Io(error) => error.clone(),
+            Unusable::Line(line) => fill(
+                tr("line {line} is not understood"),
+                &[("line", &line.to_string())],
+            ),
+        }
+    }
+
+    /// For the log (English, no file content).
+    fn id(&self) -> String {
+        match self {
+            Unusable::PermissionDenied => "permission denied".to_owned(),
+            Unusable::TooLarge => "too large".to_owned(),
+            Unusable::NotUtf8 => "not UTF-8".to_owned(),
+            Unusable::Io(_) => "read error".to_owned(),
+            Unusable::Line(line) => format!("line {line} not understood"),
+        }
+    }
+}
+
+/// Where the system policy stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// No file (or a folder on the way is missing): nothing is restricted.
+    Absent,
+    /// In effect, with the problems found (at most `MAX_PROBLEMS + 1`).
+    Active { problems: Vec<Problem> },
+    /// There but not trusted: nothing is restricted.
+    Ignored(Untrusted),
+    /// Trusted but not usable: the strictest settings apply.
+    Strictest(Unusable),
+}
+
+/// A policy and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loaded {
+    pub policy: Policy,
+    pub status: Status,
+}
+
+// ---------------------------------------------------------------------------
+// Parsing
+// ---------------------------------------------------------------------------
+
+/// What [`parse`] made of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parsed {
+    /// `Policy::strictest()` when `broken` is set.
+    pub policy: Policy,
+    pub problems: Vec<Problem>,
+    /// The first line that is not understood: the whole file gives the strictest settings.
+    pub broken: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Table {
+    Top,
+    Plugins,
+    Rules,
+    Updates,
+    AllowedPlugin,
+    Unknown,
+}
+
+/// An `[[allowed_plugin]]` being read.
+struct Draft {
+    line: usize,
+    name: Option<String>,
+    key: Option<String>,
+    bad: bool,
+    seen: BTreeSet<String>,
+}
+
+struct Reader {
+    policy: Policy,
+    enabled: bool,
+    /// An `[[allowed_plugin]]` header was seen: only listed plugins are allowed.
+    listed: bool,
+    allowed: Vec<AllowedPlugin>,
+    allowed_full: bool,
+    draft: Option<Draft>,
+    seen: HashSet<(Table, String)>,
+    problems: Vec<Problem>,
+    more: usize,
+}
+
+/// A key or entry of the file as a problem shows it.
+fn shown(text: &str) -> String {
+    crate::cleantext::one_line_max(text, 40)
+}
+
+/// Reads `name`, `name:port`, `*.suffix` or `*.suffix:port` (case does not count).
+fn parse_server(text: &str) -> Option<Server> {
+    let text = text.trim().to_ascii_lowercase();
+    match text.strip_prefix("*.") {
+        Some(rest) => parse_host_entry(rest).map(|entry| Server::Below {
+            suffix: entry.name,
+            port: entry.port,
+        }),
+        None => parse_host_entry(&text).map(Server::Exact),
+    }
+}
+
+impl Reader {
+    fn new() -> Self {
+        Self {
+            policy: Policy::unrestricted(),
+            enabled: true,
+            listed: false,
+            allowed: Vec::new(),
+            allowed_full: false,
+            draft: None,
+            seen: HashSet::new(),
+            problems: Vec::new(),
+            more: 0,
+        }
+    }
+
+    fn problem(&mut self, problem: Problem) {
+        if self.problems.len() < MAX_PROBLEMS {
+            self.problems.push(problem);
+        } else {
+            self.more += 1;
+        }
+    }
+
+    /// Makes the setting `key` of `table` as strict as possible; false for a key Patina does
+    /// not know.
+    fn strictest_setting(&mut self, table: Table, key: &str) -> bool {
+        match (table, key) {
+            (Table::Top, "version") => {}
+            (Table::Plugins, "enabled") => self.enabled = false,
+            (Table::Plugins, "deny_rights") => {
+                self.policy.denied_rights = Right::ALL.into_iter().collect();
+            }
+            (Table::Plugins, "allowed_servers") => self.policy.servers = Some(Vec::new()),
+            (Table::Rules, "allow_automatic") => self.policy.automatic = false,
+            (Table::Rules, "allow_plugin_rules") => self.policy.plugin_rules = false,
+            (Table::Updates, "mode") => self.policy.updates = Updates::Off,
+            _ => return false,
+        }
+        true
+    }
+
+    fn pair(&mut self, table: Table, line: usize, key: &str, value: Value) {
+        match table {
+            Table::AllowedPlugin => {
+                self.plugin_entry(key, value);
+                return;
+            }
+            // The section was reported once; its content is skipped.
+            Table::Unknown => return,
+            _ => {}
+        }
+        if !self.seen.insert((table, key.to_owned())) {
+            let problem = if self.strictest_setting(table, key) {
+                Problem::Twice {
+                    line,
+                    key: shown(key),
+                }
+            } else {
+                Problem::Unknown {
+                    line,
+                    key: shown(key),
+                }
+            };
+            self.problem(problem);
+            return;
+        }
+        let understood = match (table, key, value) {
+            (Table::Top, "version", Value::Int(version)) => {
+                if version > 1 {
+                    self.problem(Problem::Newer { version });
+                }
+                version >= 1
+            }
+            (Table::Plugins, "enabled", Value::Bool(on)) => {
+                self.enabled = on;
+                true
+            }
+            (Table::Plugins, "deny_rights", Value::Array(ids)) => self.deny_rights(&ids),
+            (Table::Plugins, "allowed_servers", Value::Array(items)) => {
+                self.servers(line, &items);
+                true
+            }
+            (Table::Rules, "allow_automatic", Value::Bool(on)) => {
+                self.policy.automatic = on;
+                true
+            }
+            (Table::Rules, "allow_plugin_rules", Value::Bool(on)) => {
+                self.policy.plugin_rules = on;
+                true
+            }
+            (Table::Updates, "mode", Value::Str(mode)) => {
+                let updates = match mode.as_str() {
+                    "auto" => Some(Updates::Auto),
+                    "notice" => Some(Updates::Notice),
+                    "off" => Some(Updates::Off),
+                    _ => None,
+                };
+                if let Some(updates) = updates {
+                    self.policy.updates = updates;
+                }
+                updates.is_some()
+            }
+            _ => false,
+        };
+        if !understood {
+            let problem = if self.strictest_setting(table, key) {
+                Problem::Invalid {
+                    line,
+                    key: shown(key),
+                }
+            } else {
+                Problem::Unknown {
+                    line,
+                    key: shown(key),
+                }
+            };
+            self.problem(problem);
+        }
+    }
+
+    /// `deny_rights`; false if an id is not a right (then every right is denied).
+    fn deny_rights(&mut self, ids: &[String]) -> bool {
+        let mut denied = BTreeSet::new();
+        for id in ids {
+            match Right::from_id(id) {
+                Some(right) => {
+                    denied.insert(right);
+                }
+                None if PENDING_RIGHTS.contains(&id.as_str()) => {}
+                None => return false,
+            }
+        }
+        self.policy.denied_rights = denied;
+        true
+    }
+
+    fn servers(&mut self, line: usize, items: &[String]) {
+        let mut list = Vec::new();
+        let mut cut = false;
+        for item in items {
+            match parse_server(item) {
+                Some(server) if list.contains(&server) => {}
+                Some(server) if list.len() < MAX_SERVERS => list.push(server),
+                Some(_) => cut = true,
+                None => self.problem(Problem::BadServer {
+                    line,
+                    entry: shown(item),
+                }),
+            }
+        }
+        if cut {
+            self.problem(Problem::TooMany {
+                key: "allowed_servers",
+                count: MAX_SERVERS,
+            });
+        }
+        self.policy.servers = Some(list);
+    }
+
+    fn plugin_entry(&mut self, key: &str, value: Value) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        if !draft.seen.insert(key.to_owned()) {
+            draft.bad = true;
+            return;
+        }
+        match (key, value) {
+            ("name", Value::Str(name)) if valid_name(&name) => draft.name = Some(name),
+            ("key", Value::Str(text)) => {
+                let text = text.trim();
+                if minisign_verify::PublicKey::from_base64(text).is_ok() {
+                    draft.key = Some(text.to_owned());
+                } else {
+                    draft.bad = true;
+                }
+            }
+            _ => draft.bad = true,
+        }
+    }
+
+    fn finish_draft(&mut self) {
+        let Some(draft) = self.draft.take() else {
+            return;
+        };
+        if draft.bad || (draft.name.is_none() && draft.key.is_none()) {
+            self.problem(Problem::BadPlugin { line: draft.line });
+        } else if self.allowed.len() < MAX_ALLOWED_PLUGINS {
+            self.allowed.push(AllowedPlugin {
+                name: draft.name,
+                key: draft.key,
+            });
+        } else if !self.allowed_full {
+            self.allowed_full = true;
+            self.problem(Problem::TooMany {
+                key: "allowed_plugin",
+                count: MAX_ALLOWED_PLUGINS,
+            });
+        }
+    }
+
+    fn close_problems(&mut self) {
+        if self.more > 0 {
+            self.problems.push(Problem::More { count: self.more });
+            self.more = 0;
+        }
+    }
+
+    fn finish(mut self) -> Parsed {
+        self.finish_draft();
+        self.close_problems();
+        self.policy.plugins = if !self.enabled {
+            PluginAccess::Off
+        } else if self.listed {
+            PluginAccess::Listed(self.allowed)
+        } else {
+            PluginAccess::All
+        };
+        Parsed {
+            policy: self.policy,
+            problems: self.problems,
+            broken: None,
+        }
+    }
+
+    fn broken(mut self, line: usize) -> Parsed {
+        self.close_problems();
+        Parsed {
+            policy: Policy::strictest(),
+            problems: self.problems,
+            broken: Some(line),
+        }
+    }
+}
+
+/// Reads a policy text (never fails; also the entry point of the fuzz target).
+pub fn parse(text: &str) -> Parsed {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut reader = Reader::new();
+    let mut table = Table::Top;
+    let mut index = 0;
+    while index < lines.len() {
+        let number = index + 1;
+        let line = parse_line(lines[index]);
+        index += 1;
+        let (key, value) = match line {
+            None => return reader.broken(number),
+            Some(Line::Blank) => continue,
+            Some(Line::Table(name)) => {
+                reader.finish_draft();
+                table = match name.as_str() {
+                    "plugins" => Table::Plugins,
+                    "rules" => Table::Rules,
+                    "updates" => Table::Updates,
+                    _ => Table::Unknown,
+                };
+                if table == Table::Unknown {
+                    reader.problem(Problem::Unknown {
+                        line: number,
+                        key: format!("[{}]", shown(&name)),
+                    });
+                }
+                continue;
+            }
+            Some(Line::TableArray(name)) => {
+                reader.finish_draft();
+                if name == "allowed_plugin" {
+                    table = Table::AllowedPlugin;
+                    reader.listed = true;
+                    reader.draft = Some(Draft {
+                        line: number,
+                        name: None,
+                        key: None,
+                        bad: false,
+                        seen: BTreeSet::new(),
+                    });
+                } else {
+                    table = Table::Unknown;
+                    reader.problem(Problem::Unknown {
+                        line: number,
+                        key: format!("[[{}]]", shown(&name)),
+                    });
+                }
+                continue;
+            }
+            Some(Line::Pair(key, value)) => (key, value),
+            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
+                Ok((items, used)) => {
+                    index += used;
+                    (key, Value::Array(items))
+                }
+                Err(_) => return reader.broken(number),
+            },
+        };
+        reader.pair(table, number, &key, value);
+    }
+    reader.finish()
+}
+
+// ---------------------------------------------------------------------------
+// Reading the file
+// ---------------------------------------------------------------------------
+
+/// Where the policy is read from: `root` + `etc/patina/policy.toml`, every folder and the
+/// file owned by `owner`. A release build only knows [`Source::system`].
+pub(crate) struct Source<'a> {
+    root: &'a Path,
+    owner: u32,
+}
+
+impl Source<'static> {
+    /// `/etc/patina/policy.toml`, owned by root.
+    pub(crate) fn system() -> Self {
+        Self {
+            root: Path::new("/"),
+            owner: 0,
+        }
+    }
+}
+
+impl Source<'_> {
+    /// The path of the file.
+    #[cfg(test)]
+    pub(crate) fn path(&self) -> std::path::PathBuf {
+        self.root.join(FOLDERS[0]).join(FOLDERS[1]).join(FILE)
+    }
+}
+
+#[cfg(test)]
+impl<'a> Source<'a> {
+    /// `root/etc/patina/policy.toml`, owned by `owner` (tests: a temporary folder and the
+    /// effective user).
+    pub(crate) fn at(root: &'a Path, owner: u32) -> Self {
+        Self { root, owner }
+    }
+}
+
+/// Why the file is not used as it stands.
+enum Refusal {
+    Untrusted(Untrusted),
+    Unusable(Unusable),
+}
+
+impl From<Untrusted> for Refusal {
+    fn from(why: Untrusted) -> Self {
+        Refusal::Untrusted(why)
+    }
+}
+
+fn io_refusal(error: io::Error) -> Refusal {
+    Refusal::Unusable(Unusable::Io(error.to_string()))
+}
+
+const DIR_FLAGS: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+/// Without blocking (a FIFO in place of the file never holds up the start) and without
+/// becoming the controlling terminal.
+const FILE_FLAGS: i32 =
+    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
+
+/// Opens `name` in the open folder `dir` (never through a link with `O_NOFOLLOW`).
+fn open_at(dir: &File, name: &str, flags: i32) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::unix::io::{AsRawFd, FromRawFd};
+    let name = CString::new(name)?;
+    // SAFETY: `name` is a valid C string and `dir` an open descriptor, both alive for the call.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just opened by the call above and nothing else owns it.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// A folder on the way: owned by `owner`, nobody else can change it.
+fn check_dir(dir: &File, owner: u32) -> Result<(), Refusal> {
+    let meta = dir.metadata().map_err(io_refusal)?;
+    if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(Untrusted::UnsafeFolder.into());
+    }
+    Ok(())
+}
+
+/// The file: a regular file owned by `owner` that nobody else can change.
+fn check_file(meta: &fs::Metadata, owner: u32) -> Result<(), Untrusted> {
+    if !meta.is_file() {
+        Err(Untrusted::NotRegular)
+    } else if meta.uid() != owner {
+        Err(Untrusted::NotOwner)
+    } else if meta.mode() & 0o022 != 0 {
+        Err(Untrusted::Writable)
+    } else {
+        Ok(())
+    }
+}
+
+/// What an error opening `path` (a folder on the way, or the file) means.
+fn refused(error: &io::Error, path: &Path, folder: bool) -> Result<Option<String>, Refusal> {
+    match error.raw_os_error() {
+        Some(libc::ENOENT) => Ok(None),
+        Some(libc::ELOOP) => Err(Untrusted::Link.into()),
+        // A folder that is a link (`O_NOFOLLOW` with `O_DIRECTORY`) or not a folder at all.
+        Some(libc::ENOTDIR) if folder => {
+            let link = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+            let why = if link {
+                Untrusted::Link
+            } else {
+                Untrusted::UnsafeFolder
+            };
+            Err(why.into())
+        }
+        Some(libc::EACCES) => Err(Refusal::Unusable(Unusable::PermissionDenied)),
+        _ => Err(Refusal::Unusable(Unusable::Io(error.to_string()))),
+    }
+}
+
+/// The text of the file if it is there and trusted.
+fn read_trusted(source: &Source<'_>) -> Result<Option<String>, Refusal> {
+    let mut path = source.root.to_path_buf();
+    let mut dir = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(source.root)
+    {
+        Ok(dir) => dir,
+        Err(error) => return refused(&error, &path, true),
+    };
+    check_dir(&dir, source.owner)?;
+    for part in FOLDERS {
+        path.push(part);
+        dir = match open_at(&dir, part, DIR_FLAGS) {
+            Ok(next) => next,
+            Err(error) => return refused(&error, &path, true),
+        };
+        check_dir(&dir, source.owner)?;
+    }
+    path.push(FILE);
+    let file = match open_at(&dir, FILE, FILE_FLAGS) {
+        Ok(file) => file,
+        Err(error) => return refused(&error, &path, false),
+    };
+    let meta = file.metadata().map_err(io_refusal)?;
+    check_file(&meta, source.owner)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_refusal)?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err(Refusal::Unusable(Unusable::TooLarge));
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| Refusal::Unusable(Unusable::NotUtf8))
+}
+
+/// Checks, reads and parses the policy of `source`; never fails.
+pub(crate) fn load(source: &Source<'_>) -> Loaded {
+    let text = match read_trusted(source) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            return Loaded {
+                policy: Policy::unrestricted(),
+                status: Status::Absent,
+            }
+        }
+        Err(Refusal::Untrusted(why)) => {
+            return Loaded {
+                policy: Policy::unrestricted(),
+                status: Status::Ignored(why),
+            }
+        }
+        Err(Refusal::Unusable(why)) => {
+            return Loaded {
+                policy: Policy::strictest(),
+                status: Status::Strictest(why),
+            }
+        }
+    };
+    let parsed = parse(&text);
+    match parsed.broken {
+        Some(line) => Loaded {
+            policy: Policy::strictest(),
+            status: Status::Strictest(Unusable::Line(line)),
+        },
+        None => Loaded {
+            policy: parsed.policy,
+            status: Status::Active {
+                problems: parsed.problems,
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The policy in effect
+// ---------------------------------------------------------------------------
+
+/// The system policy, loaded on first use.
+#[cfg(not(any(test, fuzzing)))]
+fn loaded() -> &'static Loaded {
+    static LOADED: std::sync::OnceLock<Loaded> = std::sync::OnceLock::new();
+    LOADED.get_or_init(|| load(&Source::system()))
+}
+
+#[cfg(any(test, fuzzing))]
+thread_local! {
+    /// Tests: the policy of this thread (see `set_for_test`).
+    static TEST: std::cell::Cell<Option<&'static Loaded>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests and fuzzing never read the system policy: no policy unless a test set one.
+#[cfg(any(test, fuzzing))]
+fn loaded() -> &'static Loaded {
+    static ABSENT: std::sync::LazyLock<Loaded> = std::sync::LazyLock::new(|| Loaded {
+        policy: Policy::unrestricted(),
+        status: Status::Absent,
+    });
+    TEST.with(std::cell::Cell::get).unwrap_or(&*ABSENT)
+}
+
+/// Loads the system policy now (at start, before any thread asks for it).
+pub fn init() {
+    let _ = loaded();
+}
+
+/// The policy in effect (cheap: one pointer load after the start).
+pub fn current() -> &'static Policy {
+    &loaded().policy
+}
+
+/// Where the system policy stands.
+pub fn status() -> &'static Status {
+    &loaded().status
+}
+
+/// The notices for the start; none when there is no policy or it is in effect without problems.
+pub fn notices() -> Vec<String> {
+    match status() {
+        Status::Absent => Vec::new(),
+        Status::Active { problems } if problems.is_empty() => Vec::new(),
+        Status::Active { .. } => {
+            vec![tr("The system policy has problems; see Settings → Policy.").to_owned()]
+        }
+        Status::Ignored(why) => vec![fill(
+            tr("The system policy {path} is ignored: {reason}. Ask your administrator."),
+            &[("path", SYSTEM_PATH), ("reason", why.reason())],
+        )],
+        Status::Strictest(why) => vec![fill(
+            tr("The system policy {path} cannot be used ({reason}). Patina uses its strictest settings until it is fixed."),
+            &[("path", SYSTEM_PATH), ("reason", &why.reason())],
+        )],
+    }
+}
+
+/// One line for the log (English, no content of the file).
+pub fn log_line() -> String {
+    match status() {
+        Status::Absent => "system policy: none".to_owned(),
+        Status::Active { problems } => format!(
+            "system policy {SYSTEM_PATH}: in effect, {} problem(s)",
+            problems.len()
+        ),
+        Status::Ignored(why) => format!("system policy {SYSTEM_PATH}: ignored ({})", why.id()),
+        Status::Strictest(why) => format!(
+            "system policy {SYSTEM_PATH}: strictest settings ({})",
+            why.id()
+        ),
+    }
+}
+
+/// Tests: `loaded` is this thread's policy from now on (leaked; tests only). Per thread, so
+/// tests running at the same time do not disturb each other.
+#[cfg(test)]
+pub fn set_for_test(loaded: Loaded) {
+    let leaked: &'static Loaded = Box::leak(Box::new(loaded));
+    TEST.with(|cell| cell.set(Some(leaked)));
+}
+
+/// Tests: [`set_for_test`] with `policy` in effect without problems.
+#[cfg(test)]
+pub fn set_policy_for_test(policy: Policy) {
+    set_for_test(Loaded {
+        policy,
+        status: Status::Active {
+            problems: Vec::new(),
+        },
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::plugin::fixtures::{KEY_A, KEY_B};
+    use crate::test_dir::TempDir;
+
+    fn policy_of(text: &str) -> Policy {
+        let parsed = parse(text);
+        assert_eq!(parsed.broken, None, "{text}");
+        parsed.policy
+    }
+
+    fn host(id: &str) -> HostEntry {
+        parse_host_entry(id).unwrap()
+    }
+
+    #[test]
+    fn the_example_file_parses_cleanly_and_changes_nothing() {
+        let parsed = parse(include_str!("../packaging/policy.example.toml"));
+        assert_eq!(parsed.problems, []);
+        assert_eq!(parsed.broken, None);
+        assert_eq!(parsed.policy, Policy::unrestricted());
+    }
+
+    #[test]
+    fn an_empty_file_restricts_nothing() {
+        for text in ["", "\n\n# only a comment\n", "\u{feff}version = 1\n"] {
+            let parsed = parse(text);
+            assert_eq!(parsed.problems, [], "{text:?}");
+            assert_eq!(parsed.policy, Policy::unrestricted(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn every_setting_reads_its_values() {
+        let text = format!(
+            "version = 1\n[plugins]\nenabled = true\ndeny_rights = [\"screen.read\", \"network\"]\n\
+             allowed_servers = [\n  \"API.Example.com\",\n  \"*.corp.example:8443\", # team\n]\n\
+             [rules]\nallow_automatic = false\nallow_plugin_rules = false\n[updates]\nmode = \"notice\"\n\
+             [[allowed_plugin]]\nkey = \"{KEY_A}\"\n\n[[allowed_plugin]]\nname = \"jira-status\"\nkey = \"{KEY_B}\"\n"
+        );
+        let parsed = parse(&text);
+        assert_eq!(parsed.problems, []);
+        assert_eq!(
+            parsed.policy,
+            Policy {
+                plugins: PluginAccess::Listed(vec![
+                    AllowedPlugin {
+                        name: None,
+                        key: Some(KEY_A.to_owned()),
+                    },
+                    AllowedPlugin {
+                        name: Some("jira-status".to_owned()),
+                        key: Some(KEY_B.to_owned()),
+                    },
+                ]),
+                denied_rights: [Right::ScreenRead, Right::Network].into_iter().collect(),
+                servers: Some(vec![
+                    Server::Exact(host("api.example.com")),
+                    Server::Below {
+                        suffix: "corp.example".to_owned(),
+                        port: 8443,
+                    },
+                ]),
+                automatic: false,
+                plugin_rules: false,
+                updates: Updates::Notice,
+            }
+        );
+        assert!(!parsed.policy.right_allowed(Right::Network));
+        assert!(parsed.policy.right_allowed(Right::Palette));
+        assert!(!parsed.policy.automatic_allowed());
+        assert!(!parsed.policy.plugin_rules_allowed());
+    }
+
+    #[test]
+    fn invalid_values_make_that_setting_strictest() {
+        let open = Policy::unrestricted;
+        let all_denied: BTreeSet<Right> = Right::ALL.into_iter().collect();
+        let cases: [(&str, &str, Policy); 8] = [
+            (
+                "[plugins]\nenabled = \"no\"\n",
+                "enabled",
+                Policy {
+                    plugins: PluginAccess::Off,
+                    ..open()
+                },
+            ),
+            (
+                "[plugins]\ndeny_rights = [\"screen.read\", \"screen-read\"]\n",
+                "deny_rights",
+                Policy {
+                    denied_rights: all_denied.clone(),
+                    ..open()
+                },
+            ),
+            (
+                "[plugins]\ndeny_rights = \"network\"\n",
+                "deny_rights",
+                Policy {
+                    denied_rights: all_denied.clone(),
+                    ..open()
+                },
+            ),
+            (
+                "[plugins]\nallowed_servers = \"a.example\"\n",
+                "allowed_servers",
+                Policy {
+                    servers: Some(Vec::new()),
+                    ..open()
+                },
+            ),
+            (
+                "[rules]\nallow_automatic = 1\n",
+                "allow_automatic",
+                Policy {
+                    automatic: false,
+                    ..open()
+                },
+            ),
+            (
+                "[rules]\nallow_plugin_rules = \"yes\"\n",
+                "allow_plugin_rules",
+                Policy {
+                    plugin_rules: false,
+                    ..open()
+                },
+            ),
+            (
+                "[updates]\nmode = \"sometimes\"\n",
+                "mode",
+                Policy {
+                    updates: Updates::Off,
+                    ..open()
+                },
+            ),
+            ("\nversion = \"1\"\n", "version", open()),
+        ];
+        for (text, key, expected) in cases {
+            let parsed = parse(text);
+            assert_eq!(parsed.broken, None, "{text}");
+            assert_eq!(parsed.policy, expected, "{text}");
+            assert_eq!(
+                parsed.problems,
+                [Problem::Invalid {
+                    line: 2,
+                    key: key.to_owned(),
+                }],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rights_of_the_rule_engine_may_be_named_already() {
+        let parsed = parse("[plugins]\ndeny_rights = [\"rule.events\", \"rule.suggest\"]\n");
+        assert_eq!(parsed.problems, []);
+        assert!(parsed
+            .policy
+            .denied_rights
+            .iter()
+            .all(|right| PENDING_RIGHTS.contains(&right.id())));
+        assert!(parsed.policy.right_allowed(Right::Palette));
+    }
+
+    #[test]
+    fn a_line_not_understood_breaks_the_file() {
+        for (text, line) in [
+            ("[plugins]\nenabled = true\nthis is not toml\n", 3),
+            ("[plugins.extra]\n", 1),
+            ("[plugins]\ndeny_rights = [\"network\"\n[rules]\n", 2),
+            ("version = 1\nmode = notice\n", 2),
+        ] {
+            let parsed = parse(text);
+            assert_eq!(parsed.broken, Some(line), "{text}");
+            assert_eq!(parsed.policy, Policy::strictest(), "{text}");
+        }
+    }
+
+    #[test]
+    fn unknown_keys_and_sections_are_reported_and_ignored() {
+        let parsed = parse(
+            "colour = \"red\"\n[plugins]\nenabled = true\nsandbox = true\n[future]\nanything = 1\n\
+             [[allowed_host]]\nname = \"x\"\n[rules]\nallow_automatic = true\n",
+        );
+        assert_eq!(parsed.policy, Policy::unrestricted());
+        assert_eq!(
+            parsed.problems,
+            [
+                Problem::Unknown {
+                    line: 1,
+                    key: "colour".to_owned()
+                },
+                Problem::Unknown {
+                    line: 4,
+                    key: "sandbox".to_owned()
+                },
+                Problem::Unknown {
+                    line: 5,
+                    key: "[future]".to_owned()
+                },
+                Problem::Unknown {
+                    line: 7,
+                    key: "[[allowed_host]]".to_owned()
+                },
+            ]
+        );
+        assert_eq!(
+            parsed.problems[1].text(),
+            "Line 4: unknown setting “sandbox” (ignored)."
+        );
+    }
+
+    #[test]
+    fn a_newer_version_is_reported_and_the_rest_applies() {
+        let parsed = parse("version = 2\n[rules]\nallow_automatic = false\n");
+        assert_eq!(parsed.problems, [Problem::Newer { version: 2 }]);
+        assert!(!parsed.policy.automatic);
+    }
+
+    #[test]
+    fn a_key_given_twice_is_strictest() {
+        let parsed = parse("[updates]\nmode = \"auto\"\nmode = \"auto\"\n");
+        assert_eq!(parsed.policy.updates, Updates::Off);
+        assert_eq!(
+            parsed.problems,
+            [Problem::Twice {
+                line: 3,
+                key: "mode".to_owned()
+            }]
+        );
+        // Also across two headers of the same table.
+        let parsed = parse("[plugins]\nenabled = true\n[rules]\n[plugins]\nenabled = true\n");
+        assert_eq!(parsed.policy.plugins, PluginAccess::Off);
+    }
+
+    #[test]
+    fn servers_match_exactly_by_port_and_below_a_suffix() {
+        let policy = policy_of(
+            "[plugins]\nallowed_servers = [\"a.example\", \"b.example:8443\", \"*.corp.example\", \"API.Example.com\"]\n",
+        );
+        let allowed = |host: &str, port: u16| policy.network_target_allowed(host, port);
+        assert!(allowed("a.example", 443));
+        assert!(!allowed("a.example", 8443));
+        assert!(allowed("b.example", 8443));
+        assert!(!allowed("b.example", 443));
+        assert!(allowed("x.corp.example", 443));
+        assert!(allowed("y.x.corp.example", 443));
+        assert!(!allowed("corp.example", 443));
+        assert!(!allowed("xcorp.example", 443));
+        assert!(!allowed("x.corp.example", 8443));
+        assert!(allowed("api.example.com", 443));
+        assert!(!allowed("other.example", 443));
+        assert!(policy.host_allowed(&host("a.example")));
+
+        let parsed = parse(
+            "[plugins]\nallowed_servers = [\"10.0.0.1\", \"*\", \"*.\", \"*.*.x\", \"a..b\", \"user@x\", \"x:0\", \"x:08443\", \"ok.example\"]\n",
+        );
+        assert_eq!(
+            parsed.policy.servers,
+            Some(vec![Server::Exact(host("ok.example"))])
+        );
+        assert_eq!(parsed.problems.len(), 8);
+        assert!(matches!(
+            &parsed.problems[0],
+            Problem::BadServer { line: 2, entry } if entry == "10.0.0.1"
+        ));
+
+        let none = policy_of("[plugins]\nallowed_servers = []\n");
+        assert!(!none.network_target_allowed("a.example", 443));
+        let any = policy_of("[plugins]\nenabled = true\n");
+        assert!(any.network_target_allowed("a.example", 443));
+        let no_network = policy_of("[plugins]\ndeny_rights = [\"network\"]\n");
+        assert!(!no_network.host_allowed(&host("a.example")));
+    }
+
+    #[test]
+    fn plugin_allow_list_by_key_name_or_both() {
+        let by_key = policy_of(&format!("[[allowed_plugin]]\nkey = \" {KEY_A} \"\n"));
+        assert!(by_key.plugin_allowed("demo", Some(KEY_A)));
+        assert!(by_key.plugin_allowed("other", Some(KEY_A)));
+        assert!(!by_key.plugin_allowed("demo", Some(KEY_B)));
+        assert!(!by_key.plugin_allowed("demo", None));
+
+        let by_name = policy_of("[[allowed_plugin]]\nname = \"demo\"\n");
+        assert!(by_name.plugin_allowed("demo", None));
+        assert!(by_name.plugin_allowed("demo", Some(KEY_B)));
+        assert!(!by_name.plugin_allowed("other", None));
+
+        let both = policy_of(&format!(
+            "[[allowed_plugin]]\nname = \"demo\"\nkey = \"{KEY_A}\"\n"
+        ));
+        assert!(both.plugin_allowed("demo", Some(KEY_A)));
+        assert!(!both.plugin_allowed("demo", Some(KEY_B)));
+        assert!(!both.plugin_allowed("demo", None));
+        assert!(!both.plugin_allowed("other", Some(KEY_A)));
+        assert!(both.check_plugin("demo", Some(KEY_A)).is_ok());
+        assert_eq!(
+            both.check_plugin("demo", None),
+            Err(
+                "The system policy does not allow this plugin (its name or signing key is not listed)."
+                    .to_owned()
+            )
+        );
+
+        // Entries that are not valid are left out; the list still counts (nothing allowed).
+        for text in [
+            "[[allowed_plugin]]\nname = \"Bad Name\"\n",
+            "[[allowed_plugin]]\nkey = \"not a key\"\n",
+            "[[allowed_plugin]]\n",
+            "[[allowed_plugin]]\nname = \"demo\"\ncolour = \"red\"\n",
+            "[[allowed_plugin]]\nname = \"demo\"\nname = \"demo\"\n",
+        ] {
+            let parsed = parse(text);
+            assert_eq!(
+                parsed.policy.plugins,
+                PluginAccess::Listed(Vec::new()),
+                "{text}"
+            );
+            assert_eq!(parsed.problems, [Problem::BadPlugin { line: 1 }], "{text}");
+            assert!(!parsed.policy.plugin_allowed("demo", None), "{text}");
+        }
+
+        // `enabled = false` wins over the list, wherever it stands.
+        let off = policy_of("[[allowed_plugin]]\nname = \"demo\"\n[plugins]\nenabled = false\n");
+        assert_eq!(off.plugins, PluginAccess::Off);
+        assert!(!off.plugin_allowed("demo", None));
+        assert!(!off.plugins_allowed());
+        assert_eq!(
+            off.check_plugin("demo", None),
+            Err("The system policy does not allow plugins.".to_owned())
+        );
+    }
+
+    #[test]
+    fn limits_cut_lists_and_problems() {
+        let servers: Vec<String> = (0..200).map(|i| format!("\"s{i}.example\"")).collect();
+        let parsed = parse(&format!(
+            "[plugins]\nallowed_servers = [{}]\n",
+            servers.join(", ")
+        ));
+        assert_eq!(
+            parsed.policy.servers.as_ref().map(Vec::len),
+            Some(MAX_SERVERS)
+        );
+        assert_eq!(
+            parsed.problems,
+            [Problem::TooMany {
+                key: "allowed_servers",
+                count: MAX_SERVERS
+            }]
+        );
+
+        let entries: String = (0..70)
+            .map(|i| format!("[[allowed_plugin]]\nname = \"p{i}\"\n"))
+            .collect();
+        let parsed = parse(&entries);
+        let PluginAccess::Listed(list) = &parsed.policy.plugins else {
+            panic!("a list: {:?}", parsed.policy.plugins);
+        };
+        assert_eq!(list.len(), MAX_ALLOWED_PLUGINS);
+        assert_eq!(parsed.problems.len(), 1);
+
+        let unknown: String = (0..100).map(|i| format!("unknown{i} = 1\n")).collect();
+        let parsed = parse(&unknown);
+        assert_eq!(parsed.problems.len(), MAX_PROBLEMS + 1);
+        assert_eq!(parsed.problems[MAX_PROBLEMS], Problem::More { count: 80 });
+        assert_eq!(parsed.problems[MAX_PROBLEMS].text(), "and 80 more");
+
+        // Keys from the file are shown on one short line without hidden characters.
+        let long = "k".repeat(100);
+        let parsed = parse(&format!(
+            "\"a\u{202e}b\" = 1\n\"tab\there\" = 1\n\"new\\nline\" = 1\n{long} = 1\n"
+        ));
+        assert_eq!(parsed.problems.len(), 4);
+        for problem in &parsed.problems {
+            let text = problem.text();
+            assert_eq!(text.lines().count(), 1, "{text:?}");
+            assert!(!text.chars().any(crate::cleantext::is_hidden), "{text:?}");
+            assert!(text.chars().count() < 120, "{text:?}");
+        }
+    }
+
+    /// Whether `policy` allows each of a fixed set of things.
+    fn probes(policy: &Policy) -> Vec<bool> {
+        let mut out = Vec::new();
+        for name in ["demo", "x"] {
+            for key in [Some(KEY_A), Some(KEY_B), None] {
+                out.push(policy.plugin_allowed(name, key));
+            }
+        }
+        out.extend(
+            Right::ALL
+                .into_iter()
+                .map(|right| policy.right_allowed(right)),
+        );
+        for (host, port) in [
+            ("a.example", 443),
+            ("b.a.example", 443),
+            ("a.example", 8443),
+        ] {
+            out.push(policy.network_target_allowed(host, port));
+        }
+        out.extend([
+            policy.plugins_allowed(),
+            policy.automatic_allowed(),
+            policy.plugin_rules_allowed(),
+            policy.update_checks_allowed(),
+            !policy.updater_notice_only(),
+        ]);
+        out
+    }
+
+    #[test]
+    fn strictest_is_at_least_as_strict_as_any_policy() {
+        let strict = probes(&Policy::strictest());
+        assert!(strict.iter().all(|allowed| !allowed));
+        for text in [
+            "",
+            "[plugins]\nenabled = false\n",
+            "[plugins]\nallowed_servers = []\ndeny_rights = [\"network\"]\n",
+            "[updates]\nmode = \"off\"\n",
+            "[[allowed_plugin]]\nname = \"demo\"\n",
+        ] {
+            let policy = parse(text).policy;
+            for (strict, other) in strict.iter().zip(probes(&policy)) {
+                assert!(!strict || other, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn locked_follows_the_settings() {
+        let open = Policy::unrestricted();
+        for setting in [
+            Locked::CheckUpdates,
+            Locked::Plugins,
+            Locked::Automatic,
+            Locked::PluginRules,
+        ] {
+            assert!(!open.locked(setting));
+            assert!(Policy::strictest().locked(setting));
+        }
+        let notice = policy_of("[updates]\nmode = \"notice\"\n");
+        assert!(notice.update_checks_allowed() && notice.updater_notice_only());
+        assert!(!notice.locked(Locked::CheckUpdates));
+        let off = policy_of("[updates]\nmode = \"off\"\n");
+        assert!(!off.update_checks_allowed() && off.updater_notice_only());
+        assert!(off.locked(Locked::CheckUpdates));
+        assert!(open.update_checks_allowed() && !open.updater_notice_only());
+    }
+
+    // ---- The file and its trust check ----
+
+    fn euid() -> u32 {
+        // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
+        unsafe { libc::geteuid() }
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// `root/etc/patina/policy.toml` with `text`: folders 755, file 644.
+    fn tree(text: &[u8]) -> TempDir {
+        let tmp = TempDir::new();
+        let patina = tmp.0.join("etc").join("patina");
+        fs::create_dir_all(&patina).unwrap();
+        set_mode(&tmp.0.join("etc"), 0o755);
+        set_mode(&patina, 0o755);
+        let file = patina.join("policy.toml");
+        fs::write(&file, text).unwrap();
+        set_mode(&file, 0o644);
+        tmp
+    }
+
+    fn file_of(tmp: &TempDir) -> std::path::PathBuf {
+        Source::at(&tmp.0, 0).path()
+    }
+
+    fn status_at(root: &Path) -> Status {
+        load(&Source::at(root, euid())).status
+    }
+
+    #[test]
+    fn a_trusted_file_is_in_effect() {
+        let tmp = tree(b"[rules]\nallow_automatic = false\nnew = 1\n");
+        let loaded = load(&Source::at(&tmp.0, euid()));
+        assert!(!loaded.policy.automatic);
+        assert_eq!(
+            loaded.status,
+            Status::Active {
+                problems: vec![Problem::Unknown {
+                    line: 3,
+                    key: "new".to_owned()
+                }]
+            }
+        );
+    }
+
+    #[test]
+    fn no_file_is_no_policy() {
+        let tmp = tree(b"");
+        fs::remove_file(file_of(&tmp)).unwrap();
+        assert_eq!(status_at(&tmp.0), Status::Absent);
+        fs::remove_dir(tmp.0.join("etc").join("patina")).unwrap();
+        let loaded = load(&Source::at(&tmp.0, euid()));
+        assert_eq!(loaded.status, Status::Absent);
+        assert_eq!(loaded.policy, Policy::unrestricted());
+    }
+
+    #[test]
+    fn files_and_folders_others_can_change_are_ignored() {
+        for mode in [0o664, 0o666, 0o646] {
+            let tmp = tree(b"[plugins]\nenabled = false\n");
+            set_mode(&file_of(&tmp), mode);
+            let loaded = load(&Source::at(&tmp.0, euid()));
+            assert_eq!(loaded.status, Status::Ignored(Untrusted::Writable));
+            assert_eq!(loaded.policy, Policy::unrestricted());
+        }
+        for (folder, mode) in [("etc/patina", 0o775), ("etc/patina", 0o777), ("etc", 0o757)] {
+            let tmp = tree(b"");
+            set_mode(&tmp.0.join(folder), mode);
+            assert_eq!(
+                status_at(&tmp.0),
+                Status::Ignored(Untrusted::UnsafeFolder),
+                "{folder} {mode:o}"
+            );
+        }
+        let tmp = tree(b"");
+        set_mode(&tmp.0, 0o777);
+        assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::UnsafeFolder));
+        set_mode(&tmp.0, 0o700);
+    }
+
+    #[test]
+    fn links_are_ignored() {
+        let tmp = tree(b"[plugins]\nenabled = false\n");
+        let file = file_of(&tmp);
+        let real = tmp.0.join("real.toml");
+        fs::rename(&file, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::Link));
+
+        let tmp = tree(b"[plugins]\nenabled = false\n");
+        let patina = tmp.0.join("etc").join("patina");
+        let real = tmp.0.join("etc").join("real");
+        fs::rename(&patina, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &patina).unwrap();
+        assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::Link));
+
+        // Not a folder at all.
+        let tmp = tree(b"");
+        let patina = tmp.0.join("etc").join("patina");
+        fs::remove_dir_all(&patina).unwrap();
+        fs::write(&patina, b"").unwrap();
+        assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::UnsafeFolder));
+    }
+
+    #[test]
+    fn only_regular_files_are_read() {
+        let tmp = tree(b"");
+        let file = file_of(&tmp);
+        fs::remove_file(&file).unwrap();
+        let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a valid C string that lives for the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o644) }, 0);
+        set_mode(&file, 0o644);
+        // Returns at once (the FIFO is opened without blocking).
+        assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::NotRegular));
+
+        let tmp = tree(b"");
+        let file = file_of(&tmp);
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        set_mode(&file, 0o755);
+        assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::NotRegular));
+    }
+
+    #[test]
+    fn the_owner_must_match() {
+        let tmp = tree(b"");
+        // The first folder already belongs to someone else.
+        assert_eq!(
+            load(&Source::at(&tmp.0, euid() + 1)).status,
+            Status::Ignored(Untrusted::UnsafeFolder)
+        );
+        let file = file_of(&tmp);
+        let meta = fs::metadata(&file).unwrap();
+        assert_eq!(check_file(&meta, euid()), Ok(()));
+        assert_eq!(check_file(&meta, euid() + 1), Err(Untrusted::NotOwner));
+        let folder = fs::metadata(tmp.0.join("etc")).unwrap();
+        assert_eq!(check_file(&folder, euid()), Err(Untrusted::NotRegular));
+        set_mode(&file, 0o646);
+        let meta = fs::metadata(&file).unwrap();
+        assert_eq!(check_file(&meta, euid()), Err(Untrusted::Writable));
+    }
+
+    #[test]
+    fn a_trusted_file_that_cannot_be_used_gives_the_strictest_settings() {
+        let check = |text: &[u8], expected: Unusable| {
+            let tmp = tree(text);
+            let loaded = load(&Source::at(&tmp.0, euid()));
+            assert_eq!(loaded.status, Status::Strictest(expected));
+            assert_eq!(loaded.policy, Policy::strictest());
+        };
+        check(
+            b"[rules]\nallow_automatic = true\nwhat?\n",
+            Unusable::Line(3),
+        );
+        check(b"version = 1\n\xff\n", Unusable::NotUtf8);
+        let mut large = vec![b'#'; MAX_FILE as usize];
+        large.push(b'\n');
+        check(&large, Unusable::TooLarge);
+        // Exactly the limit is fine.
+        let tmp = tree("#".repeat(MAX_FILE as usize).as_bytes());
+        assert_eq!(
+            status_at(&tmp.0),
+            Status::Active {
+                problems: Vec::new()
+            }
+        );
+        // Root reads every file: only an ordinary user sees "permission denied".
+        if euid() != 0 {
+            let tmp = tree(b"");
+            set_mode(&file_of(&tmp), 0o000);
+            assert_eq!(
+                status_at(&tmp.0),
+                Status::Strictest(Unusable::PermissionDenied)
+            );
+        }
+    }
+
+    #[test]
+    fn tests_never_read_the_system_policy() {
+        assert_eq!(status(), &Status::Absent);
+        assert_eq!(current(), &Policy::unrestricted());
+        assert!(notices().is_empty());
+        assert_eq!(log_line(), "system policy: none");
+        assert_eq!(
+            Source::system().path(),
+            std::path::PathBuf::from(SYSTEM_PATH)
+        );
+    }
+
+    #[test]
+    fn the_test_override_is_per_thread() {
+        set_for_test(Loaded {
+            policy: Policy::strictest(),
+            status: Status::Strictest(Unusable::Line(1)),
+        });
+        assert_eq!(current(), &Policy::strictest());
+        assert_eq!(
+            notices(),
+            ["The system policy /etc/patina/policy.toml cannot be used (line 1 is not understood). Patina uses its strictest settings until it is fixed."]
+        );
+        assert_eq!(
+            log_line(),
+            "system policy /etc/patina/policy.toml: strictest settings (line 1 not understood)"
+        );
+        let other = std::thread::spawn(|| current().clone()).join().unwrap();
+        assert_eq!(other, Policy::unrestricted());
+
+        set_for_test(Loaded {
+            policy: Policy::unrestricted(),
+            status: Status::Ignored(Untrusted::Writable),
+        });
+        assert_eq!(
+            notices(),
+            ["The system policy /etc/patina/policy.toml is ignored: users other than root can change it. Ask your administrator."]
+        );
+        set_policy_for_test(Policy::unrestricted());
+        assert!(notices().is_empty());
+    }
+}
