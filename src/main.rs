@@ -90,6 +90,7 @@ mod progress;
 mod quit_signal;
 mod recorder;
 mod reopen;
+mod repo_client;
 mod rule_form;
 mod rulelog;
 mod rules;
