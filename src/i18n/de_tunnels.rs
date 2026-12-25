@@ -287,4 +287,61 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Tunnel “{name}” lost its connection.",
         "Tunnel „{name}“ hat die Verbindung verloren.",
     ),
+    // The tunnel list, the console bar, the header pill, the palette, the quit question
+    ("Stopped", "Gestoppt"),
+    ("Starting…", "Startet …"),
+    ("Active", "Aktiv"),
+    ("Stopping…", "Stoppt …"),
+    ("SSH tunnels via {host}", "SSH-Tunnel über {host}"),
+    ("Start", "Starten"),
+    ("Stop", "Stoppen"),
+    ("Console", "Konsole"),
+    ("Hide", "Ausblenden"),
+    ("Show all", "Alle zeigen"),
+    ("No longer in the settings", "Nicht mehr in den Einstellungen"),
+    ("No tunnels via this host.", "Keine Tunnel über diesen Host."),
+    (
+        "No tunnels yet. Add them under Settings → Tunnels.",
+        "Noch keine Tunnel. Unter Einstellungen → Tunnel anlegen.",
+    ),
+    (
+        "Tunnel “{name}”: log in above if asked.",
+        "Tunnel „{name}“: oben anmelden, falls gefragt.",
+    ),
+    ("Tunnel “{name}” is active.", "Tunnel „{name}“ ist aktiv."),
+    (
+        "Tunnel “{name}” is stopping…",
+        "Tunnel „{name}“ wird gestoppt …",
+    ),
+    ("Tunnel “{name}”: {reason}", "Tunnel „{name}“: {reason}"),
+    ("Tunnels {count}", "Tunnel {count}"),
+    (
+        "{active} of {total} SSH tunnels active – click for the list",
+        "{active} von {total} SSH-Tunneln aktiv – Klick zeigt die Liste",
+    ),
+    ("Tunnel", "Tunnel"),
+    ("SSH tunnels…", "SSH-Tunnel …"),
+    ("Start tunnel “{name}”", "Tunnel „{name}“ starten"),
+    ("Stop tunnel “{name}”", "Tunnel „{name}“ stoppen"),
+    (
+        "Reconnect tunnel “{name}”",
+        "Tunnel „{name}“ neu verbinden",
+    ),
+    (
+        "An SSH tunnel is active. Quit Patina and stop it?",
+        "Ein SSH-Tunnel ist aktiv. Patina beenden und ihn stoppen?",
+    ),
+    (
+        "{n} SSH tunnels are active. Quit Patina and stop them?",
+        "{n} SSH-Tunnel sind aktiv. Patina beenden und sie stoppen?",
+    ),
+    ("Quit Patina", "Patina beenden"),
+    (
+        "Patina ends: the SSH tunnels that run stop too ({count}).",
+        "Patina endet: Die laufenden SSH-Tunnel werden auch gestoppt ({count}).",
+    ),
+    (
+        "Running: changes apply when you start it again.",
+        "Läuft: Änderungen gelten beim nächsten Start.",
+    ),
 ];

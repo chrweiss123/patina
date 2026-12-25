@@ -173,6 +173,8 @@ pub struct State {
     pub known_hosts: Vec<(String, Option<String>)>,
     /// The page was opened: the application loads the hosts once (see `take_hosts_wanted`).
     hosts_wanted: bool,
+    /// The keys (`Tunnel::key`) of the tunnels that run now (kept in step by the application).
+    pub running: Vec<String>,
 }
 
 impl State {
@@ -625,6 +627,11 @@ fn editor_section<'a>(
         ));
     }
     rows.push(muted(tunnel.summary()));
+    if state.running.contains(&tunnel.key()) {
+        rows.push(muted(
+            tr("Running: changes apply when you start it again.").to_owned(),
+        ));
+    }
     match &tunnel.problem {
         Some(problem) => rows.push(error_hint(problem.message())),
         None => {

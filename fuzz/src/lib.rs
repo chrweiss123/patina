@@ -127,6 +127,7 @@ mod patina {
     pub mod titlebar;
     pub mod toast;
     pub mod transfer;
+    pub mod tunnel_list;
     pub mod tunnels;
     pub mod update_check;
     pub mod updater;

@@ -560,6 +560,7 @@ mod tests {
             copy_extras: copy,
             rerun: false,
             block_output: true,
+            tunnels: None,
             scrollback: None,
         };
         let labels = |state: &crate::menu::State| -> Vec<&'static str> {

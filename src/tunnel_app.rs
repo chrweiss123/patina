@@ -15,17 +15,20 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::tty::Shell;
+use iced::keyboard::{Key, Modifiers};
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
 use crate::i18n::{fill, tr};
 use crate::session::PaneId;
+use crate::tunnel_list::{self, Msg};
 use crate::tunnels::file as tunnel_file;
 use crate::tunnels::status::{self, Phase, Reason};
 use crate::tunnels::{argv, probe, Kind, Tunnel};
 use crate::{
-    config, failures, panelayout, picker, policy, settings_tunnels, settings_ui, updater, App,
-    Message, Pane, Session, TermEvent,
+    config, connection, failures, focus, palette_entries, panelayout, picker, policy,
+    settings_tunnels, settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session,
+    TermEvent,
 };
 
 /// How long the ssh of a tunnel must keep running after its login before it counts as active
@@ -51,6 +54,8 @@ pub(crate) struct Tunnels {
     live: BTreeMap<String, Live>,
     /// Hidden consoles: their ssh keeps running.
     parked: Vec<Pane>,
+    /// The question before quitting with running tunnels was answered with "Quit".
+    pub(crate) quit_confirmed: bool,
     /// Tests: the fake ssh that is started instead of the real one. Without it nothing starts.
     #[cfg(test)]
     pub(crate) fake_ssh: Option<PathBuf>,
@@ -74,18 +79,6 @@ pub(crate) struct Live {
     pub(crate) detail: Vec<String>,
     /// The pane that had the focus before the console took it.
     return_focus: Option<PaneId>,
-}
-
-/// What the user can do with a tunnel (by its name).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Msg {
-    /// Start (or start again after a failure).
-    Start(String),
-    Stop(String),
-    ShowConsole(String),
-    HideConsole(String),
-    /// Forget a failed tunnel (and close its console).
-    Dismiss(String),
 }
 
 impl Tunnels {
@@ -265,21 +258,36 @@ impl App {
 
 // The tunnels that run.
 impl App {
+    /// A button of the tunnel list or of a console's bar (every start is a click).
     pub(crate) fn tunnel_message(&mut self, message: Msg) -> Task<Message> {
         match message {
-            Msg::Start(name) => self.start_tunnel(&name),
-            Msg::Stop(name) => {
-                self.stop_tunnel(&crate::tunnels::name_key(&name));
-                Task::none()
+            Msg::Close => return self.close_tunnel_list(),
+            Msg::ShowAll => {
+                if let Some(state) = self.w.tunnel_list.as_mut() {
+                    state.host = None;
+                    state.focus = focus::Ring::default();
+                    focus::clear(focus::Scope::Tunnels);
+                }
             }
-            Msg::ShowConsole(name) => {
+            Msg::Settings => {
+                let close = self.close_tunnel_list();
+                self.open_settings();
+                let page = self
+                    .settings_message(settings_ui::Message::Select(settings_ui::Category::Tunnels));
+                return Task::batch([close, page]);
+            }
+            // The console opens (a login may wait there): the list closes.
+            Msg::Start(name) | Msg::Reconnect(name) => {
+                let close = self.close_tunnel_list_if_open();
+                return Task::batch([close, self.start_tunnel(&name)]);
+            }
+            Msg::Stop(name) => self.stop_tunnel(&crate::tunnels::name_key(&name)),
+            Msg::Console(name) => {
+                let close = self.close_tunnel_list_if_open();
                 self.show_console(&crate::tunnels::name_key(&name));
-                Task::none()
+                return close;
             }
-            Msg::HideConsole(name) => {
-                self.hide_console(&crate::tunnels::name_key(&name));
-                Task::none()
-            }
+            Msg::Hide(name) => self.hide_console(&crate::tunnels::name_key(&name)),
             Msg::Dismiss(name) => {
                 let key = crate::tunnels::name_key(&name);
                 if self
@@ -291,8 +299,223 @@ impl App {
                     self.drop_console(&key);
                     self.tunnels.live.remove(&key);
                 }
-                Task::none()
             }
+        }
+        Task::none()
+    }
+
+    /// Tells the Tunnels page of the open settings which tunnels run (a change applies to them
+    /// at their next start).
+    pub(crate) fn sync_tunnel_page(&mut self) {
+        let Some(dialog) = self.settings_dialog.as_mut() else {
+            return;
+        };
+        let running: Vec<String> = self
+            .tunnels
+            .live
+            .iter()
+            .filter(|(_, live)| live.phase.is_running())
+            .map(|(key, _)| key.clone())
+            .collect();
+        if dialog.tunnels.running != running {
+            dialog.tunnels.running = running;
+        }
+    }
+
+    /// Opens the list of the tunnels, of those over `host` when it is given.
+    pub(crate) fn open_tunnel_list(&mut self, host: Option<String>) -> Task<Message> {
+        self.close_for_card();
+        self.w.input_line_focused = false;
+        focus::clear(focus::Scope::Tunnels);
+        self.w.tunnel_list = Some(tunnel_list::State::new(host));
+        self.release_if_text_focused()
+    }
+
+    fn close_tunnel_list(&mut self) -> Task<Message> {
+        self.w.tunnel_list = None;
+        focus::clear(focus::Scope::Tunnels);
+        self.refocus_open_field().unwrap_or_else(Task::none)
+    }
+
+    fn close_tunnel_list_if_open(&mut self) -> Task<Message> {
+        if self.w.tunnel_list.is_some() {
+            self.close_tunnel_list()
+        } else {
+            Task::none()
+        }
+    }
+
+    /// Keys while the tunnel list is open.
+    pub(crate) fn tunnel_list_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        let Some(state) = self.w.tunnel_list.as_mut() else {
+            return Task::none();
+        };
+        match tunnel_list::key(state, key, modifiers) {
+            Some(message) => self.tunnel_message(message),
+            None => Task::none(),
+        }
+    }
+
+    /// Why the tunnel cannot start now (the policy, a problem of its settings), if it cannot.
+    fn start_refusal(tunnel: &Tunnel) -> Option<String> {
+        policy::current()
+            .tunnels
+            .check(tunnel.kind, &tunnel.bind)
+            .err()
+            .map(|refusal| refusal.message())
+            .or_else(|| tunnel.problem.as_ref().map(|problem| problem.message()))
+    }
+
+    /// The rows of the tunnel list: the tunnels of the settings (over `host` only, when it is
+    /// given), then those that run but are no longer in the settings.
+    pub(crate) fn tunnel_rows(&self, host: Option<&str>) -> Vec<tunnel_list::Row> {
+        let wanted =
+            |tunnel: &Tunnel| host.is_none_or(|host| tunnel_list::same_host(&tunnel.host, host));
+        let row = |tunnel: &Tunnel, orphan: bool| {
+            let live = self.tunnels.get(&tunnel.name);
+            let reason = match live.map(|live| &live.phase) {
+                Some(Phase::Failed(reason)) => Some(reason.text()),
+                Some(_) => None,
+                None => Self::start_refusal(tunnel),
+            };
+            tunnel_list::Row {
+                name: tunnel.name.clone(),
+                summary: tunnel.summary(),
+                shown: tunnel_list::Shown::of(live.map(|live| &live.phase)),
+                reason,
+                detail: live
+                    .filter(|live| matches!(live.phase, Phase::Failed(_)))
+                    .map(|live| live.detail.clone())
+                    .unwrap_or_default(),
+                startable: Self::start_refusal(tunnel).is_none(),
+                console: live
+                    .and_then(|live| live.pane)
+                    .is_some_and(|id| self.tunnel_pane(id).is_some()),
+                orphan,
+            }
+        };
+        let mut rows: Vec<tunnel_list::Row> = self
+            .settings
+            .tunnels
+            .list
+            .iter()
+            .filter(|tunnel| wanted(tunnel))
+            .map(|tunnel| row(tunnel, false))
+            .collect();
+        rows.extend(
+            self.tunnels
+                .live
+                .values()
+                .filter(|live| self.settings.tunnels.get(&live.tunnel.name).is_none())
+                .filter(|live| wanted(&live.tunnel))
+                .map(|live| row(&live.tunnel, true)),
+        );
+        rows
+    }
+
+    /// The tunnels pill of the header bar: while tunnels are allowed and there are any.
+    pub(crate) fn tunnel_pill(&self) -> Option<titlebar::TunnelPill> {
+        if !policy::current().tunnels.any()
+            || (self.settings.tunnels.list.is_empty() && self.tunnels.live.is_empty())
+        {
+            return None;
+        }
+        let phases = || self.tunnels.live.values().map(|live| &live.phase);
+        let orphans = self
+            .tunnels
+            .live
+            .values()
+            .filter(|live| self.settings.tunnels.get(&live.tunnel.name).is_none())
+            .count();
+        Some(titlebar::TunnelPill {
+            active: phases().filter(|phase| **phase == Phase::Active).count(),
+            total: self.settings.tunnels.list.len() + orphans,
+            alert: phases().any(|phase| matches!(phase, Phase::Failed(_))),
+            starting: phases().any(|phase| matches!(phase, Phase::Starting | Phase::Stopping)),
+        })
+    }
+
+    /// The tunnels as the command palette offers them (none while the policy allows none).
+    pub(crate) fn palette_tunnels(&self) -> Vec<palette_entries::TunnelInfo> {
+        if !policy::current().tunnels.any() {
+            return Vec::new();
+        }
+        self.settings
+            .tunnels
+            .list
+            .iter()
+            .take(crate::tunnels::MAX_TUNNELS)
+            .map(|tunnel| palette_entries::TunnelInfo {
+                name: tunnel.name.clone(),
+                summary: tunnel.summary(),
+                shown: tunnel_list::Shown::of(
+                    self.tunnels.get(&tunnel.name).map(|live| &live.phase),
+                ),
+                allowed: Self::start_refusal(tunnel).is_none(),
+            })
+            .collect()
+    }
+
+    /// The pane the context menu offers "SSH tunnels…" for: while tunnels are allowed and some
+    /// are set up.
+    pub(crate) fn tunnel_menu_entry(&self, id: PaneId) -> Option<PaneId> {
+        (policy::current().tunnels.any() && !self.settings.tunnels.list.is_empty()).then_some(id)
+    }
+
+    /// "SSH tunnels…" of the context menu: the list of the tunnels over the pane's host when
+    /// it is a host pane with some, else of all.
+    pub(crate) fn open_tunnels_for_pane(&mut self, id: PaneId) -> Task<Message> {
+        let host = self
+            .any_pane(id)
+            .and_then(|pane| pane.launch.as_ref())
+            .map(|launch| launch.host.clone())
+            .filter(|host| {
+                self.settings
+                    .tunnels
+                    .list
+                    .iter()
+                    .any(|tunnel| tunnel_list::same_host(&tunnel.host, host))
+            });
+        self.open_tunnel_list(host)
+    }
+
+    /// Before Patina ends while tunnels run: the question, unless it was answered already.
+    /// `tabs`: the tabs whose closing ends Patina (none: the window closes).
+    pub(crate) fn tunnel_quit_guard(
+        &mut self,
+        tabs: Vec<titlebar::TabId>,
+    ) -> Option<Task<Message>> {
+        let running = self.tunnels.running();
+        if running == 0 || self.tunnels.quit_confirmed {
+            return None;
+        }
+        Some(self.ask_close(tabmenu::PendingClose::new(
+            tabs,
+            tabmenu::CloseWhy::Tunnels(running),
+        )))
+    }
+
+    /// R or Enter in the console of a tunnel that failed: R starts it again, Enter and Escape
+    /// close the console (the tunnel stays in the list as failed).
+    pub(crate) fn tunnel_console_key(
+        &mut self,
+        name: &str,
+        status: connection::Status,
+        key: &Key,
+        modifiers: Modifiers,
+    ) -> Task<Message> {
+        match connection::key_command(status, key, modifiers) {
+            connection::KeyCommand::Reconnect => self.start_tunnel(name),
+            connection::KeyCommand::Close => {
+                let id = self.focused().id;
+                let task = self.tunnel_message(Msg::Dismiss(name.to_owned()));
+                // A console that could not be taken out (the last pane of its tab) closes.
+                if self.focused().id == id {
+                    return Task::batch([task, self.close_pane(self.tab().focus)]);
+                }
+                task
+            }
+            connection::KeyCommand::Connect | connection::KeyCommand::Nothing => Task::none(),
         }
     }
 
@@ -675,6 +898,13 @@ impl App {
                 live.phase = Phase::Failed(reason.clone());
             }
         }
+        // A console in a tab shows that it ended: R starts the tunnel again, Enter closes it.
+        if first && !self.tunnels.owns(id) {
+            if let Some(pane) = self.any_pane_mut(id) {
+                pane.status = connection::Status::Ended { code };
+                pane.cache.clear();
+            }
+        }
         if first {
             log::warn!("a tunnel ended ({})", tunnel.kind.id());
             self.show_toast(if was_active {
@@ -814,6 +1044,12 @@ impl App {
                     .is_some_and(|live| live.phase.is_running())
         };
         let running_console = tab.panes.get(handle).is_some_and(running);
+        // A console of a tunnel that is not running closes: the tunnel forgets it.
+        let ended_console = tab
+            .panes
+            .get(handle)
+            .filter(|pane| pane.is_tunnel() && !running(pane))
+            .map(|pane| pane.id);
         let lone_consoles = tab.panes.len() > 1
             && tab.panes.get(handle).is_some_and(|pane| !pane.is_tunnel())
             && tab
@@ -825,6 +1061,11 @@ impl App {
             if let Some(console) = self.take_pane_here(index, handle) {
                 self.tunnels.parked.push(console);
                 return true;
+            }
+        }
+        if let Some(key) = ended_console.and_then(|id| self.tunnels.key_of(id)) {
+            if let Some(live) = self.tunnels.live.get_mut(&key) {
+                live.pane = None;
             }
         }
         if lone_consoles {
@@ -1252,12 +1493,12 @@ esac
         assert!(app.tunnels.owns(id));
         // A hidden console's output is handled without a window.
         let _ = app.update(Message::Term(id, TermEvent::Wakeup));
-        let _ = app.update(Message::Tunnel(Msg::ShowConsole("db".into())));
+        let _ = app.update(Message::Tunnel(Msg::Console("db".into())));
         assert_eq!(app.tab().panes.len(), 2);
-        let _ = app.update(Message::Tunnel(Msg::HideConsole("db".into())));
+        let _ = app.update(Message::Tunnel(Msg::Hide("db".into())));
         assert_eq!(app.tab().panes.len(), 1);
         // Closing a running tunnel's console hides it.
-        let _ = app.update(Message::Tunnel(Msg::ShowConsole("db".into())));
+        let _ = app.update(Message::Tunnel(Msg::Console("db".into())));
         let handle = app.tab().focus;
         let _ = app.close_pane(handle);
         assert_eq!(app.tab().panes.len(), 1);
@@ -1265,7 +1506,7 @@ esac
         // A tab that closes hides the console in it; the tunnel runs on.
         app.new_tab();
         assert_eq!(app.w.tabs.len(), 2);
-        let _ = app.update(Message::Tunnel(Msg::ShowConsole("db".into())));
+        let _ = app.update(Message::Tunnel(Msg::Console("db".into())));
         assert_eq!(app.tab().panes.len(), 2);
         let _ = app.close_tab(app.w.active);
         assert_eq!(app.w.tabs.len(), 1);
@@ -1273,7 +1514,7 @@ esac
         assert_eq!(phase(&app, "db"), Some(Phase::Active));
         // Closing the other pane of a tab never leaves the console alone in it.
         app.new_tab();
-        let _ = app.update(Message::Tunnel(Msg::ShowConsole("db".into())));
+        let _ = app.update(Message::Tunnel(Msg::Console("db".into())));
         let other = app
             .tab()
             .panes
@@ -1298,5 +1539,192 @@ esac
             Some(Phase::Failed(Reason::NotStarted(_)))
         ));
         assert_eq!(app.tab().panes.len(), 1);
+    }
+
+    // The ways to the tunnels: the header pill, the list, the palette, the menu, the console's
+    // bar and keys, and the question before quitting.
+
+    use iced::keyboard::key::Named;
+    use iced::keyboard::{Key, Modifiers};
+
+    use crate::palette_entries::{self, Command};
+    use crate::tunnel_list::Shown;
+    use crate::{menu, policy, tabmenu, titlebar};
+
+    fn press(app: &mut App, key: Key, text: Option<&str>) {
+        let _ = app.update(test_env::key_press(key, Modifiers::empty(), text));
+    }
+
+    fn palette_ids(app: &App) -> Vec<String> {
+        palette_entries::build(&app.palette_snapshot())
+            .into_iter()
+            .filter(|entry| entry.kind == palette_entries::Kind::Tunnel)
+            .map(|entry| entry.id)
+            .collect()
+    }
+
+    #[test]
+    fn the_header_pill_opens_the_list_whose_buttons_start_and_stop() {
+        let dir = TempDir::new();
+        let mut app = app_with(
+            &dir,
+            vec![
+                tunnel("db", Kind::Remote, "web1", 8080),
+                tunnel("proxy", Kind::Socks, "web2", free_port()),
+            ],
+        );
+        let pill = app.tunnel_pill().unwrap();
+        assert_eq!((pill.active, pill.total, pill.alert), (0, 2, false));
+        let _ = app.update(Message::Title(titlebar::Event::OpenTunnels));
+        assert!(app.w.tunnel_list.is_some());
+        let rows = app.tunnel_rows(None);
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|row| row.shown == Shown::Stopped && row.startable && !row.orphan));
+        // Start closes the list: the console with a possible login is in view.
+        let _ = app.update(Message::Tunnel(Msg::Start("db".into())));
+        assert!(app.w.tunnel_list.is_none());
+        assert!(app.focused().is_tunnel());
+        assert!(until_active(&mut app, "db"));
+        assert_eq!(app.tunnel_pill().unwrap().active, 1);
+        let _ = app.update(Message::Title(titlebar::Event::OpenTunnels));
+        let rows = app.tunnel_rows(None);
+        assert_eq!(rows[0].shown, Shown::Active);
+        assert!(rows[0].console);
+        // Stop keeps the list open; Escape closes it.
+        let _ = app.update(Message::Tunnel(Msg::Stop("db".into())));
+        assert!(app.w.tunnel_list.is_some());
+        assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
+        press(&mut app, Key::Named(Named::Escape), None);
+        assert!(app.w.tunnel_list.is_none());
+        // A running tunnel taken out of the settings is listed as such, with Stop only.
+        start(&mut app, "proxy");
+        app.settings
+            .tunnels
+            .list
+            .retain(|tunnel| tunnel.name != "proxy");
+        let rows = app.tunnel_rows(None);
+        let orphan = rows.iter().find(|row| row.name == "proxy").unwrap();
+        assert!(orphan.orphan);
+        // The filter by host.
+        let rows = app.tunnel_rows(Some("WEB1"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "db");
+    }
+
+    #[test]
+    fn the_palette_starts_and_stops_tunnels_and_the_menu_opens_their_list() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        assert_eq!(palette_ids(&app), ["tunnels", "tunnel:start:db"]);
+        let _ = app.run_command(Command::TunnelStart("db".into()));
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+        assert_eq!(palette_ids(&app), ["tunnels", "tunnel:stop:db"]);
+        let _ = app.run_command(Command::TunnelStop("db".into()));
+        assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
+        let _ = app.run_command(Command::Tunnels);
+        assert!(app.w.tunnel_list.as_ref().unwrap().host.is_none());
+        let _ = app.update(Message::Tunnel(Msg::Close));
+        assert!(app.w.tunnel_list.is_none());
+        // The context menu: "SSH tunnels…" for a pane.
+        let id = app.focused().id;
+        assert_eq!(app.tunnel_menu_entry(id), Some(id));
+        let _ = app.update(Message::Menu(menu::Message::Tunnels(id)));
+        assert!(app.w.tunnel_list.is_some());
+    }
+
+    #[test]
+    fn a_policy_without_tunnels_hides_every_way_to_them() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        policy::set_policy_for_test(policy::Policy::strictest());
+        assert!(app.tunnel_pill().is_none());
+        assert!(palette_ids(&app).is_empty());
+        assert_eq!(app.tunnel_menu_entry(app.focused().id), None);
+        let rows = app.tunnel_rows(None);
+        assert!(!rows[0].startable);
+        assert!(rows[0].reason.as_deref().unwrap().contains("policy"));
+        start(&mut app, "db");
+        assert!(matches!(
+            phase(&app, "db"),
+            Some(Phase::Failed(Reason::Refused(_)))
+        ));
+        assert_eq!(app.tab().panes.len(), 1);
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn a_failed_console_shows_it_ended_and_r_starts_the_tunnel_again() {
+        let dir = TempDir::new();
+        let mut app = app_with(
+            &dir,
+            vec![tunnel("a", Kind::Socks, "auth-fail", free_port())],
+        );
+        start(&mut app, "a");
+        let id = console(&app, "a");
+        deliver_end(&mut app, id, "Permission denied");
+        assert!(!app.pane_by_id(id).unwrap().status.is_running());
+        assert_eq!(app.focused().id, id);
+        press(&mut app, Key::Character("r".into()), Some("r"));
+        let again = console(&app, "a");
+        assert_ne!(again, id);
+        assert!(app.locate(id).is_none(), "the old console is gone");
+        deliver_end(&mut app, again, "Permission denied");
+        // Enter closes the console; the tunnel is forgotten.
+        assert_eq!(app.focused().id, again);
+        press(&mut app, Key::Named(Named::Enter), None);
+        assert!(app.locate(again).is_none());
+        assert_eq!(phase(&app, "a"), None);
+        assert_eq!(app.tab().panes.len(), 1);
+    }
+
+    #[test]
+    fn quitting_with_running_tunnels_asks_once_and_stops_them() {
+        let dir = TempDir::new();
+        let mut app = app_with(
+            &dir,
+            vec![
+                tunnel("one", Kind::Remote, "web1", 8080),
+                tunnel("two", Kind::Remote, "web2", 8081),
+            ],
+        );
+        start(&mut app, "one");
+        start(&mut app, "two");
+        assert!(until_active(&mut app, "one") && until_active(&mut app, "two"));
+        let pid = app
+            .tunnel_pane(console(&app, "one"))
+            .and_then(|pane| pane.session.child_pid())
+            .unwrap();
+        let _ = app.request_close_window();
+        assert_eq!(
+            app.w
+                .pending_close
+                .as_ref()
+                .map(|pending| pending.why.clone()),
+            Some(tabmenu::CloseWhy::Tunnels(2))
+        );
+        // Cancel: everything runs on.
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert!(app.w.pending_close.is_none());
+        assert_eq!(app.tunnels.running(), 2);
+        // Closing the last tab asks too.
+        let _ = app.close_tab(0);
+        assert!(matches!(
+            app.w.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Tunnels(2))
+        ));
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert_eq!(app.w.tabs.len(), 1);
+        // "Quit Patina": the tunnels stop with it.
+        let _ = app.request_close_window();
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
+        assert!(app.tunnels.quit_confirmed);
+        assert_eq!(app.tunnels.running(), 0);
+        let pid = libc::pid_t::try_from(pid).unwrap();
+        assert!(wait_until(|| {
+            // SAFETY: signal 0 sends nothing; it only checks whether the process exists.
+            unsafe { libc::kill(pid, 0) != 0 }
+        }));
     }
 }
