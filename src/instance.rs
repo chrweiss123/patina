@@ -208,17 +208,22 @@ pub enum Cli {
     CheckPlugin(std::path::PathBuf),
     /// `--check-plugin` without a file.
     MissingFile,
+    /// `--check-policy [file]`: check the system policy (or a draft of one) and print what
+    /// applies (no window).
+    CheckPolicy(Option<std::path::PathBuf>),
 }
 
 /// The help of `patina --help`.
 pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n\
        patina --check-plugin <file>\n\
+       patina --check-policy [file]\n\
 \n\
   (no option)            open a window (in the running Patina, if there is one)\n\
   --toggle               show or hide the dropdown window\n\
   --new-instance         start a Patina of its own instead\n\
   --no-plugins           start a Patina of its own without plugins (safe mode)\n\
   --check-plugin <file>  check a .patina-plugin file and print a report\n\
+  --check-policy [file]  check the system policy (or a draft file) and print what applies\n\
   --version, -V          print the version\n\
   --help, -h             print this help\n";
 
@@ -238,6 +243,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Cli {
                     None => Cli::MissingFile,
                 }
             }
+            Some("--check-policy") => return Cli::CheckPolicy(args.next().map(Into::into)),
             Some("--toggle") => toggle = true,
             Some("--new-instance") => new_instance = true,
             Some("--no-plugins") => no_plugins = true,
@@ -757,6 +763,11 @@ mod tests {
             Cli::CheckPlugin("x.patina-plugin".into())
         );
         assert_eq!(args(&["--check-plugin"]), Cli::MissingFile);
+        assert_eq!(args(&["--check-policy"]), Cli::CheckPolicy(None));
+        assert_eq!(
+            args(&["--toggle", "--check-policy", "draft.toml", "--version"]),
+            Cli::CheckPolicy(Some("draft.toml".into()))
+        );
     }
 
     #[test]

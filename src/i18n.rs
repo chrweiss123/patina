@@ -507,6 +507,7 @@ pub(crate) mod tests {
             include_str!("done_notice.rs"),
             include_str!("toast.rs"),
             include_str!("policy.rs"),
+            include_str!("settings_policy.rs"),
         ] {
             assert_translated(source);
         }

@@ -592,10 +592,6 @@ pub fn switch_bare<'a, M: 'a>(on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> E
 }
 
 /// A switch that cannot be changed (the system policy holds it): greyed out, shows `on`.
-#[allow(
-    dead_code,
-    reason = "used by the policy controls of the settings (stage B2, Part A)"
-)]
 pub fn switch_locked<'a, M: 'a>(on: bool) -> Element<'a, M> {
     toggler(on)
         .size(dim::scaled(20.0))

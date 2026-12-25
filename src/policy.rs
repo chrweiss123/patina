@@ -68,6 +68,24 @@ pub struct AllowedPlugin {
 }
 
 impl AllowedPlugin {
+    /// How the Policy page names the entry: the name, the end of the key, or both.
+    fn shown(&self) -> String {
+        let key = self.key.as_deref().map(|key| {
+            let start = key
+                .char_indices()
+                .rev()
+                .nth(7)
+                .map_or(0, |(index, _)| index);
+            fill(tr("key …{key}"), &[("key", &key[start..])])
+        });
+        match (&self.name, key) {
+            (Some(name), Some(key)) => format!("{name} ({key})"),
+            (Some(name), None) => name.clone(),
+            (None, Some(key)) => key,
+            (None, None) => String::new(),
+        }
+    }
+
     /// `key`: the plugin's verified signing key line (`None`: unsigned).
     fn matches(&self, name: &str, key: Option<&str>) -> bool {
         (self.name.is_some() || self.key.is_some())
@@ -95,6 +113,15 @@ pub enum Server {
 }
 
 impl Server {
+    /// As an administrator writes it.
+    fn shown(&self) -> String {
+        match self {
+            Server::Exact(entry) => entry.id(),
+            Server::Below { suffix, port: 443 } => format!("*.{suffix}"),
+            Server::Below { suffix, port } => format!("*.{suffix}:{port}"),
+        }
+    }
+
     fn allows(&self, host: &str, port: u16) -> bool {
         match self {
             Server::Exact(entry) => entry.name == host && entry.port == port,
@@ -215,13 +242,11 @@ impl Policy {
     }
 
     /// Rules may run a command without asking (if the user allows it too).
-    #[allow(dead_code, reason = "used by the rule engine (Part A)")]
     pub fn automatic_allowed(&self) -> bool {
         self.automatic
     }
 
     /// Plugins may suggest rules, and rules that came from a plugin run.
-    #[allow(dead_code, reason = "used by the rule engine and its editor (Part A)")]
     pub fn plugin_rules_allowed(&self) -> bool {
         self.plugin_rules
     }
@@ -237,7 +262,6 @@ impl Policy {
     }
 
     /// Whether the policy holds `setting` (the settings show it greyed out).
-    #[allow(dead_code, reason = "used by the settings pages (stage B2, Part A)")]
     pub fn locked(&self, setting: Locked) -> bool {
         match setting {
             Locked::CheckUpdates => self.updates == Updates::Off,
@@ -245,6 +269,63 @@ impl Policy {
             Locked::Automatic => !self.automatic,
             Locked::PluginRules => !self.plugin_rules,
         }
+    }
+
+    /// What applies, as label and value (the Policy page, `patina --check-policy`).
+    pub fn summary(&self) -> Vec<(String, String)> {
+        let allowed = |on: bool| {
+            if on {
+                tr("Allowed").to_owned()
+            } else {
+                tr("Not allowed").to_owned()
+            }
+        };
+        let plugins = match &self.plugins {
+            PluginAccess::All => allowed(true),
+            PluginAccess::Off => allowed(false),
+            PluginAccess::Listed(list) if list.is_empty() => tr("None").to_owned(),
+            PluginAccess::Listed(list) => {
+                let names: Vec<String> = list.iter().map(AllowedPlugin::shown).collect();
+                fill(tr("Only these: {list}"), &[("list", &names.join(", "))])
+            }
+        };
+        let rights = if self.denied_rights.is_empty() {
+            tr("None").to_owned()
+        } else {
+            let labels: Vec<&str> = self
+                .denied_rights
+                .iter()
+                .map(|right| right.label())
+                .collect();
+            labels.join(", ")
+        };
+        let servers = match &self.servers {
+            None => tr("Any server you approve").to_owned(),
+            Some(list) if list.is_empty() => tr("None").to_owned(),
+            Some(list) => {
+                let names: Vec<String> = list.iter().map(Server::shown).collect();
+                names.join(", ")
+            }
+        };
+        let updates = match self.updates {
+            Updates::Auto => tr("Checked and installed by Patina"),
+            Updates::Notice => tr("Shown; your administrator installs them"),
+            Updates::Off => tr("Not checked"),
+        };
+        vec![
+            (tr("Plugins").to_owned(), plugins),
+            (tr("Plugin rights never granted").to_owned(), rights),
+            (tr("Servers plugins may reach").to_owned(), servers),
+            (
+                tr("Run rule commands without asking").to_owned(),
+                allowed(self.automatic_allowed()),
+            ),
+            (
+                tr("Rules suggested by plugins").to_owned(),
+                allowed(self.plugin_rules_allowed()),
+            ),
+            (tr("Updates").to_owned(), updates.to_owned()),
+        ]
     }
 }
 
@@ -276,10 +357,6 @@ pub enum Problem {
 
 impl Problem {
     /// One line for the Policy page and `patina --check-policy`.
-    #[allow(
-        dead_code,
-        reason = "shown by the Policy page and --check-policy (stage B2)"
-    )]
     pub fn text(&self) -> String {
         let number = |line: &usize| line.to_string();
         match self {
@@ -799,7 +876,6 @@ impl Source<'static> {
 
 impl Source<'_> {
     /// The path of the file.
-    #[cfg(test)]
     pub(crate) fn path(&self) -> std::path::PathBuf {
         self.root.join(FOLDERS[0]).join(FOLDERS[1]).join(FILE)
     }
@@ -1044,6 +1120,112 @@ pub fn log_line() -> String {
             why.id()
         ),
     }
+}
+
+// ---------------------------------------------------------------------------
+// patina --check-policy
+// ---------------------------------------------------------------------------
+
+/// `patina --check-policy [FILE]`: prints what applies and every problem. Without `FILE` the
+/// system policy with its trust check; with `FILE` only that file's text (nothing is applied).
+/// The exit code: 0 for no policy or one without problems, 1 for a file that is ignored, cannot
+/// be used or has problems, 2 for a `FILE` that cannot be read.
+pub fn check_cli(file: Option<&Path>) -> i32 {
+    let (report, code) = match file {
+        None => check_report(&Source::system()),
+        Some(file) => check_draft(file),
+    };
+    print!("{report}");
+    code
+}
+
+/// The summary lines and the problems for the report.
+fn report_details(policy: &Policy, problems: &[Problem]) -> String {
+    let mut out = String::new();
+    for (label, value) in policy.summary() {
+        out += &format!("  {label}: {value}\n");
+    }
+    if !problems.is_empty() {
+        out += tr("Problems:");
+        out += "\n";
+        for problem in problems {
+            out += &format!("  {}\n", problem.text());
+        }
+    }
+    out
+}
+
+/// The report on the policy of `source` and the exit code.
+pub(crate) fn check_report(source: &Source<'_>) -> (String, i32) {
+    let loaded = load(source);
+    let mut out = fill(
+        tr("System policy: {path}"),
+        &[("path", &source.path().display().to_string())],
+    );
+    out += "\n";
+    let (status, code) = match &loaded.status {
+        Status::Absent => (tr("none, nothing is restricted").to_owned(), 0),
+        Status::Active { problems } => {
+            (tr("in effect").to_owned(), i32::from(!problems.is_empty()))
+        }
+        Status::Ignored(why) => (
+            fill(tr("ignored: {reason}"), &[("reason", why.reason())]),
+            1,
+        ),
+        Status::Strictest(why) => (
+            fill(
+                tr("strictest settings: {reason}"),
+                &[("reason", &why.reason())],
+            ),
+            1,
+        ),
+    };
+    out += &fill(tr("Status: {status}"), &[("status", &status)]);
+    out += "\n";
+    match &loaded.status {
+        Status::Active { problems } => out += &report_details(&loaded.policy, problems),
+        Status::Strictest(_) => out += &report_details(&loaded.policy, &[]),
+        Status::Absent | Status::Ignored(_) => {}
+    }
+    (out, code)
+}
+
+/// The report on the text of `file` (its owner and folders are not checked, nothing applies).
+fn check_draft(file: &Path) -> (String, i32) {
+    let mut out = fill(
+        tr("File: {path} (only its text is checked: not its owner, and nothing is applied)"),
+        &[("path", &file.display().to_string())],
+    );
+    out += "\n";
+    let text = match crate::config::read_bounded(file, MAX_FILE) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            out += &fill(
+                tr("Status: {status}"),
+                &[("status", tr("the file does not exist"))],
+            );
+            out += "\n";
+            return (out, 2);
+        }
+        Err(error) => {
+            out += &fill(tr("Status: {status}"), &[("status", &error.to_string())]);
+            out += "\n";
+            return (out, 2);
+        }
+    };
+    let parsed = parse(&text);
+    let status = match parsed.broken {
+        Some(line) => fill(
+            tr("strictest settings: {reason}"),
+            &[("reason", &Unusable::Line(line).reason())],
+        ),
+        None => tr("in effect").to_owned(),
+    };
+    out += &fill(tr("Status: {status}"), &[("status", &status)]);
+    out += "\n";
+    out += &report_details(&parsed.policy, &parsed.problems);
+    let code = i32::from(parsed.broken.is_some() || !parsed.problems.is_empty());
+    (out, code)
 }
 
 /// Tests: `loaded` is this thread's policy from now on (leaked; tests only). Per thread, so
@@ -1698,6 +1880,116 @@ mod tests {
                 Status::Strictest(Unusable::PermissionDenied)
             );
         }
+    }
+
+    #[test]
+    fn the_summary_names_what_applies() {
+        let open = Policy::unrestricted().summary();
+        assert_eq!(
+            open,
+            [
+                ("Plugins".to_owned(), "Allowed".to_owned()),
+                ("Plugin rights never granted".to_owned(), "None".to_owned()),
+                (
+                    "Servers plugins may reach".to_owned(),
+                    "Any server you approve".to_owned()
+                ),
+                (
+                    "Run rule commands without asking".to_owned(),
+                    "Allowed".to_owned()
+                ),
+                (
+                    "Rules suggested by plugins".to_owned(),
+                    "Allowed".to_owned()
+                ),
+                (
+                    "Updates".to_owned(),
+                    "Checked and installed by Patina".to_owned()
+                ),
+            ]
+        );
+        let policy = policy_of(&format!(
+            "[plugins]\ndeny_rights = [\"network\"]\nallowed_servers = [\"a.example:8443\", \"*.corp.example\"]\n\
+             [updates]\nmode = \"notice\"\n[[allowed_plugin]]\nname = \"demo\"\n[[allowed_plugin]]\nname = \"x\"\nkey = \"{KEY_A}\"\n"
+        ));
+        let values: Vec<String> = policy
+            .summary()
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(values[0], "Only these: demo, x (key …u70pmE91)");
+        assert_eq!(values[1], "Network access");
+        assert_eq!(values[2], "a.example:8443, *.corp.example");
+        assert_eq!(values[5], "Shown; your administrator installs them");
+        let values: Vec<String> = Policy::strictest()
+            .summary()
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(values[0], "Not allowed");
+        assert_eq!(values[2], "None");
+        assert_eq!(values[5], "Not checked");
+    }
+
+    #[test]
+    fn the_check_reports_what_applies_and_the_problems() {
+        let tmp = tree(b"[rules]\nallow_automatic = false\n");
+        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        assert_eq!(code, 0, "{report}");
+        assert!(report.contains("Status: in effect\n"), "{report}");
+        assert!(
+            report.contains("  Run rule commands without asking: Not allowed\n"),
+            "{report}"
+        );
+
+        let tmp = tree(b"[rules]\nallow_automatic = 0\n");
+        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        assert_eq!(code, 1);
+        assert!(
+            report.contains("Problems:\n  Line 2: invalid value for “allow_automatic”"),
+            "{report}"
+        );
+
+        let tmp = tree(b"what\n");
+        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        assert_eq!(code, 1);
+        assert!(
+            report.contains("Status: strictest settings: line 1 is not understood\n"),
+            "{report}"
+        );
+
+        let tmp = tree(b"");
+        set_mode(&file_of(&tmp), 0o666);
+        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        assert_eq!(code, 1);
+        assert!(
+            report.contains("ignored: users other than root"),
+            "{report}"
+        );
+        assert!(!report.contains("Plugins:"), "nothing applies: {report}");
+
+        fs::remove_file(file_of(&tmp)).unwrap();
+        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        assert_eq!(code, 0);
+        assert!(report.starts_with(&format!(
+            "System policy: {}\nStatus: none",
+            file_of(&tmp).display()
+        )));
+    }
+
+    #[test]
+    fn a_file_given_on_the_command_line_is_only_parsed() {
+        let tmp = TempDir::new();
+        let file = tmp.0.join("draft.toml");
+        // Group-writable: a draft is checked all the same (its owner does not count here).
+        fs::write(&file, "[updates]\nmode = \"off\"\n").unwrap();
+        set_mode(&file, 0o664);
+        let (report, code) = check_draft(&file);
+        assert_eq!(code, 0, "{report}");
+        assert!(report.contains("  Updates: Not checked\n"), "{report}");
+        fs::write(&file, "[updates]\nmode = \"never\"\n").unwrap();
+        assert_eq!(check_draft(&file).1, 1);
+        assert_eq!(check_draft(&tmp.0.join("missing.toml")).1, 2);
     }
 
     #[test]

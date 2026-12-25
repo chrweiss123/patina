@@ -103,6 +103,7 @@ mod settings_layouts;
 mod settings_meter;
 mod settings_pages;
 mod settings_plugins;
+mod settings_policy;
 mod settings_profiles;
 mod settings_selections;
 mod settings_snippets;
@@ -312,6 +313,8 @@ fn main() -> iced::Result {
             eprintln!("patina: --check-plugin needs a file (see patina --help)");
             std::process::exit(2);
         }
+        // For administrators; reads the policy (or the draft), changes nothing.
+        instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
         instance::Cli::Run {
             toggle,
             new_instance,
