@@ -67,3 +67,20 @@ loopback_only = false                         # true: listen on 127.0.0.1 or ::1
 
 More in [Plugins](plugins.md#plugin-repositories) and
 [SSH tunnels](tunnels.md#system-policy).
+
+## Evidence logs
+
+```toml
+[recording]
+enabled = true        # false: no evidence logs can be started (by hand or automatically)
+```
+
+- With `enabled = false` the context menu and the command palette offer no
+  "Start evidence log", Ctrl+Shift+Alt+L only says that the policy turned
+  evidence logs off, and no log starts automatically ("Start automatically for
+  hosts" shows "Set by the system policy"). Logs written before stay where they
+  are, and users can still search, read and export them.
+- A value that is not understood counts as `false`. The policy can only switch
+  evidence logs off, never force them on.
+
+More in [Evidence log](evidence-log.md).

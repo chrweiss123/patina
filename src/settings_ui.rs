@@ -2403,6 +2403,30 @@ mod tests {
     }
 
     #[test]
+    fn the_evidence_log_folder_and_retention_are_behind_advanced() {
+        let keymap = Keymap::default();
+        let mut state = state();
+        let settings = shown_with_an_item(&mut state, Category::Terminal, &Settings::default());
+        state.advanced.insert(Category::Terminal);
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let advanced = |label: &str| {
+            recorded
+                .iter()
+                .find(|seen| seen.label == label)
+                .map(|seen| seen.advanced)
+        };
+        assert_eq!(advanced("Folder for evidence logs"), Some(true));
+        assert_eq!(advanced("Delete evidence logs after"), Some(true));
+        assert_eq!(advanced("Saved evidence logs"), Some(false));
+        assert_eq!(advanced("Start automatically for hosts"), Some(false));
+        let mut changed = Settings::default();
+        changed.recording.folder = "/data/logs".into();
+        changed.recording.keep_days = 30;
+        assert_eq!(settings_pages::terminal_changed(&changed), 2);
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
     fn the_advanced_headers_count_the_options_that_differ_from_the_default() {
         let default = Settings::default();
         assert_eq!(settings_pages::general_changed(&default), 0);

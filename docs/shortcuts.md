@@ -27,6 +27,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Shift+Alt+Up / Down     | Jump to the previous / next failed command     | `prev_failed_prompt`, `next_failed_prompt` |
 | Ctrl+Shift+K            | Set or remove a [bookmark](recording.md#bookmarks-and-the-scrollback) | `toggle_bookmark` |
 | Alt+PageUp / PageDown   | Jump to the previous / next bookmark           | `prev_bookmark`, `next_bookmark` |
+| Ctrl+Shift+Alt+L        | Start or stop the [evidence log](evidence-log.md) of the pane | `toggle_evidence_log` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |

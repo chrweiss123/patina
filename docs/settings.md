@@ -32,8 +32,12 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](user-host.md)) |
 | Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](images.md)) |
 | Terminal           | Also in ssh panes      | off / on (only with images on)                      |
-| Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](recording.md)) |
-| Terminal           | Delete recordings after | off / 1 to 365 days (off; see [Recording output](recording.md)) |
+| Terminal           | Saved evidence logs    | button "Show evidence logs…": search, read and export (see [Evidence log](evidence-log.md)) |
+| Terminal           | Start automatically for hosts | empty (never); host patterns separated by commas, as for live hosts |
+| Terminal           | Redact by default      | tokens and passwords; also IP addresses, host names, user names, e-mail addresses, own patterns (see [Redaction](evidence-log.md#redaction)) |
+| Terminal           | Own patterns           | empty; regular expressions, one per line, at most 16 |
+| Terminal           | Folder for evidence logs | in "Advanced": empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path |
+| Terminal           | Delete evidence logs after | in "Advanced": off / 1 to 365 days |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](profiles.md)) |
 | Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter; show in: host names, host lists or groups, profiles, local panes (see [Snippets](snippets.md)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
