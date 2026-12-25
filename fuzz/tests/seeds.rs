@@ -255,3 +255,13 @@ fn plugin_index() {
 fn plugin_settings() {
     run("plugin_settings", patina_fuzz::plugin_settings);
 }
+
+#[test]
+fn evidence_log() {
+    run("evidence_log", patina_fuzz::evidence_log);
+}
+
+#[test]
+fn redact() {
+    run("redact", patina_fuzz::redact);
+}

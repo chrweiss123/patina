@@ -1,0 +1,8 @@
+Last login: today
+ÿð[1;32mdeploy@web-1[0m:~$ ñls -laÿ
+òtotal 8
+file one
+öfile twoÿóðdeploy@web-1:~$ ñfalse
+òôõöþðdeploy@web-1:~$ ñsudo -k ls
+ò[sudo] password for deploy: ÿhunter2
+ó

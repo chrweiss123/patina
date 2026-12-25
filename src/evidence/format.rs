@@ -308,9 +308,10 @@ fn civil_seconds(text: &str) -> Option<u64> {
     crate::clock::unix_from_civil(year, month, day, hour, minute, second)
 }
 
-/// The text of a record as the reader keeps it: at most [`MAX_RECORD_TEXT`] bytes.
+/// The text of a record as the reader keeps it: cleaned as the writer cleans it (a file
+/// changed by hand may hold anything), at most [`MAX_RECORD_TEXT`] bytes.
 fn kept(text: &str) -> String {
-    crate::cleantext::cut_bytes(text, MAX_RECORD_TEXT).to_owned()
+    crate::cleantext::cut_bytes(&clean_text(text), MAX_RECORD_TEXT).to_owned()
 }
 
 /// One record line (`<stamp> <kind>[ <text>]`), or `None` if it is none. A `>` line comes
@@ -373,14 +374,9 @@ fn parse_record(line: &str) -> Option<(Record, bool)> {
                 "pane" => ContextKey::Pane,
                 _ => return None,
             };
-            if value.is_empty() {
-                return None;
-            }
-            Record::Context {
-                at,
-                key,
-                value: kept(value),
-            }
+            // Cleaned as the framer cleans a context value; an empty one is no record.
+            let value = super::clean_value(value)?;
+            Record::Context { at, key, value }
         }
         _ => return None,
     };
@@ -486,13 +482,13 @@ fn parse_legacy(text: &str) -> Log {
         if let Some(reason) = line.strip_prefix("# Recording stopped early: ") {
             log.records.push(Record::Note {
                 at,
-                text: kept(&(NOTE_STOPPED.to_owned() + &clean_text(reason))),
+                text: kept(&(NOTE_STOPPED.to_owned() + reason)),
             });
             continue;
         }
         log.records.push(Record::Output {
             at,
-            text: kept(&clean_text(line)),
+            text: kept(line),
         });
     }
     log
@@ -961,6 +957,29 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        // A file changed by hand: texts are cleaned as the writer cleans them.
+        assert_eq!(
+            parse_record("2026-12-25T10:00:01.123Z | a\u{1b}[31mb\u{202e}c\td"),
+            Some((
+                Record::Output {
+                    at: AT,
+                    text: "a[31mbc\td".into()
+                },
+                false
+            ))
+        );
+        assert_eq!(
+            parse_record("2026-12-25T10:00:01.123Z @ host  db\u{7}-1 "),
+            Some((
+                Record::Context {
+                    at: AT,
+                    key: ContextKey::Host,
+                    value: "db-1".into()
+                },
+                false
+            ))
+        );
+        assert_eq!(parse_record("2026-12-25T10:00:01.123Z @ host \u{7}"), None);
     }
 
     #[test]
