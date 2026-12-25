@@ -515,6 +515,7 @@ pub(crate) mod tests {
             include_str!("settings_rules.rs"),
             include_str!("rule_form.rs"),
             include_str!("rulelog.rs"),
+            include_str!("rules_editor_app.rs"),
         ] {
             assert_translated(source);
         }

@@ -10,7 +10,7 @@ part of Patina's build):
 | Folder            | What it is |
 |-------------------|------------|
 | `sdk/`            | `patina-plugin-sdk` 0.3: the request and answer types (API 1 and 2) and the `patina_plugin!` macro |
-| `hosts-list/`     | a host source: three hosts for quick connect (right `hosts`) |
+| `hosts-list/`     | a host source: three hosts for quick connect, and a suggested rule for them (API 2; rights `hosts`, `rule.suggest`) |
 | `send-selection/` | a palette command that types the selection into the next pane (rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
 | `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel (API 2; rights `network`, `channel.publish`) |
 | `alarm-hint/`     | reads that channel: a hint in the header and the hosts with alarms in quick connect (API 2; rights `channel.read`, `status`, `hosts`) |
@@ -118,7 +118,7 @@ API 2 adds these (an `api = 1` manifest with any of them is refused):
 
 ```toml
 api = 2
-rights = ["network", "channel.publish", "channel.read", "status"]
+rights = ["network", "channel.publish", "channel.read", "status"]   # also "rule.events", "rule.suggest"
 refresh_interval = 60                     # optional: 0, or a refresh call every 30 to 86400 s
 reads = ["alarm-feed.alarms"]             # channels of other plugins (at most 4); needs "channel.read"
 
@@ -156,6 +156,7 @@ else (`host`, `content-length`, `content-type`, `cookie`, `user-agent`,
 | `channel.publish` | API 2: publish JSON in its own channels for other plugins |
 | `channel.read` | API 2: the channels of other plugins it lists in `reads` that the user approved |
 | `rule.events` | API 2: events of the user's rules whose action names the plugin |
+| `rule.suggest` | API 2: suggest rules (at most 8); the user accepts each one, and they never run without asking |
 
 `files` and `programs` may appear in a manifest but are always refused in this
 version. `screen.read`, `pane.send`, `rule.events` and every server start switched off at
@@ -175,7 +176,7 @@ Patina sends one request and reads one answer:
 ```
 
 `call` is `command`, `hosts`, `snippets` (once after loading) or `status`,
-with API 2 also `refresh` and `fetched` (below); `api` is the manifest's;
+with API 2 also `refresh`, `fetched`, `rule_event` and `rules` (below); `api` is the manifest's;
 `lang` is `en` or `de`. `pane`, `screen` and `selection` are only there in
 command calls of a plugin with `screen.read`. Answers (unknown fields are
 ignored):
@@ -289,6 +290,44 @@ but only for a channel the plugin may read (its own or an approved one from
 hint: `send`, `publish` and `fetch` are refused. A plugin gets one event at a
 time and at most 10 a minute; `api` in this request is 1, it carries no
 channels.
+
+### Suggesting rules (API 2)
+
+A plugin with the right `rule.suggest` gets the `rules` call once after
+loading (and when the right is switched on). It answers with up to 8 rules in
+the keys of Patina's `rules.toml` (the SDK has `RuleSuggestion`):
+
+```json
+{"rules":[{"id":"disk-full",
+  "name":"Disk full: suggest df -h", "name_de":"Platte voll: df -h vorschlagen",
+  "description":"When a command reports a full disk, put df -h into the input line.",
+  "trigger":"output", "pattern":"No space left on device",
+  "panes":"ssh", "hosts":["*.example.org"],
+  "action":"suggest", "command":"df -h"}]}
+```
+
+- `id`: unique for the plugin, `[a-z0-9][a-z0-9-]{0,39}`.
+- `name` (at most 60 characters), `description` (one line): what the user sees;
+  `name_de`, `description_de` optional.
+- `trigger`: `output` (`pattern`, `regex`, `ignore_case`, `exit`,
+  `command_match`), `command_end` (`exit`: `N`, `!=N` or `N-M`;
+  `command_match`), `connection` (`event`: `opened`, `closed`, `failed`) or
+  `channel` (`channel`: one of the plugin's own channels or one from `reads`;
+  `pattern`).
+- Scope, optional: `panes` (`all`, `local`, `ssh`), `hosts`, `groups`.
+- `action`: `notice` (`message`), `mark` (`mark`: `block`, `pane`, `tab`),
+  `host_note`, `suggest` (`command` or `snippet`), `run` (`command`, run after
+  the user approves it) or `plugin` (calls the suggesting plugin itself; it
+  needs `rule.events`).
+
+What Patina does: the suggestions show up in Settings → Rules, where the user
+accepts (optionally after changing it) or dismisses each one; a notice tells
+about new ones. An accepted rule keeps the plugin as its origin. There is no
+key for `enabled`, `automatic`, `cooldown`, `origin` or `plugin`: an unknown
+key, or a rule Patina would not accept, drops that suggestion. A suggested rule
+never runs without asking; only the user can allow that later, for a rule
+whose command is on their allow list. An administrator's policy can turn rules
+from plugins off.
 
 ## The module (ABI)
 

@@ -46,8 +46,21 @@ pub struct RuleStat {
     pub last: Option<u64>,
 }
 
+/// A rule a plugin suggests (see `rules_suggest.rs`), not accepted or dismissed yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offered {
+    /// The plugin's name and title.
+    pub plugin: String,
+    pub title: String,
+    pub id: String,
+    /// The rule as it would be accepted (named in the user's language).
+    pub rule: Spec,
+    /// One line, cleaned; may be empty.
+    pub description: String,
+}
+
 /// What the application shows on the page.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     /// By rule name.
     pub stats: HashMap<String, RuleStat>,
@@ -61,15 +74,25 @@ pub struct Snapshot {
     pub plugin_rules_locked: bool,
     /// Where the rules are saved, for people.
     pub file: String,
+    /// Rules plugins suggest (none while the policy forbids rules from plugins).
+    pub suggestions: Vec<Offered>,
 }
 
 /// What only the application can do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     /// Pause or resume automatic runs.
     SetPaused(bool),
     /// Forget the rule log (memory and files).
     ClearLog,
+    /// Accept suggestion `id` of `plugin`; `rule`: as the user changed it under "Review…".
+    Accept {
+        plugin: String,
+        id: String,
+        rule: Option<Box<Spec>>,
+    },
+    /// Do not offer suggestion `id` of `plugin` again.
+    Dismiss { plugin: String, id: String },
 }
 
 /// The result of a message of the page.
@@ -123,6 +146,10 @@ pub enum Msg {
     ClearLog,
     ClearLogConfirm,
     ClearLogCancel,
+    // Suggestions of plugins: (plugin, id).
+    Accept(String, String),
+    Review(String, String),
+    Dismiss(String, String),
 }
 
 /// The open form.
@@ -139,6 +166,8 @@ pub struct Editor {
     pub dry_without_block: bool,
     /// The form changed since the dry run.
     pub dry_stale: bool,
+    /// The plugin and id of the suggestion under review: Save accepts it.
+    pub suggestion: Option<(String, String)>,
 }
 
 impl Editor {
@@ -150,7 +179,12 @@ impl Editor {
             dry: None,
             dry_without_block: false,
             dry_stale: false,
+            suggestion: None,
         }
+    }
+
+    fn reviewing(&self) -> bool {
+        self.suggestion.is_some()
     }
 }
 
@@ -244,7 +278,23 @@ impl State {
         self.block = block;
     }
 
+    fn offered(&self, plugin: &str, id: &str) -> Option<&Offered> {
+        self.data
+            .suggestions
+            .iter()
+            .find(|offered| offered.plugin == plugin && offered.id == id)
+    }
+
     fn forget_vanished(&mut self, settings: &Settings) {
+        let withdrawn = self
+            .editor
+            .as_ref()
+            .and_then(|editor| editor.suggestion.as_ref())
+            .is_some_and(|(plugin, id)| self.offered(plugin, id).is_none());
+        if withdrawn {
+            self.editor = None;
+            self.note = Some(tr("The plugin no longer suggests this rule.").to_owned());
+        }
         let gone = |name: &str| !settings.rules.list.iter().any(|spec| spec.name == name);
         if self
             .editor
@@ -343,10 +393,11 @@ impl State {
             Msg::Plugin(text) => self.edit(|f| f.plugin = text),
             Msg::Cooldown(text) => self.edit(|f| f.cooldown = text),
             Msg::AllowAutomatic(on) => {
+                // A suggestion is accepted without automatic; the user may allow it later.
                 let possible = self
                     .editor
                     .as_ref()
-                    .is_some_and(|editor| editor.form.automatic_possible());
+                    .is_some_and(|editor| editor.form.automatic_possible() && !editor.reviewing());
                 // Never on while the policy forbids it or the command has placeholders.
                 if !on || (possible && !self.data.automatic_locked) {
                     self.edit(|f| f.automatic = on);
@@ -375,6 +426,21 @@ impl State {
                         return None;
                     }
                 };
+                if let Some((plugin, id)) = editor.suggestion.clone() {
+                    self.editor = None;
+                    if self.data.plugin_rules_locked {
+                        return None;
+                    }
+                    let rule = Spec {
+                        automatic: false,
+                        ..spec
+                    };
+                    return Some(Out::Request(Request::Accept {
+                        plugin,
+                        id,
+                        rule: Some(Box::new(rule)),
+                    }));
+                }
                 let original = editor.original.clone();
                 self.editor = None;
                 return Self::apply(settings, |rules| {
@@ -431,6 +497,31 @@ impl State {
             Msg::ClearLogConfirm => {
                 self.confirm_clear = false;
                 return Some(Out::Request(Request::ClearLog));
+            }
+            Msg::Accept(plugin, id) => {
+                if self.data.plugin_rules_locked || self.offered(&plugin, &id).is_none() {
+                    return None;
+                }
+                return Some(Out::Request(Request::Accept {
+                    plugin,
+                    id,
+                    rule: None,
+                }));
+            }
+            Msg::Review(plugin, id) => {
+                if self.data.plugin_rules_locked || list.len() >= MAX_RULES {
+                    return None;
+                }
+                let offered = self.offered(&plugin, &id)?;
+                let mut editor = Editor::new(None, Form::from_spec(&offered.rule));
+                editor.suggestion = Some((plugin, id));
+                self.confirm_delete = None;
+                self.note = None;
+                self.editor = Some(editor);
+            }
+            Msg::Dismiss(plugin, id) => {
+                self.offered(&plugin, &id)?;
+                return Some(Out::Request(Request::Dismiss { plugin, id }));
             }
         }
         None
@@ -510,12 +601,66 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     if let Some(note) = &state.note {
         intro.push(note_hint(note.clone()));
     }
-    page(vec![
+    let mut sections = vec![
         column(intro).spacing(dim::space_s()).into(),
         automatic_view(state, settings),
-        rules_view(state, settings),
-        log_view(state),
-    ])
+    ];
+    if !state.data.suggestions.is_empty() && !state.data.plugin_rules_locked {
+        sections.push(suggestions_view(state, settings));
+    }
+    sections.push(rules_view(state, settings));
+    sections.push(log_view(state));
+    page(sections)
+}
+
+fn suggestions_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let full = settings.rules.list.len() >= MAX_RULES;
+    let mut rows: Vec<Element<'a, Message>> = vec![muted(
+        tr("Nothing happens until you accept a rule. Accepted rules never run without asking.")
+            .to_owned(),
+    )];
+    for offered in &state.data.suggestions {
+        let head = row![
+            text(crate::cleantext::one_line_max(
+                &offered.rule.name,
+                crate::rules::MAX_NAME_CHARS
+            ))
+            .size(dim::font_ui()),
+            overlay::pill(
+                &fill(tr("Plugin: {name}"), &[("name", &offered.title)]),
+                PillKind::Copper,
+            ),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+        let mut name = column![head].spacing(dim::space_xxs());
+        if !offered.description.is_empty() {
+            name = name.push(muted(offered.description.clone()));
+        }
+        let key = || (offered.plugin.clone(), offered.id.clone());
+        let (plugin, id) = key();
+        let dismiss = msg(Msg::Dismiss(plugin, id));
+        let (plugin, id) = key();
+        let review = msg(Msg::Review(plugin, id));
+        let (plugin, id) = key();
+        let accept = msg(Msg::Accept(plugin, id));
+        let controls = row![
+            button_of(tr("Dismiss"), ButtonKind::Secondary, Some(dismiss)),
+            button_of(
+                tr("Review…"),
+                ButtonKind::Secondary,
+                (!full).then_some(review)
+            ),
+            button_of(tr("Accept"), ButtonKind::Copper, (!full).then_some(accept)),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+        rows.push(card_row(name, rule_form::summary(&offered.rule), controls));
+    }
+    section(
+        Some(tr("Suggested by plugins")),
+        vec![column(rows).spacing(dim::space_m()).into()],
+    )
 }
 
 fn automatic_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
@@ -989,6 +1134,17 @@ fn automatic_row<'a>(
     settings: &'a Settings,
     rows: &mut Vec<Element<'a, Message>>,
 ) {
+    if state.editor.as_ref().is_some_and(Editor::reviewing) {
+        rows.push(setting(
+            tr("May run without asking").to_owned(),
+            Some(
+                tr("A suggested rule is accepted without it; you can allow it afterwards.")
+                    .to_owned(),
+            ),
+            locked_switch(false),
+        ));
+        return;
+    }
     let (hint, control) = if state.data.automatic_locked {
         (policy_hint(), locked_switch(false))
     } else if !form.automatic_possible() {
@@ -1029,11 +1185,15 @@ fn editor_view<'a>(
 ) -> Element<'a, Message> {
     let form = &editor.form;
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
-    if let Origin::Plugin(plugin) = &form.origin {
-        rows.push(muted(fill(
+    match (&form.origin, &editor.suggestion) {
+        (_, Some(_)) => rows.push(muted(
+            tr("Change the rule as you like; “Accept” adds it to your rules.").to_owned(),
+        )),
+        (Origin::Plugin(plugin), None) => rows.push(muted(fill(
             tr("Suggested by the plugin “{plugin}”. The rule is yours now: change it as you like."),
             &[("plugin", plugin)],
-        )));
+        ))),
+        (Origin::User, None) => {}
     }
     rows.push(setting(
         tr("Name").to_owned(),
@@ -1071,13 +1231,22 @@ fn editor_view<'a>(
             button_of(tr("Dry run"), ButtonKind::Secondary, Some(msg(Msg::DryRun))),
             space::horizontal(),
             button_of(tr("Cancel"), ButtonKind::Secondary, Some(msg(Msg::Cancel))),
-            button_of(tr("Save"), ButtonKind::Copper, Some(msg(Msg::Save))),
+            button_of(
+                if editor.reviewing() {
+                    tr("Accept")
+                } else {
+                    tr("Save")
+                },
+                ButtonKind::Copper,
+                Some(msg(Msg::Save))
+            ),
         ]
         .spacing(dim::space_m())
         .align_y(Alignment::Center)
         .into(),
     );
     let title = match &editor.original {
+        None if editor.reviewing() => tr("Suggested rule").to_owned(),
         Some(name) => fill(
             tr("Rule “{name}”"),
             &[(
@@ -1475,8 +1644,88 @@ mod tests {
             state.update(Msg::DryRun, &settings);
             state.update(Msg::Pattern("err".into()), &settings);
             let _ = view(&state, &settings);
+            // Suggestions of plugins: the list and a review.
+            state.update(Msg::Cancel, &settings);
+            state.data.plugin_rules_locked = false;
+            state.data.suggestions = vec![offered("disk")];
+            let _ = view(&state, &settings);
+            state.update(Msg::Review("tips".into(), "disk".into()), &settings);
+            state.update(Msg::Action(ActionKind::Run), &settings);
+            let _ = view(&state, &settings);
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    fn offered(id: &str) -> Offered {
+        Offered {
+            plugin: "tips".into(),
+            title: "Tips".into(),
+            id: id.into(),
+            rule: Spec {
+                origin: Origin::Plugin("tips".into()),
+                ..rule("Disk full")
+            },
+            description: "Puts df -h into the input line.".into(),
+        }
+    }
+
+    #[test]
+    fn suggestions_go_to_the_application_and_never_allow_automatic() {
+        let settings = settings_with(vec![]);
+        let mut state = State::default();
+        state.open(&settings);
+        state.data.suggestions = vec![offered("disk")];
+        let accept = |plugin: &str, id: &str, rule: Option<Box<Spec>>| {
+            Some(Out::Request(Request::Accept {
+                plugin: plugin.into(),
+                id: id.into(),
+                rule,
+            }))
+        };
+        assert_eq!(
+            state.update(Msg::Accept("tips".into(), "disk".into()), &settings),
+            accept("tips", "disk", None)
+        );
+        assert_eq!(
+            state.update(Msg::Accept("tips".into(), "other".into()), &settings),
+            None,
+            "not offered"
+        );
+        assert_eq!(
+            state.update(Msg::Dismiss("tips".into(), "disk".into()), &settings),
+            Some(Out::Request(Request::Dismiss {
+                plugin: "tips".into(),
+                id: "disk".into()
+            }))
+        );
+        state.update(Msg::Review("tips".into(), "disk".into()), &settings);
+        state.update(Msg::Action(ActionKind::Run), &settings);
+        state.update(Msg::Command("df -h".into()), &settings);
+        state.update(Msg::Cooldown("60".into()), &settings);
+        state.update(Msg::AllowAutomatic(true), &settings);
+        assert!(!state.editor.as_ref().unwrap().form.automatic);
+        let Some(Out::Request(Request::Accept {
+            rule: Some(rule), ..
+        })) = state.update(Msg::Save, &settings)
+        else {
+            panic!("Save accepts the suggestion");
+        };
+        assert_eq!(rule.origin, Origin::Plugin("tips".into()));
+        assert!(!rule.automatic);
+        assert!(state.editor.is_none());
+        // Withdrawn while under review: the form goes, with a word.
+        state.update(Msg::Review("tips".into(), "disk".into()), &settings);
+        state.set_data(Snapshot::default(), &settings);
+        assert!(state.editor.is_none() && state.note.is_some());
+        // Locked by the policy: nothing goes out.
+        state.data.suggestions = vec![offered("disk")];
+        state.data.plugin_rules_locked = true;
+        assert_eq!(
+            state.update(Msg::Accept("tips".into(), "disk".into()), &settings),
+            None
+        );
+        state.update(Msg::Review("tips".into(), "disk".into()), &settings);
+        assert!(state.editor.is_none());
     }
 
     #[test]

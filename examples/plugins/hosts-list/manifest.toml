@@ -1,10 +1,11 @@
-# A host source: three hosts for quick connect. Needs only the right "hosts".
-api = 1
+# A host source: three hosts for quick connect, and one suggested rule for them.
+# Needs the rights "hosts" and "rule.suggest" (API 2).
+api = 2
 name = "hosts-list"
-version = "0.1.0"
+version = "0.2.0"
 title = "Example hosts"
 title_de = "Beispiel-Hosts"
 author = "Patina examples"
-description = "Adds three example hosts to quick connect (a fixed list; a real plugin could build it from an inventory file baked into it)."
-description_de = "Fügt der Schnellwahl drei Beispiel-Hosts hinzu (eine feste Liste; ein echtes Plugin könnte sie aus einem eingebauten Inventar erzeugen)."
-rights = ["hosts"]
+description = "Adds three example hosts to quick connect (a fixed list; a real plugin could build it from an inventory file baked into it) and suggests a rule for them."
+description_de = "Fügt der Schnellwahl drei Beispiel-Hosts hinzu (eine feste Liste; ein echtes Plugin könnte sie aus einem eingebauten Inventar erzeugen) und schlägt eine Regel für sie vor."
+rights = ["hosts", "rule.suggest"]

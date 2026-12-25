@@ -95,6 +95,7 @@ mod rulelog;
 mod rules;
 mod rules_app;
 mod rules_editor_app;
+mod rules_suggest;
 mod schemes;
 mod scrollback_io;
 mod search;

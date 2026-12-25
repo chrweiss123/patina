@@ -21,7 +21,9 @@
 //!
 //! API 2 adds HTTPS requests that Patina makes for the plugin ([`Fetch`], answered in a
 //! `fetched` call), a periodic `refresh` call and data channels between plugins
-//! ([`Response::publish`], [`Request::channel`]).
+//! ([`Response::publish`], [`Request::channel`]). Plugins can also take part in the user's rules:
+//! get their events (right `rule.events`) and suggest rules ([`RuleSuggestion`], right
+//! `rule.suggest`).
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -33,8 +35,10 @@ use serde::{Deserialize, Serialize};
 
 mod hidden;
 pub mod limits;
+mod rules;
 use hidden::hidden;
 pub use limits::*;
+pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
 /// Requests of API 1 are handled too.
@@ -186,6 +190,9 @@ pub enum Call<'a> {
     /// One of the user's rules hands the plugin an event (API 2, right `rule.events`); the
     /// answer may only show a status hint.
     RuleEvent(&'a RuleEvent),
+    /// Rules to suggest, asked for once after loading (API 2, right `rule.suggest`): answer
+    /// with [`Response::rules`].
+    Rules,
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -203,6 +210,7 @@ impl Request {
                 Some(event) => Call::RuleEvent(event),
                 None => Call::Other,
             },
+            "rules" => Call::Rules,
             _ => Call::Other,
         }
     }
@@ -374,6 +382,9 @@ pub struct Response {
     pub hosts: Option<Vec<Host>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippets: Option<Vec<Snippet>>,
+    /// Suggested rules (at most [`MAX_RULE_SUGGESTIONS`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<RuleSuggestion>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
     /// Shown to the user as the plugin's error (one line).
@@ -404,6 +415,14 @@ impl Response {
     pub fn snippets(snippets: Vec<Snippet>) -> Self {
         Self {
             snippets: Some(snippets),
+            ..Self::default()
+        }
+    }
+
+    /// Rules the user may accept (answer to the `rules` call).
+    pub fn rules(rules: Vec<RuleSuggestion>) -> Self {
+        Self {
+            rules: Some(rules),
             ..Self::default()
         }
     }
@@ -564,6 +583,10 @@ mod tests {
                 Response::publish("seen", serde_json::json!({"for": origin, "ok": ok}))
             }
             Call::RuleEvent(event) => Response::status(&event.rule, 5),
+            Call::Rules => Response::rules(vec![RuleSuggestion::on_command_end(
+                "failed", "Failed", "!=0",
+            )
+            .mark("block")]),
             Call::Status | Call::Other => Response::empty(),
         }
     }
@@ -585,6 +608,11 @@ mod tests {
         assert_eq!(
             run(r#"{"api":1,"call":"snippets","lang":"en"}"#),
             serde_json::json!({"snippets":[{"name":"Uptime","text":"uptime"}]})
+        );
+        assert_eq!(
+            run(r#"{"api":2,"call":"rules","lang":"en"}"#),
+            serde_json::json!({"rules":[{"id":"failed","name":"Failed","trigger":"command_end",
+                "exit":"!=0","action":"mark","mark":"block"}]})
         );
         assert_eq!(
             run(r#"{"api":1,"call":"something-new","lang":"en"}"#),

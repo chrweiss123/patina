@@ -713,6 +713,10 @@ fn right_hint(right: Right) -> Option<String> {
         Right::ChannelPublish => Some(
             tr("Kept in memory only; other plugins read it only where you allow it.").to_owned(),
         ),
+        Right::RuleSuggest => Some(
+            tr("Shown in Settings → Rules: you accept each one, and none runs without asking.")
+                .to_owned(),
+        ),
         _ => None,
     }
 }

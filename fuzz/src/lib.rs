@@ -90,6 +90,7 @@ mod patina {
     pub mod recorder;
     pub mod rule_form;
     pub mod rules;
+    pub mod rules_suggest;
     pub mod schemes;
     pub mod search;
     pub mod selection_text;

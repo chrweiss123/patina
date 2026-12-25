@@ -44,6 +44,10 @@ pub(crate) struct RulesState {
     pub(crate) runtime: Runtime,
     /// The rule log on disk (`rules.log`), shown on the Rules page.
     pub(crate) log_file: crate::rulelog::RuleLog,
+    /// The rule suggestions of plugins the user accepted or dismissed.
+    pub(crate) suggestions: crate::rules_suggest::Store,
+    /// Suggestions (`<plugin>/<id>`) a notice told about in this run.
+    pub(crate) noticed: std::collections::HashSet<String>,
     queue: Vec<Queued>,
     /// Commands that ran without asking (pane, command), for the tests.
     #[cfg(test)]
@@ -106,6 +110,7 @@ impl RulesState {
         Self {
             engine: Engine::build(set, build_options()),
             log_file: crate::rulelog::RuleLog::open(crate::logging::state_dir().as_deref()),
+            suggestions: crate::rules_suggest::Store::open(crate::logging::state_dir().as_deref()),
             ..Self::default()
         }
     }

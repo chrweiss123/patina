@@ -193,4 +193,36 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "No command block to test against. Select a finished command in a pane first, or choose “Create rule from this block” in its menu.",
         "Kein Befehlsblock zum Testen. Wähle zuerst einen beendeten Befehl in einem Pane, oder „Regel aus diesem Block erstellen“ in seinem Menü.",
     ),
+    // Rules suggested by plugins.
+    ("Suggest rules", "Regeln vorschlagen"),
+    (
+        "Shown in Settings → Rules: you accept each one, and none runs without asking.",
+        "Erscheinen unter Einstellungen → Regeln: Du nimmst jede einzeln an, keine läuft ohne Rückfrage.",
+    ),
+    ("Suggested by plugins", "Von Plugins vorgeschlagen"),
+    (
+        "Nothing happens until you accept a rule. Accepted rules never run without asking.",
+        "Nichts passiert, bevor du eine Regel annimmst. Angenommene Regeln laufen nie ohne Rückfrage.",
+    ),
+    ("Accept", "Annehmen"),
+    ("Dismiss", "Verwerfen"),
+    ("Review…", "Prüfen…"),
+    ("Suggested rule", "Vorgeschlagene Regel"),
+    (
+        "Change the rule as you like; “Accept” adds it to your rules.",
+        "Ändere die Regel nach Belieben; „Annehmen“ fügt sie deinen Regeln hinzu.",
+    ),
+    (
+        "A suggested rule is accepted without it; you can allow it afterwards.",
+        "Eine vorgeschlagene Regel wird ohne dies angenommen; du kannst es danach erlauben.",
+    ),
+    ("The plugin no longer suggests this rule.", "Das Plugin schlägt diese Regel nicht mehr vor."),
+    (
+        "Plugin “{plugin}” suggests a rule. Review it in Settings → Rules.",
+        "Plugin „{plugin}“ schlägt eine Regel vor. Prüfe sie unter Einstellungen → Regeln.",
+    ),
+    (
+        "Plugin “{plugin}” suggests {count} rules. Review them in Settings → Rules.",
+        "Plugin „{plugin}“ schlägt {count} Regeln vor. Prüfe sie unter Einstellungen → Regeln.",
+    ),
 ];

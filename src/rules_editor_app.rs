@@ -11,13 +11,14 @@ use iced::Task;
 
 use crate::blocks::{self, BlockId};
 use crate::cleantext::same_name;
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 use crate::menu;
 use crate::policy::Locked;
 use crate::rule_form::{BlockInfo, Form};
 use crate::rules::engine::MAX_SCAN_BYTES;
+use crate::rules::{check, Origin, Spec, MAX_NAME_CHARS, MAX_RULES};
 use crate::session::PaneId;
-use crate::settings_rules::{Request, RuleStat, Snapshot, LOG_SHOWN};
+use crate::settings_rules::{Offered, Request, RuleStat, Snapshot, LOG_SHOWN};
 use crate::settings_ui::{self, Category};
 use crate::{App, Message};
 
@@ -93,7 +94,101 @@ impl App {
                 || "rules.toml".to_owned(),
                 |path| crate::settings_plugins::shown_path(path, home.as_deref()),
             ),
+            suggestions: self.rule_suggestions_offered(),
         }
+    }
+
+    /// The suggestions of running plugins with the right that are not accepted or dismissed
+    /// (none while the policy forbids rules from plugins).
+    fn rule_suggestions_offered(&self) -> Vec<Offered> {
+        let mut out = Vec::new();
+        for plugin in self.plugins.list.iter().filter(|p| p.may_suggest_rules()) {
+            for suggestion in &plugin.rule_suggestions {
+                if self
+                    .rules
+                    .suggestions
+                    .handled(plugin.name(), &suggestion.id)
+                {
+                    continue;
+                }
+                out.push(Offered {
+                    plugin: plugin.name().to_owned(),
+                    title: plugin.title().to_owned(),
+                    id: suggestion.id.clone(),
+                    rule: suggestion.rule(),
+                    description: suggestion.description().to_owned(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Plugin `name` (titled `title`) answered the rules call: a notice for suggestions not
+    /// told about yet in this run.
+    pub(crate) fn rules_suggestions_changed(&mut self, name: &str, title: &str) {
+        let fresh: Vec<String> = self
+            .rule_suggestions_offered()
+            .into_iter()
+            .filter(|offered| offered.plugin == name)
+            .map(|offered| format!("{}/{}", offered.plugin, offered.id))
+            .filter(|key| !self.rules.noticed.contains(key))
+            .collect();
+        if !fresh.is_empty() {
+            let count = fresh.len();
+            self.rules.noticed.extend(fresh);
+            let text = if count == 1 {
+                fill(
+                    tr("Plugin “{plugin}” suggests a rule. Review it in Settings → Rules."),
+                    &[("plugin", title)],
+                )
+            } else {
+                fill(
+                    tr("Plugin “{plugin}” suggests {count} rules. Review them in Settings → Rules."),
+                    &[("plugin", title), ("count", &count.to_string())],
+                )
+            };
+            self.add_notice(text);
+        }
+        self.rules_page_refresh();
+    }
+
+    /// Accepts suggestion `id` of plugin `plugin` (`edited`: as the user changed it). Checked
+    /// again here: the policy, the plugin and its right, the suggestion still offered. The rule
+    /// keeps the plugin as its origin and never runs without asking.
+    fn rule_suggestion_accept(
+        &mut self,
+        plugin: &str,
+        id: &str,
+        edited: Option<Spec>,
+    ) -> Task<Message> {
+        let offered = self
+            .rule_suggestions_offered()
+            .into_iter()
+            .find(|offered| offered.plugin == plugin && offered.id == id);
+        let Some(offered) = offered else {
+            log::info!("rules: the suggestion {plugin}/{id} is no longer offered");
+            return Task::none();
+        };
+        let mut settings = self.settings.clone();
+        if settings.rules.list.len() >= MAX_RULES {
+            return Task::none();
+        }
+        let mut rule = edited.unwrap_or(offered.rule);
+        rule.origin = Origin::Plugin(plugin.to_owned());
+        rule.automatic = false;
+        let list = &settings.rules.list;
+        rule.name = crate::cleantext::free_name(&rule.name, MAX_NAME_CHARS, |name| {
+            list.iter().any(|spec| same_name(&spec.name, name))
+        });
+        if let Err(problem) = check::check(&rule) {
+            self.show_toast(problem.message());
+            return Task::none();
+        }
+        settings.rules.list.push(rule);
+        check::check_set(&mut settings.rules);
+        self.rules.suggestions.add(plugin, id);
+        log::info!("rules: the suggestion {plugin}/{id} was accepted");
+        self.update_message(Message::settings_changed(settings))
     }
 
     /// A finished block of `pane` for the dry run; `None` if it is gone or not finished.
@@ -168,6 +263,14 @@ impl App {
                 self.rules.log_file.clear();
                 self.rules.runtime.log.clear();
                 log::info!("rules: the rule log was cleared");
+                Task::none()
+            }
+            Request::Accept { plugin, id, rule } => {
+                self.rule_suggestion_accept(&plugin, &id, rule.map(|rule| *rule))
+            }
+            Request::Dismiss { plugin, id } => {
+                self.rules.suggestions.add(&plugin, &id);
+                log::info!("rules: the suggestion {plugin}/{id} was dismissed");
                 Task::none()
             }
         };
@@ -307,6 +410,195 @@ mod tests {
         let _ = app.settings_message(UiMessage::Rules(Msg::Automatic(true)));
         let _ = app.settings_message(UiMessage::Rules(Msg::AutomaticConfirm));
         assert!(!app.settings.rules.automatic.enabled);
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    }
+
+    const SUGGESTER: &str = "api = 2\nname = \"tips\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Tips.\"\nrights = [\"rule.suggest\"]\n";
+
+    /// Records the calls; answers each one with no actions.
+    #[derive(Default)]
+    struct Calls(std::sync::Mutex<Vec<String>>);
+
+    impl crate::plugin::Caller for Calls {
+        fn call(
+            &self,
+            plugin: &str,
+            input: Vec<u8>,
+            _: std::time::Duration,
+        ) -> Result<Vec<u8>, crate::plugin::CallError> {
+            let request: serde_json::Value = serde_json::from_slice(&input).unwrap();
+            self.0.lock().unwrap().push(format!(
+                "{plugin}:{}",
+                request["call"].as_str().unwrap_or("")
+            ));
+            Ok(br#"{"actions":[]}"#.to_vec())
+        }
+    }
+
+    fn suggestion(id: &str, name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "description": "Puts df -h into the input line.",
+            "trigger": "output",
+            "pattern": "No space left on device",
+            "action": "suggest",
+            "command": "df -h"
+        })
+    }
+
+    fn suggester(app: &mut App) {
+        app.plugins = crate::plugin_app::Plugins::with(
+            vec![crate::plugin::fixtures::installed_from(SUGGESTER)],
+            std::sync::Arc::new(Calls::default()),
+        );
+    }
+
+    fn answer(app: &mut App, rules: Vec<serde_json::Value>) {
+        let answer = serde_json::json!({ "rules": rules });
+        let _ = app.update(Message::Plugin(crate::plugin_app::Msg::Reply {
+            plugin: "tips".to_owned(),
+            load: app.plugins.generation,
+            kind: crate::plugin_app::Kind::Rules,
+            pane: None,
+            result: Ok(answer.to_string().into_bytes()),
+        }));
+    }
+
+    fn offered(app: &App) -> Vec<String> {
+        page(app)
+            .data
+            .suggestions
+            .iter()
+            .map(|offered| offered.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn suggestions_are_offered_until_accepted_or_dismissed() {
+        let mut app = app();
+        suggester(&mut app);
+        open_rules(&mut app);
+        answer(
+            &mut app,
+            vec![
+                suggestion("disk", "Disk full"),
+                suggestion("tmp", "Temp full"),
+                serde_json::json!({"id": "auto", "name": "Auto", "automatic": true}),
+            ],
+        );
+        assert_eq!(offered(&app), ["disk", "tmp"]);
+        assert_eq!(
+            app.notices
+                .iter()
+                .filter(|notice| notice.contains("suggests 2 rules"))
+                .count(),
+            1
+        );
+        // The same answer again tells nothing new.
+        let notices = app.notices.len();
+        answer(&mut app, vec![suggestion("disk", "Disk full")]);
+        answer(
+            &mut app,
+            vec![
+                suggestion("disk", "Disk full"),
+                suggestion("tmp", "Temp full"),
+            ],
+        );
+        assert_eq!(app.notices.len(), notices);
+        // A user rule of the same name: the accepted one gets a free name.
+        app.settings.rules.list = vec![rule("Disk full")];
+        check::check_set(&mut app.settings.rules);
+        let accept = Msg::Accept("tips".into(), "disk".into());
+        let _ = app.settings_message(UiMessage::Rules(accept));
+        let accepted = app.settings.rules.list.last().unwrap();
+        assert_eq!(accepted.name, "Disk full 2");
+        assert_eq!(accepted.origin, Origin::Plugin("tips".into()));
+        assert!(!accepted.automatic && accepted.enabled && accepted.problem.is_none());
+        assert_eq!(offered(&app), ["tmp"]);
+        // Reviewed: the user's changes go in, automatic stays off.
+        let _ = app.settings_message(UiMessage::Rules(Msg::Review("tips".into(), "tmp".into())));
+        let editor = page(&app).editor.as_ref().expect("the form");
+        assert_eq!(editor.suggestion, Some(("tips".into(), "tmp".into())));
+        for message in [
+            Msg::Name("Tmp is full".into()),
+            Msg::Action(ActionKind::Run),
+            Msg::AllowAutomatic(true),
+            Msg::Save,
+        ] {
+            let _ = app.settings_message(UiMessage::Rules(message));
+        }
+        let reviewed = app.settings.rules.list.last().unwrap();
+        assert_eq!(reviewed.name, "Tmp is full");
+        assert_eq!(reviewed.action, "run");
+        assert_eq!(reviewed.origin, Origin::Plugin("tips".into()));
+        assert!(!reviewed.automatic);
+        assert!(offered(&app).is_empty());
+        // Accepted ones are not offered again, also after a new answer.
+        answer(
+            &mut app,
+            vec![
+                suggestion("disk", "Disk full"),
+                suggestion("tmp", "Temp full"),
+                suggestion("home", "Home full"),
+            ],
+        );
+        assert_eq!(offered(&app), ["home"]);
+        let _ = app.settings_message(UiMessage::Rules(Msg::Dismiss("tips".into(), "home".into())));
+        assert!(offered(&app).is_empty());
+        assert!(app.rules.suggestions.handled("tips", "home"));
+        assert_eq!(app.settings.rules.list.len(), 3, "dismissing adds nothing");
+        // A forged accept of something never offered does nothing.
+        let _ = app.rules_request(Request::Accept {
+            plugin: "tips".into(),
+            id: "never".into(),
+            rule: None,
+        });
+        assert_eq!(app.settings.rules.list.len(), 3);
+    }
+
+    #[test]
+    fn suggestions_need_the_right_and_the_policy() {
+        let mut app = app();
+        suggester(&mut app);
+        open_rules(&mut app);
+        // A channel rule only for a channel the plugin publishes or may read.
+        let channel = serde_json::json!({
+            "id": "alarm",
+            "name": "Alarm",
+            "trigger": "channel",
+            "channel": "feed.alarms",
+            "action": "notice",
+            "message": "New alarm"
+        });
+        answer(&mut app, vec![suggestion("disk", "Disk full"), channel]);
+        assert_eq!(offered(&app), ["disk"]);
+        // The right taken back: gone.
+        let _ = app.plugin_set_right("tips", crate::plugin::Right::RuleSuggest, false);
+        assert!(offered(&app).is_empty());
+        answer(&mut app, vec![suggestion("disk", "Disk full")]);
+        assert!(
+            offered(&app).is_empty(),
+            "an answer without the right is refused"
+        );
+        let _ = app.plugin_set_right("tips", crate::plugin::Right::RuleSuggest, true);
+        answer(&mut app, vec![suggestion("disk", "Disk full")]);
+        assert_eq!(offered(&app), ["disk"]);
+        // A policy against rules from plugins: nothing offered, nothing accepted.
+        crate::policy::set_policy_for_test(crate::policy::Policy {
+            plugin_rules: false,
+            ..crate::policy::Policy::unrestricted()
+        });
+        app.rules_page_refresh();
+        assert!(offered(&app).is_empty());
+        let _ = app.rules_request(Request::Accept {
+            plugin: "tips".into(),
+            id: "disk".into(),
+            rule: None,
+        });
+        assert!(app.settings.rules.list.is_empty());
+        // Neither after loading nor when the right is switched on is the plugin asked.
+        assert!(!app.plugins.list[0].may_suggest_rules());
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
     }
 }

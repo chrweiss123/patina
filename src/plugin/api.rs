@@ -136,6 +136,8 @@ pub enum Call {
     },
     /// An event of a rule (API 2, right `rule.events`): the answer may only show a hint.
     RuleEvent(Box<RuleEvent>),
+    /// The rules the plugin suggests (API 2, right `rule.suggest`), asked for once after loading.
+    Rules,
 }
 
 impl Call {
@@ -148,6 +150,7 @@ impl Call {
             Call::Refresh => "refresh",
             Call::Fetched { .. } => "fetched",
             Call::RuleEvent(_) => "rule_event",
+            Call::Rules => "rules",
         }
     }
 
@@ -157,7 +160,11 @@ impl Call {
             Call::Command { .. } => Some(FetchFor::Command),
             Call::Status => Some(FetchFor::Status),
             Call::Refresh => Some(FetchFor::Refresh),
-            Call::Hosts | Call::Snippets | Call::Fetched { .. } | Call::RuleEvent(_) => None,
+            Call::Hosts
+            | Call::Snippets
+            | Call::Fetched { .. }
+            | Call::RuleEvent(_)
+            | Call::Rules => None,
         }
     }
 
@@ -463,7 +470,7 @@ pub enum Action {
 }
 
 /// A checked answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     /// `dropped`: entries left out (invalid or over the limit).
     Hosts {
@@ -472,6 +479,10 @@ pub enum Output {
     },
     Snippets {
         snippets: Vec<Snippet>,
+        dropped: usize,
+    },
+    Rules {
+        suggestions: Vec<crate::rules_suggest::Suggestion>,
         dropped: usize,
     },
     Actions(Vec<Action>),
@@ -506,6 +517,8 @@ struct RawOutput {
     hosts: Option<Vec<serde_json::Value>>,
     #[serde(default)]
     snippets: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    rules: Option<Vec<serde_json::Value>>,
     #[serde(default)]
     actions: Option<Vec<RawAction>>,
 }
@@ -691,6 +704,14 @@ pub fn parse_output(
     match call {
         Call::Hosts => Ok(hosts_of(raw.hosts.unwrap_or_default(), plugin, label)),
         Call::Snippets => Ok(snippets_of(raw.snippets.unwrap_or_default())),
+        Call::Rules => {
+            let (suggestions, dropped) =
+                crate::rules_suggest::parse_all(raw.rules.unwrap_or_default(), plugin);
+            Ok(Output::Rules {
+                suggestions,
+                dropped,
+            })
+        }
         Call::Command { .. }
         | Call::Status
         | Call::Refresh
@@ -893,6 +914,10 @@ mod tests {
         assert_eq!(sdk::MAX_SEND, MAX_SEND);
         assert_eq!(sdk::MAX_HOSTS, MAX_HOSTS);
         assert_eq!(sdk::MAX_SNIPPETS, MAX_SNIPPETS);
+        assert_eq!(
+            sdk::MAX_RULE_SUGGESTIONS,
+            crate::rules_suggest::MAX_SUGGESTIONS
+        );
         assert_eq!(sdk::MAX_STATUS_CHARS, MAX_STATUS_CHARS);
         assert_eq!(sdk::MAX_OUTPUT, MAX_OUTPUT);
         assert_eq!(sdk::MAX_INPUT, MAX_INPUT);
