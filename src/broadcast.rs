@@ -135,9 +135,14 @@ pub fn targets(source: Option<PaneId>, active: bool, scope: &[(PaneId, bool)]) -
 }
 
 /// Whether a paste would send a line break (and so run commands); counted in lines.
+/// A bare '\r' breaks a line as well as '\n' and "\r\n": the paste sends each as Enter.
 pub fn pasted_lines(text: &str) -> usize {
     if text.contains(['\n', '\r']) {
-        text.lines().count().max(1)
+        text.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .lines()
+            .count()
+            .max(1)
     } else {
         0
     }
@@ -404,6 +409,16 @@ mod tests {
         assert_eq!(pasted_lines("ls\n"), 1);
         assert_eq!(pasted_lines("a\nb\nc"), 3);
         assert_eq!(pasted_lines("\n"), 1);
+        assert_eq!(pasted_lines("a\n\nb"), 3, "blank lines still count");
+    }
+
+    #[test]
+    fn bare_carriage_returns_count_as_line_breaks() {
+        assert_eq!(pasted_lines("a\rb\rc"), 3);
+        assert_eq!(pasted_lines("a\r\nb"), 2);
+        assert_eq!(pasted_lines("cd /tmp\rrm -rf build\rmake\r"), 3);
+        assert_eq!(pasted_lines("\r"), 1);
+        assert!(needs_confirmation("cmd1\rcmd2\rcmd3\r", 4));
     }
 
     #[test]
