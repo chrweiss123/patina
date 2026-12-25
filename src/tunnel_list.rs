@@ -501,7 +501,7 @@ mod tests {
             }
         } else {
             match entry.shown {
-                Shown::Stopped => vec![entry.startable.then(|| Msg::Start(name))],
+                Shown::Stopped => vec![entry.startable.then_some(Msg::Start(name))],
                 Shown::Starting | Shown::Active => {
                     let mut out = Vec::new();
                     if entry.console {
@@ -509,7 +509,7 @@ mod tests {
                     }
                     out.push(Some(Msg::Stop(name.clone())));
                     if entry.at_risk {
-                        out.push(entry.startable.then(|| Msg::Reconnect(name)));
+                        out.push(entry.startable.then_some(Msg::Reconnect(name)));
                     }
                     out
                 }
@@ -520,7 +520,7 @@ mod tests {
                         out.push(Some(Msg::Console(name.clone())));
                     }
                     out.push(Some(Msg::Dismiss(name.clone())));
-                    out.push(entry.startable.then(|| Msg::Reconnect(name)));
+                    out.push(entry.startable.then_some(Msg::Reconnect(name)));
                     out
                 }
             }

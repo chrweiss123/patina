@@ -2231,13 +2231,18 @@ mod tests {
                     "Updates".to_owned(),
                     "Checked and installed by Patina".to_owned()
                 ),
-                ("SSH tunnels".to_owned(), "Allowed".to_owned()),
-                (
-                    "Tunnel listen addresses".to_owned(),
-                    "Any address".to_owned()
-                ),
             ]
         );
+        // The rows of the SSH tunnels come after those of the plugin repositories.
+        for row in [
+            ("SSH tunnels".to_owned(), "Allowed".to_owned()),
+            (
+                "Tunnel listen addresses".to_owned(),
+                "Any address".to_owned(),
+            ),
+        ] {
+            assert!(open[6..].contains(&row), "{row:?}");
+        }
         let policy = policy_of(&format!(
             "[plugins]\ndeny_rights = [\"network\"]\nallowed_servers = [\"a.example:8443\", \"*.corp.example\"]\n\
              [updates]\nmode = \"notice\"\n[[allowed_plugin]]\nname = \"demo\"\n[[allowed_plugin]]\nname = \"x\"\nkey = \"{KEY_A}\"\n"
