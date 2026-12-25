@@ -868,11 +868,11 @@ mod tests {
                 .collect()
         };
         state.period = Period::Week;
-        assert_eq!(paths(&state), [new.path.clone()]);
+        assert_eq!(paths(&state), std::slice::from_ref(&new.path));
         state.period = Period::Custom;
         state.from = "2026-12-01".into();
         state.to = "2026-12-01".into();
-        assert_eq!(paths(&state), [old.path.clone()]);
+        assert_eq!(paths(&state), std::slice::from_ref(&old.path));
         // A day that is not valid: no limit (the card says so).
         state.to = "2026-12-32".into();
         assert_eq!(state.range(NOW), None);

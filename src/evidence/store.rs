@@ -558,19 +558,19 @@ mod tests {
         };
         assert_eq!(
             paths(search(&logs, &query("", "DB-LIVE-1"), &go)),
-            [folder.web.clone()]
+            std::slice::from_ref(&folder.web)
         );
         assert_eq!(
             paths(search(&logs, &query("", "live-2"), &go)),
-            [folder.db.clone()]
+            std::slice::from_ref(&folder.db)
         );
         assert_eq!(
             paths(search(&logs, &query("", "build"), &go)),
-            [folder.build.clone()]
+            std::slice::from_ref(&folder.build)
         );
         assert_eq!(
             paths(search(&logs, &query("make", ""), &go)),
-            [folder.build.clone()]
+            std::slice::from_ref(&folder.build)
         );
         assert!(paths(search(&logs, &query("secret", "jump"), &go)).is_empty());
         // Only the period's logs.
@@ -579,7 +579,10 @@ mod tests {
         assert!(paths(search(&logs, &later, &go)).is_empty());
         let mut earlier = query("", "live");
         earlier.to = Some(AT - 1);
-        assert_eq!(paths(search(&logs, &earlier, &go)), [folder.db.clone()]);
+        assert_eq!(
+            paths(search(&logs, &earlier, &go)),
+            std::slice::from_ref(&folder.db)
+        );
         // Stopped, or out of bytes.
         assert!(search(&logs, &query("e", ""), &AtomicBool::new(true))
             .found
