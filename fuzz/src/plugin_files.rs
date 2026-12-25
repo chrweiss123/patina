@@ -576,3 +576,59 @@ pub fn plugin_index(data: &[u8]) {
     let views = repo::effective_repos(&file, &crate::policy::Policy::strictest());
     assert!(views.iter().all(|view| view.blocked.is_some()));
 }
+
+/// Settings fields and their values file. The input is split at its first 0xFF byte: the first
+/// part is appended to a valid API 2 manifest (as `[[setting]]` tables), the second is the
+/// values file. Accepted fields read a values file into valid values (defaults where the file
+/// is wrong) that are written back to the same values and fit into a request.
+pub fn plugin_settings(data: &[u8]) {
+    use crate::plugin::settings;
+    const HEADER: &str = "api = 2\nname = \"settings-test\"\nversion = \"1.0.0\"\nauthor = \"A\"\ndescription = \"D\"\nrights = [\"network\"]\n\n[network]\nhosts = [\"a.example.com\", \"b.example.com:8443\"]\n";
+    let (fields, values) = match data.iter().position(|&b| b == 0xff) {
+        Some(at) => (&data[..at], &data[at + 1..]),
+        None => (data, &[][..]),
+    };
+    let Ok(fields) = std::str::from_utf8(fields) else {
+        return;
+    };
+    let Ok(manifest) = manifest::parse(&format!("{HEADER}\n{fields}")) else {
+        return;
+    };
+    check_manifest(&manifest);
+    let defs = &manifest.settings;
+    assert!(defs.len() <= settings::MAX_SETTINGS);
+    assert!(defs.iter().filter(|def| def.is_secret()).count() <= settings::MAX_SECRET_SETTINGS);
+    let mut keys = BTreeSet::new();
+    for def in defs {
+        assert!(valid_name(&def.key), "{:?}", def.key);
+        assert!(keys.insert(def.key.clone()), "{} twice", def.key);
+        check_text(&def.label, settings::MAX_LABEL);
+        match def.default_value() {
+            Some(value) => assert_eq!(settings::validate(def, &value), Ok(())),
+            None => assert!(def.is_secret()),
+        }
+    }
+    // The defaults are valid and fit.
+    let defaults = settings::defaults(defs);
+    assert!(settings::check_total(&defaults).is_ok());
+    let text = String::from_utf8_lossy(values);
+    let loaded = settings::parse_values(&text, defs);
+    let check = |values: &settings::Values| {
+        for def in defs {
+            match values.0.get(&def.key) {
+                Some(value) => assert_eq!(settings::validate(def, value), Ok(()), "{}", def.key),
+                None => assert!(def.is_secret(), "{} has no value", def.key),
+            }
+        }
+        assert!(values.0.keys().all(|key| keys.contains(key)));
+        assert!(settings::check_total(values).is_ok());
+        let json = serde_json::to_vec(&settings::to_json(values)).expect("JSON");
+        assert!(json.len() <= settings::MAX_SETTINGS_JSON);
+    };
+    check(&loaded.values);
+    let written = settings::serialize_values(&manifest.name, &loaded.values);
+    let again = settings::parse_values(&written, defs);
+    assert_eq!(again.values, loaded.values);
+    assert!(again.problems.is_empty(), "{:?}", again.problems);
+    check(&again.values);
+}
