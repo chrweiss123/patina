@@ -190,6 +190,20 @@ pub(crate) fn switch_with<'a>(
     focus::control(toggler, Spec::press(Some(flipped)), dim::scaled(10.0))
 }
 
+/// A switch the system policy holds: greyed out, shows `on`, skipped by the keyboard focus.
+pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
+    focus::control(
+        overlay::switch_locked(on),
+        Spec::press(None),
+        dim::scaled(10.0),
+    )
+}
+
+/// The hint of a row the system policy holds.
+pub(crate) fn policy_hint() -> String {
+    tr("Set by the system policy.").to_owned()
+}
+
 /// Which of the options is the selected one (exactly one at most).
 pub(crate) fn segment_states<T: PartialEq>(options: &[(T, String)], selected: &T) -> Vec<bool> {
     options.iter().map(|(value, _)| value == selected).collect()
@@ -726,9 +740,21 @@ pub fn general<'a>(
         (LanguageSetting::English, "English".to_owned()),
         (LanguageSetting::German, "Deutsch".to_owned()),
     ];
-    let updates_hint = env.no_update.then(|| {
-        tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.").to_owned()
-    });
+    let policy = crate::policy::current();
+    let updates_locked = policy.locked(crate::policy::Locked::CheckUpdates);
+    let updates_hint = if updates_locked {
+        Some(tr("Set by the system policy: Patina does not check for updates.").to_owned())
+    } else if env.no_update {
+        Some(
+            tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.")
+                .to_owned(),
+        )
+    } else {
+        policy.updater_notice_only().then(|| {
+            tr("Set by the system policy: Patina shows new versions, your administrator installs them.")
+                .to_owned()
+        })
+    };
     page(vec![section(
         None,
         vec![
@@ -740,7 +766,12 @@ pub fn general<'a>(
             setting(
                 tr("Check for updates automatically").to_owned(),
                 updates_hint,
-                switch(settings.general.check_updates, Change::CheckUpdates),
+                // Built here, in the order of the page: the keyboard focus counts controls as they are built.
+                if updates_locked {
+                    locked_switch(false)
+                } else {
+                    switch(settings.general.check_updates, Change::CheckUpdates)
+                },
             ),
             update_check_row(check, env.no_update),
             setting(
@@ -1206,6 +1237,41 @@ pub(crate) fn profile_scheme_pick<'a>(
     .padding([dim::scaled(8.0), dim::space_l()])
     .style(pick_style)
     .menu_style(pick_menu_style);
+    focus::control(
+        list,
+        Spec::adjust(previous, next),
+        dim::radius_button_large(),
+    )
+}
+
+/// A pick list of `options` (value, text) for any page message; the arrow keys choose the
+/// previous or next option like the stepper does.
+pub(crate) fn choice_pick<'a, T: Copy + PartialEq + 'static>(
+    options: Vec<(T, String)>,
+    selected: T,
+    on: impl Fn(T) -> Message + 'a,
+    width: f32,
+) -> Element<'a, Message> {
+    let choices: Vec<Choice<T>> = options
+        .into_iter()
+        .map(|(value, label)| Choice { value, label })
+        .collect();
+    let position = choices
+        .iter()
+        .position(|choice| choice.value == selected)
+        .unwrap_or(0);
+    let previous = position
+        .checked_sub(1)
+        .and_then(|index| choices.get(index))
+        .map(|choice| on(choice.value));
+    let next = choices.get(position + 1).map(|choice| on(choice.value));
+    let current = choices.get(position).cloned();
+    let list = pick_list(choices, current, move |choice: Choice<T>| on(choice.value))
+        .width(Length::Fixed(dim::scaled(width)))
+        .text_size(dim::font_ui())
+        .padding([dim::scaled(8.0), dim::space_l()])
+        .style(pick_style)
+        .menu_style(pick_menu_style);
     focus::control(
         list,
         Spec::adjust(previous, next),

@@ -2466,6 +2466,8 @@ mod tests {
                 hosts: vec!["db-live-1".into()],
                 uncertain: false,
                 plugin: None,
+                from_rule: None,
+                after_rule: None,
             },
         });
         let _ = app.recall_into_input_line("ls".into());

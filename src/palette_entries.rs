@@ -316,6 +316,8 @@ pub struct Snapshot<'a> {
     pub copy_markdown: bool,
     /// The focused pane has a failed command block to jump to.
     pub can_jump_failed: bool,
+    /// Automatic rules are on (pausing them is offered).
+    pub automatic: bool,
     /// The focused pane has a finished command block for the block entries, and whether
     /// "Run again" can put its command into the command line now.
     pub block: Option<bool>,
@@ -472,6 +474,7 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         Action::ReopenClosed => !snapshot.comfort.closed.is_empty(),
         Action::PrevBookmark | Action::NextBookmark => !snapshot.comfort.bookmarks.is_empty(),
         Action::ToggleBookmark => snapshot.comfort.scrollback,
+        Action::PauseAutomatic => snapshot.automatic,
         _ => true,
     }
 }
@@ -577,6 +580,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: run again",
             BlockOp::RunAgain,
             rerun,
+        ),
+        (
+            "create_rule",
+            "Command block: create rule",
+            BlockOp::CreateRule,
+            true,
         ),
     ] {
         if shown {
@@ -1339,6 +1348,7 @@ mod tests {
             plugin_commands: Vec::new(),
             copy_markdown: false,
             can_jump_failed: true,
+            automatic: true,
             block: None,
             pane_zoomed: false,
             several_windows: false,
@@ -1466,7 +1476,8 @@ mod tests {
                 "block:copy_command",
                 "block:copy_markdown",
                 "block:save_output",
-                "block:select_output"
+                "block:select_output",
+                "block:create_rule"
             ]
         );
         state.block = Some(true);
@@ -1485,6 +1496,7 @@ mod tests {
             "Command block: save output to file",
             "Command block: select output",
             "Command block: run again",
+            "Command block: create rule",
         ] {
             assert_ne!(tr_in(i18n::Lang::De, english), english);
         }
@@ -1973,6 +1985,7 @@ mod tests {
             plugin_commands: Vec::new(),
             copy_markdown: false,
             can_jump_failed: false,
+            automatic: false,
             block: None,
             pane_zoomed: false,
             ..state.clone()

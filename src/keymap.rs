@@ -127,11 +127,13 @@ pub enum Action {
     PrevBookmark,
     /// Scroll to the next bookmark of the focused pane.
     NextBookmark,
+    /// Pause or resume the rules that run commands without asking (only while automatic is on).
+    PauseAutomatic,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 51] = [
+    pub const ALL: [Action; 52] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -183,6 +185,7 @@ impl Action {
         Action::ToggleBookmark,
         Action::PrevBookmark,
         Action::NextBookmark,
+        Action::PauseAutomatic,
     ];
 
     /// Stable id used as key in the config map.
@@ -239,6 +242,7 @@ impl Action {
             Action::ToggleBookmark => "toggle_bookmark",
             Action::PrevBookmark => "prev_bookmark",
             Action::NextBookmark => "next_bookmark",
+            Action::PauseAutomatic => "pause_automatic",
         }
     }
 
@@ -300,6 +304,7 @@ impl Action {
             Action::ToggleBookmark => "Toggle bookmark",
             Action::PrevBookmark => "Previous bookmark",
             Action::NextBookmark => "Next bookmark",
+            Action::PauseAutomatic => "Pause or resume automatic rules",
         }
     }
 
@@ -383,6 +388,9 @@ impl Action {
             Action::ToggleBookmark => ctrl_shift('k'),
             Action::PrevBookmark => alt(NamedKey::PageUp),
             Action::NextBookmark => alt(NamedKey::PageDown),
+            // Free in every default; taken only while automatic rules are on (see
+            // `App::shortcut_applies`), otherwise the key reaches the program.
+            Action::PauseAutomatic => ctrl_shift('z'),
         }
     }
 
@@ -843,7 +851,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 10] = [
+const ADDED_DEFAULTS: [Action; 11] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -860,6 +868,8 @@ const ADDED_DEFAULTS: [Action; 10] = [
     Action::ToggleBookmark,
     Action::PrevBookmark,
     Action::NextBookmark,
+    // 0.11.0: Ctrl+Shift+Z pauses automatic rules (the old default of maximising before 0.6.1).
+    Action::PauseAutomatic,
 ];
 
 /// The current assignment of chords to actions.
@@ -972,7 +982,12 @@ impl Keymap {
             }
             let new = action.default_chord();
             if let Ok(old) = Chord::parse(old) {
-                if self.conflict(action, &new).is_some() && self.conflict(action, &old).is_none() {
+                // A newer action that only has the old chord as its default gives it up
+                // (`release_added_defaults`): the user's moved action comes first.
+                let taken = self.conflict(action, &old).is_some_and(|other| {
+                    !ADDED_DEFAULTS.contains(&other) || overrides.contains_key(other.id())
+                });
+                if self.conflict(action, &new).is_some() && !taken {
                     self.chords[index(action)] = Some(old);
                 }
             }
@@ -1776,7 +1791,10 @@ mod tests {
             pressed(&keymap, character("x"), CS),
             Some(Action::MaximizePane)
         );
-        assert_eq!(pressed(&keymap, character("z"), CS), None);
+        assert_eq!(
+            pressed(&keymap, character("z"), CS),
+            Some(Action::PauseAutomatic)
+        );
         let (keymap, notices) = Keymap::from_overrides(&BTreeMap::from([(
             "new_tab".to_owned(),
             "ctrl+alt+t".to_owned(),
@@ -1808,11 +1826,14 @@ mod tests {
             keymap.chord(Action::MaximizePane),
             Some(chord("ctrl+shift+z"))
         );
+        // Pausing automatic rules (new in 0.11.0) gives Ctrl+Shift+Z up and is not written down.
+        assert_eq!(keymap.chord(Action::PauseAutomatic), None);
         let saved = keymap.overrides();
         assert_eq!(
             saved.get("maximize_pane").map(String::as_str),
             Some("ctrl+shift+z")
         );
+        assert!(!saved.contains_key("pause_automatic"));
         let (again, notices) = Keymap::from_overrides(&saved);
         assert!(notices.is_empty());
         assert_eq!(again, keymap);

@@ -584,7 +584,8 @@ mod tests {
                 "Copy command and output",
                 "Copy as Markdown",
                 "Select output",
-                "Save output to file"
+                "Save output to file",
+                "Create rule from this block"
             ]
         );
     }

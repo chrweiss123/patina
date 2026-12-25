@@ -1,0 +1,12 @@
+[automatic]
+enabled = true
+allow = [
+    "uptime",
+    "df -h"
+
+[[rule]]
+name = "Load"
+trigger = "command_end"
+exit = "1-5"
+action = "mark"
+mark = "block"

@@ -13,6 +13,8 @@ Targets:
 - `session`: `session.json`: validation, restoring the pane layouts, saving again
 - `hosts`: `hosts.toml` (host lists); write and read back
 - `snippets`: `snippets.toml`; write and read back
+- `rules_toml`: `rules.toml`; write and read back the same rules (problems and switches included), the export copy has automatic off; the active rules run against a block whose output is the input, and the commands of the hits take their values
+- `rule_placeholders`: The values put into a rule's command (first line: the command, then `name=value` lines): cleaned values are one shell word that reads back the same, a command never gets control characters or more than a pane takes at once, and what the check accepts renders
 - `layouts`: `layouts.toml` (saved layouts); write and read back, every layout opens as a valid session
 - `theme`: Custom colour scheme files (first line: file name stem, then the content)
 - `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane
@@ -28,6 +30,7 @@ Targets:
 - `compare_output`: The output comparison of the broadcast (command, NUL, raw bytes of a pane): the extracted output holds no control or hidden characters, normalising keeps the line count, is bounded and changes nothing the second time, equal outputs share a group and the largest group is the reference, the copied reports have balanced code fences
 - `broadcast_filter`: Broadcast patterns (first line) against panes (`host TAB name` per line): case never counts, `*` takes every host, a host matches itself; or a saved-selections file (starting with `{`): what is kept keeps every rule and reads back the same after writing
 - `export_file`: `.patina-export` files (Settings → Export & Import): only the allowed member names, sizes and counts, a description that matches the content, written back to the same content
+- `policy`: The system policy `/etc/patina/policy.toml`: parsing is deterministic, problems are short plain lines, a broken file gives the strictest settings, and the strictest settings never allow what a parsed policy does not
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

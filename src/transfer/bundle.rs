@@ -5,7 +5,7 @@
 //! | member | content |
 //! |--------|---------|
 //! | `patina-export.toml` | `format`, `patina` (the version that wrote it), `created` (Unix seconds), `areas` |
-//! | `config.toml`, `snippets.toml`, `layouts.toml`, `hosts.toml` | the file of that area (see `AREAS`) |
+//! | `config.toml`, `snippets.toml`, `rules.toml`, `layouts.toml`, `hosts.toml` | the file of that area (see `AREAS`) |
 //! | `themes/<stem>.toml` | a color scheme file |
 //! | `plugins/<name>.patina-plugin` | a plugin archive |
 //! | `plugins/<name>.grants.toml` | the rights the other device granted that plugin (a suggestion only) |
@@ -23,8 +23,9 @@ use crate::i18n::{fill, tr};
 use crate::ustar::{self, TarError};
 
 pub const EXTENSION: &str = "patina-export";
-/// The format this version writes and reads.
-pub const FORMAT: i64 = 1;
+/// The newest format this version reads: 2 since the rules (0.11). An export without rules is
+/// still written as format 1 (see [`format_for`]), so older versions can read it.
+pub const FORMAT: i64 = 2;
 /// The largest export file.
 pub const MAX_EXPORT_BYTES: u64 = 64 << 20;
 /// Most members: the description, the one-file areas, 32 color schemes, 32 plugins with their
@@ -431,6 +432,16 @@ pub fn write(bundle: &Bundle) -> Result<Vec<u8>, BundleError> {
     Ok(bytes)
 }
 
+/// The format an export of `areas` is written in: 2 when it holds the rules (a version before
+/// 0.11 then says "made by a newer Patina" instead of "damaged"), else 1.
+pub fn format_for(areas: &BTreeSet<Area>) -> i64 {
+    if areas.contains(&Area::Rules) {
+        2
+    } else {
+        1
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -451,6 +462,7 @@ pub(crate) mod tests {
             texts: [
                 (Area::Settings, "[general]\nlanguage = \"de\"\n".to_owned()),
                 (Area::Snippets, String::new()),
+                (Area::Rules, "[automatic]\nenabled = false\n".to_owned()),
                 (Area::Layouts, "# none\n".to_owned()),
                 (
                     Area::Hosts,
@@ -498,6 +510,7 @@ pub(crate) mod tests {
                 META,
                 "config.toml",
                 "snippets.toml",
+                "rules.toml",
                 "layouts.toml",
                 "hosts.toml",
                 "broadcast-selections.json",
@@ -585,9 +598,9 @@ pub(crate) mod tests {
     #[test]
     fn a_newer_format_is_named() {
         // Whatever else the newer file holds.
-        let bytes = ustar::write(&[(META, b"format = 2\nsomething = \"new\"\n[table]\n")]).unwrap();
-        assert_eq!(read(&bytes), Err(BundleError::Newer(2)));
-        assert!(BundleError::Newer(2).message().contains('2'));
+        let bytes = ustar::write(&[(META, b"format = 3\nsomething = \"new\"\n[table]\n")]).unwrap();
+        assert_eq!(read(&bytes), Err(BundleError::Newer(3)));
+        assert!(BundleError::Newer(3).message().contains('3'));
     }
 
     #[test]
@@ -750,7 +763,22 @@ pub(crate) mod tests {
             read(include_bytes!(
                 "../../fuzz/corpus/export_file/newer-format-seed"
             )),
-            Err(BundleError::Newer(2))
+            Err(BundleError::Newer(3))
         );
+    }
+
+    #[test]
+    fn only_an_export_with_rules_needs_format_2() {
+        let without: BTreeSet<Area> = [Area::Settings, Area::Snippets].into_iter().collect();
+        assert_eq!(format_for(&without), 1);
+        let with: BTreeSet<Area> = [Area::Settings, Area::Rules].into_iter().collect();
+        assert_eq!(format_for(&with), 2);
+        // A file of 0.10 (format 1) is still read.
+        let old = ustar::write(&[(
+            META,
+            b"format = 1\npatina = \"0.10.0\"\ncreated = 1\nareas = []\n",
+        )])
+        .unwrap();
+        assert_eq!(read(&old).unwrap().meta.format, 1);
     }
 }

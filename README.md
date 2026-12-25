@@ -56,6 +56,7 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 | `patina --new-instance` | Start a Patina of its own |
 | `patina --no-plugins` | Start a Patina of its own without [plugins](#plugins) (safe mode) |
 | `patina --check-plugin <file>` | Check a plugin file and print a report; installs nothing |
+| `patina --check-policy [file]` | Check the [system policy](#system-policy-administrators) (or a draft file) and print what applies |
 | `patina --version`, `--help` | Print the version or the help |
 
 ### Arch Linux and CachyOS
@@ -262,6 +263,7 @@ Defaults; all of them can be changed (see [Settings](#settings)).
 | Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
 | Ctrl+Shift+Alt+T        | Reopen the last closed tab or pane             | `reopen_closed` |
 | F1 (also: Ctrl+Shift+?) | Shortcut overview                              | `show_shortcuts` |
+| Ctrl+Shift+Z            | Pause or resume automatic [rules](#rules) (only while they are on) | `pause_automatic` |
 
 **F1** or **Ctrl+Shift+?** opens a searchable overview of all shortcuts, your
 own and removed ones included, and of the fixed keys; search by name or by key
@@ -1510,6 +1512,112 @@ Display and control:
 Copying never includes text a program hid (SGR 8): hidden cells are copied as
 blanks, with or without the extras.
 
+## Rules
+
+A rule does one thing when something happens: "when a command in an ssh pane
+prints `No space left on device`, put `df -h` into the command line". Rules
+are made in Settings → **Rules** (a form, no TOML needed) and live in
+`$XDG_CONFIG_HOME/patina/rules.toml` (mode 600). A rule has a name, a switch,
+where it applies (all panes, local or ssh panes, host patterns such as
+`*.example.org`, tab groups), one trigger and one action. Every matching rule
+acts. A rule Patina cannot use is switched off with the reason; nothing breaks.
+
+**Triggers**
+
+- Output: text or a regular expression in a command block's output, checked
+  when the block ends (the first 256 KiB; without the shell integration on
+  estimated blocks). Optional: exit code and a command pattern.
+- Command end: the exit code (`1`, `!=0`, `1-127`) and a command pattern
+  (`make*`).
+- Connection: an ssh pane to a matching host was opened, closed or failed.
+- Channel: new data in a plugin channel (`plugin.channel`). A plugin gets
+  such an event only for a channel it may read.
+
+Regular expressions run without backtracking (no exponential cases); a search
+stops after 25 ms and very large patterns are refused.
+
+**Actions**
+
+- Notice, mark (block, pane or tab), show the host note.
+- Suggest a command or snippet: it goes into the command line, never with
+  Enter.
+- Run a command after asking: the question shows the command, the pane, the
+  host and LIVE for live hosts. Cancel is the default; Enter, Space and Tab
+  never run it, only a click on Run or **Ctrl+Enter**. The live host warning
+  still follows.
+- Hand the event to a plugin with the right `rule.events`.
+
+Only one rule command per prompt: once a rule put a command into a pane, no
+other rule does until the next prompt.
+
+**Placeholders.** The commands of "suggest" and "run" can use `{{host}}`,
+`{{user}}`, `{{exit}}`, `{{match}}`, `{{g1}}` … `{{g9}}` and named regex
+groups. Patina puts each value in as one single-quoted shell word, without
+control characters, at most 256 characters, highlighted in the question. A
+placeholder must stand as a plain word: not inside quotes, arithmetic
+(`$(( ))`, `(( ))`, `$[ ]`), `[[ ]]`, `${ }` or array subscripts, not in the
+arguments of `let`, `declare`, `read`, `unset` and the like, not after
+`test -v`, `printf -v` or `case`, and not after `$( )`, backticks or `${ }`
+inside double quotes; such a rule is refused with the reason. A value with a
+backslash or a single quote builds no command at all (fish reads those
+differently): nothing is suggested or asked, a notice says why.
+
+**Automatic runs.** A rule runs its command without asking only if all of
+these hold:
+
+1. automatic runs are switched on (Settings → Rules, off by default; this
+   computer only, an import switches them off),
+2. the rule allows it ("May run without asking"),
+3. the command stands word for word on the allow list, without placeholders,
+4. the pane is not a live host, and
+5. the command does not go to a broadcast.
+
+This works in local and ssh panes. Otherwise the rule asks; for a rule that
+may run without asking, the question says why it did not.
+
+**Emergency stop.** While automatic runs are on, the header bar shows
+"Automatic active". A click or **Ctrl+Shift+Z** pauses them ("Automatic
+paused") and resumes them; the shortcut only applies while automatic runs are
+on, otherwise the key goes to the program.
+
+**Limits.** A cooldown per rule and pane (10 s by default, at least 30 s for
+rules that may run without asking), at most 6 actions per rule and pane in 10
+minutes, at most 3 automatic runs per rule and pane and 20 in all in 10
+minutes (then automatic runs pause on their own). The output of a rule's own
+command does not trigger that rule again.
+
+**Rules page.** The list shows each rule with its switch, hits since start and
+when it last acted; plugin rules have a pill with their origin. "Dry run"
+tests a rule against a command block (the selected one in the focused pane,
+else the newest) and shows the match, the placeholder values, the command and
+whether it would ask or run, without doing anything. "Create rule from this
+block" (block menu, palette "Command block: create rule") opens the form
+filled in from a block and runs the dry run on it; nothing is saved before
+"Save". The rule log (`$XDG_STATE_HOME/patina/rules.log`, mode 600, at most
+2 × 256 KiB) records time, rule, pane, host, action and result, never output;
+"Clear" empties it.
+
+**Rules from plugins.** A plugin with the right `rule.suggest` can suggest up
+to 8 rules. They show up on the Rules page under "Suggested by plugins"; you
+accept (optionally after "Review…") or dismiss each one. An accepted rule
+keeps the plugin as its origin and never runs without asking; only you can
+allow that later. The system policy can forbid rules from plugins.
+
+```toml
+# rules.toml (written by Settings → Rules)
+[automatic]
+enabled = false
+allow = ["uptime"]
+
+[[rule]]
+name = "Disk full"
+panes = "ssh"
+trigger = "output"
+pattern = "No space left on device"
+action = "suggest"
+command = "df -h"
+```
+
 ## Plugins
 
 Plugins add palette commands, hosts for quick connect, snippets and a short
@@ -1530,6 +1638,8 @@ which you grant one by one and can take back at any time:
 | `network` | HTTPS requests to the servers you approved (API 2) |
 | `channel.publish` | publish small data for other plugins in its own channels (API 2) |
 | `channel.read` | read the channels of other plugins you approved (API 2) |
+| `rule.events` | receive the events of your [rules](#rules) that name the plugin (API 2) |
+| `rule.suggest` | suggest rules, which you accept one by one (API 2) |
 
 A plugin with `screen.read` and `pane.send`, or with `screen.read` and
 `network`, is marked as **powerful** everywhere. Text a plugin types into a
@@ -1612,7 +1722,7 @@ Settings → **Plugins**:
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
-  each right with a switch. `screen.read` and `pane.send` start switched off,
+  each right with a switch. `screen.read`, `pane.send` and `rule.events` start switched off,
   and so does each server the plugin may contact; the channels of other
   plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
@@ -1628,7 +1738,7 @@ Settings → **Plugins**:
 ### Writing plugins
 
 [examples/plugins](examples/plugins/README.md) has four example plugins (a host
-source; a palette command that sends the selection to the next pane; and, for
+source that also suggests a rule; a palette command that sends the selection to the next pane; and, for
 plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
 token and publishes them in a channel, and `alarm-hint`, which reads that
 channel and shows a hint in the header), a small Rust SDK and `pack.sh`. In
@@ -1643,8 +1753,8 @@ patina --check-plugin hosts-list.patina-plugin
 ```
 
 Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
-describes the manifest, the JSON calls (including requests, tokens and
-channels) and the module interface (any language that compiles to WebAssembly
+describes the manifest, the JSON calls (including requests, tokens, channels,
+rule events and rule suggestions) and the module interface (any language that compiles to WebAssembly
 without imports works).
 
 ## Settings
@@ -1700,8 +1810,10 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](#performance-meter) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](#extras)) |
 | Keyboard shortcuts | all actions above      | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
+| Rules              | Automatic runs, allow list, rules, rule log | automatic runs off; rule list with form editor and dry run, suggestions of plugins (see [Rules](#rules)) |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins with their rights, servers, channels and token, activity (see [Plugins](#plugins)) |
 | Export & Import    | Export, Import         | areas and file; preview of the changes, Merge or Replace per area (see [Export and import](#export-and-import)) |
+| Policy             | –                      | read only: what the [system policy](#system-policy-administrators) holds, or that there is none |
 
 The live host pattern and the command list are applied after a short pause
 in typing, when you switch pages or when you close the dialog. Host lists and
@@ -1733,29 +1845,57 @@ Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
 Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
 is Ctrl+_, undo in readline) always goes to the terminal.
 
+## System policy (administrators)
+
+An administrator can limit Patina for every user of a machine with
+`/etc/patina/policy.toml`: switch plugins off or allow only plugins signed
+with certain keys, never grant some plugin rights (for example network or
+screen reading), limit the servers plugins may reach, forbid running rule
+commands without asking, forbid rules from plugins, and let Patina only
+announce updates (or not check at all). The policy wins over the user's
+settings; what it holds is greyed out with "Set by the system policy", and
+Settings → Policy shows what applies.
+
+- Start from the commented example: `packaging/policy.example.toml`
+  (installed as `/usr/share/doc/patina/policy.example.toml`). As it stands it
+  changes nothing.
+- The file must be owned by root and writable only by root (`chmod 644`), and
+  so must `/etc` and `/etc/patina`; no symbolic links (on NixOS set
+  `mode = "0644"` for the `environment.etc` entry, which copies the file).
+  Otherwise Patina ignores it and says so.
+- If the file cannot be read or a line is not understood, Patina uses its
+  strictest settings until it is fixed.
+- Run `patina --check-policy` after every change: it prints what applies and
+  every problem (exit code 1 if there is one). `patina --check-policy draft.toml`
+  checks a draft before it goes to `/etc`.
+- Patina reads the policy when it starts: changes apply from the next start.
+- It limits Patina, not the user (see [SECURITY.md](SECURITY.md#system-policy)).
+
 ## Export and import
 
 Settings → **Export & Import** takes your setup to another computer, or keeps
 a copy of it.
 
 **Export**: switch on the areas you want (Settings & shortcuts, Snippets,
-Layouts, Host lists & notes, Saved broadcast selections, Own color schemes,
+Rules, Layouts, Host lists & notes, Saved broadcast selections, Own color schemes,
 Plugins and their rights), check the file name (suggested:
 `~/patina-export-<date>.patina-export`) and press "Export". The result is one
 `.patina-export` file: a tar archive with plain text inside
 (`patina-export.toml` first, then `config.toml`, `snippets.toml`,
-`layouts.toml`, `hosts.toml`, `broadcast-selections.json`, `themes/<name>.toml`,
+`rules.toml`, `layouts.toml`, `hosts.toml`, `broadcast-selections.json`, `themes/<name>.toml`,
 `plugins/<name>.patina-plugin` and `plugins/<name>.grants.toml`). It is
 written with mode 600, never over an existing file and never through a link;
 the folder must exist and is left as it is. An export is at most 64 MB.
 
 Never exported: the session, histories, secrets, host lists marked "Only on
 this device" (and the notes of hosts only those lists hold), the signing keys
-you trusted, the plugins' action log and the settings that belong to this
+you trusted, the plugins' action log, the rule log and the settings that belong to this
 computer: font size, interface size, blur, log level, recording folder,
-dropdown screen, meter hardware, VPN names and the environment variables of profiles.
+dropdown screen, meter hardware, VPN names, the switch of automatic rule runs
+(always written as off) and the environment variables of profiles.
 The hosts of lists marked "Only on this device" stay out of the other areas
-too: a layout with a pane on such a host is left out, a snippet loses
+too: a layout with a pane on such a host is left out, so is a rule that names
+such a host or list, a snippet loses
 those list and host names in where it is offered, and a saved broadcast
 selection loses those hosts, also where a pattern names one (each is left out
 if nothing else is left). The page says how many, and names a plugin that
@@ -2113,6 +2253,12 @@ overridden under Settings, General, Language.
   is read from the screen text only; it colours the text and the header label;
   nothing in the output triggers anything (a click on the label only copies the
   host name, never through OSC 52).
+- Rules (see [Rules](#rules)) are made by you or accepted by you from a
+  plugin's suggestion. Output alone never sends anything: a suggested command
+  waits in the command line, a run asks first, and only a command from your
+  allow list, without placeholders, runs without asking (never on a live host
+  or into a broadcast; Ctrl+Shift+Z pauses it). Values from the output are
+  quoted for the shell and refused where quoting would not protect them.
 - Plugins (see [Plugins](#plugins)) run as WebAssembly without any access of
   their own (no files, network or programs); Patina makes HTTPS requests for
   them only to servers you approved, and only with the rights you grant;
@@ -2208,8 +2354,10 @@ also described where the feature is.
 * With bash older than 5.1, `source ~/.bashrc` a second time loses the prompt
   marks.
 * Any program in a pane can write prompt marks (OSC 133) or print a prompt. They
-  only drive command blocks, the notice that a command ended and local desktop
-  notifications; panes of live hosts stay red.
+  only drive command blocks, the notice that a command ended, local desktop
+  notifications and the triggers of your rules; panes of live hosts stay red.
+* Any program in a pane can print text your output rules react to. Keep the
+  allow list for automatic runs to harmless commands.
 * The shell integration is left out when `~/.local/state` is writable by the
   group or others (no integration rather than a file others could change).
 * Command blocks vanish when a change of the pane's width rewraps the lines

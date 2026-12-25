@@ -279,6 +279,12 @@ fn one(
         logged.write(Outcome::Refused, None, 0, false);
         return Err(FetchError::Refused);
     };
+    // The system policy: a second gate after the approved servers (nothing passes to the
+    // fetcher for a server it does not allow).
+    if !crate::policy::current().network_target_allowed(&plan.host.name, plan.host.port) {
+        logged.write(Outcome::Refused, None, 0, false);
+        return Err(FetchError::Refused);
+    }
     let left = deadline.saturating_duration_since(now);
     if left < MIN_LEFT {
         logged.write(Outcome::Failed, None, 0, false);
@@ -718,6 +724,36 @@ mod tests {
         let plugin = Script::new(&[r#"{"fetch":[]}"#]);
         let result = run(job(&["alarms.example.com"]), &plugin, Some(&server), None);
         assert!(result.is_err_and(|error| error.is_plugin_failure()));
+    }
+
+    #[test]
+    fn the_policy_refuses_servers_the_user_approved() {
+        use crate::policy::{self, Policy, Server as Allowed};
+        policy::set_policy_for_test(Policy {
+            servers: Some(vec![Allowed::Exact(
+                net::parse_host_entry("other.example").unwrap(),
+            )]),
+            ..Policy::unrestricted()
+        });
+        let log = actlog::ActionLog::open(None).shared();
+        let server = Server::new(|_| ok("{}"));
+        let ask = fetch(&["https://alarms.example.com/x"], None);
+        let plugin = Script::new(&[&ask, DONE]);
+        let answer = run(
+            job(&["alarms.example.com"]),
+            &plugin,
+            Some(&server),
+            Some(&log),
+        );
+        assert_eq!(answer, Ok(DONE.as_bytes().to_vec()));
+        assert_eq!(
+            plugin.requests()[1]["responses"],
+            serde_json::json!([{"id": "r0", "error": "refused"}])
+        );
+        assert!(server.paths().is_empty(), "nothing reaches the server");
+        let entries = entries(&log);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].outcome, Outcome::Refused);
     }
 
     #[test]

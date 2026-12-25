@@ -783,6 +783,11 @@ pub struct LiveWarning {
     pub uncertain: bool,
     /// The plugin that sends the text (`rule` is then empty and `hosts` names every target).
     pub plugin: Option<crate::plugin::Sender>,
+    /// A rule wants to run the command (see `rules_app.rs`; `rule` is then empty).
+    pub from_rule: Option<Box<crate::rules::ask::Ask>>,
+    /// The live warning that follows a rule's question the user approved: its answer is that
+    /// rule's (logged, loop protection set when it runs); the dialog shows as any live warning.
+    pub after_rule: Option<Box<crate::rules::ask::Ask>>,
 }
 
 /// Input held back until the user answers the confirmation.
@@ -834,6 +839,13 @@ fn shown_command(line: &str) -> String {
 
 /// The question of the confirmation, e.g. "Run “rm -rf /tmp/x” on 2 live hosts?".
 pub fn question(pending: &PendingRun) -> String {
+    if let Some(ask) = &pending.warning.from_rule {
+        // The command itself follows in full, its values highlighted.
+        return fill(
+            tr("Rule “{rule}” wants to run this command:"),
+            &[("rule", &shown_command(&ask.rule))],
+        );
+    }
     let command = shown_command(&pending.warning.line);
     let count = pending.warning.hosts.len();
     if let Some(plugin) = &pending.warning.plugin {
@@ -917,6 +929,9 @@ pub fn plugin_notes(pending: &PendingRun) -> Vec<&'static str> {
 
 /// The label of the button that sends the held input.
 pub fn send_label(pending: &PendingRun) -> &'static str {
+    if pending.warning.from_rule.is_some() {
+        return tr("Run");
+    }
     match pending.origin {
         Origin::Plugin(_, true) => tr("Send and run"),
         Origin::Plugin(_, false) => tr("Send"),
@@ -942,6 +957,102 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
         snippet,
     };
     (paste.panes > 1).then(|| crate::broadcast::question(&paste))
+}
+
+/// The pane and the host a rule's command would run in, as the confirmation names them.
+pub fn rule_lines(ask: &crate::rules::ask::Ask) -> Vec<String> {
+    let mut lines = vec![fill(
+        tr("Pane: {pane}"),
+        &[("pane", &shown_command(&ask.pane_label))],
+    )];
+    if let Some(host) = &ask.host {
+        lines.push(fill(tr("Host: {host}"), &[("host", &shown_command(host))]));
+    }
+    lines
+}
+
+/// The hints below a rule's command in the confirmation.
+pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<String> {
+    let mut hints = Vec::new();
+    if ask
+        .parts
+        .iter()
+        .any(|part| matches!(part, crate::rules::template::Part::Value { .. }))
+    {
+        hints.push(
+            tr("Highlighted parts come from the output; Patina quotes them for the shell.")
+                .to_owned(),
+        );
+    }
+    if ask.changed {
+        hints.push(
+            tr("Control characters were removed from a value, or it was shortened.").to_owned(),
+        );
+    }
+    if ask.unusual {
+        hints.push(tr("A value contains !, which csh reads differently.").to_owned());
+    }
+    if ask.live {
+        hints.push(tr("This pane is a live host.").to_owned());
+    }
+    if ask.broadcast {
+        hints.push(tr("Only this pane gets the command, never a broadcast.").to_owned());
+    }
+    if let Some(why) = ask.why {
+        hints.push(fill(
+            tr("Not run automatically: {why}"),
+            &[("why", why.message())],
+        ));
+    }
+    hints
+}
+
+/// The confirmation's part for a rule's command: the command with its values highlighted, the
+/// pane and the host, the hints.
+fn rule_part<'a>(ask: &crate::rules::ask::Ask) -> Element<'a, Msg> {
+    use crate::rules::template::Part;
+    use iced::widget::{rich_text, span};
+    let t = theme::tokens();
+    let spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = ask
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => {
+                span(text.chars().map(visible_char).collect::<String>()).color(t.text)
+            }
+            Part::Value { quoted, .. } => {
+                span(quoted.chars().map(visible_char).collect::<String>())
+                    .color(t.copper_text_strong)
+                    .background(t.copper_soft)
+            }
+        })
+        .collect();
+    let command = rich_text(spans)
+        .size(theme::dim::font_small())
+        .font(crate::fonts::TERMINAL_FONT)
+        .wrapping(iced::widget::text::Wrapping::Glyph);
+    let mut content = column![overlay::inset(command)
+        .padding([theme::dim::space_m(), theme::dim::space_l()])
+        .width(Length::Fill)]
+    .spacing(theme::dim::scaled(14.0));
+    let mut place = row![]
+        .spacing(theme::dim::space_l())
+        .align_y(iced::Alignment::Center);
+    for line in rule_lines(ask) {
+        place = place.push(
+            text(line)
+                .size(theme::dim::font_ui())
+                .color(t.text_secondary),
+        );
+    }
+    if ask.live {
+        place = place.push(live_tag());
+    }
+    content = content.push(place);
+    for hint in rule_hints(ask) {
+        content = content.push(overlay::hint(hint));
+    }
+    content.into()
 }
 
 /// The live host names listed in the confirmation, at most `MAX_HOSTS_SHOWN`,
@@ -989,6 +1100,10 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
     .spacing(theme::dim::space_l())
     .align_y(iced::Alignment::Center);
     let mut content = column![header].spacing(theme::dim::scaled(14.0));
+    if let Some(ask) = &pending.warning.from_rule {
+        content = content.push(rule_part(ask));
+        return confirm_card(pending, content, anim, shown);
+    }
     if let Some(note) = paste_note(pending) {
         content = content.push(
             text(note)
@@ -1055,9 +1170,23 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
         )));
     }
     content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
+    confirm_card(pending, content, anim, shown)
+}
+
+/// The card of the confirmation around `content`, with its buttons.
+fn confirm_card<'a>(
+    pending: &PendingRun,
+    content: iced::widget::Column<'a, Msg>,
+    anim: f32,
+    shown: Option<usize>,
+) -> Element<'a, Msg> {
     // Cancel is the default (Enter, Escape, a click beside the card); only this button or Ctrl+Enter runs.
     let radius = theme::dim::radius_button_large();
+    // A rule's question opens by itself while the user may be typing: its Run button takes
+    // no keyboard focus (Tab stays on Cancel), only a click or Ctrl+Enter runs.
+    let from_rule = pending.warning.from_rule.is_some();
     let buttons = focus::scoped(Scope::RunConfirm, shown, || {
+        let run = overlay::action(send_label(pending), ButtonKind::Danger, Some(Msg::Run));
         row![
             iced::widget::space::horizontal(),
             focus::control(
@@ -1065,15 +1194,19 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
                 Spec::press(Some(Msg::Cancel)),
                 radius
             ),
-            focus::control(
-                overlay::action(send_label(pending), ButtonKind::Danger, Some(Msg::Run)),
-                Spec::press(Some(Msg::Run)),
-                radius
-            ),
+            if from_rule {
+                run
+            } else {
+                focus::control(run, Spec::press(Some(Msg::Run)), radius)
+            },
         ]
         .spacing(theme::dim::space_m())
     });
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
+    let mut content = content.push(buttons);
+    if from_rule {
+        content = content.push(overlay::hint(tr("Click Run or press Ctrl+Enter to run.")));
+    }
+    let card = overlay::card(content, CardKind::Panel, anim)
         .padding(theme::dim::scaled(22.0))
         .width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
@@ -1619,6 +1752,8 @@ mod tests {
                 hosts: (1..=hosts).map(|i| format!("dns-live-{i:02}")).collect(),
                 uncertain: false,
                 plugin: None,
+                from_rule: None,
+                after_rule: None,
             },
         }
     }
@@ -1670,6 +1805,78 @@ mod tests {
         assert_eq!(visible_char('\u{202e}'), '�');
         assert_eq!(visible_char('a'), 'a');
         let _ = confirm_dialog(&plugin_pending("a\nb", true), 1.0, None);
+    }
+
+    /// A rule's question with every hint: a highlighted value, a cleaned value, `!`, a live
+    /// host, a broadcast and the reason it did not run by itself.
+    fn rule_pending() -> PendingRun {
+        use crate::rules::template::Part;
+        let mut held = pending("df -h '/var'", 1, Origin::Snippet(7, true), 1);
+        held.warning.rule = String::new();
+        held.warning.from_rule = Some(Box::new(crate::rules::ask::Ask {
+            rule: "Disk\u{202e} full".into(),
+            pane: 7,
+            pane_label: "web-live-1".into(),
+            host: Some("web-live-1.example.org".into()),
+            live: true,
+            broadcast: true,
+            parts: vec![
+                Part::Text("df -h ".into()),
+                Part::Value {
+                    name: "g1".into(),
+                    quoted: "'/var\u{1b}'".into(),
+                },
+            ],
+            changed: true,
+            unusual: true,
+            depth: 0,
+            why: Some(crate::rules::gate::Why::Live),
+        }));
+        held
+    }
+
+    #[test]
+    fn a_rules_question_names_the_rule_the_pane_the_host_and_every_hint() {
+        let held = rule_pending();
+        assert_eq!(
+            question(&held),
+            "Rule “Disk\u{FFFD} full” wants to run this command:"
+        );
+        assert_eq!(send_label(&held), "Run");
+        let ask = held.warning.from_rule.as_deref().unwrap();
+        assert_eq!(
+            rule_lines(ask),
+            ["Pane: web-live-1", "Host: web-live-1.example.org"]
+        );
+        assert_eq!(
+            rule_hints(ask),
+            [
+                "Highlighted parts come from the output; Patina quotes them for the shell.",
+                "Control characters were removed from a value, or it was shortened.",
+                "A value contains !, which csh reads differently.",
+                "This pane is a live host.",
+                "Only this pane gets the command, never a broadcast.",
+                "Not run automatically: The pane is a live host.",
+            ]
+        );
+        // The dialog itself builds with and without the focus ring, faded in or not.
+        let _ = confirm_dialog(&held, 1.0, Some(0));
+        let _ = confirm_dialog(&held, 0.5, None);
+
+        // A plain local pane: no host line, no hints.
+        let mut plain = rule_pending();
+        let ask = plain.warning.from_rule.as_deref_mut().unwrap();
+        ask.host = None;
+        ask.live = false;
+        ask.broadcast = false;
+        ask.changed = false;
+        ask.unusual = false;
+        ask.why = None;
+        ask.parts = vec![crate::rules::template::Part::Text("uptime".into())];
+        let ask = plain.warning.from_rule.as_deref().unwrap();
+        assert_eq!(rule_lines(ask), ["Pane: web-live-1"]);
+        assert!(rule_hints(ask).is_empty());
+        let _ = confirm_dialog(&plain, 1.0, None);
     }
 
     #[test]

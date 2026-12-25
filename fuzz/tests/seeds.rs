@@ -137,6 +137,16 @@ fn snippets() {
 }
 
 #[test]
+fn rules_toml() {
+    run("rules_toml", patina_fuzz::rules_toml);
+}
+
+#[test]
+fn rule_placeholders() {
+    run("rule_placeholders", patina_fuzz::rule_placeholders);
+}
+
+#[test]
 fn layouts() {
     run("layouts", patina_fuzz::layouts_toml);
 }
@@ -224,4 +234,9 @@ fn export_file() {
 #[test]
 fn plugin_fetch() {
     run("plugin_fetch", patina_fuzz::plugin_fetch);
+}
+
+#[test]
+fn policy() {
+    run("policy", patina_fuzz::policy_toml);
 }

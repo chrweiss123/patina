@@ -314,6 +314,8 @@ pub fn plugin_output(data: &[u8]) {
         Call::Snippets,
         Call::Status,
         Call::Refresh,
+        Call::RuleEvent(Box::default()),
+        Call::Rules,
     ];
     for call in &calls {
         let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
@@ -339,6 +341,17 @@ pub fn plugin_output(data: &[u8]) {
                     assert!(!snippet.name.chars().any(crate::cleantext::is_hidden));
                 }
             }
+            Output::Rules { suggestions, .. } => {
+                assert!(suggestions.len() <= crate::rules_suggest::MAX_SUGGESTIONS);
+                for suggestion in &suggestions {
+                    let rule = suggestion.rule();
+                    assert!(!rule.automatic, "a suggested rule runs without asking");
+                    assert_eq!(rule.origin, crate::rules::Origin::Plugin("fuzz".into()));
+                    assert!(rule.plugin.is_empty() || rule.plugin == "fuzz");
+                    assert!(crate::rules::check::check(&rule).is_ok());
+                    assert!(!suggestion.description().chars().any(char::is_control));
+                }
+            }
             Output::Actions(actions) => {
                 assert!(actions.len() <= api::MAX_ACTIONS);
                 for action in &actions {
@@ -359,7 +372,7 @@ pub fn plugin_output(data: &[u8]) {
                             assert!(api::STATUS_SECS.contains(secs));
                         }
                         Action::Publish { channel, data } => {
-                            assert!(call.may_publish(), "a command publishes");
+                            assert!(call.may_publish(), "a command or rule event publishes");
                             assert!(crate::plugin::valid_name(channel), "{channel:?}");
                             let json = serde_json::to_vec(data).unwrap();
                             assert!(json.len() <= crate::plugin::channels::MAX_DATA);

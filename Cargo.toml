@@ -1,6 +1,6 @@
 [package]
 name = "patina"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 # The oldest Rust that builds Patina with this Cargo.lock (ordered-float needs 1.90); CI uses
 # the pinned RUST_TOOLCHAIN in .github/workflows/ci.yml.
@@ -38,6 +38,9 @@ log = "0.4"
 # O_NOFOLLOW for the files in the state folder (logging.rs); already in the tree through the GUI libraries.
 libc = "0.2"
 memchr = "2"
+# The patterns of rules (rules/pattern.rs): linear time, no backtracking (the meta engine with the
+# backtracker off). Already in the tree through alacritty_terminal.
+regex-automata = "0.4.19"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 minisign-verify = "0.3.2"

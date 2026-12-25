@@ -14,8 +14,8 @@ or built.
 
 | Version | Supported |
 |---------|-----------|
-| 0.10.x  | yes       |
-| < 0.10  | no        |
+| 0.11.x  | yes       |
+| < 0.11  | no        |
 
 Only the latest release gets fixes. Please update before reporting.
 
@@ -57,8 +57,11 @@ Patina has: code from someone else that runs inside it. They are kept small:
   off. A plugin with `screen.read` and `pane.send`, or with `screen.read` and
   the network, is marked as **powerful** everywhere, and its palette commands
   say which of the two it can do; the review warns when screen and network
-  together let a plugin send what a pane shows to its servers. `files` and
-  `programs` are known but always refused. Rights are checked at every action.
+  together let a plugin send what a pane shows to its servers. `rule.events`
+  (sensitive, starts off) gives a plugin the events of the user's rules that
+  name it; `rule.suggest` lets it suggest rules (see "Rules" below). Both need
+  manifest API 2. `files` and `programs` are known but always refused. Rights
+  are checked at every action.
 - **Text into panes.** A send is at most 4 KiB, holds no control characters
   other than tab and line feed and nothing that hides or reorders text, and is
   limited to 5 per 10 seconds (status hints to one per second). Text for a
@@ -134,6 +137,112 @@ Patina has: code from someone else that runs inside it. They are kept small:
   of them off. `patina --check-plugin <file>` checks a file and calls it once
   without installing it or touching the installed plugins; it reports servers,
   requests, token and channels but never sends a request or reads a token.
+
+## Rules and automatic runs
+
+Rules (see [Rules](README.md#rules)) let output, a command's end, a connection
+or a plugin channel cause an action. Since any program in a pane can print
+text, the output is treated as hostile:
+
+- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, or
+  by accepting a plugin's suggestion one by one. A rule Patina cannot use is
+  kept but switched off with the reason, never a crash. An import lists the
+  rules it adds or changes and marks new allow-list entries "Check".
+- **Nothing is sent by output alone.** "Suggest" puts a command into the
+  command line without Enter. "Run" asks first: the question shows the command
+  (placeholder values highlighted), pane, host and LIVE; Cancel is the
+  default, and Enter, Space and Tab cannot reach Run (only a click or
+  Ctrl+Enter); the live host warning still follows. Only one rule command per
+  prompt reaches a pane.
+- **Automatic runs.** A command runs without asking only if the global switch
+  is on (off by default, this computer only, never exported as on, switched
+  off by an import), the rule allows it, the command is word for word on the
+  allow list (so it holds no placeholder), the pane is no live host and the
+  command does not go to a broadcast; the question names the first check that
+  failed. Limits: a cooldown of at least 30 s, 3 runs per rule and pane and
+  20 in all per 10 minutes (then automatic runs pause themselves), at most two
+  automatic runs in a chain started by one command (the next one asks), and a
+  rule's own command does not trigger that rule again. The header pill and Ctrl+Shift+Z pause everything
+  at once. The system policy can forbid automatic runs.
+- **Placeholders.** Values from the output (regex groups, `match`, `host`,
+  `user`, `exit`) only go into the commands of "suggest" and "run", never into
+  notices. Each value is cleaned of control and invisible characters, cut to
+  256 characters and put in as one single-quoted shell word. Patina lexes the
+  template like a POSIX shell and refuses a placeholder that does not stand as
+  a plain word (inside quotes, after a backslash or `$`), where bash evaluates
+  arithmetic or variable names (`$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`, `${ }`,
+  array subscripts, `let`, `declare`, `read`, `unset` and the like, `test -v`,
+  `printf -v`, `case`, a substitution as the command word), and after `$( )`,
+  backticks or `${ }` inside double quotes. Since the pane's shell is not
+  known for sure and fish reads `\` and `\'` inside single quotes, a value
+  holding a backslash or a single quote builds no command at all. Not covered:
+  a plain assignment to a variable the shell already declared as an integer,
+  aliases, and commands such as `eval` or `sh -c` that visibly run their
+  argument.
+- **Patterns.** Regular expressions run on an engine without backtracking
+  (linear time), with limits on pattern size (256 KiB compiled), cache and
+  scanned output (the first 256 KiB of a block); each search stops after
+  25 ms, and all rules of one event get 50 ms. A stopped search is logged as
+  over budget.
+- **Rules from plugins.** A plugin with `rule.suggest` may offer up to 8
+  rules in a strict format (unknown keys drop the suggestion; no keys for
+  enabled, automatic, cooldown or origin). Each one is checked like a rule of
+  the user, shown with its origin and must be accepted one by one; it is
+  accepted without automatic runs, its plugin action can only reach that
+  plugin, and a channel trigger only names a channel that plugin may read.
+  The system policy can forbid rules from plugins.
+- **Rule events to plugins.** A rule can hand its event to a plugin with
+  `rule.events`; the command and values (screen text) are only included when
+  the plugin also has `screen.read`, channel data only for a channel it may
+  read. The answer may only show a status hint (no send, publish or fetch);
+  one event at a time and at most 10 a minute.
+- **Files.** `rules.toml` (config folder), `rules.log` (state folder, rotated,
+  2 × 256 KiB) and `rule-suggestions` (state folder, handled suggestion ids)
+  have mode 600 in folders with mode 700, are written atomically or with
+  `O_NOFOLLOW`, and a link at their path is never followed. The rule log holds
+  time, rule, pane, host (valid host names only), action and result, never
+  output or commands.
+
+## System policy
+
+An administrator can limit Patina for every user of a machine with
+`/etc/patina/policy.toml` (see [System policy](README.md#system-policy-administrators)):
+plugins off or only those signed with listed keys (or with listed names), plugin
+rights that are never granted, the servers plugins may reach, no rule commands
+run without asking, no rules from plugins, updates only announced or not
+checked.
+
+- **Trusted file only.** The file is used only if it is a regular file owned
+  by root that only root can change, and `/`, `/etc` and `/etc/patina` are
+  owned by root and only root can change them (group and others may not
+  write: mode `& 022 == 0`, which also catches ACLs that grant writing). The
+  check walks the path through open folder handles with `O_NOFOLLOW` and
+  checks the open file, so no link and no rename in between can swap it. A
+  file that fails is ignored, with a notice: whoever can write it could write
+  a lax policy as well.
+- **Fail closed.** A trusted file that cannot be read completely (no
+  permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
+  understand gives the strictest settings (no plugins, every right denied, no
+  servers, no automatic runs, no rules from plugins, no update checks) until
+  it is fixed. A value Patina does not understand makes that one setting as
+  strict as possible; a setting it does not know (from a newer version) is
+  ignored and reported. `patina --check-policy` shows what applies and every
+  problem.
+- **Fixed path.** No environment variable or option changes the path; tests
+  use a constructor that exists only in test builds and never read `/etc`.
+  The policy is read once at start (changes apply from the next start).
+- **Enforced where it happens.** The plugin review and the install refuse a
+  plugin that is not allowed; loading skips it (a plugin allowed by its key
+  still has its signature checked with that key); every plugin action goes
+  through the rights check, which includes the policy; every plugin request is
+  checked against the allowed servers right before it would be made; the
+  update install refuses, and so does the root step that pkexec starts (it
+  reads the policy with the same check). The settings only show it (greyed
+  out, "Set by the system policy"). The user's own choices stay in their
+  files and count again when the policy allows them.
+- **Limit.** The policy binds Patina, not the user: a user can run another
+  build of Patina without it. It is a guardrail against accidents, plugins
+  and remote parties, not a sandbox against the local user.
 
 ## Other protections
 
@@ -287,9 +396,14 @@ See also the [Security](README.md#security) section of the README.
 - Any program in a pane can write shell integration marks (OSC 133), and
   without them a printed `user@host` line can look like a prompt coming back.
   They only drive command blocks, the done notice and tab mark (also for
-  remote panes), "copy without prompts" and block times; at worst they end a
-  watch early or show a wrong exit code. Panes of live hosts stay red, and
-  remote panes never send a desktop notification.
+  remote panes), "copy without prompts", block times and the triggers of the
+  user's rules; at worst they end a watch early, show a wrong exit code or
+  trigger a rule (which then asks, or suggests, or runs only an allow-listed
+  command). Panes of live hosts stay red, and remote panes never send a
+  desktop notification.
+- Any program in a pane can print the text an output rule waits for. An
+  allow-listed command can therefore be started by output, within the limits
+  above: keep the allow list to harmless commands.
 - The live host warning while typing directly into a pane is best effort; the
   broadcast input line is checked reliably.
 - While a program uses the mouse, Ctrl+click on links and hosts goes to the
@@ -317,7 +431,8 @@ CI runs on every push to `main`, every pull request and every release tag:
   against a local HTTPS server with certificates made in the test.
 - Stress tests: the whole app without a window, fed with large and hostile
   output, many tabs, windows, images and plugins (including an endless and a
-  memory-hungry module); they fail on leaks, panics and time limits.
+  memory-hungry module) and 200 rules on a lot of output (they must never ask
+  or run anything there); they fail on leaks, panics and time limits.
 - `cargo clippy` and `cargo fmt --check` (also of the fuzz crate); findings
   fail the run.
 - `cargo deny` (licences, sources, duplicate crates, known vulnerabilities,
@@ -331,7 +446,8 @@ CI runs on every push to `main`, every pull request and every release tag:
   detection, the instance socket's requests, the plugin archive, manifest,
   answers and request check, the performance meter's `/proc` and `/sys`
   readers, the text tools, host lists, the broadcast filter, the output
-  comparison and its report, the export file, the command blocks):
+  comparison and its report, the export file, the command blocks, the rules
+  file and the placeholder quoting, the system policy):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`.

@@ -51,6 +51,7 @@ pub struct Imported {
     /// The text of `config.toml` (read over the current settings when it is merged).
     pub settings: Option<String>,
     pub snippets: Option<Snippets>,
+    pub rules: Option<crate::rules::RuleSet>,
     pub layouts: Option<Vec<SavedLayout>>,
     pub hosts: Option<HostsFile>,
     pub selections: Option<Vec<Selection>>,
@@ -83,6 +84,7 @@ impl Imported {
             meta: bundle.meta,
             settings: None,
             snippets: None,
+            rules: None,
             layouts: None,
             hosts: None,
             selections: None,
@@ -154,6 +156,13 @@ impl Imported {
                     self.notice(area, notice);
                 }
                 self.snippets = Some(parsed.snippets);
+            }
+            Area::Rules => {
+                let parsed = crate::rules::file::parse(&text);
+                for notice in parsed.notices() {
+                    self.notice(area, notice);
+                }
+                self.rules = Some(parsed.rules);
             }
             Area::Layouts => {
                 let parsed = crate::layouts::parse(&text);
@@ -247,7 +256,7 @@ mod tests {
             ("broken".into(), "this is no theme\n".into()),
         ];
         let imported = Imported::from_bundle(bundle);
-        assert_eq!(imported.areas().count(), 7);
+        assert_eq!(imported.areas().count(), 8);
         assert_eq!(
             imported.settings.as_deref(),
             Some("[general]\nlanguage = \"de\"\n")

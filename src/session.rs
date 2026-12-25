@@ -697,6 +697,12 @@ impl Session {
         self.with_main_blocks(|term, blocks| blocks.open_prompt(term).is_some())
     }
 
+    /// The block of the marked prompt that waits for a command, if one does.
+    pub fn open_prompt_block(&self) -> Option<BlockId> {
+        self.with_main_blocks(|term, blocks| blocks.open_prompt(term).map(|open| open.id))
+            .flatten()
+    }
+
     /// The command of a block as typed (read from the grid).
     pub fn block_command(&self, id: BlockId) -> Option<String> {
         self.block_typed(id).map(|typed| typed.text)

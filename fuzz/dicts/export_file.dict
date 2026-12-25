@@ -8,6 +8,7 @@
 "\"plugins\""
 "config.toml"
 "snippets.toml"
+"rules.toml"
 "layouts.toml"
 "hosts.toml"
 "themes/"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The files Patina reads: `config.toml`, `session.json`, `hosts.toml`, `snippets.toml`,
-//! `layouts.toml` and custom colour scheme files. Like the program, the targets only take UTF-8 text
+//! `layouts.toml`, custom colour scheme files and the system policy. Like the program, the targets only take UTF-8 text
 //! (anything else is refused before parsing). Where Patina also writes the file, what
 //! it writes must read back to the same value.
 
@@ -10,6 +10,8 @@ use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
 use crate::layouts;
+use crate::plugin::Right;
+use crate::policy::{self, PluginAccess, Policy, Server};
 use crate::schemes::CUSTOM_PREFIX;
 use crate::session_state::{self, Layout, Snapshot};
 use crate::snippet_scope;
@@ -276,4 +278,94 @@ pub fn theme_file(data: &[u8]) {
             def.name
         );
     }
+}
+
+/// Two signing keys for the probes (those of the plugin test fixtures).
+const KEYS: [&str; 2] = [
+    "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91",
+    "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK",
+];
+
+/// `/etc/patina/policy.toml`: parsing is deterministic, the problems are short plain lines, a
+/// broken file gives the strictest settings, and the strictest settings never allow anything a
+/// parsed policy does not.
+pub fn policy_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let parsed = policy::parse(text);
+    assert_eq!(policy::parse(text), parsed, "parsing is not deterministic");
+    assert!(
+        parsed.problems.len() <= policy::MAX_PROBLEMS + 1,
+        "too many problems: {}",
+        parsed.problems.len()
+    );
+    for problem in &parsed.problems {
+        let line = problem.text();
+        assert!(line.chars().count() <= 300, "a long problem: {line}");
+        assert!(
+            !line.chars().any(crate::cleantext::is_hidden),
+            "hidden characters in a problem: {line:?}"
+        );
+    }
+    let strict = Policy::strictest();
+    if parsed.broken.is_some() {
+        assert_eq!(parsed.policy, strict, "a broken file is not strictest");
+    }
+    let policy = &parsed.policy;
+    for name in ["demo", "x"] {
+        for key in [Some(KEYS[0]), Some(KEYS[1]), None] {
+            let allowed = policy.plugin_allowed(name, key);
+            assert!(!strict.plugin_allowed(name, key));
+            assert_eq!(policy.check_plugin(name, key).is_ok(), allowed);
+            if policy.plugins == PluginAccess::Off {
+                assert!(!allowed, "plugins are off, {name} is allowed");
+            }
+        }
+    }
+    if let PluginAccess::Listed(list) = &policy.plugins {
+        for entry in list {
+            assert!(
+                entry.name.is_some() || entry.key.is_some(),
+                "an empty entry"
+            );
+            assert!(
+                policy.plugin_allowed(entry.name.as_deref().unwrap_or("any"), entry.key.as_deref())
+            );
+        }
+    }
+    for right in Right::ALL {
+        assert!(!strict.right_allowed(right));
+    }
+    let mut hosts = vec![
+        ("a.example".to_owned(), 443),
+        ("b.a.example".to_owned(), 443),
+        ("a.example".to_owned(), 8443),
+    ];
+    match &policy.servers {
+        Some(list) if list.is_empty() => {
+            for (host, port) in &hosts {
+                assert!(!policy.network_target_allowed(host, *port));
+            }
+        }
+        Some(list) => {
+            assert!(list.len() <= policy::MAX_SERVERS);
+            for server in list {
+                if let Server::Exact(entry) = server {
+                    assert!(policy.network_target_allowed(&entry.name, entry.port));
+                    hosts.push((entry.name.clone(), entry.port));
+                }
+            }
+        }
+        None => {
+            for (host, port) in &hosts {
+                assert!(policy.network_target_allowed(host, *port));
+            }
+        }
+    }
+    for (host, port) in &hosts {
+        assert!(!strict.network_target_allowed(host, *port));
+    }
+    assert!(!strict.automatic_allowed() && !strict.plugin_rules_allowed());
+    assert!(!strict.update_checks_allowed() && strict.updater_notice_only());
 }

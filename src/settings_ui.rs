@@ -37,7 +37,9 @@ use crate::settings_layouts;
 use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
+use crate::settings_policy;
 use crate::settings_profiles;
+use crate::settings_rules;
 use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
@@ -74,12 +76,15 @@ pub enum Category {
     Hosts,
     Extras,
     Keys,
+    Rules,
     Plugins,
     Transfer,
+    /// Always the last page.
+    Policy,
 }
 
 impl Category {
-    pub const ALL: [Category; 12] = [
+    pub const ALL: [Category; 14] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -90,8 +95,10 @@ impl Category {
         Category::Hosts,
         Category::Extras,
         Category::Keys,
+        Category::Rules,
         Category::Plugins,
         Category::Transfer,
+        Category::Policy,
     ];
 
     /// English name of the page (the translation key).
@@ -107,8 +114,10 @@ impl Category {
             Category::Hosts => "Hosts & Broadcast",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
+            Category::Rules => "Rules",
             Category::Plugins => "Plugins",
             Category::Transfer => "Export & Import",
+            Category::Policy => "Policy",
         }
     }
 
@@ -130,8 +139,10 @@ impl Category {
             Category::Hosts => Glyph::Server,
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
+            Category::Rules => Glyph::Rule,
             Category::Plugins => Glyph::Bolt,
             Category::Transfer => Glyph::Swap,
+            Category::Policy => Glyph::Shield,
         }
     }
 }
@@ -326,6 +337,8 @@ pub enum Message {
     Meter(settings_meter::Msg),
     /// A message of the "Extras" page.
     Extras(settings_extras::Msg),
+    /// A message of the "Rules" page.
+    Rules(settings_rules::Msg),
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
@@ -347,6 +360,8 @@ pub enum Outcome {
     Apply(Settings),
     /// "Check for updates now": the application runs one check and shows its result here.
     CheckUpdates,
+    /// Something for the rules only the application can do (resume automatic, clear the log).
+    Rules(settings_rules::Request),
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
@@ -392,6 +407,8 @@ pub struct State {
     pub meter: settings_meter::State,
     /// State of the "Extras" page (the word separators being typed).
     pub extras: settings_extras::State,
+    /// State of the "Rules" page (the form, the dry run, what the application shows).
+    pub rules: settings_rules::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
@@ -424,6 +441,7 @@ impl State {
             layouts: settings_layouts::State::new(),
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
+            rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
             selections: settings_selections::State::default(),
             transfer: settings_transfer::State::default(),
@@ -533,6 +551,7 @@ impl State {
                         Category::Layouts => self.layouts.open(base),
                         Category::Meter => self.meter.open(base),
                         Category::Extras => self.extras.open(),
+                        Category::Rules => self.rules.open(base),
                         Category::Transfer => self.transfer.open(self.hosts.lists_path()),
                         _ => {}
                     }
@@ -591,6 +610,11 @@ impl State {
                 .selections
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Broadcast),
+            Message::Rules(msg) => match self.rules.update(msg, current) {
+                None => Outcome::Nothing,
+                Some(settings_rules::Out::Apply(settings)) => Outcome::Apply(*settings),
+                Some(settings_rules::Out::Request(request)) => Outcome::Rules(request),
+            },
             Message::Plugins(msg) => self
                 .plugins
                 .update(msg)
@@ -654,6 +678,7 @@ impl State {
         self.layouts.settings_reloaded(settings);
         self.meter.settings_reloaded(settings);
         self.extras.settings_reloaded();
+        self.rules.settings_reloaded(settings);
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -796,8 +821,10 @@ impl State {
                 .into(),
                 Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+                Category::Rules => settings_rules::view(&self.rules, settings),
                 Category::Plugins => settings_plugins::view(&self.plugins, settings),
                 Category::Transfer => settings_transfer::view(&self.transfer),
+                Category::Policy => settings_policy::view(),
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {
@@ -1678,6 +1705,28 @@ mod tests {
     }
 
     #[test]
+    fn the_policy_page_comes_last() {
+        assert_eq!(Category::ALL.last(), Some(&Category::Policy));
+    }
+
+    #[test]
+    fn a_switch_the_policy_holds_is_skipped_by_the_focus() {
+        let settings = Settings::default();
+        let disabled = |policy: crate::policy::Policy| {
+            crate::policy::set_policy_for_test(policy);
+            let mut state = state();
+            slots_of(&mut state, Category::General, &settings)
+                .iter()
+                .filter(|slot| !slot.enabled)
+                .count()
+        };
+        let free = disabled(crate::policy::Policy::unrestricted());
+        let held = disabled(crate::policy::Policy::strictest());
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        assert_eq!(held, free + 1);
+    }
+
+    #[test]
     fn a_snippet_added_below_the_box_is_scrolled_into_view() {
         let mut settings = Settings::default();
         for _ in 0..20 {
@@ -1762,7 +1811,10 @@ mod tests {
                 focus::press::<Message>(Scope::Settings, slots.len() - 1),
                 Some(Message::Close)
             );
-            assert!(slots.len() > n + 1, "{category:?} has controls");
+            // The policy page only shows text.
+            if category != Category::Policy {
+                assert!(slots.len() > n + 1, "{category:?} has controls");
+            }
         }
     }
 
@@ -2181,8 +2233,10 @@ mod tests {
                 "Hosts & Broadcast",
                 "Extras",
                 "Keyboard shortcuts",
+                "Rules",
                 "Plugins",
-                "Export & Import"
+                "Export & Import",
+                "Policy"
             ]
         );
     }

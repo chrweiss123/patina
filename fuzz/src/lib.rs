@@ -82,11 +82,15 @@ mod patina {
     pub mod panename;
     pub mod picker;
     pub mod plugin;
+    pub mod policy;
     pub mod portal;
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod rule_form;
+    pub mod rules;
+    pub mod rules_suggest;
     pub mod schemes;
     pub mod search;
     pub mod selection_text;
@@ -99,7 +103,9 @@ mod patina {
     pub mod settings_meter;
     pub mod settings_pages;
     pub mod settings_plugins;
+    pub mod settings_policy;
     pub mod settings_profiles;
+    pub mod settings_rules;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_transfer;
@@ -139,14 +145,18 @@ mod images;
 mod input;
 mod plugin_files;
 mod readings;
+mod rule_files;
 mod stream;
 
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use export::export_file;
-pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
+pub use files::{
+    config_toml, hosts_toml, layouts_toml, policy_toml, session_json, snippets_toml, theme_file,
+};
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use plugin_files::{plugin_archive, plugin_fetch, plugin_manifest, plugin_output};
 pub use readings::meter;
+pub use rule_files::{rule_placeholders, rules_toml};
 pub use stream::terminal;

@@ -21,7 +21,9 @@
 //!
 //! API 2 adds HTTPS requests that Patina makes for the plugin ([`Fetch`], answered in a
 //! `fetched` call), a periodic `refresh` call and data channels between plugins
-//! ([`Response::publish`], [`Request::channel`]).
+//! ([`Response::publish`], [`Request::channel`]). Plugins can also take part in the user's rules:
+//! get their events (right `rule.events`) and suggest rules ([`RuleSuggestion`], right
+//! `rule.suggest`).
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -33,8 +35,10 @@ use serde::{Deserialize, Serialize};
 
 mod hidden;
 pub mod limits;
+mod rules;
 use hidden::hidden;
 pub use limits::*;
+pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
 /// Requests of API 1 are handled too.
@@ -75,6 +79,40 @@ pub struct Request {
     /// `fetched` call).
     #[serde(default)]
     pub channels: BTreeMap<String, ChannelValue>,
+    /// The event of a rule for a `rule_event` call (API 2, right `rule.events`).
+    #[serde(default)]
+    pub rule_event: Option<RuleEvent>,
+}
+
+/// What one of the user's rules hands the plugin (a `rule_event` call). The answer may only show
+/// a status hint.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct RuleEvent {
+    /// The rule's name.
+    pub rule: String,
+    /// `output`, `command_end`, `connection` or `channel`.
+    pub trigger: String,
+    /// For a connection: `opened`, `closed` or `failed`.
+    #[serde(default)]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub live: bool,
+    #[serde(default)]
+    pub exit: Option<i32>,
+    /// The command line, only with the right `screen.read`.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// The values of the rule's pattern (`match`, `g1`, named groups, …), only with
+    /// `screen.read`.
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+    /// For a channel rule, if the plugin may read the channel: its full name and data.
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub data: Option<serde_json::Value>,
 }
 
 /// What a channel holds.
@@ -149,6 +187,12 @@ pub enum Call<'a> {
     /// The responses to the requests of the answer to this call (`command`, `status` or
     /// `refresh`; API 2): see [`Request::response`].
     Fetched(&'a str),
+    /// One of the user's rules hands the plugin an event (API 2, right `rule.events`); the
+    /// answer may only show a status hint.
+    RuleEvent(&'a RuleEvent),
+    /// Rules to suggest, asked for once after loading (API 2, right `rule.suggest`): answer
+    /// with [`Response::rules`].
+    Rules,
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -162,6 +206,11 @@ impl Request {
             "status" => Call::Status,
             "refresh" => Call::Refresh,
             "fetched" => Call::Fetched(self.for_call.as_deref().unwrap_or_default()),
+            "rule_event" => match &self.rule_event {
+                Some(event) => Call::RuleEvent(event),
+                None => Call::Other,
+            },
+            "rules" => Call::Rules,
             _ => Call::Other,
         }
     }
@@ -333,6 +382,9 @@ pub struct Response {
     pub hosts: Option<Vec<Host>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippets: Option<Vec<Snippet>>,
+    /// Suggested rules (at most [`MAX_RULE_SUGGESTIONS`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<RuleSuggestion>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
     /// Shown to the user as the plugin's error (one line).
@@ -363,6 +415,14 @@ impl Response {
     pub fn snippets(snippets: Vec<Snippet>) -> Self {
         Self {
             snippets: Some(snippets),
+            ..Self::default()
+        }
+    }
+
+    /// Rules the user may accept (answer to the `rules` call).
+    pub fn rules(rules: Vec<RuleSuggestion>) -> Self {
+        Self {
+            rules: Some(rules),
             ..Self::default()
         }
     }
@@ -522,6 +582,11 @@ mod tests {
                 let ok = request.response("a").is_some_and(FetchResponse::ok);
                 Response::publish("seen", serde_json::json!({"for": origin, "ok": ok}))
             }
+            Call::RuleEvent(event) => Response::status(&event.rule, 5),
+            Call::Rules => Response::rules(vec![RuleSuggestion::on_command_end(
+                "failed", "Failed", "!=0",
+            )
+            .mark("block")]),
             Call::Status | Call::Other => Response::empty(),
         }
     }
@@ -543,6 +608,11 @@ mod tests {
         assert_eq!(
             run(r#"{"api":1,"call":"snippets","lang":"en"}"#),
             serde_json::json!({"snippets":[{"name":"Uptime","text":"uptime"}]})
+        );
+        assert_eq!(
+            run(r#"{"api":2,"call":"rules","lang":"en"}"#),
+            serde_json::json!({"rules":[{"id":"failed","name":"Failed","trigger":"command_end",
+                "exit":"!=0","action":"mark","mark":"block"}]})
         );
         assert_eq!(
             run(r#"{"api":1,"call":"something-new","lang":"en"}"#),
@@ -599,6 +669,33 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Response::fetch(vec![post], None)).unwrap(),
             serde_json::json!({"fetch":[{"id":"p","method":"POST","url":"https://x.test:8443/q","body":"{}"}]})
+        );
+    }
+
+    #[test]
+    fn rule_events_come_with_what_the_plugin_may_see() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"rule_event","lang":"en",
+                "rule_event":{"rule":"disk","trigger":"output","host":"web-01","live":false,
+                              "exit":1,"command":"df -h","values":{"g1":"/var"}}}"#,
+        )
+        .unwrap();
+        let Call::RuleEvent(event) = request.call() else {
+            panic!("a rule event");
+        };
+        assert_eq!((event.rule.as_str(), event.exit), ("disk", Some(1)));
+        assert_eq!(event.values["g1"], "/var");
+        assert_eq!(event.channel, None);
+        assert_eq!(
+            run(
+                r#"{"api":2,"call":"rule_event","lang":"en","rule_event":{"rule":"r","trigger":"channel","live":false,"channel":"a.b","data":{"x":1}}}"#
+            ),
+            serde_json::json!({"actions":[{"status":{"text":"r","secs":5}}]})
+        );
+        // Without its event the call is one this crate does not know.
+        assert_eq!(
+            run(r#"{"api":2,"call":"rule_event","lang":"en"}"#),
+            serde_json::json!({})
         );
     }
 

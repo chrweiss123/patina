@@ -42,9 +42,13 @@ use crate::plugin::net::{Fetcher, HostEntry, TokenRule};
 use crate::plugin::secret::{self, SecretError, SecretStore, SecretText, TokenState};
 use crate::plugin::{self, CallError, Caller, Right, Sender};
 use crate::plugin_rt::Runtime;
+use crate::policy::Policy;
 use crate::session::PaneId;
 use crate::settings_plugins::{self, Request, RowState, Snapshot, TokenStatus};
-use crate::{guard, hosts, palette_entries, session_state, settings_ui, snippets, ticker, updater};
+use crate::{
+    guard, hosts, palette_entries, rules, rules_app, session_state, settings_ui, snippets,
+};
+use crate::{ticker, updater};
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
@@ -54,6 +58,8 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often hints expire and status and refresh calls are due.
 const TICK: Duration = Duration::from_secs(1);
+/// Rule events per plugin: at most this many a minute.
+const RULE_EVENTS_MAX: usize = 10;
 
 /// A plugin's hint in the header of every window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +78,10 @@ pub(crate) enum Kind {
     Status,
     /// The periodic call of API 2 (no right of its own).
     Refresh,
+    /// An event of one of the user's rules (see `rules_app.rs`).
+    RuleEvent,
+    /// The rules the plugin suggests (see `rules_suggest.rs`).
+    Rules,
 }
 
 impl Kind {
@@ -80,6 +90,8 @@ impl Kind {
             Kind::Command => Right::Palette,
             Kind::Snippets => Right::Snippets,
             Kind::Status | Kind::Refresh => Right::Status,
+            Kind::RuleEvent => Right::RuleEvents,
+            Kind::Rules => Right::RuleSuggest,
         }
     }
 
@@ -93,6 +105,8 @@ impl Kind {
             Kind::Snippets => Call::Snippets,
             Kind::Status => Call::Status,
             Kind::Refresh => Call::Refresh,
+            Kind::RuleEvent => Call::RuleEvent(Box::default()),
+            Kind::Rules => Call::Rules,
         }
     }
 }
@@ -169,12 +183,18 @@ pub(crate) struct Plugin {
     refresh_busy: bool,
     /// When the next refresh call is due (API 2 plugins with a refresh interval).
     next_refresh: Option<Instant>,
+    /// A rule event is out (one at a time; the ones that come meanwhile are dropped).
+    rule_busy: bool,
+    /// Rule events it gets: at most [`RULE_EVENTS_MAX`] a minute.
+    rule_events: RateLimit,
     /// Its network requests a minute, shared by all its calls.
     net_limit: Arc<Mutex<RateLimit>>,
     /// Set to end the running fetch exchanges (replaced by a fresh one each time).
     cancel: Arc<AtomicBool>,
     /// The snippets the plugin offers (its answer to the snippets call).
     pub(crate) snippets: Vec<snippets::Snippet>,
+    /// The rules the plugin suggests (its answer to the rules call).
+    pub(crate) rule_suggestions: Vec<crate::rules_suggest::Suggestion>,
 }
 
 impl Plugin {
@@ -190,9 +210,12 @@ impl Plugin {
             next_status: None,
             refresh_busy: false,
             next_refresh: None,
+            rule_busy: false,
+            rule_events: RateLimit::new(RULE_EVENTS_MAX, Duration::from_secs(60)),
             net_limit: Arc::new(Mutex::new(RateLimit::network())),
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
+            rule_suggestions: Vec::new(),
         }
     }
 
@@ -205,9 +228,16 @@ impl Plugin {
         self.installed.manifest.title_in(crate::i18n::language())
     }
 
-    /// Running, and the user granted `right`.
+    /// Running, the user granted `right`, and the system policy does not deny it.
     pub(crate) fn may(&self, right: Right) -> bool {
-        self.state == State::Running && self.installed.has(right)
+        self.state == State::Running
+            && self.installed.has(right)
+            && crate::policy::current().right_allowed(right)
+    }
+
+    /// May suggest rules: the right, and the system policy allows rules from plugins.
+    pub(crate) fn may_suggest_rules(&self) -> bool {
+        self.may(Right::RuleSuggest) && crate::policy::current().plugin_rules_allowed()
     }
 
     fn sender(&self) -> Sender {
@@ -217,23 +247,26 @@ impl Plugin {
         }
     }
 
-    /// The servers its requests may go to now (none unless it runs with the network right).
+    /// The servers its requests may go to now (none unless it runs with the network right):
+    /// those the user approved and the system policy allows.
     fn approved_hosts(&self) -> Vec<HostEntry> {
         if !self.may(Right::Network) {
             return Vec::new();
         }
+        let policy = crate::policy::current();
         self.installed
             .manifest
             .network
             .iter()
             .filter(|host| self.installed.grants.hosts.contains(&host.id()))
+            .filter(|host| policy.network_target_allowed(&host.name, host.port))
             .cloned()
             .collect()
     }
 
     /// The channels its requests carry: its own and, with the right `channel.read`, the approved
     /// ones of other plugins (none for a plugin of API 1 or one that does not run).
-    fn readable(&self) -> BTreeSet<String> {
+    pub(crate) fn readable(&self) -> BTreeSet<String> {
         let manifest = &self.installed.manifest;
         if manifest.api < 2 || self.state != State::Running {
             return BTreeSet::new();
@@ -243,6 +276,19 @@ impl Plugin {
             readable.extend(self.installed.grants.reads.iter().cloned());
         }
         readable
+    }
+
+    /// What of a rule event the plugin may see: the command and the values only with the right
+    /// to read the screen (they come from it); `None` for the data of a channel it may not read.
+    fn rule_event_for(&self, mut event: api::RuleEvent) -> Option<api::RuleEvent> {
+        if !self.may(Right::ScreenRead) {
+            event.command = None;
+            event.values.clear();
+        }
+        match &event.channel {
+            Some(channel) if !self.readable().contains(channel) => None,
+            _ => Some(event),
+        }
     }
 
     /// Ends its running fetch exchanges; later calls get a fresh flag.
@@ -466,12 +512,18 @@ pub(crate) fn env_safe_mode(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "1")
 }
 
-/// Reads the installed plugins and, with `load`, loads the enabled ones; the runtime starts only
-/// for them.
-fn startup(data_dir: &Path, load: bool) -> Startup {
+/// Reads the installed plugins and, with `load`, loads the enabled ones that `policy` allows;
+/// the runtime starts only for them. A plugin the policy does not allow is listed, never loaded
+/// (a plugin allowed by its key still has its signature checked with that key when it loads).
+fn startup(data_dir: &Path, load: bool, policy: &Policy) -> Startup {
     let (installed, mut problems) = install::list(data_dir);
     let mut startup = Startup::default();
-    if load && installed.iter().any(|plugin| plugin.grants.enabled) {
+    let allowed = |plugin: &Installed| policy.plugin_allowed(plugin.name(), plugin.key.as_deref());
+    if load
+        && installed
+            .iter()
+            .any(|plugin| plugin.grants.enabled && allowed(plugin))
+    {
         match Runtime::start() {
             Ok(runtime) => startup.runtime = Some(runtime),
             Err(err) => problems.push(fill(
@@ -482,7 +534,10 @@ fn startup(data_dir: &Path, load: bool) -> Startup {
     }
     let keys = install::read_keys(data_dir).unwrap_or_default();
     for plugin in installed {
-        let loaded = match (&startup.runtime, load && plugin.grants.enabled) {
+        let loaded = match (
+            &startup.runtime,
+            load && plugin.grants.enabled && allowed(&plugin),
+        ) {
             (Some(runtime), true) => Some(
                 install::load_wasm(&plugin, &keys)
                     .and_then(|wasm| runtime.load(plugin.name(), wasm, LOAD_TIMEOUT)),
@@ -517,7 +572,10 @@ impl App {
     /// unless the safe mode or the setting says no (then they are only listed).
     pub(crate) fn start_plugins(&mut self, safe_mode: bool) -> Task<Message> {
         self.plugins.data_dir = plugin::data_dir();
-        if safe_mode {
+        if !crate::policy::current().plugins_allowed() {
+            log::info!("plugins: off by the system policy, no plugin is loaded");
+            self.plugins.off = Some(Off::Policy);
+        } else if safe_mode {
             log::info!("plugins: safe mode, no plugin is loaded");
             self.plugins.off = Some(Off::SafeMode);
         } else if !self.settings.plugins.enabled {
@@ -537,8 +595,10 @@ impl App {
         };
         let load = self.plugins.off.is_none();
         let generation = self.plugins.generation;
+        // The loading thread gets the policy of this one (tests set theirs per thread).
+        let policy = crate::policy::current().clone();
         Task::perform(
-            updater::blocking(move || startup(&dir, load)),
+            updater::blocking(move || startup(&dir, load, &policy)),
             move |result| {
                 Message::Plugin(Msg::Loaded(
                     generation,
@@ -561,6 +621,7 @@ impl App {
                 self.stop_plugins();
                 Task::none()
             }
+            // The safe mode and the system policy keep plugins off whatever the switch says.
             _ => Task::none(),
         }
     }
@@ -848,18 +909,20 @@ impl App {
         for notice in failed {
             self.add_notice(notice);
         }
-        // The snippets are asked for once now.
-        let names: Vec<String> = self
-            .plugins
-            .list
-            .iter()
-            .filter(|plugin| plugin.may(Right::Snippets))
-            .map(|plugin| plugin.name().to_owned())
-            .collect();
+        // The snippets and the rule suggestions are asked for once now.
+        let mut calls: Vec<(String, Call)> = Vec::new();
+        for plugin in &self.plugins.list {
+            if plugin.may(Right::Snippets) {
+                calls.push((plugin.name().to_owned(), Call::Snippets));
+            }
+            if plugin.may_suggest_rules() {
+                calls.push((plugin.name().to_owned(), Call::Rules));
+            }
+        }
         Task::batch(
-            names
+            calls
                 .into_iter()
-                .map(|name| self.call_plugin(&name, Call::Snippets, None)),
+                .map(|(name, call)| self.call_plugin(&name, call, None)),
         )
     }
 
@@ -873,6 +936,8 @@ impl App {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
             Call::Refresh => Kind::Refresh,
+            Call::RuleEvent(_) => Kind::RuleEvent,
+            Call::Rules => Kind::Rules,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1096,7 +1161,8 @@ impl App {
             Kind::Command => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
-            Kind::Snippets => {}
+            Kind::RuleEvent => plugin.rule_busy = false,
+            Kind::Snippets | Kind::Rules => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -1160,8 +1226,10 @@ impl App {
             plugin.next_status = None;
             plugin.refresh_busy = false;
             plugin.next_refresh = None;
+            plugin.rule_busy = false;
             plugin.cancel_exchanges();
             plugin.snippets.clear();
+            plugin.rule_suggestions.clear();
             if let Some(runtime) = &self.plugins.runtime {
                 runtime.unload(name);
             }
@@ -1207,6 +1275,10 @@ impl App {
                     );
                 }
             }
+            Output::Rules {
+                suggestions,
+                dropped,
+            } => self.plugin_rule_suggestions(name, suggestions, dropped),
             // Hosts are only asked for by the host source.
             Output::Hosts { .. } => {}
             Output::Actions(actions) => {
@@ -1226,6 +1298,51 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Keeps the rules plugin `name` suggests. A channel rule is kept only for a channel the
+    /// plugin may read now (its own, or one the user approved with the right `channel.read`).
+    fn plugin_rule_suggestions(
+        &mut self,
+        name: &str,
+        suggestions: Vec<crate::rules_suggest::Suggestion>,
+        mut dropped: usize,
+    ) {
+        let Some(plugin) = self
+            .plugins
+            .find_mut(name)
+            .filter(|plugin| plugin.may_suggest_rules())
+        else {
+            self.plugins
+                .record(name, Right::RuleSuggest, None, Outcome::Refused);
+            return;
+        };
+        let readable = plugin.readable();
+        let total = suggestions.len();
+        let kept: Vec<_> = suggestions
+            .into_iter()
+            .filter(|suggestion| {
+                suggestion
+                    .channel()
+                    .is_none_or(|channel| readable.contains(channel))
+            })
+            .collect();
+        dropped += total - kept.len();
+        let count = kept.len();
+        plugin.rule_suggestions = kept;
+        let title = plugin.title().to_owned();
+        self.plugins
+            .record_count(name, Right::RuleSuggest, None, Outcome::Ok, Some(count));
+        if dropped > 0 {
+            self.plugins.record_count(
+                name,
+                Right::RuleSuggest,
+                None,
+                Outcome::Refused,
+                Some(dropped),
+            );
+        }
+        self.rules_suggestions_changed(name, &title);
     }
 
     /// Shows a plugin's hint in the header of every window for `secs` seconds.
@@ -1256,6 +1373,52 @@ impl App {
         self.plugins.record(name, Right::Status, None, Outcome::Ok);
     }
 
+    /// Hands plugin `name` an event of a rule (right `rule.events`). The command and the values
+    /// only go to a plugin that may read the screen, channel data only to one that may read the
+    /// channel. Err: why not.
+    pub(crate) fn plugin_rule_event(
+        &mut self,
+        name: &str,
+        event: api::RuleEvent,
+        pane: Option<PaneId>,
+    ) -> Result<Task<Message>, rules::runtime::Outcome> {
+        use rules::runtime::Outcome as Fired;
+        let Some(plugin) = self
+            .plugins
+            .find_mut(name)
+            .filter(|plugin| plugin.may(Right::RuleEvents))
+        else {
+            let outcome = if self.plugins.find(name).is_some() {
+                self.plugins
+                    .record(name, Right::RuleEvents, pane, Outcome::Refused);
+                Fired::Refused
+            } else {
+                Fired::Gone
+            };
+            return Err(outcome);
+        };
+        let Some(event) = plugin.rule_event_for(event) else {
+            // A rule is no way around the approval of a channel.
+            self.plugins
+                .record(name, Right::RuleEvents, pane, Outcome::Refused);
+            return Err(Fired::Refused);
+        };
+        if plugin.rule_busy {
+            self.plugins
+                .record(name, Right::RuleEvents, pane, Outcome::Refused);
+            return Err(Fired::Refused);
+        }
+        if !plugin.rule_events.allow(Instant::now()) {
+            self.plugins
+                .record(name, Right::RuleEvents, pane, Outcome::RateLimited);
+            return Err(Fired::RateLimited);
+        }
+        plugin.rule_busy = true;
+        self.plugins
+            .record(name, Right::RuleEvents, pane, Outcome::Ok);
+        Ok(self.call_plugin(name, Call::RuleEvent(Box::new(event)), pane))
+    }
+
     /// Keeps what plugin `name` published in its channel `channel` (its short name), with the
     /// right `channel.publish`, at most one value in ten seconds per channel. Logged with its size.
     fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
@@ -1268,6 +1431,13 @@ impl App {
                 .record(name, Right::ChannelPublish, None, Outcome::Refused);
             return;
         };
+        // A rule that watches the channel gets the data too (a copy only then).
+        let id = format!("{name}.{channel}");
+        let watched = self
+            .rules
+            .engine
+            .watches_channel(&id)
+            .then(|| serde_json::to_string(&data).unwrap_or_default());
         let result = self.plugins.board().publish(
             &plugin.installed.manifest,
             channel,
@@ -1276,7 +1446,13 @@ impl App {
             crate::clock::now_secs(),
         );
         let (outcome, count) = match result {
-            Ok(bytes) => (Outcome::Ok, Some(bytes)),
+            Ok(bytes) => {
+                if let Some(data) = watched {
+                    self.rules
+                        .queue(rules_app::Queued::Channel { channel: id, data });
+                }
+                (Outcome::Ok, Some(bytes))
+            }
             Err(PublishError::RateLimited) => (Outcome::RateLimited, None),
             Err(PublishError::Undeclared | PublishError::TooLarge) => (Outcome::Refused, None),
         };
@@ -1371,6 +1547,8 @@ impl App {
                     hosts,
                     uncertain: false,
                     plugin: Some(sender),
+                    from_rule: None,
+                    after_rule: None,
                 },
             });
             // Cancel (the first button) has the focus; Enter keeps cancelling.
@@ -1605,6 +1783,8 @@ impl App {
                     publishes: self.plugin_publish_rows(manifest),
                     reads: self.plugin_read_rows(manifest),
                     approved_reads: plugin.installed.grants.reads.clone(),
+                    blocked: !crate::policy::current()
+                        .plugin_allowed(plugin.name(), plugin.installed.key.as_deref()),
                 }
             })
             .collect();
@@ -1775,7 +1955,10 @@ impl App {
             .review
             .as_ref()
             .map(Review::default_grants)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|right| crate::policy::current().right_allowed(*right))
+            .collect::<BTreeSet<Right>>();
         match &self.plugins.imported {
             Some(from) => defaults.intersection(&from.granted).copied().collect(),
             None => defaults,
@@ -1796,10 +1979,12 @@ impl App {
         if review.trust.is_danger() || review.trust.key() != installed.installed.key.as_deref() {
             return BTreeSet::new();
         }
+        let policy = crate::policy::current();
         review
             .manifest
             .network
             .iter()
+            .filter(|host| policy.host_allowed(host))
             .map(HostEntry::id)
             .filter(|id| installed.installed.grants.hosts.contains(id))
             .filter(|id| {
@@ -1818,6 +2003,9 @@ impl App {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
         };
+        if !crate::policy::current().right_allowed(Right::ChannelRead) {
+            return BTreeSet::new();
+        }
         let installed = self
             .plugins
             .find(&review.manifest.name)
@@ -1949,6 +2137,12 @@ impl App {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
+        // A plugin the system policy does not allow cannot be switched on.
+        if enabled
+            && !crate::policy::current().plugin_allowed(name, plugin.installed.key.as_deref())
+        {
+            return Task::none();
+        }
         plugin.installed.grants.enabled = enabled;
         if let Err(error) = install::save_grants(&plugin.installed) {
             self.add_notice(fill(
@@ -1965,6 +2159,10 @@ impl App {
     /// channels follow the approved servers and channels (they have no switch of their own).
     pub(crate) fn plugin_set_right(&mut self, name: &str, right: Right, on: bool) -> Task<Message> {
         if matches!(right, Right::Network | Right::ChannelRead) {
+            return Task::none();
+        }
+        // A right the system policy denies cannot be granted (revoking always works).
+        if on && !crate::policy::current().right_allowed(right) {
             return Task::none();
         }
         let changed = self.plugin_change_grants(name, |plugin| {
@@ -1990,6 +2188,7 @@ impl App {
         };
         match right {
             Right::Snippets if !on => plugin.snippets.clear(),
+            Right::RuleSuggest if !on => plugin.rule_suggestions.clear(),
             Right::Status if !on => {
                 plugin.next_status = None;
                 for win in self.windows_mut() {
@@ -2002,7 +2201,13 @@ impl App {
             Right::Snippets if plugin.may(Right::Snippets) => {
                 return self.call_plugin(name, Call::Snippets, None);
             }
+            Right::RuleSuggest if plugin.may_suggest_rules() => {
+                return self.call_plugin(name, Call::Rules, None);
+            }
             _ => {}
+        }
+        if right == Right::RuleSuggest {
+            self.rules_page_refresh();
         }
         Task::none()
     }
@@ -2010,6 +2215,13 @@ impl App {
     /// Approves or revokes the server `host` (`HostEntry::id`) of plugin `name` (saved in its
     /// folder); the network right follows. A revoked server ends the running exchanges at once.
     pub(crate) fn plugin_set_host(&mut self, name: &str, host: &str, on: bool) {
+        // A server the system policy does not allow cannot be approved (revoking always works).
+        if on
+            && !plugin::net::parse_host_entry(host)
+                .is_some_and(|entry| crate::policy::current().host_allowed(&entry))
+        {
+            return;
+        }
         self.plugin_change_grants(name, |plugin| {
             let manifest = &plugin.installed.manifest;
             let known = manifest.network.iter().any(|entry| entry.id() == host);
@@ -2031,6 +2243,10 @@ impl App {
     /// (saved in its folder); the right to read channels follows. Its next request carries only
     /// what it may read then.
     pub(crate) fn plugin_set_read(&mut self, name: &str, channel: &str, on: bool) {
+        // Not with the right to read channels denied by the system policy.
+        if on && !crate::policy::current().right_allowed(Right::ChannelRead) {
+            return;
+        }
         self.plugin_change_grants(name, |plugin| {
             let manifest = &plugin.installed.manifest;
             let known = manifest.reads.iter().any(|id| id == channel);
@@ -2377,6 +2593,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     if manifest.requests(Right::Status) {
         calls.push(("status".to_owned(), Call::Status));
     }
+    if manifest.requests(Right::RuleSuggest) {
+        calls.push(("rules".to_owned(), Call::Rules));
+    }
     if manifest.refresh_interval > 0 {
         calls.push(("refresh".to_owned(), Call::Refresh));
     }
@@ -2436,6 +2655,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             Ok(Output::Snippets { snippets, dropped }) => lines.push(format!(
                 "{label}: {} snippet(s), {dropped} left out",
                 snippets.len()
+            )),
+            Ok(Output::Rules {
+                suggestions,
+                dropped,
+            }) => lines.push(format!(
+                "{label}: {} rule suggestion(s), {dropped} left out",
+                suggestions.len()
             )),
             Ok(Output::Actions(actions)) => {
                 lines.push(format!("{label}: {} action(s)", actions.len()))
@@ -3175,7 +3401,7 @@ mod tests {
         for (manifest, answer, powerful) in [
             (
                 include_str!("../examples/plugins/hosts-list/manifest.toml"),
-                r#"{"hosts":[{"name":"web-1.example.org"}]}"#,
+                r#"{"hosts":[{"name":"web-1.example.org"}],"rules":[{"id":"disk-full","name":"Disk full: suggest df -h","name_de":"Platte voll: df -h vorschlagen","description":"When a command on an example host reports a full disk, put df -h into the input line.","trigger":"output","pattern":"No space left on device","panes":"ssh","hosts":["*.example.org"],"action":"suggest","command":"df -h"}]}"#,
                 false,
             ),
             (
@@ -3200,6 +3426,14 @@ mod tests {
             let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
             let (ok, lines) = check_report(&file, &runtime);
             assert!(ok, "{lines:?}");
+            if parsed.requests(Right::RuleSuggest) {
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line == "rules: 1 rule suggestion(s), 0 left out"),
+                    "{lines:?}"
+                );
+            }
         }
     }
 
@@ -3461,6 +3695,92 @@ mod tests {
             .collect();
         list.reverse();
         list
+    }
+
+    const RULES: &str = "api = 2\nname = \"rulex\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Rules.\"\nrights = [\"rule.events\", \"channel.read\", \"status\"]\nreads = [\"feed.alarms\"]\n";
+
+    #[test]
+    fn rule_events_need_the_right_and_values_need_screen_read() {
+        use crate::plugin::api;
+        use crate::rules::runtime::Outcome as Fired;
+        let mut app = crate::test_env::app();
+        let mut screen = fixtures::manifest("seer", &["screen.read", "status"], &[]);
+        screen = screen.replace("api = 1", "api = 2").replace(
+            "rights = [\"screen.read\", \"status\"]",
+            "rights = [\"screen.read\", \"status\", \"rule.events\"]",
+        );
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(RULES),
+                fixtures::installed_from(&screen),
+                fixtures::installed("plain", &["status"], &[]),
+            ],
+            Arc::new(Fake::default()),
+        );
+        let event = api::RuleEvent {
+            rule: "r".into(),
+            trigger: "output",
+            command: Some("make".into()),
+            values: [("g1".to_owned(), "x".to_owned())].into(),
+            ..api::RuleEvent::default()
+        };
+        let blind = app
+            .plugins
+            .find("rulex")
+            .unwrap()
+            .rule_event_for(event.clone())
+            .unwrap();
+        assert_eq!((blind.command, blind.values.len()), (None, 0));
+        let seer = app
+            .plugins
+            .find("seer")
+            .unwrap()
+            .rule_event_for(event.clone())
+            .unwrap();
+        assert_eq!(seer.command.as_deref(), Some("make"));
+        assert_eq!(seer.values.len(), 1);
+        // Channel data only for a channel the plugin may read.
+        let channel = |id: &str| api::RuleEvent {
+            channel: Some(id.to_owned()),
+            ..event.clone()
+        };
+        let rulex = app.plugins.find("rulex").unwrap();
+        assert!(rulex.rule_event_for(channel("feed.alarms")).is_some());
+        assert!(rulex.rule_event_for(channel("other.data")).is_none());
+        assert!(app
+            .plugins
+            .find("seer")
+            .unwrap()
+            .rule_event_for(channel("feed.alarms"))
+            .is_none());
+        // Without the right nothing goes out; one event at a time.
+        assert_eq!(
+            app.plugin_rule_event("plain", event.clone(), None).err(),
+            Some(Fired::Refused)
+        );
+        assert_eq!(
+            app.plugin_rule_event("gone", event.clone(), None).err(),
+            Some(Fired::Gone)
+        );
+        assert!(app.plugin_rule_event("rulex", event.clone(), None).is_ok());
+        assert_eq!(
+            app.plugin_rule_event("rulex", event.clone(), None).err(),
+            Some(Fired::Refused)
+        );
+        reply_of(
+            &mut app,
+            "rulex",
+            Kind::RuleEvent,
+            r#"{"actions":[{"status":{"text":"seen"}}]}"#,
+        );
+        assert!(
+            app.plugin_rule_event("rulex", event, None).is_ok(),
+            "not busy any more"
+        );
+        assert_eq!(
+            outcomes(&app, Right::RuleEvents),
+            [Outcome::Refused, Outcome::Ok, Outcome::Refused, Outcome::Ok]
+        );
     }
 
     #[test]
@@ -4426,5 +4746,129 @@ mod tests {
         assert_eq!(app.plugins.list[0].state, State::Running, "no failure");
         reply(&mut app, Kind::Command, None, r#"{"actions":[]}"#);
         assert!(!app.plugins.list[0].busy);
+    }
+
+    #[test]
+    fn denied_rights_are_refused_although_granted() {
+        use crate::policy::{self, Policy};
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::PaneSend, Right::ScreenRead].into_iter().collect(),
+            ..Policy::unrestricted()
+        });
+        let mut app = app_with(&["palette", "pane.send", "screen.read"]);
+        assert!(
+            app.plugins.list[0].installed.has(Right::PaneSend),
+            "granted"
+        );
+        assert!(!app.plugins.list[0].may(Right::PaneSend));
+        assert!(app.plugins.list[0].may(Right::Palette));
+        let id = app.focused().id;
+        send(&mut app, id, "active", "echo no");
+        assert_eq!(app.focused().line.line(), "");
+        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Refused]);
+        let _ = app.run_plugin_command("demo", "go");
+        assert!(app.plugins.list[0].busy, "the command runs");
+        assert!(
+            outcomes(&app, Right::ScreenRead).is_empty(),
+            "the request carries no screen"
+        );
+    }
+
+    #[test]
+    fn approved_hosts_follow_the_policy() {
+        use crate::plugin::net::parse_host_entry;
+        use crate::policy::{self, Policy, Server};
+        let mut app = net_app(Arc::new(Offline));
+        policy::set_policy_for_test(Policy {
+            servers: Some(vec![Server::Exact(
+                parse_host_entry("other.example").unwrap(),
+            )]),
+            ..Policy::unrestricted()
+        });
+        assert_eq!(hosts_of(&app, &Call::Refresh), ["other.example"]);
+        // A server the policy does not allow cannot be approved again; revoking works.
+        app.plugin_set_host("net", "alarms.example.com", false);
+        app.plugin_set_host("net", "alarms.example.com", true);
+        let hosts = |app: &App| app.plugins.list[0].installed.grants.hosts.clone();
+        assert!(!hosts(&app).contains("alarms.example.com"));
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Network].into_iter().collect(),
+            ..Policy::unrestricted()
+        });
+        assert!(hosts_of(&app, &Call::Refresh).is_empty());
+        app.plugin_set_host("net", "alarms.example.com", true);
+        assert!(!hosts(&app).contains("alarms.example.com"));
+        policy::set_policy_for_test(Policy::unrestricted());
+        app.plugin_set_host("net", "alarms.example.com", true);
+        assert!(hosts(&app).contains("alarms.example.com"));
+    }
+
+    #[test]
+    fn the_policy_keeps_plugins_off() {
+        use crate::policy::{self, PluginAccess, Policy};
+        policy::set_policy_for_test(Policy {
+            plugins: PluginAccess::Off,
+            ..Policy::unrestricted()
+        });
+        let mut app = crate::test_env::app();
+        let _ = app.start_plugins(false);
+        assert_eq!(app.plugins.off, Some(Off::Policy));
+        assert!(!app.plugins.running());
+        // The switch "Plugins" does not bring them back.
+        assert!(app.settings.plugins.enabled);
+        let _ = app.sync_plugins_setting();
+        assert_eq!(app.plugins.off, Some(Off::Policy));
+    }
+
+    #[test]
+    fn denied_items_cannot_be_switched_on() {
+        use crate::policy::{self, AllowedPlugin, PluginAccess, Policy};
+        let mut app = app_with(&["palette", "status"]);
+        app.plugins.list[0]
+            .installed
+            .grants
+            .rights
+            .remove(&Right::Status);
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Status].into_iter().collect(),
+            plugins: PluginAccess::Listed(vec![AllowedPlugin {
+                name: Some("other".into()),
+                key: None,
+            }]),
+            ..Policy::unrestricted()
+        });
+        let _ = app.plugin_set_right("demo", Right::Status, true);
+        assert!(!app.plugins.list[0].installed.has(Right::Status));
+        let _ = app.plugin_set_right("demo", Right::Palette, false);
+        assert!(
+            !app.plugins.list[0].installed.has(Right::Palette),
+            "revoking works"
+        );
+        app.plugins.list[0].installed.grants.enabled = false;
+        let _ = app.plugin_set_enabled("demo", true);
+        assert!(!app.plugins.list[0].installed.grants.enabled);
+    }
+
+    #[test]
+    fn the_review_starts_without_denied_items() {
+        use crate::policy::{self, Policy};
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        let manifest = fixtures::manifest("demo", &["palette", "status"], &["go"]);
+        let review = crate::plugin::install::inspect_bytes(
+            &fixtures::unsigned(&manifest, fixtures::WASM),
+            std::path::Path::new("/x/demo.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        app.plugins.review = Some(review);
+        assert!(app.plugin_review_defaults().contains(&Right::Status));
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Status].into_iter().collect(),
+            ..Policy::unrestricted()
+        });
+        let defaults = app.plugin_review_defaults();
+        assert!(!defaults.contains(&Right::Status));
+        assert!(defaults.contains(&Right::Palette));
     }
 }

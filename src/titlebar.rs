@@ -216,6 +216,8 @@ pub enum Event {
     Scrolled(f32),
     /// The performance meter: open or close its detail card.
     OpenMeter,
+    /// The automatic pill: pause or resume automatic rules.
+    AutomaticPause,
 }
 
 /// A tab as the bar shows it.
@@ -319,6 +321,8 @@ pub struct Bar<'a> {
     pub hint: Option<(&'a str, &'a str)>,
     /// Horizontal scroll offset of the tab strip (for the fades at its edges).
     pub strip_offset: f32,
+    /// Automatic rules: `Some(paused)` while automatic is active (the pill), `None` otherwise.
+    pub automatic: Option<bool>,
 }
 
 /// The performance meter as the header bar shows it.
@@ -329,6 +333,66 @@ pub struct BarMeter<'a> {
     pub settings: &'a crate::config::MeterSettings,
     /// Its detail card is open.
     pub open: bool,
+}
+
+/// The text of the automatic pill: active or paused.
+fn automatic_label(paused: bool) -> &'static str {
+    if paused {
+        tr("Automatic paused")
+    } else {
+        tr("Automatic active")
+    }
+}
+
+/// The width the automatic pill takes in the header (with the gap before it) beside the
+/// `taken` room of meter and hint; 0 while automatic is not active or when it would take the
+/// room of the last two tabs.
+pub fn automatic_space(automatic: Option<bool>, window_width: f32, taken: f32) -> f32 {
+    let Some(paused) = automatic else {
+        return 0.0;
+    };
+    let padding = theme::pill_padding();
+    let width = text_width(automatic_label(paused), dim::font_caption())
+        + padding.left
+        + padding.right
+        + dim::bar_gap();
+    if meter_room(window_width) - taken >= width {
+        width
+    } else {
+        0.0
+    }
+}
+
+/// The automatic pill: copper while automatic rules are active, neutral while paused; a click
+/// pauses or resumes them.
+fn automatic_pill(paused: bool, keymap: &Keymap) -> Element<'static, Event> {
+    let kind = if paused {
+        theme::PillKind::Neutral
+    } else {
+        theme::PillKind::Copper
+    };
+    let pill = container(
+        text(automatic_label(paused))
+            .size(dim::font_caption())
+            .wrapping(text::Wrapping::None),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(kind));
+    let button = button(pill)
+        .padding(0)
+        .on_press(Event::AutomaticPause)
+        .style(theme::button_style_with_radius(
+            ButtonKind::Ghost,
+            dim::radius_pill(),
+        ));
+    let help = if paused {
+        tr("Click to resume automatic rules ({key})")
+    } else {
+        tr("Click to pause automatic rules ({key})")
+    };
+    let key = keymap.shortcut_label(Action::PauseAutomatic);
+    let help = fill(help, &[("key", &key)]);
+    tip::tip(button, help, tip::Position::Bottom)
 }
 
 /// Rough advance of a character in Inter, in em. Slightly generous, so a
@@ -1063,11 +1127,13 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         bar.window_width,
         meter_width,
     );
+    let automatic_width =
+        automatic_space(bar.automatic, bar.window_width, meter_width + hint_width);
     let layout = strip_layout(
         bar.window_width,
         bar.tabs.len(),
         pinned,
-        meter_width + hint_width,
+        meter_width + hint_width + automatic_width,
     );
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
@@ -1211,7 +1277,12 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             .style(theme::pill_style(theme::PillKind::Info));
             tip::tip(pill, tip.to_owned(), tip::Position::Bottom)
         });
+    let automatic = bar
+        .automatic
+        .filter(|_| automatic_width > 0.0)
+        .map(|paused| automatic_pill(paused, bar.keymap));
     let controls = row![
+        automatic,
         hint,
         search,
         meter,
@@ -1391,6 +1462,17 @@ pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_automatic_pill_takes_room_only_when_active() {
+        assert_eq!(automatic_space(None, 1200.0, 0.0), 0.0);
+        let active = automatic_space(Some(false), 1200.0, 0.0);
+        let paused = automatic_space(Some(true), 1200.0, 0.0);
+        assert!(active > dim::bar_gap() && paused > dim::bar_gap());
+        // A narrow window or a meter that takes the room: no pill.
+        assert_eq!(automatic_space(Some(false), 200.0, 0.0), 0.0);
+        assert_eq!(automatic_space(Some(false), 1200.0, 5000.0), 0.0);
+    }
 
     #[test]
     fn a_plugin_hint_takes_room_only_when_there_is_some() {

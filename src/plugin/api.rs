@@ -93,6 +93,27 @@ pub struct Reply {
     pub body: String,
 }
 
+/// What a plugin with the right `rule.events` gets when one of the user's rules hands it an event.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleEvent {
+    /// The rule's name.
+    pub rule: String,
+    /// `output`, `command_end`, `connection` or `channel`.
+    pub trigger: &'static str,
+    /// For a connection: `opened`, `closed` or `failed`.
+    pub event: Option<&'static str>,
+    pub host: Option<String>,
+    pub live: bool,
+    pub exit: Option<i32>,
+    /// Only with the right `screen.read`: the command line and the pattern's values (cleaned,
+    /// short).
+    pub command: Option<String>,
+    pub values: BTreeMap<String, String>,
+    /// Only for a channel the plugin may read: its id and data.
+    pub channel: Option<String>,
+    pub data: Option<std::sync::Arc<serde_json::Value>>,
+}
+
 /// One call into a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Call {
@@ -113,6 +134,10 @@ pub enum Call {
         state: Option<String>,
         responses: Vec<Response>,
     },
+    /// An event of a rule (API 2, right `rule.events`): the answer may only show a hint.
+    RuleEvent(Box<RuleEvent>),
+    /// The rules the plugin suggests (API 2, right `rule.suggest`), asked for once after loading.
+    Rules,
 }
 
 impl Call {
@@ -124,6 +149,8 @@ impl Call {
             Call::Status => "status",
             Call::Refresh => "refresh",
             Call::Fetched { .. } => "fetched",
+            Call::RuleEvent(_) => "rule_event",
+            Call::Rules => "rules",
         }
     }
 
@@ -133,7 +160,11 @@ impl Call {
             Call::Command { .. } => Some(FetchFor::Command),
             Call::Status => Some(FetchFor::Status),
             Call::Refresh => Some(FetchFor::Refresh),
-            Call::Hosts | Call::Snippets | Call::Fetched { .. } => None,
+            Call::Hosts
+            | Call::Snippets
+            | Call::Fetched { .. }
+            | Call::RuleEvent(_)
+            | Call::Rules => None,
         }
     }
 
@@ -185,6 +216,30 @@ struct Request<'a> {
     responses: Option<Vec<ResponseJson<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channels: Option<BTreeMap<&'a str, ChannelJson<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_event: Option<RuleEventJson<'a>>,
+}
+
+/// A [`RuleEvent`] as the plugin reads it.
+#[derive(Serialize)]
+struct RuleEventJson<'a> {
+    rule: &'a str,
+    trigger: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host: Option<&'a str>,
+    live: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<&'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    values: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channel: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<&'a serde_json::Value>,
 }
 
 /// A channel as the plugin reads it: its data and when it was published (Unix seconds).
@@ -304,6 +359,21 @@ pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels)
                     .collect()
             },
         ),
+        rule_event: match call {
+            Call::RuleEvent(event) => Some(RuleEventJson {
+                rule: &event.rule,
+                trigger: event.trigger,
+                event: event.event,
+                host: event.host.as_deref(),
+                live: event.live,
+                exit: event.exit,
+                command: event.command.as_deref(),
+                values: &event.values,
+                channel: event.channel.as_deref(),
+                data: event.data.as_deref(),
+            }),
+            _ => None,
+        },
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -400,7 +470,7 @@ pub enum Action {
 }
 
 /// A checked answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     /// `dropped`: entries left out (invalid or over the limit).
     Hosts {
@@ -409,6 +479,10 @@ pub enum Output {
     },
     Snippets {
         snippets: Vec<Snippet>,
+        dropped: usize,
+    },
+    Rules {
+        suggestions: Vec<crate::rules_suggest::Suggestion>,
         dropped: usize,
     },
     Actions(Vec<Action>),
@@ -443,6 +517,8 @@ struct RawOutput {
     hosts: Option<Vec<serde_json::Value>>,
     #[serde(default)]
     snippets: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    rules: Option<Vec<serde_json::Value>>,
     #[serde(default)]
     actions: Option<Vec<RawAction>>,
 }
@@ -628,7 +704,19 @@ pub fn parse_output(
     match call {
         Call::Hosts => Ok(hosts_of(raw.hosts.unwrap_or_default(), plugin, label)),
         Call::Snippets => Ok(snippets_of(raw.snippets.unwrap_or_default())),
-        Call::Command { .. } | Call::Status | Call::Refresh | Call::Fetched { .. } => {
+        Call::Rules => {
+            let (suggestions, dropped) =
+                crate::rules_suggest::parse_all(raw.rules.unwrap_or_default(), plugin);
+            Ok(Output::Rules {
+                suggestions,
+                dropped,
+            })
+        }
+        Call::Command { .. }
+        | Call::Status
+        | Call::Refresh
+        | Call::Fetched { .. }
+        | Call::RuleEvent(_) => {
             let raw_actions = raw.actions.unwrap_or_default();
             if raw_actions.len() > MAX_ACTIONS {
                 return Err(invalid("too many actions"));
@@ -826,6 +914,10 @@ mod tests {
         assert_eq!(sdk::MAX_SEND, MAX_SEND);
         assert_eq!(sdk::MAX_HOSTS, MAX_HOSTS);
         assert_eq!(sdk::MAX_SNIPPETS, MAX_SNIPPETS);
+        assert_eq!(
+            sdk::MAX_RULE_SUGGESTIONS,
+            crate::rules_suggest::MAX_SUGGESTIONS
+        );
         assert_eq!(sdk::MAX_STATUS_CHARS, MAX_STATUS_CHARS);
         assert_eq!(sdk::MAX_OUTPUT, MAX_OUTPUT);
         assert_eq!(sdk::MAX_INPUT, MAX_INPUT);
@@ -890,6 +982,70 @@ mod tests {
             MAX_SCREEN - 1,
             "cut at a character boundary"
         );
+    }
+
+    fn rule_event() -> Call {
+        Call::RuleEvent(Box::new(RuleEvent {
+            rule: "disk".into(),
+            trigger: "output",
+            host: Some("web-01".into()),
+            exit: Some(1),
+            command: Some("df -h".into()),
+            values: [("g1".to_owned(), "/var".to_owned())].into(),
+            ..RuleEvent::default()
+        }))
+    }
+
+    #[test]
+    fn a_rule_event_request_carries_the_event() {
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&rule_event(), 2, Lang::En)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "api": 2, "call": "rule_event", "lang": "en",
+                "rule_event": {
+                    "rule": "disk", "trigger": "output", "host": "web-01", "live": false,
+                    "exit": 1, "command": "df -h", "values": {"g1": "/var"}
+                }
+            })
+        );
+        let channel = Call::RuleEvent(Box::new(RuleEvent {
+            rule: "feed".into(),
+            trigger: "channel",
+            channel: Some("mon.alerts".into()),
+            data: Some(std::sync::Arc::new(serde_json::json!({"level": "crit"}))),
+            ..RuleEvent::default()
+        }));
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&channel, 2, Lang::En)).unwrap();
+        assert_eq!(
+            json["rule_event"],
+            serde_json::json!({
+                "rule": "feed", "trigger": "channel", "live": false,
+                "channel": "mon.alerts", "data": {"level": "crit"}
+            })
+        );
+    }
+
+    #[test]
+    fn a_rule_event_answer_may_only_show_a_hint() {
+        let call = rule_event();
+        assert!(call.fetch_origin().is_none());
+        assert!(parse(
+            &call,
+            r#"{"actions":[{"send":{"to":"active","text":"ls"}}]}"#
+        )
+        .is_err());
+        assert!(parse(
+            &call,
+            r#"{"actions":[{"publish":{"channel":"x","data":1}}]}"#
+        )
+        .is_err());
+        assert!(matches!(
+            parse(&call, r#"{"actions":[{"status":{"text":"seen"}}]}"#),
+            Ok(Output::Actions(actions)) if actions.len() == 1
+        ));
     }
 
     #[test]

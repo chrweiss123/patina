@@ -652,7 +652,9 @@ fn build(
         || !channel_drafts.is_empty()
         || reads.is_some()
         || rights.contains(&Right::ChannelPublish)
-        || rights.contains(&Right::ChannelRead);
+        || rights.contains(&Right::ChannelRead)
+        || rights.contains(&Right::RuleEvents)
+        || rights.contains(&Right::RuleSuggest);
     if api == 1 && stage_two {
         return Err(ManifestError::Invalid("api"));
     }
@@ -1109,6 +1111,10 @@ reads = ["alarm-feed.alarms"]
         let old = GOOD.replace("\"pane.send\"", "\"channel.publish\"");
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
         let old = GOOD.replace("status_interval = 0", "reads = [\"a.b\"]");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+        let old = GOOD.replace("\"pane.send\"", "\"rule.events\"");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+        let old = GOOD.replace("\"pane.send\"", "\"rule.suggest\"");
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
     }
 

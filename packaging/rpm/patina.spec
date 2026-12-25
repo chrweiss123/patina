@@ -43,6 +43,7 @@ cp -a %{stage_dir}/usr %{buildroot}/usr
 %doc /usr/share/doc/patina/THIRDPARTY.md
 %doc /usr/share/doc/patina/CHANGELOG.md
 %doc /usr/share/doc/patina/SECURITY.md
+%doc /usr/share/doc/patina/policy.example.toml
 %doc /usr/share/doc/patina/LICENSE-DejaVu.txt
 %doc /usr/share/doc/patina/LICENSE-Inter.txt
 %doc /usr/share/doc/patina/LICENSE-JetBrainsMono.txt

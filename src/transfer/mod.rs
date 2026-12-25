@@ -29,6 +29,7 @@ use crate::i18n::tr;
 pub enum Area {
     Settings,
     Snippets,
+    Rules,
     Layouts,
     Hosts,
     Selections,
@@ -61,7 +62,7 @@ pub struct AreaInfo {
 }
 
 /// Every area, in the order of `Area`, of the page and of the export file.
-pub static AREAS: [AreaInfo; 7] = [
+pub static AREAS: [AreaInfo; 8] = [
     AreaInfo {
         area: Area::Settings,
         id: "settings",
@@ -74,6 +75,13 @@ pub static AREAS: [AreaInfo; 7] = [
         id: "snippets",
         label: "Snippets",
         file: Some(("snippets.toml", crate::snippets::MAX_FILE_BYTES)),
+        replace: true,
+    },
+    AreaInfo {
+        area: Area::Rules,
+        id: "rules",
+        label: "Rules",
+        file: Some(("rules.toml", crate::rules::MAX_FILE_BYTES)),
         replace: true,
     },
     AreaInfo {
@@ -117,9 +125,10 @@ pub static AREAS: [AreaInfo; 7] = [
 ];
 
 impl Area {
-    pub const ALL: [Area; 7] = [
+    pub const ALL: [Area; 8] = [
         Area::Settings,
         Area::Snippets,
+        Area::Rules,
         Area::Layouts,
         Area::Hosts,
         Area::Selections,
