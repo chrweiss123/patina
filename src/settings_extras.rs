@@ -344,7 +344,11 @@ fn context_menu<'a>(settings: &Settings, keymap: &Keymap) -> Vec<Element<'a, Mes
             rows.push(menu_entry_row(entry, shown, keymap));
         }
     }
-    let show_all = (!hidden.is_empty()).then_some(Message::Set(Change::MenuShowAll));
+    // Only for an entry of this list: ids of other versions stay and are no reason to offer it.
+    let show_all = hidden
+        .iter()
+        .any(|id| menu::is_hideable(id))
+        .then_some(Message::Set(Change::MenuShowAll));
     rows.push(
         row![
             space::horizontal(),

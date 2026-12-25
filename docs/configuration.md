@@ -39,7 +39,7 @@ images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 
 [editor]                   # the input editor, see Input editor
-enabled = false            # true: Ctrl+Shift+J opens it under the terminal
+enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
 history = "file"           # "file", "memory" (this session only), "off"
 history_max = 1000         # commands kept per host, 10 to 10000
 suggestions = true         # grey suggestion from history and snippets
@@ -130,7 +130,7 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
 | `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
 | `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
-| `editor.enabled`             | `false`         | The [input editor](input-editor.md) can be opened (Ctrl+Shift+J) |
+| `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
 | `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
 | `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
 | `editor.suggestions`         | `true`          | Grey suggestion in the field, Tab takes it           |

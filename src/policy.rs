@@ -258,7 +258,7 @@ impl Policy {
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history.
+    /// tunnels, no input history, no evidence logs.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,

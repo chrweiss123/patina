@@ -73,7 +73,8 @@ typed into the shell behind it.
 - **Ctrl+R** lists the commands of this host and the snippets that fit the
   pane, matched loosely as you type. ↑/↓ or Ctrl+R choose, Enter or Tab takes
   the entry into the field (a snippet with placeholders asks for its values
-  first), Esc closes. Nothing is sent before Enter.
+  first), Esc closes. Nothing is sent before Enter, also not a snippet with
+  "Send Enter".
 - **↑/↓** go through the commands of this host that start with the text you
   typed before the first ↑; past the newest you get that text back.
 - **The host**: the host Patina connected the pane to, an ssh or tsh running in
@@ -89,7 +90,8 @@ typed into the shell behind it.
   deletes the file.
 - **Never kept**: input at password prompts, lines that start with a space
   (as with bash's `ignorespace`: start a command with a space when it carries
-  a token), commands with control characters, and anything held back by the
+  a token; in a text of several lines any such line keeps the whole text out,
+  an indented loop too), commands with control characters, and anything held back by the
   live host question and cancelled.
 - **Delete** the history of one host or all of it in the settings (asks first),
   or the focused pane's host with "Delete the input history of this host" in
@@ -124,7 +126,7 @@ What the editor sends takes the path of every typed key:
   Nothing runs before Enter.
 - [Snippets](snippets.md) and "Run again" of a [command block](command-blocks.md)
   fill the field; a snippet with "Send Enter" is sent from there, with the
-  same checks. Rules and plugins keep writing to the shell directly.
+  same checks, and asks first when it would reach several panes. Rules and plugins keep writing to the shell directly.
 - Text with several lines goes as one bracketed paste when the shell asked for
   it, else line by line, then one Enter.
 

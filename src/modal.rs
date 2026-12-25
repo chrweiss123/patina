@@ -216,7 +216,11 @@ impl App {
                     return self.focus_settings_search();
                 }
                 if let (true, Some(dialog)) = (escape, &mut self.settings_dialog) {
-                    dialog.escape_in_field();
+                    if dialog.escape_in_field() {
+                        return iced::widget::operation::focus(iced::widget::Id::from(
+                            crate::settings_ui::SEARCH_FIELD,
+                        ));
+                    }
                 }
                 Task::none()
             }
@@ -315,5 +319,40 @@ mod tests {
             .filter(|m| m.anim_key().is_none())
             .collect();
         assert_eq!(unanimated, [Modal::ClickMode]);
+    }
+
+    #[test]
+    fn escape_in_the_settings_search_with_text_keeps_the_field() {
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        let shell =
+            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = crate::App::with_shell(Some(shell)).0;
+        app.open_settings();
+        let settings = app.settings.clone();
+        let keymap = app.keymap.clone();
+        if let Some(dialog) = &app.settings_dialog {
+            dialog.rebuild(&settings, &keymap);
+        }
+        let _ = app.focus_settings_search();
+        if let Some(dialog) = &mut app.settings_dialog {
+            let _ = dialog.update(
+                crate::settings_ui::Message::SearchInput("jump".into()),
+                &settings,
+                &keymap,
+            );
+        }
+        let escape = Key::Named(Named::Escape);
+        // The text field took Escape (and dropped its focus): the search empties, and the
+        // field gets its keyboard focus back.
+        let task = app.modal_key(Modal::Settings, &escape, Modifiers::empty(), None, true);
+        assert!(task.units() > 0);
+        let dialog = app.settings_dialog.as_ref().expect("still open");
+        assert!(dialog.search.is_empty());
+        assert!(dialog.focus.in_text());
+        assert!(app.settings_dialog.is_some());
+        // The next Escape leaves the field (the dialog stays open).
+        let task = app.modal_key(Modal::Settings, &escape, Modifiers::empty(), None, true);
+        assert_eq!(task.units(), 0);
+        assert!(app.settings_dialog.is_some());
     }
 }

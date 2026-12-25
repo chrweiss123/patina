@@ -32,6 +32,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur wenn „Ohne Prompt kopieren“ an ist (Extras)",
     ),
     ("Only with rules", "Nur wenn Regeln vorhanden sind"),
+    ("Not in SSH tunnel consoles", "Nicht in Konsolen von SSH-Tunneln"),
+    (
+        "Only while a program runs and evidence logs are allowed",
+        "Nur während ein Programm läuft und Nachweis-Protokolle erlaubt sind",
+    ),
     // Settings → Extras → Context menu
     ("Context menu", "Kontextmenü"),
     (
