@@ -75,6 +75,40 @@ pub struct Request {
     /// `fetched` call).
     #[serde(default)]
     pub channels: BTreeMap<String, ChannelValue>,
+    /// The event of a rule for a `rule_event` call (API 2, right `rule.events`).
+    #[serde(default)]
+    pub rule_event: Option<RuleEvent>,
+}
+
+/// What one of the user's rules hands the plugin (a `rule_event` call). The answer may only show
+/// a status hint.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct RuleEvent {
+    /// The rule's name.
+    pub rule: String,
+    /// `output`, `command_end`, `connection` or `channel`.
+    pub trigger: String,
+    /// For a connection: `opened`, `closed` or `failed`.
+    #[serde(default)]
+    pub event: Option<String>,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub live: bool,
+    #[serde(default)]
+    pub exit: Option<i32>,
+    /// The command line, only with the right `screen.read`.
+    #[serde(default)]
+    pub command: Option<String>,
+    /// The values of the rule's pattern (`match`, `g1`, named groups, …), only with
+    /// `screen.read`.
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+    /// For a channel rule, if the plugin may read the channel: its full name and data.
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub data: Option<serde_json::Value>,
 }
 
 /// What a channel holds.
@@ -149,6 +183,9 @@ pub enum Call<'a> {
     /// The responses to the requests of the answer to this call (`command`, `status` or
     /// `refresh`; API 2): see [`Request::response`].
     Fetched(&'a str),
+    /// One of the user's rules hands the plugin an event (API 2, right `rule.events`); the
+    /// answer may only show a status hint.
+    RuleEvent(&'a RuleEvent),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -162,6 +199,10 @@ impl Request {
             "status" => Call::Status,
             "refresh" => Call::Refresh,
             "fetched" => Call::Fetched(self.for_call.as_deref().unwrap_or_default()),
+            "rule_event" => match &self.rule_event {
+                Some(event) => Call::RuleEvent(event),
+                None => Call::Other,
+            },
             _ => Call::Other,
         }
     }
@@ -522,6 +563,7 @@ mod tests {
                 let ok = request.response("a").is_some_and(FetchResponse::ok);
                 Response::publish("seen", serde_json::json!({"for": origin, "ok": ok}))
             }
+            Call::RuleEvent(event) => Response::status(&event.rule, 5),
             Call::Status | Call::Other => Response::empty(),
         }
     }
@@ -599,6 +641,33 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Response::fetch(vec![post], None)).unwrap(),
             serde_json::json!({"fetch":[{"id":"p","method":"POST","url":"https://x.test:8443/q","body":"{}"}]})
+        );
+    }
+
+    #[test]
+    fn rule_events_come_with_what_the_plugin_may_see() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"rule_event","lang":"en",
+                "rule_event":{"rule":"disk","trigger":"output","host":"web-01","live":false,
+                              "exit":1,"command":"df -h","values":{"g1":"/var"}}}"#,
+        )
+        .unwrap();
+        let Call::RuleEvent(event) = request.call() else {
+            panic!("a rule event");
+        };
+        assert_eq!((event.rule.as_str(), event.exit), ("disk", Some(1)));
+        assert_eq!(event.values["g1"], "/var");
+        assert_eq!(event.channel, None);
+        assert_eq!(
+            run(
+                r#"{"api":2,"call":"rule_event","lang":"en","rule_event":{"rule":"r","trigger":"channel","live":false,"channel":"a.b","data":{"x":1}}}"#
+            ),
+            serde_json::json!({"actions":[{"status":{"text":"r","secs":5}}]})
+        );
+        // Without its event the call is one this crate does not know.
+        assert_eq!(
+            run(r#"{"api":2,"call":"rule_event","lang":"en"}"#),
+            serde_json::json!({})
         );
     }
 

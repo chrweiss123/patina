@@ -182,6 +182,20 @@ impl Bookmarks {
         Toggled::Added
     }
 
+    /// Sets a bookmark on grid line `grid_line` unless there is one (a rule's mark); whether
+    /// one is there now.
+    pub fn mark<T>(&mut self, term: &Term<T>, grid_line: i32) -> bool {
+        if self.cap == 0 || alt_screen(term) {
+            return false;
+        }
+        self.sync(term);
+        let line = self.tracker.scrolled() + i64::from(grid_line);
+        if self.list.iter().any(|mark| mark.line == line) {
+            return true;
+        }
+        self.toggle(term, grid_line) == Toggled::Added
+    }
+
     /// The bookmark line before (`forward == false`) or after the viewport's first line
     /// `top` (absolute).
     pub fn target(&self, top: i64, forward: bool) -> Option<i64> {

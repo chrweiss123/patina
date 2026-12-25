@@ -19,7 +19,7 @@ pub fn export_file(data: &[u8]) {
     let Ok(read) = bundle::read(data) else {
         return;
     };
-    assert_eq!(read.meta.format, bundle::FORMAT);
+    assert!((1..=bundle::FORMAT).contains(&read.meta.format));
     // At most 20 characters of the file's text, and "…" when it was cut.
     assert!(read.meta.patina.chars().count() <= 21);
     assert!(!read.meta.patina.chars().any(crate::cleantext::is_hidden));
@@ -70,6 +70,13 @@ fn current() -> Current {
         name: "Disk".into(),
         text: "df -h".into(),
         ..crate::snippets::Snippet::default()
+    });
+    settings.rules.automatic.allow.push("uptime".into());
+    settings.rules.list.push(crate::rules::Spec {
+        name: "Disk".into(),
+        pattern: "full".into(),
+        message: "Disk full".into(),
+        ..crate::rules::Spec::default()
     });
     let list = |name: &str, host: &str, device_only: bool| HostList {
         name: name.into(),
@@ -134,6 +141,10 @@ fn import(read: Bundle) {
             // The device values (and the profile environments by name) are this device's.
             assert!(config::with_device_values(settings.clone(), &current.settings) == *settings);
             assert!(settings.snippets.list.len() <= crate::snippets::MAX_SNIPPETS);
+            // The switch "automatic" belongs to this device (off here), whatever the file says.
+            assert!(!settings.rules.automatic.enabled);
+            assert!(settings.rules.list.len() <= crate::rules::MAX_RULES);
+            assert!(settings.rules.automatic.allow.len() <= crate::rules::MAX_ALLOW);
             assert!(settings.layouts.list.len() <= crate::layouts::MAX_LAYOUTS);
             assert!(settings.profiles.list.len() <= crate::profiles::MAX_PROFILES);
             assert!(settings.keys.len() <= config::MAX_KEY_ENTRIES);

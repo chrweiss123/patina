@@ -45,7 +45,10 @@ use crate::plugin_rt::Runtime;
 use crate::policy::Policy;
 use crate::session::PaneId;
 use crate::settings_plugins::{self, Request, RowState, Snapshot, TokenStatus};
-use crate::{guard, hosts, palette_entries, session_state, settings_ui, snippets, ticker, updater};
+use crate::{
+    guard, hosts, palette_entries, rules, rules_app, session_state, settings_ui, snippets,
+};
+use crate::{ticker, updater};
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
@@ -55,6 +58,8 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often hints expire and status and refresh calls are due.
 const TICK: Duration = Duration::from_secs(1);
+/// Rule events per plugin: at most this many a minute.
+const RULE_EVENTS_MAX: usize = 10;
 
 /// A plugin's hint in the header of every window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +78,8 @@ pub(crate) enum Kind {
     Status,
     /// The periodic call of API 2 (no right of its own).
     Refresh,
+    /// An event of one of the user's rules (see `rules_app.rs`).
+    RuleEvent,
 }
 
 impl Kind {
@@ -81,6 +88,7 @@ impl Kind {
             Kind::Command => Right::Palette,
             Kind::Snippets => Right::Snippets,
             Kind::Status | Kind::Refresh => Right::Status,
+            Kind::RuleEvent => Right::RuleEvents,
         }
     }
 
@@ -94,6 +102,7 @@ impl Kind {
             Kind::Snippets => Call::Snippets,
             Kind::Status => Call::Status,
             Kind::Refresh => Call::Refresh,
+            Kind::RuleEvent => Call::RuleEvent(Box::default()),
         }
     }
 }
@@ -170,6 +179,10 @@ pub(crate) struct Plugin {
     refresh_busy: bool,
     /// When the next refresh call is due (API 2 plugins with a refresh interval).
     next_refresh: Option<Instant>,
+    /// A rule event is out (one at a time; the ones that come meanwhile are dropped).
+    rule_busy: bool,
+    /// Rule events it gets: at most [`RULE_EVENTS_MAX`] a minute.
+    rule_events: RateLimit,
     /// Its network requests a minute, shared by all its calls.
     net_limit: Arc<Mutex<RateLimit>>,
     /// Set to end the running fetch exchanges (replaced by a fresh one each time).
@@ -191,6 +204,8 @@ impl Plugin {
             next_status: None,
             refresh_busy: false,
             next_refresh: None,
+            rule_busy: false,
+            rule_events: RateLimit::new(RULE_EVENTS_MAX, Duration::from_secs(60)),
             net_limit: Arc::new(Mutex::new(RateLimit::network())),
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
@@ -249,6 +264,19 @@ impl Plugin {
             readable.extend(self.installed.grants.reads.iter().cloned());
         }
         readable
+    }
+
+    /// What of a rule event the plugin may see: the command and the values only with the right
+    /// to read the screen (they come from it); `None` for the data of a channel it may not read.
+    fn rule_event_for(&self, mut event: api::RuleEvent) -> Option<api::RuleEvent> {
+        if !self.may(Right::ScreenRead) {
+            event.command = None;
+            event.values.clear();
+        }
+        match &event.channel {
+            Some(channel) if !self.readable().contains(channel) => None,
+            _ => Some(event),
+        }
     }
 
     /// Ends its running fetch exchanges; later calls get a fresh flag.
@@ -894,6 +922,7 @@ impl App {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
             Call::Refresh => Kind::Refresh,
+            Call::RuleEvent(_) => Kind::RuleEvent,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1117,6 +1146,7 @@ impl App {
             Kind::Command => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
+            Kind::RuleEvent => plugin.rule_busy = false,
             Kind::Snippets => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
@@ -1181,6 +1211,7 @@ impl App {
             plugin.next_status = None;
             plugin.refresh_busy = false;
             plugin.next_refresh = None;
+            plugin.rule_busy = false;
             plugin.cancel_exchanges();
             plugin.snippets.clear();
             if let Some(runtime) = &self.plugins.runtime {
@@ -1277,6 +1308,52 @@ impl App {
         self.plugins.record(name, Right::Status, None, Outcome::Ok);
     }
 
+    /// Hands plugin `name` an event of a rule (right `rule.events`). The command and the values
+    /// only go to a plugin that may read the screen, channel data only to one that may read the
+    /// channel. Err: why not.
+    pub(crate) fn plugin_rule_event(
+        &mut self,
+        name: &str,
+        event: api::RuleEvent,
+        pane: Option<PaneId>,
+    ) -> Result<Task<Message>, rules::runtime::Outcome> {
+        use rules::runtime::Outcome as Fired;
+        let Some(plugin) = self
+            .plugins
+            .find_mut(name)
+            .filter(|plugin| plugin.may(Right::RuleEvents))
+        else {
+            let outcome = if self.plugins.find(name).is_some() {
+                self.plugins
+                    .record(name, Right::RuleEvents, pane, Outcome::Refused);
+                Fired::Refused
+            } else {
+                Fired::Gone
+            };
+            return Err(outcome);
+        };
+        let Some(event) = plugin.rule_event_for(event) else {
+            // A rule is no way around the approval of a channel.
+            self.plugins
+                .record(name, Right::RuleEvents, pane, Outcome::Refused);
+            return Err(Fired::Refused);
+        };
+        if plugin.rule_busy {
+            self.plugins
+                .record(name, Right::RuleEvents, pane, Outcome::Refused);
+            return Err(Fired::Refused);
+        }
+        if !plugin.rule_events.allow(Instant::now()) {
+            self.plugins
+                .record(name, Right::RuleEvents, pane, Outcome::RateLimited);
+            return Err(Fired::RateLimited);
+        }
+        plugin.rule_busy = true;
+        self.plugins
+            .record(name, Right::RuleEvents, pane, Outcome::Ok);
+        Ok(self.call_plugin(name, Call::RuleEvent(Box::new(event)), pane))
+    }
+
     /// Keeps what plugin `name` published in its channel `channel` (its short name), with the
     /// right `channel.publish`, at most one value in ten seconds per channel. Logged with its size.
     fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
@@ -1289,6 +1366,13 @@ impl App {
                 .record(name, Right::ChannelPublish, None, Outcome::Refused);
             return;
         };
+        // A rule that watches the channel gets the data too (a copy only then).
+        let id = format!("{name}.{channel}");
+        let watched = self
+            .rules
+            .engine
+            .watches_channel(&id)
+            .then(|| serde_json::to_string(&data).unwrap_or_default());
         let result = self.plugins.board().publish(
             &plugin.installed.manifest,
             channel,
@@ -1297,7 +1381,13 @@ impl App {
             crate::clock::now_secs(),
         );
         let (outcome, count) = match result {
-            Ok(bytes) => (Outcome::Ok, Some(bytes)),
+            Ok(bytes) => {
+                if let Some(data) = watched {
+                    self.rules
+                        .queue(rules_app::Queued::Channel { channel: id, data });
+                }
+                (Outcome::Ok, Some(bytes))
+            }
             Err(PublishError::RateLimited) => (Outcome::RateLimited, None),
             Err(PublishError::Undeclared | PublishError::TooLarge) => (Outcome::Refused, None),
         };
@@ -1392,6 +1482,7 @@ impl App {
                     hosts,
                     uncertain: false,
                     plugin: Some(sender),
+                    from_rule: None,
                 },
             });
             // Cancel (the first button) has the focus; Enter keeps cancelling.
@@ -3513,6 +3604,92 @@ mod tests {
             .collect();
         list.reverse();
         list
+    }
+
+    const RULES: &str = "api = 2\nname = \"rulex\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Rules.\"\nrights = [\"rule.events\", \"channel.read\", \"status\"]\nreads = [\"feed.alarms\"]\n";
+
+    #[test]
+    fn rule_events_need_the_right_and_values_need_screen_read() {
+        use crate::plugin::api;
+        use crate::rules::runtime::Outcome as Fired;
+        let mut app = crate::test_env::app();
+        let mut screen = fixtures::manifest("seer", &["screen.read", "status"], &[]);
+        screen = screen.replace("api = 1", "api = 2").replace(
+            "rights = [\"screen.read\", \"status\"]",
+            "rights = [\"screen.read\", \"status\", \"rule.events\"]",
+        );
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(RULES),
+                fixtures::installed_from(&screen),
+                fixtures::installed("plain", &["status"], &[]),
+            ],
+            Arc::new(Fake::default()),
+        );
+        let event = api::RuleEvent {
+            rule: "r".into(),
+            trigger: "output",
+            command: Some("make".into()),
+            values: [("g1".to_owned(), "x".to_owned())].into(),
+            ..api::RuleEvent::default()
+        };
+        let blind = app
+            .plugins
+            .find("rulex")
+            .unwrap()
+            .rule_event_for(event.clone())
+            .unwrap();
+        assert_eq!((blind.command, blind.values.len()), (None, 0));
+        let seer = app
+            .plugins
+            .find("seer")
+            .unwrap()
+            .rule_event_for(event.clone())
+            .unwrap();
+        assert_eq!(seer.command.as_deref(), Some("make"));
+        assert_eq!(seer.values.len(), 1);
+        // Channel data only for a channel the plugin may read.
+        let channel = |id: &str| api::RuleEvent {
+            channel: Some(id.to_owned()),
+            ..event.clone()
+        };
+        let rulex = app.plugins.find("rulex").unwrap();
+        assert!(rulex.rule_event_for(channel("feed.alarms")).is_some());
+        assert!(rulex.rule_event_for(channel("other.data")).is_none());
+        assert!(app
+            .plugins
+            .find("seer")
+            .unwrap()
+            .rule_event_for(channel("feed.alarms"))
+            .is_none());
+        // Without the right nothing goes out; one event at a time.
+        assert_eq!(
+            app.plugin_rule_event("plain", event.clone(), None).err(),
+            Some(Fired::Refused)
+        );
+        assert_eq!(
+            app.plugin_rule_event("gone", event.clone(), None).err(),
+            Some(Fired::Gone)
+        );
+        assert!(app.plugin_rule_event("rulex", event.clone(), None).is_ok());
+        assert_eq!(
+            app.plugin_rule_event("rulex", event.clone(), None).err(),
+            Some(Fired::Refused)
+        );
+        reply_of(
+            &mut app,
+            "rulex",
+            Kind::RuleEvent,
+            r#"{"actions":[{"status":{"text":"seen"}}]}"#,
+        );
+        assert!(
+            app.plugin_rule_event("rulex", event, None).is_ok(),
+            "not busy any more"
+        );
+        assert_eq!(
+            outcomes(&app, Right::RuleEvents),
+            [Outcome::Refused, Outcome::Ok, Outcome::Refused, Outcome::Ok]
+        );
     }
 
     #[test]

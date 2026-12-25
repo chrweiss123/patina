@@ -30,6 +30,7 @@ mod panes;
 mod payload;
 mod plugins;
 mod resize;
+mod rules;
 mod windows;
 
 use std::collections::HashSet;
@@ -725,6 +726,7 @@ stress_test!(meter_half_second, meter);
 stress_test!(broadcast_many, broadcast);
 stress_test!(many_blocks, blocks);
 stress_test!(many_bookmarks, bookmarks);
+stress_test!(many_rules, rules);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
 

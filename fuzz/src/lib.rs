@@ -88,6 +88,7 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod rules;
     pub mod schemes;
     pub mod search;
     pub mod selection_text;
@@ -141,6 +142,7 @@ mod images;
 mod input;
 mod plugin_files;
 mod readings;
+mod rule_files;
 mod stream;
 
 pub use blocks_marks::blocks;
@@ -153,4 +155,5 @@ pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use plugin_files::{plugin_archive, plugin_fetch, plugin_manifest, plugin_output};
 pub use readings::meter;
+pub use rule_files::{rule_placeholders, rules_toml};
 pub use stream::terminal;

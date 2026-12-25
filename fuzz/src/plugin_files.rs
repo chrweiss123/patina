@@ -314,6 +314,7 @@ pub fn plugin_output(data: &[u8]) {
         Call::Snippets,
         Call::Status,
         Call::Refresh,
+        Call::RuleEvent(Box::default()),
     ];
     for call in &calls {
         let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
@@ -359,7 +360,7 @@ pub fn plugin_output(data: &[u8]) {
                             assert!(api::STATUS_SECS.contains(secs));
                         }
                         Action::Publish { channel, data } => {
-                            assert!(call.may_publish(), "a command publishes");
+                            assert!(call.may_publish(), "a command or rule event publishes");
                             assert!(crate::plugin::valid_name(channel), "{channel:?}");
                             let json = serde_json::to_vec(data).unwrap();
                             assert!(json.len() <= crate::plugin::channels::MAX_DATA);

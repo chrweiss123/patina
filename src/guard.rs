@@ -783,6 +783,8 @@ pub struct LiveWarning {
     pub uncertain: bool,
     /// The plugin that sends the text (`rule` is then empty and `hosts` names every target).
     pub plugin: Option<crate::plugin::Sender>,
+    /// A rule wants to run the command (see `rules_app.rs`; `rule` is then empty).
+    pub from_rule: Option<Box<crate::rules::ask::Ask>>,
 }
 
 /// Input held back until the user answers the confirmation.
@@ -834,6 +836,13 @@ fn shown_command(line: &str) -> String {
 
 /// The question of the confirmation, e.g. "Run “rm -rf /tmp/x” on 2 live hosts?".
 pub fn question(pending: &PendingRun) -> String {
+    if let Some(ask) = &pending.warning.from_rule {
+        // The command itself follows in full, its values highlighted.
+        return fill(
+            tr("Rule “{rule}” wants to run this command:"),
+            &[("rule", &shown_command(&ask.rule))],
+        );
+    }
     let command = shown_command(&pending.warning.line);
     let count = pending.warning.hosts.len();
     if let Some(plugin) = &pending.warning.plugin {
@@ -917,6 +926,9 @@ pub fn plugin_notes(pending: &PendingRun) -> Vec<&'static str> {
 
 /// The label of the button that sends the held input.
 pub fn send_label(pending: &PendingRun) -> &'static str {
+    if pending.warning.from_rule.is_some() {
+        return tr("Run");
+    }
     match pending.origin {
         Origin::Plugin(_, true) => tr("Send and run"),
         Origin::Plugin(_, false) => tr("Send"),
@@ -942,6 +954,105 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
         snippet,
     };
     (paste.panes > 1).then(|| crate::broadcast::question(&paste))
+}
+
+/// The pane and the host a rule's command would run in, as the confirmation names them.
+pub fn rule_lines(ask: &crate::rules::ask::Ask) -> Vec<String> {
+    let mut lines = vec![fill(
+        tr("Pane: {pane}"),
+        &[("pane", &shown_command(&ask.pane_label))],
+    )];
+    if let Some(host) = &ask.host {
+        lines.push(fill(tr("Host: {host}"), &[("host", &shown_command(host))]));
+    }
+    lines
+}
+
+/// The hints below a rule's command in the confirmation.
+pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<String> {
+    let mut hints = Vec::new();
+    if ask
+        .parts
+        .iter()
+        .any(|part| matches!(part, crate::rules::template::Part::Value { .. }))
+    {
+        hints.push(
+            tr("Highlighted parts come from the output; Patina quotes them for the shell.")
+                .to_owned(),
+        );
+    }
+    if ask.changed {
+        hints.push(
+            tr("Control characters were removed from a value, or it was shortened.").to_owned(),
+        );
+    }
+    if ask.unusual {
+        hints.push(
+            tr("A value contains a backslash or !, which fish and csh read differently.")
+                .to_owned(),
+        );
+    }
+    if ask.live {
+        hints.push(tr("This pane is a live host.").to_owned());
+    }
+    if ask.broadcast {
+        hints.push(tr("Only this pane gets the command, never a broadcast.").to_owned());
+    }
+    if let Some(why) = ask.why {
+        hints.push(fill(
+            tr("Not run automatically: {why}"),
+            &[("why", why.message())],
+        ));
+    }
+    hints
+}
+
+/// The confirmation's part for a rule's command: the command with its values highlighted, the
+/// pane and the host, the hints.
+fn rule_part<'a>(ask: &crate::rules::ask::Ask) -> Element<'a, Msg> {
+    use crate::rules::template::Part;
+    use iced::widget::{rich_text, span};
+    let t = theme::tokens();
+    let spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = ask
+        .parts
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => {
+                span(text.chars().map(visible_char).collect::<String>()).color(t.text)
+            }
+            Part::Value { quoted, .. } => {
+                span(quoted.chars().map(visible_char).collect::<String>())
+                    .color(t.copper_text_strong)
+                    .background(t.copper_soft)
+            }
+        })
+        .collect();
+    let command = rich_text(spans)
+        .size(theme::dim::font_small())
+        .font(crate::fonts::TERMINAL_FONT)
+        .wrapping(iced::widget::text::Wrapping::Glyph);
+    let mut content = column![overlay::inset(command)
+        .padding([theme::dim::space_m(), theme::dim::space_l()])
+        .width(Length::Fill)]
+    .spacing(theme::dim::scaled(14.0));
+    let mut place = row![]
+        .spacing(theme::dim::space_l())
+        .align_y(iced::Alignment::Center);
+    for line in rule_lines(ask) {
+        place = place.push(
+            text(line)
+                .size(theme::dim::font_ui())
+                .color(t.text_secondary),
+        );
+    }
+    if ask.live {
+        place = place.push(live_tag());
+    }
+    content = content.push(place);
+    for hint in rule_hints(ask) {
+        content = content.push(overlay::hint(hint));
+    }
+    content.into()
 }
 
 /// The live host names listed in the confirmation, at most `MAX_HOSTS_SHOWN`,
@@ -989,6 +1100,11 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
     .spacing(theme::dim::space_l())
     .align_y(iced::Alignment::Center);
     let mut content = column![header].spacing(theme::dim::scaled(14.0));
+    if let Some(ask) = &pending.warning.from_rule {
+        content = content.push(rule_part(ask));
+        content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
+        return confirm_card(pending, content, anim, shown);
+    }
     if let Some(note) = paste_note(pending) {
         content = content.push(
             text(note)
@@ -1055,6 +1171,16 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
         )));
     }
     content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
+    confirm_card(pending, content, anim, shown)
+}
+
+/// The card of the confirmation around `content`, with its buttons.
+fn confirm_card<'a>(
+    pending: &PendingRun,
+    content: iced::widget::Column<'a, Msg>,
+    anim: f32,
+    shown: Option<usize>,
+) -> Element<'a, Msg> {
     // Cancel is the default (Enter, Escape, a click beside the card); only this button or Ctrl+Enter runs.
     let radius = theme::dim::radius_button_large();
     let buttons = focus::scoped(Scope::RunConfirm, shown, || {
@@ -1619,6 +1745,7 @@ mod tests {
                 hosts: (1..=hosts).map(|i| format!("dns-live-{i:02}")).collect(),
                 uncertain: false,
                 plugin: None,
+                from_rule: None,
             },
         }
     }

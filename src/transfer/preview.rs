@@ -204,6 +204,29 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 );
             }
         }
+        Area::Rules => {
+            if let Some(settings) = settings {
+                diff_named(
+                    &current.settings.rules.list,
+                    &settings.rules.list,
+                    |spec| spec.name.to_lowercase(),
+                    |spec| spec.name.as_str(),
+                    rule_detail,
+                    preview,
+                );
+                let before = &current.settings.rules.automatic.allow;
+                let after = &settings.rules.automatic.allow;
+                for (list, other, kind) in [
+                    (after, before, ChangeKind::Added),
+                    (before, after, ChangeKind::Removed),
+                ] {
+                    for command in list.iter().filter(|command| !other.contains(command)) {
+                        let label = fill(tr("Allowed command: {command}"), &[("command", command)]);
+                        preview.change(kind, &label, None, true);
+                    }
+                }
+            }
+        }
         Area::Layouts => {
             if let Some(settings) = settings {
                 diff_named(
@@ -462,6 +485,12 @@ fn diff_named<T: PartialEq>(
     }
 }
 
+/// What a changed rule does now: "trigger → action".
+fn rule_detail(_old: &crate::rules::Spec, new: &crate::rules::Spec) -> Option<String> {
+    let (trigger, action) = (new.trigger_kind()?, new.action_kind()?);
+    Some(format!("{} → {}", trigger.label(), action.label()))
+}
+
 /// The first field of a snippet that differs (as named in snippets.toml).
 fn snippet_detail(old: &Snippet, new: &Snippet) -> Option<String> {
     let field = if old.name != new.name {
@@ -563,7 +592,7 @@ mod tests {
     #[test]
     fn settings_changes_are_listed_and_marked() {
         let previews = preview(&imported(), &current(), &modes(Mode::Merge));
-        assert_eq!(previews.len(), 7);
+        assert_eq!(previews.len(), 8);
         let settings = area(&previews, Area::Settings);
         assert!(labels(settings, ChangeKind::Changed).contains(&"general.language"));
         assert!(labels(settings, ChangeKind::Added).contains(&"keys.split"));

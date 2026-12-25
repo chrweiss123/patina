@@ -80,7 +80,7 @@ fn gather(
 ) -> Result<Collected, String> {
     let mut bundle = Bundle {
         meta: Meta {
-            format: bundle::FORMAT,
+            format: bundle::format_for(areas),
             patina: env!("CARGO_PKG_VERSION").to_owned(),
             created,
             areas: areas.clone(),
@@ -97,7 +97,7 @@ fn gather(
     // snippets and saved broadcast selections.
     let wanted = areas.contains(&Area::Hosts)
         || (export
-            && [Area::Layouts, Area::Snippets, Area::Selections]
+            && [Area::Layouts, Area::Snippets, Area::Rules, Area::Selections]
                 .iter()
                 .any(|area| areas.contains(area)));
     let hosts = match &sources.hosts {
@@ -135,6 +135,25 @@ fn gather(
                 bundle.texts.insert(*area, text);
                 counted(
                     tr("{count} snippets do not fit and are left out."),
+                    left_out,
+                    &mut notices,
+                );
+            }
+            Area::Rules => {
+                let mut rules = settings.rules.clone();
+                if export {
+                    let (list, private) = merge::exported_rules(&rules.list, &hosts);
+                    rules.list = list;
+                    counted(
+                        tr("{count} rules name hosts or groups of lists marked “Only on this device” and are left out."),
+                        private,
+                        &mut notices,
+                    );
+                }
+                let (text, left_out) = crate::rules::file::serialize_portable(&rules);
+                bundle.texts.insert(*area, text);
+                counted(
+                    tr("{count} rules do not fit and are left out."),
                     left_out,
                     &mut notices,
                 );
@@ -1020,6 +1039,47 @@ mod tests {
         // A host list file that cannot be read stops the export.
         fs::write(&hosts, "[[list]]\nname = \"open\n").unwrap();
         assert!(collect(&[Area::Hosts].into_iter().collect(), &sources, 1).is_err());
+    }
+
+    #[test]
+    fn rules_travel_with_automatic_off_and_without_private_hosts() {
+        let dir = TempDir::new();
+        let hosts = dir.0.join("hosts.toml");
+        fs::write(
+            &hosts,
+            "[[list]]\nname = \"home\"\ndevice_only = true\nhosts = [\"nas\"]\n",
+        )
+        .unwrap();
+        let mut sources = sources();
+        sources.hosts = Some(hosts);
+        let rule = |name: &str, hosts: &[&str], groups: &[&str]| crate::rules::Spec {
+            name: name.into(),
+            pattern: "full".into(),
+            message: "Disk full".into(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            groups: groups.iter().map(|group| (*group).to_owned()).collect(),
+            ..crate::rules::Spec::default()
+        };
+        let rules = &mut sources.settings.rules;
+        rules.automatic.enabled = true;
+        rules.automatic.allow = vec!["uptime".into()];
+        rules.list = vec![
+            rule("Disk", &["web-*"], &[]),
+            rule("Nas", &["NAS."], &[]),
+            rule("Home", &[], &["Home"]),
+        ];
+        let areas: BTreeSet<Area> = [Area::Rules].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        assert_eq!(collected.bundle.meta.format, 2);
+        let read = crate::rules::file::parse(&collected.bundle.texts[&Area::Rules]).rules;
+        assert!(!read.automatic.enabled);
+        assert_eq!(read.automatic.allow, ["uptime"]);
+        let names: Vec<&str> = read.list.iter().map(|spec| spec.name.as_str()).collect();
+        assert_eq!(names, ["Disk"]);
+        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
+        // Without the rules an export stays readable by 0.10.
+        let plain = collect(&[Area::Snippets].into_iter().collect(), &sources, 1).unwrap();
+        assert_eq!(plain.bundle.meta.format, 1);
     }
 
     #[test]

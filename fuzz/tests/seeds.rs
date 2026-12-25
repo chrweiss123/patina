@@ -137,6 +137,16 @@ fn snippets() {
 }
 
 #[test]
+fn rules_toml() {
+    run("rules_toml", patina_fuzz::rules_toml);
+}
+
+#[test]
+fn rule_placeholders() {
+    run("rule_placeholders", patina_fuzz::rule_placeholders);
+}
+
+#[test]
 fn layouts() {
     run("layouts", patina_fuzz::layouts_toml);
 }

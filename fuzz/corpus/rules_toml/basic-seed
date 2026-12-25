@@ -1,0 +1,47 @@
+[automatic]
+enabled = false
+allow = [
+    "systemctl status nginx",
+]
+
+[[rule]]
+name = "Disk full"
+trigger = "output"
+pattern = "No space left on device"
+action = "notice"
+message = "A disk is full"
+
+[[rule]]
+name = "Unit failed"
+trigger = "output"
+regex = true
+pattern = 'unit (?P<unit>[\w@.-]+)\.service failed'
+hosts = ["web-*"]
+panes = "ssh"
+action = "suggest"
+command = "systemctl status {{unit}}"
+
+[[rule]]
+name = "Nginx check"
+trigger = "command_end"
+exit = "!=0"
+command_match = "nginx -t*"
+action = "run"
+command = "systemctl status nginx"
+automatic = true
+cooldown = 60
+
+[[rule]]
+name = "Live host lost"
+trigger = "connection"
+event = "failed"
+hosts = ["*-live-*"]
+action = "host_note"
+
+[[rule]]
+name = "Critical alarm"
+trigger = "channel"
+channel = "alarm-feed.alarms"
+pattern = '"critical"'
+action = "plugin"
+plugin = "alarm-hint"
