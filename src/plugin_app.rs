@@ -50,6 +50,8 @@ use crate::{
     guard, hosts, palette_entries, rules, rules_app, session_state, settings_ui, snippets,
 };
 use crate::{ticker, updater};
+
+mod repos;
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
@@ -144,6 +146,22 @@ pub(crate) enum Msg {
         saved: bool,
         result: Arc<Result<(), String>>,
     },
+    /// The repository file and the cached lists were read (at start).
+    ReposLoaded(Arc<repos::Cached>),
+    /// The lists were fetched (fetch number `generation`, at `at`; `daily`: by the daily check).
+    Fetched {
+        generation: u64,
+        daily: bool,
+        at: u64,
+        results: Arc<Vec<(String, Result<plugin::repo::Index, plugin::repo::RepoError>)>>,
+    },
+    /// What "Check" found for a new repository (check number `u64`).
+    Probed(
+        u64,
+        Arc<Result<plugin::repo::Probe, plugin::repo::RepoError>>,
+    ),
+    /// The daily check looks whether it is due.
+    RepoTick,
 }
 
 /// What loading found, made on a background thread.
@@ -478,6 +496,8 @@ pub(crate) struct Plugins {
     pub(crate) review_generation: u64,
     /// The data channels of the running plugins (memory only).
     board: SharedBoard,
+    /// The plugin repositories (`plugin_app/repos.rs`).
+    pub(crate) repos: repos::Repos,
 }
 
 impl Plugins {
@@ -655,7 +675,7 @@ impl App {
         } else if !self.settings.plugins.enabled {
             self.plugins.off = Some(Off::Setting);
         }
-        self.reload_plugins()
+        Task::batch([self.reload_plugins(), self.repos_start()])
     }
 
     /// Stops every plugin, then reads the plugins folder again and loads the enabled plugins on
@@ -809,6 +829,24 @@ impl App {
 
     fn plugin_message_inner(&mut self, message: Msg) -> Task<Message> {
         match message {
+            Msg::ReposLoaded(cached) => {
+                self.repos_loaded(&cached);
+                Task::none()
+            }
+            Msg::Fetched {
+                generation,
+                daily,
+                at,
+                results,
+            } => {
+                self.repo_fetched(generation, daily, at, &results);
+                Task::none()
+            }
+            Msg::Probed(generation, result) => {
+                self.repo_probed(generation, &result);
+                Task::none()
+            }
+            Msg::RepoTick => self.repo_tick(),
             Msg::Loaded(generation, startup) => {
                 // An older load (the plugins were reloaded meanwhile) is dropped.
                 if generation != self.plugins.generation {
@@ -841,6 +879,7 @@ impl App {
                     return Task::none();
                 }
                 self.plugins.inspecting = false;
+                let from_repo = std::mem::take(&mut self.plugins.repos.installing);
                 match &*result {
                     Ok(review) => {
                         let mut review = review.clone();
@@ -853,6 +892,18 @@ impl App {
                         if let Some(dialog) = &mut self.settings_dialog {
                             dialog.plugins.review_opened();
                         }
+                        // The review is at the top of the page: it comes into view.
+                        if self.plugin_page_shown() {
+                            return crate::focus::scroll_into_view(
+                                iced::widget::Id::new(crate::settings_ui::PAGE_SCROLL),
+                                iced::widget::Id::new(settings_plugins::REVIEW_ID),
+                            );
+                        }
+                    }
+                    // A download from a repository failed: said where it was asked for.
+                    Err(error) if from_repo => {
+                        self.plugins.review = None;
+                        self.plugins.repos.error = Some(error.clone());
                     }
                     Err(error) => {
                         self.plugins.review = None;
@@ -1758,11 +1809,12 @@ impl App {
             (plugin.next_status.is_some() && plugin.may(Right::Status))
                 || (plugin.next_refresh.is_some() && plugin.state == State::Running)
         });
-        if hint || due {
+        let ticks = if hint || due {
             iced::Subscription::run(plugin_ticks)
         } else {
             iced::Subscription::none()
-        }
+        };
+        iced::Subscription::batch([ticks, self.repo_subscription()])
     }
 }
 
@@ -1817,6 +1869,29 @@ impl App {
                 self.plugin_log_clear();
                 Task::none()
             }
+            Request::Fetch => self.repo_fetch(false),
+            Request::ProbeRepo { url, key } => self.repo_probe(&url, key),
+            Request::ClearProbe => {
+                self.repo_clear_probe();
+                Task::none()
+            }
+            Request::AddRepo { name, url, key } => {
+                self.repo_add(&name, &url, &key);
+                Task::none()
+            }
+            Request::RemoveRepo(id) => {
+                self.repo_remove(&id);
+                Task::none()
+            }
+            Request::SetRepoEnabled(id, on) => {
+                self.repo_set_enabled(&id, on);
+                Task::none()
+            }
+            Request::SetCheckDaily(on) => {
+                self.repo_set_check_daily(on);
+                Task::none()
+            }
+            Request::InstallFromRepo { repo, name } => self.repo_install(&repo, &name),
         };
         self.plugin_page_refresh();
         task
@@ -1878,7 +1953,7 @@ impl App {
                     ),
                     key: plugin.installed.key.clone(),
                     folder: settings_plugins::shown_path(&plugin.installed.dir, home.as_deref()),
-                    source: plugin_source(&plugin.installed.origin),
+                    source: self.repo_source(&plugin.installed.origin),
                     enabled: plugin.installed.grants.enabled,
                     state: match &plugin.state {
                         State::Disabled => RowState::Off,
@@ -1912,6 +1987,7 @@ impl App {
                     approved_reads: plugin.installed.grants.reads.clone(),
                     blocked: !crate::policy::current()
                         .plugin_allowed(plugin.name(), plugin.installed.key.as_deref()),
+                    update: self.repo_update_of(&plugin.installed),
                 }
             })
             .collect();
@@ -1959,8 +2035,18 @@ impl App {
                 publishes: self.plugin_publish_rows(manifest),
                 reads: self.plugin_read_rows(manifest),
                 default_reads: self.plugin_review_default_reads(),
+                repo: match &review.origin {
+                    install::Origin::Repo { id } => Some(self.repo_name(id)),
+                    _ => None,
+                },
+                diff: self
+                    .plugins
+                    .find(&manifest.name)
+                    .map(|plugin| plugin::repo::rights_diff(&plugin.installed.manifest, manifest)),
             }
         });
+        let (repos, plugins) = self.repo_snapshot();
+        let (probing, probe, repo_error) = self.repo_page_state();
         let log = self.plugin_log_newest(settings_plugins::LOG_SHOWN);
         Snapshot {
             available: self.plugins.data_dir.is_some(),
@@ -1981,6 +2067,13 @@ impl App {
                 .as_ref()
                 .map(|error| plugin::shown(error, 300)),
             log,
+            repos,
+            plugins,
+            fetching: self.plugins.repos.fetching,
+            probing,
+            probe,
+            check_daily: self.plugins.repos.file.check_daily,
+            repo_error: repo_error.map(|error| plugin::shown(&error, 300)),
         }
     }
 
@@ -2056,6 +2149,7 @@ impl App {
         self.plugins.review_error = None;
         self.plugins.imported = imported;
         self.plugins.inspecting = true;
+        self.plugins.repos.installing = false;
         self.plugins.review_generation += 1;
         let generation = self.plugins.review_generation;
         Task::perform(
@@ -2074,15 +2168,34 @@ impl App {
         )
     }
 
-    /// The rights of the reviewed plugin that are on before the user changes anything. Of an
-    /// imported plugin, only those the other device granted too.
+    /// The rights of the reviewed plugin that are on before the user changes anything: the
+    /// low-risk ones it asks for, and of an update signed with the installed version's key also
+    /// the rights the installed version has that it still asks for (a new sensitive right stays
+    /// off). Of an imported plugin, only those the other device granted too.
     pub(crate) fn plugin_review_defaults(&self) -> BTreeSet<Right> {
-        let defaults = self
+        let mut defaults = self
             .plugins
             .review
             .as_ref()
             .map(Review::default_grants)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(review) = &self.plugins.review {
+            if let Some(plugin) = self.plugins.find(&review.manifest.name) {
+                if !review.trust.is_danger()
+                    && review.trust.key() == plugin.installed.key.as_deref()
+                {
+                    defaults.extend(
+                        plugin
+                            .installed
+                            .grants
+                            .rights
+                            .iter()
+                            .filter(|right| review.manifest.rights.contains(right)),
+                    );
+                }
+            }
+        }
+        let defaults = defaults
             .into_iter()
             .filter(|right| crate::policy::current().right_allowed(*right))
             .collect::<BTreeSet<Right>>();
@@ -2647,19 +2760,6 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
 /// the same servers. A changed `[secret]` is a new token.
 pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> bool {
     token_kept(review, installed, &SecretRef::Main)
-}
-
-/// Where a plugin came from, as its tile shows it. The repositories are known by name once the
-/// page lists them; until then only the official one has a name.
-fn plugin_source(origin: &install::Origin) -> settings_plugins::Source {
-    match origin {
-        install::Origin::File => settings_plugins::Source::File,
-        install::Origin::Import => settings_plugins::Source::Import,
-        install::Origin::Repo { id } => settings_plugins::Source::Repo {
-            id: id.clone(),
-            name: (id == plugin::repo::OFFICIAL_ID).then(|| plugin::repo::OFFICIAL_NAME.to_owned()),
-        },
-    }
 }
 
 /// The spec of a token of `manifest`: the `[secret]` one or that of a secret settings field.
