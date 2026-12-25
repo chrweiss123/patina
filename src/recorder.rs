@@ -687,13 +687,15 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
 
 /// Writes `text` (and a final line break if `trailing_newline`) into a new file `name` in
 /// `folder` (see `create_file`) and syncs it; a file that could not be written completely is
-/// removed again.
+/// removed again. The end of the process waits for it ([`wait_for_writers`]): run in the
+/// background, it is never cut off halfway by a quit and left looking like a finished file.
 pub fn write_new_file(
     folder: &Path,
     name: &str,
     text: &str,
     trailing_newline: bool,
 ) -> io::Result<PathBuf> {
+    let _running = Running::new();
     let (mut file, path) = create_file(folder, name)?;
     let written = file
         .write_all(text.as_bytes())
@@ -924,20 +926,21 @@ impl Output for File {
     }
 }
 
-/// The number of writer threads that have not finished their file yet; Patina waits for
-/// them before the process ends (see [`wait_for_writers`]).
+/// The number of writer threads (and background file writes) that have not finished their file
+/// yet; Patina waits for them before the process ends (see [`wait_for_writers`]).
 static WRITERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
-/// Counts one writer thread while it lives.
-struct Running;
+/// Counts one writer thread (or a file written in the background, see [`write_new_file`])
+/// while it lives.
+pub(crate) struct Running(());
 
 impl Running {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         *WRITERS
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
-        Running
+        Running(())
     }
 }
 
