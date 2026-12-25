@@ -16,8 +16,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Unter Wayland entscheidet das der Desktop.",
     ),
     (
-        "patina --toggle shows and hides it; in GNOME give that command a keyboard shortcut (see docs/windows.md). On GNOME (Wayland) it opens as a normal window of this size where the desktop puts it; Super+Up or Alt+Space (Always on Top) help.",
-        "patina --toggle blendet es ein und aus; gib dem Befehl in GNOME ein Tastenkürzel (siehe docs/windows.md). Unter GNOME (Wayland) öffnet es als normales Fenster dieser Größe dort, wo der Desktop es hinlegt; Super+Pfeil hoch oder Alt+Leertaste (Immer im Vordergrund) helfen.",
+        "patina --toggle shows and hides it; in GNOME add a custom keyboard shortcut for that command (Settings → Keyboard). On GNOME (Wayland) it opens as a normal window of this size where the desktop puts it; Super+Up or Alt+Space (Always on Top) help.",
+        "patina --toggle blendet es ein und aus; lege in GNOME dafür ein eigenes Tastenkürzel an (Einstellungen → Tastatur). Unter GNOME (Wayland) öffnet es als normales Fenster dieser Größe dort, wo der Desktop es hinlegt; Super+Pfeil hoch oder Alt+Leertaste (Immer im Vordergrund) helfen.",
     ),
     ("Height", "Höhe"),
     ("Width", "Breite"),

@@ -31,7 +31,7 @@ pub fn content(status: &Status, policy: &Policy) -> Content {
     match status {
         Status::Absent => Content {
             status: fill(
-                tr("No system policy is in effect. Administrators can set one in {path} (see docs/policy.md)."),
+                tr("No system policy is in effect. Administrators can set one in {path}. Guide: /usr/share/doc/patina/docs/policy.md or https://github.com/chrweiss123/patina/blob/main/docs/policy.md"),
                 &path,
             ),
             error: false,
