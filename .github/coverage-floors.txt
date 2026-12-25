@@ -180,3 +180,20 @@ src/netwatch.rs 98
 src/tunnel_app.rs 86
 src/tunnel_list.rs 93
 src/settings_tunnels.rs 93
+
+# Files new in 0.12.0 (plugin settings and repositories): measured in CI run 51831602140
+# (paket-14 28b0a36, before the version bump to 0.12.0) minus 2 points, rounded down.
+
+# Plugin settings fields, repository index and its checks, fetching from repositories (0.12)
+src/plugin/settings.rs 95
+src/plugin/repo.rs 97
+src/repo_client.rs 94
+
+# Plugin author tool (0.12)
+src/plugin_tool.rs 79
+
+# Plugins page: settings form, tiles, repositories (0.12)
+src/plugin_app/repos.rs 86
+src/settings_plugins/form.rs 87
+src/settings_plugins/tiles.rs 87
+src/settings_plugins/repos.rs 95
