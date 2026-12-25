@@ -41,7 +41,11 @@ pub fn editor_input(data: &[u8]) {
 /// What Enter sends.
 fn submit(raw: &str) {
     let text = editor::submit_text(raw);
-    assert_eq!(editor::submit_text(&text), text, "made again, it stays the same");
+    assert_eq!(
+        editor::submit_text(&text),
+        text,
+        "made again, it stays the same"
+    );
     assert!(!text.ends_with('\n'));
     assert!(text
         .chars()
@@ -76,7 +80,9 @@ fn submit(raw: &str) {
 /// What the input history keeps.
 fn keep(raw: &str) {
     if raw.starts_with(' ')
-        || raw.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+        || raw
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
         || raw.trim().is_empty()
     {
         assert!(!history::keepable(raw));
@@ -245,7 +251,9 @@ fn history_file(bytes: &[u8]) {
     for (key, entries) in &hosts {
         assert!(history::valid_key(key), "{key:?}");
         assert!(!entries.is_empty() && entries.len() <= 1000);
-        assert!(entries.iter().all(|entry| history::keepable(&entry.command)));
+        assert!(entries
+            .iter()
+            .all(|entry| history::keepable(&entry.command)));
     }
     let kept: Vec<(String, VecDeque<history::Entry>)> = hosts
         .iter()

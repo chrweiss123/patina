@@ -1,8 +1,8 @@
 # Pieces of command lines and input history files for the `editor_input` target (libFuzzer dictionary).
 "\x1b[200~"
 "\x1b[201~"
-"\r"
-"\n"
+"\x0d"
+"\x0a"
 "$("
 "${"
 "&&"
