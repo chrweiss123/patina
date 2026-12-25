@@ -2201,6 +2201,9 @@ impl App {
             let _ = self.stop_recording(id);
         }
         self.remember_pane(index, handle);
+        if let Some(id) = self.w.tabs[index].panes.get(handle).map(|pane| pane.id) {
+            self.rules.runtime.pane_closed(id);
+        }
         let tab = &mut self.w.tabs[index];
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
             if handle == tab.focus {
@@ -2431,6 +2434,9 @@ impl App {
     /// window ends Patina without writing the session: the previous snapshot stays).
     fn close_tab(&mut self, index: usize) -> Task<Message> {
         self.remember_tab(index);
+        for (_, pane) in self.w.tabs[index].panes.iter() {
+            self.rules.runtime.pane_closed(pane.id);
+        }
         self.stop_recordings_in_tab(index);
         if self.w.tabs.len() <= 1 {
             return self.drop_acting_window();
@@ -3993,6 +3999,9 @@ impl App {
             settings_ui::Outcome::Close => self.close_settings(),
             settings_ui::Outcome::Apply(settings) => {
                 let task = self.update_message(Message::settings_changed(settings));
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.rules.after_apply(&self.settings);
+                }
                 self.plugin_page_refresh();
                 self.rules_page_refresh();
                 task
@@ -7182,6 +7191,7 @@ impl App {
             uncertain,
             plugin: None,
             from_rule: None,
+            after_rule: None,
         })
     }
 
@@ -7308,7 +7318,7 @@ impl App {
                     .to_owned(),
             );
         }
-        if pending.warning.from_rule.is_some() {
+        if pending.warning.from_rule.is_some() || pending.warning.after_rule.is_some() {
             return self.rule_answered(pending, run);
         }
         if run {
@@ -11006,6 +11016,7 @@ mod tests {
                     uncertain: true,
                     plugin: None,
                     from_rule: None,
+                    after_rule: None,
                 },
             });
             app.w.host_dialog = Some(hostdialog::State::new(vec!["list".into()]));
@@ -16864,6 +16875,7 @@ mod tests {
                 uncertain: false,
                 plugin: None,
                 from_rule: None,
+                after_rule: None,
             },
         }
     }

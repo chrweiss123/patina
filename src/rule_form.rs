@@ -459,7 +459,12 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
         exit: block.exit,
         output: block.output.as_deref(),
     };
-    let Some(values) = engine::dry_run(&rule, &block.facts, &event) else {
+    let Ok(found) = engine::dry_run(&rule, &block.facts, &event) else {
+        return DryRun::verdict(
+            tr("The pattern took too long on this output and was stopped.").to_owned(),
+        );
+    };
+    let Some(values) = found else {
         let reason = if matches!(rule.trigger, Trigger::Output { .. }) && block.output.is_none() {
             tr("No match: the output of this block can no longer be read.")
         } else {
@@ -500,6 +505,13 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
     }
     let rendered = match template::render(&spec.command, &values) {
         Ok(rendered) => rendered,
+        Err(template::RenderError::Value) => {
+            out.notes.push(
+                tr("A value holds a backslash or a single quote: no command would be built.")
+                    .to_owned(),
+            );
+            return out;
+        }
         Err(_) => {
             out.notes
                 .push(tr("The command cannot be built from these values.").to_owned());
@@ -782,13 +794,13 @@ mod tests {
         })
         .validate(&[], None)
         .unwrap();
-        let dry = dry_run(&spec, &block("x\nunit it's failed\n"), &env());
+        let dry = dry_run(&spec, &block("x\nunit it-s; failed\n"), &env());
         assert!(dry.fires);
-        assert_eq!(dry.verdict, "Match: “unit it's failed”");
+        assert_eq!(dry.verdict, "Match: “unit it-s; failed”");
         assert_eq!(
             dry.values,
             [
-                ("g1".to_owned(), "'it'\\''s'".to_owned()),
+                ("g1".to_owned(), "'it-s;'".to_owned()),
                 ("host".to_owned(), "'web-1'".to_owned())
             ]
         );
@@ -796,12 +808,19 @@ mod tests {
             dry.command,
             [
                 ("systemctl restart ".to_owned(), false),
-                ("'it'\\''s'".to_owned(), true),
+                ("'it-s;'".to_owned(), true),
                 (" ".to_owned(), false),
                 ("'web-1'".to_owned(), true),
             ]
         );
         assert!(dry.notes.is_empty(), "suggest never runs: {:?}", dry.notes);
+        // A value with a single quote builds no command.
+        let quote = dry_run(&spec, &block("x\nunit it's failed\n"), &env());
+        assert!(quote.fires && quote.command.is_empty());
+        assert_eq!(
+            quote.notes,
+            ["A value holds a backslash or a single quote: no command would be built."]
+        );
         let none = dry_run(&spec, &block("all fine"), &env());
         assert!(!none.fires);
         assert_eq!(none.verdict, "No match.");

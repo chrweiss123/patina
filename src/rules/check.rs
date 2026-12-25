@@ -68,6 +68,10 @@ pub enum Problem {
     UnclosedQuote,
     PlaceholderUnknown(String),
     PlaceholderQuoted(String),
+    /// Where bash may evaluate the value as arithmetic (see `template`).
+    PlaceholderArithmetic(String),
+    /// After `$( )`, backticks or `${ }` inside double quotes.
+    PlaceholderNested(String),
     PlaceholderNotHere,
     TooManyPlaceholders,
     GroupNameReserved(String),
@@ -173,6 +177,16 @@ impl Problem {
             ),
             Self::PlaceholderQuoted(name) => with(
                 tr("The placeholder {{{name}}} must stand outside quotes: Patina quotes its value itself."),
+                "name",
+                &shown(name),
+            ),
+            Self::PlaceholderArithmetic(name) => with(
+                tr("The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case or among the arguments of let, declare, read, unset and the like: the shell would evaluate its value."),
+                "name",
+                &shown(name),
+            ),
+            Self::PlaceholderNested(name) => with(
+                tr("The placeholder {{{name}}} must not come after $( ), backticks or ${ } inside double quotes: Patina cannot tell how the shell reads it there."),
                 "name",
                 &shown(name),
             ),

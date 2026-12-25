@@ -266,7 +266,7 @@ impl Plugin {
 
     /// The channels its requests carry: its own and, with the right `channel.read`, the approved
     /// ones of other plugins (none for a plugin of API 1 or one that does not run).
-    fn readable(&self) -> BTreeSet<String> {
+    pub(crate) fn readable(&self) -> BTreeSet<String> {
         let manifest = &self.installed.manifest;
         if manifest.api < 2 || self.state != State::Running {
             return BTreeSet::new();
@@ -1301,7 +1301,7 @@ impl App {
     }
 
     /// Keeps the rules plugin `name` suggests. A channel rule is kept only for a channel the
-    /// plugin publishes or may read.
+    /// plugin may read now (its own, or one the user approved with the right `channel.read`).
     fn plugin_rule_suggestions(
         &mut self,
         name: &str,
@@ -1317,16 +1317,14 @@ impl App {
                 .record(name, Right::RuleSuggest, None, Outcome::Refused);
             return;
         };
-        let manifest = &plugin.installed.manifest;
-        let published = manifest.published();
+        let readable = plugin.readable();
         let total = suggestions.len();
         let kept: Vec<_> = suggestions
             .into_iter()
             .filter(|suggestion| {
-                suggestion.channel().is_none_or(|channel| {
-                    published.iter().any(|own| own == channel)
-                        || manifest.reads.iter().any(|read| read == channel)
-                })
+                suggestion
+                    .channel()
+                    .is_none_or(|channel| readable.contains(channel))
             })
             .collect();
         dropped += total - kept.len();
@@ -1550,6 +1548,7 @@ impl App {
                     uncertain: false,
                     plugin: Some(sender),
                     from_rule: None,
+                    after_rule: None,
                 },
             });
             // Cancel (the first button) has the focus; Enter keeps cancelling.

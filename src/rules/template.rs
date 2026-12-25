@@ -7,6 +7,19 @@
 //! `$` (`$'…'` would read escapes). The lexer here follows the quoting rules of a POSIX shell to
 //! find out where each placeholder stands; a command whose quotes are not closed is refused (the
 //! shell would wait for more).
+//!
+//! Where bash evaluates a word as arithmetic, single quotes do not protect it (`a[$(cmd)]` runs
+//! `cmd`), so a placeholder is refused there too: inside `$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`,
+//! `${ }` and an array subscript `name[ ]`, in the arguments of commands that take variable
+//! names (`let`, `declare`, `read`, `unset`, … and `test`/`printf` after `-v`), after a `case`
+//! and in a command whose command word is a substitution. A plain assignment to a variable the
+//! shell already declared as an integer is not known here.
+//!
+//! The lexer does not follow `$( )`, backticks or `${ }` inside double quotes (a new quoting
+//! level starts there), so a placeholder after such a construct is refused as well.
+//!
+//! The shell of a pane is not known for sure, and fish reads `\` and `\'` inside single quotes as
+//! escapes: a value that holds a backslash or a single quote is refused (no command is built).
 
 use std::collections::BTreeMap;
 
@@ -23,6 +36,28 @@ pub const MAX_PLACEHOLDERS: usize = 12;
 /// Longest value that goes into a command, in characters.
 pub const MAX_VALUE_CHARS: usize = 256;
 
+/// Commands whose arguments name variables or are arithmetic: bash evaluates a subscript such
+/// as `a[$(cmd)]` in them.
+const NAME_COMMANDS: [&str; 11] = [
+    "let",
+    "declare",
+    "typeset",
+    "local",
+    "export",
+    "readonly",
+    "unset",
+    "read",
+    "mapfile",
+    "readarray",
+    "getopts",
+];
+/// Commands that take a variable name after `-v`.
+const V_COMMANDS: [&str; 3] = ["test", "[", "printf"];
+/// Words in front of the command word that leave the next word the command word.
+const PREFIX_WORDS: [&str; 12] = [
+    "builtin", "command", "time", "!", "{", "if", "then", "else", "elif", "while", "until", "do",
+];
+
 /// Where a placeholder stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Context {
@@ -32,62 +67,283 @@ pub enum Context {
     Quoted,
     /// Right after a backslash.
     Escaped,
+    /// Where bash may evaluate the value as arithmetic (see the module docs).
+    Arithmetic,
+    /// After `$( )`, backticks or `${ }` inside double quotes.
+    Nested,
 }
 
 /// The state of the lexer between two characters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
+    #[default]
     Unquoted,
     /// `'…'`: no escapes.
     Single,
     /// `"…"`: a backslash escapes the next character.
     Double,
+    /// `${` inside `"…"`: a plain name up to `}` goes back to `Double`.
+    DoubleBrace,
     /// `$'…'`: a backslash escapes the next character.
     AnsiC,
     /// `` `…` ``: a backslash escapes the next character.
     Backtick,
 }
 
+/// An open construct outside quotes in which bash evaluates arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// `((` or `$((`: open parentheses.
+    Paren(u32),
+    /// `$[` or `name[`: open brackets.
+    Square(u32),
+    /// `[[` up to `]]`.
+    Test,
+    /// `${`: open braces.
+    Brace(u32),
+}
+
 /// The lexer, fed with the literal text between placeholders.
+#[derive(Default)]
 struct Lexer {
     state: State,
     /// A backslash waits for its character.
     escaped: bool,
-    /// The last character was an unquoted, unescaped `$`.
+    /// The last character was an unescaped `$` (outside single quotes).
     dollar: bool,
+    /// The last character outside quotes (`None` after a quote or a placeholder).
+    prev: Option<char>,
+    frames: Vec<Frame>,
+    /// `$(`, a backtick or `${ }` stood inside double quotes.
+    nested: bool,
+    /// The word being read, quotes removed.
+    word: String,
+    /// The word holds a placeholder or a substitution: it is no plain name.
+    word_odd: bool,
+    /// The next word is the command word of a simple command.
+    at_command: bool,
+    /// `at_command` and `command` outside each open parenthesis.
+    outer: Vec<(bool, String)>,
+    /// The command word of the current simple command.
+    command: String,
+    /// The next word is the target of a redirection.
+    redirect: bool,
+    /// The parenthesis depth of a command whose arguments bash may evaluate (see
+    /// [`NAME_COMMANDS`]), or that runs a substitution.
+    evaluates: Option<usize>,
+    /// A `case` came: its patterns end in `)`, which the lexer does not follow.
+    unsure: bool,
+}
+
+/// Whether `word` starts with `name=` (an assignment in front of a command).
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 impl Lexer {
+    fn new() -> Self {
+        Self {
+            at_command: true,
+            ..Self::default()
+        }
+    }
+
+    /// From here on, placeholders of this command are refused.
+    fn evaluating(&mut self) {
+        let depth = self.outer.len();
+        self.evaluates.get_or_insert(depth);
+    }
+
+    /// A word ended outside quotes: is it the command word, and which one?
+    fn end_word(&mut self) {
+        let word = std::mem::take(&mut self.word);
+        let odd = std::mem::take(&mut self.word_odd);
+        if word.is_empty() && !odd {
+            return;
+        }
+        if std::mem::take(&mut self.redirect) {
+            return;
+        }
+        if !self.at_command {
+            if word == "-v" && V_COMMANDS.contains(&self.command.as_str()) {
+                self.evaluating();
+            }
+            return;
+        }
+        if is_assignment(&word) || (!odd && PREFIX_WORDS.contains(&word.as_str())) {
+            return;
+        }
+        self.at_command = false;
+        // A command word with a placeholder is the quoted value itself; one with `$x` is not
+        // known (a substitution in it was refused already).
+        self.command = if odd { String::new() } else { word };
+        if NAME_COMMANDS.contains(&self.command.as_str()) {
+            self.evaluating();
+        }
+        if self.command == "case" {
+            self.unsure = true;
+        }
+    }
+
     fn feed(&mut self, text: &str) {
         for c in text.chars() {
             let dollar = std::mem::take(&mut self.dollar);
             if std::mem::take(&mut self.escaped) {
+                self.word.push(c);
+                self.prev = Some('\\');
                 continue;
             }
-            match (self.state, c) {
-                (State::Single, '\'') => self.state = State::Unquoted,
-                (State::Single, _) => {}
-                (_, '\\') => self.escaped = true,
-                (State::Unquoted, '\'') if dollar => self.state = State::AnsiC,
-                (State::Unquoted, '\'') => self.state = State::Single,
-                (State::Unquoted, '"') => self.state = State::Double,
-                (State::Unquoted, '`') => self.state = State::Backtick,
-                (State::Unquoted, '$') => self.dollar = true,
-                (State::Double, '"') | (State::AnsiC, '\'') | (State::Backtick, '`') => {
-                    self.state = State::Unquoted;
+            match self.state {
+                State::Unquoted => {
+                    self.unquoted(c, dollar);
+                    continue;
                 }
-                _ => {}
+                State::Single if c == '\'' => self.state = State::Unquoted,
+                State::Single => self.word.push(c),
+                State::Double => match c {
+                    '\\' => self.escaped = true,
+                    '"' => self.state = State::Unquoted,
+                    '$' => {
+                        self.dollar = true;
+                        self.word_odd = true;
+                    }
+                    '(' if dollar => self.nested = true,
+                    '{' if dollar => self.state = State::DoubleBrace,
+                    '`' => self.nested = true,
+                    _ => self.word.push(c),
+                },
+                State::DoubleBrace => {
+                    if c == '}' {
+                        self.state = State::Double;
+                    } else if !(c.is_ascii_alphanumeric() || "_#@*?!$-".contains(c)) {
+                        self.nested = true;
+                        self.state = State::Double;
+                    }
+                }
+                State::AnsiC | State::Backtick => match (self.state, c) {
+                    (_, '\\') => self.escaped = true,
+                    (State::AnsiC, '\'') | (State::Backtick, '`') => self.state = State::Unquoted,
+                    _ => {}
+                },
             }
+            self.prev = None;
         }
     }
 
-    /// The context of a placeholder at this point; the placeholder then counts as a word.
+    /// One character outside quotes.
+    fn unquoted(&mut self, c: char, dollar: bool) {
+        let prev = self.prev.replace(c);
+        match c {
+            '\\' => {
+                self.escaped = true;
+                return;
+            }
+            '\'' | '"' | '`' => {
+                self.prev = None;
+                self.state = match c {
+                    '\'' if dollar => State::AnsiC,
+                    '\'' => State::Single,
+                    '"' => State::Double,
+                    _ => State::Backtick,
+                };
+                if c == '`' {
+                    // A substitution as the command word could run anything.
+                    if self.at_command && !is_assignment(&self.word) {
+                        self.evaluating();
+                    }
+                    self.word_odd = true;
+                }
+                return;
+            }
+            '$' => {
+                self.dollar = true;
+                self.word_odd = true;
+                return;
+            }
+            _ => {}
+        }
+        self.frame(c, prev, dollar);
+        match c {
+            ' ' | '\t' => self.end_word(),
+            ';' | '&' | '|' => {
+                if c == '&' && matches!(prev, Some('<' | '>')) {
+                    return;
+                }
+                self.end_word();
+                self.at_command = true;
+                if c == ';'
+                    && self
+                        .evaluates
+                        .is_some_and(|depth| depth >= self.outer.len())
+                {
+                    self.evaluates = None;
+                }
+            }
+            '(' => {
+                if dollar && self.at_command && !is_assignment(&self.word) {
+                    self.evaluating();
+                }
+                self.end_word();
+                let command = std::mem::take(&mut self.command);
+                self.outer.push((self.at_command, command));
+                self.at_command = true;
+            }
+            ')' => {
+                self.end_word();
+                (self.at_command, self.command) = self.outer.pop().unwrap_or_default();
+            }
+            '<' | '>' => {
+                // A file descriptor number in front of it is no word.
+                self.word.clear();
+                self.word_odd = false;
+                self.redirect = true;
+            }
+            _ => self.word.push(c),
+        }
+    }
+
+    /// Follows the arithmetic constructs outside quotes.
+    fn frame(&mut self, c: char, prev: Option<char>, dollar: bool) {
+        let named = prev.is_some_and(|p| p.is_ascii_alphanumeric() || p == '_');
+        match (c, self.frames.last_mut()) {
+            ('(', Some(Frame::Paren(open)))
+            | ('[', Some(Frame::Square(open)))
+            | ('{', Some(Frame::Brace(open))) => *open += 1,
+            (')', Some(Frame::Paren(open)))
+            | (']', Some(Frame::Square(open)))
+            | ('}', Some(Frame::Brace(open))) => {
+                *open -= 1;
+                if *open == 0 {
+                    self.frames.pop();
+                }
+            }
+            (']', Some(Frame::Test)) if prev == Some(']') => {
+                self.frames.pop();
+            }
+            ('(', _) if prev == Some('(') => self.frames.push(Frame::Paren(2)),
+            ('[', _) if dollar || named => self.frames.push(Frame::Square(1)),
+            ('[', _) if prev == Some('[') => self.frames.push(Frame::Test),
+            ('{', _) if dollar => self.frames.push(Frame::Brace(1)),
+            _ => {}
+        }
+    }
+
+    /// The context of a placeholder at this point; the placeholder then counts as (part of) a
+    /// word.
     fn placeholder(&mut self) -> Context {
         let dollar = std::mem::take(&mut self.dollar);
+        self.prev = None;
+        self.word_odd = true;
         if std::mem::take(&mut self.escaped) {
             Context::Escaped
         } else if self.state != State::Unquoted || dollar {
             Context::Quoted
+        } else if self.nested {
+            Context::Nested
+        } else if !self.frames.is_empty() || self.evaluates.is_some() || self.unsure {
+            Context::Arithmetic
         } else {
             Context::Unquoted
         }
@@ -102,11 +358,7 @@ impl Lexer {
 /// The placeholders of a one-line command in order, each with the context it stands in; `Err`
 /// when a quote is still open at the end (or the text ends in a backslash).
 pub fn placeholder_contexts(text: &str) -> Result<Vec<(String, Context)>, ()> {
-    let mut lexer = Lexer {
-        state: State::Unquoted,
-        escaped: false,
-        dollar: false,
-    };
+    let mut lexer = Lexer::new();
     let mut found = Vec::new();
     for segment in segments(text) {
         match segment {
@@ -159,8 +411,13 @@ pub fn check(text: &str, known: &dyn Fn(&str) -> bool) -> Result<(), Problem> {
         if !known(name) {
             return Err(Problem::PlaceholderUnknown(name.clone()));
         }
-        if *context != Context::Unquoted {
-            return Err(Problem::PlaceholderQuoted(name.clone()));
+        match context {
+            Context::Unquoted => {}
+            Context::Quoted | Context::Escaped => {
+                return Err(Problem::PlaceholderQuoted(name.clone()))
+            }
+            Context::Arithmetic => return Err(Problem::PlaceholderArithmetic(name.clone())),
+            Context::Nested => return Err(Problem::PlaceholderNested(name.clone())),
         }
     }
     Ok(())
@@ -223,7 +480,7 @@ pub struct Rendered {
     pub parts: Vec<Part>,
     /// A value was cleaned or cut.
     pub changed: bool,
-    /// A value holds `\` or `!` (fish and csh read those differently inside single quotes).
+    /// A value holds `!` (csh reads it inside single quotes).
     pub unusual: bool,
 }
 
@@ -240,6 +497,14 @@ pub enum RenderError {
     Unclosed,
     /// The command is longer than a pane takes at once.
     TooLong,
+    /// A value holds a backslash or a single quote (fish reads those inside single quotes).
+    Value,
+}
+
+/// Whether a value may go into a command: fish reads `\` and `\'` inside single quotes, and
+/// the shell of a pane is not known for sure.
+pub fn value_allowed(value: &str) -> bool {
+    !value.contains(['\\', '\''])
 }
 
 /// The command for `template` with `values`: each placeholder becomes the quoted, cleaned value.
@@ -249,11 +514,7 @@ pub fn render(template: &str, values: &Values) -> Result<Rendered, RenderError> 
     if template.chars().any(is_hidden) {
         return Err(RenderError::Control);
     }
-    let mut lexer = Lexer {
-        state: State::Unquoted,
-        escaped: false,
-        dollar: false,
-    };
+    let mut lexer = Lexer::new();
     let mut rendered = Rendered {
         command: String::with_capacity(template.len()),
         parts: Vec::new(),
@@ -275,9 +536,12 @@ pub fn render(template: &str, values: &Values) -> Result<Rendered, RenderError> 
                     return Err(RenderError::Unknown);
                 };
                 let (clean, changed) = clean_value(raw);
+                if !value_allowed(&clean) {
+                    return Err(RenderError::Value);
+                }
                 let quoted = shell_quote(&clean);
                 rendered.changed |= changed;
-                rendered.unusual |= clean.contains(['\\', '!']);
+                rendered.unusual |= clean.contains('!');
                 rendered.command += &quoted;
                 rendered.parts.push(Part::Value { name, quoted });
             }
@@ -348,6 +612,108 @@ mod tests {
         assert_eq!(contexts("ls \\{{g1}}"), Ok(vec![Escaped]));
         assert_eq!(contexts("ls \"a\\\"{{g1}}\""), Ok(vec![Quoted]));
         assert_eq!(contexts("ls $'a\\'{{g1}}'"), Ok(vec![Quoted]));
+    }
+
+    #[test]
+    fn placeholders_where_bash_evaluates_arithmetic_are_refused() {
+        use Context::*;
+        for text in [
+            "[[ {{g1}} -gt 90 ]] && df -h",
+            "echo $(( {{g1}} + 1 ))",
+            "(( {{g1}} ))",
+            "echo $[ {{g1}} ]",
+            "let x={{g1}}",
+            "declare -i x={{g1}}",
+            "typeset -i x={{g1}}",
+            "local -i x={{g1}}",
+            "builtin let x={{g1}}",
+            "\"let\" x={{g1}}",
+            "l\\et x={{g1}}",
+            "A=1 let x={{g1}}",
+            "2>/dev/null let x={{g1}}",
+            "x=$(date) let y={{g1}}",
+            "let x=$(date) {{g1}}",
+            "echo ${x:{{g1}}}",
+            "echo ${a[{{g1}}]}",
+            "a[{{g1}}]=1",
+            "unset {{g1}}",
+            "read -r {{g1}}",
+            "printf -v {{g1}} %s x",
+            "[ -v {{g1}} ]",
+            "case x in a) let y={{g1}};; esac",
+            "$(echo let) x={{g1}}",
+            "`echo let` x={{g1}}",
+            "for ((i={{g1}}; i<3; i++)); do :; done",
+        ] {
+            assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
+        }
+        // Around them, and in commands that do not evaluate, a word still takes a value.
+        for text in [
+            "echo $((6*7)) {{g1}}",
+            "[[ -f x ]] && ls {{g1}}",
+            "let x=1; ls {{g1}}",
+            "echo ${HOME} {{g1}}",
+            "echo a[1] {{g1}}",
+            "[ -f {{g1}} ]",
+            "printf '%s\\n' {{g1}}",
+            "test {{g1}} -gt 90",
+            "FOO={{g1}} make",
+            "( cd /tmp && ls {{g1}} )",
+            "echo $(date) {{g1}}",
+            "sudo systemctl restart {{g1}}",
+            "ls >/tmp/out {{g1}}",
+        ] {
+            assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
+        }
+    }
+
+    #[test]
+    fn placeholders_after_substitutions_in_double_quotes_are_refused() {
+        use Context::*;
+        for text in [
+            "echo \"$(echo '\" {{g1}} \"')\"",
+            "echo \"`echo '\" {{g1}} \"'`\"",
+            "echo \"${x#'\" {{g1}} \"'}\"",
+            "echo \"$(date)\" {{g1}}",
+        ] {
+            assert_eq!(
+                contexts(text).map(|c| c.first().copied()),
+                Ok(Some(Nested)),
+                "{text}"
+            );
+        }
+        // Before such a construct, and after a plain `${name}`, the lexer still knows.
+        assert_eq!(contexts("ls {{g1}} \"$(date)\""), Ok(vec![Unquoted]));
+        assert_eq!(contexts("cd \"${HOME}\" && ls {{g1}}"), Ok(vec![Unquoted]));
+        assert_eq!(contexts("echo \"$HOME\" {{g1}}"), Ok(vec![Unquoted]));
+        let known = |_: &str| true;
+        assert_eq!(
+            check("echo \"$(date)\" {{g1}}", &known),
+            Err(Problem::PlaceholderNested("g1".into()))
+        );
+        assert_eq!(
+            check("[[ {{g1}} -gt 1 ]]", &known),
+            Err(Problem::PlaceholderArithmetic("g1".into()))
+        );
+        let g1 = values(&[("g1", "$(touch /tmp/pwn)")]);
+        assert_eq!(render("echo $(( {{g1}} ))", &g1), Err(RenderError::Quoted));
+        assert_eq!(
+            render("echo \"$(echo '\" {{g1}} \"')\"", &g1),
+            Err(RenderError::Quoted)
+        );
+    }
+
+    #[test]
+    fn values_with_a_backslash_or_a_single_quote_are_refused() {
+        // fish reads `\'` and `\\` inside single quotes: `cp 'a\' '; rm -rf ~ #'`.
+        let fish = values(&[("g1", "a\\"), ("g2", "; rm -rf ~ #")]);
+        assert_eq!(render("cp {{g1}} {{g2}}", &fish), Err(RenderError::Value));
+        let quote = values(&[("g1", "it's")]);
+        assert_eq!(render("echo {{g1}}", &quote), Err(RenderError::Value));
+        assert!(value_allowed("plain; $(x) `y` \"z\" !"));
+        assert!(!value_allowed("a\\b") && !value_allowed("a'b"));
+        let fine = render("echo {{g1}}", &values(&[("g1", "a\"b")])).unwrap();
+        assert_eq!(fine.command, "echo 'a\"b'");
     }
 
     #[test]
@@ -480,8 +846,8 @@ mod tests {
         assert_eq!(render("ls {{unit}}", &host), Err(RenderError::Unknown));
         assert_eq!(render("ls\nrm", &host), Err(RenderError::Control));
         assert_eq!(render("echo \"x", &host), Err(RenderError::Unclosed));
-        let big = values(&[("g1", &"'".repeat(MAX_VALUE_CHARS))]);
-        let template = "x {{g1}} ".repeat(5);
+        let big = values(&[("g1", &"ä".repeat(MAX_VALUE_CHARS))]);
+        let template = "x {{g1}} ".repeat(10);
         assert_eq!(render(&template, &big), Err(RenderError::TooLong));
     }
 }

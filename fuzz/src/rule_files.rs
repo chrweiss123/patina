@@ -58,7 +58,14 @@ pub fn rules_toml(data: &[u8]) {
             // A checked rule's command takes its values (or the result would be too long).
             match template::render(command, &hit.values) {
                 Ok(rendered) => assert!(!rendered.command.chars().any(char::is_control)),
-                Err(error) => assert_eq!(error, template::RenderError::TooLong),
+                // Or a value fish would read differently is refused.
+                Err(error) => assert!(
+                    matches!(
+                        error,
+                        template::RenderError::TooLong | template::RenderError::Value
+                    ),
+                    "{error:?}"
+                ),
             }
         }
     }
@@ -106,10 +113,22 @@ pub fn rule_placeholders(data: &[u8]) {
             }
             assert_eq!(joined, rendered.command);
         }
-        // What the check accepts renders (unless the values make it too long).
-        Err(error) => assert!(
-            !checked || error == template::RenderError::TooLong,
-            "{error:?}"
-        ),
+        // What the check accepts renders (unless the values make it too long, or one holds a
+        // backslash or a single quote).
+        Err(error) => {
+            let refused = error == template::RenderError::Value;
+            assert!(
+                !refused
+                    || values
+                        .0
+                        .values()
+                        .any(|value| !template::value_allowed(&template::clean_value(value).0)),
+                "{error:?}"
+            );
+            assert!(
+                !checked || error == template::RenderError::TooLong || refused,
+                "{error:?}"
+            );
+        }
     }
 }

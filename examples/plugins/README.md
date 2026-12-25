@@ -312,13 +312,17 @@ the keys of Patina's `rules.toml` (the SDK has `RuleSuggestion`):
 - `trigger`: `output` (`pattern`, `regex`, `ignore_case`, `exit`,
   `command_match`), `command_end` (`exit`: `N`, `!=N` or `N-M`;
   `command_match`), `connection` (`event`: `opened`, `closed`, `failed`) or
-  `channel` (`channel`: one of the plugin's own channels or one from `reads`;
-  `pattern`).
+  `channel` (`channel`: one of the plugin's own channels or one from `reads`
+  the user approved; `pattern`).
 - Scope, optional: `panes` (`all`, `local`, `ssh`), `hosts`, `groups`.
 - `action`: `notice` (`message`), `mark` (`mark`: `block`, `pane`, `tab`),
   `host_note`, `suggest` (`command` or `snippet`), `run` (`command`, run after
   the user approves it) or `plugin` (calls the suggesting plugin itself; it
   needs `rule.events`).
+- Placeholders in `command` (`{{host}}`, `{{g1}}`, …) must stand outside quotes,
+  arithmetic, `[[ ]]`, `${ }` and the arguments of `let`, `declare`, `read`
+  and the like. Patina quotes each value; a value with a backslash or a single
+  quote is not put into a command at all.
 
 What Patina does: the suggestions show up in Settings → Rules, where the user
 accepts (optionally after changing it) or dismisses each one; a notice tells

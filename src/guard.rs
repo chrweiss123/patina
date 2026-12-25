@@ -785,6 +785,9 @@ pub struct LiveWarning {
     pub plugin: Option<crate::plugin::Sender>,
     /// A rule wants to run the command (see `rules_app.rs`; `rule` is then empty).
     pub from_rule: Option<Box<crate::rules::ask::Ask>>,
+    /// The live warning that follows a rule's question the user approved: its answer is that
+    /// rule's (logged, loop protection set when it runs); the dialog shows as any live warning.
+    pub after_rule: Option<Box<crate::rules::ask::Ask>>,
 }
 
 /// Input held back until the user answers the confirmation.
@@ -987,10 +990,7 @@ pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<String> {
         );
     }
     if ask.unusual {
-        hints.push(
-            tr("A value contains a backslash or !, which fish and csh read differently.")
-                .to_owned(),
-        );
+        hints.push(tr("A value contains !, which csh reads differently.").to_owned());
     }
     if ask.live {
         hints.push(tr("This pane is a live host.").to_owned());
@@ -1102,7 +1102,6 @@ pub fn confirm_dialog(pending: &PendingRun, anim: f32, shown: Option<usize>) -> 
     let mut content = column![header].spacing(theme::dim::scaled(14.0));
     if let Some(ask) = &pending.warning.from_rule {
         content = content.push(rule_part(ask));
-        content = content.push(overlay::hint(tr("Enter cancels, Ctrl+Enter confirms.")));
         return confirm_card(pending, content, anim, shown);
     }
     if let Some(note) = paste_note(pending) {
@@ -1183,7 +1182,11 @@ fn confirm_card<'a>(
 ) -> Element<'a, Msg> {
     // Cancel is the default (Enter, Escape, a click beside the card); only this button or Ctrl+Enter runs.
     let radius = theme::dim::radius_button_large();
+    // A rule's question opens by itself while the user may be typing: its Run button takes
+    // no keyboard focus (Tab stays on Cancel), only a click or Ctrl+Enter runs.
+    let from_rule = pending.warning.from_rule.is_some();
     let buttons = focus::scoped(Scope::RunConfirm, shown, || {
+        let run = overlay::action(send_label(pending), ButtonKind::Danger, Some(Msg::Run));
         row![
             iced::widget::space::horizontal(),
             focus::control(
@@ -1191,15 +1194,19 @@ fn confirm_card<'a>(
                 Spec::press(Some(Msg::Cancel)),
                 radius
             ),
-            focus::control(
-                overlay::action(send_label(pending), ButtonKind::Danger, Some(Msg::Run)),
-                Spec::press(Some(Msg::Run)),
-                radius
-            ),
+            if from_rule {
+                run
+            } else {
+                focus::control(run, Spec::press(Some(Msg::Run)), radius)
+            },
         ]
         .spacing(theme::dim::space_m())
     });
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
+    let mut content = content.push(buttons);
+    if from_rule {
+        content = content.push(overlay::hint(tr("Click Run or press Ctrl+Enter to run.")));
+    }
+    let card = overlay::card(content, CardKind::Panel, anim)
         .padding(theme::dim::scaled(22.0))
         .width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(card, Place::Center, Some(Msg::Cancel), anim)
@@ -1746,6 +1753,7 @@ mod tests {
                 uncertain: false,
                 plugin: None,
                 from_rule: None,
+                after_rule: None,
             },
         }
     }
