@@ -29,7 +29,9 @@ use crate::colors::{Palette, PATINA_DARK, PATINA_LIGHT};
 use crate::theme::{self, Tokens};
 use alacritty_terminal::vte::ansi::Rgb;
 use iced::Color;
-use std::sync::{Mutex, RwLock};
+use std::sync::Mutex;
+#[cfg(not(test))]
+use std::sync::RwLock;
 
 /// Prefix of the id of a custom scheme.
 pub const CUSTOM_PREFIX: &str = "custom:";
@@ -113,18 +115,40 @@ pub const BUILT_IN: [Scheme; 7] = [
     Scheme::HighContrast,
 ];
 
+#[cfg(not(test))]
 static CUSTOM: RwLock<Vec<Scheme>> = RwLock::new(Vec::new());
 
+// Tests run in parallel and each app or test loads its own set: one per test thread, so a
+// count of the scheme cards never sees another test's schemes.
+#[cfg(test)]
+thread_local! {
+    static CUSTOM: std::cell::RefCell<Vec<Scheme>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The custom schemes that are loaded now.
+#[cfg(not(test))]
 pub fn custom() -> Vec<Scheme> {
     CUSTOM.read().map(|list| list.clone()).unwrap_or_default()
 }
 
+/// The custom schemes that are loaded now (by this test thread).
+#[cfg(test)]
+pub fn custom() -> Vec<Scheme> {
+    CUSTOM.with(|list| list.borrow().clone())
+}
+
 /// Replaces the set of custom schemes.
+#[cfg(not(test))]
 pub fn set_custom(list: Vec<Scheme>) {
     if let Ok(mut current) = CUSTOM.write() {
         *current = list;
     }
+}
+
+/// Replaces the set of custom schemes (of this test thread).
+#[cfg(test)]
+pub fn set_custom(list: Vec<Scheme>) {
+    CUSTOM.with(|current| *current.borrow_mut() = list);
 }
 
 /// All schemes: the built-ins, then the custom ones.

@@ -193,9 +193,37 @@ pub const ENTRIES: &[Entry] = &[
     )
     .at(Anchor::Row(NOTIFY))
     .keywords(&["notify-send"]),
-    part(Terminal, "Recording"),
-    row(Terminal, Some("Recording"), "Recording folder").keywords(&["asciicast", "aufzeichnung"]),
-    row(Terminal, Some("Recording"), "Delete recordings after").keywords(&["retention"]),
+    part(Terminal, "Input editor").keywords(&["command line", "befehlszeile", "multi-line"]),
+    row(
+        Terminal,
+        Some("Input editor"),
+        "Use the input editor in new panes",
+    )
+    .keywords(&["editor", "ctrl+shift+j"]),
+    row(
+        Terminal,
+        Some("Input editor"),
+        "Show suggestions while typing",
+    )
+    .keywords(&["suggestion", "autocomplete", "vorschlag"]),
+    row(Terminal, Some("Input editor"), "Input history").keywords(&["history", "verlauf"]),
+    row(Terminal, Some("Input editor"), "Commands kept per host"),
+    row(
+        Terminal,
+        Some("Input editor"),
+        "Delete the history of a host",
+    )
+    .keywords(&["history", "verlauf", "clear"]),
+    part(Terminal, "Evidence log").keywords(&["recording", "aufzeichnung", "protokoll"]),
+    row(Terminal, Some("Evidence log"), "Folder for evidence logs")
+        .keywords(&["recording", "aufzeichnung"]),
+    row(Terminal, Some("Evidence log"), "Delete evidence logs after").keywords(&["retention"]),
+    row(
+        Terminal,
+        Some("Evidence log"),
+        "Start automatically for hosts",
+    )
+    .keywords(&["auto", "live"]),
     part(Terminal, "Shell").advanced(),
     row(Terminal, Some("Shell"), "Shell integration")
         .advanced()

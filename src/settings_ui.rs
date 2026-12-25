@@ -2370,7 +2370,7 @@ mod tests {
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
             3,
-            "scrollback, the commands the input history keeps per host and the days recordings \
+            "scrollback, the commands the input history keeps per host and the days evidence logs \
              are kept"
         );
         state.advanced.insert(Category::Terminal);

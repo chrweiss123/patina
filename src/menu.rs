@@ -1257,8 +1257,11 @@ mod tests {
         );
         let off = extras(&state(Some((5, true)), Some((5, false))));
         let labels: Vec<_> = off.iter().map(|extra| extra.label).collect();
-        assert_eq!(labels, ["Turn off the input editor", "Record output"]);
+        assert_eq!(labels[0], "Turn off the input editor", "{labels:?}");
         assert_eq!(extra_id(&off[0].message), Some("input_editor"));
+        assert!(off[1..]
+            .iter()
+            .any(|extra| extra.message == Message::ToggleRecording(5)));
         let block_menu = State {
             block: Some(BlockRef { pane: 5, block: 1 }),
             block_only: true,

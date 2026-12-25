@@ -193,7 +193,8 @@ and change nothing. `open_settings` cannot be hidden.
 | `open_snippets`       | Snippets…                                | pane          |
 | `copy_markdown`       | Copy selection as Markdown               | pane          |
 | `broadcast_pane`      | Exclude from or include in broadcast     | pane          |
-| `recording`           | Start or stop recording                  | pane          |
+| `input_editor`        | Turn the input editor on or off          | pane          |
+| `recording`           | Start or stop the evidence log           | pane          |
 | `scrollback_save`     | Save scrollback to a file                | pane          |
 | `scrollback_view`     | Open scrollback in a new pane            | pane          |
 | `bookmark`            | Toggle bookmark                          | pane          |
