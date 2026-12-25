@@ -131,6 +131,42 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Could not save the repository data: {error}",
         "Die Repository-Daten konnten nicht gespeichert werden: {error}",
     ),
+    // The system policy
+    (
+        "The system policy does not allow plugin repositories.",
+        "Die Systemrichtlinie erlaubt keine Plugin-Repositorys.",
+    ),
+    (
+        "The system policy switched off the official repository.",
+        "Die Systemrichtlinie hat das offizielle Repository abgeschaltet.",
+    ),
+    (
+        "The system policy no longer lists this repository.",
+        "Die Systemrichtlinie führt dieses Repository nicht mehr.",
+    ),
+    (
+        "The system policy does not allow repositories of your own.",
+        "Die Systemrichtlinie erlaubt keine eigenen Repositorys.",
+    ),
+    (
+        "The system policy does not allow repositories with this key.",
+        "Die Systemrichtlinie erlaubt keine Repositorys mit diesem Schlüssel.",
+    ),
+    (
+        "Only with these keys: {list}",
+        "Nur mit diesen Schlüsseln: {list}",
+    ),
+    ("Plugin repositories", "Plugin-Repositorys"),
+    ("Official repository", "Offizielles Repository"),
+    ("Your own repositories", "Eigene Repositorys"),
+    (
+        "Repositories set by the administrator",
+        "Von der Administration vorgegebene Repositorys",
+    ),
+    (
+        "Line {line}: plugin repository without a valid name, address or key, or given twice (left out).",
+        "Zeile {line}: Plugin-Repository ohne gültigen Namen, gültige Adresse oder gültigen Schlüssel oder doppelt angegeben (ausgelassen).",
+    ),
 ];
 
 #[cfg(test)]

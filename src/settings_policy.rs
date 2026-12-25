@@ -126,7 +126,7 @@ mod tests {
             &strict,
         );
         assert!(!active.error);
-        assert_eq!(active.rows.len(), 6);
+        assert_eq!(active.rows, strict.summary());
         assert_eq!(
             active.rows[0],
             ("Plugins".to_owned(), "Not allowed".to_owned())
@@ -147,7 +147,7 @@ mod tests {
         let broken = content(&Status::Strictest(Unusable::Line(2)), &Policy::strictest());
         assert!(broken.error);
         assert!(broken.status.contains("line 2 is not understood"));
-        assert_eq!(broken.rows.len(), 6);
+        assert_eq!(broken.rows, Policy::strictest().summary());
     }
 
     #[test]
