@@ -422,6 +422,14 @@ impl Minisign {
     }
 }
 
+/// A plugin file of `members` (the fixed member names of `plugin::archive`), checked to read
+/// back.
+fn plugin_archive(members: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+    let bytes = crate::ustar::write(members).map_err(|error| format!("{error:?}"))?;
+    archive::parse(&bytes).map_err(|error| error.message())?;
+    Ok(bytes)
+}
+
 /// The signed archive of `manifest` and `wasm`, checked against the key line `key`.
 fn signed_archive(
     manifest: &str,
@@ -432,13 +440,13 @@ fn signed_archive(
 ) -> Result<Vec<u8>, String> {
     let manifest_sig = sign(manifest.as_bytes(), "patina-plugin manifest.toml")?;
     let wasm_sig = sign(wasm, &trust::binding(&manifest_sig))?;
-    let bytes = archive::write(&[
+    let bytes = plugin_archive(&[
         (archive::MANIFEST, manifest.as_bytes()),
         (archive::WASM, wasm),
         (archive::PUBLIC_KEY, public_file.as_bytes()),
         (archive::MANIFEST_SIG, manifest_sig.as_bytes()),
         (archive::WASM_SIG, wasm_sig.as_bytes()),
-    ]);
+    ])?;
     // The secret key must belong to the public one.
     let parsed = archive::parse(&bytes).map_err(|error| error.message())?;
     let files = parsed.signature.as_ref().ok_or(tr("Not signed."))?;
@@ -480,10 +488,10 @@ fn pack_with(
         Some((public_file, key, sign)) => {
             signed_archive(&manifest_text, &module, public_file, key, sign)?
         }
-        None => archive::write(&[
+        None => plugin_archive(&[
             (archive::MANIFEST, manifest_text.as_bytes()),
             (archive::WASM, module.as_slice()),
-        ]),
+        ])?,
     };
     write_out(out, &bytes)?;
     Ok(vec![out.display().to_string()])
