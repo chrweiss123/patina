@@ -1468,6 +1468,7 @@ mod tests {
 
     #[test]
     fn the_entry_table_is_complete_and_well_formed() {
+        use crate::i18n::tests::has_german;
         use crate::i18n::{tr_in, Lang};
         assert!(ENTRIES.len() <= MAX_ENTRIES);
         let mut seen = std::collections::HashSet::new();
@@ -1480,7 +1481,8 @@ mod tests {
                 "only Settings stays: {}",
                 entry.id
             );
-            assert_ne!(tr_in(Lang::De, entry.label), entry.label, "{}", entry.id);
+            // In the catalog (some words, like "Snippets…", are the same in German).
+            assert!(has_german(entry.label), "{}", entry.id);
             if let Some(only) = entry.only {
                 assert_ne!(tr_in(Lang::De, only), only, "{}", entry.id);
             }
