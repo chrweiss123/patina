@@ -4,7 +4,8 @@
 # the example plugins, compare the performance with earlier releases, create packages and check
 # them on target systems, build the package repositories (dry run) and install from them, and
 # check the dependencies (licences, sources, known advisories).
-# On a v* tag: additionally sign and publish as a GitHub release and update the package
+# On a v* tag: additionally sign and publish as a GitHub release (its description made from
+# the version's section of CHANGELOG.md by ci/release_notes.py) and update the package
 # repositories (branch gh-pages).
 # Every Monday: only the cheap checks, so new advisories show up without a push.
 # By hand with quick=true (work branches): only tests, clippy, dependencies and the fuzz build;
@@ -253,6 +254,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A tag without its CHANGELOG section fails here, within a minute; the release job
+      # checks again before it publishes anything. The log shows the release notes, to read
+      # before approving the release.
+      - name: Release notes from the CHANGELOG (tags)
+        if: github.ref_type == 'tag'
+        run: python3 -I -B ci/release_notes.py "$GITHUB_REF_NAME"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -268,7 +275,7 @@ jobs:
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py)
+      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py)
         run: python3 -I -B -m unittest discover -s ci -v
 
   deny:
@@ -1057,6 +1064,9 @@ jobs:
         with:
           # The whole history: the last step checks that the tag commit is on main.
           fetch-depth: 0
+      # Before anything is signed or published: no release without its CHANGELOG section.
+      - name: Release notes from the CHANGELOG
+        run: python3 -I -B ci/release_notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: packages
@@ -1122,14 +1132,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=${GITHUB_REF_NAME#v}
-          pubkey=$(sed -n '2p' assets/minisign.pub)
-          cat > notes.md <<NOTES
-          Patina $version
-
-          Installation instructions: see README. Every file has a signature (.minisig).
-          Verify with: \`minisign -Vm <file> -P $pubkey\`
-          NOTES
-          sed -i 's/^          //' notes.md
           # Re-runnable: when a later step failed, "Re-run failed jobs" continues without a new
           # tag (it keeps this run's packages; minisign signatures are deterministic). The
           # repositories and the PKGBUILD below are built from out/, so an existing release
@@ -1155,7 +1157,7 @@ jobs:
             echo "::notice::The release $GITHUB_REF_NAME exists already with the files of this run: not created again."
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag \
-              --title "Patina $version" --notes-file notes.md out/*
+              --title "Patina $version" --notes-file "$RUNNER_TEMP/notes.md" out/*
           fi
       - name: Update the package repositories (gh-pages)
         # packaging/repo/publish.sh with the repository key: this release and the two previous

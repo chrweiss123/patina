@@ -4,6 +4,9 @@
 //! request that asks for it and puts it into the header the manifest names, only for the servers
 //! the token is bound to.
 //!
+//! A secret settings field (`settings.rs`) is one more token of the plugin in a slot of its own
+//! ([`slot`]); everything below holds for each of them.
+//!
 //! One token per plugin, bound to the plugin's name and its signing key (another key: the token is
 //! not found). An unsigned plugin has no key, so an install that does not keep the token (an
 //! unsigned file, another key) removes it first. Without a keyring nothing is stored: there is no
@@ -109,6 +112,16 @@ impl SecretError {
 /// The keyring attribute a token is bound to: the plugin's public key line, or `unsigned`.
 pub fn key_attr(key: Option<&str>) -> String {
     key.unwrap_or("unsigned").to_owned()
+}
+
+/// The keyring slot of a token (the `plugin` of [`SecretStore`]): `<plugin>` for the `[secret]`
+/// token, `<plugin>/<field>` for a secret settings field. Plugin names have no `/`, so no slot
+/// of one plugin is another plugin's.
+pub fn slot(plugin: &str, setting: Option<&str>) -> String {
+    match setting {
+        Some(key) => format!("{plugin}/{key}"),
+        None => plugin.to_owned(),
+    }
 }
 
 /// Where tokens are kept: the Secret Service (`keyring.rs`); tests use [`MemoryStore`]. Called on
@@ -277,6 +290,8 @@ mod tests {
         assert_eq!(format!("{:?}", Some(text)), "Some(SecretText(***))");
         assert_eq!(key_attr(None), "unsigned");
         assert_eq!(key_attr(Some("RWQabc")), "RWQabc");
+        assert_eq!(slot("feed", None), "feed");
+        assert_eq!(slot("feed", Some("ticket-token")), "feed/ticket-token");
     }
 
     #[test]

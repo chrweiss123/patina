@@ -11,11 +11,12 @@
 //! servers), a periodic `refresh` call, data channels it publishes for other plugins
 //! (`[[channel]]`, with the right `channel.publish`) and the channels of other plugins it reads
 //! (`reads`, with the right `channel.read`). An API 1 manifest is read exactly as before and may
-//! not use them.
+//! not use them. Settings fields (`[[setting]]`, see `settings.rs`) are API 2 only as well.
 
 use std::collections::BTreeSet;
 
 use super::net::{self, HostEntry};
+use super::settings::{self, ChoiceOption, Kind, Pattern, SettingDef};
 use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
@@ -82,6 +83,8 @@ pub struct Manifest {
     /// The channels of other plugins it reads: `<plugin>.<channel>`, in the order of the
     /// manifest (API 2, `reads`).
     pub reads: Vec<String>,
+    /// Its settings fields, in the order of the manifest (API 2, `[[setting]]`).
+    pub settings: Vec<SettingDef>,
 }
 
 /// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
@@ -172,6 +175,41 @@ impl Manifest {
             .map(|def| self.channel_id(def))
             .collect()
     }
+
+    /// Its secret settings fields: key and where the token goes.
+    pub fn secret_settings(&self) -> impl Iterator<Item = (&str, &SecretSpec)> {
+        self.settings.iter().filter_map(|def| match &def.kind {
+            Kind::Secret(spec) => Some((def.key.as_str(), spec)),
+            _ => None,
+        })
+    }
+
+    /// Whether it has settings fields that are not secrets (its requests carry their values).
+    pub fn has_plain_settings(&self) -> bool {
+        self.settings.iter().any(|def| !def.is_secret())
+    }
+
+    /// Every token it keeps: the `[secret]` one first, then those of its secret fields.
+    pub fn tokens(&self) -> Vec<(net::SecretRef, &SecretSpec)> {
+        let main = self
+            .secret
+            .as_ref()
+            .map(|spec| (net::SecretRef::Main, spec));
+        main.into_iter()
+            .chain(
+                self.secret_settings()
+                    .map(|(key, spec)| (net::SecretRef::Setting(key.to_owned()), spec)),
+            )
+            .collect()
+    }
+
+    /// The keyring slots of every token it keeps (`secret::slot`).
+    pub fn token_slots(&self) -> Vec<String> {
+        self.tokens()
+            .iter()
+            .map(|(which, _)| super::secret::slot(&self.name, which.setting()))
+            .collect()
+    }
 }
 
 fn localized<'a>(en: &'a str, de: Option<&'a str>, lang: Lang) -> &'a str {
@@ -240,6 +278,12 @@ struct TableDraft {
     values: Vec<(String, Value)>,
 }
 
+/// The keys of a `[[setting]]` while it is read, with their line numbers.
+#[derive(Default)]
+struct SettingDraft {
+    values: Vec<(String, Value, usize)>,
+}
+
 /// Where the keys being read belong.
 enum Section {
     Top,
@@ -247,6 +291,7 @@ enum Section {
     Network,
     Secret,
     Channel,
+    Setting,
 }
 
 /// The keys of the top level.
@@ -270,6 +315,45 @@ const NETWORK_KEYS: &[&str] = &["hosts"];
 const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
 /// The keys of a `[[channel]]`.
 const CHANNEL_KEYS: &[&str] = &["name", "description", "description_de"];
+/// The keys every `[[setting]]` may have.
+const SETTING_COMMON: &[&str] = &[
+    "key",
+    "type",
+    "label",
+    "label_de",
+    "description",
+    "description_de",
+];
+/// Every other key a `[[setting]]` may have (which of them its type allows: `setting_keys`).
+const SETTING_KEYS: &[&str] = &[
+    "default",
+    "required",
+    "max_length",
+    "pattern",
+    "min",
+    "max",
+    "options",
+    "option_labels",
+    "option_labels_de",
+    "max_items",
+    "header",
+    "prefix",
+    "hosts",
+];
+
+/// The keys a `[[setting]]` of type `kind` may have besides [`SETTING_COMMON`] (`None`: an
+/// unknown type).
+fn setting_keys(kind: &str) -> Option<&'static [&'static str]> {
+    Some(match kind {
+        "text" => &["default", "required", "max_length", "pattern"],
+        "number" => &["default", "min", "max"],
+        "switch" => &["default"],
+        "choice" => &["options", "option_labels", "option_labels_de", "default"],
+        "list" => &["default", "required", "max_items", "max_length", "pattern"],
+        "secret" => &["header", "prefix", "hosts"],
+        _ => return None,
+    })
+}
 
 /// Adds `key` to a table that knows `allowed`.
 fn table_key(
@@ -298,6 +382,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let mut network: Option<TableDraft> = None;
     let mut secret: Option<TableDraft> = None;
     let mut channels: Vec<TableDraft> = Vec::new();
+    let mut setting_drafts: Vec<SettingDraft> = Vec::new();
     let mut section = Section::Top;
     let mut index = 0;
     while index < lines.len() {
@@ -320,6 +405,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 }
                 channels.push(TableDraft::default());
                 section = Section::Channel;
+                continue;
+            }
+            Line::TableArray(name) if name == "setting" => {
+                if setting_drafts.len() == settings::MAX_SETTINGS {
+                    return Err(ManifestError::Invalid("setting"));
+                }
+                setting_drafts.push(SettingDraft::default());
+                section = Section::Setting;
                 continue;
             }
             Line::Table(name) if name == "network" => {
@@ -386,10 +479,23 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 };
                 table_key(&mut table.values, CHANNEL_KEYS, number, key, value)?;
             }
+            Section::Setting => {
+                let Some(draft) = setting_drafts.last_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                if draft.values.iter().any(|(known, ..)| *known == key) {
+                    return Err(ManifestError::Duplicate(number, key));
+                }
+                if !SETTING_COMMON.contains(&key.as_str()) && !SETTING_KEYS.contains(&key.as_str())
+                {
+                    return Err(ManifestError::Unknown(number, key));
+                }
+                draft.values.push((key, value, number));
+            }
             Section::Top => table_key(&mut top, TOP_KEYS, number, key, value)?,
         }
     }
-    build(top, commands, network, secret, channels)
+    build(top, commands, network, secret, channels, setting_drafts)
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -476,26 +582,11 @@ fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpe
         "secret.label_de",
         MAX_SECRET_LABEL,
     )?;
-    let header = match take(&mut table.values, "header") {
-        None => return Err(ManifestError::Missing("secret.header")),
-        Some(Value::Str(name)) if secret_header_ok(&name) => name,
-        Some(_) => return Err(ManifestError::Invalid("secret.header")),
-    };
-    // Not `one_line_text`: a prefix such as "Bearer " ends with a space.
-    let prefix = match take(&mut table.values, "prefix") {
-        None => String::new(),
-        Some(Value::Str(prefix))
-            if prefix.len() <= MAX_SECRET_PREFIX && net::header_text_ok(&prefix) =>
-        {
-            prefix
-        }
-        Some(_) => return Err(ManifestError::Invalid("secret.prefix")),
-    };
-    let hosts = match take(&mut table.values, "hosts") {
-        None => network.to_vec(),
-        Some(Value::Array(ids)) => host_list(ids, "secret.hosts", Some(network))?,
-        Some(_) => return Err(ManifestError::Invalid("secret.hosts")),
-    };
+    let (header, prefix, hosts) = token_route(
+        &mut table.values,
+        network,
+        ["secret.header", "secret.prefix", "secret.hosts"],
+    )?;
     Ok(SecretSpec {
         label,
         label_de,
@@ -503,6 +594,296 @@ fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpe
         prefix,
         hosts,
     })
+}
+
+/// The header, prefix and servers of a token (`[secret]` or a secret field), checked against
+/// the servers of `[network]`; `keys` name them in errors.
+fn token_route(
+    values: &mut Vec<(String, Value)>,
+    network: &[HostEntry],
+    keys: [&'static str; 3],
+) -> Result<(String, String, Vec<HostEntry>), ManifestError> {
+    let [header_key, prefix_key, hosts_key] = keys;
+    let header = match take(values, "header") {
+        None => return Err(ManifestError::Missing(header_key)),
+        Some(Value::Str(name)) if secret_header_ok(&name) => name,
+        Some(_) => return Err(ManifestError::Invalid(header_key)),
+    };
+    // Not `one_line_text`: a prefix such as "Bearer " ends with a space.
+    let prefix = match take(values, "prefix") {
+        None => String::new(),
+        Some(Value::Str(prefix))
+            if prefix.len() <= MAX_SECRET_PREFIX && net::header_text_ok(&prefix) =>
+        {
+            prefix
+        }
+        Some(_) => return Err(ManifestError::Invalid(prefix_key)),
+    };
+    let hosts = match take(values, "hosts") {
+        None => network.to_vec(),
+        Some(Value::Array(ids)) => host_list(ids, hosts_key, Some(network))?,
+        Some(_) => return Err(ManifestError::Invalid(hosts_key)),
+    };
+    Ok((header, prefix, hosts))
+}
+
+/// A whole number in `range` (`None` if missing).
+fn int_in(
+    value: Option<Value>,
+    key: &'static str,
+    range: std::ops::RangeInclusive<i64>,
+) -> Result<Option<i64>, ManifestError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Int(n)) if range.contains(&n) => Ok(Some(n)),
+        Some(_) => Err(ManifestError::Invalid(key)),
+    }
+}
+
+/// A switch (`None` if missing).
+fn flag(value: Option<Value>, key: &'static str) -> Result<Option<bool>, ManifestError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Bool(on)) => Ok(Some(on)),
+        Some(_) => Err(ManifestError::Invalid(key)),
+    }
+}
+
+/// A pattern for texts or list items (`None` if missing).
+fn pattern_of(value: Option<Value>) -> Result<Option<Pattern>, ManifestError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Str(source)) => Pattern::new(&source)
+            .map(Some)
+            .ok_or(ManifestError::Invalid("setting.pattern")),
+        Some(_) => Err(ManifestError::Invalid("setting.pattern")),
+    }
+}
+
+/// Labels of the options of a choice: as many as there are options, each one line of at most
+/// `settings::MAX_LABEL` characters (`None` if missing).
+fn option_labels(
+    value: Option<Value>,
+    count: usize,
+    key: &'static str,
+) -> Result<Option<Vec<String>>, ManifestError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Array(labels)) if labels.len() == count => labels
+            .into_iter()
+            .map(|label| {
+                required(
+                    one_line_text(Some(Value::Str(label)), key, settings::MAX_LABEL)?,
+                    key,
+                )
+            })
+            .collect::<Result<Vec<String>, ManifestError>>()
+            .map(Some),
+        Some(_) => Err(ManifestError::Invalid(key)),
+    }
+}
+
+/// The type of a `[[setting]]` with its rules and default.
+fn setting_kind(
+    kind: &str,
+    values: &mut Vec<(String, Value)>,
+    network: &[HostEntry],
+    label: &str,
+    label_de: Option<&str>,
+) -> Result<Kind, ManifestError> {
+    let default = take(values, "default");
+    Ok(match kind {
+        "text" => Kind::Text {
+            default: match default {
+                None => String::new(),
+                Some(Value::Str(text)) => text,
+                Some(_) => return Err(ManifestError::Invalid("setting.default")),
+            },
+            required: flag(take(values, "required"), "setting.required")?.unwrap_or(false),
+            max_length: int_in(
+                take(values, "max_length"),
+                "setting.max_length",
+                1..=settings::MAX_TEXT as i64,
+            )?
+            .map_or(settings::DEFAULT_MAX_TEXT, |n| n as usize),
+            pattern: pattern_of(take(values, "pattern"))?,
+        },
+        "number" => {
+            let min = int_in(take(values, "min"), "setting.min", i64::MIN..=i64::MAX)?
+                .ok_or(ManifestError::Missing("setting.min"))?;
+            let max = int_in(take(values, "max"), "setting.max", min..=i64::MAX)?
+                .ok_or(ManifestError::Missing("setting.max"))?;
+            let default = int_in(default, "setting.default", min..=max)?
+                .ok_or(ManifestError::Missing("setting.default"))?;
+            Kind::Number { default, min, max }
+        }
+        "switch" => Kind::Switch {
+            default: flag(default, "setting.default")?.unwrap_or(false),
+        },
+        "choice" => {
+            let values_of = match take(values, "options") {
+                None => return Err(ManifestError::Missing("setting.options")),
+                Some(Value::Array(options)) => options,
+                Some(_) => return Err(ManifestError::Invalid("setting.options")),
+            };
+            let unique: BTreeSet<&String> = values_of.iter().collect();
+            if !(2..=settings::MAX_OPTIONS).contains(&values_of.len())
+                || unique.len() != values_of.len()
+                || !values_of.iter().all(|value| valid_name(value))
+            {
+                return Err(ManifestError::Invalid("setting.options"));
+            }
+            let count = values_of.len();
+            let labels = option_labels(
+                take(values, "option_labels"),
+                count,
+                "setting.option_labels",
+            )?;
+            let labels_de = option_labels(
+                take(values, "option_labels_de"),
+                count,
+                "setting.option_labels_de",
+            )?;
+            let default = match default {
+                None => return Err(ManifestError::Missing("setting.default")),
+                Some(Value::Str(value)) if values_of.contains(&value) => value,
+                Some(_) => return Err(ManifestError::Invalid("setting.default")),
+            };
+            let options = values_of
+                .into_iter()
+                .enumerate()
+                .map(|(i, value)| ChoiceOption {
+                    label: labels
+                        .as_ref()
+                        .map_or_else(|| value.clone(), |labels| labels[i].clone()),
+                    label_de: labels_de.as_ref().map(|labels| labels[i].clone()),
+                    value,
+                })
+                .collect();
+            Kind::Choice { default, options }
+        }
+        "list" => Kind::List {
+            default: match default {
+                None => Vec::new(),
+                Some(Value::Array(items)) => items,
+                Some(_) => return Err(ManifestError::Invalid("setting.default")),
+            },
+            required: flag(take(values, "required"), "setting.required")?.unwrap_or(false),
+            max_items: int_in(
+                take(values, "max_items"),
+                "setting.max_items",
+                1..=settings::MAX_ITEMS as i64,
+            )?
+            .map_or(settings::DEFAULT_MAX_ITEMS, |n| n as usize),
+            max_length: int_in(
+                take(values, "max_length"),
+                "setting.max_length",
+                1..=settings::MAX_ITEM as i64,
+            )?
+            .map_or(settings::DEFAULT_MAX_ITEM, |n| n as usize),
+            pattern: pattern_of(take(values, "pattern"))?,
+        },
+        "secret" => {
+            // A token goes only to servers of `[network]`.
+            if network.is_empty() {
+                return Err(ManifestError::Invalid("setting"));
+            }
+            let (header, prefix, hosts) = token_route(
+                values,
+                network,
+                ["setting.header", "setting.prefix", "setting.hosts"],
+            )?;
+            Kind::Secret(SecretSpec {
+                label: label.to_owned(),
+                label_de: label_de.map(str::to_owned),
+                header,
+                prefix,
+                hosts,
+            })
+        }
+        _ => return Err(ManifestError::Invalid("setting.type")),
+    })
+}
+
+/// The `[[setting]]` tables: each with a key (a plugin name's rules, each once), a type, a label
+/// and the keys of its type; every default must itself be valid.
+fn setting_defs(
+    drafts: Vec<SettingDraft>,
+    network: &[HostEntry],
+) -> Result<Vec<SettingDef>, ManifestError> {
+    let mut defs: Vec<SettingDef> = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        let kind = match draft.values.iter().find(|(key, ..)| key == "type") {
+            None => return Err(ManifestError::Missing("setting.type")),
+            Some((_, Value::Str(kind), _)) => kind.clone(),
+            Some(_) => return Err(ManifestError::Invalid("setting.type")),
+        };
+        let allowed = setting_keys(&kind).ok_or(ManifestError::Invalid("setting.type"))?;
+        if let Some((key, _, line)) = draft.values.iter().find(|(key, ..)| {
+            !SETTING_COMMON.contains(&key.as_str()) && !allowed.contains(&key.as_str())
+        }) {
+            return Err(ManifestError::Unknown(*line, key.clone()));
+        }
+        let mut values: Vec<(String, Value)> = draft
+            .values
+            .into_iter()
+            .map(|(key, value, _)| (key, value))
+            .collect();
+        let key = match take(&mut values, "key") {
+            None => return Err(ManifestError::Missing("setting.key")),
+            Some(Value::Str(key))
+                if valid_name(&key) && !defs.iter().any(|known| known.key == key) =>
+            {
+                key
+            }
+            Some(_) => return Err(ManifestError::Invalid("setting.key")),
+        };
+        let label = required(
+            one_line_text(
+                take(&mut values, "label"),
+                "setting.label",
+                settings::MAX_LABEL,
+            )?,
+            "setting.label",
+        )?;
+        let label_de = one_line_text(
+            take(&mut values, "label_de"),
+            "setting.label_de",
+            settings::MAX_LABEL,
+        )?;
+        let description = one_line_text(
+            take(&mut values, "description"),
+            "setting.description",
+            settings::MAX_DESCRIPTION,
+        )?;
+        let description_de = one_line_text(
+            take(&mut values, "description_de"),
+            "setting.description_de",
+            settings::MAX_DESCRIPTION,
+        )?;
+        let kind = setting_kind(&kind, &mut values, network, &label, label_de.as_deref())?;
+        let def = SettingDef {
+            key,
+            label,
+            label_de,
+            description,
+            description_de,
+            kind,
+        };
+        if let Some(default) = def.default_value() {
+            if settings::validate(&def, &default).is_err() {
+                return Err(ManifestError::Invalid("setting.default"));
+            }
+        }
+        defs.push(def);
+    }
+    if defs.iter().filter(|def| def.is_secret()).count() > settings::MAX_SECRET_SETTINGS {
+        return Err(ManifestError::Invalid("setting"));
+    }
+    if settings::check_total(&settings::defaults(&defs)).is_err() {
+        return Err(ManifestError::Invalid("setting.default"));
+    }
+    Ok(defs)
 }
 
 /// The `[[channel]]` tables: each with a name (a plugin name's rules, each once) and a
@@ -565,6 +946,7 @@ fn build(
     network: Option<TableDraft>,
     secret: Option<TableDraft>,
     channel_drafts: Vec<TableDraft>,
+    setting_drafts: Vec<SettingDraft>,
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
@@ -651,6 +1033,7 @@ fn build(
         || refresh_interval > 0
         || !channel_drafts.is_empty()
         || reads.is_some()
+        || !setting_drafts.is_empty()
         || rights.contains(&Right::ChannelPublish)
         || rights.contains(&Right::ChannelRead)
         || rights.contains(&Right::RuleEvents)
@@ -682,6 +1065,7 @@ fn build(
         Some(table) => Some(secret_spec(table, &network)?),
         None => None,
     };
+    let settings = setting_defs(setting_drafts, &network)?;
     let mut commands: Vec<CommandDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let id = draft.id.ok_or(ManifestError::Missing("command.id"))?;
@@ -720,6 +1104,7 @@ fn build(
         secret,
         channels,
         reads,
+        settings,
     })
 }
 
@@ -1115,6 +1500,336 @@ reads = ["alarm-feed.alarms"]
         let old = GOOD.replace("\"pane.send\"", "\"rule.events\"");
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
         let old = GOOD.replace("\"pane.send\"", "\"rule.suggest\"");
+        assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+    }
+
+    /// API 2 with a server and one field of each type.
+    const FIELDS: &str = r#"api = 2
+name = "alarm-feed"
+version = "0.2.0"
+author = "Patina examples"
+description = "Fetches the open alarms."
+rights = ["network", "status"]
+
+[network]
+hosts = ["alarms.example.com", "tickets.example.com"]
+
+[[setting]]
+key = "path"
+type = "text"
+label = "API path"
+label_de = "API-Pfad"
+description = "Path of the alarm list."
+description_de = "Pfad der Alarmliste."
+default = "/api/v1/alarms"
+required = true
+max_length = 100
+pattern = "/[A-Za-z0-9/_.-]*"
+
+[[setting]]
+key = "min-count"
+type = "number"
+label = "Show from"
+default = 1
+min = 0
+max = 1000
+
+[[setting]]
+key = "show-zero"
+type = "switch"
+label = "Show when no alarm is open"
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Minimum severity"
+options = ["minor", "major", "critical"]
+option_labels = ["Minor", "Major", "Critical"]
+option_labels_de = ["Gering", "Hoch", "Kritisch"]
+default = "major"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Only these hosts"
+default = ["db-1.example.org"]
+max_items = 20
+max_length = 100
+pattern = "[a-z0-9.-]+"
+
+[[setting]]
+key = "ticket-token"
+type = "secret"
+label = "Ticket system token"
+label_de = "Token des Ticketsystems"
+header = "X-Api-Key"
+hosts = ["tickets.example.com"]
+"#;
+
+    #[test]
+    fn settings_fields_of_every_type_are_read() {
+        let manifest = parse(FIELDS).unwrap();
+        let keys: Vec<&str> = manifest.settings.iter().map(|d| d.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "path",
+                "min-count",
+                "show-zero",
+                "severity",
+                "hosts",
+                "ticket-token"
+            ]
+        );
+        let path = &manifest.settings[0];
+        assert_eq!(path.label_in(Lang::De), "API-Pfad");
+        assert_eq!(
+            path.description_in(Lang::En),
+            Some("Path of the alarm list.")
+        );
+        match &path.kind {
+            Kind::Text {
+                default,
+                required,
+                max_length,
+                pattern,
+            } => {
+                assert_eq!(default, "/api/v1/alarms");
+                assert!(*required);
+                assert_eq!(*max_length, 100);
+                assert_eq!(pattern.as_ref().unwrap().source(), "/[A-Za-z0-9/_.-]*");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            manifest.settings[1].kind,
+            Kind::Number {
+                default: 1,
+                min: 0,
+                max: 1000
+            }
+        );
+        assert_eq!(manifest.settings[2].kind, Kind::Switch { default: false });
+        match &manifest.settings[3].kind {
+            Kind::Choice { default, options } => {
+                assert_eq!(default, "major");
+                assert_eq!(options[2].label_in(Lang::De), "Kritisch");
+                assert_eq!(options[0].label_in(Lang::En), "Minor");
+            }
+            other => panic!("{other:?}"),
+        }
+        match &manifest.settings[4].kind {
+            Kind::List {
+                default, max_items, ..
+            } => assert_eq!((default.len(), *max_items), (1, 20)),
+            other => panic!("{other:?}"),
+        }
+        let secrets: Vec<(&str, &SecretSpec)> = manifest.secret_settings().collect();
+        assert_eq!(secrets.len(), 1);
+        assert_eq!(secrets[0].0, "ticket-token");
+        assert_eq!(secrets[0].1.header, "X-Api-Key");
+        assert_eq!(secrets[0].1.label_in(Lang::De), "Token des Ticketsystems");
+        let hosts: Vec<String> = secrets[0].1.hosts.iter().map(HostEntry::id).collect();
+        assert_eq!(hosts, ["tickets.example.com"]);
+        assert!(manifest.has_plain_settings());
+        assert_eq!(manifest.token_slots(), ["alarm-feed/ticket-token"]);
+        // Defaults where the manifest has none; no settings at all is fine.
+        let short = "api = 2\nname = \"x\"\nversion = \"1\"\nauthor = \"a\"\ndescription = \"d\"\n\n[[setting]]\nkey = \"t\"\ntype = \"text\"\nlabel = \"T\"\n\n[[setting]]\nkey = \"l\"\ntype = \"list\"\nlabel = \"L\"\n";
+        let manifest = parse(short).unwrap();
+        assert_eq!(
+            manifest.settings[0].kind,
+            Kind::Text {
+                default: String::new(),
+                required: false,
+                max_length: settings::DEFAULT_MAX_TEXT,
+                pattern: None
+            }
+        );
+        assert_eq!(
+            manifest.settings[1].kind,
+            Kind::List {
+                default: Vec::new(),
+                required: false,
+                max_items: settings::DEFAULT_MAX_ITEMS,
+                max_length: settings::DEFAULT_MAX_ITEM,
+                pattern: None
+            }
+        );
+        assert!(manifest.tokens().is_empty());
+        assert!(parse(SOURCE).unwrap().settings.is_empty());
+    }
+
+    #[test]
+    fn anything_wrong_in_the_settings_refuses_the_manifest() {
+        let cases: Vec<(&str, String)> = vec![
+            ("api = 2", "api = 1".into()),
+            ("key = \"path\"", "key = \"Path\"".into()),
+            ("key = \"path\"", "key = \"a.b\"".into()),
+            ("key = \"path\"", "key = 5".into()),
+            ("key = \"path\"\n", String::new()),
+            ("key = \"min-count\"", "key = \"path\"".into()),
+            ("type = \"text\"", "type = \"color\"".into()),
+            ("type = \"text\"", "type = 1".into()),
+            ("type = \"text\"\n", String::new()),
+            ("type = \"text\"", "type = \"number\"".into()),
+            ("label = \"API path\"\n", String::new()),
+            (
+                "label = \"API path\"",
+                format!("label = \"{}\"", "l".repeat(61)),
+            ),
+            ("label = \"API path\"", "label = \"a\\u202eb\"".into()),
+            ("label = \"API path\"", "label = \" API\"".into()),
+            (
+                "description = \"Path of the alarm list.\"",
+                format!("description = \"{}\"", "d".repeat(201)),
+            ),
+            (
+                "description = \"Path of the alarm list.\"",
+                "description = \"a\\nb\"".into(),
+            ),
+            ("default = \"/api/v1/alarms\"", "default = \"api\"".into()),
+            ("default = \"/api/v1/alarms\"", "default = 5".into()),
+            ("default = \"/api/v1/alarms\"\n", String::new()),
+            (
+                "default = \"/api/v1/alarms\"",
+                "default = \"/a\\tb\"".into(),
+            ),
+            ("required = true", "required = \"yes\"".into()),
+            ("max_length = 100", "max_length = 0".into()),
+            ("max_length = 100", "max_length = 513".into()),
+            ("max_length = 100", "max_length = 5".into()),
+            ("pattern = \"/[A-Za-z0-9/_.-]*\"", "pattern = \"(\"".into()),
+            ("pattern = \"/[A-Za-z0-9/_.-]*\"", "pattern = \"\"".into()),
+            (
+                "pattern = \"/[A-Za-z0-9/_.-]*\"",
+                format!("pattern = \"{}\"", "a".repeat(201)),
+            ),
+            ("pattern = \"/[A-Za-z0-9/_.-]*\"", "pattern = 3".into()),
+            (
+                "pattern = \"/[A-Za-z0-9/_.-]*\"",
+                "pattern = \"/x\"\nmin = 0".into(),
+            ),
+            ("default = 1\n", String::new()),
+            ("min = 0\n", String::new()),
+            ("max = 1000\n", String::new()),
+            ("default = 1", "default = 1001".into()),
+            ("default = 1", "default = \"1\"".into()),
+            ("default = 1", "default = 1.5".into()),
+            ("max = 1000", "max = -1".into()),
+            ("min = 0", "min = 0\nmax_length = 3".into()),
+            (
+                "label = \"Show when no alarm is open\"",
+                "label = \"Show\"\ndefault = \"no\"".into(),
+            ),
+            (
+                "label = \"Show when no alarm is open\"",
+                "label = \"Show\"\nmin = 1".into(),
+            ),
+            (
+                "options = [\"minor\", \"major\", \"critical\"]",
+                "options = [\"major\"]".into(),
+            ),
+            (
+                "options = [\"minor\", \"major\", \"critical\"]",
+                "options = [\"major\", \"major\"]".into(),
+            ),
+            (
+                "options = [\"minor\", \"major\", \"critical\"]",
+                "options = [\"Major\", \"minor\"]".into(),
+            ),
+            (
+                "options = [\"minor\", \"major\", \"critical\"]",
+                "options = \"major\"".into(),
+            ),
+            (
+                "options = [\"minor\", \"major\", \"critical\"]\n",
+                String::new(),
+            ),
+            (
+                "option_labels = [\"Minor\", \"Major\", \"Critical\"]",
+                "option_labels = [\"Minor\"]".into(),
+            ),
+            (
+                "option_labels = [\"Minor\", \"Major\", \"Critical\"]",
+                format!("option_labels = [\"a\", \"b\", \"{}\"]", "c".repeat(61)),
+            ),
+            (
+                "option_labels_de = [\"Gering\", \"Hoch\", \"Kritisch\"]",
+                "option_labels_de = [\"a\", \"\", \"c\"]".into(),
+            ),
+            ("default = \"major\"", "default = \"none\"".into()),
+            ("default = \"major\"\n", String::new()),
+            (
+                "default = [\"db-1.example.org\"]",
+                "default = [\"DB\"]".into(),
+            ),
+            (
+                "default = [\"db-1.example.org\"]",
+                "default = \"db-1\"".into(),
+            ),
+            ("max_items = 20", "max_items = 0".into()),
+            ("max_items = 20", "max_items = 65".into()),
+            ("max_items = 20", "max_items = 20\nmax_items = 2".into()),
+            (
+                "max_length = 100\npattern = \"[a-z0-9.-]+\"",
+                "max_length = 257\npattern = \"[a-z0-9.-]+\"".into(),
+            ),
+            ("header = \"X-Api-Key\"", "header = \"Cookie\"".into()),
+            ("header = \"X-Api-Key\"", "header = \"X Key\"".into()),
+            ("header = \"X-Api-Key\"\n", String::new()),
+            (
+                "hosts = [\"tickets.example.com\"]",
+                "hosts = [\"evil.example\"]".into(),
+            ),
+            (
+                "label_de = \"Token des Ticketsystems\"",
+                "label_de = \"T\"\ndefault = \"x\"".into(),
+            ),
+            (
+                "[[setting]]\nkey = \"path\"",
+                "[[setting]]\nkey = \"path\"\ncolour = \"red\"".into(),
+            ),
+        ];
+        let mut checked = 0;
+        for (from, to) in &cases {
+            assert!(FIELDS.contains(from), "{from}");
+            let text = FIELDS.replacen(from, to, 1);
+            assert!(parse(&text).is_err(), "accepted after {from:?} -> {to:?}");
+            checked += 1;
+        }
+        assert!(checked >= 40);
+        // Unknown keys are named with their line; a key of another type is unknown too.
+        let other = FIELDS.replacen("min = 0", "min = 0\npattern = \"x\"", 1);
+        assert!(matches!(parse(&other), Err(ManifestError::Unknown(_, key)) if key == "pattern"));
+        // A secret field needs [network].
+        let bare = format!(
+            "{}\n[[setting]]\nkey = \"t\"\ntype = \"secret\"\nlabel = \"T\"\nheader = \"X-Key\"\n",
+            GOOD.replace("api = 1", "api = 2")
+        );
+        assert_eq!(parse(&bare), Err(ManifestError::Invalid("setting")));
+        // At most 16 fields, at most 3 of them secrets.
+        let field =
+            |i: usize| format!("\n[[setting]]\nkey = \"f{i}\"\ntype = \"switch\"\nlabel = \"F\"\n");
+        let base = GOOD.replace("api = 1", "api = 2");
+        let many: String = (0..settings::MAX_SETTINGS).map(field).collect();
+        assert_eq!(parse(&format!("{base}{many}")).unwrap().settings.len(), 16);
+        let too_many: String = (0..=settings::MAX_SETTINGS).map(field).collect();
+        assert_eq!(
+            parse(&format!("{base}{too_many}")),
+            Err(ManifestError::Invalid("setting"))
+        );
+        let secret = |i: usize| {
+            format!("\n[[setting]]\nkey = \"s{i}\"\ntype = \"secret\"\nlabel = \"S\"\nheader = \"X-K{i}\"\n")
+        };
+        let three: String = (0..2).map(secret).collect();
+        assert!(parse(&format!("{FIELDS}{three}")).is_ok());
+        let four: String = (0..3).map(secret).collect();
+        assert_eq!(
+            parse(&format!("{FIELDS}{four}")),
+            Err(ManifestError::Invalid("setting"))
+        );
+        // API 1 knows none of it.
+        let old = format!("{GOOD}{}", field(0));
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
     }
 

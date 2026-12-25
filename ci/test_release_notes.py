@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests of ci/release_notes.py: python3 -I -m unittest discover -s ci (standard library only)."""
+
+import io
+import os
+import re
+import unittest
+
+import release_notes
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EXAMPLE = os.path.join(HERE, "testdata", "CHANGELOG.example.md")
+ROOT = os.path.dirname(HERE)
+PUBLISHED = ["0.2.0", "0.2.1", "0.4.0", "0.5.1", "0.6.0", "0.6.1", "0.7.0", "0.7.1", "0.8.0",
+             "0.8.1", "0.9.0", "0.10.0", "0.11.0"]
+
+
+def run(version, path=EXAMPLE):
+    out, err = io.StringIO(), io.StringIO()
+    code = release_notes.main(["release_notes.py", version, path], out, err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def part(notes, heading):
+    """The bullets below a "### heading", None without that heading."""
+    match = re.search(rf"^### {re.escape(heading)}\n\n((?:- .*\n)+)", notes, re.M)
+    return [line[2:] for line in match.group(1).splitlines()] if match else None
+
+
+class Notes(unittest.TestCase):
+    def test_a_section_without_highlights_takes_them_from_added(self):
+        code, notes, err = run("1.1.0")
+        self.assertEqual((code, err), (0, ""))
+        highlights = part(notes, "Highlights")
+        # The first five entries of Added without the CI one, each cut to its first sentence.
+        self.assertEqual(highlights[0], "Rules: when something happens, Patina does one thing.")
+        self.assertEqual(highlights[1], "Placeholders such as `{{host}}` and `{{g1}}` … `{{g9}}` "
+                         "(e.g. for a host name) can be used in commands.")
+        self.assertTrue(highlights[2].startswith("A very long entry that goes on"))
+        self.assertTrue(highlights[2].endswith(" …"))
+        self.assertLessEqual(len(highlights[2]), release_notes.MAX_CHARS + 2)
+        self.assertEqual(highlights[3:], ["Fourth entry.", "Fifth entry."])
+        self.assertNotIn("fuzz", notes)
+        self.assertNotIn("Sixth entry", notes)
+        # Nothing to say about security or changes: no empty headings.
+        self.assertIsNone(part(notes, "Security"))
+        self.assertNotIn("### Security", notes)
+        self.assertNotIn("### Notes and changes", notes)
+        self.assertIn("**Full changelog** (7 added, 1 fixed): [CHANGELOG.md]("
+                      "https://github.com/chrweiss123/patina/blob/v1.1.0/CHANGELOG.md"
+                      "#110---2030-01-15)", notes)
+
+    def test_written_highlights_security_and_changes(self):
+        code, notes, _ = run("v2.0.0")
+        self.assertEqual(code, 0)
+        self.assertTrue(notes.startswith("The first release with the new engine.\n\n### Highlights"))
+        self.assertEqual(part(notes, "Highlights"), [
+            "A new engine: everything is faster.",
+            "Widgets with **bold** names and `code`.",
+            "Old settings are read and converted.",
+        ])
+        security = part(notes, "Security")
+        self.assertEqual(security[0], "Security one: details after the colon are left out.")
+        self.assertEqual(len(security), release_notes.MAX_LISTED + 1)
+        self.assertEqual(security[-1], "… and 1 more security entry in the full changelog.")
+        self.assertEqual(part(notes, "Notes and changes"), [
+            "The old engine.",
+            "Settings live in `settings.toml` now; the old file is converted once.",
+        ])
+        # The order: highlights, security, changes, install, link.
+        order = [notes.index(text) for text in ("### Highlights", "### Security",
+                                                 "### Notes and changes", "### Install / verify",
+                                                 "**Full changelog**")]
+        self.assertEqual(order, sorted(order))
+        # Highlights are not counted as entries.
+        self.assertIn("(2 added, 1 changed, 1 removed, 9 security)", notes)
+
+    def test_a_small_section_tops_up_its_highlights(self):
+        code, notes, _ = run("1.0.1")
+        self.assertEqual(code, 0)
+        self.assertEqual(part(notes, "Highlights"), ["The window opens again on small screens."])
+        code, notes, _ = run("0.5.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(part(notes, "Highlights"), ["The first version.", "A second thing."])
+        self.assertIn("#050---2029-12-24)", notes)
+
+    def test_install_block(self):
+        code, notes, _ = run("1.1.0")
+        key = release_notes.read_pubkey(release_notes.PUBKEY_FILE)
+        self.assertIn(f"minisign -Vm <file> -P {key}\n", notes)
+        self.assertIn("`sudo apt install ./patina_1.1.0_amd64.deb`", notes)
+        self.assertIn("`sudo dnf install ./patina-1.1.0-1.x86_64.rpm`", notes)
+        self.assertIn("`sudo pacman -U ./patina-1.1.0-1-x86_64.pkg.tar.zst`", notes)
+        self.assertIn("sudo apt update && sudo apt install patina\n", notes)
+        self.assertIn("sudo dnf install patina\n", notes)
+        self.assertIn("sudo pacman -Syu patina\n", notes)
+        self.assertIn(f"sudo pacman-key --lsign-key {release_notes.REPO_KEY}\n", notes)
+        self.assertEqual(notes.count("```") % 2, 0)
+        self.assertEqual(notes.count("<details>"), notes.count("</details>"))
+        # Releases before 0.8.0 had no Arch package.
+        code, notes, _ = run("0.5.0")
+        self.assertNotIn("pacman -U", notes)
+        self.assertIn("`sudo apt install ./patina_0.5.0_amd64.deb`", notes)
+
+    def test_a_pre_release_uses_the_section_of_its_release(self):
+        code, notes, _ = run("v2.0.0-rc1")
+        self.assertEqual(code, 0)
+        self.assertIn("A new engine", notes)
+        self.assertIn("/blob/v2.0.0-rc1/CHANGELOG.md#200---2030-02-01)", notes)
+        self.assertIn("patina_2.0.0-rc1_amd64.deb", notes)
+
+    def test_a_missing_section_is_an_error(self):
+        for version in ("3.0.0", "v1.0.0", "1.2.0-rc1"):
+            code, notes, err = run(version)
+            self.assertEqual((code, notes), (1, ""), version)
+            self.assertIn("has no section for version", err)
+        # [Unreleased] is never a release.
+        code, notes, err = run("0.0.0")
+        self.assertEqual(code, 1)
+
+    def test_bad_arguments(self):
+        for argv in (["release_notes.py"], ["release_notes.py", "1.0"],
+                     ["release_notes.py", "x1.0.0"], ["release_notes.py", "1.0.0", "a", "b"]):
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(release_notes.main(argv, out, err), 2, argv)
+            self.assertEqual(out.getvalue(), "")
+        code, notes, err = run("1.0.0", os.path.join(HERE, "testdata", "missing.md"))
+        self.assertEqual((code, notes), (2, ""))
+
+
+class Shorten(unittest.TestCase):
+    def test_first_sentence(self):
+        first = release_notes.first_sentence
+        self.assertEqual(first("One. Two."), "One.")
+        self.assertEqual(first("Uses `a.b. C` here. Next."), "Uses `a.b. C` here.")
+        self.assertEqual(first("Opens (at most 16. Really) windows. Next."),
+                         "Opens (at most 16. Really) windows.")
+        self.assertEqual(first("VPNs (e.g. Cisco AnyConnect) work. Next."),
+                         "VPNs (e.g. Cisco AnyConnect) work.")
+        self.assertEqual(first("Version 0.5.0 and file.txt stay whole."),
+                         "Version 0.5.0 and file.txt stay whole.")
+        self.assertEqual(first("No end"), "No end")
+
+    def test_long_sentences_are_cut_at_a_clause(self):
+        shorten = release_notes.shorten
+        long = "Placeholders are refused where quotes do not protect a value: " + "x, " * 80 + "y."
+        self.assertEqual(shorten(long), "Placeholders are refused where quotes do not protect a value.")
+        # Never inside brackets, quotes or code.
+        text = "The thing is shown in a box (" + "a: b, " * 40 + ") and more, " + "z " * 60 + "end."
+        cut = shorten(text)
+        self.assertTrue(cut.endswith(" …"), cut)
+        self.assertTrue(release_notes.balanced(cut[:-2]), cut)
+        self.assertLessEqual(len(cut), release_notes.MAX_CHARS + 2)
+
+
+class RealChangelog(unittest.TestCase):
+    """CHANGELOG.md of the repository: every release gets readable notes."""
+
+    def test_every_published_release_has_notes(self):
+        path = os.path.join(ROOT, "CHANGELOG.md")
+        with open(path, encoding="utf-8") as file:
+            versions = list(release_notes.parse(file.read()))
+        for version in PUBLISHED:
+            self.assertIn(version, versions)
+        for version in versions:
+            with self.subTest(version=version):
+                code, notes, err = run(version, path)
+                self.assertEqual((code, err), (0, ""))
+                highlights = part(notes, "Highlights")
+                self.assertTrue(1 <= len(highlights) <= release_notes.MAX_HIGHLIGHTS)
+                for line in highlights + (part(notes, "Security") or []):
+                    self.assertLessEqual(len(line), 240, line)
+                    self.assertTrue(release_notes.balanced(line), line)
+                self.assertEqual(notes.count("```") % 2, 0)
+                self.assertIn(f"/blob/v{version}/CHANGELOG.md#", notes)
+
+    def test_keys_agree_with_security_md(self):
+        with open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8") as file:
+            security = file.read()
+        self.assertIn(release_notes.read_pubkey(release_notes.PUBKEY_FILE), security)
+        self.assertIn(release_notes.REPO_KEY, security)
+
+
+if __name__ == "__main__":
+    unittest.main()

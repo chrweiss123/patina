@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The page of one plugin on the Plugins page: a control for each of its settings fields (the
+//! manifest's `[[setting]]` tables), its tokens, and [Reset to defaults] [Cancel] [Save].
+//!
+//! What is typed stays in the [`Form`] until "Save"; every field is checked as it is typed, and
+//! "Save" stays off while one is not valid. The application checks the values again before it
+//! saves them (`plugin_app.rs`).
+
+use std::collections::BTreeMap;
+
+use iced::widget::{column, row, space, text, text_editor, text_input};
+use iced::{Alignment, Element, Length};
+
+use super::{action_button, msg, token_rows, Msg, Request, Row, State};
+use crate::focus::{self, Spec};
+use crate::fonts;
+use crate::i18n::{fill, language, tr};
+use crate::overlay;
+use crate::plugin::settings::{self, Invalid, Kind, SettingDef, Value, Values, MAX_SETTINGS};
+use crate::settings_pages::{
+    choice_pick, error_hint, muted, note_hint, section, segmented_of, setting, stepper,
+    switch_with, text_area,
+};
+use crate::settings_ui::Message;
+use crate::theme::{dim, ButtonKind};
+
+/// The keyboard ids of the fields, by position in the manifest (focus ids are `'static`).
+pub const FIELD_IDS: [&str; MAX_SETTINGS] = [
+    "plugin-setting-0",
+    "plugin-setting-1",
+    "plugin-setting-2",
+    "plugin-setting-3",
+    "plugin-setting-4",
+    "plugin-setting-5",
+    "plugin-setting-6",
+    "plugin-setting-7",
+    "plugin-setting-8",
+    "plugin-setting-9",
+    "plugin-setting-10",
+    "plugin-setting-11",
+    "plugin-setting-12",
+    "plugin-setting-13",
+    "plugin-setting-14",
+    "plugin-setting-15",
+];
+
+/// Choices up to this many are a segmented control, more a pick list.
+const SEGMENTS_MAX: usize = 4;
+
+/// A change on the page of a plugin (fields by key).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    Text(String, String),
+    /// Text typed into a number field.
+    Number(String, String),
+    /// "−" or "+" of a number field (or an arrow key on it): the new number.
+    Step(String, i64),
+    Switch(String, bool),
+    /// The value of the option chosen.
+    Choice(String, String),
+    List(String, text_editor::Action),
+    Reset,
+    Cancel,
+    Save,
+}
+
+/// The values on the page of a plugin, while it is open.
+#[derive(Clone, Debug)]
+pub struct Form {
+    /// The plugin (by name).
+    pub(super) plugin: String,
+    /// The value of every field that is not a secret (a number field that holds no number keeps
+    /// its last one, with an error).
+    values: Values,
+    /// What is typed into the number fields.
+    edits: BTreeMap<String, String>,
+    /// The boxes of the list fields, one item per line.
+    lists: BTreeMap<String, text_editor::Content>,
+    /// The fields whose value is not valid now.
+    errors: BTreeMap<String, Invalid>,
+}
+
+impl PartialEq for Form {
+    fn eq(&self, other: &Self) -> bool {
+        let texts = |lists: &BTreeMap<String, text_editor::Content>| {
+            lists
+                .iter()
+                .map(|(key, content)| (key.clone(), content.text()))
+                .collect::<Vec<_>>()
+        };
+        self.plugin == other.plugin
+            && self.values == other.values
+            && self.edits == other.edits
+            && self.errors == other.errors
+            && texts(&self.lists) == texts(&other.lists)
+    }
+}
+
+/// The items of a list box: its lines without the spaces around them, empty ones left out.
+fn list_items(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+impl Form {
+    /// The page of `row` with its saved values.
+    pub fn new(row: &Row) -> Self {
+        let mut form = Self {
+            plugin: row.name.clone(),
+            values: Values::default(),
+            edits: BTreeMap::new(),
+            lists: BTreeMap::new(),
+            errors: BTreeMap::new(),
+        };
+        form.fill(&row.settings, row.values.clone());
+        form
+    }
+
+    /// Shows `values` in the fields of `defs`.
+    fn fill(&mut self, defs: &[SettingDef], values: Values) {
+        self.edits.clear();
+        self.lists.clear();
+        self.errors.clear();
+        for def in defs {
+            match values.0.get(&def.key) {
+                Some(Value::Number(n)) => {
+                    self.edits.insert(def.key.clone(), n.to_string());
+                }
+                Some(Value::List(items)) => {
+                    self.lists.insert(
+                        def.key.clone(),
+                        text_editor::Content::with_text(&items.join("\n")),
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.values = values;
+        for def in defs {
+            self.check(def);
+        }
+    }
+
+    /// Checks the value of `def` again.
+    fn check(&mut self, def: &SettingDef) {
+        let Some(value) = self.values.0.get(&def.key) else {
+            return;
+        };
+        match settings::validate(def, value) {
+            Ok(()) => self.errors.remove(&def.key),
+            Err(invalid) => self.errors.insert(def.key.clone(), invalid),
+        };
+    }
+
+    /// Sets the value of `def` and checks it.
+    fn set(&mut self, def: &SettingDef, value: Value) {
+        self.values.0.insert(def.key.clone(), value);
+        self.check(def);
+    }
+
+    /// All values together fit into a request.
+    fn total_ok(&self) -> bool {
+        settings::check_total(&self.values).is_ok()
+    }
+
+    /// Something differs from the saved values of `row`.
+    fn changed(&self, row: &Row) -> bool {
+        self.values != row.values || !self.errors.is_empty()
+    }
+
+    /// "Save" may be pressed: every value valid, together small enough, and something changed.
+    pub fn may_save(&self, row: &Row) -> bool {
+        self.errors.is_empty() && self.total_ok() && self.values != row.values
+    }
+
+    /// Handles a change; "Save" gives the request that saves the values.
+    pub fn update(&mut self, edit: Edit, row: &Row) -> Option<Request> {
+        let def_of = |key: &str| row.settings.iter().find(|def| def.key == key).cloned();
+        match edit {
+            Edit::Text(key, typed) => {
+                let def = def_of(&key).filter(|def| matches!(def.kind, Kind::Text { .. }))?;
+                self.set(&def, Value::Text(typed));
+            }
+            Edit::Number(key, typed) => {
+                let def = def_of(&key)?;
+                let Kind::Number { .. } = def.kind else {
+                    return None;
+                };
+                match typed.trim().parse::<i64>() {
+                    Ok(n) => self.set(&def, Value::Number(n)),
+                    Err(_) => {
+                        self.errors.insert(key.clone(), Invalid::Range);
+                    }
+                }
+                self.edits.insert(key, typed);
+            }
+            Edit::Step(key, n) => {
+                let def = def_of(&key)?;
+                let Kind::Number { min, max, .. } = def.kind else {
+                    return None;
+                };
+                let n = n.clamp(min, max);
+                self.set(&def, Value::Number(n));
+                self.edits.insert(key, n.to_string());
+            }
+            Edit::Switch(key, on) => {
+                let def = def_of(&key).filter(|def| matches!(def.kind, Kind::Switch { .. }))?;
+                self.set(&def, Value::Switch(on));
+            }
+            Edit::Choice(key, value) => {
+                let def = def_of(&key).filter(|def| matches!(def.kind, Kind::Choice { .. }))?;
+                self.set(&def, Value::Choice(value));
+            }
+            Edit::List(key, action) => {
+                let def = def_of(&key).filter(|def| matches!(def.kind, Kind::List { .. }))?;
+                let content = self.lists.get_mut(&key)?;
+                let edited = action.is_edit();
+                content.perform(action);
+                if edited {
+                    let items = list_items(&content.text());
+                    self.set(&def, Value::List(items));
+                }
+            }
+            Edit::Reset => self.fill(&row.settings, settings::defaults(&row.settings)),
+            Edit::Cancel => self.fill(&row.settings, row.values.clone()),
+            Edit::Save => {
+                if !self.may_save(row) {
+                    return None;
+                }
+                return Some(Request::SaveSettings {
+                    name: row.name.clone(),
+                    values: self.values.clone(),
+                });
+            }
+        }
+        None
+    }
+}
+
+fn edit(edit: Edit) -> Message {
+    msg(Msg::Form(edit))
+}
+
+/// A one-line text field `id` of a plugin's setting (Enter saves).
+fn text_field<'a>(
+    id: &'static str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    let input = text_input("", value)
+        .id(id)
+        .on_input(on_input)
+        .on_submit(edit(Edit::Save))
+        .size(dim::font_ui())
+        .padding([dim::scaled(10.0), dim::space_l()])
+        .width(Length::Fixed(dim::scaled(260.0)))
+        .style(overlay::input_style(dim::radius_button_large()));
+    focus::control(input, Spec::text(id.into()), dim::radius_button_large())
+}
+
+/// A number field `id` with "−" and "+" (Enter saves).
+fn number_field<'a>(
+    id: &'static str,
+    key: &str,
+    shown: &str,
+    current: Option<i64>,
+    (min, max): (i64, i64),
+    invalid: bool,
+) -> Element<'a, Message> {
+    let typed = key.to_owned();
+    let input = text_input("", shown)
+        .id(id)
+        .on_input(move |text| edit(Edit::Number(typed.clone(), text)))
+        .on_submit(edit(Edit::Save))
+        .size(dim::font_ui())
+        .padding([dim::space_s(), 0.0])
+        .align_x(Alignment::Center)
+        .width(Length::Fixed(dim::scaled(90.0)))
+        .style(overlay::bare_input_style);
+    let input = focus::control(input, Spec::text(id.into()), dim::radius_small());
+    let step = |n: i64| edit(Edit::Step(key.to_owned(), n));
+    let minus = current
+        .filter(|n| *n > min)
+        .map(|n| step(n.saturating_sub(1)));
+    let plus = current
+        .filter(|n| *n < max)
+        .map(|n| step(n.saturating_add(1)));
+    stepper(input, None, minus, plus, invalid)
+}
+
+/// The control of a choice field: a segmented control for a few options, a pick list for more.
+fn choice_control<'a>(
+    key: &str,
+    options: &[settings::ChoiceOption],
+    selected: Option<&str>,
+) -> Element<'a, Message> {
+    let lang = language();
+    let labelled: Vec<(usize, String)> = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| (index, option.label_in(lang).to_owned()))
+        .collect();
+    let position = options
+        .iter()
+        .position(|option| Some(option.value.as_str()) == selected)
+        .unwrap_or(0);
+    let values: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+    let key = key.to_owned();
+    let choose = move |index: usize| {
+        edit(Edit::Choice(
+            key.clone(),
+            values.get(index).cloned().unwrap_or_default(),
+        ))
+    };
+    if options.len() <= SEGMENTS_MAX {
+        segmented_of(labelled, position, choose)
+    } else {
+        choice_pick(labelled, position, choose, 220.0)
+    }
+}
+
+/// The rows of a field that is not a secret: its control with label and description, the box of
+/// a list field below, and what is wrong with it.
+fn field_rows<'a>(
+    form: &'a Form,
+    row: &'a Row,
+    index: usize,
+    def: &'a SettingDef,
+) -> Vec<Element<'a, Message>> {
+    let lang = language();
+    let id = FIELD_IDS[index.min(MAX_SETTINGS - 1)];
+    let key = def.key.clone();
+    let value = form.values.0.get(&def.key);
+    let error = form.errors.get(&def.key).copied();
+    let label = def.label_in(lang).to_owned();
+    let hint = def.description_in(lang).map(str::to_owned);
+    let mut rows = Vec::new();
+    match &def.kind {
+        Kind::Text { .. } => {
+            let shown = match value {
+                Some(Value::Text(text)) => text.as_str(),
+                _ => "",
+            };
+            let control = text_field(id, shown, move |typed| edit(Edit::Text(key.clone(), typed)));
+            rows.push(setting(label, hint, control));
+        }
+        Kind::Number { min, max, .. } => {
+            let current = match value {
+                Some(Value::Number(n)) => Some(*n),
+                _ => None,
+            };
+            let shown = form.edits.get(&def.key).map_or("", String::as_str);
+            let control = number_field(id, &def.key, shown, current, (*min, *max), error.is_some());
+            rows.push(setting(label, hint, control));
+        }
+        Kind::Switch { .. } => {
+            let on = matches!(value, Some(Value::Switch(true)));
+            let control = switch_with(on, move |on| edit(Edit::Switch(key.clone(), on)));
+            rows.push(setting(label, hint, control));
+        }
+        Kind::Choice { options, .. } => {
+            let selected = match value {
+                Some(Value::Choice(choice)) => Some(choice.as_str()),
+                _ => None,
+            };
+            rows.push(setting(
+                label,
+                hint,
+                choice_control(&def.key, options, selected),
+            ));
+        }
+        Kind::List { .. } => {
+            rows.push(setting(label, hint, space::horizontal().into()));
+            if let Some(content) = form.lists.get(&def.key) {
+                rows.push(text_area(
+                    id,
+                    content,
+                    Some(tr("One entry per line")),
+                    110.0,
+                    move |action| edit(Edit::List(key.clone(), action)),
+                ));
+            }
+        }
+        Kind::Secret(_) => return rows,
+    }
+    if let Some(invalid) = error {
+        rows.push(error_hint(invalid.message(def)));
+    } else if row
+        .value_problems
+        .iter()
+        .any(|(problem, _)| *problem == def.key)
+        && form.values == row.values
+    {
+        rows.push(note_hint(
+            tr("The saved value was not valid; the default is used.").to_owned(),
+        ));
+    }
+    rows
+}
+
+/// The page of plugin `row`: Back, its settings fields and tokens, the buttons.
+pub(super) fn form_view<'a>(
+    state: &'a State,
+    form: &'a Form,
+    row: &'a Row,
+) -> Element<'a, Message> {
+    let head = row![
+        action_button(tr("Back"), Some(Msg::CloseSettings), ButtonKind::Secondary),
+        text(fill(tr("Plugin “{name}”"), &[("name", &row.title)]))
+            .size(dim::font_ui())
+            .font(fonts::UI_SEMIBOLD),
+        space::horizontal(),
+        text(row.version.clone())
+            .size(dim::font_caption())
+            .color(crate::theme::tokens().text_weak),
+    ]
+    .spacing(dim::space_l())
+    .align_y(Alignment::Center);
+    let mut fields: Vec<Element<'a, Message>> = Vec::new();
+    if row.value_problems.iter().any(|(key, _)| key.is_empty()) {
+        fields.push(note_hint(
+            tr("The saved settings could not be read; the defaults are used.").to_owned(),
+        ));
+    }
+    for (index, def) in row.settings.iter().enumerate() {
+        if def.is_secret() {
+            let secret = row
+                .secret_settings
+                .iter()
+                .find(|(key, _)| *key == def.key)
+                .map(|(_, secret)| secret);
+            if let Some(secret) = secret {
+                fields.push(
+                    column(token_rows(state, Some(&def.key), secret, &secret.label))
+                        .spacing(dim::space_m())
+                        .into(),
+                );
+            }
+            continue;
+        }
+        fields.push(
+            column(field_rows(form, row, index, def))
+                .spacing(dim::space_xs())
+                .into(),
+        );
+    }
+    if let Some(secret) = &row.secret {
+        fields.push(
+            column(token_rows(state, None, secret, tr("Token")))
+                .spacing(dim::space_m())
+                .into(),
+        );
+    }
+    if !form.total_ok() {
+        if let Some(def) = row.settings.first() {
+            fields.push(error_hint(Invalid::TooLargeInTotal.message(def)));
+        }
+    }
+    let plain = row.settings.iter().any(|def| !def.is_secret());
+    if plain {
+        let defaults = settings::defaults(&row.settings);
+        let buttons = row![
+            muted(
+                tr("Saved on this device only; the plugin gets them with every call.").to_owned()
+            ),
+            space::horizontal(),
+            action_button(
+                tr("Reset to defaults"),
+                (form.values != defaults || !form.errors.is_empty())
+                    .then_some(Msg::Form(Edit::Reset)),
+                ButtonKind::Secondary,
+            ),
+            action_button(
+                tr("Cancel"),
+                form.changed(row).then_some(Msg::Form(Edit::Cancel)),
+                ButtonKind::Secondary,
+            ),
+            action_button(
+                tr("Save"),
+                form.may_save(row).then_some(Msg::Form(Edit::Save)),
+                ButtonKind::Primary,
+            ),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+        fields.push(buttons.into());
+    }
+    column![head, section(Some(tr("Settings")), fields)]
+        .spacing(dim::space_xl())
+        .width(Length::Fill)
+        .into()
+}

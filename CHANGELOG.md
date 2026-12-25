@@ -10,6 +10,15 @@ nothing is fetched from the network.
 
 ## [0.11.0] - 2026-12-25
 
+### Highlights
+
+- Rules: when a command's output or exit code, an ssh connection or plugin data matches, Patina shows a notice, marks the block, suggests a command or runs one after asking.
+- Settings → Rules with a form instead of TOML, a dry run against a command block and "Create rule from this block".
+- Automatic runs only for allow-listed commands: off by default, never on live hosts or into a broadcast, with limits and an emergency stop (**Ctrl+Shift+Z**).
+- Plugins can suggest rules (`rule.suggest`) and receive rule events (`rule.events`); plugin SDK 0.3.0.
+- System policy for administrators: `/etc/patina/policy.toml` can restrict plugins, their rights and servers, automatic runs and the updater; Settings → Policy shows what applies.
+- `patina --check-policy [FILE]` checks the policy or a draft before it goes to `/etc`.
+
 ### Added
 
 - Rules: when something happens, Patina does one thing. A rule has a name, a switch, a trigger, an action and where it applies (all panes, local or ssh panes, host patterns, tab groups). Rules live in their own file `rules.toml`; a rule Patina cannot use is switched off with a clear message instead of breaking anything. Every matching rule acts.
@@ -44,6 +53,16 @@ nothing is fetched from the network.
 - The policy file is only used when it and its folders are owned by root and only root can write them; otherwise it is ignored with a notice. A file that cannot be read gives the strictest settings until it is fixed.
 
 ## [0.10.0] - 2026-12-25
+
+### Highlights
+
+- Command blocks: with the shell integration every command in a local bash, zsh or fish pane is a block with its output, duration and exit code, and a header to copy, save or run it again.
+- In ssh sessions and other shells Patina estimates the command blocks from `user@host` prompts.
+- **Shift+Alt+Up** and **Shift+Alt+Down** jump to the previous / next failed command.
+- Shortcut overview: **F1** or **Ctrl+Shift+?** lists every shortcut, searchable by name or key.
+- Reopen closed tabs and panes with **Ctrl+Shift+Alt+T**.
+- Bookmarks in the scrollback (**Ctrl+Shift+K**, **Alt+PageUp**, **Alt+PageDown**); save the scrollback to a file or open it in `$EDITOR`.
+- The self-update of the system packages has the installed `/usr/bin/patina` check the package again as root before it installs it.
 
 ### Added
 
@@ -109,6 +128,16 @@ nothing is fetched from the network.
 - An imported plugin only counts as signed when its signature verifies; one whose signature fails is left out of the import.
 
 ## [0.9.0] - 2026-12-24
+
+### Highlights
+
+- Broadcast across tabs and windows: a broadcast menu (**Ctrl+Shift+B**), panes chosen from a list, by pattern or by click, saved selections and a history of sent commands.
+- Comparing outputs: after a command to several panes, Patina groups equal outputs and marks the panes that differ.
+- Host tools: copy host names, reconnect or disconnect a whole group, a list of failed connections and host notes.
+- Export & Import of settings, snippets, layouts, host lists, colour schemes and plugins, with a preview and a backup before anything changes.
+- Plugins of API 2 can fetch data from servers you approve, use an API token from the system keyring and share data in channels; new example plugins `alarm-feed` and `alarm-hint`.
+- Package repositories for apt, dnf and pacman, signed with a dedicated key.
+- A notice when a long command ends out of sight; VPN tunnels found by their type and shown with your own names.
 
 ### Added
 
@@ -185,6 +214,16 @@ nothing is fetched from the network.
 - The VPN value of the performance meter also finds VPNs set up through NetworkManager (openconnect, e.g. Cisco AnyConnect), which use the interface `vpn0`: `vpn*` is now one of the default patterns, and a config that still has the old default list gets the new one.
 
 ## [0.8.0] - 2026-12-23
+
+### Highlights
+
+- Several windows (**Ctrl+Shift+M**), tabs that move between them, and one Patina per desktop session.
+- Dropdown window: `patina --toggle` shows and hides a window at the top of the screen.
+- Search in all panes (**Ctrl+Shift+G**).
+- Images in the terminal: the kitty graphics protocol and Sixel.
+- Performance meter in the title bar (off by default) with the last 5 minutes and the top processes.
+- Plugins in a WebAssembly sandbox with rights you grant one by one, signatures and an activity log; example plugins and a Rust SDK.
+- A see-through terminal area, the Extras page, snippets for chosen hosts and an Arch package.
 
 ### Added
 
@@ -289,6 +328,14 @@ nothing is fetched from the network.
 
 ## [0.6.1] - 2026-12-22
 
+### Highlights
+
+- Hardening: the shell integration only uses private folders, the self-update starts its helpers by absolute path, links and plain addresses are checked more strictly, and the small files Patina reads refuse FIFOs and devices.
+- "Follow system" switches the colours as soon as the desktop changes its colour scheme.
+- `SECURITY.md`: how to report a vulnerability privately and how to verify the signed releases.
+- More checks in CI: clippy, rustfmt, cargo-deny, cargo-audit and fuzzing; a release is only published when all of them pass.
+- The interface size can be typed (70–200 %).
+
 ### Added
 
 - Interface size can be typed: the value between − and + is a text field (70–200 %). It applies on Enter or when you leave the field; an invalid value or Esc brings back the old one.
@@ -331,6 +378,16 @@ nothing is fetched from the network.
 - The small files Patina reads (session, host lists and history, "what's new", crash reports, recordings, config, snippets) refuse FIFOs, devices and other non-regular files without blocking, and all state files go through one atomic, private writer that also checks the state folder.
 
 ## [0.6.0] - 2026-12-22
+
+### Highlights
+
+- A completely new look: floating rounded panes, a header bar with tabs, new dialogs and the bundled fonts Inter and JetBrains Mono.
+- Command blocks with the shell integration (bash, zsh, fish): where each command starts, whether it failed and how long it took.
+- Command palette (Ctrl+Shift+P) for every action, settings page, tab and host list.
+- Programs in the terminal receive mouse clicks, drags and the wheel (editors, `htop`, `tmux`).
+- Profiles, snippets with placeholders and recording a pane's output to a file.
+- Five more colour schemes, and your own schemes as small TOML files.
+- Everything can be used with the keyboard; "What's new" after an update.
 
 ### Added
 
