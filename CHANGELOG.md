@@ -8,7 +8,7 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
-## [0.10.0] - 2026-12-24
+## [0.10.0] - 2026-12-25
 
 ### Added
 
