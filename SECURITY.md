@@ -35,7 +35,7 @@ noted in the changelog.
 
 ## Plugins
 
-Plugins (see [Plugins](README.md#plugins)) are the largest attack surface
+Plugins (see [Plugins](docs/plugins.md)) are the largest attack surface
 Patina has: code from someone else that runs inside it. They are kept small:
 
 - **Sandbox.** A plugin is a WebAssembly module run by Wasmtime 36 (LTS). It
@@ -140,7 +140,7 @@ Patina has: code from someone else that runs inside it. They are kept small:
 
 ## Rules and automatic runs
 
-Rules (see [Rules](README.md#rules)) let output, a command's end, a connection
+Rules (see [Rules](docs/rules.md)) let output, a command's end, a connection
 or a plugin channel cause an action. Since any program in a pane can print
 text, the output is treated as hostile:
 
@@ -206,7 +206,7 @@ text, the output is treated as hostile:
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
-`/etc/patina/policy.toml` (see [System policy](README.md#system-policy-administrators)):
+`/etc/patina/policy.toml` (see [System policy](docs/policy.md)):
 plugins off or only those signed with listed keys (or with listed names), plugin
 rights that are never granted, the servers plugins may reach, no rule commands
 run without asking, no rules from plugins, updates only announced or not
@@ -246,7 +246,7 @@ checked.
 
 ## Other protections
 
-See also the [Security](README.md#security) section of the README.
+See also the [Security](docs/security.md) page of the documentation.
 
 - **One Patina per session.** The running Patina listens on a socket in
   `$XDG_RUNTIME_DIR/patina/` (folder 700, socket 600; never in `/tmp`). Both

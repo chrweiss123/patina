@@ -1,0 +1,40 @@
+# Updates
+
+On startup and every 24 hours after that (unless turned off in the settings), Patina asks GitHub whether a newer
+version exists and shows a notice. Nothing is downloaded until you click
+"Update now". Only packages carrying a valid signature from the key built into
+Patina are installed. Running shells stay open; the new version takes effect
+after a restart.
+
+| Installation | Update                                                        |
+|--------------|---------------------------------------------------------------|
+| .deb         | `apt install` as root (system password prompt)                |
+| .rpm         | `dnf install` as root (system password prompt)                |
+| AppImage     | The file is replaced                                          |
+| .pkg.tar.zst (Arch, CachyOS) | `pacman -U` as root (system password prompt)  |
+| Arch (AUR)   | Notice only, update with your AUR helper                      |
+| From the [Patina repository](../README.md#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
+
+For the .deb, .rpm and Arch package the password prompt asks to run
+`/usr/bin/patina`: as root it reads the downloaded package once, checks its
+signature, release and format again and installs exactly that copy from a fresh
+folder owned by root.
+
+Disable with the setting "Check for updates automatically" (Settings, General)
+or with `PATINA_NO_UPDATE=1`.
+"Check for updates now" (Settings, General) checks once at any time, also with
+the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
+there. Besides requests of plugins to servers you approved (see
+[Plugins](plugins.md)), this is Patina's only network connection; there is no
+telemetry.
+
+## What's new
+
+After an update Patina shows a card once with the changes since the version you
+used before (Esc or Enter closes it, the arrow keys, Page Up/Down, Home and End
+scroll). Open it again any time from the command palette ("What's new"); it then
+shows the current and the previous release. The notes are the built-in
+[`CHANGELOG.md`](../CHANGELOG.md) (English only; nothing is fetched from the
+network). The version it was last shown for is kept in `last-seen-version` in the
+state folder (`$XDG_STATE_HOME/patina`, mode 600). A first start shows nothing,
+since nothing is new.

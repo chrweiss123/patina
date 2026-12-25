@@ -40,6 +40,7 @@ cp -a %{stage_dir}/usr %{buildroot}/usr
 %files
 %license /usr/share/licenses/patina/LICENSE
 %doc /usr/share/doc/patina/README.md
+%doc /usr/share/doc/patina/docs
 %doc /usr/share/doc/patina/THIRDPARTY.md
 %doc /usr/share/doc/patina/CHANGELOG.md
 %doc /usr/share/doc/patina/SECURITY.md

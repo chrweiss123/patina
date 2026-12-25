@@ -1,0 +1,157 @@
+# Configuration file
+
+`$XDG_CONFIG_HOME/patina/config.toml`, by default
+`~/.config/patina/config.toml` (directory mode 700, file mode 600). The file
+is created when a setting is first changed; you can also write it by hand. It
+uses a small subset of TOML: `[tables]`, `[[arrays of tables]]` (for
+[profiles](profiles.md)), strings, booleans, numbers, arrays
+of strings (also over several lines, trailing comma allowed) and `#` comments.
+
+```toml
+version = 1
+
+[general]
+language = "auto"          # "auto", "en", "de"
+check_updates = true
+restore_session = true
+single_instance = true     # a second start opens a window in the running Patina
+on_start = "session"       # "session", "layout", "both"; see Saved layouts
+start_layout = ""          # name of the start layout
+animations = true          # subtle fades; see Troubleshooting
+default_profile = ""       # name of the profile for new tabs; empty = built-in Default
+log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
+
+[appearance]
+scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:<file name>"
+# font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
+font_size = 14.0           # 8 to 32; also the zoom level
+ui_scale = 100             # interface size in percent, 70 to 200
+background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
+blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
+
+[terminal]
+cursor_shape = "block"     # "block", "beam", "underline"
+cursor_blink = false
+scrollback_lines = 10000   # 0 to 100000
+copy_on_select = false
+highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
+images = true              # kitty graphics and Sixel images (see Images)
+images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
+
+[shell]
+integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
+
+[notifications]
+enabled = true             # notice in Patina + tab mark when a long command ends out of sight
+desktop = false            # also a desktop notification (notify-send)
+finished_after_secs = 10   # 1 to 3600
+
+[recording]
+folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
+keep_days = 0              # delete recordings older than this many days; 0 = never (0 to 3650)
+
+[dropdown]                 # the window of `patina --toggle`
+height = 40                # percent of the screen, 10 to 100
+width = 100                # percent of the screen, 20 to 100
+screen = "follow"          # "follow" (the last Patina window's), "primary", "1" to "8"; X11 only
+always_on_top = true       # X11 only
+hide_on_unfocus = false    # hide when another app gets the focus
+
+[plugins]
+enabled = true             # false: no plugin is loaded
+
+[meter]                    # performance meter in the title bar
+enabled = false
+interval_ms = 2000         # 500 to 60000
+items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
+# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>"
+#       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
+clock = "utc"              # "utc" or "local"; clock_other shows the other one
+vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
+vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
+vpn_names = ["wg0=Firma"]  # display names "<interface or pattern>=<name>" (this computer only)
+net_interfaces = []        # for "net"; empty = the physical interfaces
+mount = "/"                # for disk_fill
+thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
+
+# [[profile]] entries and general.default_profile: see the Profiles page
+
+[keys]                     # only overrides; chord = ctrl/shift/alt + key
+new_tab = "ctrl+shift+t"
+open_settings = "ctrl+comma"
+
+[hosts]
+ssh_config = true
+lists = true
+history = true
+teleport = true
+per_tab = 12               # 1 to 64
+layout = "distributed"     # "distributed", "single_tab"
+keep_ended_connections = true
+
+[broadcast]
+groups_default = true
+live_pattern = "-live-"
+confirm_commands = [
+    "rm -rf",
+    "reboot",
+    # ...
+]
+history_file = false       # keep the broadcast history across restarts
+compare_outputs = true     # compare the outputs of input line commands
+
+[extras]                   # all off by default; see Extras
+clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
+putty_mode = false         # select = copy, right click = paste, Shift+right click = menu
+ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled in, never connects
+word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
+dim_inactive_panes = false # dim the panes without the focus (dim_strength = 10..70, default 30)
+confirm_close_running = false # closing asks while a program other than the shell runs
+```
+
+| Key                          | Default         | Meaning                                              |
+|------------------------------|-----------------|------------------------------------------------------|
+| `hosts.ssh_config`           | `true`          | Offer hosts from `~/.ssh/config`                     |
+| `hosts.lists`                | `true`          | Offer hosts from your own host lists                 |
+| `hosts.history`              | `true`          | Offer hosts you opened before                        |
+| `hosts.teleport`             | `true`          | Offer Teleport hosts (`tsh ls`, only when logged in) |
+| `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
+| `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
+| `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
+| `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
+| `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](live-hosts.md); `""` = none |
+| `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
+| `broadcast.history_file`     | `false`         | Also keep the broadcast history in a file, so it survives a restart |
+| `broadcast.compare_outputs`  | `true`          | Compare the outputs after an input line command to two panes or more |
+
+- `version` is the schema version (currently `1`).
+- `[keys]` maps an action id (last column of the shortcut table) to a chord
+  such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
+  an empty value (`""`) means no shortcut (versions before 0.8 read it as an
+  invalid chord and use the default). Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
+  `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
+  `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
+  `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
+  `backspace`, `space`, `tab`, `enter`, `escape`, `f1` to `f12`, and any
+  other single character of the layout (`ctrl+#`, `ctrl+<`). With symbols
+  and digits Shift is ignored.
+- Changes made to the file while Patina runs take effect within about two
+  seconds, no restart needed.
+- Patina never crashes on a bad file. A missing or invalid value falls back
+  to its default (when the file is reloaded while running, an invalid value
+  keeps its current value), numbers out of range are limited, and a hint
+  appears in the notice bar. The same applies to unknown settings, reserved
+  or duplicate shortcuts. Files larger than 1 MiB are ignored.
+- When Patina saves (zoom, settings dialog) over a file it could not fully take
+  in (not UTF-8, larger than 1 MiB, lines it cannot parse, unknown settings or
+  sections, duplicates, a newer `version`, or comments of your own: Patina
+  writes the file anew and keeps only its own header), it first copies that file to
+  `config.toml.bak` (mode 600) and says so in the notice bar. A backup made
+  during the current run is never overwritten: if the file needs another one,
+  the save is refused with a notice until you fix the file or move the backup
+  away. Invalid values of known settings need no backup.
+- Without `confirm_commands` the built-in list applies: `rm -rf`, `reboot`,
+  `shutdown`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl`
+  `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`
+  `remove`/`erase`, `apt`/`apt-get` `remove`/`purge`, `zypper remove`, `mkfs`,
+  `wipefs`, `dd`, `kill -9 1`, `kill -9 -1`.

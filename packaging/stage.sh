@@ -22,6 +22,10 @@ for size in 16 24 32 48 64 128 256 512; do
         "$dest/usr/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
 install -Dm644 "$root/README.md" "$dest/usr/share/doc/patina/README.md"
+# The user documentation the README links to (docs/<topic>.md; not the plugin book below it).
+for page in "$root"/docs/*.md; do
+    install -Dm644 "$page" "$dest/usr/share/doc/patina/docs/${page##*/}"
+done
 install -Dm644 "$root/THIRDPARTY.md" "$dest/usr/share/doc/patina/THIRDPARTY.md"
 install -Dm644 "$root/CHANGELOG.md" "$dest/usr/share/doc/patina/CHANGELOG.md"
 install -Dm644 "$root/SECURITY.md" "$dest/usr/share/doc/patina/SECURITY.md"

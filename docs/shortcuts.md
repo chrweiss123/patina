@@ -1,0 +1,77 @@
+# Keyboard shortcuts
+
+Defaults; all of them can be changed (see [Settings](settings.md)).
+
+| Shortcut                | Action                                         | Id              |
+|-------------------------|------------------------------------------------|-----------------|
+| Ctrl+Shift+T            | New tab (default [profile](profiles.md))         | `new_tab`       |
+| Ctrl+Shift+M            | New [window](windows.md)                         | `new_window`    |
+| Ctrl+PageDown           | Next tab                                       | `next_tab`      |
+| Ctrl+PageUp             | Previous tab                                   | `prev_tab`      |
+| Ctrl+Shift+PageUp       | Move tab left                                  | `move_tab_left` |
+| Ctrl+Shift+PageDown     | Move tab right                                 | `move_tab_right`|
+| Ctrl+F2                 | Rename tab                                     | `rename_tab`    |
+| Ctrl+F4                 | Close tab                                      | `close_tab`     |
+| Ctrl+Shift+O            | Split pane below                               | `split_below`   |
+| Ctrl+Shift+E            | Split pane to the right                        | `split_beside`  |
+| Ctrl+Shift+W            | Close pane (the last one: tab, then window)    | `close_pane`    |
+| Ctrl+Shift+X            | Maximise the pane / bring the others back      | `maximize_pane` |
+| Alt+Left / Right / Up / Down | Focus neighboring pane                    | `focus_left`, `focus_right`, `focus_up`, `focus_down` |
+| Ctrl+Shift+Alt+Left / Right / Up / Down | Move the pane one place that way (swaps with its neighbour) | `move_pane_left`, `move_pane_right`, `move_pane_up`, `move_pane_down` |
+| Ctrl+Shift+C            | Copy selection                                 | `copy`          |
+| Ctrl+Shift+V            | Paste                                          | `paste`         |
+| Ctrl+Shift+A            | Select all (including scrollback)              | `select_all`    |
+| Ctrl+Shift+F            | Search bar (also: context menu, magnifier button) | `search`     |
+| Ctrl+Shift+G            | Search in all panes of all windows             | `search_all_panes` |
+| Ctrl+Shift+Up / Down    | Jump to the previous / next prompt (needs [command blocks](command-blocks.md)) | `prev_prompt`, `next_prompt` |
+| Shift+Alt+Up / Down     | Jump to the previous / next failed command     | `prev_failed_prompt`, `next_failed_prompt` |
+| Ctrl+Shift+K            | Set or remove a [bookmark](recording.md#bookmarks-and-the-scrollback) | `toggle_bookmark` |
+| Alt+PageUp / PageDown   | Jump to the previous / next bookmark           | `prev_bookmark`, `next_bookmark` |
+| Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
+| Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
+| Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
+| Ctrl+Plus               | Zoom in                                        | `zoom_in`       |
+| Ctrl+Minus              | Zoom out                                       | `zoom_out`      |
+| Ctrl+0                  | Reset zoom                                     | `zoom_reset`    |
+| Ctrl+Shift+R            | Rename pane                                    | `rename_pane`   |
+| Ctrl+Comma              | Open settings                                  | `open_settings` |
+| Ctrl+Shift+L            | Open a host list (paste host names)            | `open_host_list` |
+| Ctrl+Shift+H            | Connect to host (quick picker)                 | `connect_to_host` |
+| Ctrl+Shift+P            | Command palette                                | `command_palette` |
+| Ctrl+Shift+B            | Open the broadcast menu (Enter: start / stop)  | `toggle_broadcast` |
+| Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
+| Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
+| Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
+| Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
+| Ctrl+Shift+Alt+T        | Reopen the last closed tab or pane             | `reopen_closed` |
+| F1 (also: Ctrl+Shift+?) | Shortcut overview                              | `show_shortcuts` |
+| Ctrl+Shift+Z            | Pause or resume automatic [rules](rules.md) (only while they are on) | `pause_automatic` |
+
+**F1** or **Ctrl+Shift+?** opens a searchable overview of all shortcuts, your
+own and removed ones included, and of the fixed keys; search by name or by key
+("ctrl+shift+k"), Enter runs the action. In full-screen programs (mc, htop,
+vim) F1 stays with the program; Ctrl+Shift+? always opens the overview.
+**Ctrl+Shift+Alt+T** brings back the last tab or pane you closed (folder or ssh
+host, name, colour; host panes come back disconnected), the palette lists the
+last 10. The list is kept in memory only.
+
+The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
+ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
+their normal terminal encoding. Shift+F10 never reaches programs; if one needs
+it (mc), move the context menu to another key or remove its shortcut in the
+settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
+`context_menu = ""` in `[keys]`. The same works for every shortcut.
+
+Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
+toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
+shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and
+is saved. In the rename field, Enter applies the name (empty clears it) and Esc
+cancels.
+
+Search in all panes (Ctrl+Shift+G or the command palette) searches the
+scrollback of every pane in every window, the hidden dropdown window included,
+from 2 characters on. The matches are listed by pane with their line; Enter
+goes there (window, tab, pane) and opens that pane's search bar on the match.
+Alt+C toggles case sensitivity. At most 500 matches per pane and 2000 in all
+are listed. On Wayland, a match in another window makes that window ask for
+attention instead of taking the focus.
