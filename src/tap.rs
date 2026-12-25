@@ -16,7 +16,9 @@
 //! Without marks in the stream the reader just scans each read for them. The one exception:
 //! an OSC string longer than `osc133::MAX_OSC` loses the bytes past that length (the core would
 //! keep all of them in memory until the string ends, and a string that never ends would use
-//! memory without limit); its terminator still comes through.
+//! memory without limit); its terminator still comes through. A read call leaves out at most
+//! `MAX_DROPPED_READ` such bytes and then ends the pass, as the core does after that much
+//! parsed output, so the loop gets to its input and the GUI to the terminal.
 //!
 //! Inside a synchronized update (DEC mode 2026) the core holds the bytes back and applies
 //! them all at its end, so the terminal is not in the state right after a mark there: such
@@ -73,6 +75,13 @@ const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 /// The end and the begin of a synchronized update, handed out around an image inside one.
 const SYNC_END: &[u8] = b"\x1b[?2026l";
 const SYNC_BEGIN: &[u8] = b"\x1b[?2026h";
+
+/// Most bytes of overlong OSC strings one read call leaves out before it ends the loop's pass
+/// ("would block"; the PTY stays readable, the next pass reads on). Like the core's
+/// `MAX_LOCKED_READ`, after which it ends a pass of parsed output; bytes left out never reach
+/// that count, so without this limit a stream of them would keep the loop, and its lease on
+/// the terminal, inside one read. After the exit the last pass ends there as well.
+const MAX_DROPPED_READ: usize = u16::MAX as usize;
 
 /// What the reader does with the marks and image commands it finds.
 pub trait Sink {
@@ -189,8 +198,9 @@ impl<R: Read, S: Sink> TapReader<R, S> {
     }
 
     /// The child process has ended. The event loop now reads what is left in a single
-    /// last pass (so everything must come out of it): the reader stops ending passes,
-    /// and marks are only recorded where the terminal happens to be free.
+    /// last pass (so everything must come out of it): the reader stops ending passes (except
+    /// after `MAX_DROPPED_READ` bytes of overlong OSC strings), and marks are only recorded
+    /// where the terminal happens to be free.
     /// In that last pass the loop holds the terminal while it reads, so the marks of the
     /// final output are usually not recorded (their position cannot be told afterwards,
     /// and a wrong one is worse than none): a command that was still running when the
@@ -382,6 +392,8 @@ impl<R: Read, S: Sink> TapReader<R, S> {
 
     /// Hands out held-back bytes, or reads new ones, up to the next cut.
     fn hand_out(&mut self, buf: &mut [u8]) -> io::Result<(usize, bool)> {
+        // Bytes of overlong OSC strings left out in this call (see `MAX_DROPPED_READ`).
+        let mut left_out = 0;
         loop {
             let (len, found) = if self.pending_from < self.pending.len() {
                 let rest = &self.pending[self.pending_from..];
@@ -396,6 +408,11 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                 }
                 (len, found)
             } else {
+                if left_out >= MAX_DROPPED_READ {
+                    // Nothing held back (the check comes before a new read), so a level-
+                    // triggered poll still reports the rest; `drained` stays as it was.
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
                 let got = match self.inner.read(buf) {
                     Ok(got) => got,
                     Err(err) => {
@@ -419,8 +436,9 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             };
             let kept = leave_out(buf, len, &mut self.dropped);
             // All of it was the rest of an overlong OSC string: an empty read would end the
-            // pass (and after the exit, the last one), so read on.
+            // pass (and after the exit, the last one), so read on, up to `MAX_DROPPED_READ`.
             if kept == 0 && len > 0 && found.is_none() {
+                left_out += len;
                 continue;
             }
             self.deliver(found);
@@ -1694,6 +1712,42 @@ mod tests {
         // A string within the limit is left alone.
         let short: &[u8] = b"\x1b]2;title\x07rest";
         assert_eq!(run(&[short], 0).parsed, short);
+    }
+
+    #[test]
+    fn a_long_dropped_osc_string_still_ends_the_pass() {
+        use crate::osc133::MAX_OSC;
+        let mut stream = b"x\x1b]2;".to_vec();
+        stream.resize(stream.len() + MAX_OSC + 3 * MAX_DROPPED_READ, b't');
+        stream.extend_from_slice(b"\x07end");
+        let cut = 3 + MAX_OSC;
+        let bel = stream.len() - b"\x07end".len();
+        let mut expected = stream[..cut].to_vec();
+        expected.extend_from_slice(&stream[bel..]);
+        let pieces: Vec<&[u8]> = stream.chunks(FULL).collect();
+        // One read call leaves out a bounded amount and then gives up ("would block") while
+        // the PTY still has data, so the loop gets to its input between the passes.
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(pieces.iter().map(|piece| piece.to_vec()).collect());
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        let left =
+            |reader: &TapReader<Pipe, TestSink>| reader.inner.0.iter().map(Vec::len).sum::<usize>();
+        let mut buf = [0u8; FULL];
+        let mut gave_up = 0;
+        while left(&reader) > 0 {
+            let before = left(&reader);
+            if let Err(err) = reader.read(&mut buf) {
+                assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+                gave_up += 1;
+            }
+            assert!(before - left(&reader) <= MAX_DROPPED_READ + FULL);
+        }
+        assert!(gave_up >= 2, "gave up {gave_up} times");
+        // Over the passes nothing else is lost: the terminator and what follows come through.
+        for busy in [0, 1] {
+            let world = run(&pieces, busy);
+            assert!(world.parsed == expected, "busy {busy}");
+        }
     }
 
     #[test]

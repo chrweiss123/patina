@@ -102,6 +102,12 @@ pub struct Listener {
 /// count.
 pub const MAX_BACKLOG: usize = 256 * 1024;
 
+/// Bytes counted for a colour or size question (`Event::ColorRequest`,
+/// `Event::TextAreaSizeRequest`) from when it is queued for the GUI until the GUI answers it
+/// (about the length of the longest answer, `\e]4;255;rgb:ffff/ffff/ffff\e\\`). So a flood of
+/// questions fills the backlog while they wait, not only once they are answered.
+const QUESTION_RESERVE: usize = 32;
+
 /// What the terminal reported that the GUI picks up when it gets to it: whether the bell rang
 /// (one event however often it rings until then), the progress a program reported and the
 /// latest title; and how much input waits for the PTY.
@@ -137,9 +143,14 @@ impl Signals {
             .is_ok()
     }
 
-    /// More than [`MAX_BACKLOG`] bytes of input wait for the PTY.
-    fn backlog_full(&self) -> bool {
-        self.backlog.load(Ordering::Acquire) > MAX_BACKLOG
+    /// `len` counted bytes are gone: written to the PTY, or a question's reservation that its
+    /// answer replaces.
+    fn release(&self, len: usize) {
+        let _ = self
+            .backlog
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
+                Some(queued.saturating_sub(len))
+            });
     }
 
     /// The progress and whether it changed (a panic elsewhere while it was held loses nothing
@@ -172,12 +183,7 @@ impl Listener {
 
     /// `len` bytes of input were written to the PTY (see `tap::TapWriter`).
     pub fn input_written(&self, len: usize) {
-        let _ = self
-            .signals
-            .backlog
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
-                Some(queued.saturating_sub(len))
-            });
+        self.signals.release(len);
     }
 
     /// The title changed (`None`: reset): kept for the GUI, with an event only if no change
@@ -242,9 +248,13 @@ impl EventListener for Listener {
                     let _ = self.tx.unbounded_send((self.id, Event::PtyWrite(text)));
                 }
             }
-            // Questions the GUI answers (through `Session::write`, which counts the answer).
-            Event::ColorRequest(..) | Event::TextAreaSizeRequest(..)
-                if self.signals.backlog_full() => {}
+            // Questions the GUI answers (through `Session::write_question_answer`), counted
+            // with an estimate while they wait and dropped like answers.
+            question @ (Event::ColorRequest(..) | Event::TextAreaSizeRequest(..)) => {
+                if self.signals.reserve(QUESTION_RESERVE) {
+                    let _ = self.tx.unbounded_send((self.id, question));
+                }
+            }
             other => {
                 // Only fails if the GUI has already shut down.
                 let _ = self.tx.unbounded_send((self.id, other));
@@ -735,6 +745,13 @@ impl Session {
         }
     }
 
+    /// Sends the GUI's answer to a colour or size question; the listener counted
+    /// `QUESTION_RESERVE` bytes for the question, which the answer's own length replaces.
+    pub fn write_question_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
+        self.signals.release(QUESTION_RESERVE);
+        self.write(bytes);
+    }
+
     /// The latest title change a program made since the last call (`Some(None)`: reset), if
     /// any; the GUI takes it when it handles `Event::Title` or `Event::ResetTitle`.
     pub fn take_title(&self) -> Option<Option<String>> {
@@ -1203,10 +1220,11 @@ const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
 /// Most members of the foreground process group besides its leader that are looked at.
 const MAX_GROUP_MEMBERS: usize = 16;
 
-/// Most children of the shell (or, without the kernel's list of children, processes) looked at
-/// for members of the foreground process group.
+/// Most descendants of the shell (or, without the kernel's lists of children, processes) looked
+/// at for members of the foreground process group, and how many generations below the shell.
 const MAX_CHILDREN: usize = 256;
 const MAX_PROC_SCAN: usize = 4096;
+const MAX_GENERATIONS: usize = 8;
 
 /// Command line of the foreground process group of the terminal whose shell is `child_pid`
 /// (see [`Session::foreground_command`]): of its member that is an ssh or tsh connection, if
@@ -1227,7 +1245,7 @@ fn preferred_argv(argvs: Vec<Vec<String>>) -> Option<Vec<String>> {
 
 /// The command lines of the foreground process group of the terminal whose shell is
 /// `child_pid`: its leader's first (the first command of a pipeline; missing once it has ended),
-/// then those of the other members among the shell's children (the later commands of the
+/// then those of the other members among the shell's descendants (the later commands of the
 /// pipeline, at most [`MAX_GROUP_MEMBERS`]). Only the leader is read when it is the shell itself
 /// or an ssh or tsh connection. Empty when nothing can be read.
 pub fn foreground_argvs(child_pid: u32) -> Vec<Vec<String>> {
@@ -1264,37 +1282,64 @@ fn read_cmdline(pid: u32) -> Option<Vec<String>> {
     (!argv.is_empty()).then_some(argv)
 }
 
-/// The members of process group `pgid` other than its leader among the children of the shell
-/// `child_pid` (the other commands of a pipeline), at most [`MAX_GROUP_MEMBERS`]. Without the
-/// kernel's list of children (`/proc/<pid>/task/<pid>/children`), the first [`MAX_PROC_SCAN`]
-/// processes are looked at.
+/// The members of process group `pgid` other than its leader among the descendants of the
+/// shell `child_pid` (the other commands of a pipeline, also one run by a nested shell or in a
+/// subshell), at most [`MAX_GROUP_MEMBERS`]. The descendants are looked at breadth-first, at
+/// most [`MAX_CHILDREN`] of them and [`MAX_GENERATIONS`] generations deep. Without the kernel's
+/// list of children (`/proc/<pid>/task/<pid>/children`), the first [`MAX_PROC_SCAN`] processes
+/// are looked at.
 fn group_members(child_pid: u32, pgid: u32) -> Vec<u32> {
-    let candidates: Vec<u32> =
-        match std::fs::read_to_string(format!("/proc/{child_pid}/task/{child_pid}/children")) {
-            Ok(children) => children
-                .split_whitespace()
-                .take(MAX_CHILDREN)
-                .filter_map(|pid| pid.parse().ok())
-                .collect(),
-            Err(_) => std::fs::read_dir("/proc")
-                .map(|dir| {
-                    dir.take(MAX_PROC_SCAN)
-                        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
-    candidates
-        .into_iter()
-        .filter(|&pid| pid != pgid && pid != child_pid)
-        .filter(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+    let is_member = |pid: u32| {
+        pid != pgid
+            && pid != child_pid
+            && std::fs::read_to_string(format!("/proc/{pid}/stat"))
                 .ok()
                 .and_then(|stat| stat_pgrp(&stat))
                 == Some(pgid)
-        })
-        .take(MAX_GROUP_MEMBERS)
-        .collect()
+    };
+    let Some(children) = children_of(child_pid) else {
+        return std::fs::read_dir("/proc")
+            .map(|dir| {
+                dir.take(MAX_PROC_SCAN)
+                    .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+                    .filter(|&pid| is_member(pid))
+                    .take(MAX_GROUP_MEMBERS)
+                    .collect()
+            })
+            .unwrap_or_default();
+    };
+    let mut queue: std::collections::VecDeque<(u32, usize)> =
+        children.into_iter().map(|pid| (pid, 1)).collect();
+    let mut members = Vec::new();
+    let mut looked_at = 0;
+    while let Some((pid, depth)) = queue.pop_front() {
+        if looked_at == MAX_CHILDREN || members.len() == MAX_GROUP_MEMBERS {
+            break;
+        }
+        looked_at += 1;
+        if is_member(pid) {
+            members.push(pid);
+        }
+        let room = MAX_CHILDREN.saturating_sub(looked_at + queue.len());
+        if depth < MAX_GENERATIONS && room > 0 {
+            let children = children_of(pid).unwrap_or_default();
+            queue.extend(children.into_iter().take(room).map(|pid| (pid, depth + 1)));
+        }
+    }
+    members
+}
+
+/// The children of `pid` from the kernel's list (`/proc/<pid>/task/<pid>/children`, those of
+/// its main thread), at most [`MAX_CHILDREN`]; `None` without that list.
+fn children_of(pid: u32) -> Option<Vec<u32>> {
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
+    Some(
+        children
+            .split_whitespace()
+            .take(MAX_CHILDREN)
+            .filter_map(|pid| pid.parse().ok())
+            .collect(),
+    )
 }
 
 /// The `pgrp` field (process group) of a `/proc/<pid>/stat` line (counted after the last `)`,
@@ -1852,6 +1897,45 @@ mod tests {
     }
 
     #[test]
+    fn questions_count_while_they_wait_for_the_gui() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 5,
+        };
+        let session = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        let mut questions = || {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|(_, event)| {
+                    matches!(
+                        event,
+                        Event::ColorRequest(..) | Event::TextAreaSizeRequest(_)
+                    )
+                })
+                .count()
+        };
+        // A flood of colour and size questions with nothing answered or written in between:
+        // only as many wait for the GUI as fill the backlog.
+        let limit = MAX_BACKLOG / QUESTION_RESERVE + 1;
+        let flood = "\x1b]10;?\x07\x1b[14t".repeat(limit / 2 + 1000);
+        crate::blocks::tests::feed_session(&session, &flood);
+        assert_eq!(questions(), limit);
+        assert_eq!(
+            session.signals.backlog.load(Ordering::Acquire),
+            limit * QUESTION_RESERVE
+        );
+        // An answer gives its question's reservation back (an idle session writes nothing),
+        // so one more question goes out.
+        session.write_question_answer(b"\x1b]10;rgb:0000/0000/0000\x07".as_slice());
+        crate::blocks::tests::feed_session(&session, &"\x1b]11;?\x07".repeat(10));
+        assert_eq!(questions(), 1);
+        // Once the event loop wrote the input to the PTY, questions go out again.
+        session.signals.release(usize::MAX);
+        crate::blocks::tests::feed_session(&session, "\x1b]11;?\x07\x1b[14t");
+        assert_eq!(questions(), 2);
+    }
+
+    #[test]
     fn titles_are_coalesced_until_the_gui_takes_the_latest() {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize {
@@ -2300,6 +2384,41 @@ mod foreground_tests {
         assert_eq!(seen, (Some(sleep), Some("sleep".to_owned())));
         let pid = session.io.as_ref().unwrap().child_pid;
         assert!(foreground_argvs(pid).iter().any(|argv| argv[0] == "sleep"));
+        session.write(b"\x03".as_slice());
+    }
+
+    #[test]
+    fn a_pipeline_of_a_nested_shell_is_seen() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let session = Session::new(
+            1,
+            Some(crate::test_env::shell()),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        // The nested `sh` leads the foreground process group; its pipeline runs in that group,
+        // and `sleep` is a child of the nested `sh`, not of the pane's shell.
+        session.write(b"sh -c 'true | sleep 34'\n".as_slice());
+        let sleep = ["sleep", "34"];
+        let pid = session.io.as_ref().unwrap().child_pid;
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut argvs = Vec::new();
+        while Instant::now() < end {
+            argvs = foreground_argvs(pid);
+            if argvs.iter().any(|argv| *argv == sleep) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(argvs.iter().any(|argv| *argv == sleep), "{argvs:?}");
         session.write(b"\x03".as_slice());
     }
 
