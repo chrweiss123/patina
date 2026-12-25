@@ -142,6 +142,11 @@ mod titlebar;
 mod toast;
 mod transfer;
 mod transfer_app;
+#[allow(
+    dead_code,
+    reason = "the tunnel runtime and its UI are added in the next steps"
+)]
+mod tunnels;
 mod update_check;
 mod updater;
 mod urlhost;

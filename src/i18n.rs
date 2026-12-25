@@ -53,11 +53,12 @@ mod de_tabs;
 mod de_terminal;
 mod de_tips;
 mod de_transfer;
+mod de_tunnels;
 mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 46] = [
+const TABLES: [&[(&str, &str)]; 47] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -104,6 +105,7 @@ const TABLES: [&[(&str, &str)]; 46] = [
     de_policy::ENTRIES,
     de_rules::ENTRIES,
     de_rule_editor::ENTRIES,
+    de_tunnels::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
