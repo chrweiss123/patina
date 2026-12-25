@@ -15,7 +15,16 @@
   <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
 </p>
 
-<!-- screenshots: added in the closing stage -->
+<p align="center">
+  <img alt="Patina with two panes: a local shell whose commands are blocks, the failed make test marked red with its time, duration and exit code, and an ssh pane to web1 with its host note" src="assets/screenshots/blocks.png" width="900">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img alt="Broadcast to four hosts through the input line: the outputs are compared and web4, which answers differently, gets a Differs pill" src="assets/screenshots/broadcast.png"></td>
+    <td width="50%"><img alt="Settings, Plugins: the installed example plugins as tiles with their state and a switch each" src="assets/screenshots/plugins.png"></td>
+  </tr>
+</table>
 
 Patina runs natively on Wayland (X11 as a fallback) and is written in Rust with
 [iced](https://iced.rs) and [alacritty_terminal](https://crates.io/crates/alacritty_terminal).
