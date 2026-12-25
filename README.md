@@ -63,8 +63,8 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 Download `patina-<version>-1-x86_64.pkg.tar.zst` and its `.minisig` from the
 release, verify it (below), then run
 `sudo pacman -U ./patina-<version>-1-x86_64.pkg.tar.zst`. Patina then updates
-itself: after checking the signature it runs `pkexec pacman -U` (system
-password prompt). CachyOS uses the same package. The package is signed with
+itself: after checking the signature it has the installed `patina` check the
+package again as root and install it with `pacman -U` (system password prompt). CachyOS uses the same package. The package is signed with
 minisign, not with a pacman key: if you set `LocalFileSigLevel = Required` in
 `/etc/pacman.conf`, pacman refuses it; use the AUR package or the
 [repository](#package-repositories) (signed for pacman) then.
@@ -153,12 +153,17 @@ after a restart.
 
 | Installation | Update                                                        |
 |--------------|---------------------------------------------------------------|
-| .deb         | `pkexec apt install` (system password prompt)                 |
-| .rpm         | `pkexec dnf install`                                          |
+| .deb         | `apt install` as root (system password prompt)                |
+| .rpm         | `dnf install` as root (system password prompt)                |
 | AppImage     | The file is replaced                                          |
-| .pkg.tar.zst (Arch, CachyOS) | `pkexec pacman -U`                            |
+| .pkg.tar.zst (Arch, CachyOS) | `pacman -U` as root (system password prompt)  |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
 | From the [Patina repository](#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
+
+For the .deb, .rpm and Arch package the password prompt asks to run
+`/usr/bin/patina`: as root it reads the downloaded package once, checks its
+signature, release and format again and installs exactly that copy from a fresh
+folder owned by root.
 
 Disable with the setting "Check for updates automatically" (Settings, General)
 or with `PATINA_NO_UPDATE=1`.
@@ -1433,7 +1438,8 @@ while no Patina window has the focus, and not at all while all windows are
 minimised. On Wayland Patina only learns of minimising through its own
 minimise button; minimised by the desktop it keeps the 5 s pace. A source that
 answers slowly twice (for example the fill of a mount on a hanging network file
-system) is left out until the meter is switched off and on again.
+system, which is given up after 1 s) is left out until the meter is switched off
+and on again.
 
 ## Extras
 

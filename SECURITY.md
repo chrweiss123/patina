@@ -266,8 +266,14 @@ See also the [Security](README.md#security) section of the README.
   its last argument, never through a shell.
 - **Updates.** The updater installs only packages with a valid signature from
   the release key, bound to the release. It runs `pkexec`, `apt`, `dnf`,
-  `rpm`, `dpkg` and `pacman` by absolute path. The Arch package is checked
-  with minisign by Patina, not with a pacman key, before `pkexec pacman -U`.
+  `rpm`, `dpkg` and `pacman` by absolute path. Root never installs a file
+  from your cache folder: `pkexec` runs the installed `/usr/bin/patina
+  --root-install` with fixed arguments, which opens the package and its
+  signature without following links (refusing a folder others can write to),
+  checks signature, release (no downgrade), file name and format again on its
+  own copy in a fresh root-owned folder and installs that copy; its errors
+  name nothing it found. The Arch package is checked with minisign, not with a
+  pacman key.
   Installed from the package repository, Patina only shows a notice; finding
   that out reads only file names and configuration files of apt, dnf and
   pacman and starts nothing. "Check for updates now" makes the same single

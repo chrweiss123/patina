@@ -31,6 +31,9 @@ nothing is fetched from the network.
 - Broadcast counts agree everywhere: the title bar, the input line and the broadcast menu count the panes the next input reaches. "Broadcast · 3 of 4" and "Send to 4 of 5 panes" only show when some panes are left out or ended, else "Broadcast · 5" and "Send to 5 panes"; "1 pane" instead of "1 panes".
 - With the shell integration the output comparison of the broadcast input line takes a command's end from the shell's marks: such panes are done 0.2 s after the end instead of after 1.5 s of quiet.
 - Texts cut with "…" (plugin texts, the VPN item, notices) no longer keep a blank before it.
+- The self-update of the .deb, .rpm and Arch package now asks for the system password to run `/usr/bin/patina` instead of apt, dnf or pacman: as root it reads the downloaded package once, checks signature, release and format again and installs exactly that copy (see Security).
+- The live-host question also checks the text after a `#` that starts a word, since zsh does not treat it as a comment by default; a commented-out dangerous command can now ask.
+- Line breaks of a paste that uses carriage returns only count as lines in the "Paste N lines into M panes?" question.
 
 ### Fixed
 
@@ -47,6 +50,16 @@ nothing is fetched from the network.
 - Recalling a command from the broadcast history while a question is open now says "Answer the open question first." instead of doing nothing.
 - The token status on the Plugins page no longer shows an old state when the keyring answers late.
 - A saved broadcast selection with a host written as `[fe00::1].` reads back the same.
+- Resetting a shortcut no longer crashes Patina when two or more actions hold each other's default keys (for example Copy and Paste swapped in `config.toml`).
+- The snippet and profile pages save a pending edit to the right entry when the list changes from outside meanwhile (another window, an import); an outside change is no longer undone by a pending edit on the meter and hosts pages either, and an edited broadcast selection that disappears takes its form along.
+- Theme files: a file rejected for a duplicate name no longer blocks a later file with the same id.
+- A grant change made while the plugins reload is no longer lost, a reply from before a reload no longer reaches the reloaded plugin, a removed plugin's folder is not created again by a late grant change, and a second Patina no longer deletes the folder of a plugin install running in another one. A command request with a large screen and selection is cut to fit instead of failing.
+- The meter's Top CPU list starts fresh when the card opens again, and a hanging network mount no longer freezes the meter (its fill is read with a time limit and shows "–").
+- A second import with plugins no longer drops the plugins of an import still being reviewed.
+- `true | ssh host` and other pipelines ending in ssh (also in a nested shell) count as ssh for images, notifications and the live-host guard.
+- "Save output to file" over 10 MB only mentions the 10 MB cut after the file was written; quitting right after a save waits up to 5 s for it, and a failed save leaves no partial file.
+- A Sixel image ended by a bare ESC no longer splits a synchronized update.
+- No leftover temporary file when writing the shell-integration files fails.
 
 ### Security
 
@@ -55,6 +68,10 @@ nothing is fetched from the network.
 - "Run again" takes the command from the screen (never from a sequence's payload), without control characters, one line only, only into its own pane and never with Enter.
 - Saved command output and saved scrollback: mode 600 in the checked recording folder (a real folder of yours, set to 700), never written over an existing file or through a link.
 - "Open scrollback in a new pane": the temporary copy has mode 600 in a private folder (`$XDG_RUNTIME_DIR/patina/scrollback`, else the state folder; owner and mode checked, no link). It is deleted when the pane closes (after at most 60 seconds when the editor returns at once, such as `code` without `--wait`), when Patina quits (also on SIGTERM or SIGHUP) and, left by a crashed Patina, at the next start. `$EDITOR` or `less` is started directly with the file as its last argument, never through a shell; `$EDITOR` is split into words without any expansion.
+- Self-update: root no longer installs a file from your cache folder. `pkexec` runs the installed `/usr/bin/patina --root-install` with fixed arguments; it opens the files without following links (and refuses a folder others can write to), checks signature, release (no downgrade), file name and format on its own copy in a fresh root-owned folder and runs apt, dnf or pacman by absolute path on that copy. Its error texts name nothing it found.
+- A program in the terminal can no longer make Patina use unbounded memory: answers to its questions (also colour and size questions) are dropped while more than 256 KiB of input waits for it, title floods keep only the latest title, and an OSC string is cut after 16 KiB without blocking input.
+- The live-host guard checks a paste after the control characters that are never sent are removed, and its question shows invisible formatting and bidi characters as "�". Theme notices drop such characters too.
+- An imported plugin only counts as signed when its signature verifies; one whose signature fails is left out of the import.
 
 ## [0.9.0] - 2026-12-24
 
