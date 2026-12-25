@@ -72,6 +72,8 @@ pub enum InstallKind {
     /// The Patina package repository is set up for the package manager, which updates Patina
     /// from there: hint only.
     Repo(RepoTool),
+    /// The system policy says the administrator installs updates (`mode = "notice"`): hint only.
+    Managed,
 }
 
 /// The package manager that updates Patina from the Patina package repository.
@@ -126,6 +128,9 @@ impl Available {
                 "Installed from the Patina repository: update with pacman, e.g. sudo pacman -Syu",
             )
             .to_owned(),
+            InstallKind::Managed => {
+                tr("Your administrator installs updates of Patina (system policy).").to_owned()
+            }
             _ => fill(
                 tr("Download the new package from {url}"),
                 &[("url", RELEASES_URL)],
@@ -134,9 +139,19 @@ impl Available {
     }
 }
 
-/// Is the update check active? Off in debug builds and with `PATINA_NO_UPDATE=1`.
+/// Is the update check active? Off in debug builds, with `PATINA_NO_UPDATE=1` and when the
+/// system policy says `mode = "off"`.
 pub fn enabled() -> bool {
-    !cfg!(debug_assertions) && std::env::var("PATINA_NO_UPDATE").map_or(true, |v| v != "1")
+    enabled_with(
+        cfg!(debug_assertions),
+        std::env::var("PATINA_NO_UPDATE").ok().as_deref(),
+        crate::policy::current(),
+    )
+}
+
+/// [`enabled`] for a build (`debug`), the value of `PATINA_NO_UPDATE` and a policy.
+fn enabled_with(debug: bool, no_update: Option<&str>, policy: &crate::policy::Policy) -> bool {
+    !debug && no_update != Some("1") && policy.update_checks_allowed()
 }
 
 /// Checks for a newer version at startup and every 24 hours after that.
@@ -186,7 +201,22 @@ pub fn check() -> Result<Option<Available>, String> {
     let agent = agent(true, QUERY_TIMEOUTS);
     let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
     let json = String::from_utf8(json).map_err(|_| tr("Response is not text").to_owned())?;
-    parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())
+    let found = parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())?;
+    Ok(found.map(|available| managed_by(available, crate::policy::current())))
+}
+
+/// `available` as the system policy lets Patina offer it: when the administrator installs
+/// updates, it is a hint without a package.
+fn managed_by(available: Available, policy: &crate::policy::Policy) -> Available {
+    if policy.updater_notice_only() {
+        Available {
+            kind: InstallKind::Managed,
+            asset: None,
+            ..available
+        }
+    } else {
+        available
+    }
 }
 
 #[derive(Deserialize)]
@@ -230,7 +260,9 @@ fn parse_release(
     }
 
     let asset = match kind {
-        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => None,
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) | InstallKind::Managed => {
+            None
+        }
         InstallKind::Deb | InstallKind::Rpm | InstallKind::Pacman | InstallKind::AppImage(_) => {
             // Every file of a release carries the same signed comment, so the
             // signature alone does not tell the packages apart: the name must
@@ -308,7 +340,9 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
             .strip_prefix(&format!("patina-{version}-"))
             .and_then(|rest| rest.strip_suffix("-x86_64.pkg.tar.zst"))
             .is_some_and(crate::cleantext::is_digits),
-        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => false,
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) | InstallKind::Managed => {
+            false
+        }
     }
 }
 
@@ -474,7 +508,8 @@ fn repo_tool(root: &Path, kind: &InstallKind) -> Option<RepoTool> {
         InstallKind::AppImage(_)
         | InstallKind::Arch
         | InstallKind::Manual
-        | InstallKind::Repo(_) => return None,
+        | InstallKind::Repo(_)
+        | InstallKind::Managed => return None,
     };
     set_up.then_some(tool)
 }
@@ -758,6 +793,9 @@ fn download_verified(
 /// Downloads, verifies and installs. Running shells are left untouched; the new
 /// version only takes effect after a restart.
 pub fn install(available: &Available) -> Result<(), String> {
+    if crate::policy::current().updater_notice_only() {
+        return Err(tr("The system policy does not allow installing updates.").to_owned());
+    }
     let asset = available
         .asset
         .as_ref()
@@ -793,7 +831,9 @@ fn check_format(kind: &InstallKind, data: &[u8]) -> Result<(), String> {
         InstallKind::Rpm => data.starts_with(b"\xed\xab\xee\xdb"),
         // A zstd frame (the compressed tar of a pacman package).
         InstallKind::Pacman => data.starts_with(b"\x28\xb5\x2f\xfd"),
-        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => false,
+        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) | InstallKind::Managed => {
+            false
+        }
     };
     if ok {
         Ok(())
@@ -989,6 +1029,12 @@ fn all_found(programs: &[&str]) -> Result<(), String> {
 pub fn root_install_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
     if args.next()?.as_os_str() != OsStr::new(ROOT_INSTALL) {
         return None;
+    }
+    // The system policy (read as root, with the same trust check) may leave installing to the
+    // administrator: then nothing is read or installed.
+    if crate::policy::current().updater_notice_only() {
+        eprintln!("patina: the system policy does not allow installing updates");
+        return Some(1);
     }
     let Ok([kind, tag, package, signature]) = <[OsString; 4]>::try_from(args.collect::<Vec<_>>())
     else {
@@ -2188,5 +2234,92 @@ mod tests {
     #[test]
     fn updates_are_off_in_debug_builds() {
         assert!(!enabled());
+    }
+
+    fn notice_only() -> crate::policy::Policy {
+        crate::policy::Policy {
+            updates: crate::policy::Updates::Notice,
+            ..crate::policy::Policy::unrestricted()
+        }
+    }
+
+    fn deb_offer() -> Available {
+        Available {
+            tag: "v999.0.0".into(),
+            version: "999.0.0".into(),
+            kind: InstallKind::Deb,
+            asset: Some(Asset {
+                name: "patina_999.0.0_amd64.deb".into(),
+                url: "https://example.invalid/patina_999.0.0_amd64.deb".into(),
+                signature_url: "https://example.invalid/patina_999.0.0_amd64.deb.minisig".into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn the_policy_can_turn_update_checks_off() {
+        use crate::policy::{Policy, Updates};
+        let open = Policy::unrestricted();
+        let off = Policy {
+            updates: Updates::Off,
+            ..Policy::unrestricted()
+        };
+        assert!(enabled_with(false, None, &open));
+        assert!(enabled_with(false, Some("0"), &open));
+        assert!(!enabled_with(false, Some("1"), &open));
+        assert!(!enabled_with(true, None, &open));
+        assert!(!enabled_with(false, None, &off));
+        assert!(enabled_with(false, None, &notice_only()));
+    }
+
+    #[test]
+    fn notice_only_offers_no_package() {
+        let managed = managed_by(deb_offer(), &notice_only());
+        assert!(!managed.installable());
+        assert_eq!(managed.kind, InstallKind::Managed);
+        assert_eq!(managed.version, "999.0.0");
+        assert_eq!(
+            managed.manual_hint(),
+            "Your administrator installs updates of Patina (system policy)."
+        );
+        assert_eq!(
+            managed_by(deb_offer(), &crate::policy::Policy::unrestricted()),
+            deb_offer()
+        );
+        assert!(!package_name_matches(
+            &InstallKind::Managed,
+            "patina_999.0.0_amd64.deb",
+            "999.0.0"
+        ));
+        assert!(check_format(&InstallKind::Managed, b"!<arch>\ndebian-binary").is_err());
+    }
+
+    #[test]
+    fn install_refuses_under_notice_only() {
+        crate::policy::set_policy_for_test(notice_only());
+        // Refused before any request is made (the server does not exist).
+        assert_eq!(
+            install(&deb_offer()),
+            Err("The system policy does not allow installing updates.".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_root_step_refuses_under_notice_only() {
+        crate::policy::set_policy_for_test(notice_only());
+        let args = [
+            ROOT_INSTALL,
+            "deb",
+            "v999.0.0",
+            "/nonexistent/patina_999.0.0_amd64.deb",
+            "/nonexistent/patina_999.0.0_amd64.deb.minisig",
+        ]
+        .map(OsString::from);
+        assert_eq!(root_install_from_args(args.into_iter()), Some(1));
+        // Any other command line is still not the install step.
+        assert_eq!(
+            root_install_from_args([OsString::from("--version")].into_iter()),
+            None
+        );
     }
 }

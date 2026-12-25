@@ -82,6 +82,7 @@ mod patina {
     pub mod panename;
     pub mod picker;
     pub mod plugin;
+    pub mod policy;
     pub mod portal;
     pub mod profile_menu;
     pub mod profiles;
@@ -144,7 +145,9 @@ mod stream;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use export::export_file;
-pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};
+pub use files::{
+    config_toml, hosts_toml, layouts_toml, policy_toml, session_json, snippets_toml, theme_file,
+};
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use plugin_files::{plugin_archive, plugin_fetch, plugin_manifest, plugin_output};

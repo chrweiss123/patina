@@ -225,3 +225,8 @@ fn export_file() {
 fn plugin_fetch() {
     run("plugin_fetch", patina_fuzz::plugin_fetch);
 }
+
+#[test]
+fn policy() {
+    run("policy", patina_fuzz::policy_toml);
+}

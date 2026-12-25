@@ -82,6 +82,7 @@ mod plugin;
 mod plugin_app;
 mod plugin_net;
 mod plugin_rt;
+mod policy;
 mod portal;
 mod profile_menu;
 mod profiles;
@@ -326,6 +327,8 @@ fn main() -> iced::Result {
             (toggle, new_instance || no_plugins, no_plugins)
         }
     };
+    // The system policy is read once, before anything it limits starts.
+    policy::init();
     // The settings decide whether a running Patina takes this start, and the interface scale.
     let early = config::config_path().map(|path| config::load_from(&path).settings);
     // A second start hands its request to the running Patina before it writes anything (log,
@@ -1185,6 +1188,10 @@ impl App {
             Self::build_as(None, config_path, report, state_file, restore, serving);
         app._session_lock = session_lock;
         app.config_notices = config_notices;
+        log::info!("{}", policy::log_line());
+        for notice in policy::notices() {
+            app.add_notice(notice);
+        }
         #[cfg(debug_assertions)]
         let (app, task) = app.debug_group(task);
         #[cfg(debug_assertions)]

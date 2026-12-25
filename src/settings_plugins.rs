@@ -257,6 +257,8 @@ pub enum Off {
     SafeMode,
     /// The switch "Plugins" is off.
     Setting,
+    /// The system policy does not allow plugins (`[plugins] enabled = false`).
+    Policy,
 }
 
 /// What the page shows, filled in by the application.
