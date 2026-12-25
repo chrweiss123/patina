@@ -2821,11 +2821,11 @@ impl App {
                 let palette = scheme.map_or_else(colors::palette, colors::palette_of);
                 let answer =
                     color_answer(palette, index, pane.session.term.lock().colors(), &*format);
-                pane.session.write(answer.into_bytes());
+                pane.session.write_question_answer(answer.into_bytes());
             }
             TermEvent::TextAreaSizeRequest(format) => {
                 pane.session
-                    .write(format(pane.session.window_size()).into_bytes());
+                    .write_question_answer(format(pane.session.window_size()).into_bytes());
             }
             TermEvent::Wakeup | TermEvent::Exit(_) | TermEvent::Bell => {}
         }
