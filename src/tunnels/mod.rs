@@ -222,6 +222,12 @@ pub enum Problem {
     BadValue(String),
     /// A key Patina does not know (perhaps from a newer version).
     UnknownKey(String),
+    /// A line inside the tunnel could not be read (kept as [`BROKEN_LINE`] in `extra`, so the
+    /// tunnel stays refused after a save, until the file is fixed).
+    BrokenLine,
+    /// An IPv6 address as a jump host other than the last (ssh passes those through a shell,
+    /// where the brackets are a pattern).
+    Ipv6Jump(String),
 }
 
 impl Problem {
@@ -281,6 +287,14 @@ impl Problem {
                 tr("Unknown setting “{key}” (perhaps from a newer Patina)."),
                 &[("key", &shown(key))],
             ),
+            Problem::BrokenLine => {
+                tr("A line of this tunnel in tunnels.toml could not be read. Fix the file.")
+                    .to_owned()
+            }
+            Problem::Ipv6Jump(hop) => fill(
+                tr("An IPv6 address works only as the last jump host: {host}. Use a name from ~/.ssh/config for the others."),
+                &[("host", &shown(hop))],
+            ),
         }
     }
 }
@@ -302,7 +316,7 @@ impl Warning {
         let shown = |text: &str| printable_max(text, SHOWN_CHARS);
         match (self, tunnel.kind) {
             (Warning::NotLoopback, Kind::Remote) => tr(
-                "Others on the ssh host can reach this port if its server allows it (GatewayPorts). Keep 127.0.0.1 unless you need that.",
+                "Others who can reach the ssh host can reach this port if its server allows it (GatewayPorts).",
             )
             .to_owned(),
             (Warning::NotLoopback, _) => tr(
@@ -318,7 +332,7 @@ impl Warning {
             )
             .to_owned(),
             (Warning::Remote, _) => fill(
-                tr("A remote tunnel opens a way from {host} into this computer. Anyone who can reach port {port} there reaches {target}:{tport} here. Use it only with hosts you trust."),
+                tr("A remote tunnel opens a way from {host} into this computer. Anyone who can reach port {port} there reaches {target}:{tport} here. If the server has GatewayPorts yes, the port is open to everyone who can reach the ssh host, whatever listen address you choose. Use it only with hosts you trust."),
                 &[
                     ("host", &shown(&tunnel.host)),
                     ("port", &tunnel.listen.to_string()),
@@ -435,6 +449,10 @@ impl Hop {
     }
 }
 
+/// The key under which a line of a tunnel that could not be read is kept in `extra` (never one
+/// of [`KEYS`]).
+pub const BROKEN_LINE: &str = "broken_line";
+
 /// The keys of a `[[tunnel]]`.
 pub const KEYS: [&str; 10] = [
     "name",
@@ -467,6 +485,7 @@ fn extra_problem(key: &str) -> Problem {
     match key {
         "kind" => Problem::BadKind,
         "ssh_port" | "listen" | "target_port" => Problem::BadPort,
+        BROKEN_LINE => Problem::BrokenLine,
         _ if KEYS.contains(&key) => Problem::BadValue(key.to_owned()),
         _ => Problem::UnknownKey(key.to_owned()),
     }
@@ -495,6 +514,15 @@ pub fn check(tunnel: &Tunnel) -> Result<Vec<Warning>, Problem> {
     }
     if let Some(hop) = tunnel.jump.iter().find(|hop| parse_hop(hop).is_none()) {
         return Err(Problem::BadJump(hop.clone()));
+    }
+    // ssh runs every jump host but the last through a shell (ProxyCommand), where an IPv6
+    // address in brackets is a pattern.
+    let before_last = tunnel.jump.len().saturating_sub(1);
+    if let Some(hop) = tunnel.jump[..before_last]
+        .iter()
+        .find(|hop| parse_hop(hop).is_some_and(|hop| hop.host.parse::<Ipv6Addr>().is_ok()))
+    {
+        return Err(Problem::Ipv6Jump(hop.clone()));
     }
     let Some(bind) = parse_bind(&tunnel.bind) else {
         return Err(Problem::BadBind(tunnel.bind.clone()));
@@ -815,6 +843,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_ipv6_jump_host_works_only_as_the_last_one() {
+        let with = |jump: &[&str]| Tunnel {
+            jump: jump.iter().map(|hop| (*hop).to_owned()).collect(),
+            ..local("j")
+        };
+        assert_eq!(
+            check(&with(&["[2001:db8::1]:22", "bastion"])),
+            Err(Problem::Ipv6Jump("[2001:db8::1]:22".into()))
+        );
+        assert_eq!(
+            check(&with(&["ops@[::1]", "a", "b"])),
+            Err(Problem::Ipv6Jump("ops@[::1]".into()))
+        );
+        assert!(check(&with(&["bastion", "[2001:db8::1]"])).is_ok());
+        assert!(check(&with(&["[::1]"])).is_ok());
+        assert!(check(&with(&["a", "10.0.0.1:2222", "[::1]:22"])).is_ok());
+        assert_eq!(
+            check(&Tunnel {
+                extra: vec![(BROKEN_LINE.to_owned(), Value::Str(String::from("jump = [")))],
+                ..local("b")
+            }),
+            Err(Problem::BrokenLine)
+        );
+        assert!(!KEYS.contains(&BROKEN_LINE));
+    }
+
+    #[test]
     fn every_problem_has_a_message() {
         for problem in [
             Problem::NoName,
@@ -834,6 +889,8 @@ pub(crate) mod tests {
             Problem::BadTarget("t".into()),
             Problem::BadValue("k".into()),
             Problem::UnknownKey("k".into()),
+            Problem::BrokenLine,
+            Problem::Ipv6Jump("[::1]".into()),
         ] {
             let text = problem.message();
             assert!(!text.is_empty() && !text.contains('\x1b'), "{problem:?}");

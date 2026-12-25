@@ -410,6 +410,8 @@ impl App {
         match added {
             Ok(id) => {
                 let repos = &mut self.plugins.repos;
+                // A list left from a removed repository of the same name is not this one's.
+                repos.indexes.remove(&id);
                 repos.states.insert(id, RepoState::NotFetched);
                 repos.probe = None;
                 repos.error = None;
@@ -421,7 +423,9 @@ impl App {
 
     /// Removes a repository of the user's and its cached list; its plugins stay installed.
     pub(super) fn repo_remove(&mut self, id: &str) {
-        if !self.plugins.repos.ready() {
+        // A running fetch (also the daily check) would write the list of the removed repository
+        // back; the page offers Remove again when it is done.
+        if !self.plugins.repos.ready() || self.plugins.repos.fetching {
             return;
         }
         let repos = &mut self.plugins.repos;
@@ -553,6 +557,11 @@ impl App {
             .entries
             .iter()
             .find(|entry| entry.name == installed.name())?;
+        // Only an update signed with the installed plugin's key (as the download insists): a
+        // repository added again under the same name may list another publisher's plugin.
+        if installed.key.as_deref() != Some(entry.key.as_str()) {
+            return None;
+        }
         match repo::offer(entry, Some(&installed.manifest.version)) {
             repo::Offer::Update { .. } => Some(entry.version.clone()),
             _ => None,
@@ -846,9 +855,10 @@ mod tests {
         assert_eq!(diff.added, [Right::Network]);
         assert_eq!(diff.added_hosts, ["alarms.example.com"]);
         assert!(diff.needs_attention());
-        // The right it had stays on, the new sensitive one and its server start off.
+        // The right it had stays on, the one revoked for it (status) stays off, the new
+        // sensitive one and its server start off.
         assert!(shown.defaults.contains(&Right::RuleEvents));
-        assert!(shown.defaults.contains(&Right::Status));
+        assert!(!shown.defaults.contains(&Right::Status));
         assert!(!shown.defaults.contains(&Right::Network));
         assert!(shown.default_hosts.is_empty());
         // A plugin file that is not the list's is refused (and said where it was asked for).
@@ -867,6 +877,25 @@ mod tests {
         let shown = snapshot(&app);
         assert!(shown.review.is_none() && shown.review_error.is_none());
         assert!(shown.repo_error.is_some());
+    }
+
+    #[test]
+    fn an_update_is_offered_only_when_signed_with_the_installed_plugins_key() {
+        let Setup {
+            mut app, net, key, ..
+        } = setup();
+        net.serve(
+            TEAM,
+            &test_repo(&key, "Team", 1000, &[(V2, fixtures::WASM)]),
+        );
+        fetch(&mut app);
+        assert_eq!(snapshot(&app).rows[0].update.as_deref(), Some("0.2.0"));
+        // The installed plugin is another publisher's (a repository added again under the same
+        // name lists a plugin of the same name): no offer.
+        app.plugins.list[0].installed.key = Some(TestKey::new(8).key_line());
+        assert_eq!(snapshot(&app).rows[0].update, None);
+        app.plugins.list[0].installed.key = None;
+        assert_eq!(snapshot(&app).rows[0].update, None);
     }
 
     #[test]
@@ -942,6 +971,11 @@ mod tests {
             snapshot(&app).repo_error,
             Some(RepoError::UrlTaken.message())
         );
+        // Not while a fetch runs (the daily check may have started after the question).
+        app.plugins.repos.fetching = true;
+        let _ = app.plugin_request(Request::RemoveRepo("new".into()));
+        assert!(snapshot(&app).repos.iter().any(|repo| repo.id == "new"));
+        app.plugins.repos.fetching = false;
         let _ = app.plugin_request(Request::RemoveRepo("new".into()));
         assert!(!snapshot(&app).repos.iter().any(|repo| repo.id == "new"));
         assert!(snapshot(&app).repo_error.is_none());

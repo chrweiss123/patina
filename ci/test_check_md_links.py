@@ -72,6 +72,32 @@ class Links(unittest.TestCase):
         self.assertEqual(len(out.strip().split("\n")), 7, out)
         self.assertIn("7 broken link(s)", err)
 
+    def test_wrapped_and_single_quoted_links_are_checked(self):
+        readme = self.write("README.md", "\n".join([
+            "# Title",
+            "",
+            "Some text with [the",
+            "page](docs/gone.md) that wraps.",
+            "",
+            "<a href='docs/missing.md'>x</a> <img src='assets/logo.png'>",
+            "",
+            "[a",
+            "",
+            "](docs/apart.md) is no link: a blank line ends the paragraph.",
+            "```",
+            "[in",
+            "```",
+            "code](docs/fenced.md)",
+        ]))
+        code, out, _ = run([readme])
+        self.assertEqual(code, 1)
+        self.assertIn(":3: 'docs/gone.md'", out)
+        self.assertIn(":6: 'docs/missing.md'", out)
+        self.assertNotIn("logo.png", out)
+        self.assertNotIn("apart.md", out)
+        self.assertNotIn("fenced.md", out)
+        self.assertEqual(len(out.strip().split("\n")), 2, out)
+
     def test_slugs_follow_github(self):
         self.assertEqual(check_md_links.slug("System policy (administrators)"),
                          "system-policy-administrators")

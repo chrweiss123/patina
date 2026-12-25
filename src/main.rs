@@ -737,6 +737,9 @@ struct Win {
     meter_items: Vec<meter::Item>,
     /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
     plugin_hint: Option<plugin_app::Hint>,
+    /// The pills of the header the tab strip makes room for: the one of automatic rules and
+    /// the one of the SSH tunnels (kept in step by `App::sync_header_pills`).
+    header_pills: (Option<bool>, Option<titlebar::TunnelPill>),
     /// The meter's detail card is open in this window.
     meter_card: bool,
     /// Minimised by its own button (or as the window system said) until it gets the focus
@@ -2482,8 +2485,15 @@ impl App {
     fn close_tab(&mut self, index: usize) -> Task<Message> {
         // The last tab of the last window ends Patina: running SSH tunnels stop too (asked once).
         if self.w.tabs.len() <= 1 && self.parked.is_empty() {
-            let id = self.w.tabs[index].id;
-            if let Some(task) = self.tunnel_quit_guard(vec![id]) {
+            let tab = &self.w.tabs[index];
+            let id = tab.id;
+            // Its shell ended already (only consoles may be left): Cancel gives it a new one.
+            let ended = tab
+                .panes
+                .iter()
+                .all(|(_, pane)| pane.is_tunnel() || pane.session.exit().is_some());
+            let ended = if ended { vec![id] } else { Vec::new() };
+            if let Some(task) = self.tunnel_quit_guard(vec![id], ended) {
                 return task;
             }
         }
@@ -2644,10 +2654,12 @@ impl App {
         self.make_acting(target);
         focus::set_window(self.w.key.0);
         let acting = self.w.key;
+        self.sync_header_pills();
         // What the work started now answers belongs to this window, whichever is current then.
         let task = self
             .update_acting(message)
             .map(move |message| windows::for_window(acting, message));
+        self.sync_header_pills();
         // Between messages the current window is the acting one.
         let current = self.current;
         self.make_acting(current);
@@ -5533,7 +5545,13 @@ impl App {
         let canvas: Element<'_, Message> = match tunnel {
             Some((name, phase)) => column![
                 canvas,
-                tunnel_list::pane_bar(name, phase, bar_width).map(Message::Tunnel)
+                tunnel_list::pane_bar(
+                    name,
+                    phase,
+                    self.settings.tunnels.get(name).is_none(),
+                    bar_width
+                )
+                .map(Message::Tunnel)
             ]
             .spacing(theme::dim::space_s())
             .into(),
@@ -6853,6 +6871,9 @@ impl App {
             .map(|id| self.restart_shell(*id))
             .collect();
         tasks.push(self.close_tabs_now(closing));
+        // The answer was for this close only: if Patina did not end with it (another window
+        // came meanwhile), a later quit asks again.
+        self.tunnels.quit_confirmed = false;
         // A pane of a tab with others (it may have ended meanwhile: then it is gone already).
         if let (tabmenu::CloseMsg::Confirm, Some(id)) = (answer, pending.pane) {
             if let Some((index, handle)) = self.locate(id) {
@@ -8943,7 +8964,8 @@ impl App {
 impl App {
     /// Whether the pane's output can be recorded: its process runs.
     fn can_record(pane: &Pane) -> bool {
-        pane.session.can_record() && pane.status.is_running()
+        // Never the console of an SSH tunnel (it is hidden and dropped without a stop).
+        pane.session.can_record() && pane.status.is_running() && !pane.is_tunnel()
     }
 
     /// Changes something about a pane that may add or remove its header row (the REC pill),

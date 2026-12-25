@@ -217,31 +217,10 @@ pub enum Locked {
     /// Rules: accepting rules that plugins suggest.
     PluginRules,
     /// Plugins: plugin repositories at all (and fetching them).
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "the plugin settings page uses it; it comes in a later commit"
-        )
-    )]
     Repos,
     /// Plugins: the switch of the official repository.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "the plugin settings page uses it; it comes in a later commit"
-        )
-    )]
     OfficialRepo,
     /// Plugins: adding repositories of one's own.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "the plugin settings page uses it; it comes in a later commit"
-        )
-    )]
     UserRepos,
     // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).

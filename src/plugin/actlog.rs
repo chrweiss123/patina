@@ -388,13 +388,6 @@ pub fn record_now(
 /// Records a request to the plugin repository `repo` (its id), stamped now: what was fetched
 /// from which server, the status and the size; a refused one (`Outcome::Refused`) was never
 /// made.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the repository client uses it; it comes in a later commit"
-    )
-)]
 pub fn record_repo(
     log: &Shared,
     repo: &str,

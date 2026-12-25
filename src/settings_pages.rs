@@ -829,7 +829,7 @@ fn dropdown_rows(dropdown: &crate::config::Dropdown, wayland: bool) -> Vec<Eleme
     );
     let placed_by_desktop = wayland.then(|| tr("On Wayland the desktop decides this.").to_owned());
     vec![
-        overlay::hint(tr("patina --toggle shows and hides it; in GNOME give that command a keyboard shortcut (see docs/windows.md). On GNOME (Wayland) it opens as a normal window of this size where the desktop puts it; Super+Up or Alt+Space (Always on Top) help.")),
+        overlay::hint(tr("patina --toggle shows and hides it; in GNOME add a custom keyboard shortcut for that command (Settings → Keyboard). On GNOME (Wayland) it opens as a normal window of this size where the desktop puts it; Super+Up or Alt+Space (Always on Top) help.")),
         setting(
             tr("Height").to_owned(),
             None,

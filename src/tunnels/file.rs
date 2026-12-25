@@ -13,7 +13,13 @@ use std::path::{Path, PathBuf};
 use crate::config::{self, Line, Value};
 use crate::i18n::{fill, tr};
 
-use super::{check_set, Kind, Tunnel, TunnelSet, DEFAULT_BIND, MAX_FILE_BYTES, MAX_TUNNELS};
+use super::{
+    check_set, Kind, Tunnel, TunnelSet, BROKEN_LINE, DEFAULT_BIND, MAX_FILE_BYTES, MAX_TUNNELS,
+};
+use crate::hosts::printable_max;
+
+/// The most characters of a broken line kept in the file.
+const MAX_BROKEN_CHARS: usize = 200;
 
 /// The comment lines at the top of the file as Patina writes it.
 const HEADER: &str =
@@ -143,7 +149,19 @@ pub fn parse(text: &str) -> Parsed {
                 section = Section::Skip;
                 parsed.report.syntax_errors += 1;
             }
-            None | Some(Line::ArrayStart(..)) => parsed.report.syntax_errors += 1,
+            None | Some(Line::ArrayStart(..)) => {
+                parsed.report.syntax_errors += 1;
+                // A broken line inside a tunnel refuses the whole tunnel (a lost `jump` would
+                // go around the jump host): it is kept in `extra`, written back by every save.
+                if section == Section::Tunnel {
+                    if let Some(reading) = reading.as_mut() {
+                        reading.tunnel.extra.push((
+                            BROKEN_LINE.to_owned(),
+                            Value::Str(printable_max(line.trim(), MAX_BROKEN_CHARS)),
+                        ));
+                    }
+                }
+            }
             Some(Line::Blank) => {}
             Some(Line::Table(_)) => {
                 finish(&mut reading, &mut parsed);
@@ -506,6 +524,40 @@ mod tests {
         assert_eq!(names, ["A", "B"]);
         assert!(parsed.lossy());
         assert!(parsed.report.syntax_errors >= 2, "{:?}", parsed.report);
+        // A broken line inside a tunnel refuses the whole tunnel (its jump host is lost), also
+        // after it is written back and read again.
+        assert_eq!(
+            parsed.set.list[0].problem,
+            Some(super::super::Problem::BrokenLine)
+        );
+        assert_eq!(parsed.set.list[1].problem, None);
+        let again = parse(&serialize_capped(&parsed.set).0);
+        assert_eq!(
+            again.set.list[0].problem,
+            Some(super::super::Problem::BrokenLine)
+        );
+        assert_eq!(again.set.list[1].problem, None);
+        assert!(!again.lossy(), "{:?}", again.report);
+        // A broken user or port line too, and two broken lines.
+        for broken in [
+            "user = \"ops",
+            "ssh_port = 22x",
+            "user = \"a\nssh_port = 2x2",
+        ] {
+            let parsed = parse(&format!(
+                "[[tunnel]]\nname = \"A\"\nkind = \"socks\"\nhost = \"h\"\nlisten = 1080\n{broken}\n"
+            ));
+            assert_eq!(
+                parsed.set.list[0].problem,
+                Some(super::super::Problem::BrokenLine),
+                "{broken}"
+            );
+            let again = parse(&serialize_capped(&parsed.set).0);
+            assert_eq!(
+                again.set.list[0].problem,
+                Some(super::super::Problem::BrokenLine)
+            );
+        }
     }
 
     #[test]

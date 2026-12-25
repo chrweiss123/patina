@@ -22,7 +22,8 @@ use super::{is_loopback, Kind};
 pub struct TunnelRules {
     pub enabled: bool,
     pub kinds: BTreeSet<Kind>,
-    /// Listen on loopback addresses only (here, and for remote tunnels on the ssh host).
+    /// Ask only for loopback listen addresses. For a remote tunnel the ssh server decides in the
+    /// end (with `GatewayPorts yes` it listens on all its addresses anyway).
     pub loopback_only: bool,
 }
 

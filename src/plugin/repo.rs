@@ -17,11 +17,6 @@
 //!
 //! Plain Rust without I/O (compiled in the fuzz crate too): the formats, their checks and the
 //! comparisons. The network and the files on disk are in `repo_client.rs`.
-#![allow(
-    dead_code,
-    reason = "the repository client and the plugin settings page use it; they come in later commits"
-)]
-
 use std::collections::BTreeSet;
 
 use super::manifest::{self, Manifest};
@@ -544,14 +539,6 @@ impl IndexEntry {
     pub fn powerful(&self) -> bool {
         super::powerful(&self.rights)
     }
-
-    /// Whether this Patina can install it (known rights, API, `min_patina`).
-    pub fn compatible(&self) -> bool {
-        !self.unknown_rights
-            && self.api <= manifest::API
-            && crate::updater::parse_version(&self.min_patina)
-                .is_some_and(|min| min <= running_version())
-    }
 }
 
 /// A list of plugins, checked.
@@ -1039,14 +1026,14 @@ pub fn rights_diff(old: &Manifest, new: &Manifest) -> RightsDiff {
     let old_hosts: Vec<String> = old.network.iter().map(HostEntry::id).collect();
     let new_hosts: Vec<String> = new.network.iter().map(HostEntry::id).collect();
     let mut added_secrets = match (&old.secret, &new.secret) {
-        (None, Some(spec)) => vec![spec.label.clone()],
+        (None, Some(spec)) => vec![spec.label_in(crate::i18n::language()).to_owned()],
         _ => Vec::new(),
     };
     let old_secret_keys: Vec<&str> = old.secret_settings().map(|(key, _)| key).collect();
     added_secrets.extend(
         new.secret_settings()
             .filter(|(key, _)| !old_secret_keys.contains(key))
-            .map(|(_, spec)| spec.label.clone()),
+            .map(|(_, spec)| spec.label_in(crate::i18n::language()).to_owned()),
     );
     // A field is its key and its type.
     let fields = |manifest: &Manifest| -> Vec<(String, std::mem::Discriminant<Kind>)> {
@@ -1580,7 +1567,7 @@ mod tests {
         assert_eq!(entry.size, bytes.len() as u64);
         assert_eq!(entry.sha256, sha256_hex(&bytes));
         assert_eq!(entry.key, key.key_line());
-        assert!(entry.compatible() && !entry.powerful());
+        assert!(offer(&entry, None) == Offer::Install && !entry.powerful());
         assert_eq!(entry.title_in(Lang::De), "Alarm-Feed");
         assert_eq!(entry.description_in(Lang::De), "Fetches alarms.");
         // Unsigned, not a plain version, a bad path.
@@ -1740,7 +1727,7 @@ mod tests {
         }))
         .unwrap();
         let entry = &index.entries[0];
-        assert!(entry.unknown_rights && !entry.compatible());
+        assert!(entry.unknown_rights);
         assert_eq!(offer(entry, None), Offer::NeedsNewer);
     }
 
@@ -1945,7 +1932,7 @@ mod tests {
             check_download(&future, &bytes),
             Err(RepoError::NeedsPatina("99.0.0".into()))
         );
-        assert!(!future.compatible());
+        assert_eq!(offer(&future, None), Offer::NeedsPatina("99.0.0".into()));
     }
 
     #[test]

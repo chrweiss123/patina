@@ -60,8 +60,9 @@ enabled = true
 # Example, no remote tunnels:  allowed_kinds = ["local", "socks"]
 allowed_kinds = ["local", "socks", "remote"]
 
-# true: tunnels listen only on a loopback address (127.0.0.1 or ::1): on this computer, and
-# for remote tunnels on the ssh host.
+# true: Patina asks only for a loopback listen address (127.0.0.1 or ::1). For remote tunnels
+# the ssh server decides in the end: with GatewayPorts yes it listens on all its addresses
+# anyway. To rule remote listeners out, leave "remote" out of allowed_kinds.
 loopback_only = false
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,

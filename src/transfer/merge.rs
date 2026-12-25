@@ -400,6 +400,22 @@ pub fn exported_rules(
     (kept, left_out.len())
 }
 
+/// The host a tunnel's host field names, however it is written: without `user@`, a `:port`,
+/// IPv6 brackets and a trailing dot, as `lists::note_key`.
+fn private_key(raw: &str) -> String {
+    let text = raw.trim();
+    let text = text.rsplit('@').next().unwrap_or(text);
+    let text = text.trim_end_matches('.');
+    let host = if text.parse::<std::net::Ipv6Addr>().is_ok() {
+        text
+    } else if let Some(inner) = text.strip_prefix('[') {
+        inner.split(']').next().unwrap_or(inner)
+    } else {
+        text.split(':').next().unwrap_or(text)
+    };
+    lists::note_key(host.trim_end_matches('.'))
+}
+
 /// The SSH tunnels an export holds: none whose ssh host, jump host or target is a host only
 /// lists marked "Only on this device" hold. Also how many are left out.
 pub fn exported_tunnels(
@@ -407,10 +423,15 @@ pub fn exported_tunnels(
     hosts: &HostsFile,
 ) -> (Vec<crate::tunnels::Tunnel>, usize) {
     let private = private_hosts(hosts);
-    let is_private = |host: &str| private.contains(&pattern_key(crate::tunnels::bare_host(host)));
+    // Whatever the field holds (also `user@`, `:port` or a value that is not valid), over-filtering
+    // is the safe direction.
+    let is_private = |host: &str| {
+        private.contains(&pattern_key(crate::tunnels::bare_host(host)))
+            || private.contains(&private_key(host))
+    };
     let jump_private = |jump: &str| match crate::tunnels::parse_hop(jump.trim()) {
         Some(hop) => is_private(&hop.host),
-        None => is_private(jump.rsplit('@').next().unwrap_or(jump)),
+        None => is_private(jump),
     };
     let (kept, left_out): (Vec<_>, Vec<_>) = list.iter().cloned().partition(|tunnel| {
         !is_private(&tunnel.host)
@@ -1036,6 +1057,23 @@ pub(crate) mod tests {
         let names: Vec<&str> = kept.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["shared", "also shared"]);
         assert_eq!(left_out, 3);
+        // Spelled with a user, a port, a trailing dot or as a value that is not valid: still
+        // left out.
+        for host in ["admin@lab1", "LAB1.", "lab1:22", "admin@lab1:22x", "[lab1]"] {
+            let mut tunnel = local("odd");
+            tunnel.host = host.into();
+            assert!(exported_tunnels(&[tunnel], &hosts).0.is_empty(), "{host}");
+            let mut tunnel = local("odd");
+            tunnel.target = Some(host.into());
+            assert!(exported_tunnels(&[tunnel], &hosts).0.is_empty(), "{host}");
+        }
+        for hop in ["lab1:0", "admin@lab1:22x", "x@LAB1."] {
+            let mut tunnel = local("odd");
+            tunnel.jump = vec![hop.into()];
+            assert!(exported_tunnels(&[tunnel], &hosts).0.is_empty(), "{hop}");
+        }
+        assert_eq!(private_key("2001:db8::5"), "2001:db8::5");
+        assert_eq!(private_key("ops@[2001:DB8::5]:22"), "2001:db8::5");
     }
 
     #[test]

@@ -14,7 +14,8 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
    are not a highlight already, cut to their first sentence (at most 8).
 5. Install / verify: the package commands for this version, the minisign check with the key
    in assets/minisign.pub and the setup of the package repositories.
-6. A link to the whole section in CHANGELOG.md at the tag, with the number of entries.
+6. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
+   whose tags hold no CHANGELOG.md), with the number of entries.
 
 A long first sentence is cut at a colon or semicolon, else at a comma or word with "…".
 Exit codes: 0 printed; 1 the changelog has no section for the version, or it has no entries;
@@ -34,6 +35,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBKEY_FILE = os.path.join(ROOT, "assets", "minisign.pub")
 # The first release with an Arch package (.pkg.tar.zst) among its files.
 ARCH_PACKAGE_SINCE = (0, 8, 0)
+# The first release whose tag holds CHANGELOG.md; older ones link to it on main.
+CHANGELOG_SINCE = (0, 6, 0)
 
 MAX_HIGHLIGHTS = 8
 AUTO_HIGHLIGHTS = 5
@@ -313,7 +316,8 @@ def notes(section, numbers, version, tag, pubkey):
     lines += install(numbers, version, pubkey) + [""]
     counts = ", ".join(f"{len(items)} {kind.lower()}" for kind, items in section.parts.items()
                        if kind != "Highlights")
-    link = f"https://github.com/{REPO}/blob/{tag}/CHANGELOG.md#{anchor(section.heading)}"
+    ref = tag if numbers >= CHANGELOG_SINCE else "main"
+    link = f"https://github.com/{REPO}/blob/{ref}/CHANGELOG.md#{anchor(section.heading)}"
     lines.append(f"**Full changelog** ({counts}): [CHANGELOG.md]({link})")
     return "\n".join(lines) + "\n"
 
