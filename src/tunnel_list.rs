@@ -258,7 +258,12 @@ fn detail_line<'a>(line: &str) -> Element<'a, Msg> {
         .into()
 }
 
-fn row_view<'a>(entry: &Row) -> Element<'a, Msg> {
+/// Below this card width a row puts its buttons under the text instead of beside it.
+fn narrow_card() -> f32 {
+    dim::scaled(440.0)
+}
+
+fn row_view<'a>(entry: &Row, narrow: bool) -> Element<'a, Msg> {
     let t = theme::tokens();
     let head = row![
         text(crate::cleantext::one_line_max(&entry.name, 64))
@@ -292,14 +297,18 @@ fn row_view<'a>(entry: &Row) -> Element<'a, Msg> {
     let side = row(buttons(entry))
         .spacing(dim::space_s())
         .align_y(iced::Alignment::Center);
-    overlay::inset(
+    let content: Element<'a, Msg> = if narrow {
+        column![body, side].spacing(dim::space_s()).into()
+    } else {
         row![body, side]
             .spacing(dim::space_l())
-            .align_y(iced::Alignment::Center),
-    )
-    .padding([dim::space_m(), dim::space_l()])
-    .width(Length::Fill)
-    .into()
+            .align_y(iced::Alignment::Center)
+            .into()
+    };
+    overlay::inset(content)
+        .padding([dim::space_m(), dim::space_l()])
+        .width(Length::Fill)
+        .into()
 }
 
 fn panel<'a>(
@@ -331,7 +340,9 @@ fn panel<'a>(
                 tr("No tunnels yet. Add them under Settings → Tunnels.")
             })
         } else {
-            let list = column(rows.iter().map(row_view)).spacing(dim::space_s());
+            let narrow = width < narrow_card();
+            let list =
+                column(rows.iter().map(|entry| row_view(entry, narrow))).spacing(dim::space_s());
             let list = scrollable(
                 container(list)
                     .padding(iced::Padding {
@@ -405,19 +416,22 @@ pub fn bar_text(name: &str, phase: &Phase) -> String {
     }
 }
 
-/// The bar below a console (where a host pane shows its connection bar): what the tunnel does,
-/// with Hide and Stop while it runs, Reconnect and Close once it failed. `width`: the bar's
-/// width in px (the message stays on one line; when even that has no room, only the first
-/// button is shown).
-pub fn pane_bar<'a>(name: &str, phase: &Phase, width: f32) -> Element<'a, Msg> {
-    let t = theme::tokens();
+/// The buttons of the bar below a console: Hide and Stop while it runs, Reconnect and Close once
+/// it failed (only Close when the tunnel is no longer in the settings, `orphan`: there is
+/// nothing to start again).
+fn bar_actions(name: &str, phase: &Phase, orphan: bool) -> Vec<(&'static str, Msg, ButtonKind)> {
     let key = || name.to_owned();
-    let mut actions: Vec<(&'static str, Msg, ButtonKind)> = match phase {
+    match phase {
         Phase::Starting | Phase::Active => vec![
             (tr("Hide"), Msg::Hide(key()), ButtonKind::Secondary),
             (tr("Stop"), Msg::Stop(key()), ButtonKind::Secondary),
         ],
         Phase::Stopping => Vec::new(),
+        Phase::Failed(_) if orphan => vec![(
+            tr("Close (Enter)"),
+            Msg::Dismiss(key()),
+            ButtonKind::Secondary,
+        )],
         Phase::Failed(_) => vec![
             (
                 tr("Reconnect (R)"),
@@ -430,7 +444,15 @@ pub fn pane_bar<'a>(name: &str, phase: &Phase, width: f32) -> Element<'a, Msg> {
                 ButtonKind::Secondary,
             ),
         ],
-    };
+    }
+}
+
+/// The bar below a console (where a host pane shows its connection bar): what the tunnel does,
+/// with its buttons ([`bar_actions`]). `width`: the bar's width in px (the message stays on one
+/// line; when even that has no room, only the first button is shown).
+pub fn pane_bar<'a>(name: &str, phase: &Phase, orphan: bool, width: f32) -> Element<'a, Msg> {
+    let t = theme::tokens();
+    let mut actions = bar_actions(name, phase, orphan);
     let room = |actions: &[(&'static str, Msg, ButtonKind)]| -> f32 {
         let size = dim::font_ui();
         let buttons: f32 = actions
@@ -626,13 +648,31 @@ mod tests {
                     let _ = panel(&rows, &host, 600.0, 300.0, 1.0, Some(0));
                     let _ = panel(&[], &all, 200.0, 80.0, 1.0, None);
                     for phase in &phases {
-                        let _ = pane_bar("db", phase, 600.0);
-                        let _ = pane_bar("db", phase, 120.0);
+                        for orphan in [false, true] {
+                            let _ = pane_bar("db", phase, orphan, 600.0);
+                            let _ = pane_bar("db", phase, orphan, 120.0);
+                        }
                     }
                 });
             }
         }
         colors::set_scheme(Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn a_failed_console_of_a_tunnel_no_longer_in_the_settings_offers_only_close() {
+        let failed = Phase::Failed(Reason::HostUnknown);
+        let messages = |orphan| -> Vec<Msg> {
+            bar_actions("db", &failed, orphan)
+                .into_iter()
+                .map(|(_, msg, _)| msg)
+                .collect()
+        };
+        assert_eq!(
+            messages(false),
+            [Msg::Reconnect("db".into()), Msg::Dismiss("db".into())]
+        );
+        assert_eq!(messages(true), [Msg::Dismiss("db".into())]);
     }
 
     #[test]

@@ -148,11 +148,26 @@ pub fn classify(tail: &[String], code: Option<i32>, was_active: bool, listen: &s
     }
 }
 
-/// Whether ssh says it logged in: a line `Authenticated to …` (printed at `LogLevel=VERBOSE`,
-/// for the last host only).
-pub fn authenticated(tail: &[String]) -> bool {
-    tail.iter()
-        .any(|line| line.trim_start().starts_with("Authenticated to "))
+/// Whether ssh says it logged in to the tunnel's host: a line `Authenticated to <host> …`
+/// (printed at `LogLevel=VERBOSE`). A line that names one of `jump_hosts` is the login of a jump
+/// host (its helper ssh may log verbosely through the user's own ssh_config) and does not
+/// count. Limit: a jump host given as an ssh_config alias with another `HostName` still counts.
+pub fn authenticated(tail: &[String], jump_hosts: &[String]) -> bool {
+    let plain = |host: &str| {
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+    };
+    let jumps: Vec<String> = jump_hosts.iter().map(|host| plain(host)).collect();
+    tail.iter().any(|line| {
+        line.trim_start()
+            .strip_prefix("Authenticated to ")
+            .is_some_and(|rest| {
+                let host = rest.split_whitespace().next().unwrap_or_default();
+                !jumps.contains(&plain(host))
+            })
+    })
 }
 
 #[cfg(test)]
@@ -212,11 +227,25 @@ mod tests {
 
     #[test]
     fn the_login_line_is_found() {
-        assert!(authenticated(&lines(
-            "Warning: Permanently added 'db'\nAuthenticated to db ([10.0.0.1]:22) using \"publickey\"."
-        )));
-        assert!(!authenticated(&lines("deploy@db's password:")));
-        assert!(!authenticated(&lines("Not Authenticated to db")));
+        assert!(authenticated(
+            &lines(
+                "Warning: Permanently added 'db'\nAuthenticated to db ([10.0.0.1]:22) using \"publickey\"."
+            ),
+            &[]
+        ));
+        assert!(!authenticated(&lines("deploy@db's password:"), &[]));
+        assert!(!authenticated(&lines("Not Authenticated to db"), &[]));
+        // The login of a jump host (its helper ssh logs verbosely) does not count.
+        let jumps = ["Bastion.corp.".to_owned(), "2001:db8::1".to_owned()];
+        let bastion = lines("Authenticated to bastion.corp ([10.0.0.1]:22) using \"publickey\".");
+        assert!(!authenticated(&bastion, &jumps));
+        assert!(authenticated(&bastion, &[]));
+        let v6 = lines("Authenticated to 2001:db8::1 ([2001:db8::1]:22) using \"publickey\".");
+        assert!(!authenticated(&v6, &jumps));
+        let both = lines(
+            "Authenticated to bastion.corp ([10.0.0.1]:22).\nAuthenticated to db ([10.0.0.2]:22).",
+        );
+        assert!(authenticated(&both, &jumps));
     }
 
     #[test]

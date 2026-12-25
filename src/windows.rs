@@ -616,11 +616,14 @@ impl App {
         // Hidden windows alone keep Patina only if a later start can show them again.
         if self.window_close_quits() {
             // Running SSH tunnels stop with Patina: asked first (once).
-            if let Some(task) = self.tunnel_quit_guard(Vec::new()) {
+            if let Some(task) = self.tunnel_quit_guard(Vec::new(), Vec::new()) {
                 return task;
             }
             return self.quit();
         }
+        // "Quit" was answered for a quit that did not happen (another window came meanwhile):
+        // a later quit asks again.
+        self.tunnels.quit_confirmed = false;
         // Its tabs can be opened again, the first one first (the history keeps the ten newest:
         // with more tabs, the first ten).
         for index in (0..self.w.tabs.len()).rev() {
@@ -1022,11 +1025,19 @@ impl Win {
             self.window_width,
             meter,
         );
+        // The pills next to the meter, as the header lays them out (`titlebar::view`).
+        let (automatic, tunnels) = &self.header_pills;
+        let automatic = titlebar::automatic_space(*automatic, self.window_width, meter + hint);
+        let tunnels = titlebar::tunnel_space(
+            tunnels.as_ref(),
+            self.window_width,
+            meter + hint + automatic,
+        );
         titlebar::strip_layout(
             self.window_width,
             self.tabs.len(),
             self.pinned_count(),
-            meter + hint,
+            meter + hint + automatic + tunnels,
         )
     }
 

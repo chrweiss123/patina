@@ -163,6 +163,8 @@ impl Form {
 pub struct State {
     /// The tunnel being edited: an index into the list.
     pub selected: Option<usize>,
+    /// Its name as stored (found again by it when the file changes while an edit waits).
+    editing: Option<String>,
     pub form: Form,
     /// When the text edits are applied (an edit waits while it is pending).
     pub save: SaveTimer,
@@ -204,22 +206,39 @@ impl State {
 
     /// Fills the fields from the selected tunnel.
     fn load(&mut self, settings: &Settings) {
-        self.form = self
+        let tunnel = self
             .selected
-            .and_then(|index| settings.tunnels.list.get(index))
-            .map(Form::of)
-            .unwrap_or_default();
+            .and_then(|index| settings.tunnels.list.get(index));
+        self.editing = tunnel.map(|tunnel| tunnel.name.clone());
+        self.form = tunnel.map(Form::of).unwrap_or_default();
         self.save.clear();
         self.confirm_delete = false;
     }
 
     /// The tunnels file changed from outside: show it unless the user is typing.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
-        self.selected = clamp_selected(self.selected, settings.tunnels.list.len());
-        if self.save.pending() && self.selected.is_some() {
-            return;
+        // An edit waits: it stays with its tunnel (found by name), or goes with it.
+        if self.save.pending() {
+            match self.position(settings) {
+                Some(index) => {
+                    self.selected = Some(index);
+                    return;
+                }
+                None => self.save.clear(),
+            }
         }
+        self.selected = clamp_selected(self.selected, settings.tunnels.list.len());
         self.load(settings);
+    }
+
+    /// Where the edited tunnel is in `settings`.
+    fn position(&self, settings: &Settings) -> Option<usize> {
+        let key = crate::tunnels::name_key(self.editing.as_deref()?);
+        settings
+            .tunnels
+            .list
+            .iter()
+            .position(|tunnel| tunnel.key() == key)
     }
 
     /// The settings with the pending text edits, if there are some (and they change something).
@@ -232,6 +251,7 @@ impl State {
             .filter(|index| *index < current.tunnels.list.len())?;
         let mut settings = current.clone();
         let tunnel = self.form.applied_to(&settings.tunnels.list[index]);
+        self.editing = Some(tunnel.name.clone());
         settings.tunnels.list[index] = tunnel;
         check_set(&mut settings.tunnels);
         (settings != *current).then_some(settings)
@@ -815,6 +835,35 @@ mod tests {
         shorter.tunnels.list.truncate(1);
         state.settings_reloaded(&shorter);
         assert_eq!(state.selected, Some(0));
+    }
+
+    #[test]
+    fn a_waiting_edit_stays_with_its_tunnel_when_the_file_changes() {
+        let mut state = State::new();
+        let settings = settings_with(&["db", "web"]);
+        state.open(&settings);
+        let _ = state.update(Msg::Select(1), &settings);
+        let _ = state.update(Msg::Edit(Field::Host, "typing".into()), &settings);
+        // The file now has the tunnels the other way round: the edit goes to "web".
+        let mut swapped = settings.clone();
+        swapped.tunnels.list.reverse();
+        state.settings_reloaded(&swapped);
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.form.host, "typing");
+        let applied = state.flush(&swapped).expect("the edit is applied");
+        assert_eq!(applied.tunnels.list[0].name, "web");
+        assert_eq!(applied.tunnels.list[0].host, "typing");
+        assert_eq!(
+            applied.tunnels.list[1], swapped.tunnels.list[1],
+            "db untouched"
+        );
+        // The edited tunnel was deleted outside: the edit goes, the file is shown.
+        let _ = state.update(Msg::Edit(Field::Host, "lost".into()), &applied);
+        let only_db = settings_with(&["db"]);
+        state.settings_reloaded(&only_db);
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.form.name, "db");
+        assert_eq!(state.flush(&only_db), None, "nothing waits");
     }
 
     fn ui() -> UiState {

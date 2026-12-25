@@ -46,6 +46,10 @@ const TICK: Duration = Duration::from_millis(500);
 const CONSOLE_RATIO: f32 = 0.72;
 /// Lines of a console read for the reason of a failure.
 const TAIL: usize = 30;
+/// A look at the network older than this is no baseline for the next one (the housekeeping
+/// timer stopped meanwhile).
+const NET_BASELINE_MAX_AGE: Duration =
+    Duration::from_secs(3 * crate::HOUSEKEEPING_INTERVAL.as_secs());
 
 /// The tunnels that run (or failed and are still shown), and the consoles that are hidden.
 #[derive(Default)]
@@ -56,11 +60,14 @@ pub(crate) struct Tunnels {
     parked: Vec<Pane>,
     /// The question before quitting with running tunnels was answered with "Quit".
     pub(crate) quit_confirmed: bool,
-    /// The network as it was last seen (`None` while nothing is watched).
-    net: Option<netwatch::NetState>,
+    /// The network as it was last seen, and when (`None` while nothing is watched).
+    net: Option<(Instant, netwatch::NetState)>,
     /// Tests: the fake ssh that is started instead of the real one. Without it nothing starts.
     #[cfg(test)]
     pub(crate) fake_ssh: Option<PathBuf>,
+    /// Tests: what the socket table says about every listen port (`None`: it cannot be read).
+    #[cfg(test)]
+    pub(crate) fake_listening: Option<bool>,
 }
 
 /// A started tunnel.
@@ -316,6 +323,15 @@ impl App {
 
     /// Tells the Tunnels page of the open settings which tunnels run (a change applies to them
     /// at their next start).
+    /// Gives every window the pills its header shows next to the meter, so the tab strip's
+    /// geometry (`Win::strip`) makes the same room for them as the header does.
+    pub(crate) fn sync_header_pills(&mut self) {
+        let pills = (self.automatic_pill(), self.tunnel_pill());
+        for win in self.windows_mut() {
+            win.header_pills = pills;
+        }
+    }
+
     pub(crate) fn sync_tunnel_page(&mut self) {
         let Some(dialog) = self.settings_dialog.as_mut() else {
             return;
@@ -393,7 +409,16 @@ impl App {
     /// running host connections are marked as perhaps broken (each with Reconnect), and a hint
     /// says so. Nothing is restarted.
     pub(crate) fn net_probed(&mut self, state: netwatch::NetState) -> Task<Message> {
-        let Some(old) = self.tunnels.net.replace(state.clone()) else {
+        self.net_probed_at(state, Instant::now())
+    }
+
+    /// [`App::net_probed`] at `now`. A look older than a few housekeeping rounds (the timer
+    /// stopped meanwhile) is no baseline: the new one becomes it.
+    fn net_probed_at(&mut self, state: netwatch::NetState, now: Instant) -> Task<Message> {
+        let previous = self.tunnels.net.replace((now, state.clone()));
+        let Some((_, old)) =
+            previous.filter(|(at, _)| now.saturating_duration_since(*at) <= NET_BASELINE_MAX_AGE)
+        else {
             return Task::none();
         };
         let Some(cause) = netwatch::lost(&old, &state) else {
@@ -598,19 +623,20 @@ impl App {
     }
 
     /// Before Patina ends while tunnels run: the question, unless it was answered already.
-    /// `tabs`: the tabs whose closing ends Patina (none: the window closes).
+    /// `tabs`: the tabs whose closing ends Patina (none: the window closes); `ended`: those of
+    /// them whose shell ended (Cancel gives them a new one).
     pub(crate) fn tunnel_quit_guard(
         &mut self,
         tabs: Vec<titlebar::TabId>,
+        ended: Vec<titlebar::TabId>,
     ) -> Option<Task<Message>> {
         let running = self.tunnels.running();
         if running == 0 || self.tunnels.quit_confirmed {
             return None;
         }
-        Some(self.ask_close(tabmenu::PendingClose::new(
-            tabs,
-            tabmenu::CloseWhy::Tunnels(running),
-        )))
+        let mut pending = tabmenu::PendingClose::new(tabs, tabmenu::CloseWhy::Tunnels(running));
+        pending.ended = ended;
+        Some(self.ask_close(pending))
     }
 
     /// R or Enter in the console of a tunnel that failed: R starts it again, Enter and Escape
@@ -738,8 +764,11 @@ impl App {
             live.phase.is_running()
                 && other.kind != Kind::Remote
                 && other.listen == tunnel.listen
+                // ssh's IPv6 listeners are IPv6 only: a wildcard clashes only within its family.
                 && crate::tunnels::parse_bind(&other.bind).is_some_and(|other| {
-                    other == bind || other.is_unspecified() || bind.is_unspecified()
+                    other == bind
+                        || (other.is_ipv4() == bind.is_ipv4()
+                            && (other.is_unspecified() || bind.is_unspecified()))
                 })
         });
         if let Some(live) = clash {
@@ -747,6 +776,9 @@ impl App {
         }
         match probe::port_free(bind, tunnel.listen) {
             probe::PortCheck::Free => None,
+            // The check binds `::` for both families; ssh binds it for IPv6 only, so an IPv4
+            // program on the port is no clash. A real one is reported by ssh (port busy).
+            probe::PortCheck::InUse if bind.is_ipv6() && bind.is_unspecified() => None,
             probe::PortCheck::InUse => Some(Reason::PortBusy(tunnel.listen_text())),
             probe::PortCheck::Privileged => Some(Reason::PortPrivileged(tunnel.listen)),
             probe::PortCheck::NotLocal => Some(Reason::AddressNotLocal(
@@ -790,7 +822,13 @@ impl App {
         };
         match live.phase {
             Phase::Starting | Phase::Active => {}
-            Phase::Stopping => return,
+            Phase::Stopping => {
+                // The last click was Stop: no restart after a Reconnect's stop.
+                if let Some(live) = self.tunnels.live.get_mut(key) {
+                    live.restart_after_stop = false;
+                }
+                return;
+            }
             Phase::Failed(_) => {
                 self.drop_console(key);
                 self.tunnels.live.remove(key);
@@ -854,21 +892,24 @@ impl App {
             }
             match live.phase {
                 Phase::Starting => {
-                    let listening = live.tunnel.kind != Kind::Remote
-                        && crate::tunnels::parse_bind(&live.tunnel.bind)
-                            .and_then(|bind| {
-                                probe::listening(
-                                    &crate::meter::fs::RealFs,
-                                    bind,
-                                    live.tunnel.listen,
-                                )
-                            })
-                            .unwrap_or(false);
+                    // A local or SOCKS tunnel is up when its port listens; the login line counts
+                    // only when the socket table cannot be read, and for remote tunnels (their
+                    // port is on the other side). Known limit: any program listening on the
+                    // port counts (the socket is not matched to this ssh).
+                    let listening = self.tunnel_listening(&live.tunnel);
+                    let jumps: Vec<String> = live
+                        .tunnel
+                        .jump
+                        .iter()
+                        .filter_map(|hop| crate::tunnels::parse_hop(hop))
+                        .map(|hop| hop.host)
+                        .collect();
                     let logged_in = live.logged_in.or_else(|| {
-                        status::authenticated(&pane.session.tail_lines(TAIL)).then_some(now)
+                        status::authenticated(&pane.session.tail_lines(TAIL), &jumps).then_some(now)
                     });
-                    let up = listening
-                        || logged_in.is_some_and(|at| now.duration_since(at) >= LOGIN_GRACE);
+                    let after_login =
+                        logged_in.is_some_and(|at| now.duration_since(at) >= LOGIN_GRACE);
+                    let up = listening.unwrap_or(after_login);
                     if let Some(live) = self.tunnels.live.get_mut(&key) {
                         live.logged_in = logged_in;
                     }
@@ -895,6 +936,22 @@ impl App {
         Task::none()
     }
 
+    /// Whether the port of the local or SOCKS `tunnel` listens (`None`: a remote tunnel, or the
+    /// socket table cannot be read).
+    fn tunnel_listening(&self, tunnel: &Tunnel) -> Option<bool> {
+        if tunnel.kind == Kind::Remote {
+            return None;
+        }
+        let bind = crate::tunnels::parse_bind(&tunnel.bind)?;
+        #[cfg(test)]
+        {
+            let _ = bind;
+            self.tunnels.fake_listening
+        }
+        #[cfg(not(test))]
+        probe::listening(&crate::meter::fs::RealFs, bind, tunnel.listen)
+    }
+
     /// The tunnel `key` is up: a hint says so, its console hides and the focus goes back to
     /// where it was.
     fn tunnel_active(&mut self, key: &str) {
@@ -903,7 +960,11 @@ impl App {
         };
         live.phase = Phase::Active;
         live.was_active = true;
-        let (tunnel, back) = (live.tunnel.clone(), live.return_focus.take());
+        // A network loss seen while it started came before it was up: no longer at risk.
+        live.at_risk = None;
+        let (tunnel, back, console) = (live.tunnel.clone(), live.return_focus.take(), live.pane);
+        // The focus goes back only if it is still in the console (the user may have moved on).
+        let had_focus = console.is_some_and(|id| self.focused().id == id);
         log::info!("tunnel active ({})", tunnel.kind.id());
         self.show_toast(fill(
             tr("Tunnel “{name}” is active: {forward}"),
@@ -913,7 +974,10 @@ impl App {
             ],
         ));
         self.hide_console(key);
-        if let Some(handle) = back.and_then(|id| self.visible_handle(id)) {
+        if let Some(handle) = back
+            .filter(|_| had_focus)
+            .and_then(|id| self.visible_handle(id))
+        {
             self.set_focus(handle);
         }
     }
@@ -1081,7 +1145,7 @@ impl App {
     }
 
     /// Shows the hidden console of the tunnel `key` below the focused pane; one in a tab of
-    /// this window gets the focus.
+    /// this window gets the focus, one in another window moves here.
     fn show_console(&mut self, key: &str) {
         let Some(id) = self.tunnels.live.get(key).and_then(|live| live.pane) else {
             return;
@@ -1098,6 +1162,14 @@ impl App {
         } else if let Some((index, handle)) = self.locate(id) {
             self.select_tab(index);
             self.set_focus(handle);
+        } else if let Some(console) = self.take_console(id) {
+            // In a tab of another window: it moves here, as a hidden one would.
+            let back = Some(self.focused().id);
+            if let Some(live) = self.tunnels.live.get_mut(key) {
+                live.return_focus = back;
+            }
+            console.cache.clear();
+            self.insert_console(console);
         }
     }
 
@@ -1465,14 +1537,178 @@ esac
         }
         // No login line and nothing listens yet.
         assert_eq!(phase(&app, "quiet"), Some(Phase::Starting));
-        // The kernel's table may not be readable in a container: then only the login counts.
-        let readable = std::fs::read_to_string("/proc/net/tcp").is_ok();
-        let held = TcpListener::bind(("127.0.0.1", port)).unwrap();
-        if readable {
-            assert!(until_active(&mut app, "quiet"));
-        }
-        drop(held);
+        // The socket table says its port listens.
+        app.tunnels.fake_listening = Some(true);
+        assert!(until_active(&mut app, "quiet"));
         assert_eq!(app.tunnels.running(), 2);
+    }
+
+    #[test]
+    fn a_local_tunnel_whose_port_does_not_listen_stays_starting_after_a_login_line() {
+        let dir = TempDir::new();
+        // The fake ssh prints a login line for this host (as a jump host's verbose helper may).
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Local, "db", free_port())]);
+        app.tunnels.fake_listening = Some(false);
+        start(&mut app, "db");
+        let id = console(&app, "db");
+        assert!(wait_until(|| app.tunnel_pane(id).is_some_and(|pane| pane
+            .session
+            .tail_lines(10)
+            .iter()
+            .any(|line| line.contains("Authenticated to")))));
+        for _ in 0..3 {
+            let _ = app.update(Message::TunnelTick);
+        }
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+        // Unreadable table: the login line counts again.
+        app.tunnels.fake_listening = None;
+        assert!(until_active(&mut app, "db"));
+    }
+
+    #[test]
+    fn the_focus_goes_back_only_from_the_console_and_a_loss_while_starting_is_forgotten() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "quiet", 8080)]);
+        let first = app.focused().id;
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let second = app.focused().id;
+        assert_ne!(first, second);
+        let first_handle = app.visible_handle(first).unwrap();
+        app.set_focus(first_handle);
+        start(&mut app, "db");
+        let id = console(&app, "db");
+        assert_eq!(app.focused().id, id);
+        // A network loss while it starts.
+        let _ = app.update(net(true, &["wg0"]));
+        let _ = app.update(net(true, &[]));
+        assert!(app.tunnels.get("db").unwrap().at_risk.is_some());
+        // The user moves on to the other pane, then the tunnel comes up.
+        let second_handle = app.visible_handle(second).unwrap();
+        app.set_focus(second_handle);
+        app.tunnel_active(&crate::tunnels::name_key("db"));
+        assert_eq!(
+            app.focused().id,
+            second,
+            "the focus stays where the user put it"
+        );
+        assert!(app.tunnels.owns(id));
+        assert!(
+            app.tunnels.get("db").unwrap().at_risk.is_none(),
+            "it came up after the loss"
+        );
+    }
+
+    #[test]
+    fn a_wildcard_listen_address_clashes_only_within_its_family() {
+        let dir = TempDir::new();
+        let port = free_port();
+        let mut v4 = tunnel("v4", Kind::Socks, "db", port);
+        v4.bind = "127.0.0.1".into();
+        let mut v6 = tunnel("v6", Kind::Socks, "db", port);
+        v6.bind = "::".into();
+        let mut any4 = tunnel("any4", Kind::Socks, "db", port);
+        any4.bind = "0.0.0.0".into();
+        let mut app = app_with(&dir, vec![v4, v6, any4]);
+        start(&mut app, "v4");
+        start(&mut app, "v6");
+        assert!(
+            !matches!(
+                phase(&app, "v6"),
+                Some(Phase::Failed(Reason::InUseByTunnel(_)))
+            ),
+            "{:?}",
+            phase(&app, "v6")
+        );
+        start(&mut app, "any4");
+        assert_eq!(
+            phase(&app, "any4"),
+            Some(Phase::Failed(Reason::InUseByTunnel("v4".into())))
+        );
+    }
+
+    #[test]
+    fn consoles_are_never_recorded() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "quiet", 8080)]);
+        start(&mut app, "db");
+        let id = console(&app, "db");
+        assert!(!App::can_record(app.pane_by_id(id).unwrap()));
+        let _ = app.start_recording(id);
+        assert!(!app.pane_by_id(id).unwrap().session.is_recording());
+    }
+
+    #[test]
+    fn console_from_the_list_moves_a_console_of_another_window_here() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "quiet", 8080)]);
+        start(&mut app, "db");
+        let id = console(&app, "db");
+        let first = app.w.key;
+        let second = app.open_window_for_test();
+        assert_ne!(first, second);
+        let _ = app.update(Message::Tunnel(Msg::Console("db".into())));
+        assert_eq!(app.w.key, second);
+        assert!(
+            app.locate(id).is_some(),
+            "the console is in this window now"
+        );
+        assert_eq!(app.focused().id, id);
+        assert!(app.make_acting(first));
+        assert!(app.locate(id).is_none());
+        assert_eq!(app.tab().panes.len(), 1);
+    }
+
+    #[test]
+    fn a_quit_answer_for_a_close_that_did_not_quit_is_not_kept() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        // Closing the last window asks; another window comes while the question is open.
+        let first = app.w.key;
+        let _ = app.request_close_window();
+        assert!(app.w.pending_close.is_some());
+        let second = app.open_window_for_test();
+        let _ = app.update(crate::windows::for_window(
+            first,
+            Message::CloseConfirm(tabmenu::CloseMsg::Confirm),
+        ));
+        // Only the first window closed; the tunnel runs on, and the answer is gone.
+        assert_eq!(app.w.key, second);
+        assert!(app.parked.is_empty());
+        assert_eq!(app.tunnels.running(), 1);
+        assert!(!app.tunnels.quit_confirmed);
+        let _ = app.request_close_window();
+        assert!(matches!(
+            app.w.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Tunnels(1))
+        ));
+    }
+
+    #[test]
+    fn cancel_after_the_last_shell_ended_with_tunnels_running_gives_a_new_shell() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        let shell = app.focused().id;
+        assert!(app
+            .pane_by_id(shell)
+            .unwrap()
+            .session
+            .signal_group(libc::SIGKILL));
+        assert!(wait_until(|| app
+            .pane_by_id(shell)
+            .is_some_and(|pane| pane.session.exit().is_some())));
+        let _ = app.close_tab(0);
+        let pending = app.w.pending_close.as_ref().expect("the question");
+        assert!(matches!(pending.why, tabmenu::CloseWhy::Tunnels(1)));
+        assert_eq!(pending.ended, [app.tab().id]);
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert_eq!(app.w.tabs.len(), 1);
+        let pane = app.focused();
+        assert!(pane.session.exit().is_none(), "a new shell runs");
+        assert_eq!(app.tunnels.running(), 1);
     }
 
     #[test]
@@ -1942,5 +2178,54 @@ esac
         // Offline after online is a loss too.
         let _ = app.update(net(false, &[]));
         assert_eq!(app.tunnels.get("db").unwrap().at_risk, Some(Cause::Offline));
+    }
+
+    #[test]
+    fn an_old_look_at_the_network_is_no_baseline() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        let state = |vpns: &[&str]| NetState {
+            online: true,
+            vpns: vpns.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        let now = Instant::now();
+        let long_ago = now.checked_sub(Duration::from_secs(3600)).unwrap();
+        let _ = app.net_probed_at(state(&["wg0"]), long_ago);
+        // Hours later (the timer stopped meanwhile): the new look becomes the baseline.
+        let _ = app.net_probed_at(state(&[]), now);
+        assert!(app.tunnels.get("db").unwrap().at_risk.is_none());
+        // A recent one compares.
+        let _ = app.net_probed_at(state(&["wg0"]), now);
+        let _ = app.net_probed_at(state(&[]), now + Duration::from_secs(3));
+        assert!(app.tunnels.get("db").unwrap().at_risk.is_some());
+    }
+
+    #[test]
+    fn the_tab_strip_makes_room_for_the_tunnel_pill() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        // The pill only takes room beyond two narrowest tabs: enough tabs to fill the strip.
+        for _ in 0..7 {
+            let _ = app.run_action(crate::keymap::Action::NewTab);
+        }
+        app.sync_header_pills();
+        assert!(app.w.header_pills.1.is_some());
+        let pills = app.w.header_pills;
+        let shrinks = (300..2000).step_by(10).any(|width| {
+            app.w.window_width = width as f32;
+            app.w.header_pills = (None, None);
+            let without = app.w.strip();
+            app.w.header_pills = pills;
+            let with = app.w.strip();
+            assert!(with.viewport <= without.viewport, "{with:?} {without:?}");
+            with.viewport < without.viewport
+        });
+        assert!(shrinks);
+        // Every message keeps it in step.
+        app.w.header_pills = (None, None);
+        let _ = app.update(Message::TunnelTick);
+        assert!(app.w.header_pills.1.is_some());
     }
 }
