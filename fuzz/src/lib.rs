@@ -150,6 +150,7 @@ mod plugin_files;
 mod readings;
 mod rule_files;
 mod stream;
+mod tunnel_files;
 
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
@@ -163,3 +164,4 @@ pub use plugin_files::{plugin_archive, plugin_fetch, plugin_manifest, plugin_out
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use stream::terminal;
+pub use tunnel_files::tunnels_toml;

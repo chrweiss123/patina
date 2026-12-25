@@ -146,10 +146,6 @@ mod transfer;
 mod transfer_app;
 mod tunnel_app;
 mod tunnel_list;
-#[allow(
-    dead_code,
-    reason = "the tunnel runtime and its UI are added in the next steps"
-)]
 mod tunnels;
 mod update_check;
 mod updater;
