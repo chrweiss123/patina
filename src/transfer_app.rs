@@ -696,6 +696,11 @@ mod tests {
                 .map(|from| from.waiting),
             Some(0)
         );
+        // It is installed as imported.
+        assert_eq!(
+            app.plugins.review.as_ref().map(|review| &review.origin),
+            Some(&install::Origin::Import)
+        );
         // Unsigned: nothing is installed before the box is ticked and "Install" pressed.
         assert!(!plugin_page(&app).may_install());
         let _ = app.update(Message::Settings(UiMessage::Plugins(

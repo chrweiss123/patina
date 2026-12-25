@@ -843,7 +843,12 @@ impl App {
                 self.plugins.inspecting = false;
                 match &*result {
                     Ok(review) => {
-                        self.plugins.review = Some(review.clone());
+                        let mut review = review.clone();
+                        // A plugin of an export file is installed as imported.
+                        if self.plugins.imported.is_some() {
+                            review.origin = install::Origin::Import;
+                        }
+                        self.plugins.review = Some(review);
                         self.plugins.review_error = None;
                         if let Some(dialog) = &mut self.settings_dialog {
                             dialog.plugins.review_opened();
@@ -1873,6 +1878,7 @@ impl App {
                     ),
                     key: plugin.installed.key.clone(),
                     folder: settings_plugins::shown_path(&plugin.installed.dir, home.as_deref()),
+                    source: plugin_source(&plugin.installed.origin),
                     enabled: plugin.installed.grants.enabled,
                     state: match &plugin.state {
                         State::Disabled => RowState::Off,
@@ -2641,6 +2647,19 @@ pub(crate) fn check_plugin(file: &Path) -> i32 {
 /// the same servers. A changed `[secret]` is a new token.
 pub(crate) fn token_stays(review: &Review, installed: Option<&Installed>) -> bool {
     token_kept(review, installed, &SecretRef::Main)
+}
+
+/// Where a plugin came from, as its tile shows it. The repositories are known by name once the
+/// page lists them; until then only the official one has a name.
+fn plugin_source(origin: &install::Origin) -> settings_plugins::Source {
+    match origin {
+        install::Origin::File => settings_plugins::Source::File,
+        install::Origin::Import => settings_plugins::Source::Import,
+        install::Origin::Repo { id } => settings_plugins::Source::Repo {
+            id: id.clone(),
+            name: (id == plugin::repo::OFFICIAL_ID).then(|| plugin::repo::OFFICIAL_NAME.to_owned()),
+        },
+    }
 }
 
 /// The spec of a token of `manifest`: the `[secret]` one or that of a secret settings field.
@@ -3684,7 +3703,19 @@ mod tests {
         assert_eq!(data.rows.len(), 1);
         assert_eq!(data.rows[0].state, RowState::Running);
         assert!(data.rows[0].granted.contains(&Right::PaneSend));
+        assert_eq!(data.rows[0].source, crate::settings_plugins::Source::File);
         assert!(!data.available, "tests have no data folder");
+        // Where it came from goes on its tile (the official repository by name).
+        app.plugins.list[0].installed.origin = crate::plugin::install::Origin::Repo {
+            id: crate::plugin::repo::OFFICIAL_ID.into(),
+        };
+        assert_eq!(
+            app.plugin_snapshot().rows[0].source,
+            crate::settings_plugins::Source::Repo {
+                id: crate::plugin::repo::OFFICIAL_ID.into(),
+                name: Some(crate::plugin::repo::OFFICIAL_NAME.into()),
+            }
+        );
         // Revoking a right on the page stops it at once (saving fails here: no folder).
         let _ = app.update(Message::Settings(UiMessage::Plugins(PageMsg::Right(
             "demo".into(),
