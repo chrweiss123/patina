@@ -19,7 +19,7 @@ import sys
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 MD_LINK = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
-HTML_ATTR = re.compile(r"\b(?:href|src|srcset)\s*=\s*\"([^\"]+)\"")
+HTML_ATTR = re.compile(r"\b(?:href|src|srcset)\s*=\s*(?:\"([^\"]+)\"|'([^']+)')")
 HTML_ID = re.compile(r"<a\s+(?:[^>]*\s)?(?:id|name)\s*=\s*\"([^\"]+)\"")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -63,13 +63,32 @@ def anchors(text):
     return found
 
 
-def links(text):
-    """(line number, target) of every link in the prose."""
+def paragraphs(text):
+    """(first line number, the lines joined by spaces) of each paragraph outside code: blank
+    lines and fences end one, so a link whose text wraps onto the next line is still seen."""
+    first, lines, last = None, [], None
     for number, line in prose_lines(text):
+        if not line.strip() or (last is not None and number != last + 1):
+            if lines:
+                yield first, " ".join(lines)
+            first, lines = None, []
+        if line.strip():
+            if first is None:
+                first = number
+            lines.append(line)
+        last = number
+    if lines:
+        yield first, " ".join(lines)
+
+
+def links(text):
+    """(line number, target) of every link in the prose; a paragraph's links get its first line."""
+    for number, line in paragraphs(text):
         line = CODE_SPAN.sub("", line)
         for target in MD_LINK.findall(line):
             yield number, target
-        for value in HTML_ATTR.findall(line):
+        for double, single in HTML_ATTR.findall(line):
+            value = double or single
             # srcset: "a.png 1x, b.png 2x"
             for candidate in value.split(","):
                 parts = candidate.split()

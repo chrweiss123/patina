@@ -172,7 +172,18 @@ class RealChangelog(unittest.TestCase):
                     self.assertLessEqual(len(line), 240, line)
                     self.assertTrue(release_notes.balanced(line), line)
                 self.assertEqual(notes.count("```") % 2, 0)
-                self.assertIn(f"/blob/v{version}/CHANGELOG.md#", notes)
+                numbers = release_notes.parse_version(version)[0]
+                ref = f"v{version}" if numbers >= release_notes.CHANGELOG_SINCE else "main"
+                self.assertIn(f"/blob/{ref}/CHANGELOG.md#", notes)
+
+    def test_a_release_whose_tag_has_no_changelog_links_to_main(self):
+        path = os.path.join(ROOT, "CHANGELOG.md")
+        code, notes, _ = run("0.5.1", path)
+        self.assertEqual(code, 0)
+        self.assertIn("/blob/main/CHANGELOG.md#051---", notes)
+        code, notes, _ = run("0.6.0", path)
+        self.assertEqual(code, 0)
+        self.assertIn("/blob/v0.6.0/CHANGELOG.md#060---", notes)
 
     def test_keys_agree_with_security_md(self):
         with open(os.path.join(ROOT, "SECURITY.md"), encoding="utf-8") as file:
