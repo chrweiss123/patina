@@ -1015,13 +1015,9 @@ impl State {
             Category::Appearance => {
                 settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
             }
-            Category::Terminal => settings_pages::terminal(
-                settings,
-                &self.edits,
-                &self.hosts,
-                &self.editor,
-                keymap,
-            ),
+            Category::Terminal => {
+                settings_pages::terminal(settings, &self.edits, &self.hosts, &self.editor, keymap)
+            }
             Category::Meter => settings_meter::view(&self.meter, settings),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
