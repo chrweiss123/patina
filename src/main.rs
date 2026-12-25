@@ -90,8 +90,12 @@ mod progress;
 mod quit_signal;
 mod recorder;
 mod reopen;
+mod rule_form;
+mod rulelog;
 mod rules;
 mod rules_app;
+mod rules_editor_app;
+mod rules_suggest;
 mod schemes;
 mod scrollback_io;
 mod search;
@@ -107,6 +111,7 @@ mod settings_pages;
 mod settings_plugins;
 mod settings_policy;
 mod settings_profiles;
+mod settings_rules;
 mod settings_selections;
 mod settings_snippets;
 mod settings_transfer;
@@ -3509,6 +3514,7 @@ impl App {
             }
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
+            menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -3978,6 +3984,7 @@ impl App {
         // Export & Import page what the application did.
         self.plugin_page_refresh();
         self.transfer_page_refresh();
+        self.rules_page_refresh();
         if let Some(notes) = saved_notes {
             self.set_host_notes(&hosts::lists::Notes::new(&notes));
         }
@@ -3987,8 +3994,10 @@ impl App {
             settings_ui::Outcome::Apply(settings) => {
                 let task = self.update_message(Message::settings_changed(settings));
                 self.plugin_page_refresh();
+                self.rules_page_refresh();
                 task
             }
+            settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),

@@ -315,6 +315,7 @@ pub fn plugin_output(data: &[u8]) {
         Call::Status,
         Call::Refresh,
         Call::RuleEvent(Box::default()),
+        Call::Rules,
     ];
     for call in &calls {
         let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
@@ -338,6 +339,17 @@ pub fn plugin_output(data: &[u8]) {
                     assert!(crate::snippets::check_text(&snippet.text).is_ok());
                     assert!(snippet.scope.check().is_ok());
                     assert!(!snippet.name.chars().any(crate::cleantext::is_hidden));
+                }
+            }
+            Output::Rules { suggestions, .. } => {
+                assert!(suggestions.len() <= crate::rules_suggest::MAX_SUGGESTIONS);
+                for suggestion in &suggestions {
+                    let rule = suggestion.rule();
+                    assert!(!rule.automatic, "a suggested rule runs without asking");
+                    assert_eq!(rule.origin, crate::rules::Origin::Plugin("fuzz".into()));
+                    assert!(rule.plugin.is_empty() || rule.plugin == "fuzz");
+                    assert!(crate::rules::check::check(&rule).is_ok());
+                    assert!(!suggestion.description().chars().any(char::is_control));
                 }
             }
             Output::Actions(actions) => {

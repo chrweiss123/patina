@@ -65,6 +65,8 @@ pub enum Glyph {
     Bolt,
     Hourglass,
     Swap,
+    /// Trigger → action (the Rules page, "Create rule from this block").
+    Rule,
 }
 
 impl Glyph {
@@ -91,7 +93,8 @@ impl Glyph {
             | Glyph::Keyboard
             | Glyph::Server
             | Glyph::Snippet
-            | Glyph::Sparkle => (16.0, 2.0),
+            | Glyph::Sparkle
+            | Glyph::Rule => (16.0, 2.0),
             Glyph::Lock | Glyph::Pin | Glyph::Bell => (15.0, 2.0),
             Glyph::Cpu
             | Glyph::Memory
@@ -600,6 +603,13 @@ impl<M> Program<M> for GlyphProgram {
                     b.line_to(p(7.5, 20.5));
                 });
                 frame.stroke(&glass, stroke);
+            }
+            Glyph::Rule => {
+                frame.stroke(&Path::circle(p(6.0, 6.0), 2.5 * k), stroke);
+                line(&mut frame, (6.0, 8.5), (6.0, 15.0));
+                line(&mut frame, (6.0, 15.0), (19.0, 15.0));
+                line(&mut frame, (15.5, 11.5), (19.0, 15.0));
+                line(&mut frame, (15.5, 18.5), (19.0, 15.0));
             }
             Glyph::Swap => {
                 line(&mut frame, (4.0, 8.0), (18.0, 8.0));

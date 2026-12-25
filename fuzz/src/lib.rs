@@ -88,7 +88,9 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod rule_form;
     pub mod rules;
+    pub mod rules_suggest;
     pub mod schemes;
     pub mod search;
     pub mod selection_text;
@@ -103,6 +105,7 @@ mod patina {
     pub mod settings_plugins;
     pub mod settings_policy;
     pub mod settings_profiles;
+    pub mod settings_rules;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_transfer;

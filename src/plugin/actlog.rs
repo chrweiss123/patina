@@ -211,7 +211,7 @@ pub fn parse_line(line: &str) -> Option<Entry> {
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` (as `logging::iso_time` writes it) back to Unix seconds.
-fn parse_iso(text: &str) -> Option<u64> {
+pub(crate) fn parse_iso(text: &str) -> Option<u64> {
     let bytes = text.as_bytes();
     if bytes.len() != 20
         || bytes[4] != b'-'

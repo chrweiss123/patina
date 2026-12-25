@@ -43,11 +43,6 @@ pub const MAX_SERVERS: usize = 128;
 const FOLDERS: [&str; 2] = ["etc", "patina"];
 const FILE: &str = "policy.toml";
 
-/// Right ids a policy may name in `deny_rights` although this build may not have the right
-/// (the rights of the rule engine): they deny nothing here and are no problem. Ids of rights
-/// this build has are found through `Right::from_id` first.
-const PENDING_RIGHTS: [&str; 2] = ["rule.events", "rule.suggest"];
-
 /// What the updater may do. Ordered: a stricter mode is greater.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Updates {
@@ -155,10 +150,6 @@ pub struct Policy {
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "the rule engine and its editor (Part A) lock their switches with these"
-)]
 pub enum Locked {
     /// General: "Check for updates automatically" (held off with `mode = "off"`).
     CheckUpdates,
@@ -681,7 +672,6 @@ impl Reader {
                 Some(right) => {
                     denied.insert(right);
                 }
-                None if PENDING_RIGHTS.contains(&id.as_str()) => {}
                 None => return false,
             }
         }
@@ -1403,14 +1393,15 @@ mod tests {
     }
 
     #[test]
-    fn the_rights_of_the_rule_engine_may_be_named_already() {
+    fn the_rights_of_the_rule_engine_can_be_denied() {
         let parsed = parse("[plugins]\ndeny_rights = [\"rule.events\", \"rule.suggest\"]\n");
         assert_eq!(parsed.problems, []);
-        assert!(parsed
-            .policy
-            .denied_rights
-            .iter()
-            .all(|right| PENDING_RIGHTS.contains(&right.id())));
+        assert_eq!(
+            parsed.policy.denied_rights,
+            BTreeSet::from([Right::RuleEvents, Right::RuleSuggest])
+        );
+        assert!(!parsed.policy.right_allowed(Right::RuleEvents));
+        assert!(!parsed.policy.right_allowed(Right::RuleSuggest));
         assert!(parsed.policy.right_allowed(Right::Palette));
     }
 

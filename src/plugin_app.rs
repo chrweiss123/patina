@@ -80,6 +80,8 @@ pub(crate) enum Kind {
     Refresh,
     /// An event of one of the user's rules (see `rules_app.rs`).
     RuleEvent,
+    /// The rules the plugin suggests (see `rules_suggest.rs`).
+    Rules,
 }
 
 impl Kind {
@@ -89,6 +91,7 @@ impl Kind {
             Kind::Snippets => Right::Snippets,
             Kind::Status | Kind::Refresh => Right::Status,
             Kind::RuleEvent => Right::RuleEvents,
+            Kind::Rules => Right::RuleSuggest,
         }
     }
 
@@ -103,6 +106,7 @@ impl Kind {
             Kind::Status => Call::Status,
             Kind::Refresh => Call::Refresh,
             Kind::RuleEvent => Call::RuleEvent(Box::default()),
+            Kind::Rules => Call::Rules,
         }
     }
 }
@@ -189,6 +193,8 @@ pub(crate) struct Plugin {
     cancel: Arc<AtomicBool>,
     /// The snippets the plugin offers (its answer to the snippets call).
     pub(crate) snippets: Vec<snippets::Snippet>,
+    /// The rules the plugin suggests (its answer to the rules call).
+    pub(crate) rule_suggestions: Vec<crate::rules_suggest::Suggestion>,
 }
 
 impl Plugin {
@@ -209,6 +215,7 @@ impl Plugin {
             net_limit: Arc::new(Mutex::new(RateLimit::network())),
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
+            rule_suggestions: Vec::new(),
         }
     }
 
@@ -226,6 +233,11 @@ impl Plugin {
         self.state == State::Running
             && self.installed.has(right)
             && crate::policy::current().right_allowed(right)
+    }
+
+    /// May suggest rules: the right, and the system policy allows rules from plugins.
+    pub(crate) fn may_suggest_rules(&self) -> bool {
+        self.may(Right::RuleSuggest) && crate::policy::current().plugin_rules_allowed()
     }
 
     fn sender(&self) -> Sender {
@@ -897,18 +909,20 @@ impl App {
         for notice in failed {
             self.add_notice(notice);
         }
-        // The snippets are asked for once now.
-        let names: Vec<String> = self
-            .plugins
-            .list
-            .iter()
-            .filter(|plugin| plugin.may(Right::Snippets))
-            .map(|plugin| plugin.name().to_owned())
-            .collect();
+        // The snippets and the rule suggestions are asked for once now.
+        let mut calls: Vec<(String, Call)> = Vec::new();
+        for plugin in &self.plugins.list {
+            if plugin.may(Right::Snippets) {
+                calls.push((plugin.name().to_owned(), Call::Snippets));
+            }
+            if plugin.may_suggest_rules() {
+                calls.push((plugin.name().to_owned(), Call::Rules));
+            }
+        }
         Task::batch(
-            names
+            calls
                 .into_iter()
-                .map(|name| self.call_plugin(&name, Call::Snippets, None)),
+                .map(|(name, call)| self.call_plugin(&name, call, None)),
         )
     }
 
@@ -923,6 +937,7 @@ impl App {
             Call::Snippets => Kind::Snippets,
             Call::Refresh => Kind::Refresh,
             Call::RuleEvent(_) => Kind::RuleEvent,
+            Call::Rules => Kind::Rules,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1147,7 +1162,7 @@ impl App {
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
-            Kind::Snippets => {}
+            Kind::Snippets | Kind::Rules => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -1214,6 +1229,7 @@ impl App {
             plugin.rule_busy = false;
             plugin.cancel_exchanges();
             plugin.snippets.clear();
+            plugin.rule_suggestions.clear();
             if let Some(runtime) = &self.plugins.runtime {
                 runtime.unload(name);
             }
@@ -1259,6 +1275,10 @@ impl App {
                     );
                 }
             }
+            Output::Rules {
+                suggestions,
+                dropped,
+            } => self.plugin_rule_suggestions(name, suggestions, dropped),
             // Hosts are only asked for by the host source.
             Output::Hosts { .. } => {}
             Output::Actions(actions) => {
@@ -1278,6 +1298,53 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Keeps the rules plugin `name` suggests. A channel rule is kept only for a channel the
+    /// plugin publishes or may read.
+    fn plugin_rule_suggestions(
+        &mut self,
+        name: &str,
+        suggestions: Vec<crate::rules_suggest::Suggestion>,
+        mut dropped: usize,
+    ) {
+        let Some(plugin) = self
+            .plugins
+            .find_mut(name)
+            .filter(|plugin| plugin.may_suggest_rules())
+        else {
+            self.plugins
+                .record(name, Right::RuleSuggest, None, Outcome::Refused);
+            return;
+        };
+        let manifest = &plugin.installed.manifest;
+        let published = manifest.published();
+        let total = suggestions.len();
+        let kept: Vec<_> = suggestions
+            .into_iter()
+            .filter(|suggestion| {
+                suggestion.channel().is_none_or(|channel| {
+                    published.iter().any(|own| own == channel)
+                        || manifest.reads.iter().any(|read| read == channel)
+                })
+            })
+            .collect();
+        dropped += total - kept.len();
+        let count = kept.len();
+        plugin.rule_suggestions = kept;
+        let title = plugin.title().to_owned();
+        self.plugins
+            .record_count(name, Right::RuleSuggest, None, Outcome::Ok, Some(count));
+        if dropped > 0 {
+            self.plugins.record_count(
+                name,
+                Right::RuleSuggest,
+                None,
+                Outcome::Refused,
+                Some(dropped),
+            );
+        }
+        self.rules_suggestions_changed(name, &title);
     }
 
     /// Shows a plugin's hint in the header of every window for `secs` seconds.
@@ -2122,6 +2189,7 @@ impl App {
         };
         match right {
             Right::Snippets if !on => plugin.snippets.clear(),
+            Right::RuleSuggest if !on => plugin.rule_suggestions.clear(),
             Right::Status if !on => {
                 plugin.next_status = None;
                 for win in self.windows_mut() {
@@ -2134,7 +2202,13 @@ impl App {
             Right::Snippets if plugin.may(Right::Snippets) => {
                 return self.call_plugin(name, Call::Snippets, None);
             }
+            Right::RuleSuggest if plugin.may_suggest_rules() => {
+                return self.call_plugin(name, Call::Rules, None);
+            }
             _ => {}
+        }
+        if right == Right::RuleSuggest {
+            self.rules_page_refresh();
         }
         Task::none()
     }
@@ -2520,6 +2594,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     if manifest.requests(Right::Status) {
         calls.push(("status".to_owned(), Call::Status));
     }
+    if manifest.requests(Right::RuleSuggest) {
+        calls.push(("rules".to_owned(), Call::Rules));
+    }
     if manifest.refresh_interval > 0 {
         calls.push(("refresh".to_owned(), Call::Refresh));
     }
@@ -2579,6 +2656,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             Ok(Output::Snippets { snippets, dropped }) => lines.push(format!(
                 "{label}: {} snippet(s), {dropped} left out",
                 snippets.len()
+            )),
+            Ok(Output::Rules {
+                suggestions,
+                dropped,
+            }) => lines.push(format!(
+                "{label}: {} rule suggestion(s), {dropped} left out",
+                suggestions.len()
             )),
             Ok(Output::Actions(actions)) => {
                 lines.push(format!("{label}: {} action(s)", actions.len()))
@@ -3318,7 +3402,7 @@ mod tests {
         for (manifest, answer, powerful) in [
             (
                 include_str!("../examples/plugins/hosts-list/manifest.toml"),
-                r#"{"hosts":[{"name":"web-1.example.org"}]}"#,
+                r#"{"hosts":[{"name":"web-1.example.org"}],"rules":[{"id":"disk-full","name":"Disk full: suggest df -h","name_de":"Platte voll: df -h vorschlagen","description":"When a command on an example host reports a full disk, put df -h into the input line.","trigger":"output","pattern":"No space left on device","panes":"ssh","hosts":["*.example.org"],"action":"suggest","command":"df -h"}]}"#,
                 false,
             ),
             (
@@ -3343,6 +3427,14 @@ mod tests {
             let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
             let (ok, lines) = check_report(&file, &runtime);
             assert!(ok, "{lines:?}");
+            if parsed.requests(Right::RuleSuggest) {
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line == "rules: 1 rule suggestion(s), 0 left out"),
+                    "{lines:?}"
+                );
+            }
         }
     }
 

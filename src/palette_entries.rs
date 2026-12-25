@@ -581,6 +581,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             BlockOp::RunAgain,
             rerun,
         ),
+        (
+            "create_rule",
+            "Command block: create rule",
+            BlockOp::CreateRule,
+            true,
+        ),
     ] {
         if shown {
             out.push(bilingual_entry(
@@ -1470,7 +1476,8 @@ mod tests {
                 "block:copy_command",
                 "block:copy_markdown",
                 "block:save_output",
-                "block:select_output"
+                "block:select_output",
+                "block:create_rule"
             ]
         );
         state.block = Some(true);
@@ -1489,6 +1496,7 @@ mod tests {
             "Command block: save output to file",
             "Command block: select output",
             "Command block: run again",
+            "Command block: create rule",
         ] {
             assert_ne!(tr_in(i18n::Lang::De, english), english);
         }

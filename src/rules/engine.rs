@@ -243,7 +243,8 @@ fn fits(trigger: &Trigger, event: &Event<'_>) -> bool {
     )
 }
 
-fn in_scope(rule: &Rule, facts: &Facts) -> bool {
+/// Whether `rule` watches a pane with `facts` (hosts, groups and the kind of pane).
+pub fn in_scope(rule: &Rule, facts: &Facts) -> bool {
     let scope = &rule.scope;
     let hosts = scope.hosts.is_empty()
         || scope

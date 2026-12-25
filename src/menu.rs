@@ -77,6 +77,8 @@ pub enum BlockOp {
     SaveOutput,
     /// The command into the shell's command line again (never followed by Enter).
     RunAgain,
+    /// A new rule prefilled from the block (Settings → Rules).
+    CreateRule,
 }
 
 /// The copy entries the extras add (see `extras.rs`).
@@ -177,6 +179,12 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 state.block_output,
             ),
             ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
+            (
+                "Create rule from this block",
+                Glyph::Rule,
+                BlockOp::CreateRule,
+                true,
+            ),
         ] {
             if shown {
                 extras.push(Extra {
@@ -845,6 +853,7 @@ mod tests {
                 "Copy as Markdown",
                 "Select output",
                 "Save output to file",
+                "Create rule from this block",
                 "Exclude from broadcast"
             ]
         );
@@ -890,22 +899,31 @@ mod tests {
                 "Copy output",
                 "Copy as Markdown",
                 "Select output",
-                "Save output to file"
+                "Save output to file",
+                "Create rule from this block"
             ]
         );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 5.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 6.0 * item_height());
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
             ..state
         });
         assert_eq!(
-            rerun.last(),
+            rerun.get(rerun.len() - 2),
             Some(&Extra {
                 label: "Run again",
                 glyph: Glyph::Prompt,
                 message: Message::Block(BlockOp::RunAgain, target)
+            })
+        );
+        assert_eq!(
+            rerun.last(),
+            Some(&Extra {
+                label: "Create rule from this block",
+                glyph: Glyph::Rule,
+                message: Message::Block(BlockOp::CreateRule, target)
             })
         );
         let full = State {
@@ -929,7 +947,14 @@ mod tests {
             ..state(false)
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
-        assert_eq!(labels, ["Copy command", "Copy as Markdown"]);
+        assert_eq!(
+            labels,
+            [
+                "Copy command",
+                "Copy as Markdown",
+                "Create rule from this block"
+            ]
+        );
     }
 
     #[test]

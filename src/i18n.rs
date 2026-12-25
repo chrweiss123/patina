@@ -44,6 +44,7 @@ mod de_policy;
 mod de_polish;
 mod de_profiles;
 mod de_recording;
+mod de_rule_editor;
 mod de_rules;
 mod de_schemes;
 mod de_settings;
@@ -56,7 +57,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 45] = [
+const TABLES: [&[(&str, &str)]; 46] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -102,6 +103,7 @@ const TABLES: [&[(&str, &str)]; 45] = [
     de_polish::ENTRIES,
     de_policy::ENTRIES,
     de_rules::ENTRIES,
+    de_rule_editor::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,6 +512,10 @@ pub(crate) mod tests {
             include_str!("toast.rs"),
             include_str!("policy.rs"),
             include_str!("settings_policy.rs"),
+            include_str!("settings_rules.rs"),
+            include_str!("rule_form.rs"),
+            include_str!("rulelog.rs"),
+            include_str!("rules_editor_app.rs"),
         ] {
             assert_translated(source);
         }
@@ -563,6 +569,8 @@ pub(crate) mod tests {
             "Include in broadcast",
             "Run",
             "Paste",
+            "Create rule from this block",
+            "Command block: create rule",
         ] {
             assert!(has_german(key), "missing German text: {key}");
         }

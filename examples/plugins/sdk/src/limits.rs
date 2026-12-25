@@ -11,6 +11,8 @@ pub const MAX_SEND: usize = 4096;
 pub const MAX_HOSTS: usize = 1000;
 /// The most snippets Patina takes from one plugin.
 pub const MAX_SNIPPETS: usize = 50;
+/// The most rule suggestions Patina takes from one plugin.
+pub const MAX_RULE_SUGGESTIONS: usize = 8;
 /// The longest status hint Patina shows, in characters.
 pub const MAX_STATUS_CHARS: usize = 80;
 /// The largest answer Patina reads, in bytes.
