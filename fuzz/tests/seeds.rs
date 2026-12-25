@@ -142,6 +142,11 @@ fn rules_toml() {
 }
 
 #[test]
+fn rule_placeholders() {
+    run("rule_placeholders", patina_fuzz::rule_placeholders);
+}
+
+#[test]
 fn layouts() {
     run("layouts", patina_fuzz::layouts_toml);
 }

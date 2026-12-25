@@ -9,7 +9,7 @@ part of Patina's build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk` 0.2: the request and answer types (API 1 and 2) and the `patina_plugin!` macro |
+| `sdk/`            | `patina-plugin-sdk` 0.3: the request and answer types (API 1 and 2) and the `patina_plugin!` macro |
 | `hosts-list/`     | a host source: three hosts for quick connect (right `hosts`) |
 | `send-selection/` | a palette command that types the selection into the next pane (rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
 | `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel (API 2; rights `network`, `channel.publish`) |
@@ -155,9 +155,10 @@ else (`host`, `content-length`, `content-type`, `cookie`, `user-agent`,
 | `network`     | API 2: HTTPS requests to the servers of `[network]` the user approved (each one on its own) |
 | `channel.publish` | API 2: publish JSON in its own channels for other plugins |
 | `channel.read` | API 2: the channels of other plugins it lists in `reads` that the user approved |
+| `rule.events` | API 2: events of the user's rules whose action names the plugin |
 
 `files` and `programs` may appear in a manifest but are always refused in this
-version. `screen.read`, `pane.send` and every server start switched off at
+version. `screen.read`, `pane.send`, `rule.events` and every server start switched off at
 install; with `screen.read` and `pane.send`, or `screen.read` and `network`,
 the plugin is marked **powerful** everywhere. Text sent to a live pane, or to
 several panes (broadcast), always waits for the user's confirmation. Every
@@ -268,6 +269,26 @@ the user approved:
 `updated` is the time of the publish (Unix seconds). Channels live in memory
 only: they are empty until their plugin publishes, and go when it stops. A
 request that would be larger than 256 KiB leaves out its largest channels.
+
+### Rule events (API 2)
+
+A user's rule (Settings → Rules) can hand its event to a plugin with the right
+`rule.events`:
+
+```json
+{"api":1,"call":"rule_event","lang":"en",
+ "rule_event":{"rule":"Disk full","trigger":"output","host":"web-1","live":false,
+               "exit":1,"command":"df -h","values":{"match":"100%","g1":"/var"}}}
+```
+
+`trigger` is `output`, `command_end`, `connection` (then `event`: `opened`,
+`closed` or `failed`) or `channel`. `command` and `values` come from the screen
+and are only there with `screen.read`. A channel rule adds `channel` and `data`,
+but only for a channel the plugin may read (its own or an approved one from
+`reads`); otherwise the call is not made. The answer may only show a `status`
+hint: `send`, `publish` and `fetch` are refused. A plugin gets one event at a
+time and at most 10 a minute; `api` in this request is 1, it carries no
+channels.
 
 ## The module (ABI)
 

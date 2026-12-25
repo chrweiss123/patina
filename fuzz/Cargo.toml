@@ -103,6 +103,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rule_placeholders"
+path = "fuzz_targets/rule_placeholders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "layouts"
 path = "fuzz_targets/layouts.rs"
 test = false

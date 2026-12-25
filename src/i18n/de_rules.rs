@@ -267,6 +267,45 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Importierte Regeln dürfen Befehle nur dann ohne Rückfrage ausführen, wenn die Automatik auf diesem Gerät eingeschaltet ist.",
     ),
     ("Allowed command: {command}", "Freigegebener Befehl: {command}"),
+    // What rules do
+    ("Rule “{rule}”: {text}", "Regel „{rule}“: {text}"),
+    ("Note for {host}: {note}", "Notiz zu {host}: {note}"),
+    (
+        "Rule “{rule}” has a suggestion, but the command line is busy.",
+        "Regel „{rule}“ hat einen Vorschlag, aber die Befehlszeile ist nicht leer.",
+    ),
+    (
+        "Rule “{rule}” put a command into {pane}.",
+        "Regel „{rule}“ hat einen Befehl in {pane} eingefügt.",
+    ),
+    (
+        "The pane is no longer waiting for a command; nothing was sent.",
+        "Das Pane wartet nicht mehr auf einen Befehl; es wurde nichts gesendet.",
+    ),
+    (
+        "Rule “{rule}” wants to run this command:",
+        "Regel „{rule}“ möchte diesen Befehl ausführen:",
+    ),
+    ("Pane: {pane}", "Pane: {pane}"),
+    ("Host: {host}", "Host: {host}"),
+    (
+        "Highlighted parts come from the output; Patina quotes them for the shell.",
+        "Hervorgehobene Teile stammen aus der Ausgabe; Patina setzt sie für die Shell in Anführungszeichen.",
+    ),
+    (
+        "Control characters were removed from a value, or it was shortened.",
+        "Aus einem Wert wurden Steuerzeichen entfernt, oder er wurde gekürzt.",
+    ),
+    (
+        "A value contains a backslash or !, which fish and csh read differently.",
+        "Ein Wert enthält einen Backslash oder !, was fish und csh anders lesen.",
+    ),
+    ("This pane is a live host.", "Dieses Pane ist ein Live-Host."),
+    (
+        "Only this pane gets the command, never a broadcast.",
+        "Nur dieses Pane bekommt den Befehl, nie ein Broadcast.",
+    ),
+    ("Receive events of your rules", "Ereignisse deiner Regeln empfangen"),
 ];
 
 #[cfg(test)]
@@ -278,6 +317,10 @@ mod tests {
             include_str!("../rules/file.rs"),
             include_str!("../rules/pattern.rs"),
             include_str!("../rules/template.rs"),
+            include_str!("../rules/engine.rs"),
+            include_str!("../rules/runtime.rs"),
+            include_str!("../rules/ask.rs"),
+            include_str!("../rules_app.rs"),
         ] {
             crate::i18n::tests::assert_translated(source);
         }

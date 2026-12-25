@@ -91,6 +91,7 @@ mod quit_signal;
 mod recorder;
 mod reopen;
 mod rules;
+mod rules_app;
 mod schemes;
 mod scrollback_io;
 mod search;
@@ -816,6 +817,8 @@ struct App {
     snippets_file: WatchedFile,
     /// `rules.toml` (next to the config file) to save to and watch; no path disables both (tests).
     rules_file: WatchedFile,
+    /// The rule engine and what the rules remember while Patina runs (see `rules_app.rs`).
+    rules: rules_app::RulesState,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -1121,6 +1124,8 @@ enum Message {
     /// "Save scrollback" wrote the file (its path), or why not; whether the text was cut to
     /// the newest 64 MB.
     ScrollbackSaved(Result<PathBuf, String>, bool),
+    /// The rule engine (see `rules_app.rs`).
+    Rules(rules_app::Msg),
 }
 
 impl Message {
@@ -1525,6 +1530,7 @@ impl App {
             config_file: WatchedFile::new(config_path),
             snippets_file: WatchedFile::new(snippets_path),
             rules_file: WatchedFile::new(rules_path),
+            rules: rules_app::RulesState::new(&settings.rules),
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
@@ -2598,6 +2604,7 @@ impl App {
             self.sync_animations(animations_before),
             self.sync_window_limits(scale_before),
             self.ask_system_scheme_if_wanted(),
+            self.rules_flush(),
         ]);
         let after = self.tab_view_state();
         if before == after {
@@ -3066,6 +3073,7 @@ impl App {
                     }
                     if rules_changed {
                         self.save_rules();
+                        self.rules_rebuild();
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
@@ -3286,6 +3294,10 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
+                self.rules.queue(rules_app::Queued::CommandEnd {
+                    pane,
+                    info: info.clone(),
+                });
                 // A guessed block's end is no report of the shell: the watch of the done
                 // notice reports such commands (no second notice, no desktop notification).
                 if info.block.estimated {
@@ -3310,6 +3322,7 @@ impl App {
             }
             Message::BlockSaved(result, cut) => self.block_saved(result, cut),
             Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
+            Message::Rules(message) => return self.rules_message(message),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -4662,6 +4675,7 @@ impl App {
                 }
                 if loaded.rules != self.settings.rules {
                     self.settings.rules = loaded.rules;
+                    self.rules_rebuild();
                     self.dialog_reload();
                 }
             }
@@ -6928,6 +6942,14 @@ impl App {
         pane.note = self.note_for(member.host.as_deref());
         pane.host = member.host;
         pane.launch = member.launch;
+        if pane.launch.is_some() {
+            // Handled after this message, when the pane is in its tab.
+            self.rules.queue(rules_app::Queued::Connection {
+                pane: pane.id,
+                event: rules::ConnEvent::Opened,
+                facts: None,
+            });
+        }
         Some(pane)
     }
 
@@ -7142,6 +7164,7 @@ impl App {
             hosts,
             uncertain,
             plugin: None,
+            from_rule: None,
         })
     }
 
@@ -7267,6 +7290,9 @@ impl App {
                 tr("The broadcast changed while the question was open; nothing was sent.")
                     .to_owned(),
             );
+        }
+        if pending.warning.from_rule.is_some() {
+            return self.rule_answered(pending, run);
         }
         if run {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
@@ -7533,6 +7559,18 @@ impl App {
             .group
             .as_ref()
             .map(|tag| (tag.id, tag.name.clone()));
+        // Rules learn of the end of a connection with what is known of the pane now (it may
+        // close with it).
+        let rule_facts = self
+            .rules
+            .engine
+            .wants_connections()
+            .then(|| {
+                let tab = &self.w.tabs[index];
+                let pane = tab.panes.get(handle).filter(|pane| pane.launch.is_some())?;
+                Some((pane.id, self.rule_facts(tab, pane)))
+            })
+            .flatten();
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -7556,6 +7594,18 @@ impl App {
                 };
             }
             let code = code.or(recorded);
+            if let Some((id, facts)) = rule_facts {
+                let event = if failures::End::from_code(code).is_some() {
+                    rules::ConnEvent::Failed
+                } else {
+                    rules::ConnEvent::Closed
+                };
+                self.rules.queue(rules_app::Queued::Connection {
+                    pane: id,
+                    event,
+                    facts: Some(facts),
+                });
+            }
             // Kept or not, a connection that failed is listed (with what it showed last).
             if let Some(end) = failures::End::from_code(code) {
                 let tail = pane.session.tail_lines(failures::TAIL_LINES);
@@ -7683,6 +7733,11 @@ impl App {
                     tail: Vec::new(),
                     group,
                 });
+                self.rules.queue(rules_app::Queued::Connection {
+                    pane: id,
+                    event: rules::ConnEvent::Failed,
+                    facts: None,
+                });
                 return Task::none();
             }
         };
@@ -7707,6 +7762,11 @@ impl App {
         pane.title.clear();
         pane.connection = None;
         pane.cache.clear();
+        self.rules.queue(rules_app::Queued::Connection {
+            pane: id,
+            event: rules::ConnEvent::Opened,
+            facts: None,
+        });
         Task::none()
     }
 
@@ -10927,6 +10987,7 @@ mod tests {
                     hosts: vec!["db-live-1".into()],
                     uncertain: true,
                     plugin: None,
+                    from_rule: None,
                 },
             });
             app.w.host_dialog = Some(hostdialog::State::new(vec!["list".into()]));
@@ -16784,6 +16845,7 @@ mod tests {
                 hosts: vec!["db-live-01".to_owned()],
                 uncertain: false,
                 plugin: None,
+                from_rule: None,
             },
         }
     }

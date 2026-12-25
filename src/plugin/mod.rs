@@ -58,6 +58,8 @@ pub enum Right {
     ChannelPublish,
     /// The channels of other plugins that the user approved (API 2).
     ChannelRead,
+    /// Events of the user's rules that name the plugin as their action (API 2).
+    RuleEvents,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -65,7 +67,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 11] = [
+    pub const ALL: [Right; 12] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -75,6 +77,7 @@ impl Right {
         Right::Network,
         Right::ChannelPublish,
         Right::ChannelRead,
+        Right::RuleEvents,
         Right::Files,
         Right::Programs,
     ];
@@ -91,6 +94,7 @@ impl Right {
             Right::Network => "network",
             Right::ChannelPublish => "channel.publish",
             Right::ChannelRead => "channel.read",
+            Right::RuleEvents => "rule.events",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -109,7 +113,10 @@ impl Right {
     /// Rights that see or type into a terminal, or reach other machines: off until the user turns
     /// them on.
     pub fn sensitive(self) -> bool {
-        matches!(self, Right::ScreenRead | Right::PaneSend | Right::Network)
+        matches!(
+            self,
+            Right::ScreenRead | Right::PaneSend | Right::Network | Right::RuleEvents
+        )
     }
 
     /// Whether the right is on in the install review before the user changes anything.
@@ -129,6 +136,7 @@ impl Right {
             Right::Network => tr("Network access"),
             Right::ChannelPublish => tr("Publish data for other plugins"),
             Right::ChannelRead => tr("Read data of other plugins"),
+            Right::RuleEvents => tr("Receive events of your rules"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }

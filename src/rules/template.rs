@@ -8,6 +8,9 @@
 //! find out where each placeholder stands; a command whose quotes are not closed is refused (the
 //! shell would wait for more).
 
+use std::collections::BTreeMap;
+
+use crate::cleantext::is_hidden;
 use crate::snippets::{segments, Segment};
 
 use super::check::Problem;
@@ -17,6 +20,8 @@ use super::MAX_COMMAND_BYTES;
 pub const BUILTINS: [&str; 4] = ["host", "user", "exit", "match"];
 /// Most distinct placeholders in one command.
 pub const MAX_PLACEHOLDERS: usize = 12;
+/// Longest value that goes into a command, in characters.
+pub const MAX_VALUE_CHARS: usize = 256;
 
 /// Where a placeholder stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +142,7 @@ pub fn check(text: &str, known: &dyn Fn(&str) -> bool) -> Result<(), Problem> {
     if text.contains(['\n', '\r']) {
         return Err(Problem::CommandMultiLine);
     }
-    if text.chars().any(char::is_control) {
+    if text.chars().any(is_hidden) {
         return Err(Problem::CommandControl);
     }
     if text.len() > MAX_COMMAND_BYTES {
@@ -159,6 +164,154 @@ pub fn check(text: &str, known: &dyn Fn(&str) -> bool) -> Result<(), Problem> {
         }
     }
     Ok(())
+}
+
+/// The raw values of a firing, by placeholder name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Values(pub BTreeMap<String, String>);
+
+/// A value as it may go into a command: control characters (tabs and line breaks too) and
+/// invisible format characters removed, at most [`MAX_VALUE_CHARS`] characters. `true`:
+/// something was removed or cut.
+pub fn clean_value(raw: &str) -> (String, bool) {
+    let mut out = String::with_capacity(raw.len().min(MAX_VALUE_CHARS * 4));
+    let mut changed = false;
+    let mut count = 0;
+    for c in raw.chars() {
+        if is_hidden(c) {
+            changed = true;
+        } else if count == MAX_VALUE_CHARS {
+            changed = true;
+            break;
+        } else {
+            out.push(c);
+            count += 1;
+        }
+    }
+    (out, changed)
+}
+
+/// POSIX single quoting: the value between `'`, every `'` in it as `'\''`. Always quoted, an
+/// empty value too (`''`).
+pub fn shell_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for c in value.chars() {
+        if c == '\'' {
+            out += "'\\''";
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// A piece of a rendered command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Text of the rule.
+    Text(String),
+    /// A value from the event, quoted.
+    Value { name: String, quoted: String },
+}
+
+/// A command with its values put in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub command: String,
+    pub parts: Vec<Part>,
+    /// A value was cleaned or cut.
+    pub changed: bool,
+    /// A value holds `\` or `!` (fish and csh read those differently inside single quotes).
+    pub unusual: bool,
+}
+
+/// Why a command cannot be rendered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenderError {
+    /// A placeholder has no value.
+    Unknown,
+    /// A placeholder stands inside quotes, after a backslash or after a `$`.
+    Quoted,
+    /// The text has a control character or a line break.
+    Control,
+    /// A quote is still open at the end.
+    Unclosed,
+    /// The command is longer than a pane takes at once.
+    TooLong,
+}
+
+/// The command for `template` with `values`: each placeholder becomes the quoted, cleaned value.
+/// The quoting context is checked again (a template from an old file, a snippet or a plugin is
+/// not trusted), and so is the length of the result.
+pub fn render(template: &str, values: &Values) -> Result<Rendered, RenderError> {
+    if template.chars().any(is_hidden) {
+        return Err(RenderError::Control);
+    }
+    let mut lexer = Lexer {
+        state: State::Unquoted,
+        escaped: false,
+        dollar: false,
+    };
+    let mut rendered = Rendered {
+        command: String::with_capacity(template.len()),
+        parts: Vec::new(),
+        changed: false,
+        unusual: false,
+    };
+    for segment in segments(template) {
+        match segment {
+            Segment::Text(text) => {
+                lexer.feed(&text);
+                rendered.command += &text;
+                rendered.parts.push(Part::Text(text));
+            }
+            Segment::Placeholder(name) => {
+                if lexer.placeholder() != Context::Unquoted {
+                    return Err(RenderError::Quoted);
+                }
+                let Some(raw) = values.0.get(&name) else {
+                    return Err(RenderError::Unknown);
+                };
+                let (clean, changed) = clean_value(raw);
+                let quoted = shell_quote(&clean);
+                rendered.changed |= changed;
+                rendered.unusual |= clean.contains(['\\', '!']);
+                rendered.command += &quoted;
+                rendered.parts.push(Part::Value { name, quoted });
+            }
+        }
+        if rendered.command.len() > crate::plugin::api::MAX_SEND {
+            return Err(RenderError::TooLong);
+        }
+    }
+    if !lexer.closed() {
+        return Err(RenderError::Unclosed);
+    }
+    Ok(rendered)
+}
+
+/// Reads one shell word the way `sh` does for the quoting used here (`'…'`, `\x` and plain
+/// characters that need no quotes); `None` when it is not exactly one such word.
+#[cfg(any(test, fuzzing))]
+pub fn unquote_word(word: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = word.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => loop {
+                match chars.next()? {
+                    '\'' => break,
+                    c => out.push(c),
+                }
+            },
+            '\\' => out.push(chars.next()?),
+            c if c.is_alphanumeric() || "_-./,:@+%=".contains(c) => out.push(c),
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -245,5 +398,90 @@ mod tests {
             .map(|i| format!("{{{{p{i}}}}} {{{{p{i}}}}} "))
             .collect();
         assert_eq!(check(&twelve, &|_| true), Ok(()));
+        assert_eq!(check("ls \u{202E}x", &known), Err(Problem::CommandControl));
+    }
+
+    fn values(list: &[(&str, &str)]) -> Values {
+        Values(
+            list.iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn values_are_quoted_for_the_shell() {
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote(""), "''");
+        for value in [
+            "$(rm -rf ~)",
+            "`x`",
+            "a'b\"c",
+            ";|&<>*?[]{}~#",
+            "grüße 🌍",
+            "",
+            "''",
+            "\\n",
+            "-rf",
+        ] {
+            assert_eq!(
+                unquote_word(&shell_quote(value)).as_deref(),
+                Some(value),
+                "{value:?}"
+            );
+        }
+        assert_eq!(unquote_word("a b"), None);
+        assert_eq!(unquote_word("'open"), None);
+    }
+
+    #[test]
+    fn values_lose_control_characters_and_are_cut() {
+        assert_eq!(
+            clean_value("a\nb\tc\u{1b}d\u{202E}e\u{200B}f"),
+            ("abcdef".to_owned(), true)
+        );
+        assert_eq!(clean_value("plain"), ("plain".to_owned(), false));
+        let long = "ä".repeat(MAX_VALUE_CHARS + 5);
+        let (cut, changed) = clean_value(&long);
+        assert!(changed);
+        assert_eq!(cut.chars().count(), MAX_VALUE_CHARS);
+        let exact = "x".repeat(MAX_VALUE_CHARS);
+        assert_eq!(clean_value(&exact), (exact.clone(), false));
+    }
+
+    #[test]
+    fn render_puts_quoted_values_in() {
+        let rendered = render("cat {{g1}}", &values(&[("g1", "a b; rm x")])).unwrap();
+        assert_eq!(rendered.command, "cat 'a b; rm x'");
+        assert_eq!(
+            rendered.parts,
+            [
+                Part::Text("cat ".into()),
+                Part::Value {
+                    name: "g1".into(),
+                    quoted: "'a b; rm x'".into()
+                }
+            ]
+        );
+        assert!(!rendered.changed && !rendered.unusual);
+        let odd = render("echo {{g1}}", &values(&[("g1", "hi!\n")])).unwrap();
+        assert_eq!(odd.command, "echo 'hi!'");
+        assert!(odd.changed && odd.unusual);
+        let plain = render("uptime", &Values::default()).unwrap();
+        assert_eq!(plain.command, "uptime");
+        assert_eq!(plain.parts, [Part::Text("uptime".into())]);
+    }
+
+    #[test]
+    fn render_refuses_what_is_not_safe() {
+        let host = values(&[("host", "web")]);
+        assert_eq!(render("ls '{{host}}'", &host), Err(RenderError::Quoted));
+        assert_eq!(render("ls ${{host}}", &host), Err(RenderError::Quoted));
+        assert_eq!(render("ls {{unit}}", &host), Err(RenderError::Unknown));
+        assert_eq!(render("ls\nrm", &host), Err(RenderError::Control));
+        assert_eq!(render("echo \"x", &host), Err(RenderError::Unclosed));
+        let big = values(&[("g1", &"'".repeat(MAX_VALUE_CHARS))]);
+        let template = "x {{g1}} ".repeat(5);
+        assert_eq!(render(&template, &big), Err(RenderError::TooLong));
     }
 }

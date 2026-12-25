@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What the rules remember while Patina runs: how often each rule fired, its cooldown and rate
+//! limit per pane, which block a rule's own command caused (so that the rule does not fire on its
+//! own output), and the rule log in memory. The log never holds output.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use crate::plugin::limits::RateLimit;
+use crate::session::PaneId;
+
+use super::ActionKind;
+
+/// Most firings of one rule in one pane within [`RULE_PANE_WINDOW`].
+pub const RULE_PANE_MAX: usize = 6;
+pub const RULE_PANE_WINDOW: Duration = Duration::from_secs(600);
+/// A block that starts this soon after a rule typed a command is that command's.
+pub const CAUSED_WINDOW: Duration = Duration::from_secs(30);
+/// Lines of the rule log kept in memory.
+pub const MAX_LOG: usize = 500;
+/// Limits kept at most (rules × panes); older ones are dropped beyond it.
+const MAX_LIMITS: usize = 4096;
+
+/// The state of the rules.
+#[derive(Debug, Default)]
+pub struct Runtime {
+    stats: HashMap<String, Stats>,
+    limits: HashMap<(String, Option<PaneId>), Limit>,
+    caused: HashMap<PaneId, Caused>,
+    /// The rule log, newest last.
+    pub log: VecDeque<Fired>,
+}
+
+/// How often a rule fired.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub hits: u64,
+    /// When it last fired (Unix seconds).
+    pub last: Option<u64>,
+}
+
+#[derive(Debug)]
+struct Limit {
+    last: Instant,
+    window: RateLimit,
+}
+
+/// Whether a rule may act now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admit {
+    Yes,
+    Cooldown,
+    RateLimited,
+}
+
+/// A command a rule typed into a pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caused {
+    pub rule: String,
+    /// How many rule commands led to it (1 for a rule that reacted to the user's own command).
+    pub depth: u8,
+    pub sent: Instant,
+}
+
+impl Runtime {
+    /// The cooldown of `rule` in `pane` and its limit of [`RULE_PANE_MAX`] in
+    /// [`RULE_PANE_WINDOW`]; a firing that is admitted counts.
+    pub fn admit(
+        &mut self,
+        rule: &str,
+        pane: Option<PaneId>,
+        cooldown: Duration,
+        now: Instant,
+    ) -> Admit {
+        if self.limits.len() >= MAX_LIMITS {
+            self.limits
+                .retain(|_, limit| now.saturating_duration_since(limit.last) < RULE_PANE_WINDOW);
+        }
+        let key = (rule.to_owned(), pane);
+        if let Some(limit) = self.limits.get_mut(&key) {
+            if now.saturating_duration_since(limit.last) < cooldown {
+                return Admit::Cooldown;
+            }
+            if !limit.window.allow(now) {
+                return Admit::RateLimited;
+            }
+            limit.last = now;
+            return Admit::Yes;
+        }
+        let mut window = RateLimit::new(RULE_PANE_MAX, RULE_PANE_WINDOW);
+        window.allow(now);
+        self.limits.insert(key, Limit { last: now, window });
+        Admit::Yes
+    }
+
+    /// `rule` typed a command into `pane` at `sent` (taken before it was written): the next block
+    /// there is its.
+    pub fn note_sent(&mut self, pane: PaneId, rule: &str, depth: u8, sent: Instant) {
+        self.caused.insert(
+            pane,
+            Caused {
+                rule: rule.to_owned(),
+                depth,
+                sent,
+            },
+        );
+    }
+
+    /// For a block of `pane` that started at `started`: the rule command that caused it, if any
+    /// (then forgotten). One older than [`CAUSED_WINDOW`] is dropped; a block that started before
+    /// the command was typed leaves it for the next one. A block without a known start counts as
+    /// caused.
+    pub fn caused_by(
+        &mut self,
+        pane: PaneId,
+        started: Option<Instant>,
+        now: Instant,
+    ) -> Option<Caused> {
+        let entry = self.caused.get(&pane)?;
+        if now.saturating_duration_since(entry.sent) > CAUSED_WINDOW {
+            self.caused.remove(&pane);
+            return None;
+        }
+        if started.is_some_and(|started| started < entry.sent) {
+            return None;
+        }
+        self.caused.remove(&pane)
+    }
+
+    /// Adds a line to the log; a firing counts for the rule's statistics.
+    pub fn record(&mut self, fired: Fired) {
+        if fired.outcome.counts() {
+            let stats = self.stats.entry(fired.rule.clone()).or_default();
+            stats.hits += 1;
+            stats.last = Some(fired.at);
+        }
+        self.log.push_back(fired);
+        while self.log.len() > MAX_LOG {
+            self.log.pop_front();
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the rule editor shows the statistics")
+    )]
+    pub fn stats(&self, rule: &str) -> Option<&Stats> {
+        self.stats.get(rule)
+    }
+
+    /// After the rules changed: forgets what belongs to rules that are gone (by name).
+    pub fn retain_rules(&mut self, keep: impl Fn(&str) -> bool) {
+        self.stats.retain(|name, _| keep(name));
+        self.limits.retain(|(name, _), _| keep(name));
+        self.caused.retain(|_, caused| keep(&caused.rule));
+    }
+}
+
+/// One line of the rule log: never output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fired {
+    /// Unix seconds.
+    pub at: u64,
+    pub rule: String,
+    /// How the pane is named (host, else name, else `#id`).
+    pub pane: Option<String>,
+    pub host: Option<String>,
+    pub action: ActionKind,
+    pub outcome: Outcome,
+}
+
+/// What came of a firing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// A notice, a host note or a mark was shown.
+    Shown,
+    /// A command was put into the command line.
+    Inserted,
+    /// The question before a run opened.
+    Asked,
+    /// The command ran after the user agreed.
+    Ran,
+    /// The user cancelled the question.
+    Declined,
+    /// The plugin got the event.
+    Sent,
+    Cooldown,
+    RateLimited,
+    /// The pane was not waiting for a command with an empty command line.
+    Busy,
+    /// The pane, the snippet, the note or the plugin is gone.
+    Gone,
+    /// Not allowed (a right is missing, a question is open, the command cannot be built).
+    Refused,
+    /// The time for the event was up.
+    OverBudget,
+}
+
+impl Outcome {
+    /// Whether the line counts as a hit of the rule (the answer to a question does not count
+    /// again).
+    fn counts(self) -> bool {
+        !matches!(
+            self,
+            Outcome::Cooldown
+                | Outcome::RateLimited
+                | Outcome::OverBudget
+                | Outcome::Ran
+                | Outcome::Declined
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fired(rule: &str, outcome: Outcome) -> Fired {
+        Fired {
+            at: 7,
+            rule: rule.to_owned(),
+            pane: None,
+            host: None,
+            action: ActionKind::Notice,
+            outcome,
+        }
+    }
+
+    #[test]
+    fn cooldown_per_pane_and_rate_limit() {
+        let mut runtime = Runtime::default();
+        let start = Instant::now();
+        let cool = Duration::from_secs(10);
+        assert_eq!(runtime.admit("r", Some(1), cool, start), Admit::Yes);
+        assert_eq!(
+            runtime.admit("r", Some(1), cool, start + Duration::from_secs(5)),
+            Admit::Cooldown
+        );
+        assert_eq!(runtime.admit("r", Some(2), cool, start), Admit::Yes);
+        assert_eq!(runtime.admit("other", Some(1), cool, start), Admit::Yes);
+        let mut at = start;
+        for _ in 1..RULE_PANE_MAX {
+            at += Duration::from_secs(11);
+            assert_eq!(runtime.admit("r", Some(1), cool, at), Admit::Yes);
+        }
+        at += Duration::from_secs(11);
+        assert_eq!(runtime.admit("r", Some(1), cool, at), Admit::RateLimited);
+        assert_eq!(
+            runtime.admit("r", Some(1), cool, start + RULE_PANE_WINDOW + cool),
+            Admit::Yes
+        );
+    }
+
+    #[test]
+    fn the_block_after_a_rule_command_is_its() {
+        let mut runtime = Runtime::default();
+        let sent = Instant::now();
+        runtime.note_sent(3, "fix", 1, sent);
+        // A block that started before the command was typed is not its.
+        let before = sent.checked_sub(Duration::from_secs(1));
+        if before.is_some() {
+            assert_eq!(runtime.caused_by(3, before, sent), None);
+        }
+        let caused = runtime
+            .caused_by(3, Some(sent + Duration::from_millis(5)), sent)
+            .unwrap();
+        assert_eq!((caused.rule.as_str(), caused.depth), ("fix", 1));
+        assert_eq!(runtime.caused_by(3, Some(sent), sent), None, "taken");
+        runtime.note_sent(3, "fix", 1, sent);
+        assert_eq!(
+            runtime.caused_by(3, None, sent + CAUSED_WINDOW + Duration::from_secs(1)),
+            None,
+            "expired"
+        );
+        assert_eq!(runtime.caused_by(3, None, sent), None, "dropped");
+        runtime.note_sent(4, "gone", 1, sent);
+        runtime.retain_rules(|name| name != "gone");
+        assert_eq!(runtime.caused_by(4, None, sent), None);
+    }
+
+    #[test]
+    fn the_log_is_bounded_and_counts_hits() {
+        let mut runtime = Runtime::default();
+        for _ in 0..MAX_LOG + 10 {
+            runtime.record(fired("r", Outcome::Shown));
+        }
+        runtime.record(fired("r", Outcome::Cooldown));
+        runtime.record(fired("r", Outcome::Declined));
+        assert_eq!(runtime.log.len(), MAX_LOG);
+        let stats = runtime.stats("r").unwrap();
+        assert_eq!(stats.hits, (MAX_LOG + 10) as u64);
+        assert_eq!(stats.last, Some(7));
+        runtime.retain_rules(|_| false);
+        assert!(runtime.stats("r").is_none());
+    }
+}

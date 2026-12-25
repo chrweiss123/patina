@@ -7,6 +7,8 @@
 use regex_automata::meta::{self, Regex};
 use regex_automata::util::syntax;
 
+use crate::cleantext::cut_bytes;
+
 use super::MAX_PATTERN_CHARS;
 
 /// Largest compiled NFA (and one-pass DFA) of one pattern, in bytes.
@@ -18,6 +20,9 @@ pub const CACHE_LIMIT: usize = 1 << 20;
 pub const MAX_GROUPS: usize = 9;
 /// Longest message of a regex error, in characters.
 const MAX_ERROR_CHARS: usize = 120;
+/// Longest raw value taken from a match, in bytes (it is cleaned and cut further before it is
+/// used).
+pub const MAX_RAW_VALUE_BYTES: usize = 4096;
 
 /// A compiled pattern.
 #[derive(Clone, Debug)]
@@ -129,6 +134,54 @@ impl Matcher {
             .map(str::to_owned)
             .collect()
     }
+
+    /// The first match in `text` with its values: `match` (the whole match), `g1` … `g9` and the
+    /// named groups; a group that took part in no match gives `""`. Each value is cut to
+    /// [`MAX_RAW_VALUE_BYTES`].
+    pub fn find(&self, text: &str) -> Option<Vec<(String, String)>> {
+        let mut caps = self.regex.create_captures();
+        self.regex.captures(text, &mut caps);
+        let whole = caps.get_match()?;
+        let value = |index: usize| -> String {
+            caps.get_group(index)
+                .map(|span| cut_bytes(&text[span.range()], MAX_RAW_VALUE_BYTES).to_owned())
+                .unwrap_or_default()
+        };
+        let mut values = vec![(
+            String::from("match"),
+            cut_bytes(&text[whole.range()], MAX_RAW_VALUE_BYTES).to_owned(),
+        )];
+        let names: Vec<Option<&str>> = self
+            .regex
+            .group_info()
+            .pattern_names(regex_automata::PatternID::ZERO)
+            .collect();
+        for (index, name) in names.iter().enumerate().skip(1) {
+            if index <= MAX_GROUPS {
+                values.push((format!("g{index}"), value(index)));
+            }
+            if let Some(name) = name {
+                values.push(((*name).to_owned(), value(index)));
+            }
+        }
+        Some(values)
+    }
+
+    /// Whether `text` holds a match.
+    pub fn is_match(&self, text: &str) -> bool {
+        self.regex.is_match(text)
+    }
+}
+
+impl ExitCond {
+    /// Whether the exit code `code` meets the condition.
+    pub fn holds(self, code: i32) -> bool {
+        match self {
+            ExitCond::Eq(want) => code == want,
+            ExitCond::Ne(other) => code != other,
+            ExitCond::Range(low, high) => (low..=high).contains(&code),
+        }
+    }
 }
 
 /// A condition on the exit code of a command.
@@ -226,6 +279,33 @@ mod tests {
             let _ = matcher.regex.is_match(&text);
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn find_gives_the_match_and_the_groups() {
+        let matcher = compile(r"unit (?P<unit>\S+)( failed)?", true, false).unwrap();
+        let values = matcher.find("x\nunit nginx.service ok").unwrap();
+        assert_eq!(
+            values,
+            [
+                ("match".to_owned(), "unit nginx.service".to_owned()),
+                ("g1".to_owned(), "nginx.service".to_owned()),
+                ("unit".to_owned(), "nginx.service".to_owned()),
+                ("g2".to_owned(), String::new()),
+            ]
+        );
+        assert!(matcher.find("nothing here").is_none());
+        let long = compile("a+", true, false).unwrap();
+        let text = "a".repeat(MAX_RAW_VALUE_BYTES * 2);
+        assert_eq!(long.find(&text).unwrap()[0].1.len(), MAX_RAW_VALUE_BYTES);
+        assert!(long.is_match("baab") && !long.is_match("b"));
+    }
+
+    #[test]
+    fn exit_conditions_hold() {
+        assert!(ExitCond::Eq(0).holds(0) && !ExitCond::Eq(0).holds(1));
+        assert!(ExitCond::Ne(0).holds(2) && !ExitCond::Ne(0).holds(0));
+        assert!(ExitCond::Range(1, 5).holds(5) && !ExitCond::Range(1, 5).holds(6));
     }
 
     #[test]

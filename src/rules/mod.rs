@@ -14,9 +14,12 @@
 //! cleaned of control characters, and only in the commands of "suggest" and "run", which are
 //! typed without Enter or asked for first. Nothing but counts is logged.
 
+pub mod ask;
 pub mod check;
+pub mod engine;
 pub mod file;
 pub mod pattern;
+pub mod runtime;
 pub mod template;
 
 use crate::i18n::tr;

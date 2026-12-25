@@ -2,11 +2,14 @@
 //! The validation of rules: what makes a rule unusable, and the message the user reads. A rule
 //! with a problem is kept as written but switched off ([`check_set`]).
 
+use std::time::Duration;
+
 use crate::cleantext::{is_hidden, same_name};
 use crate::config::Value;
 use crate::i18n::{fill, tr};
 use crate::snippet_scope::{self, ScopeProblem};
 
+use super::engine::{Action, Rule, Scope, Suggestion, Trigger};
 use super::pattern::{self, PatternError, MAX_GROUPS};
 use super::template;
 use super::{
@@ -219,6 +222,11 @@ pub fn valid_origin(text: &str) -> bool {
 
 /// Checks one rule (not whether its name is unique).
 pub fn check(spec: &Spec) -> Result<(), Problem> {
+    compile(spec).map(drop)
+}
+
+/// Checks the rule and builds what the engine runs.
+pub fn compile(spec: &Spec) -> Result<Rule, Problem> {
     if let Some((key, value)) = spec.extra.first() {
         return Err(match (key.as_str(), value) {
             ("origin", Value::Str(text)) if !valid_origin(text) => Problem::BadOrigin,
@@ -234,7 +242,7 @@ pub fn check(spec: &Spec) -> Result<(), Problem> {
         .trigger_kind()
         .ok_or_else(|| Problem::TriggerUnknown(spec.trigger.clone()))?;
     let matcher = check_trigger(spec, trigger)?;
-    check_scope(spec, trigger)?;
+    let panes = check_scope(spec, trigger)?;
     let action = spec
         .action_kind()
         .ok_or_else(|| Problem::ActionUnknown(spec.action.clone()))?;
@@ -254,7 +262,56 @@ pub fn check(spec: &Spec) -> Result<(), Problem> {
     if !(1..=MAX_COOLDOWN_SECS).contains(&spec.cooldown) {
         return Err(Problem::CooldownRange);
     }
-    Ok(())
+    let exit = pattern::parse_exit(&spec.exit);
+    let command = (!spec.command_match.is_empty()).then(|| spec.command_match.clone());
+    let trigger = match (trigger, matcher) {
+        (TriggerKind::Output, Some(pattern)) => Trigger::Output {
+            pattern,
+            exit,
+            command,
+        },
+        (TriggerKind::CommandEnd, _) => Trigger::CommandEnd { exit, command },
+        (TriggerKind::Connection, _) => Trigger::Connection {
+            event: ConnEvent::from_id(&spec.event).ok_or(Problem::EventMissing)?,
+        },
+        (TriggerKind::Channel, pattern) => Trigger::Channel {
+            channel: spec.channel.clone(),
+            pattern,
+        },
+        (TriggerKind::Output, None) => return Err(Problem::PatternMissing),
+    };
+    let action = match action {
+        ActionKind::Notice => Action::Notice {
+            message: spec.message.clone(),
+        },
+        ActionKind::Mark => Action::Mark {
+            target: MarkTarget::from_id(&spec.mark).ok_or(Problem::MarkUnknown)?,
+        },
+        ActionKind::HostNote => Action::HostNote,
+        ActionKind::Suggest if spec.command.is_empty() => Action::Suggest {
+            command: Suggestion::Snippet(spec.snippet.clone()),
+        },
+        ActionKind::Suggest => Action::Suggest {
+            command: Suggestion::Command(spec.command.clone()),
+        },
+        ActionKind::Run => Action::Run {
+            command: spec.command.clone(),
+        },
+        ActionKind::Plugin => Action::Plugin {
+            name: spec.plugin.clone(),
+        },
+    };
+    Ok(Rule {
+        name: spec.name.clone(),
+        scope: Scope {
+            hosts: spec.hosts.clone(),
+            groups: spec.groups.clone(),
+            panes,
+        },
+        trigger,
+        action,
+        cooldown: Duration::from_secs(u64::from(spec.cooldown)),
+    })
 }
 
 fn check_name(name: &str) -> Result<(), Problem> {
@@ -340,13 +397,13 @@ pub fn valid_channel(channel: &str) -> bool {
     })
 }
 
-fn check_scope(spec: &Spec, trigger: TriggerKind) -> Result<(), Problem> {
+fn check_scope(spec: &Spec, trigger: TriggerKind) -> Result<PaneKind, Problem> {
     let panes = spec
         .pane_kind()
         .ok_or_else(|| Problem::PanesUnknown(spec.panes.clone()))?;
     if trigger == TriggerKind::Channel {
         return if spec.hosts.is_empty() && spec.groups.is_empty() && panes == PaneKind::All {
-            Ok(())
+            Ok(panes)
         } else {
             Err(Problem::ChannelHasNoPane)
         };
@@ -357,7 +414,7 @@ fn check_scope(spec: &Spec, trigger: TriggerKind) -> Result<(), Problem> {
     if trigger == TriggerKind::Connection && panes == PaneKind::Local {
         return Err(Problem::PanesNotHere);
     }
-    Ok(())
+    Ok(panes)
 }
 
 /// Whether `{{name}}` has a value for a rule with this trigger and pattern.
