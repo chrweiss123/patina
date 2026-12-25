@@ -31,7 +31,9 @@ publishes the folder.
    ```
 
 7. **Tell your users** the address, `https://<user>.github.io/<repository>/`, and the key line
-   (the second line of `repo.pub`).
+   (the second line of `repo.pub`). They enter both in Settings → Plugins → Repositories →
+   **Add repository…** (**Address**, **Key**), press **Check**, compare the key and press **Add**
+   (see [Adding it in Patina](repository.md#adding-it-in-patina)).
 
 ## The workflow
 
@@ -51,4 +53,4 @@ publishes the folder.
   key.
 - Patina is installed from its apt repository to get `patina --plugin-tool`; the tool works
   without a display.
-- Pages may take a few minutes to serve the new files; until then Fetch gets the old list.
+- Pages may take a few minutes to serve the new files; until then **Fetch** gets the old list.

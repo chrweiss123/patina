@@ -274,7 +274,7 @@ max = 1000
 key = "severity"
 type = "choice"
 label = "Count from severity"
-options = ["minor", "major", "critical"]  # 1 to 16 values
+options = ["minor", "major", "critical"]  # 2 to 16 values
 option_labels = ["Minor", "Major", "Critical"]   # optional, one per option; option_labels_de too
 default = "minor"
 
@@ -339,7 +339,7 @@ A user's rule (Settings → Rules) can hand its event to a plugin with the right
 `rule.events`:
 
 ```json
-{"api":1,"call":"rule_event","lang":"en",
+{"api":2,"call":"rule_event","lang":"en",
  "rule_event":{"rule":"Disk full","trigger":"output","host":"web-1","live":false,
                "exit":1,"command":"df -h","values":{"match":"100%","g1":"/var"}}}
 ```
@@ -350,8 +350,8 @@ and are only there with `screen.read`. A channel rule adds `channel` and `data`,
 but only for a channel the plugin may read (its own or an approved one from
 `reads`); otherwise the call is not made. The answer may only show a `status`
 hint: `send`, `publish` and `fetch` are refused. A plugin gets one event at a
-time and at most 10 a minute; `api` in this request is 1, it carries no
-channels.
+time and at most 10 a minute. Like the other requests, it carries the
+manifest's `api` and the channels the plugin may read.
 
 ### Suggesting rules (API 2)
 

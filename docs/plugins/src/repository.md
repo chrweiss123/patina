@@ -3,11 +3,12 @@
 A plugin repository is a plain folder on a web server (GitHub Pages works) with a signed list
 of plugins. Users add it once in Settings → Plugins → **Repositories**; from then on they see
 your plugins under **Available plugins**, install them with the usual review and get updates on
-the plugin's tile. Patina 0.12 or newer.
+the plugin's tile (**Update to 0.2.0**). Patina 0.12 or newer.
 
-Patina contacts a repository only when the user presses **Fetch** (or turns on the daily check,
-off by default), when the user **Check**s a new repository, and when the user installs or
-updates a plugin from it. Never at start-up.
+Patina contacts a repository only when the user presses **Fetch** (or turns on **Check for
+plugin updates once a day**, off by default; it fetches only the lists and installs nothing),
+when the user **Check**s a new repository, and when the user installs or updates a plugin from
+it. Never at start-up.
 
 ## The layout
 
@@ -75,18 +76,25 @@ Exit codes: 0 all is well, 1 a problem, 2 wrong arguments. Files are written wit
 
 ### Adding it in Patina
 
-Settings → Plugins → Repositories → **Add repository…**: name, address and (best) the key line.
-**Check** fetches the key, the list and its signature and shows the key, the list's name and the
-number of plugins. If a key was typed, it must match. **Add** pins the key: Patina never takes a
-new key from the server.
+Settings → Plugins → Repositories → **Add repository…**: **Name** (optional: the list's name is
+taken), **Address** and **Key** (optional, but best: the key line you publish). **Check** fetches
+the key, the list and its signature and shows the key ("Compare this key with the one the owner
+publishes."), the list's name and the number of plugins. If a key was typed, it must match.
+**Add** pins the key: Patina never takes a new key from the server.
+
+The plugins then appear under **Available plugins** (with a search and a repository filter) with
+**Install**, **Update**, **Installed** or a reason why not ("Needs Patina 0.13.0", "Not allowed
+by the system policy").
 
 ## Publishing an update
 
 1. Put the new file into `files/` and remove the old one (a list names each plugin once).
 2. Run `index` again, with a newer `--generated` than before (or none: now), and `verify`.
-3. Publish. Users get it with **Fetch**; the tile offers the update, and the review shows what
-   the new version asks for in addition (new rights, servers, readable channels, token fields).
-   New sensitive rights start off.
+3. Publish. Users get it with **Fetch**; the plugin's tile shows **Update to 0.2.0**. With the
+   daily check on, Patina says "Plugin updates are available: … Settings → Plugins." The update
+   review has a **Changes** block: "New rights", "New servers", "New channels to read", "New
+   token fields", "No longer asked for", and a note when the settings fields changed. New rights
+   and servers start off; the user switches them on.
 
 ## index.json
 
@@ -171,7 +179,7 @@ keep the old key's secret safe until everyone moved.
 
 ## The official repository
 
-Patina comes with one repository: **Official repository** at
+Patina comes with one repository, **Patina examples** (marked **Official**), at
 `https://chrweiss123.github.io/patina/plugins/`, signed with the same key as Patina's releases.
 It holds the current versions of the [example plugins](examples/index.md) and is updated with
 every release. It is listed by default but fetched only after **Fetch**.

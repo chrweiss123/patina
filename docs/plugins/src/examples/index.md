@@ -25,7 +25,8 @@ patina --plugin-tool pack hosts-list target/wasm32-unknown-unknown/release/hosts
 patina --check-plugin hosts-list.patina-plugin
 ```
 
-Or install them from the official repository: Settings → Plugins → **Fetch**.
+Or install them from the official repository: Settings → Plugins → Repositories → **Fetch**,
+then **Install** under **Available plugins**.
 
 The pages that follow show each manifest and the whole source, which is taken straight from the
 repository, so it is always the current version.
