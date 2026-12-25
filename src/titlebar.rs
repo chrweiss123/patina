@@ -336,7 +336,7 @@ pub struct TunnelPill {
     pub active: usize,
     /// All tunnels (set up, and running ones no longer set up).
     pub total: usize,
-    /// One failed.
+    /// One failed, or may be broken (the network went away while it ran).
     pub alert: bool,
     /// One is starting or stopping.
     pub starting: bool,

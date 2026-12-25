@@ -26,7 +26,7 @@ use crate::tunnels::file as tunnel_file;
 use crate::tunnels::status::{self, Phase, Reason};
 use crate::tunnels::{argv, probe, Kind, Tunnel};
 use crate::{
-    config, connection, failures, focus, palette_entries, panelayout, picker, policy,
+    config, connection, failures, focus, netwatch, palette_entries, panelayout, picker, policy,
     settings_tunnels, settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session,
     TermEvent,
 };
@@ -56,6 +56,8 @@ pub(crate) struct Tunnels {
     parked: Vec<Pane>,
     /// The question before quitting with running tunnels was answered with "Quit".
     pub(crate) quit_confirmed: bool,
+    /// The network as it was last seen (`None` while nothing is watched).
+    net: Option<netwatch::NetState>,
     /// Tests: the fake ssh that is started instead of the real one. Without it nothing starts.
     #[cfg(test)]
     pub(crate) fake_ssh: Option<PathBuf>,
@@ -79,6 +81,10 @@ pub(crate) struct Live {
     pub(crate) detail: Vec<String>,
     /// The pane that had the focus before the console took it.
     return_focus: Option<PaneId>,
+    /// The network or a VPN went away while it ran: it may be broken.
+    pub(crate) at_risk: Option<netwatch::Cause>,
+    /// Reconnect was clicked while it ran: it starts again once it has stopped.
+    restart_after_stop: bool,
 }
 
 impl Tunnels {
@@ -277,9 +283,13 @@ impl App {
                 return Task::batch([close, page]);
             }
             // The console opens (a login may wait there): the list closes.
-            Msg::Start(name) | Msg::Reconnect(name) => {
+            Msg::Start(name) => {
                 let close = self.close_tunnel_list_if_open();
                 return Task::batch([close, self.start_tunnel(&name)]);
+            }
+            Msg::Reconnect(name) => {
+                let close = self.close_tunnel_list_if_open();
+                return Task::batch([close, self.reconnect_tunnel(&name)]);
             }
             Msg::Stop(name) => self.stop_tunnel(&crate::tunnels::name_key(&name)),
             Msg::Console(name) => {
@@ -320,6 +330,102 @@ impl App {
         if dialog.tunnels.running != running {
             dialog.tunnels.running = running;
         }
+    }
+
+    /// Reconnect: a failed tunnel starts again; one that runs (it may be broken after a network
+    /// loss) is stopped and started again once it has stopped.
+    fn reconnect_tunnel(&mut self, name: &str) -> Task<Message> {
+        let key = crate::tunnels::name_key(name);
+        let running = self
+            .tunnels
+            .live
+            .get(&key)
+            .is_some_and(|live| matches!(live.phase, Phase::Starting | Phase::Active));
+        if !running {
+            return self.start_tunnel(name);
+        }
+        if let Some(live) = self.tunnels.live.get_mut(&key) {
+            live.restart_after_stop = true;
+        }
+        self.stop_tunnel(&key);
+        // Its ssh was gone already: nothing to wait for.
+        if self.tunnels.live.contains_key(&key) {
+            Task::none()
+        } else {
+            self.start_tunnel(name)
+        }
+    }
+
+    /// Whether the network is watched: while a tunnel starts or runs, or a host connection runs.
+    pub(crate) fn net_watch_wanted(&self) -> bool {
+        self.tunnels
+            .live
+            .values()
+            .any(|live| matches!(live.phase, Phase::Starting | Phase::Active))
+            || self.windows().any(|win| {
+                win.tabs.iter().any(|tab| {
+                    tab.panes
+                        .iter()
+                        .any(|(_, pane)| pane.launch.is_some() && pane.status.is_running())
+                })
+            })
+    }
+
+    /// Housekeeping: looks at the network in the background while it is watched (never in
+    /// tests: they send `Message::NetProbed`). The first look is what later ones compare with.
+    pub(crate) fn net_probe_task(&mut self) -> Task<Message> {
+        if !self.net_watch_wanted() {
+            self.tunnels.net = None;
+            return Task::none();
+        }
+        if cfg!(test) {
+            return Task::none();
+        }
+        let globs = self.settings.meter.vpn_interfaces.clone();
+        let by_type = self.settings.meter.vpn_by_type;
+        Task::perform(
+            updater::blocking(move || netwatch::probe(&crate::meter::fs::RealFs, &globs, by_type)),
+            |result| Message::NetProbed(result.ok()),
+        )
+    }
+
+    /// A look at the network: when it or a VPN went away, the tunnels that start or run and the
+    /// running host connections are marked as perhaps broken (each with Reconnect), and a hint
+    /// says so. Nothing is restarted.
+    pub(crate) fn net_probed(&mut self, state: netwatch::NetState) -> Task<Message> {
+        let Some(old) = self.tunnels.net.replace(state.clone()) else {
+            return Task::none();
+        };
+        let Some(cause) = netwatch::lost(&old, &state) else {
+            return Task::none();
+        };
+        let mut marked = 0;
+        for live in self.tunnels.live.values_mut() {
+            if matches!(live.phase, Phase::Starting | Phase::Active) {
+                live.at_risk = Some(cause.clone());
+                marked += 1;
+            }
+        }
+        for win in self.windows_mut() {
+            for tab in &mut win.tabs {
+                for (_, pane) in tab.panes.iter_mut() {
+                    if pane.launch.is_some() && pane.status.is_running() {
+                        pane.net_warning = Some(cause.clone());
+                        pane.cache.clear();
+                        marked += 1;
+                    }
+                }
+            }
+        }
+        if marked > 0 {
+            log::warn!("the network or a VPN went away; {marked} connection(s) marked");
+            let text = cause.text(&self.settings.meter.vpn_names);
+            self.show_toast(fill(
+                tr("{cause} SSH tunnels and connections may be broken."),
+                &[("cause", &text)],
+            ));
+        }
+        Task::none()
     }
 
     /// Opens the list of the tunnels, of those over `host` when it is given.
@@ -373,9 +479,17 @@ impl App {
             |tunnel: &Tunnel| host.is_none_or(|host| tunnel_list::same_host(&tunnel.host, host));
         let row = |tunnel: &Tunnel, orphan: bool| {
             let live = self.tunnels.get(&tunnel.name);
+            let at_risk = live
+                .filter(|live| matches!(live.phase, Phase::Starting | Phase::Active))
+                .and_then(|live| live.at_risk.as_ref());
             let reason = match live.map(|live| &live.phase) {
                 Some(Phase::Failed(reason)) => Some(reason.text()),
-                Some(_) => None,
+                Some(_) => at_risk.map(|cause| {
+                    fill(
+                        tr("{cause} The tunnel may be broken."),
+                        &[("cause", &cause.text(&self.settings.meter.vpn_names))],
+                    )
+                }),
                 None => Self::start_refusal(tunnel),
             };
             tunnel_list::Row {
@@ -392,6 +506,7 @@ impl App {
                     .and_then(|live| live.pane)
                     .is_some_and(|id| self.tunnel_pane(id).is_some()),
                 orphan,
+                at_risk: at_risk.is_some(),
             }
         };
         let mut rows: Vec<tunnel_list::Row> = self
@@ -430,7 +545,10 @@ impl App {
         Some(titlebar::TunnelPill {
             active: phases().filter(|phase| **phase == Phase::Active).count(),
             total: self.settings.tunnels.list.len() + orphans,
-            alert: phases().any(|phase| matches!(phase, Phase::Failed(_))),
+            alert: self.tunnels.live.values().any(|live| {
+                matches!(live.phase, Phase::Failed(_))
+                    || (live.at_risk.is_some() && live.phase.is_running())
+            }),
             starting: phases().any(|phase| matches!(phase, Phase::Starting | Phase::Stopping)),
         })
     }
@@ -600,6 +718,8 @@ impl App {
                 killed: false,
                 detail: Vec::new(),
                 return_focus,
+                at_risk: None,
+                restart_after_stop: false,
             },
         );
         Task::none()
@@ -655,6 +775,8 @@ impl App {
                 killed: false,
                 detail: Vec::new(),
                 return_focus: None,
+                at_risk: None,
+                restart_after_stop: false,
             },
         );
         Task::none()
@@ -867,9 +989,14 @@ impl App {
         };
         if live.phase == Phase::Stopping {
             log::info!("tunnel stopped");
+            let restart = live.restart_after_stop.then(|| live.tunnel.name.clone());
             self.drop_console(&key);
             self.tunnels.live.remove(&key);
-            return Task::none();
+            // Reconnect after a network loss: started again (the click was the start).
+            return match restart {
+                Some(name) => self.start_tunnel(&name),
+                None => Task::none(),
+            };
         }
         let (tail, recorded) = match self.tunnel_pane(id) {
             Some(pane) => (
@@ -1726,5 +1853,95 @@ esac
             // SAFETY: signal 0 sends nothing; it only checks whether the process exists.
             unsafe { libc::kill(pid, 0) != 0 }
         }));
+    }
+
+    // A network loss: marked, never restarted by itself.
+
+    use std::collections::BTreeSet;
+
+    use alacritty_terminal::tty::Shell;
+
+    use crate::connection;
+    use crate::netwatch::{Cause, NetState};
+
+    fn net(online: bool, vpns: &[&str]) -> Message {
+        Message::NetProbed(Some(NetState {
+            online,
+            vpns: vpns
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<BTreeSet<_>>(),
+        }))
+    }
+
+    #[test]
+    fn a_network_loss_marks_tunnels_and_connections_and_restarts_nothing() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        // A host pane whose (re)connection is a harmless script, never ssh.
+        app.launch_program = Some(Shell::new(
+            test_env::sh(),
+            vec!["-c".to_owned(), "exec sleep 600".to_owned()],
+        ));
+        let host = app.focused().id;
+        app.pane_mut(host).unwrap().launch = Some(connection::Launch {
+            host: "web1".to_owned(),
+            user: None,
+            connect: crate::hosts::Connect::Ssh,
+        });
+        assert!(app.net_watch_wanted());
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        let console_id = console(&app, "db");
+        let tunnel_pid = app
+            .tunnel_pane(console_id)
+            .and_then(|pane| pane.session.child_pid());
+        // The first look is what later ones are compared with.
+        let _ = app.update(net(true, &["wg0"]));
+        assert!(app.tunnels.get("db").unwrap().at_risk.is_none());
+        let _ = app.update(net(true, &["wg0", "tun0"]));
+        assert!(app.pane_by_id(host).unwrap().net_warning.is_none());
+        // The VPN goes down: marked, with a hint.
+        let _ = app.update(net(true, &["tun0"]));
+        let cause = Some(Cause::VpnDown("wg0".into()));
+        assert_eq!(app.tunnels.get("db").unwrap().at_risk, cause);
+        assert_eq!(app.pane_by_id(host).unwrap().net_warning, cause);
+        assert!(app
+            .w
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.text.contains("wg0")));
+        assert!(app.tunnel_pill().unwrap().alert);
+        let rows = app.tunnel_rows(None);
+        assert!(rows[0].at_risk);
+        assert!(rows[0].reason.as_deref().unwrap().contains("wg0"));
+        // Nothing restarted by itself.
+        assert_eq!(phase(&app, "db"), Some(Phase::Active));
+        assert_eq!(console(&app, "db"), console_id);
+        assert_eq!(
+            app.tunnel_pane(console_id)
+                .and_then(|pane| pane.session.child_pid()),
+            tunnel_pid
+        );
+        // Dismiss takes the pane's bar away; Reconnect starts its connection again.
+        let _ = app.update(Message::Connection(connection::Msg::Dismiss(host)));
+        assert!(app.pane_by_id(host).unwrap().net_warning.is_none());
+        let before = app.pane_by_id(host).unwrap().session.child_pid();
+        let _ = app.update(Message::Connection(connection::Msg::ReconnectRunning(host)));
+        assert_ne!(app.pane_by_id(host).unwrap().session.child_pid(), before);
+        assert!(app.pane_by_id(host).unwrap().status.is_running());
+        // Reconnect of the tunnel: it stops, then starts again.
+        let _ = app.update(Message::Tunnel(Msg::Reconnect("db".into())));
+        assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
+        assert!(wait_until(|| app
+            .tunnel_pane(console_id)
+            .is_some_and(|pane| pane.session.exit().is_some())));
+        let _ = app.update(Message::Term(console_id, TermEvent::Exit(None)));
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+        assert_ne!(console(&app, "db"), console_id);
+        assert!(app.tunnels.get("db").unwrap().at_risk.is_none());
+        // Offline after online is a loss too.
+        let _ = app.update(net(false, &[]));
+        assert_eq!(app.tunnels.get("db").unwrap().at_risk, Some(Cause::Offline));
     }
 }

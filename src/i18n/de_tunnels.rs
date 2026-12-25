@@ -344,4 +344,22 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Running: changes apply when you start it again.",
         "Läuft: Änderungen gelten beim nächsten Start.",
     ),
+    // Connection loss
+    (
+        "The network connection was lost.",
+        "Die Netzwerkverbindung ist weg.",
+    ),
+    ("The VPN “{name}” went down.", "Das VPN „{name}“ ist getrennt."),
+    (
+        "{cause} The connection may be broken.",
+        "{cause} Die Verbindung ist womöglich unterbrochen.",
+    ),
+    (
+        "{cause} The tunnel may be broken.",
+        "{cause} Der Tunnel ist womöglich unterbrochen.",
+    ),
+    (
+        "{cause} SSH tunnels and connections may be broken.",
+        "{cause} SSH-Tunnel und Verbindungen sind womöglich unterbrochen.",
+    ),
 ];

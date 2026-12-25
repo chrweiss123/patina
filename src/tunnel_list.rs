@@ -103,6 +103,8 @@ pub struct Row {
     pub console: bool,
     /// It runs but is no longer in the settings (deleted or renamed): it can only be stopped.
     pub orphan: bool,
+    /// The network or a VPN went away while it ran (the reason says so): Reconnect is offered.
+    pub at_risk: bool,
 }
 
 /// The open list.
@@ -214,6 +216,13 @@ fn buttons<'a>(entry: &Row) -> Vec<Element<'a, Msg>> {
                 ButtonKind::Secondary,
                 Some(Msg::Stop(name())),
             ));
+            if entry.at_risk {
+                out.push(button(
+                    tr("Reconnect"),
+                    ButtonKind::Primary,
+                    entry.startable.then(|| Msg::Reconnect(name())),
+                ));
+            }
         }
         Shown::Stopping => {}
         Shown::Failed => {
@@ -475,6 +484,7 @@ mod tests {
             startable: true,
             console: shown.is_running(),
             orphan: false,
+            at_risk: false,
         }
     }
 
@@ -497,7 +507,10 @@ mod tests {
                     if entry.console {
                         out.push(Some(Msg::Console(name.clone())));
                     }
-                    out.push(Some(Msg::Stop(name)));
+                    out.push(Some(Msg::Stop(name.clone())));
+                    if entry.at_risk {
+                        out.push(entry.startable.then(|| Msg::Reconnect(name)));
+                    }
                     out
                 }
                 Shown::Stopping => Vec::new(),
@@ -526,6 +539,12 @@ mod tests {
         refused.startable = false;
         assert_eq!(messages(&refused), [None]);
         assert_eq!(messages(&entry("db", Shown::Active)).len(), 2);
+        let mut risky = entry("db", Shown::Active);
+        risky.at_risk = true;
+        assert_eq!(
+            messages(&risky).last(),
+            Some(&Some(Msg::Reconnect("db".into())))
+        );
         assert!(messages(&entry("db", Shown::Stopping)).is_empty());
         let mut failed = entry("db", Shown::Failed);
         failed.console = true;
@@ -586,7 +605,10 @@ mod tests {
         failed.detail = vec!["Permission denied (publickey).".into()];
         let mut orphan = entry("c", Shown::Active);
         orphan.orphan = true;
-        let rows = vec![entry("a", Shown::Stopped), failed, orphan];
+        let mut risky = entry("d", Shown::Active);
+        risky.at_risk = true;
+        risky.reason = Some("The network connection was lost.".into());
+        let rows = vec![entry("a", Shown::Stopped), failed, orphan, risky];
         let all = State::new(None);
         let host = State::new(Some("web1".into()));
         let phases = [

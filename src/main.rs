@@ -66,6 +66,7 @@ mod meter;
 mod meter_app;
 mod modal;
 mod mouse_report;
+mod netwatch;
 mod notes_app;
 mod notify;
 mod osc133;
@@ -538,6 +539,9 @@ struct Pane {
     own_metrics: Option<CellMetrics>,
     /// The name of the SSH tunnel whose console the pane is (see `tunnel_app.rs`).
     tunnel: Option<String>,
+    /// The network or a VPN went away while the pane's connection ran: it may be broken (a bar
+    /// offers Reconnect; see `netwatch.rs`).
+    net_warning: Option<netwatch::Cause>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -1112,6 +1116,8 @@ enum Message {
     Tunnel(tunnel_list::Msg),
     /// A tunnel starts or stops: time to look at it again.
     TunnelTick,
+    /// A look at the network (routes, VPNs) while tunnels or host connections run.
+    NetProbed(Option<netwatch::NetState>),
     /// Frame tick while a transition is in flight.
     AnimTick,
     /// Time to look at output that open searches have not covered yet.
@@ -3322,6 +3328,11 @@ impl App {
             Message::Connection(message) => return self.connection_message(message),
             Message::Tunnel(message) => return self.tunnel_message(message),
             Message::TunnelTick => return self.tunnel_tick(),
+            Message::NetProbed(state) => {
+                if let Some(state) = state {
+                    return self.net_probed(state);
+                }
+            }
             Message::ConfigPoll => {
                 self.reload_themes();
                 self.reload_settings();
@@ -3411,7 +3422,8 @@ impl App {
                 self.sweep_recordings_if_due(Instant::now());
                 self.catch_up_prompts();
                 self.save_session();
-                return self.watch_connections();
+                let net = self.net_probe_task();
+                return Task::batch([self.watch_connections(), net]);
             }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
@@ -5489,9 +5501,24 @@ impl App {
         // The bar sits in the canvas's padded container: as wide as the grid.
         let size = pane.session.window_size();
         let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
-        let bar = pane.launch.as_ref().and_then(|launch| {
-            connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
-        });
+        let bar = pane
+            .launch
+            .as_ref()
+            .and_then(|launch| {
+                connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+            })
+            .or_else(|| {
+                // A running connection the network went away under.
+                let cause = pane
+                    .net_warning
+                    .as_ref()
+                    .filter(|_| pane.status.is_running())?;
+                Some(connection::warning_bar(
+                    id,
+                    &cause.text(&self.settings.meter.vpn_names),
+                    bar_width,
+                ))
+            });
         let canvas: Element<'_, Message> = match bar {
             Some(bar) => column![canvas, bar.map(Message::Connection)]
                 .spacing(theme::dim::space_s())
@@ -6151,6 +6178,7 @@ impl App {
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
             || self.recording_sweep.waiting()
+            || self.net_watch_wanted()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -7817,6 +7845,15 @@ impl App {
     fn connection_message(&mut self, message: connection::Msg) -> Task<Message> {
         match message {
             connection::Msg::Reconnect(id) | connection::Msg::Connect(id) => self.connect_pane(id),
+            // Only on a click: the old connection ends, a new one starts in the pane.
+            connection::Msg::ReconnectRunning(id) => self.connect_pane_as(id, true),
+            connection::Msg::Dismiss(id) => {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.net_warning = None;
+                    pane.cache.clear();
+                }
+                Task::none()
+            }
             connection::Msg::Close(id) => match self.locate(id) {
                 Some((index, handle))
                     if self
@@ -7841,10 +7878,16 @@ impl App {
     /// is built and validated again from the launch (`hosts::command`). If it
     /// cannot start, a notice says so and the pane stays as it was.
     fn connect_pane(&mut self, id: PaneId) -> Task<Message> {
+        self.connect_pane_as(id, false)
+    }
+
+    /// [`Self::connect_pane`]; `forced`: also a pane that still runs (its connection may be
+    /// broken after a network loss): the old session ends when the new one takes its place.
+    fn connect_pane_as(&mut self, id: PaneId, forced: bool) -> Task<Message> {
         let Some(pane) = self.pane_by_id(id) else {
             return Task::none();
         };
-        if pane.status.is_running() {
+        if pane.status.is_running() && !forced {
             return Task::none();
         }
         let Some(launch) = pane.launch.clone() else {
@@ -7901,6 +7944,7 @@ impl App {
         };
         pane.session = session;
         pane.status = connection::Status::Running;
+        pane.net_warning = None;
         pane.line = guard::LineBuffer::new();
         pane.search = None;
         // The old session's prompts say nothing about the new one; the header row stays.
@@ -9542,6 +9586,7 @@ impl Pane {
             zoom: 0,
             own_metrics: None,
             tunnel: None,
+            net_warning: None,
         }
     }
 
