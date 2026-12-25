@@ -39,6 +39,7 @@ mod de_palette;
 mod de_panes;
 mod de_picker;
 mod de_plugin_net;
+mod de_plugin_repos;
 mod de_plugin_ui;
 mod de_plugins;
 mod de_policy;
@@ -58,7 +59,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 47] = [
+const TABLES: [&[(&str, &str)]; 48] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -100,6 +101,7 @@ const TABLES: [&[(&str, &str)]; 47] = [
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
     de_plugin_net::ENTRIES,
+    de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
     de_polish::ENTRIES,
     de_policy::ENTRIES,

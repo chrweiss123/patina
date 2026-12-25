@@ -276,6 +276,7 @@ impl Logged<'_> {
                     bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
                     token,
                 }),
+                repo: None,
             },
         );
     }
