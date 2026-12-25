@@ -21,7 +21,8 @@ for writing plugins.
 - [Command palette](command-palette.md)
 - [Profiles](profiles.md)
 - [Snippets](snippets.md)
-- [Recording output](recording.md), bookmarks and the scrollback
+- [Evidence log](evidence-log.md): commands and output with UTC times, search, export with redaction
+- [Bookmarks and the scrollback](recording.md#bookmarks-and-the-scrollback) (and what became of "Record output")
 
 ## Commands and the shell
 

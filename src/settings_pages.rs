@@ -2020,6 +2020,10 @@ pub fn terminal<'a>(
                     ],
                 ),
                 section(Some(tr("Notifications")), vec![notify_delay_row(settings)]),
+                section(
+                    Some(tr("Evidence log")),
+                    crate::settings_hosts::recording_advanced_rows(hosts, settings),
+                ),
             ]
         }),
     ])
@@ -2033,6 +2037,7 @@ pub(crate) fn terminal_changed(settings: &Settings) -> usize {
             settings.notifications.finished_after_secs
                 != crate::config::DEFAULT_FINISHED_AFTER_SECS,
         )
+        + crate::settings_hosts::recording_changed(settings)
 }
 
 /// The seconds a command may run before it notifies: a ladder of round values.

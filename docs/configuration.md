@@ -52,9 +52,12 @@ enabled = true             # notice in Patina + tab mark when a long command end
 desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600
 
-[recording]
+[recording]                # the evidence log, see evidence-log.md
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
-keep_days = 0              # delete recordings older than this many days; 0 = never (0 to 3650)
+keep_days = 0              # delete logs older than this many days; 0 = never (0 to 3650)
+auto_hosts = ""            # host patterns that start the log by themselves, comma-separated; empty = never
+redact = ["secret"]        # ticked in exports: "ip", "host", "user", "secret", "email", "custom"
+redact_patterns = []       # own redaction patterns (regular expressions), at most 16
 
 [dropdown]                 # the window of `patina --toggle`
 height = 40                # percent of the screen, 10 to 100

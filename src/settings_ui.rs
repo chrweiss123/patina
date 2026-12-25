@@ -2374,16 +2374,16 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            3,
-            "scrollback, the commands the input history keeps per host and the days evidence logs \
-             are kept"
+            2,
+            "scrollback and the commands the input history keeps per host"
         );
         state.advanced.insert(Category::Terminal);
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
             4,
-            "and the notification delay in the \"Advanced\" block"
+            "and the notification delay and the days evidence logs are kept in the \"Advanced\" \
+             block"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(
@@ -2574,6 +2574,30 @@ mod tests {
         }
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
         assert!(locked > 0, "the strict policy locks something");
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_evidence_log_folder_and_retention_are_behind_advanced() {
+        let keymap = Keymap::default();
+        let mut state = state();
+        let settings = shown_with_an_item(&mut state, Category::Terminal, &Settings::default());
+        state.advanced.insert(Category::Terminal);
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let advanced = |label: &str| {
+            recorded
+                .iter()
+                .find(|seen| seen.label == label)
+                .map(|seen| seen.advanced)
+        };
+        assert_eq!(advanced("Folder for evidence logs"), Some(true));
+        assert_eq!(advanced("Delete evidence logs after"), Some(true));
+        assert_eq!(advanced("Saved evidence logs"), Some(false));
+        assert_eq!(advanced("Start automatically for hosts"), Some(false));
+        let mut changed = Settings::default();
+        changed.recording.folder = "/data/logs".into();
+        changed.recording.keep_days = 30;
+        assert_eq!(settings_pages::terminal_changed(&changed), 2);
         focus::clear(Scope::Settings);
     }
 
