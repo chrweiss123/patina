@@ -82,6 +82,7 @@ mod plugin;
 mod plugin_app;
 mod plugin_net;
 mod plugin_rt;
+mod plugin_tool;
 mod policy;
 mod portal;
 mod profile_menu;
@@ -324,6 +325,8 @@ fn main() -> iced::Result {
         }
         // For administrators; reads the policy (or the draft), changes nothing.
         instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
+        // For plugin authors and the release job; never touches the installed plugins.
+        instance::Cli::PluginTool(args) => std::process::exit(plugin_tool::run(args)),
         instance::Cli::Run {
             toggle,
             new_instance,

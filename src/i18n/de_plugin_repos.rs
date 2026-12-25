@@ -167,6 +167,51 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Line {line}: plugin repository without a valid name, address or key, or given twice (left out).",
         "Zeile {line}: Plugin-Repository ohne gültigen Namen, gültige Adresse oder gültigen Schlüssel oder doppelt angegeben (ausgelassen).",
     ),
+    // The author tool (patina --plugin-tool)
+    (
+        "Could not make a temporary folder.",
+        "Es konnte kein temporärer Ordner angelegt werden.",
+    ),
+    (
+        "minisign was not found; it is needed to sign.",
+        "minisign wurde nicht gefunden; es wird zum Signieren gebraucht.",
+    ),
+    (
+        "minisign failed ({status}).",
+        "minisign ist fehlgeschlagen ({status}).",
+    ),
+    (
+        "The secret key does not belong to the public key.",
+        "Der geheime Schlüssel gehört nicht zum öffentlichen Schlüssel.",
+    ),
+    (
+        "{file} is not a WebAssembly module.",
+        "{file} ist kein WebAssembly-Modul.",
+    ),
+    (
+        "The repository name must be one line of at most {max} characters.",
+        "Der Name des Repositorys muss eine Zeile mit höchstens {max} Zeichen sein.",
+    ),
+    (
+        "{file}: {count} plugins, generated {generated}",
+        "{file}: {count} Plugins, erstellt {generated}",
+    ),
+    (
+        "Key: {key}",
+        "Schlüssel: {key}",
+    ),
+    (
+        "{name}: {count} plugins, generated {generated}",
+        "{name}: {count} Plugins, erstellt {generated}",
+    ),
+    (
+        "{count} entries of the list are not valid.",
+        "{count} Einträge der Liste sind ungültig.",
+    ),
+    (
+        "Problem",
+        "Problem",
+    ),
 ];
 
 #[cfg(test)]
@@ -176,6 +221,7 @@ mod tests {
         for source in [
             include_str!("../plugin/repo.rs"),
             include_str!("../repo_client.rs"),
+            include_str!("../plugin_tool.rs"),
         ] {
             crate::i18n::tests::assert_translated(source);
         }
