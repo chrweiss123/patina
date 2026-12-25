@@ -60,6 +60,13 @@ impl Default for State {
 const PREFIXES: [&str; 7] = ["sudo", "env", "nice", "time", "exec", "command", "nohup"];
 
 /// Characters that end a word.
+/// `$(`, `${` or `$name` inside a word: it is coloured on its own (`src/$f`).
+fn starts_expansion(rest: &str) -> bool {
+    rest.strip_prefix('$')
+        .and_then(|after| after.chars().next())
+        .is_some_and(|next| next == '(' || next == '{' || next == '_' || next.is_alphanumeric())
+}
+
 fn breaks_word(c: char) -> bool {
     c.is_whitespace()
         || matches!(
@@ -191,7 +198,10 @@ pub fn line_tokens(line: &str, state: &mut State) -> Vec<(Range<usize>, Token)> 
             };
             let token = if len == 0 { Token::Plain } else { Token::Var };
             push(&mut out, at..at + 1 + len, token);
-            state.expect_command = false;
+            // Inside a word (`FOO=$bar cmd`, `src/$f`) it leaves the command position as it is.
+            if word_start {
+                state.expect_command = false;
+            }
             at += 1 + len;
         } else if c == '(' || c == ')' {
             push(&mut out, at..at + 1, Token::Op);
@@ -229,7 +239,7 @@ pub fn line_tokens(line: &str, state: &mut State) -> Vec<(Range<usize>, Token)> 
             while let Some((offset, c)) = chars.next() {
                 if c == '\\' {
                     chars.next();
-                } else if breaks_word(c) || (offset > 0 && rest[offset..].starts_with("$(")) {
+                } else if breaks_word(c) || (offset > 0 && starts_expansion(&rest[offset..])) {
                     end = at + offset;
                     break;
                 }
@@ -484,6 +494,13 @@ mod tests {
             kinds("echo $HOME ${PATH:-x} $1 $? $ x", Token::Var),
             ["$HOME", "${PATH:-x}", "$1", "$?"]
         );
+        // Inside a word too; an assignment before the command keeps the command position.
+        assert_eq!(
+            kinds("grep -n x src/$f --prefix=${HOME}/y a$1", Token::Var),
+            ["$f", "${HOME}", "$1"]
+        );
+        assert_eq!(kinds("FOO=$bar make test", Token::Command), ["make"]);
+        assert_eq!(kinds("cp a$b c", Token::Command), ["cp"]);
         assert_eq!(kinds("ls # list it", Token::Comment), ["# list it"]);
         assert_eq!(kinds("echo a#b", Token::Comment), Vec::<String>::new());
     }
