@@ -16,7 +16,11 @@
   paste, select all, search, split, rename pane, close pane, open host list,
   snippets, settings, save or open the scrollback, a bookmark on the clicked
   line; while broadcasting also exclude / include the pane, and
-  with a recording option, see [Recording output](recording.md)).
+  with a recording option, see [Recording output](recording.md); with
+  [SSH tunnels](tunnels.md) set up also "SSH tunnels…", which for a host pane
+  lists the tunnels via that host).
+- The "Tunnels" pill in the header (only with SSH tunnels set up) opens the
+  list of the tunnels.
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
   get clicks, drags, motion and the wheel, also sideways (xterm modes
   1000/1002/1003 with the 1005/1006 encodings); a click into another pane also

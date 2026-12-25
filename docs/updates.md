@@ -24,9 +24,11 @@ Disable with the setting "Check for updates automatically" (Settings, General)
 or with `PATINA_NO_UPDATE=1`.
 "Check for updates now" (Settings, General) checks once at any time, also with
 the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
-there. Besides requests of plugins to servers you approved (see
-[Plugins](plugins.md)), this is Patina's only network connection; there is no
-telemetry.
+there. Besides requests of plugins to servers you approved, plugin
+repositories (only when you fetch, check, install or update from them, or with
+the daily check you turned on; see [Plugins](plugins.md#plugin-repositories))
+and the SSH connections and [tunnels](tunnels.md) you start, this is Patina's
+only network connection; there is no telemetry.
 
 ## What's new
 

@@ -5,8 +5,8 @@ Patina is a private project. This roadmap shows direction, not dates.
 ## Towards 1.0
 
 - [x] Rule engine and admin policy (`/etc/patina/policy.toml`)
-- [ ] Plugin management: tiles in settings, multiple plugin repositories, full developer documentation
-- [ ] SSH tunnels and connections (port forwards, jump hosts, reconnect)
+- [x] Plugin management: tiles in settings, multiple plugin repositories, full developer documentation
+- [x] SSH tunnels and connections (port forwards, jump hosts, reconnect)
 - [ ] Evidence log (timestamps per line, export, redaction)
 - [ ] Input editor (multi-line input, suggestions from history)
 - [ ] Compatibility, robustness and performance

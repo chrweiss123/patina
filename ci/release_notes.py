@@ -3,8 +3,7 @@
 """The description of a GitHub release, made from the version's section of CHANGELOG.md.
 
 Usage: release_notes.py <version> [CHANGELOG.md]
-The version may be written 0.11.0, v0.11.0 or v0.12.0-rc1 (a pre-release uses the section of
-its release). Prints Markdown, in this order:
+The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
 
 1. Paragraphs right below the version heading ("First public release.").
 2. Highlights: the entries of "### Highlights" when the section has one (as written, at most

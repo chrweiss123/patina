@@ -15,3 +15,6 @@ query the entries you ran last come first.
 - A host list opens the "Open hosts" dialog filled with that list; nothing
   connects until you press "Open" (see [Open a host list](hosts.md#open-a-host-list)).
 - "What's new" shows the release notes (see [What's new](updates.md#whats-new)).
+- With [SSH tunnels](tunnels.md) set up: "SSH tunnels…" opens their list, and
+  "Start tunnel “…”", "Stop tunnel “…”" and "Reconnect tunnel “…”" act on one
+  directly (a tunnel the system policy does not allow is not offered).

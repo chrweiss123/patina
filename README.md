@@ -41,7 +41,8 @@ English and German.
 - **Plugins in a sandbox.** Plugins run as WebAssembly without any access of
   their own and only get the rights you grant, one by one.
 - **A policy for companies.** Administrators can switch plugins off, limit
-  their rights and servers, and control updates with `/etc/patina/policy.toml`.
+  their rights, servers and repositories, restrict SSH tunnels and control
+  updates with `/etc/patina/policy.toml`.
 - **No account, no telemetry.** Nothing to sign up for, nothing is sent home.
 
 ## Installation
@@ -158,6 +159,8 @@ More in [Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
 - **Broadcast:** to chosen panes across tabs and windows, saved selections,
   output comparison, group actions – [Groups and broadcast](docs/broadcast.md),
   [Live hosts](docs/live-hosts.md)
+- **SSH tunnels:** local, SOCKS and remote forwards with jump hosts, started
+  with one click and never by themselves – [SSH tunnels](docs/tunnels.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
   `user@host` highlighted – [Command blocks](docs/command-blocks.md),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)
@@ -171,6 +174,8 @@ More in [Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
   images (kitty graphics, Sixel), a performance meter –
   [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
+- **Plugins:** sandboxed, installed from a file or from signed plugin
+  repositories – [Plugins](docs/plugins.md)
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **Setup:** settings, the configuration file, export and import to another
@@ -186,8 +191,10 @@ All pages: [docs/](docs/README.md).
 
 Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
-requests to servers you approved one by one, and for the connections you
-start; screen contents are never sent anywhere by Patina itself. Clipboard
+requests to servers you approved one by one, for plugin repositories (the
+official one and those you or your administrator added: only when you press
+Fetch or Check, install or update from one, or turn on the daily check), and
+for the connections and tunnels you start; screen contents are never sent anywhere by Patina itself. Clipboard
 access by programs (OSC 52) is off, `ssh` is started directly (never through
 a shell), and settings, session and logs are private files (mode 600).
 More in [Security](docs/security.md), the [system policy](docs/policy.md) and
@@ -196,8 +203,9 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 ## Plugins
 
 Plugins add palette commands, hosts, snippets, hints and rules; they run as
-WebAssembly in a sandbox and only get the rights you grant. Using them:
-[Plugins](docs/plugins.md); writing them: the
+WebAssembly in a sandbox and only get the rights you grant. Install them from a
+file or from signed plugin repositories, such as the official one with the
+examples ([Plugins](docs/plugins.md)); to write your own, see the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/).
 
 ## Roadmap

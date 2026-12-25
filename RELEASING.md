@@ -79,9 +79,9 @@ to the whole section in `CHANGELOG.md` at the tag.
 
    `git tag -a vX.Y.Z` without `-m` opens the editor instead: first line `Patina X.Y.Z`, a
    blank line, then the highlights. Never move or re-create a published tag.
-3. Plain versions (`vX.Y.Z`) update the package repositories and the AUR PKGBUILD; a
-   pre-release tag (`vX.Y.Z-rc1`) is published as a release only and uses the changelog
-   section of `X.Y.Z`.
+3. Only plain versions (`vX.Y.Z`) are released. Pre-release tags (`vX.Y.Z-rc1`) are not
+   supported: rpm and Arch versions cannot contain `-`, and a deb version `X.Y.Z-rc1` would
+   sort above the final `X.Y.Z`.
 
 ## 4. CI on the tag
 
@@ -106,18 +106,24 @@ secrets and may write (`contents: write`). It:
    published if the section is missing;
 2. signs every package with the minisign release key and checks each signature against
    `assets/minisign.pub`, the key built into Patina;
-3. creates the GitHub release `vX.Y.Z` (title "Patina X.Y.Z", the notes as its description)
+3. builds the official plugin repository (the example plugins, packed and signed with the
+   release key, `index.json` signed and checked against `assets/minisign.pub`;
+   `ci/plugin-repo.sh`) and takes the plugin documentation (the book and the SDK's API
+   reference). Both are published with the package repositories (step 5), at
+   `/patina/plugins/` and `/patina/docs/plugins/`;
+4. creates the GitHub release `vX.Y.Z` (title "Patina X.Y.Z", the notes as its description)
    with all packages and their `.minisig` files. When the job is re-run after a later step
    failed, an existing release with the same files is kept as it is;
-4. rebuilds the package repositories for apt, dnf and pacman with this release and the two
+5. rebuilds the package repositories for apt, dnf and pacman with this release and the two
    before it (each checked with minisign), signs them with the repository key, checks them
-   and pushes them as the only commit of the branch `gh-pages` (`packaging/repo/publish.sh`);
-5. commits the new version and checksum of the tarball to the AUR PKGBUILD
+   and pushes them, with the plugin repository and documentation, as the only commit of the
+   branch `gh-pages` (`packaging/repo/publish.sh`);
+6. commits the new version and checksum of the tarball to the AUR PKGBUILD
    (`packaging/arch/PKGBUILD`) on `main` as `github-actions[bot]`: "AUR PKGBUILD: patina-bin
    X.Y.Z" (only `pkgver`, `pkgrel` and `sha256sums` may change). Pull `main` afterwards. CI
    does not push to the AUR itself: the AUR package `patina-bin` is updated from this file;
-6. waits up to ten minutes until GitHub Pages serves the new version (only a warning when it
-   does not).
+7. waits up to ten minutes until GitHub Pages serves the new version, and that it serves
+   this release's plugin list (both only a warning when they do not).
 
 ## 6. Check the result
 
@@ -137,7 +143,16 @@ secrets and may write (`contents: write`). It:
   curl -fsSI https://chrweiss123.github.io/patina/arch/x86_64/patina-X.Y.Z-1-x86_64.pkg.tar.zst | head -n 1
   ```
 
-  The apt list shows the three kept versions, the two other lines `HTTP/2 200`. On a system
+  The apt list shows the three kept versions, the two other lines `HTTP/2 200`.
+- The official plugin repository and the plugin documentation:
+
+  ```bash
+  curl -fsSL https://chrweiss123.github.io/patina/plugins/index.json | head
+  curl -fsSI https://chrweiss123.github.io/patina/docs/plugins/ | head -n 1
+  ```
+
+  The list shows `"generated"` at the time of the tagged commit
+  (`git log -1 --format=%ct vX.Y.Z`), the second line `HTTP/2 200`. On a system
   with the repository set up: `sudo apt update && apt policy patina`, `dnf --refresh info
   patina` or `sudo pacman -Sy && pacman -Si patina`. If Pages built nothing, start a build
   under Settings, Pages.

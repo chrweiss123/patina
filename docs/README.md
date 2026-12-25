@@ -35,6 +35,7 @@ for writing plugins.
 - [Hosts](hosts.md): quick picker, host lists, host notes
 - [Groups and broadcast](broadcast.md): choosing panes, saved selections, comparing outputs
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
+- [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
 
 ## Look and feel
 
@@ -46,7 +47,7 @@ for writing plugins.
 
 ## Plugins
 
-- [Plugins](plugins.md): rights, network, tokens, channels, installing
+- [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
 
 ## Settings and administration
 

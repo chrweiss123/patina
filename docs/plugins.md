@@ -47,7 +47,7 @@ answer) is used.
 
 **Tokens.** A plugin that needs an API token says so in its manifest
 (`[secret]`: a label, the header and the servers it is meant for). You type the
-token in the plugin's details; Patina keeps it only in the system keyring
+token on the plugin's page; Patina keeps it only in the system keyring
 (Secret Service, such as GNOME Keyring or KWallet), never in a file. The plugin
 never sees it: Patina adds it to requests to those servers only (and only to
 servers you approved), and replaces it with `•••` wherever a response repeats
@@ -88,7 +88,11 @@ right, pane; never the text) in `plugins.log` in the state folder.
   manifest, signature, module) and calls it once, without installing it. The
   requests it asks for are checked against its servers but never sent, and no
   token is read.
-* `[plugins] enabled = false` switches all plugins off.
+* `[plugins] enabled = false` in the [system policy](policy.md) switches all
+  plugins off.
+* `patina --plugin-tool` packs and signs plugins and builds and checks plugin
+  repositories (for authors; see the
+  [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/)).
 
 Unsigned plugins get a strong warning; a signed plugin's key is remembered at
 the first install, and a later version signed with another key is called out.
@@ -107,13 +111,110 @@ Settings → **Plugins**:
   plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
-* **Installed plugins**: each with its version, state (running, off, failed,
-  suspended) and an on/off switch; "Unsigned" and "Powerful plugin" are marked.
-  Select one to change its rights, servers and channels, set, change or remove its token,
-  see its key and folder, or remove it (its key stays remembered).
+* **Installed plugins** are tiles, two to a row. A tile shows a monogram (the
+  first letter of the name; Patina never shows images from a plugin), the
+  name, version, author and the on/off switch; where the plugin came from
+  (File, Imported, Official, the name of a repository, or Repository
+  removed); Signed or Unsigned; its state (Running, Off, Failed, Suspended);
+  its rights and "Powerful plugin". **Update to X** appears when its
+  repository offers a newer version. **Settings…** opens the plugin's page,
+  **Remove** removes it.
 * **Activity**: the newest entries of the action log (time, plugin, right,
   pane, result, and server, status and size of network requests and whether
   the token went along; never any content), with "Clear".
+
+A plugin the system policy does not allow is greyed out: its switch is locked
+and it has no page, but it can still be removed.
+
+**The plugin's page** (Settings… on its tile; Back returns to the list) has up
+to three sections:
+
+* **Settings**: its settings fields and tokens (see below).
+* **What it may do**: its rights, the servers it may contact and the channels
+  it reads, each with a switch, and why the plugin counts as powerful.
+* **About**: version, author, description, where it came from, its signing
+  key and folder, and why it does not run.
+
+**Removing** asks "Remove “…”?" with two ticks, both on at first: **Also
+delete its settings** and **Also delete its saved tokens** (each only shown
+when there is something to delete). Untick one to keep those values for a
+later reinstall. The plugin's signing key always stays remembered.
+
+### Settings of a plugin
+
+Some plugins have settings fields (text, number, switch, choice, list,
+secret): a path on your server, the hosts to watch, a second token. They are
+in the section **Settings** of the plugin's page, with the plugin's own labels
+and descriptions.
+
+* Every field is checked while you type; a field that is not valid says why,
+  and **Save** stays off until all are valid. **Cancel** goes back to the
+  saved values, **Reset to defaults** fills in the plugin's defaults (saved
+  only with Save). A list field takes one entry per line.
+* Secret fields are tokens: kept in the system keyring like the token above,
+  never in a file, never seen by the plugin.
+* The other values are saved in
+  `~/.config/patina/plugin-settings/<plugin>.toml` (mode 600) on this device
+  only; they are not part of an export. An update keeps them; a saved value
+  the new version does not accept falls back to its default, with a note on
+  the page.
+
+## Plugin repositories
+
+A plugin repository is a web address with a signed list of plugins. Patina
+comes with the official repository, **Patina examples**
+(`https://chrweiss123.github.io/patina/plugins/`: the example plugins, signed
+with Patina's release key). Your administrator can add repositories in the
+[system policy](policy.md), and you can add your own.
+
+**Patina contacts a repository only when you ask:** **Fetch** loads the lists
+of the enabled repositories, **Check** (when adding one) loads its key and
+list, **Install**, **Update** and **Replace** load one plugin file. Nothing is
+requested at start or when the page opens. The switch **Check for plugin
+updates once a day** (off by default) fetches only the lists (a minute after
+the start, then once a day) and tells you when an update is waiting; nothing
+is installed without you. Every request is a line in the Activity log.
+
+**Available plugins** (after Fetch) lists the plugins of all enabled
+repositories with title, version, author, repository, description, the rights
+they ask for and "Powerful plugin". Search, or filter by repository. Each
+plugin has one control: **Install**; **Update** (a newer version from the
+repository it came from); **Replace** (installed from a file, an import or
+another repository: take this version, then updates come from here); or a
+state such as Installed, Older than installed, Needs Patina X, or Not allowed
+by the system policy.
+
+Every install goes through the same review as a plugin file. For an update the
+review shows **Changes**: new rights, servers, channels to read and token
+fields, and what it no longer asks for. Rights of the installed version stay
+on (when the update is signed with the same key); new sensitive rights and
+servers start off.
+
+**Repositories** shows each repository with its name (Official, or Set by the
+system policy), address, the end of its key and its state (Not fetched yet,
+Fetched with time and number of plugins, or an error). Its switch turns it
+off; the repositories of the system policy are always on. **Remove** (own
+repositories only) removes it and its cached list; its plugins stay installed.
+
+**Add repository…** opens a form: Name (optional), Address (`https://…/`) and
+Key (optional: the key line of the repository's `minisign.pub`, from its
+owner). **Check** loads the repository's key and list and shows them: compare
+the key with the one the owner publishes. **Add** pins that key; every later
+list must be signed with it. If you typed a key, Check refuses a repository
+with another one.
+
+If a list is suddenly signed with another key, has a bad signature or is older
+than the last one, the repository is **blocked**: Patina does not use it until
+a Fetch succeeds again. If the owner announced a new key, remove the
+repository and add it again.
+
+HTTPS only, no redirects, and plugins from a repository must be signed; the
+details are in [SECURITY.md](../SECURITY.md#plugin-repositories). Your
+repositories and the two switches are saved in
+`~/.config/patina/plugin-repos.toml`, the cached lists in
+`~/.local/share/patina/repos/`. To run a repository of your own, see
+[the repository page](https://chrweiss123.github.io/patina/docs/plugins/repository.html)
+of the plugin documentation.
 
 ## Writing plugins
 
