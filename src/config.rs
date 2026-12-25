@@ -90,6 +90,8 @@ pub struct Settings {
     pub extras: crate::extras::Extras,
     /// Plugins (see `plugin/`).
     pub plugins: PluginSettings,
+    /// The context menu: the entries the user hid (see `menu.rs`).
+    pub menu: MenuSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -121,6 +123,29 @@ impl Default for PluginSettings {
     fn default() -> Self {
         Self { enabled: true }
     }
+}
+
+/// The context menu (Settings → Extras → Context menu).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MenuSettings {
+    /// Ids of `menu::ENTRIES` the user hid, in the order they were hidden. Unknown but
+    /// well-formed ids are kept (entries of other versions).
+    pub hidden: Vec<String>,
+}
+
+/// The most ids `[menu] hidden` keeps.
+pub const MAX_MENU_HIDDEN: usize = 64;
+/// The longest id of a context menu entry.
+const MAX_MENU_ID_CHARS: usize = 48;
+
+/// Whether `id` is a well-formed id of a context menu entry: 1 to 48 of `a-z`, `0-9`, `_` and
+/// `.`, starting with a letter.
+pub fn menu_id_ok(id: &str) -> bool {
+    id.len() <= MAX_MENU_ID_CHARS
+        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -758,6 +783,7 @@ impl Settings {
         self.layouts.limited();
         self.rules.limited();
         self.tunnels.list.truncate(crate::tunnels::MAX_TUNNELS);
+        self.menu.hidden.truncate(MAX_MENU_HIDDEN);
         self
     }
 }
@@ -1249,6 +1275,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "meter"
                         | "extras"
                         | "plugins"
+                        | "menu"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1637,6 +1664,10 @@ impl Reader<'_> {
                 self.out.plugins.enabled = self.boolean(&name, &value, base.plugins.enabled);
                 true
             }
+            ("menu", "hidden") => {
+                self.out.menu.hidden = self.menu_hidden(&name, value, &base.menu.hidden);
+                true
+            }
             ("dropdown", "hide_on_unfocus") => {
                 self.out.dropdown.hide_on_unfocus =
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
@@ -1949,6 +1980,29 @@ impl Reader<'_> {
         }
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
+    }
+
+    /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
+    /// once, at most [`MAX_MENU_HIDDEN`]; a malformed one is left out with a notice; `fallback`
+    /// for a value that is not a list.
+    fn menu_hidden(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for item in items.iter().map(|item| item.trim()) {
+            if !menu_id_ok(item) {
+                self.notice(fill(
+                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                    &[("name", name), ("value", &shown_name(item))],
+                ));
+            } else if !ids.iter().any(|id| id == item) {
+                ids.push(item.to_owned());
+            }
+        }
+        self.cut_list(name, &mut ids, MAX_MENU_HIDDEN);
+        ids
     }
 
     /// Cuts `list` to `max` entries, with a notice (the cut entries are lost on the next save).
@@ -2436,6 +2490,17 @@ pub fn serialize(settings: &Settings) -> String {
 
     out.push_str("[plugins]\n");
     out.push_str(&format!("enabled = {}\n\n", settings.plugins.enabled));
+
+    let hidden: Vec<String> = settings
+        .menu
+        .hidden
+        .iter()
+        .filter(|id| menu_id_ok(id))
+        .take(MAX_MENU_HIDDEN)
+        .cloned()
+        .collect();
+    out.push_str("[menu]\n");
+    out.push_str(&format!("hidden = {}\n\n", array(&hidden)));
 
     let meter = settings.meter.clone().clamped();
     out.push_str("[meter]\n");
@@ -4430,6 +4495,73 @@ mod tests {
             parse(&text).settings.rules,
             crate::rules::RuleSet::default()
         );
+    }
+
+    #[test]
+    fn the_hidden_menu_entries_round_trip_and_bad_ids_are_left_out() {
+        let report = parse(include_str!("../fuzz/corpus/config/menu-seed"));
+        assert_eq!(
+            report.settings.menu.hidden,
+            ["copy", "block.run_again", "future.thing"],
+            "unknown but well-formed ids stay, duplicates go"
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("Bad Id"), "{:?}", report.notices);
+        let text = serialize(&report.settings);
+        assert!(text.contains("[menu]\nhidden = [\n"), "{text}");
+        assert_eq!(parse(&text).settings, report.settings);
+        assert!(parse(&text).notices.is_empty());
+        // Written also when empty, read back empty.
+        let empty = serialize(&Settings::default());
+        assert!(empty.contains("[menu]\nhidden = []\n"), "{empty}");
+        assert!(parse(&empty).settings.menu.hidden.is_empty());
+        // Not a list: the value of the base, with a notice.
+        let report = parse("[menu]\nhidden = \"copy\"\n");
+        assert!(report.settings.menu.hidden.is_empty());
+        assert_eq!(report.notices.len(), 1);
+        // At most 64.
+        let many: Vec<String> = (0..65).map(|n| format!("\"id{n}\"")).collect();
+        let report = parse(&format!("[menu]\nhidden = [{}]\n", many.join(", ")));
+        assert_eq!(report.settings.menu.hidden.len(), MAX_MENU_HIDDEN);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        let mut long = Settings::default();
+        long.menu.hidden = (0..70).map(|n| format!("id{n}")).collect();
+        assert_eq!(long.clamped().menu.hidden.len(), MAX_MENU_HIDDEN);
+        // Exported with the settings (no device key) and read over another base.
+        let mut settings = Settings::default();
+        settings.menu.hidden = vec!["split_below".into(), "block.copy_command".into()];
+        let portable = serialize_portable(&settings);
+        assert!(portable.contains("\"split_below\""), "{portable}");
+        assert_eq!(
+            parse_over(&portable, &Settings::default()).settings.menu,
+            settings.menu
+        );
+    }
+
+    #[test]
+    fn menu_ids_are_short_lowercase_words() {
+        for good in [
+            "copy",
+            "block.run_again",
+            "a",
+            "x9_.y",
+            "a".repeat(48).as_str(),
+        ] {
+            assert!(menu_id_ok(good), "{good}");
+        }
+        for bad in [
+            "",
+            "Copy",
+            "9copy",
+            "_copy",
+            ".copy",
+            "co py",
+            "copy-x",
+            "kopie\u{e4}",
+            "a".repeat(49).as_str(),
+        ] {
+            assert!(!menu_id_ok(bad), "{bad}");
+        }
     }
 
     #[test]

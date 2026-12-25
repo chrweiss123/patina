@@ -790,7 +790,7 @@ fn rules_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Messa
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
     if list.is_empty() {
         rows.push(muted(
-            tr("No rules yet. “New rule” adds one, or choose “Create rule from this block” in the menu of a command block.").to_owned(),
+            tr("No rules yet. “New rule” adds one, or “Command block: create rule” in the command palette starts one from a command block.").to_owned(),
         ));
     }
     for (index, spec) in list.iter().enumerate() {
@@ -1384,7 +1384,7 @@ fn dry_view<'a>(state: &'a State, editor: &'a Editor) -> Element<'a, Message> {
         }
         _ => {
             content = content.push(muted(
-                tr("No command block to test against. Select a finished command in a pane first, or choose “Create rule from this block” in its menu.").to_owned(),
+                tr("No command block to test against. Select a finished command in a pane first, or use “Command block: create rule” in the command palette.").to_owned(),
             ));
         }
     }
