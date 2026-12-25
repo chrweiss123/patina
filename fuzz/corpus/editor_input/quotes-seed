@@ -1,0 +1,1 @@
+echo $(ls [a-z]*) '{x}' "(y" ${HOME:-/} 2>&1 | grep -v x && make; # done

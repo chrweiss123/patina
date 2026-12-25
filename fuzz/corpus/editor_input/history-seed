@@ -1,0 +1,3 @@
+git status
+git stash pop
+ÿ{"version":1,"hosts":[{"host":"web01.example.org","entries":[{"at":1766519340,"command":"systemctl status nginx"},{"at":1766519200,"command":"for f in *.log; do\n  gzip \"$f\"\ndone"}]},{"host":"","entries":[{"at":1766519000,"command":"cargo test"}]}]}

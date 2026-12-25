@@ -311,7 +311,7 @@ impl History {
     /// Follows a changed mode or size (see [`History::open`] for `tidy`). `File`: the entries
     /// of a file still there are merged with the ones kept now and the file gets them all;
     /// `Memory`: the file is no longer written (deleted when `tidy`); `Off`: nothing is kept
-    /// (the file deleted when `tidy`). An error to show, if any.
+    /// (the file deleted when `tidy`, also when the mode stays). An error to show, if any.
     pub fn set_mode(&mut self, mode: HistoryMode, max: u32, tidy: bool) -> Option<String> {
         let max = per_host(max);
         let resized = max != self.max;
@@ -320,6 +320,10 @@ impl History {
             entries.truncate(max);
         }
         if mode == self.mode {
+            // A file left while a policy held the mode goes once the user picks it too.
+            if tidy && mode != HistoryMode::File {
+                return self.delete_file();
+            }
             return if resized { self.save() } else { None };
         }
         self.mode = mode;
@@ -667,8 +671,14 @@ mod tests {
         assert!(!history.record("web01", 3, "ls").0);
         // Memory and off at start delete a file left from before only with tidy.
         std::fs::write(&path, serialize(&[("web01".to_owned(), VecDeque::new())])).unwrap();
-        let (memory, _) = History::open(Some(path.clone()), HistoryMode::Memory, 1000, false);
+        let (mut memory, _) = History::open(Some(path.clone()), HistoryMode::Memory, 1000, false);
         assert!(path.exists() && memory.hosts().is_empty());
+        // The policy held memory; once the user picks it too, the file goes.
+        assert_eq!(memory.set_mode(HistoryMode::Memory, 1000, false), None);
+        assert!(path.exists());
+        assert_eq!(memory.set_mode(HistoryMode::Memory, 1000, true), None);
+        assert!(!path.exists());
+        std::fs::write(&path, serialize(&[("web01".to_owned(), VecDeque::new())])).unwrap();
         let _ = History::open(Some(path.clone()), HistoryMode::Off, 1000, true);
         assert!(!path.exists());
     }
