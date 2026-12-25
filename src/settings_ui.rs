@@ -30,6 +30,7 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::overlay::{self, CardKind, Place};
+use crate::settings_editor;
 use crate::settings_extras;
 use crate::settings_hosts;
 use crate::settings_keys;
@@ -189,6 +190,12 @@ pub enum Change {
     ShellIntegration(bool),
     /// New panes start with the input editor.
     EditorEnabled(bool),
+    /// Show the newest matching command grey after the cursor.
+    EditorSuggestions(bool),
+    /// Where the input history is kept.
+    EditorHistory(crate::config::HistoryMode),
+    /// Commands kept per host in the input history.
+    EditorHistoryMax(u32),
     NotifyEnabled(bool),
     /// Also a desktop notification.
     NotifyDesktop(bool),
@@ -263,6 +270,9 @@ impl Change {
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
+            Change::EditorSuggestions(value) => settings.editor.suggestions = value,
+            Change::EditorHistory(value) => settings.editor.history = value,
+            Change::EditorHistoryMax(value) => settings.editor.history_max = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
@@ -353,6 +363,8 @@ pub enum Message {
     Plugins(settings_plugins::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
     Selections(settings_selections::Msg),
+    /// A message of the "Input editor" section of the "Terminal" page (its history).
+    Editor(settings_editor::Msg),
     /// A message of the "Export & Import" page.
     Transfer(settings_transfer::Msg),
 }
@@ -378,6 +390,8 @@ pub enum Outcome {
     /// Something for the broadcast (the saved selections changed): its file is the
     /// application's.
     Broadcast(settings_selections::Request),
+    /// Something for the input history (deleting): its file is the application's.
+    Editor(settings_editor::Request),
     /// Something for the export or import (the files are the application's).
     Transfer(settings_transfer::Request),
 }
@@ -426,6 +440,9 @@ pub struct State {
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
     /// application fills in its list).
     pub selections: settings_selections::State,
+    /// State of the "Input editor" section of the "Terminal" page (the history's hosts; the
+    /// application fills them in).
+    pub editor: settings_editor::State,
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
@@ -457,6 +474,7 @@ impl State {
             rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
             selections: settings_selections::State::default(),
+            editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             reveal: None,
         }
@@ -634,6 +652,10 @@ impl State {
                 .selections
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Broadcast),
+            Message::Editor(msg) => self
+                .editor
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Editor),
             Message::Rules(msg) => match self.rules.update(msg, current) {
                 None => Outcome::Nothing,
                 Some(settings_rules::Out::Apply(settings)) => Outcome::Apply(*settings),
@@ -833,9 +855,13 @@ impl State {
                 Category::Appearance => {
                     settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
                 }
-                Category::Terminal => {
-                    settings_pages::terminal(settings, &self.edits, &self.hosts, keymap)
-                }
+                Category::Terminal => settings_pages::terminal(
+                    settings,
+                    &self.edits,
+                    &self.hosts,
+                    &self.editor,
+                    keymap,
+                ),
                 Category::Meter => settings_meter::view(&self.meter, settings),
                 Category::Profiles => settings_profiles::view(&self.profiles, settings),
                 Category::Snippets => settings_snippets::view(&self.snippets, settings),
@@ -2002,8 +2028,9 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            3,
-            "scrollback, notification delay and the days recordings are kept"
+            4,
+            "scrollback, the commands the input history keeps per host, notification delay \
+             and the days recordings are kept"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(

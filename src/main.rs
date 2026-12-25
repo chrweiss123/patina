@@ -902,6 +902,8 @@ struct App {
     ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
     /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
     broadcast_history: broadcast_history::History,
+    /// The commands sent with the input editor, per host (see `editor/history.rs`).
+    editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
@@ -1527,6 +1529,11 @@ impl App {
             config_clean,
         );
         notices.extend(history_notices);
+        // The input history: from its file only in the mode "file" (and not when the system
+        // policy keeps it off the disk).
+        let (editor_history, editor_notices) =
+            editor_app::open_history(&settings.editor, config_clean);
+        notices.extend(editor_notices);
         notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
@@ -1605,6 +1612,7 @@ impl App {
             selections,
             ring_patterns: HashMap::new(),
             broadcast_history,
+            editor_history,
             compare: compare_app::Compare::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
@@ -3182,7 +3190,7 @@ impl App {
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
                     self.apply_extras(&old.extras, old.meter.clock);
-                    self.sync_editor_settings(&old.editor);
+                    self.sync_editor_settings(&old.editor, true);
                     return self.sync_plugins_setting();
                 }
                 return Task::none();
@@ -4007,6 +4015,7 @@ impl App {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
             dialog.selections.open(&self.selections.list);
+            dialog.editor.show(self.editor_history.hosts());
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
@@ -4119,6 +4128,7 @@ impl App {
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
+            settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
         };
@@ -4707,7 +4717,10 @@ impl App {
                 }
                 self.apply_settings();
                 self.apply_extras(&old.extras, old.meter.clock);
-                self.sync_editor_settings(&old.editor);
+                // As for the broadcast history: a value the file lost to a problem never
+                // deletes the input history's file.
+                let tidy = self.config_notices.is_empty();
+                self.sync_editor_settings(&old.editor, tidy);
                 self.dialog_reload();
             }
         }
@@ -5532,6 +5545,18 @@ impl App {
                 .into()
         } else {
             canvas
+        };
+        // The input editor's list of suggestions over the terminal, right above its bar.
+        let canvas: Element<'_, Message> = match editor_app::list_overlay(pane, metrics) {
+            Some(list) => iced::widget::stack![
+                canvas,
+                container(list)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(iced::alignment::Vertical::Bottom)
+            ]
+            .into(),
+            None => canvas,
         };
         // The input editor below the terminal (the terminal gives it the room).
         let canvas: Element<'_, Message> = match editor_app::bar(
@@ -7229,12 +7254,13 @@ impl App {
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         let input_line = matches!(origin, Origin::InputLine(_));
+        let editor = matches!(origin, Origin::Editor(_));
         // Enter at a prompt without marks starts watching for the command's end.
         let watch_prompts =
             self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
         let now = Instant::now();
         // A line for a password prompt is the password: it is neither compared nor kept.
-        let secret = input_line && self.waits_for_secret(targets);
+        let secret = (input_line || editor) && self.waits_for_secret(targets);
         // The comparison of the outputs starts before anything is written.
         if input_line && !secret {
             self.start_compare(targets, bytes, origin);
@@ -7247,7 +7273,7 @@ impl App {
             else {
                 continue;
             };
-            if input_line {
+            if input_line || editor {
                 reached.push(*id);
             }
             pane.clear_block_selection();
@@ -7296,6 +7322,12 @@ impl App {
         // The input line's commands go into the broadcast history once they really went out.
         if input_line && !secret {
             self.remember_command(&reached, bytes);
+        }
+        // The editor's commands go into the input history of the pane they were typed in.
+        if let Origin::Editor(source) = origin {
+            if !secret && !reached.is_empty() {
+                self.editor_remember(source, &String::from_utf8_lossy(bytes));
+            }
         }
     }
 
@@ -8394,6 +8426,7 @@ impl App {
                 .collect(),
             broadcast_history: self.palette_history(),
             tunnels: self.palette_tunnels(),
+            editor_history: self.palette_editor_history(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -8588,6 +8621,7 @@ impl App {
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
+            Command::ClearEditorHistory => self.clear_editor_history(),
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
                 self.insert_snippet_checked(snippet, Some(&plugin))

@@ -632,3 +632,312 @@ fn the_states_of_the_bar_are_translated() {
         assert!(crate::i18n::tests::has_german(text), "{text}");
     }
 }
+
+/// The commands of the input history for `key`.
+fn kept(app: &App, key: &str) -> Vec<String> {
+    app.editor_history
+        .entries(key)
+        .map(|entry| entry.command.clone())
+        .collect()
+}
+
+/// The history key of the test prompt ("admin@web-01:~$ ").
+const HOST: &str = "web-01";
+
+/// Types `text` into the field and sends it; waits for the terminal's echo.
+fn send(app: &mut App, pane: PaneId, text: &str) {
+    type_into(app, pane, text);
+    command(app, pane, Command::Submit);
+    wait_for_echo(app, pane, text.trim_start());
+    feed(app, pane, &format!("\r\n{PROMPT}"));
+}
+
+#[test]
+fn the_history_keeps_what_went_out_per_host_and_never_a_password() {
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.0.join("state").join(history::FILE_NAME);
+    let mut app = app();
+    app.editor_history = History::open(Some(path.clone()), HistoryMode::File, 1000, true).0;
+    let pane = ready(&mut app);
+    assert_eq!(
+        app.focused()
+            .editor
+            .as_ref()
+            .unwrap()
+            .history_key
+            .as_deref(),
+        Some(HOST)
+    );
+    send(&mut app, pane, "uptime");
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    // A line that starts with a space is sent, never kept.
+    send(&mut app, pane, " export TOKEN=x");
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(file.contains("uptime") && !file.contains("TOKEN"), "{file}");
+    // Even if the field took the keys at a password prompt (one that came after the last
+    // look), what it sends to a pane that waits for a secret is not kept.
+    feed(&mut app, pane, "\r\n[sudo] password for chris: ");
+    assert_eq!(gate(&app, pane), Gate::Password);
+    app.any_pane_mut(pane)
+        .unwrap()
+        .editor
+        .as_mut()
+        .unwrap()
+        .gate = Gate::Active;
+    type_into(&mut app, pane, "hunter2");
+    command(&mut app, pane, Command::Submit);
+    wait_for_echo(&app, pane, "hunter2");
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("hunter2"));
+    // At a password prompt the keys go to the program, never into the field.
+    feed(&mut app, pane, "\r\n[sudo] password for chris: ");
+    assert_eq!(gate(&app, pane), Gate::Password);
+    for c in ["s", "3", "c"] {
+        letter(&mut app, c);
+    }
+    wait_for_echo(&app, pane, "chris: s3c");
+    assert_eq!(field(&app, pane), "");
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    key(&mut app, Key::Named(Named::Enter), Modifiers::empty(), None);
+    // A held and cancelled command is not kept; Run keeps it.
+    let mut settings = app.settings.clone();
+    settings.broadcast.confirm_commands = vec!["rm -rf".to_owned()];
+    let _ = app.update(Message::settings_changed(settings));
+    feed(&mut app, pane, &format!("\r\n{PROMPT}"));
+    app.any_pane_mut(pane).unwrap().live = true;
+    type_into(&mut app, pane, "rm -rf /tmp/x");
+    command(&mut app, pane, Command::Submit);
+    let _ = app.update(Message::Guard(crate::guard::Msg::Cancel));
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    command(&mut app, pane, Command::Submit);
+    let _ = app.update(Message::Guard(crate::guard::Msg::Run));
+    assert_eq!(kept(&app, HOST), ["rm -rf /tmp/x", "uptime"]);
+}
+
+#[test]
+fn up_and_down_and_the_grey_rest_come_from_this_hosts_history() {
+    let mut app = app();
+    for (at, command) in [(1, "git status"), (2, "make"), (3, "git log")] {
+        app.editor_history.record(HOST, at, command);
+    }
+    app.editor_history.record("other", 4, "rm -rf ~/elsewhere");
+    let pane = ready(&mut app);
+    command(&mut app, pane, Command::HistoryPrev);
+    assert_eq!(field(&app, pane), "git log");
+    command(&mut app, pane, Command::HistoryPrev);
+    assert_eq!(field(&app, pane), "make");
+    command(&mut app, pane, Command::HistoryPrev);
+    assert_eq!(field(&app, pane), "git status");
+    command(&mut app, pane, Command::HistoryPrev);
+    assert_eq!(
+        field(&app, pane),
+        "git status",
+        "the oldest; nothing of other hosts"
+    );
+    command(&mut app, pane, Command::HistoryNext);
+    assert_eq!(field(&app, pane), "make");
+    command(&mut app, pane, Command::HistoryNext);
+    command(&mut app, pane, Command::HistoryNext);
+    assert_eq!(field(&app, pane), "", "past the newest: the draft again");
+    // With a draft: only the commands that start with it.
+    type_into(&mut app, pane, "git");
+    command(&mut app, pane, Command::HistoryPrev);
+    assert_eq!(field(&app, pane), "git log");
+    command(&mut app, pane, Command::HistoryPrev);
+    assert_eq!(field(&app, pane), "git status");
+    command(&mut app, pane, Command::HistoryNext);
+    command(&mut app, pane, Command::HistoryNext);
+    assert_eq!(field(&app, pane), "git");
+    // The grey rest: the newest that fits; Tab or → (Accept) takes it, nothing is sent.
+    type_into(&mut app, pane, " s");
+    let ed = app.focused().editor.as_ref().unwrap();
+    assert_eq!(ed.ghost.as_deref(), Some("tatus"));
+    assert!(ed.ctx().ghost);
+    command(&mut app, pane, Command::Accept);
+    assert_eq!(field(&app, pane), "git status");
+    no_echo(&app, pane, "git status");
+    // Off in the settings: no grey rest.
+    let mut settings = app.settings.clone();
+    settings.editor.suggestions = false;
+    let _ = app.update(Message::settings_changed(settings));
+    command(&mut app, pane, Command::Clear);
+    type_into(&mut app, pane, "ma");
+    assert_eq!(app.focused().editor.as_ref().unwrap().ghost, None);
+}
+
+#[test]
+fn the_list_offers_history_and_snippets_and_only_fills_the_field() {
+    let mut settings = config::Settings::default();
+    settings.editor.enabled = true;
+    settings.snippets.list = vec![
+        crate::snippets::Snippet {
+            name: "deploy".to_owned(),
+            text: "ansible-playbook site.yml".to_owned(),
+            ..crate::snippets::Snippet::default()
+        },
+        crate::snippets::Snippet {
+            name: "restart".to_owned(),
+            text: "systemctl restart {{unit}}".to_owned(),
+            ..crate::snippets::Snippet::default()
+        },
+    ];
+    let mut app = app_with(settings, program());
+    app.editor_history.record(HOST, 1, "uptime");
+    app.editor_history.record(HOST, 2, "df -h");
+    let pane = ready(&mut app);
+    command(&mut app, pane, Command::OpenList);
+    let list = app
+        .focused()
+        .editor
+        .as_ref()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap();
+    let texts: Vec<&str> = list.items.iter().map(|item| item.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "df -h",
+            "uptime",
+            "ansible-playbook site.yml",
+            "systemctl restart {{unit}}"
+        ]
+    );
+    assert!(list_overlay(app.focused(), app.metrics).is_some());
+    command(&mut app, pane, Command::ListMove(1));
+    command(&mut app, pane, Command::ListMove(-2));
+    assert_eq!(
+        app.focused()
+            .editor
+            .as_ref()
+            .unwrap()
+            .list
+            .as_ref()
+            .unwrap()
+            .selected,
+        3,
+        "round"
+    );
+    command(&mut app, pane, Command::ListMove(-2));
+    command(&mut app, pane, Command::ListPick);
+    assert_eq!(field(&app, pane), "uptime");
+    assert!(app.focused().editor.as_ref().unwrap().list.is_none());
+    no_echo(&app, pane, "uptime");
+    // Typing filters the list; a snippet goes in the way snippets do.
+    command(&mut app, pane, Command::Clear);
+    command(&mut app, pane, Command::OpenList);
+    type_into(&mut app, pane, "depl");
+    let list = app
+        .focused()
+        .editor
+        .as_ref()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap();
+    assert_eq!(list.items.len(), 1);
+    assert_eq!(list.items[0].label, "deploy");
+    let _ = app.update(Message::Editor(pane, Msg::ListClick(0)));
+    assert_eq!(field(&app, pane), "ansible-playbook site.yml");
+    // A snippet with placeholders: the card asks first.
+    command(&mut app, pane, Command::Clear);
+    command(&mut app, pane, Command::OpenList);
+    type_into(&mut app, pane, "restart");
+    command(&mut app, pane, Command::ListPick);
+    assert!(app.w.snippet_card.is_some());
+    // Esc closes the list and keeps the text.
+    let _ = app.update(Message::SnippetCard(crate::snippet_card::Msg::Cancel));
+    command(&mut app, pane, Command::Clear);
+    command(&mut app, pane, Command::OpenList);
+    type_into(&mut app, pane, "zzz");
+    assert!(app
+        .focused()
+        .editor
+        .as_ref()
+        .unwrap()
+        .list
+        .as_ref()
+        .unwrap()
+        .items
+        .is_empty());
+    command(&mut app, pane, Command::ListClose);
+    assert!(app.focused().editor.as_ref().unwrap().list.is_none());
+    assert_eq!(field(&app, pane), "zzz");
+}
+
+#[test]
+fn the_settings_and_the_policy_decide_where_the_history_is_kept() {
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.0.join("state").join(history::FILE_NAME);
+    let mut app = app();
+    app.editor_history = History::open(Some(path.clone()), HistoryMode::File, 1000, true).0;
+    let pane = ready(&mut app);
+    send(&mut app, pane, "uptime");
+    assert!(path.exists());
+    // "This session only": the file goes, the memory stays.
+    let mut settings = app.settings.clone();
+    settings.editor.history = HistoryMode::Memory;
+    let _ = app.update(Message::settings_changed(settings.clone()));
+    assert!(!path.exists());
+    assert_eq!(kept(&app, HOST), ["uptime"]);
+    // Off: nothing is kept.
+    settings.editor.history = HistoryMode::Off;
+    let _ = app.update(Message::settings_changed(settings.clone()));
+    assert!(kept(&app, HOST).is_empty());
+    send(&mut app, pane, "df -h");
+    assert!(kept(&app, HOST).is_empty());
+    // A policy keeps the file from being read, and never deletes it.
+    let hosts = vec![(
+        HOST.to_owned(),
+        std::collections::VecDeque::from([history::Entry {
+            at: 1,
+            command: "ls".to_owned(),
+        }]),
+    )];
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, history::serialize(&hosts)).unwrap();
+    crate::policy::set_policy_for_test(crate::policy::Policy {
+        editor_history: HistoryMode::Memory,
+        ..crate::policy::Policy::unrestricted()
+    });
+    let wanted = config::EditorSettings::default();
+    let (held, notices) = open_history_at(Some(path.clone()), &wanted, true);
+    assert!(notices.is_empty() && held.hosts().is_empty());
+    assert!(path.exists());
+    settings.editor.history = HistoryMode::File;
+    let _ = app.update(Message::settings_changed(settings));
+    assert!(path.exists() && kept(&app, HOST).is_empty());
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    let (read, _) = open_history_at(Some(path.clone()), &wanted, true);
+    assert_eq!(read.hosts(), [(HOST.to_owned(), 1)]);
+}
+
+#[test]
+fn a_hosts_history_is_deleted_from_the_settings_or_the_palette() {
+    let mut app = app();
+    app.editor_history.record(HOST, 1, "uptime");
+    app.editor_history.record(history::LOCAL, 2, "cargo test");
+    let pane = ready(&mut app);
+    app.open_settings();
+    let shown = |app: &App| app.settings_dialog.as_ref().unwrap().editor.hosts.clone();
+    assert_eq!(
+        shown(&app),
+        [(history::LOCAL.to_owned(), 1), (HOST.to_owned(), 1)]
+    );
+    let _ = app.settings_message(crate::settings_ui::Message::Editor(
+        settings_editor::Msg::AskDelete(settings_editor::Confirm::Host(history::LOCAL.to_owned())),
+    ));
+    let _ = app.settings_message(crate::settings_ui::Message::Editor(
+        settings_editor::Msg::Confirmed,
+    ));
+    assert_eq!(shown(&app), [(HOST.to_owned(), 1)]);
+    // The palette names the focused pane's host and deletes its history.
+    assert_eq!(app.palette_editor_history().as_deref(), Some(HOST));
+    let _ = app.run_command(crate::palette_entries::Command::ClearEditorHistory);
+    assert!(kept(&app, HOST).is_empty());
+    assert_eq!(app.palette_editor_history(), None);
+    assert!(shown(&app).is_empty());
+    let _ = pane;
+}

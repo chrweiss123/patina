@@ -36,3 +36,8 @@
 "\"local\""
 "\"socks\""
 "\"remote\""
+"[input_editor]"
+"history"
+"\"file\""
+"\"memory\""
+"\"off\""
