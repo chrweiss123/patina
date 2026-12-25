@@ -31,7 +31,7 @@ English and German.
   dangerous commands ask before they reach them.
 - **Command blocks.** With the built-in shell integration for bash, zsh and
   fish every command is a block with its exit code and duration: jump to
-  failed commands, copy the output, run it again.
+  failed commands, copy their output, put them back on the command line.
 - **Rules.** "When the output says *No space left on device*, suggest `df -h`."
   Rules suggest or ask; only commands on your allow list can run by
   themselves, and never on a live host.
