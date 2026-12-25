@@ -1,0 +1,31 @@
+# The example plugins
+
+Patina's repository has four example plugins and the SDK in
+[`examples/plugins`](https://github.com/chrweiss123/patina/tree/main/examples/plugins): a Cargo
+workspace of its own, licensed under MIT OR Apache-2.0. CI tests them, builds them for
+WebAssembly, checks them with `patina --check-plugin` and publishes them in the [official
+repository](../repository.md#the-official-repository).
+
+| Example | Shows | Rights |
+|---|---|---|
+| [hosts-list](hosts-list.md) | a host source and a suggested rule | `hosts`, `rule.suggest` |
+| [send-selection](send-selection.md) | a palette command that reads the selection and types it, a choice field | `palette`, `screen.read`, `pane.send`, `status` (powerful) |
+| [alarm-feed](alarm-feed.md) | HTTPS requests with a token, a channel, text, choice and list fields | `network`, `channel.publish` |
+| [alarm-hint](alarm-hint.md) | reading another plugin's channel, number and switch fields | `channel.read`, `status`, `hosts` |
+
+## Build and try them
+
+```sh
+git clone https://github.com/chrweiss123/patina
+cd patina/examples/plugins
+rustup target add wasm32-unknown-unknown
+cargo test
+cargo build --release --target wasm32-unknown-unknown
+patina --plugin-tool pack hosts-list target/wasm32-unknown-unknown/release/hosts_list.wasm hosts-list.patina-plugin
+patina --check-plugin hosts-list.patina-plugin
+```
+
+Or install them from the official repository: Settings → Plugins → **Fetch**.
+
+The pages that follow show each manifest and the whole source, which is taken straight from the
+repository, so it is always the current version.

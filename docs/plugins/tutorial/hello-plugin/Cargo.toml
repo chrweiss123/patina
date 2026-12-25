@@ -1,0 +1,21 @@
+[package]
+name = "hello-plugin"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# cdylib: the WebAssembly module for Patina; rlib: so `cargo test` can test the handler natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v0.12.0" }
+
+# Small modules: Patina loads and compiles every plugin, every byte counts.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

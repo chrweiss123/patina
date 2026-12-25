@@ -1,0 +1,26 @@
+# Your first plugin: a palette command that shows a greeting in the header.
+api = 2
+name = "hello-plugin"
+version = "0.1.0"
+title = "Hello"
+title_de = "Hallo"
+author = "Your Name"
+description = "A palette command that shows a greeting in the header."
+description_de = "Ein Befehl in der Palette, der einen Gruß in der Kopfzeile zeigt."
+rights = ["palette", "status"]
+
+[[command]]
+id = "say-hello"
+title = "Say hello"
+title_de = "Hallo sagen"
+
+[[setting]]
+key = "greeting"
+type = "text"
+label = "Greeting"
+label_de = "Gruß"
+description = "The text the command shows."
+description_de = "Der Text, den der Befehl zeigt."
+default = "Hello from my first plugin"
+required = true
+max_length = 80
