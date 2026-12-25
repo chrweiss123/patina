@@ -106,11 +106,12 @@ pub enum Out {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     New,
-    Edit(String),
-    Delete(String),
+    /// Rows name a rule by its place in the list and its name (names can repeat in a file).
+    Edit(usize, String),
+    Delete(usize, String),
     DeleteConfirm,
     DeleteCancel,
-    Enabled(String, bool),
+    Enabled(usize, String, bool),
     // The form.
     Name(String),
     Trigger(TriggerKind),
@@ -155,8 +156,8 @@ pub enum Msg {
 /// The open form.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Editor {
-    /// The name of the rule being edited; `None` for a new one.
-    pub original: Option<String>,
+    /// The place and name of the rule being edited; `None` for a new one.
+    pub original: Option<(usize, String)>,
     pub form: Form,
     /// Why the last Save or dry run could not go on.
     pub error: Option<String>,
@@ -168,10 +169,13 @@ pub struct Editor {
     pub dry_stale: bool,
     /// The plugin and id of the suggestion under review: Save accepts it.
     pub suggestion: Option<(String, String)>,
+    /// The rule as Save handed it to the application: the form closes once the settings hold
+    /// it (a save the application skipped keeps the form).
+    pub saving: Option<Spec>,
 }
 
 impl Editor {
-    pub fn new(original: Option<String>, form: Form) -> Self {
+    pub fn new(original: Option<(usize, String)>, form: Form) -> Self {
         Self {
             original,
             form,
@@ -180,6 +184,7 @@ impl Editor {
             dry_without_block: false,
             dry_stale: false,
             suggestion: None,
+            saving: None,
         }
     }
 
@@ -195,7 +200,7 @@ pub struct State {
     /// The block was looked for already.
     block_taken: bool,
     pub editor: Option<Editor>,
-    pub confirm_delete: Option<String>,
+    pub confirm_delete: Option<(usize, String)>,
     pub confirm_automatic: bool,
     pub confirm_clear: bool,
     /// The allow list being edited.
@@ -226,6 +231,11 @@ impl Default for State {
 
 fn msg(msg: Msg) -> Message {
     Message::Rules(msg)
+}
+
+/// The rule at `index` of `list` if it still has the name `name`.
+fn at<'a>(list: &'a [Spec], index: usize, name: &str) -> Option<&'a Spec> {
+    list.get(index).filter(|spec| spec.name == name)
 }
 
 /// The allow list as the text of its box.
@@ -295,18 +305,48 @@ impl State {
             self.editor = None;
             self.note = Some(tr("The plugin no longer suggests this rule.").to_owned());
         }
-        let gone = |name: &str| !settings.rules.list.iter().any(|spec| spec.name == name);
+        let gone =
+            |(index, name): &(usize, String)| at(&settings.rules.list, *index, name).is_none();
         if self
             .editor
             .as_ref()
-            .and_then(|editor| editor.original.as_deref())
+            .filter(|editor| editor.saving.is_none())
+            .and_then(|editor| editor.original.as_ref())
             .is_some_and(gone)
         {
             self.editor = None;
             self.note = Some(tr("The rule was changed outside the editor.").to_owned());
         }
-        if self.confirm_delete.as_deref().is_some_and(gone) {
+        if self.confirm_delete.as_ref().is_some_and(gone) {
             self.confirm_delete = None;
+        }
+    }
+
+    /// The application applied the settings of a Save: the form closes if they hold the rule;
+    /// else (the file changed on disk and was read again) it stays with a message.
+    pub fn after_apply(&mut self, settings: &Settings) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let Some(saved) = editor.saving.take() else {
+            return;
+        };
+        if settings.rules.list.contains(&saved) {
+            self.editor = None;
+        } else {
+            editor.error = Some(
+                tr("The rules file changed on disk, so the rule was not saved. Save it again.")
+                    .to_owned(),
+            );
+            if let Some((_, name)) = editor.original.take() {
+                // Its place may have moved with the file read again (gone: Save adds it).
+                editor.original = settings
+                    .rules
+                    .list
+                    .iter()
+                    .position(|spec| spec.name == name)
+                    .map(|index| (index, name));
+            }
         }
     }
 
@@ -345,33 +385,34 @@ impl State {
                     self.editor = Some(Editor::new(None, Form::default()));
                 }
             }
-            Msg::Edit(name) => {
-                if let Some(spec) = list.iter().find(|spec| spec.name == name) {
+            Msg::Edit(index, name) => {
+                if let Some(spec) = at(list, index, &name) {
                     self.confirm_delete = None;
                     self.note = None;
-                    self.editor = Some(Editor::new(Some(name), Form::from_spec(spec)));
+                    self.editor = Some(Editor::new(Some((index, name)), Form::from_spec(spec)));
                 }
             }
-            Msg::Delete(name) => self.confirm_delete = Some(name),
+            Msg::Delete(index, name) => {
+                if at(list, index, &name).is_some() {
+                    self.confirm_delete = Some((index, name));
+                }
+            }
             Msg::DeleteCancel => self.confirm_delete = None,
             Msg::DeleteConfirm => {
-                let name = self.confirm_delete.take()?;
+                let (index, name) = self.confirm_delete.take()?;
+                at(list, index, &name)?;
                 return Self::apply(settings, |rules| {
-                    rules.list.retain(|spec| spec.name != name);
+                    rules.list.remove(index);
                 });
             }
-            Msg::Enabled(name, on) => {
-                let spec = list.iter().find(|spec| spec.name == name)?;
+            Msg::Enabled(index, name, on) => {
+                let spec = at(list, index, &name)?;
                 let locked =
                     matches!(spec.origin, Origin::Plugin(_)) && self.data.plugin_rules_locked;
                 if spec.problem.is_some() || locked {
                     return None;
                 }
-                return Self::apply(settings, |rules| {
-                    if let Some(spec) = rules.list.iter_mut().find(|spec| spec.name == name) {
-                        spec.enabled = on;
-                    }
-                });
+                return Self::apply(settings, |rules| rules.list[index].enabled = on);
             }
             Msg::Name(text) => self.edit(|f| f.name = text),
             Msg::Trigger(kind) => self.edit(|f| f.trigger = kind),
@@ -407,7 +448,8 @@ impl State {
                 let env = self.dry_env(settings);
                 let block = self.block.clone();
                 let editor = self.editor.as_mut()?;
-                match editor.form.validate(list, editor.original.as_deref()) {
+                let original = editor.original.as_ref().map(|(_, name)| name.as_str());
+                match editor.form.validate(list, original) {
                     Err(err) => editor.error = Some(err),
                     Ok(spec) => {
                         editor.error = None;
@@ -419,7 +461,8 @@ impl State {
             }
             Msg::Save => {
                 let editor = self.editor.as_mut()?;
-                let spec = match editor.form.validate(list, editor.original.as_deref()) {
+                let original = editor.original.as_ref().map(|(_, name)| name.as_str());
+                let spec = match editor.form.validate(list, original) {
                     Ok(spec) => spec,
                     Err(err) => {
                         editor.error = Some(err);
@@ -441,17 +484,21 @@ impl State {
                         rule: Some(Box::new(rule)),
                     }));
                 }
-                let original = editor.original.clone();
-                self.editor = None;
-                return Self::apply(settings, |rules| {
-                    match original
-                        .as_deref()
-                        .and_then(|name| rules.list.iter().position(|known| known.name == name))
-                    {
-                        Some(index) => rules.list[index] = spec,
-                        None => rules.list.push(spec),
-                    }
+                let place = editor
+                    .original
+                    .as_ref()
+                    .filter(|(index, name)| at(list, *index, name).is_some())
+                    .map(|(index, _)| *index);
+                let out = Self::apply(settings, |rules| match place {
+                    Some(index) => rules.list[index] = spec,
+                    None => rules.list.push(spec),
                 });
+                // The form stays until the application applied the rule (`after_apply`).
+                if let Some(Out::Apply(next)) = &out {
+                    let index = place.unwrap_or(next.rules.list.len().saturating_sub(1));
+                    editor.saving = next.rules.list.get(index).cloned();
+                }
+                return out;
             }
             Msg::Cancel => self.editor = None,
             Msg::Automatic(on) => {
@@ -746,8 +793,8 @@ fn rules_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Messa
             tr("No rules yet. “New rule” adds one, or choose “Create rule from this block” in the menu of a command block.").to_owned(),
         ));
     }
-    for spec in list {
-        rows.push(rule_row(state, spec));
+    for (index, spec) in list.iter().enumerate() {
+        rows.push(rule_row(state, index, spec));
     }
     let full = list.len() >= MAX_RULES;
     let mut buttons = row![].spacing(dim::space_m()).align_y(Alignment::Center);
@@ -771,7 +818,7 @@ fn rules_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Messa
     )
 }
 
-fn rule_row<'a>(state: &'a State, spec: &'a Spec) -> Element<'a, Message> {
+fn rule_row<'a>(state: &'a State, index: usize, spec: &'a Spec) -> Element<'a, Message> {
     let plugin_locked = matches!(spec.origin, Origin::Plugin(_)) && state.data.plugin_rules_locked;
     let mut head = row![text(crate::cleantext::one_line_max(
         &spec.name,
@@ -811,7 +858,11 @@ fn rule_row<'a>(state: &'a State, spec: &'a Spec) -> Element<'a, Message> {
         rule_form::summary(spec) + " · " + &hits_text(state.data.stats.get(&spec.name))
     };
     let mut controls = row![].spacing(dim::space_m()).align_y(Alignment::Center);
-    if state.confirm_delete.as_deref() == Some(spec.name.as_str()) {
+    if state
+        .confirm_delete
+        .as_ref()
+        .is_some_and(|(at, name)| *at == index && *name == spec.name)
+    {
         controls = controls
             .push(text(tr("Delete this rule?")).size(dim::font_ui()))
             .push(button_of(
@@ -829,19 +880,21 @@ fn rule_row<'a>(state: &'a State, spec: &'a Spec) -> Element<'a, Message> {
             locked_switch(spec.enabled)
         } else {
             let name = spec.name.clone();
-            switch_with(spec.enabled, move |on| msg(Msg::Enabled(name.clone(), on)))
+            switch_with(spec.enabled, move |on| {
+                msg(Msg::Enabled(index, name.clone(), on))
+            })
         };
         controls = controls
             .push(switch)
             .push(button_of(
                 tr("Edit"),
                 ButtonKind::Secondary,
-                Some(msg(Msg::Edit(spec.name.clone()))),
+                Some(msg(Msg::Edit(index, spec.name.clone()))),
             ))
             .push(button_of(
                 tr("Delete"),
                 ButtonKind::Danger,
-                Some(msg(Msg::Delete(spec.name.clone()))),
+                Some(msg(Msg::Delete(index, spec.name.clone()))),
             ));
     }
     card_row(name, details, controls)
@@ -1247,7 +1300,7 @@ fn editor_view<'a>(
     );
     let title = match &editor.original {
         None if editor.reviewing() => tr("Suggested rule").to_owned(),
-        Some(name) => fill(
+        Some((_, name)) => fill(
             tr("Rule “{name}”"),
             &[(
                 "name",
@@ -1394,23 +1447,82 @@ mod tests {
         );
         state.update(Msg::Name("Two".into()), &settings);
         let next = applied(state.update(Msg::Save, &settings));
+        assert!(
+            state.editor.is_some(),
+            "open until the application applied it"
+        );
+        state.after_apply(&next);
         assert!(state.editor.is_none());
         assert_eq!(next.rules.list.len(), 2);
         assert_eq!(next.rules.list[1].name, "Two");
         assert_eq!(next.rules.list[1].problem, None);
         // Edit keeps the place and may keep the name.
-        state.update(Msg::Edit("One".into()), &next);
+        state.update(Msg::Edit(0, "One".into()), &next);
         state.update(Msg::Pattern("fatal".into()), &next);
         let edited = applied(state.update(Msg::Save, &next));
+        state.after_apply(&edited);
+        assert!(state.editor.is_none());
         assert_eq!(edited.rules.list[0].pattern, "fatal");
         assert_eq!(edited.rules.list[1].name, "Two");
         // Delete asks first.
-        assert_eq!(state.update(Msg::Delete("Two".into()), &edited), None);
+        assert_eq!(state.update(Msg::Delete(1, "Two".into()), &edited), None);
         assert_eq!(state.update(Msg::DeleteCancel, &edited), None);
         assert_eq!(state.update(Msg::DeleteConfirm, &edited), None);
-        state.update(Msg::Delete("Two".into()), &edited);
+        state.update(Msg::Delete(1, "Two".into()), &edited);
         let deleted = applied(state.update(Msg::DeleteConfirm, &edited));
         assert_eq!(deleted.rules.list.len(), 1);
+    }
+
+    #[test]
+    fn rows_of_rules_with_the_same_name_act_on_their_own_rule() {
+        let mut copy = rule("Disk");
+        copy.pattern = "copy".into();
+        let settings = settings_with(vec![rule("Disk"), copy]);
+        assert!(
+            settings.rules.list[1].problem.is_some(),
+            "the name is taken"
+        );
+        let mut state = State::default();
+        // Delete on the second row removes only that one.
+        state.update(Msg::Delete(1, "Disk".into()), &settings);
+        let deleted = applied(state.update(Msg::DeleteConfirm, &settings));
+        assert_eq!(deleted.rules.list.len(), 1);
+        assert_eq!(deleted.rules.list[0].pattern, "error");
+        assert!(deleted.rules.list[0].enabled && deleted.rules.list[0].problem.is_none());
+        // Edit on the second row opens and saves the second rule.
+        state.update(Msg::Edit(1, "Disk".into()), &settings);
+        assert_eq!(state.editor.as_ref().unwrap().form.pattern, "copy");
+        state.update(Msg::Name("Disk copy".into()), &settings);
+        let saved = applied(state.update(Msg::Save, &settings));
+        assert_eq!(saved.rules.list[0].pattern, "error");
+        assert_eq!(saved.rules.list[1].name, "Disk copy");
+        // A row whose place no longer holds that rule does nothing.
+        assert_eq!(
+            state.update(Msg::Enabled(5, "Disk".into(), false), &settings),
+            None
+        );
+        state.update(Msg::Delete(0, "Other".into()), &settings);
+        assert_eq!(state.confirm_delete, None);
+    }
+
+    #[test]
+    fn a_save_the_application_skipped_keeps_the_form() {
+        let settings = settings_with(vec![rule("One")]);
+        let mut state = State::default();
+        state.update(Msg::New, &settings);
+        type_rule(&mut state, &settings, "Two");
+        let _ = applied(state.update(Msg::Save, &settings));
+        // The file changed on disk: the application read it again instead of saving.
+        let reloaded = settings_with(vec![rule("One"), rule("Three")]);
+        state.after_apply(&reloaded);
+        let editor = state.editor.as_ref().expect("the form stays");
+        assert_eq!(editor.form.name, "Two");
+        assert!(editor.error.as_deref().unwrap().contains("not saved"));
+        // Saved again, it goes in and the form closes.
+        let next = applied(state.update(Msg::Save, &reloaded));
+        state.after_apply(&next);
+        assert!(state.editor.is_none());
+        assert_eq!(next.rules.list.len(), 3);
     }
 
     #[test]
@@ -1421,18 +1533,18 @@ mod tests {
         plugin.origin = Origin::Plugin("mon".into());
         let settings = settings_with(vec![rule("Good"), bad, plugin]);
         let mut state = State::default();
-        let off = applied(state.update(Msg::Enabled("Good".into(), false), &settings));
+        let off = applied(state.update(Msg::Enabled(0, "Good".into(), false), &settings));
         assert!(!off.rules.list[0].enabled);
         assert_eq!(
-            state.update(Msg::Enabled("Bad".into(), true), &settings),
+            state.update(Msg::Enabled(1, "Bad".into(), true), &settings),
             None
         );
         assert!(state
-            .update(Msg::Enabled("From plugin".into(), false), &settings)
+            .update(Msg::Enabled(2, "From plugin".into(), false), &settings)
             .is_some());
         state.data.plugin_rules_locked = true;
         assert_eq!(
-            state.update(Msg::Enabled("From plugin".into(), false), &settings),
+            state.update(Msg::Enabled(2, "From plugin".into(), false), &settings),
             None
         );
     }
@@ -1441,11 +1553,11 @@ mod tests {
     fn a_rule_changed_outside_takes_its_form_along() {
         let settings = settings_with(vec![rule("One"), rule("Two")]);
         let mut state = State::default();
-        state.update(Msg::Edit("Two".into()), &settings);
+        state.update(Msg::Edit(1, "Two".into()), &settings);
         state.update(Msg::Pattern("typed".into()), &settings);
         state.set_data(Snapshot::default(), &settings);
         assert_eq!(state.editor.as_ref().unwrap().form.pattern, "typed");
-        state.update(Msg::Delete("One".into()), &settings);
+        state.update(Msg::Delete(0, "One".into()), &settings);
         let renamed = settings_with(vec![rule("Uno"), rule("Zwei")]);
         state.set_data(Snapshot::default(), &renamed);
         assert!(state.editor.is_none());
@@ -1613,9 +1725,9 @@ mod tests {
             state.confirm_clear = true;
             state.allow_error = Some("x".into());
             let _ = view(&state, &settings);
-            state.update(Msg::Delete("One".into()), &settings);
+            state.update(Msg::Delete(0, "One".into()), &settings);
             let _ = view(&state, &settings);
-            state.update(Msg::Edit("From plugin".into()), &settings);
+            state.update(Msg::Edit(2, "From plugin".into()), &settings);
             for trigger in TriggerKind::ALL {
                 for action in ActionKind::ALL {
                     state.update(Msg::Trigger(*trigger), &settings);

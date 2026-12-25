@@ -23,7 +23,7 @@ use crate::rules::engine::{
     MAX_SCAN_BYTES,
 };
 use crate::rules::gate::{self, Gate, Why};
-use crate::rules::runtime::{Admit, Budget, Fired, Outcome, Runtime};
+use crate::rules::runtime::{Admit, Budget, Fired, Outcome, PromptMark, Runtime};
 use crate::rules::template::{self, Values};
 use crate::rules::{ActionKind, ConnEvent, MarkTarget, RuleSet, TriggerKind, MAX_MESSAGE_CHARS};
 use crate::session::PaneId;
@@ -150,6 +150,14 @@ impl Pane {
         (marked || self.prompt.unmarked_prompt().is_some())
             && !self.line.uncertain()
             && self.line.line().is_empty()
+    }
+
+    /// Which prompt waits for a command now (see [`PromptMark`]), if one does.
+    pub(crate) fn rule_prompt_mark(&self) -> Option<PromptMark> {
+        if let Some(block) = self.session.open_prompt_block() {
+            return Some(PromptMark::Marked(block));
+        }
+        self.prompt.unmarked_prompt().map(PromptMark::Unmarked)
     }
 }
 
@@ -478,6 +486,19 @@ impl App {
             || self.w.link_confirm.is_some()
     }
 
+    /// Whether a rule already put a command into the prompt that waits in `pane`.
+    fn rule_pane_busy(&mut self, pane: PaneId) -> bool {
+        let now = self.any_pane(pane).and_then(Pane::rule_prompt_mark);
+        self.rules.runtime.is_busy(pane, now)
+    }
+
+    /// A rule is about to put a command into `pane`: the prompt waiting there takes no other.
+    fn rule_mark_busy(&mut self, pane: PaneId) {
+        if let Some(at) = self.any_pane(pane).and_then(Pane::rule_prompt_mark) {
+            self.rules.runtime.mark_busy(pane, at);
+        }
+    }
+
     /// The command of a suggestion or a run with the values put in, if the pane can take it now.
     fn rule_command(
         &mut self,
@@ -489,7 +510,19 @@ impl App {
         let Some(pane) = firing.pane else {
             return Err(Outcome::Gone);
         };
-        let rendered = template::render(template, values).map_err(|_| Outcome::Refused)?;
+        let rendered = match template::render(template, values) {
+            Ok(rendered) => rendered,
+            Err(template::RenderError::Value) => {
+                // No command is built: nothing is put in, no question opens.
+                let text = fill(
+                    tr("Rule “{rule}”: a value holds a backslash or a single quote, so no command was built."),
+                    &[("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS))],
+                );
+                self.rule_toast(text, Some(pane));
+                return Err(Outcome::Refused);
+            }
+            Err(_) => return Err(Outcome::Refused),
+        };
         let Some(ready) = self
             .any_pane(pane)
             .filter(|p| p.status.is_running())
@@ -499,6 +532,11 @@ impl App {
         };
         if self.rule_question_open() || self.held_elsewhere(&[pane]) {
             return Err(Outcome::Refused);
+        }
+        // One command per prompt: a rule already sent one to this prompt (it may be running
+        // without the screen showing it yet).
+        if self.rule_pane_busy(pane) {
+            return Err(Outcome::Busy);
         }
         if !ready {
             let text = fill(
@@ -530,6 +568,7 @@ impl App {
             Err(outcome) => return outcome,
         };
         // Pasted without Enter, into this pane only (never its broadcast).
+        self.rule_mark_busy(pane);
         self.deliver(
             &[pane],
             rendered.command.as_bytes(),
@@ -668,6 +707,7 @@ impl App {
                 uncertain: false,
                 plugin: None,
                 from_rule: Some(Box::new(ask)),
+                after_rule: None,
             },
         });
         // Cancel (the first button) has the focus; Enter keeps cancelling.
@@ -685,19 +725,20 @@ impl App {
         rendered: template::Rendered,
         firing: &Firing,
     ) -> Outcome {
+        let origin = Origin::Snippet(pane, true);
+        let bytes = rendered.command.as_bytes();
+        // Cannot hold here (the pane is no live host), but the live host guard has the last
+        // word: if it holds, its question opens instead (and that answer counts nothing).
+        if self.guard_hold(&[pane], bytes, origin) {
+            return Outcome::Asked;
+        }
         let now = Instant::now();
         self.rules.runtime.auto_take(&rule.name, pane, now);
         // Set before the command is written: the block it starts is this rule's.
         self.rules
             .runtime
             .note_sent(pane, &rule.name, firing.depth.saturating_add(1), now);
-        let origin = Origin::Snippet(pane, true);
-        let bytes = rendered.command.as_bytes();
-        // Cannot hold here (the pane is no live host), but the live host guard has the last
-        // word: if it holds, its question opens instead.
-        if self.guard_hold(&[pane], bytes, origin) {
-            return Outcome::Asked;
-        }
+        self.rule_mark_busy(pane);
         self.deliver(&[pane], bytes, origin);
         log::info!("rules: a rule ran its command without asking");
         let text = fill(
@@ -767,10 +808,13 @@ impl App {
         }
     }
 
-    /// The answer to the question before a rule's command runs (from `guard_message`).
+    /// The answer to the question before a rule's command runs, or to the live warning that
+    /// followed it (from `guard_message`).
     pub(crate) fn rule_answered(&mut self, pending: guard::PendingRun, run: bool) -> Task<Message> {
-        let Some(ask) = pending.warning.from_rule.as_deref().cloned() else {
-            return Task::none();
+        let (ask, second) = match (&pending.warning.from_rule, &pending.warning.after_rule) {
+            (Some(ask), _) => ((**ask).clone(), false),
+            (None, Some(ask)) => ((**ask).clone(), true),
+            (None, None) => return Task::none(),
         };
         let firing = Firing {
             pane: Some(ask.pane),
@@ -788,7 +832,7 @@ impl App {
         let ready = self
             .any_pane(ask.pane)
             .is_some_and(|pane| pane.status.is_running() && pane.rule_prompt_ready());
-        if !ready {
+        if !ready || self.rule_pane_busy(ask.pane) {
             self.show_toast(
                 tr("The pane is no longer waiting for a command; nothing was sent.").to_owned(),
             );
@@ -799,18 +843,23 @@ impl App {
             record(self, Outcome::Refused);
             return Task::none();
         }
-        // Set before the command is written: the block it starts is this rule's.
+        let origin = Origin::Snippet(ask.pane, true);
+        // A dangerous command on a live host still gets the live warning as a second question;
+        // its answer comes back here.
+        if !second && self.guard_hold(&pending.targets, &pending.bytes, origin) {
+            if let Some(held) = self.w.pending_run.as_mut() {
+                held.warning.after_rule = Some(Box::new(ask.clone()));
+            }
+            return Task::none();
+        }
+        // Set right before the command is written: the block it starts is this rule's.
         self.rules.runtime.note_sent(
             ask.pane,
             &ask.rule,
             ask.depth.saturating_add(1),
             Instant::now(),
         );
-        let origin = Origin::Snippet(ask.pane, true);
-        // A dangerous command on a live host still gets the live warning as a second question.
-        if self.guard_hold(&pending.targets, &pending.bytes, origin) {
-            return Task::none();
-        }
+        self.rule_mark_busy(ask.pane);
         self.deliver(&pending.targets, &pending.bytes, origin);
         record(self, Outcome::Ran);
         Task::none()
@@ -1172,6 +1221,134 @@ mod tests {
         let _ = app.update(Message::Guard(guard::Msg::Cancel));
         assert_eq!(app.focused().line.line(), "");
         assert!(app.w.pending_run.is_none());
+        // The live warning's answer is the rule's: logged, and a cancel leaves no loop
+        // protection entry behind (the user's next command is the user's).
+        assert_eq!(
+            outcomes(&app),
+            [
+                ("fix".to_owned(), Outcome::Asked),
+                ("fix".to_owned(), Outcome::Declined)
+            ]
+        );
+        assert_eq!(
+            app.rules.runtime.caused_by(pane, None, Instant::now()),
+            None
+        );
+    }
+
+    #[test]
+    fn an_approved_live_warning_after_a_rule_question_logs_the_run() {
+        let mut app = app();
+        let pane = app.focused().id;
+        app.focused_mut().live = true;
+        app.focused_mut().host = Some("db-live-1".to_owned());
+        run_rule(&mut app, "rm -rf /tmp/x");
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        let second = app.w.pending_run.as_ref().expect("the live warning");
+        assert_eq!(second.warning.after_rule.as_ref().unwrap().rule, "fix");
+        let _ = app.update(Message::Guard(guard::Msg::Run));
+        assert!(app.w.pending_run.is_none());
+        wait_for_echo(&app, pane, "rm -rf /tmp/x");
+        assert_eq!(
+            outcomes(&app).last().unwrap(),
+            &("fix".to_owned(), Outcome::Ran)
+        );
+        let caused = app.rules.runtime.caused_by(pane, None, Instant::now());
+        assert_eq!(caused.map(|c| c.rule), Some("fix".to_owned()));
+    }
+
+    #[test]
+    fn a_rule_question_runs_only_on_a_click_or_ctrl_enter() {
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        let key = |app: &mut App, named: Named, modifiers: Modifiers| {
+            let _ = app.update(crate::test_env::key_press(
+                Key::Named(named),
+                modifiers,
+                None,
+            ));
+        };
+        let open = |app: &mut App, pane: PaneId| {
+            fresh(app);
+            finish(app, pane, "make", "error\r\n", 1);
+            let pending = app.w.pending_run.as_ref().expect("asks");
+            // A view pass registers the buttons that take the focus.
+            let _ = guard::confirm_dialog(pending, 1.0, None);
+        };
+        let mut app = app();
+        let pane = app.focused().id;
+        run_rule(&mut app, "uptime");
+        // Tab never reaches Run: Tab + Enter and Tab + Space cancel.
+        for second in [Named::Enter, Named::Space] {
+            open(&mut app, pane);
+            key(&mut app, Named::Tab, Modifiers::empty());
+            assert_eq!(
+                app.w.confirm_focus.shown(),
+                Some(0),
+                "Cancel keeps the focus"
+            );
+            assert_eq!(focus::slots(focus::Scope::RunConfirm).len(), 1);
+            key(&mut app, second, Modifiers::empty());
+            assert!(app.w.pending_run.is_none(), "{second:?}");
+            assert_eq!(outcomes(&app).last().unwrap().1, Outcome::Declined);
+            assert_eq!(app.focused().line.line(), "");
+        }
+        // Ctrl+Enter runs it.
+        open(&mut app, pane);
+        key(&mut app, Named::Enter, Modifiers::CTRL);
+        assert!(app.w.pending_run.is_none());
+        assert_eq!(outcomes(&app).last().unwrap().1, Outcome::Ran);
+        wait_for_echo(&app, pane, "uptime");
+    }
+
+    #[test]
+    fn one_rule_command_per_prompt() {
+        let mut app = app();
+        let pane = app.focused().id;
+        let auto = |name: &str, command: &str| {
+            let command = command.to_owned();
+            spec(name, move |s| {
+                s.action = "run".into();
+                s.message.clear();
+                s.command = command;
+                s.automatic = true;
+                s.cooldown = 30;
+            })
+        };
+        set_rules(
+            &mut app,
+            vec![
+                auto("first", "echo one"),
+                auto("second", "echo two"),
+                spec("hint", |s| {
+                    s.action = "suggest".into();
+                    s.message.clear();
+                    s.command = "echo three".into();
+                }),
+            ],
+        );
+        app.settings.rules.automatic.enabled = true;
+        app.settings.rules.automatic.allow = vec!["echo one".to_owned(), "echo two".to_owned()];
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        // Only the first rule types; the others find the prompt taken.
+        assert_eq!(app.rules.ran, [(pane, "echo one".to_owned())]);
+        assert_eq!(
+            outcomes(&app),
+            [
+                ("first".to_owned(), Outcome::RanAutomatically),
+                ("second".to_owned(), Outcome::Busy),
+                ("hint".to_owned(), Outcome::Busy)
+            ]
+        );
+        wait_for_echo(&app, pane, "echo one");
+        assert!(!app.focused().session.visible_text().contains("echo two"));
+        // The next prompt frees the pane again.
+        let mark = app.focused().rule_prompt_mark();
+        assert!(app.rules.runtime.is_busy(pane, mark));
+        finish(&mut app, pane, "echo", "one\r\n", 0);
+        let mark = app.focused().rule_prompt_mark();
+        assert!(mark.is_some());
+        assert!(!app.rules.runtime.is_busy(pane, mark));
     }
 
     #[test]

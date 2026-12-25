@@ -3,16 +3,24 @@
 //! without backtracking (`regex-automata`'s meta engine with the backtracker and the full DFA
 //! switched off: a lazy DFA, the one-pass DFA and the PikeVM, all linear in the length of the
 //! text), and the exit code conditions.
+//!
+//! Linear can still be slow when the lazy DFA gives up and the PikeVM steps through many states
+//! for every byte, so a search goes through the text in windows and stops when it took longer
+//! than [`SEARCH_LIMIT`]: the rules run on the window's thread, which must not stall.
+
+use std::time::{Duration, Instant};
 
 use regex_automata::meta::{self, Regex};
 use regex_automata::util::syntax;
+use regex_automata::Input;
 
 use crate::cleantext::cut_bytes;
 
 use super::MAX_PATTERN_CHARS;
 
-/// Largest compiled NFA (and one-pass DFA) of one pattern, in bytes.
-pub const NFA_LIMIT: usize = 1 << 20;
+/// Largest compiled NFA (and one-pass DFA) of one pattern, in bytes: it bounds the states the
+/// PikeVM steps through for every byte.
+pub const NFA_LIMIT: usize = 256 << 10;
 /// Largest cache of the lazy DFA of one pattern, in bytes (it starts small and is cleared when
 /// full).
 pub const CACHE_LIMIT: usize = 1 << 20;
@@ -23,6 +31,17 @@ const MAX_ERROR_CHARS: usize = 120;
 /// Longest raw value taken from a match, in bytes (it is cleaned and cut further before it is
 /// used).
 pub const MAX_RAW_VALUE_BYTES: usize = 4096;
+/// Bytes one step of a search starts matches in; the time is checked between steps.
+pub const WINDOW: usize = 2 << 10;
+/// Bytes a step also looks at beyond its window: a match that starts in the window and is no
+/// longer than this is found whole.
+pub const OVERLAP: usize = 2 << 10;
+/// Longest time one search may take before it is stopped (checked between windows).
+pub const SEARCH_LIMIT: Duration = Duration::from_millis(25);
+
+/// A search took longer than [`SEARCH_LIMIT`] and was stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TooSlow;
 
 /// A compiled pattern.
 #[derive(Clone, Debug)]
@@ -135,13 +154,45 @@ impl Matcher {
             .collect()
     }
 
+    /// Runs `step` on the windows of `text` until it finds something, the text ends or the
+    /// time is up.
+    fn windows(
+        &self,
+        text: &str,
+        mut step: impl FnMut(Input<'_>) -> bool,
+    ) -> Result<bool, TooSlow> {
+        let started = Instant::now();
+        let mut start: usize = 0;
+        loop {
+            let end = floor_boundary(text, start.saturating_add(WINDOW + OVERLAP));
+            if step(Input::new(text).span(start..end)) {
+                return Ok(true);
+            }
+            if end >= text.len() {
+                return Ok(false);
+            }
+            if started.elapsed() >= SEARCH_LIMIT {
+                return Err(TooSlow);
+            }
+            start = floor_boundary(text, start + WINDOW);
+        }
+    }
+
     /// The first match in `text` with its values: `match` (the whole match), `g1` … `g9` and the
     /// named groups; a group that took part in no match gives `""`. Each value is cut to
-    /// [`MAX_RAW_VALUE_BYTES`].
-    pub fn find(&self, text: &str) -> Option<Vec<(String, String)>> {
+    /// [`MAX_RAW_VALUE_BYTES`]. A match longer than [`OVERLAP`] may be cut or missed where one
+    /// window ends.
+    pub fn find(&self, text: &str) -> Result<Option<Vec<(String, String)>>, TooSlow> {
         let mut caps = self.regex.create_captures();
-        self.regex.captures(text, &mut caps);
-        let whole = caps.get_match()?;
+        if !self.windows(text, |input| {
+            self.regex.search_captures(&input, &mut caps);
+            caps.is_match()
+        })? {
+            return Ok(None);
+        }
+        let Some(whole) = caps.get_match() else {
+            return Ok(None);
+        };
         let value = |index: usize| -> String {
             caps.get_group(index)
                 .map(|span| cut_bytes(&text[span.range()], MAX_RAW_VALUE_BYTES).to_owned())
@@ -164,13 +215,22 @@ impl Matcher {
                 values.push(((*name).to_owned(), value(index)));
             }
         }
-        Some(values)
+        Ok(Some(values))
     }
 
     /// Whether `text` holds a match.
-    pub fn is_match(&self, text: &str) -> bool {
-        self.regex.is_match(text)
+    pub fn is_match(&self, text: &str) -> Result<bool, TooSlow> {
+        self.windows(text, |input| self.regex.is_match(input))
     }
+}
+
+/// `at`, or the char boundary of `text` right before it (at most its length).
+fn floor_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }
 
 impl ExitCond {
@@ -284,7 +344,7 @@ mod tests {
     #[test]
     fn find_gives_the_match_and_the_groups() {
         let matcher = compile(r"unit (?P<unit>\S+)( failed)?", true, false).unwrap();
-        let values = matcher.find("x\nunit nginx.service ok").unwrap();
+        let values = matcher.find("x\nunit nginx.service ok").unwrap().unwrap();
         assert_eq!(
             values,
             [
@@ -294,11 +354,58 @@ mod tests {
                 ("g2".to_owned(), String::new()),
             ]
         );
-        assert!(matcher.find("nothing here").is_none());
+        assert_eq!(matcher.find("nothing here"), Ok(None));
         let long = compile("a+", true, false).unwrap();
         let text = "a".repeat(MAX_RAW_VALUE_BYTES * 2);
-        assert_eq!(long.find(&text).unwrap()[0].1.len(), MAX_RAW_VALUE_BYTES);
-        assert!(long.is_match("baab") && !long.is_match("b"));
+        assert_eq!(
+            long.find(&text).unwrap().unwrap()[0].1.len(),
+            MAX_RAW_VALUE_BYTES
+        );
+        assert_eq!(long.is_match("baab"), Ok(true));
+        assert_eq!(long.is_match("b"), Ok(false));
+    }
+
+    #[test]
+    fn matches_are_found_across_windows() {
+        // A match right where a window ends, and one far into the text; `^` does not match in
+        // the middle of a line where a window starts.
+        for at in [WINDOW - 3, WINDOW, 3 * WINDOW + 17, 200_000] {
+            let text = format!("{}\nunit ä-{at} failed\n", "x".repeat(at));
+            let matcher = compile(r"^unit (\S+) failed$", true, false).unwrap();
+            let values = matcher.find(&text).unwrap().expect("found");
+            assert_eq!(values[1], ("g1".to_owned(), format!("ä-{at}")), "{at}");
+            assert_eq!(matcher.is_match(&text), Ok(true));
+        }
+        let text = format!("{}unit x failed", "y".repeat(WINDOW));
+        let anchored = compile(r"^unit", true, false).unwrap();
+        assert_eq!(anchored.is_match(&text), Ok(false));
+        // Multi-byte characters where windows end.
+        let text = "ä".repeat(3 * WINDOW);
+        assert_eq!(compile("b", false, false).unwrap().find(&text), Ok(None));
+    }
+
+    #[test]
+    fn a_search_that_takes_too_long_is_stopped() {
+        // Thousands of states for every byte: the lazy DFA gives up and the PikeVM is slow.
+        let matcher = compile(r"([a-z]*a[a-z]{2000}[^a-z])", true, false).unwrap();
+        let text = "a".repeat(super::super::engine::MAX_SCAN_BYTES);
+        for search in 0..2 {
+            let started = Instant::now();
+            let result = if search == 0 {
+                matcher.find(&text).map(|found| found.is_some())
+            } else {
+                matcher.is_match(&text)
+            };
+            let took = started.elapsed();
+            // Debug builds are slow: the limit plus a window or two, never the whole text.
+            assert!(took < Duration::from_secs(3), "{took:?}");
+            assert_eq!(result, Err(TooSlow));
+        }
+        // The pattern of the report no longer fits in the limits.
+        assert_eq!(
+            compile(r"([a-z]*a[a-z]{15000})", true, false).unwrap_err(),
+            PatternError::TooComplex
+        );
     }
 
     #[test]

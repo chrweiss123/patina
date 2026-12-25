@@ -103,11 +103,17 @@ impl App {
     fn rule_suggestions_offered(&self) -> Vec<Offered> {
         let mut out = Vec::new();
         for plugin in self.plugins.list.iter().filter(|p| p.may_suggest_rules()) {
+            // A channel rule only for a channel the plugin may read now (a read revoked later
+            // hides it).
+            let readable = plugin.readable();
             for suggestion in &plugin.rule_suggestions {
                 if self
                     .rules
                     .suggestions
                     .handled(plugin.name(), &suggestion.id)
+                    || suggestion
+                        .channel()
+                        .is_some_and(|channel| !readable.contains(channel))
                 {
                     continue;
                 }
@@ -184,11 +190,24 @@ impl App {
             self.show_toast(problem.message());
             return Task::none();
         }
+        let name = rule.name.clone();
         settings.rules.list.push(rule);
         check::check_set(&mut settings.rules);
-        self.rules.suggestions.add(plugin, id);
-        log::info!("rules: the suggestion {plugin}/{id} was accepted");
-        self.update_message(Message::settings_changed(settings))
+        let task = self.update_message(Message::settings_changed(settings));
+        // Handled only once the rule is in the settings: a save skipped because rules.toml
+        // changed on disk leaves the suggestion offered.
+        let origin = Origin::Plugin(plugin.to_owned());
+        if self
+            .settings
+            .rules
+            .list
+            .iter()
+            .any(|spec| spec.name == name && spec.origin == origin)
+        {
+            self.rules.suggestions.add(plugin, id);
+            log::info!("rules: the suggestion {plugin}/{id} was accepted");
+        }
+        task
     }
 
     /// A finished block of `pane` for the dry run; `None` if it is gone or not finished.
@@ -345,6 +364,7 @@ mod tests {
         }
         assert_eq!(app.settings.rules.list.len(), 2);
         assert_eq!(app.settings.rules.list[1].name, "Fatal");
+        assert!(page(&app).editor.is_none(), "closed once applied");
         assert!(!app.rules.engine.is_empty());
         // Clearing the log empties the page and the memory.
         let _ = app.settings_message(UiMessage::Rules(Msg::ClearLog));
@@ -600,5 +620,90 @@ mod tests {
         // Neither after loading nor when the right is switched on is the plugin asked.
         assert!(!app.plugins.list[0].may_suggest_rules());
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn channel_suggestions_need_a_channel_the_plugin_may_read() {
+        const READING: &str = "api = 2\nname = \"tips\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Tips.\"\nrights = [\"rule.suggest\", \"channel.read\"]\nreads = [\"feed.alarms\"]\n";
+        let channel = serde_json::json!({
+            "id": "alarm",
+            "name": "Alarm",
+            "trigger": "channel",
+            "channel": "feed.alarms",
+            "action": "notice",
+            "message": "New alarm"
+        });
+        // Declared in the manifest, but the user did not approve the read: dropped.
+        let mut refused = app();
+        let mut installed = crate::plugin::fixtures::installed_from(READING);
+        installed.grants.reads.clear();
+        refused.plugins = crate::plugin_app::Plugins::with(
+            vec![installed],
+            std::sync::Arc::new(Calls::default()),
+        );
+        open_rules(&mut refused);
+        answer(&mut refused, vec![channel.clone()]);
+        assert!(offered(&refused).is_empty());
+        // Approved: offered. The policy then denies reading: hidden, and no accept goes in.
+        let mut approved = app();
+        approved.plugins = crate::plugin_app::Plugins::with(
+            vec![crate::plugin::fixtures::installed_from(READING)],
+            std::sync::Arc::new(Calls::default()),
+        );
+        open_rules(&mut approved);
+        answer(&mut approved, vec![channel]);
+        assert_eq!(offered(&approved), ["alarm"]);
+        crate::policy::set_policy_for_test(crate::policy::Policy {
+            denied_rights: [crate::plugin::Right::ChannelRead].into_iter().collect(),
+            ..crate::policy::Policy::unrestricted()
+        });
+        approved.rules_page_refresh();
+        assert!(offered(&approved).is_empty());
+        let _ = approved.rules_request(Request::Accept {
+            plugin: "tips".into(),
+            id: "alarm".into(),
+            rule: None,
+        });
+        assert!(approved.settings.rules.list.is_empty());
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn an_accept_whose_save_was_skipped_stays_offered() {
+        let dir = crate::test_dir::TempDir::sub("rule-accept-skipped");
+        let mut app = crate::test_env::app_with_config(dir.path());
+        suggester(&mut app);
+        open_rules(&mut app);
+        answer(&mut app, vec![suggestion("disk", "Disk full")]);
+        assert_eq!(offered(&app), ["disk"]);
+        // rules.toml is written by hand before the accept saves.
+        let path = crate::rules::file::path_beside(&dir.path().join("patina").join("config.toml"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "[[rule]]\nname = \"Hand\"\npattern = \"x\"\nmessage = \"Look\"\n",
+        )
+        .unwrap();
+        let accept = Msg::Accept("tips".into(), "disk".into());
+        let _ = app.settings_message(UiMessage::Rules(accept.clone()));
+        let names: Vec<&str> = app
+            .settings
+            .rules
+            .list
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["Hand"], "read again, the save skipped");
+        assert!(!app.rules.suggestions.handled("tips", "disk"));
+        assert_eq!(offered(&app), ["disk"]);
+        // Accepted again, it goes in.
+        let _ = app.settings_message(UiMessage::Rules(accept));
+        assert!(app
+            .settings
+            .rules
+            .list
+            .iter()
+            .any(|s| s.name == "Disk full"));
+        assert!(app.rules.suggestions.handled("tips", "disk"));
     }
 }

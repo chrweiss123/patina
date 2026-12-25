@@ -9,7 +9,7 @@ use crate::cleantext::same_name;
 use crate::snippet_scope::host_matches;
 
 use super::check;
-use super::pattern::{ExitCond, Matcher};
+use super::pattern::{ExitCond, Matcher, TooSlow};
 use super::template::Values;
 use super::{ConnEvent, MarkTarget, Origin, PaneKind, RuleSet};
 
@@ -223,8 +223,13 @@ impl Engine {
                 continue;
             }
             looked = true;
-            if let Some(values) = dry_run(rule, facts, event) {
-                out.hits.push(Hit { index, values });
+            match dry_run(rule, facts, event) {
+                Ok(Some(values)) => out.hits.push(Hit { index, values }),
+                Ok(None) => {}
+                Err(TooSlow) => {
+                    log::warn!("rules: a pattern took too long and was stopped");
+                    out.over_budget.push(index);
+                }
             }
         }
         out
@@ -276,9 +281,10 @@ fn block_holds(
     exit && command
 }
 
-/// Whether `rule` fires for `event` and with which values, ignoring scope, limits and time (the
-/// dry run of the editor).
-pub fn dry_run(rule: &Rule, facts: &Facts, event: &Event<'_>) -> Option<Values> {
+/// Whether `rule` fires for `event` and with which values, ignoring scope and limits (also the
+/// dry run of the editor); `Err` when a search took too long and was stopped (see
+/// `pattern::SEARCH_LIMIT`).
+pub fn dry_run(rule: &Rule, facts: &Facts, event: &Event<'_>) -> Result<Option<Values>, TooSlow> {
     let mut values = Values::default();
     let mut put = |name: &str, value: String| {
         values.0.insert(name.to_owned(), value);
@@ -297,9 +303,15 @@ pub fn dry_run(rule: &Rule, facts: &Facts, event: &Event<'_>) -> Option<Values> 
             },
         ) => {
             if !block_holds(*exit, command.as_deref(), code, line) {
-                return None;
+                return Ok(None);
             }
-            for (name, value) in pattern.find(output?)? {
+            let Some(output) = output else {
+                return Ok(None);
+            };
+            let Some(found) = pattern.find(output)? else {
+                return Ok(None);
+            };
+            for (name, value) in found {
                 put(&name, value);
             }
             put("exit", code.map(|c| c.to_string()).unwrap_or_default());
@@ -313,26 +325,31 @@ pub fn dry_run(rule: &Rule, facts: &Facts, event: &Event<'_>) -> Option<Values> 
             },
         ) => {
             if !block_holds(*exit, command.as_deref(), code, line) {
-                return None;
+                return Ok(None);
             }
             put("exit", code.map(|c| c.to_string()).unwrap_or_default());
         }
         (Trigger::Connection { event }, Event::Connection(happened)) => {
             if *event != happened {
-                return None;
+                return Ok(None);
             }
         }
         (Trigger::Channel { channel, pattern }, Event::Channel { channel: c, data }) => {
-            if channel != c || pattern.as_ref().is_some_and(|p| !p.is_match(data)) {
-                return None;
+            if channel != c {
+                return Ok(None);
             }
-            return Some(values);
+            if let Some(pattern) = pattern {
+                if !pattern.is_match(data)? {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(values));
         }
-        _ => return None,
+        _ => return Ok(None),
     }
     put("host", facts.hosts.first().cloned().unwrap_or_default());
     put("user", facts.user.clone().unwrap_or_default());
-    Some(values)
+    Ok(Some(values))
 }
 
 #[cfg(test)]
@@ -505,6 +522,27 @@ mod tests {
             .evaluate(None, &quiet, None, EVENT_BUDGET)
             .hits
             .is_empty());
+    }
+
+    #[test]
+    fn a_slow_pattern_is_stopped_and_listed_over_budget() {
+        let engine = engine(vec![
+            spec("slow", |s| {
+                s.pattern = "[a-z]*a[a-z]{2000}[^a-z]".into();
+                s.regex = true;
+            }),
+            spec("next", |s| s.pattern = "a".into()),
+        ]);
+        let output = "a".repeat(MAX_SCAN_BYTES);
+        let event = ended("make", Some(1), &output);
+        let started = Instant::now();
+        let evaluation = engine.evaluate(Some(&Facts::default()), &event, None, EVENT_BUDGET);
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        assert_eq!(evaluation.over_budget.first(), Some(&0));
+        // The next rule ran if time was left, else it is listed too.
+        let next_listed = evaluation.over_budget.contains(&1);
+        assert_eq!(names(&engine, &evaluation).is_empty(), next_listed);
     }
 
     #[test]

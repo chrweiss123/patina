@@ -38,6 +38,9 @@ pub struct Runtime {
     pub paused: bool,
     auto_limits: HashMap<(String, PaneId), Window>,
     auto_global: Window,
+    /// Panes a rule sent a command to, with the prompt it went to: busy until another prompt
+    /// shows there.
+    busy: HashMap<PaneId, PromptMark>,
 }
 
 /// Times of the runs within a sliding window (oldest first).
@@ -86,6 +89,8 @@ pub struct Stats {
 #[derive(Debug)]
 struct Limit {
     last: Instant,
+    /// The rule's cooldown when it last fired: the entry is kept at least this long.
+    cooldown: Duration,
     window: RateLimit,
 }
 
@@ -95,6 +100,14 @@ pub enum Admit {
     Yes,
     Cooldown,
     RateLimited,
+}
+
+/// Which prompt of a pane waits for a command: the block of a marked prompt, or the count of
+/// unmarked `user@host` prompts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptMark {
+    Marked(u64),
+    Unmarked(u64),
 }
 
 /// A command a rule typed into a pane.
@@ -117,8 +130,9 @@ impl Runtime {
         now: Instant,
     ) -> Admit {
         if self.limits.len() >= MAX_LIMITS {
-            self.limits
-                .retain(|_, limit| now.saturating_duration_since(limit.last) < RULE_PANE_WINDOW);
+            self.limits.retain(|_, limit| {
+                now.saturating_duration_since(limit.last) < limit.cooldown.max(RULE_PANE_WINDOW)
+            });
         }
         let key = (rule.to_owned(), pane);
         if let Some(limit) = self.limits.get_mut(&key) {
@@ -129,11 +143,19 @@ impl Runtime {
                 return Admit::RateLimited;
             }
             limit.last = now;
+            limit.cooldown = cooldown;
             return Admit::Yes;
         }
         let mut window = RateLimit::new(RULE_PANE_MAX, RULE_PANE_WINDOW);
         window.allow(now);
-        self.limits.insert(key, Limit { last: now, window });
+        self.limits.insert(
+            key,
+            Limit {
+                last: now,
+                cooldown,
+                window,
+            },
+        );
         Admit::Yes
     }
 
@@ -151,9 +173,10 @@ impl Runtime {
     }
 
     /// For a block of `pane` that started at `started`: the rule command that caused it, if any
-    /// (then forgotten). One older than [`CAUSED_WINDOW`] is dropped; a block that started before
-    /// the command was typed leaves it for the next one. A block without a known start counts as
-    /// caused.
+    /// (then forgotten). The window of [`CAUSED_WINDOW`] counts from the command to the block's
+    /// start (its end does not matter, so a long run stays the rule's); an entry no block started
+    /// for in time is dropped. A block that started before the command was typed leaves it for
+    /// the next one. A block without a known start is measured at `now` and counts as caused.
     pub fn caused_by(
         &mut self,
         pane: PaneId,
@@ -161,7 +184,8 @@ impl Runtime {
         now: Instant,
     ) -> Option<Caused> {
         let entry = self.caused.get(&pane)?;
-        if now.saturating_duration_since(entry.sent) > CAUSED_WINDOW {
+        let at = started.unwrap_or(now);
+        if at.saturating_duration_since(entry.sent) > CAUSED_WINDOW {
             self.caused.remove(&pane);
             return None;
         }
@@ -216,6 +240,36 @@ impl Runtime {
             .or_default()
             .take(now);
         self.auto_global.take(now);
+    }
+
+    /// `pane` closed: forgets its limits, budgets, caused entry and busy mark (pane ids are never
+    /// reused).
+    pub fn pane_closed(&mut self, pane: PaneId) {
+        self.limits.retain(|(_, of), _| *of != Some(pane));
+        self.auto_limits.retain(|(_, of), _| *of != pane);
+        self.caused.remove(&pane);
+        self.busy.remove(&pane);
+    }
+
+    /// A rule put a command into `pane` at the prompt `at` (a suggestion or a run): no rule may
+    /// send to it again until it shows another prompt (the command ended or was dropped).
+    pub fn mark_busy(&mut self, pane: PaneId, at: PromptMark) {
+        self.busy.insert(pane, at);
+    }
+
+    /// Whether a rule already put a command into `pane` at the prompt that waits there now
+    /// (`now`; `None`: no prompt waits). A mark for an earlier prompt is forgotten.
+    pub fn is_busy(&mut self, pane: PaneId, now: Option<PromptMark>) -> bool {
+        match self.busy.get(&pane) {
+            Some(at) if Some(*at) == now => true,
+            Some(_) if now.is_some() => {
+                self.busy.remove(&pane);
+                false
+            }
+            // No prompt waits (the command runs): still busy.
+            Some(_) => true,
+            None => false,
+        }
     }
 
     /// After the rules changed: forgets what belongs to rules that are gone (by name).
@@ -377,6 +431,81 @@ mod tests {
         runtime.note_sent(4, "gone", 1, sent);
         runtime.retain_rules(|name| name != "gone");
         assert_eq!(runtime.caused_by(4, None, sent), None);
+    }
+
+    #[test]
+    fn a_long_run_of_a_rule_command_stays_its_block() {
+        let mut runtime = Runtime::default();
+        let sent = Instant::now();
+        runtime.note_sent(3, "fix", 1, sent);
+        // The block started at once and ended a minute later: still the rule's.
+        let caused = runtime.caused_by(
+            3,
+            Some(sent + Duration::from_millis(50)),
+            sent + Duration::from_secs(60),
+        );
+        assert_eq!(
+            caused.map(|c| (c.rule, c.depth)),
+            Some(("fix".to_owned(), 1))
+        );
+        // A block that only started after the window is not the rule's; the entry goes.
+        runtime.note_sent(3, "fix", 1, sent);
+        let late = sent + CAUSED_WINDOW + Duration::from_secs(1);
+        assert_eq!(runtime.caused_by(3, Some(late), late), None);
+        assert_eq!(runtime.caused_by(3, None, sent), None, "dropped");
+    }
+
+    #[test]
+    fn limits_keep_a_long_cooldown_and_go_with_their_pane() {
+        let mut runtime = Runtime::default();
+        let start = Instant::now();
+        let hour = Duration::from_secs(3600);
+        assert_eq!(runtime.admit("note", Some(1), hour, start), Admit::Yes);
+        // Fill the limits up to the purge with other panes.
+        for pane in 100..(100 + MAX_LIMITS as PaneId) {
+            runtime.admit("other", Some(pane), Duration::ZERO, start);
+        }
+        let later = start + Duration::from_secs(11 * 60);
+        // The purge at the cap drops the idle "other" entries, not the hour-long cooldown.
+        assert_eq!(runtime.admit("x", Some(2), hour, later), Admit::Yes);
+        assert_eq!(runtime.admit("note", Some(1), hour, later), Admit::Cooldown);
+        // A closed pane takes its limits, budgets, caused entry and busy mark along.
+        runtime.auto_take("note", 1, later);
+        runtime.note_sent(1, "note", 1, later);
+        runtime.mark_busy(1, PromptMark::Marked(4));
+        runtime.pane_closed(1);
+        assert_eq!(runtime.admit("note", Some(1), hour, later), Admit::Yes);
+        assert_eq!(runtime.auto_budget("note", 1, later), Budget::Left);
+        assert!(runtime.auto_limits.is_empty());
+        assert_eq!(runtime.caused_by(1, None, later), None);
+        assert!(!runtime.is_busy(1, Some(PromptMark::Marked(4))));
+    }
+
+    #[test]
+    fn a_pane_is_busy_until_another_prompt_shows() {
+        let mut runtime = Runtime::default();
+        assert!(!runtime.is_busy(1, Some(PromptMark::Marked(4))));
+        runtime.mark_busy(1, PromptMark::Marked(4));
+        assert!(
+            runtime.is_busy(1, Some(PromptMark::Marked(4))),
+            "same prompt"
+        );
+        assert!(runtime.is_busy(1, None), "the command runs");
+        assert!(
+            !runtime.is_busy(2, Some(PromptMark::Marked(4))),
+            "other pane"
+        );
+        assert!(
+            !runtime.is_busy(1, Some(PromptMark::Marked(5))),
+            "next prompt"
+        );
+        assert!(
+            !runtime.is_busy(1, Some(PromptMark::Marked(4))),
+            "forgotten"
+        );
+        runtime.mark_busy(1, PromptMark::Unmarked(2));
+        assert!(runtime.is_busy(1, Some(PromptMark::Unmarked(2))));
+        assert!(!runtime.is_busy(1, Some(PromptMark::Unmarked(3))));
     }
 
     #[test]

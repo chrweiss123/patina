@@ -167,6 +167,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Platzhalter {{{name}}} muss außerhalb von Anführungszeichen stehen: Patina maskiert seinen Wert selbst.",
     ),
     (
+        "The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case or among the arguments of let, declare, read, unset and the like: the shell would evaluate its value.",
+        "Der Platzhalter {{{name}}} darf nicht in Arithmetik, [[ ]], ${ }, einem Index, nach case oder unter den Argumenten von let, declare, read, unset und ähnlichen stehen: Die Shell würde seinen Wert auswerten.",
+    ),
+    (
+        "The placeholder {{{name}}} must not come after $( ), backticks or ${ } inside double quotes: Patina cannot tell how the shell reads it there.",
+        "Der Platzhalter {{{name}}} darf nicht nach $( ), Backticks oder ${ } in doppelten Anführungszeichen stehen: Patina kann nicht erkennen, wie die Shell ihn dort liest.",
+    ),
+    (
         "Placeholders only work in the commands of suggest and run.",
         "Platzhalter gibt es nur in den Befehlen von Vorschlagen und Ausführen.",
     ),
@@ -301,8 +309,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Aus einem Wert wurden Steuerzeichen entfernt, oder er wurde gekürzt.",
     ),
     (
-        "A value contains a backslash or !, which fish and csh read differently.",
-        "Ein Wert enthält einen Backslash oder !, was fish und csh anders lesen.",
+        "A value contains !, which csh reads differently.",
+        "Ein Wert enthält !, was csh anders liest.",
     ),
     ("This pane is a live host.", "Dieses Pane ist ein Live-Host."),
     (
@@ -369,6 +377,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Pause or resume automatic rules",
         "Automatik pausieren oder fortsetzen",
+    ),
+    // The question of a rule: Run takes no keyboard focus
+    (
+        "Click Run or press Ctrl+Enter to run.",
+        "Zum Ausführen auf „Ausführen“ klicken oder Strg+Enter drücken.",
+    ),
+    // A value fish could read differently
+    (
+        "Rule “{rule}”: a value holds a backslash or a single quote, so no command was built.",
+        "Regel „{rule}“: Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen, darum wurde kein Befehl gebaut.",
+    ),
+    (
+        "The pattern took too long on this output and was stopped.",
+        "Das Muster hat für diese Ausgabe zu lange gebraucht und wurde abgebrochen.",
+    ),
+    (
+        "A value holds a backslash or a single quote: no command would be built.",
+        "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen: Es würde kein Befehl gebaut.",
     ),
 ];
 

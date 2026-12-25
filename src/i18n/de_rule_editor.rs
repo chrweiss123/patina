@@ -225,4 +225,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Plugin “{plugin}” suggests {count} rules. Review them in Settings → Rules.",
         "Plugin „{plugin}“ schlägt {count} Regeln vor. Prüfe sie unter Einstellungen → Regeln.",
     ),
+    (
+        "The rules file changed on disk, so the rule was not saved. Save it again.",
+        "Die Regeldatei wurde auf der Festplatte geändert, darum wurde die Regel nicht gespeichert. Bitte speichere sie erneut.",
+    ),
 ];
