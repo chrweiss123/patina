@@ -83,6 +83,8 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// The input editor under the terminal (see `editor/`).
+    pub editor: EditorSettings,
     /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
     pub dropdown: Dropdown,
     /// The performance meter in the header bar (see `meter/`).
@@ -177,6 +179,65 @@ impl Default for RecordingSettings {
             auto_hosts: String::new(),
             redact: vec![Category::Secret],
             redact_patterns: Vec::new(),
+        }
+    }
+}
+
+/// Where the input editor's history is kept. Ordered: a stricter mode is greater (the system
+/// policy can demand at least one, see `policy::Policy::editor_history`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum HistoryMode {
+    /// In memory and in `input-history.json` in the state folder.
+    #[default]
+    File,
+    /// In memory only, for this session.
+    Memory,
+    /// Not kept at all.
+    Off,
+}
+
+impl HistoryMode {
+    pub const ALL: [HistoryMode; 3] = [HistoryMode::File, HistoryMode::Memory, HistoryMode::Off];
+
+    /// The identifier used in the config file and the policy.
+    pub fn id(self) -> &'static str {
+        match self {
+            HistoryMode::File => "file",
+            HistoryMode::Memory => "memory",
+            HistoryMode::Off => "off",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.id().eq_ignore_ascii_case(id))
+    }
+}
+
+/// The fewest and the most commands the input history keeps per host.
+pub const EDITOR_HISTORY_RANGE: (u32, u32) = (10, 10_000);
+
+/// The input editor (see `editor/`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorSettings {
+    /// New panes start with the editor (Ctrl+Shift+J switches it per pane).
+    pub enabled: bool,
+    /// Where the commands sent with it are kept.
+    pub history: HistoryMode,
+    /// Commands kept per host (`EDITOR_HISTORY_RANGE`).
+    pub history_max: u32,
+    /// The newest matching command shows grey after the cursor.
+    pub suggestions: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            history: HistoryMode::File,
+            history_max: 1000,
+            suggestions: true,
         }
     }
 }
@@ -793,6 +854,10 @@ impl Settings {
             .dim_strength
             .clamp(crate::extras::DIM_MIN, crate::extras::DIM_MAX);
         self.dropdown = self.dropdown.clamped();
+        self.editor.history_max = self
+            .editor
+            .history_max
+            .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1);
         self.meter = self.meter.clamped();
         self.broadcast
             .confirm_commands
@@ -1290,6 +1355,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "shell"
                         | "notifications"
                         | "recording"
+                        | "editor"
                         | "dropdown"
                         | "meter"
                         | "extras"
@@ -1648,6 +1714,30 @@ impl Reader<'_> {
                     (MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS),
                     base.notifications.finished_after_secs,
                 );
+                true
+            }
+            ("editor", "enabled") => {
+                self.out.editor.enabled = self.boolean(&name, &value, base.editor.enabled);
+                true
+            }
+            ("editor", "history") => {
+                self.out.editor.history = match &value {
+                    Value::Str(id) => HistoryMode::from_id(id.trim()),
+                    _ => None,
+                }
+                .unwrap_or_else(|| {
+                    self.invalid(&name);
+                    base.editor.history
+                });
+                true
+            }
+            ("editor", "history_max") => {
+                self.out.editor.history_max =
+                    self.int_in(&name, &value, EDITOR_HISTORY_RANGE, base.editor.history_max);
+                true
+            }
+            ("editor", "suggestions") => {
+                self.out.editor.suggestions = self.boolean(&name, &value, base.editor.suggestions);
                 true
             }
             ("dropdown", "height") => {
@@ -2576,6 +2666,18 @@ pub fn serialize(settings: &Settings) -> String {
         .cloned()
         .collect();
     out.push_str(&format!("redact_patterns = {}\n\n", array(&patterns)));
+
+    let editor = &settings.editor;
+    out.push_str("[editor]\n");
+    out.push_str(&format!("enabled = {}\n", editor.enabled));
+    out.push_str(&format!("history = {}\n", quote(editor.history.id())));
+    out.push_str(&format!(
+        "history_max = {}\n",
+        editor
+            .history_max
+            .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1)
+    ));
+    out.push_str(&format!("suggestions = {}\n\n", editor.suggestions));
 
     let dropdown = settings.dropdown.clone().clamped();
     out.push_str("[dropdown]\n");
@@ -4187,6 +4289,47 @@ mod tests {
         );
         assert_eq!(parse(&text).settings.recording.folder, "/data/\"x\"");
         assert!(serialize(&Settings::default()).contains("[recording]\nfolder = \"\"\n"));
+    }
+
+    #[test]
+    fn editor_settings_have_defaults_limits_and_round_trip() {
+        let defaults = parse("").settings.editor;
+        assert_eq!(defaults, EditorSettings::default());
+        assert!(!defaults.enabled && defaults.suggestions);
+        assert_eq!(
+            (defaults.history, defaults.history_max),
+            (HistoryMode::File, 1000)
+        );
+        assert!(serialize(&Settings::default()).contains(
+            "[editor]\nenabled = false\nhistory = \"file\"\nhistory_max = 1000\nsuggestions = true\n"
+        ));
+        let report = parse(
+            "[editor]\nenabled = true\nhistory = \"Memory\"\nhistory_max = 5\nsuggestions = false\n",
+        );
+        let editor = &report.settings.editor;
+        assert!(editor.enabled && !editor.suggestions);
+        assert_eq!(editor.history, HistoryMode::Memory);
+        assert_eq!(editor.history_max, EDITOR_HISTORY_RANGE.0, "clamped");
+        let again = parse(&serialize(&report.settings)).settings.editor;
+        assert_eq!(&again, editor);
+        // Invalid values: the defaults, one notice each.
+        let report = parse(
+            "[editor]\nenabled = 1\nhistory = \"disk\"\nhistory_max = \"many\"\nsuggestions = \"yes\"\n",
+        );
+        assert_eq!(report.settings.editor, EditorSettings::default());
+        assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
+        assert_eq!(parse("[editor]\nhistory = 3\n").notices.len(), 1);
+        // The modes are ordered: a stricter one is greater.
+        assert!(HistoryMode::File < HistoryMode::Memory && HistoryMode::Memory < HistoryMode::Off);
+        for mode in HistoryMode::ALL {
+            assert_eq!(HistoryMode::from_id(mode.id()), Some(mode));
+        }
+        let mut settings = Settings::default();
+        settings.editor.history_max = 1_000_000;
+        assert_eq!(
+            settings.clamped().editor.history_max,
+            EDITOR_HISTORY_RANGE.1
+        );
     }
 
     #[test]

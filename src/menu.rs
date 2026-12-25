@@ -219,10 +219,6 @@ pub enum Elsewhere {
 }
 
 /// One entry of the context menus, for hiding it and for the list in the settings.
-#[allow(
-    dead_code,
-    reason = "label, place, elsewhere and only are read by the list in Settings → Extras"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryDef {
     /// Stable id stored in `[menu] hidden`: regular entries use `Action::id()`, block entries

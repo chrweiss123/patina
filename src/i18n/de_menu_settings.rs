@@ -32,6 +32,22 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur wenn „Ohne Prompt kopieren“ an ist (Extras)",
     ),
     ("Only with rules", "Nur wenn Regeln vorhanden sind"),
+    // Settings → Extras → Context menu
+    ("Context menu", "Kontextmenü"),
+    (
+        "Untick an entry to hide it from the context menu. Hidden entries stay in the command palette and keep their shortcuts. Entries for things that are not set up (SSH tunnels, rules, snippets, plugin commands) are left out automatically.",
+        "Ohne Häkchen erscheint ein Eintrag nicht im Kontextmenü. Ausgeblendete Einträge bleiben in der Befehlspalette und behalten ihre Tastenkürzel. Einträge für nicht Eingerichtetes (SSH-Tunnel, Regeln, Snippets, Plugin-Befehle) werden automatisch weggelassen.",
+    ),
+    ("Pane menu", "Menü im Pane"),
+    ("Command block menu", "Menü eines Befehlsblocks"),
+    (
+        "Always shown, so the menu leads back to the settings.",
+        "Immer sichtbar, damit das Menü zurück zu den Einstellungen führt.",
+    ),
+    ("Show all again", "Alle wieder anzeigen"),
+    // "Advanced" blocks of the settings pages
+    ("Advanced", "Erweitert"),
+    ("· {n} changed", "· {n} geändert"),
     // Palette entries for what only the menu offered
     (
         "Exclude this pane from broadcast",

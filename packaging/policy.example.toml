@@ -65,6 +65,12 @@ allowed_kinds = ["local", "socks", "remote"]
 # anyway. To rule remote listeners out, leave "remote" out of allowed_kinds.
 loopback_only = false
 
+# ---- Input editor (Patina 0.13) ----
+[input_editor]
+# The most the input history (the commands sent with the input editor) may keep:
+# "file" (on disk, the default), "memory" (this session only) or "off".
+history = "file"
+
 # ---- Evidence logs (Patina 0.13) ----
 [recording]
 # false: no evidence logs can be started (by hand or automatically). Logs written before stay

@@ -220,6 +220,10 @@ impl App {
         if index == self.w.active {
             self.set_focus(handle);
         }
+        // Into the input editor while it takes the keys: Enter there sends it.
+        if self.editor_takes_rerun(target.pane, &command) {
+            return self.editor_refocus(target.pane);
+        }
         let origin = Origin::Snippet(target.pane, false);
         let targets = [target.pane];
         if self.w.pending_run.is_some()

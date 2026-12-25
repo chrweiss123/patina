@@ -177,7 +177,8 @@ impl App {
             Origin::Typed(id)
             | Origin::Paste(id)
             | Origin::Snippet(id, _)
-            | Origin::Plugin(id, _) => match self.any_pane(id) {
+            | Origin::Plugin(id, _)
+            | Origin::Editor(id) => match self.any_pane(id) {
                 Some(pane) => (pane.ring.map(|ring| ring.id), Some(pane)),
                 None => return Vec::new(),
             },

@@ -944,9 +944,10 @@ pub fn send_label(pending: &PendingRun) -> &'static str {
 /// For a paste into several panes: the line the multi-line paste confirmation
 /// would have shown, so one dialog covers both questions.
 pub fn paste_note(pending: &PendingRun) -> Option<String> {
-    let (source, snippet) = match pending.origin {
-        Origin::Paste(source) => (source, None),
-        Origin::Snippet(source, enter) => (source, Some(enter)),
+    let (source, snippet, editor) = match pending.origin {
+        Origin::Paste(source) => (source, None, false),
+        Origin::Snippet(source, enter) => (source, Some(enter), false),
+        Origin::Editor(source) => (source, Some(true), true),
         Origin::Typed(_) | Origin::InputLine(_) | Origin::Plugin(..) => return None,
     };
     let text = String::from_utf8_lossy(&pending.bytes).into_owned();
@@ -955,6 +956,7 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
         text,
         panes: pending.targets.len(),
         snippet,
+        editor,
     };
     (paste.panes > 1).then(|| crate::broadcast::question(&paste))
 }
@@ -1948,6 +1950,13 @@ mod tests {
             paste_note(&pending("rm -rf x\n", 1, Origin::Typed(1), 3)),
             None
         );
+        // The input editor's text runs with its Enter: it is sent, not pasted.
+        let editor = pending("ls\nrm -rf x", 1, Origin::Editor(1), 2);
+        assert_eq!(
+            paste_note(&editor).as_deref(),
+            Some("Send 2 lines to 2 panes?")
+        );
+        assert_eq!(send_label(&editor), "Run");
     }
 
     #[test]

@@ -23,10 +23,10 @@ use crate::i18n::{fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row,
+    advanced, after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row,
     list_row_stop, muted, note_hint, page, section, setting, switch, text_area, SaveTimer,
 };
-use crate::settings_ui::{Change, Message};
+use crate::settings_ui::{Category, Change, Message};
 use crate::snippet_scope::{self, Scope, Target};
 use crate::snippets::{self, Snippets};
 use crate::theme::{self, dim, ButtonKind};
@@ -410,9 +410,16 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             .map(|snippet| (index, snippet))
     }) {
         sections.push(editor_section(state, &settings.snippets, index, snippet));
-        sections.push(scope_section(state, settings, index, snippet));
+        sections.push(advanced(Category::Snippets, changed(snippet), || {
+            vec![scope_section(state, settings, index, snippet)]
+        }));
     }
     page(sections)
+}
+
+/// How many options of the editor's "Advanced" block are set for `snippet`: its scope.
+pub(crate) fn changed(snippet: &snippets::Snippet) -> usize {
+    usize::from(!snippet.scope.is_everywhere())
 }
 
 /// "Show in": the scope of the snippet, and whether it fits the focused pane.
@@ -996,7 +1003,7 @@ mod tests {
                 let _ = state.update(Msg::Hosts(hosts.into()), &settings);
                 let _ = state.update(Msg::HostLists("Nope".into()), &settings);
                 let _ = state.update(Msg::Profiles("Default, Ghost".into()), &settings);
-                let _ = view(&state, &settings);
+                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
             }
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
@@ -1199,15 +1206,17 @@ mod tests {
                             state.open(&settings);
                             state.selected = selected;
                             state.load(&settings);
-                            let _ = view(&state, &settings);
+                            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                         }
                         // With problems showing and the confirmation open; with an empty list.
                         state.selected = Some(0);
                         let _ = state.update(Msg::Name("play".into()), &settings);
                         type_text(&mut state, "", &settings);
                         state.confirm_delete = true;
-                        let _ = view(&state, &settings);
-                        let _ = view(&State::new(), &Settings::default());
+                        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
+                        crate::settings_pages::with_all_open(|| {
+                            drop(view(&State::new(), &Settings::default()))
+                        });
                     });
                 }
             }
@@ -1229,6 +1238,8 @@ mod tests {
             ui.snippets.open(&settings);
             ui.snippets.selected = selected;
             ui.snippets.load(&settings);
+            // The "Advanced" block open: the scope fields are stops too.
+            ui.advanced.insert(Category::Snippets);
             ui.rebuild(&settings, &Keymap::default());
             let slots = focus::slots(Scope::Settings);
             let stops: Vec<usize> = (0..slots.len())
