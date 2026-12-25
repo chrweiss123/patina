@@ -119,6 +119,7 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
         };
         let _ = h.app.update(Message::Plugin(Msg::Reply {
             plugin: name(call % PLUGINS),
+            load: h.app.plugins.generation,
             kind,
             pane: Some(pane),
             result: Ok(answer.as_bytes().to_vec()),
@@ -162,6 +163,7 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
     for _ in 0..3 {
         let _ = h.app.update(Message::Plugin(Msg::Reply {
             plugin: failing.clone(),
+            load: h.app.plugins.generation,
             kind: Kind::Command,
             pane: Some(pane),
             result: Err(CallError::OutOfFuel),

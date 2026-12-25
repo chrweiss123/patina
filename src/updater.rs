@@ -735,20 +735,20 @@ pub fn check_signature(
     Ok(signature)
 }
 
-/// Downloads package and signature and returns the verified package data.
+/// Downloads package and signature and returns the verified package data with its signature.
 /// `query` fetches the signature, `download` the package.
 fn download_verified(
     query: &ureq::Agent,
     download: &ureq::Agent,
     asset: &Asset,
     tag: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, String), String> {
     let signature = get(query, &asset.signature_url, MAX_SIGNATURE_BYTES, false)?;
     let signature =
         String::from_utf8(signature).map_err(|_| tr("Signature is not text").to_owned())?;
     let data = get(download, &asset.url, MAX_PACKAGE_BYTES, false)?;
     verify(&data, &signature, tag)?;
-    Ok(data)
+    Ok((data, signature))
 }
 
 // ---------------------------------------------------------------------------
@@ -762,7 +762,7 @@ pub fn install(available: &Available) -> Result<(), String> {
         .asset
         .as_ref()
         .ok_or(tr("This installation kind has no self-update"))?;
-    let data = download_verified(
+    let (data, signature) = download_verified(
         &agent(true, QUERY_TIMEOUTS),
         &agent(true, DOWNLOAD_TIMEOUTS),
         asset,
@@ -771,17 +771,13 @@ pub fn install(available: &Available) -> Result<(), String> {
     // All files of a release share one signed comment: make sure this one
     // really is the package for this install kind before handing it on.
     check_format(&available.kind, &data)?;
-    match &available.kind {
-        InstallKind::AppImage(target) => replace_file(target, &data),
-        InstallKind::Deb => install_package(&data, &asset.name, APT, &["install", "-y"]),
-        InstallKind::Rpm => install_package(&data, &asset.name, DNF, &["install", "-y"]),
-        // `--noconfirm` is safe here: the package conflicts with nothing installed (the AUR's
-        // `patina-bin` is the `Arch` kind and never gets this far).
-        InstallKind::Pacman => install_package(&data, &asset.name, PACMAN, &["-U", "--noconfirm"]),
-        InstallKind::Arch | InstallKind::Manual | InstallKind::Repo(_) => {
-            Err(tr("Self-update not possible").to_owned())
-        }
+    if let InstallKind::AppImage(target) = &available.kind {
+        return replace_file(target, &data);
     }
+    let Some(package) = PackageKind::of(&available.kind) else {
+        return Err(tr("Self-update not possible").to_owned());
+    };
+    install_package(&data, &signature, &asset.name, package, &available.tag)
 }
 
 /// Checks the file format of a verified package against the install kind.
@@ -847,42 +843,114 @@ const PKEXEC: &str = "/usr/bin/pkexec";
 const APT: &str = "/usr/bin/apt";
 const DNF: &str = "/usr/bin/dnf";
 const PACMAN: &str = "/usr/bin/pacman";
+/// The installed program (where the deb, rpm and pacman packages put it): pkexec runs it as
+/// root for the install step, [`root_install_from_args`].
+const PATINA: &str = "/usr/bin/patina";
+/// Its first argument for the install step.
+const ROOT_INSTALL: &str = "--root-install";
+/// Where the install step puts its copy of the package: a folder only root can write to, so no
+/// one can rename the copy's folder away (as in a `TMPDIR` of the user's).
+const ROOT_COPIES: &str = "/var/cache";
 
-/// Stores the verified package in a private directory and has `pkexec` install it with
-/// `tool` (an absolute path).
-fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> Result<(), String> {
-    if let Some(missing) = [PKEXEC, tool]
-        .into_iter()
-        .find(|program| !Path::new(program).is_file())
-    {
-        return Err(fill(
-            tr("{program} was not found. Install the package by hand."),
-            &[("program", missing)],
-        ));
+/// The packages Patina installs itself through the package manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackageKind {
+    Deb,
+    Rpm,
+    Pacman,
+}
+
+impl PackageKind {
+    fn of(kind: &InstallKind) -> Option<Self> {
+        match kind {
+            InstallKind::Deb => Some(Self::Deb),
+            InstallKind::Rpm => Some(Self::Rpm),
+            InstallKind::Pacman => Some(Self::Pacman),
+            _ => None,
+        }
     }
+
+    /// Its name on the command line of the install step.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Deb => "deb",
+            Self::Rpm => "rpm",
+            Self::Pacman => "pacman",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Self> {
+        [Self::Deb, Self::Rpm, Self::Pacman]
+            .into_iter()
+            .find(|kind| kind.id() == id)
+    }
+
+    fn install_kind(self) -> InstallKind {
+        match self {
+            Self::Deb => InstallKind::Deb,
+            Self::Rpm => InstallKind::Rpm,
+            Self::Pacman => InstallKind::Pacman,
+        }
+    }
+
+    /// The package manager (an absolute path) and its arguments before the package file.
+    fn tool(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Self::Deb => (APT, &["install", "-y"]),
+            Self::Rpm => (DNF, &["install", "-y"]),
+            // `--noconfirm` is safe here: the package conflicts with nothing installed (the
+            // AUR's `patina-bin` is the `Arch` kind and never gets this far).
+            Self::Pacman => (PACMAN, &["-U", "--noconfirm"]),
+        }
+    }
+}
+
+/// Stores the verified package and its signature in a private directory and has `pkexec` run
+/// the install step of the installed program on them ([`root_install_from_args`]). Root never
+/// installs the file in this directory: a program of this user could put another package in its
+/// place while the password is asked.
+fn install_package(
+    data: &[u8],
+    signature: &str,
+    file_name: &str,
+    package: PackageKind,
+    tag: &str,
+) -> Result<(), String> {
+    let (tool, _) = package.tool();
+    all_found(&[PKEXEC, PATINA, tool])?;
     let dir = private_cache_dir()?;
     let path = dir.join(file_name);
-    crate::config::write_new(&path, data).map_err(|e| {
-        fill(
-            tr("{path} not writable: {error}"),
-            &[
-                ("path", &path.display().to_string()),
-                ("error", &e.to_string()),
-            ],
-        )
-    })?;
+    let signature_path = dir.join(format!("{file_name}.minisig"));
+    for (file, bytes) in [(&path, data), (&signature_path, signature.as_bytes())] {
+        crate::config::write_new(file, bytes).map_err(|e| {
+            fill(
+                tr("{path} not writable: {error}"),
+                &[
+                    ("path", &file.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
+    }
 
     let status = Command::new(PKEXEC)
-        .arg(tool)
-        .args(args)
+        .arg(PATINA)
+        .args([ROOT_INSTALL, package.id(), tag])
         .arg(&path)
+        .arg(&signature_path)
         .stdin(Stdio::null())
         .status();
+    // The same step: it checks the files again before anything is installed.
     let manual = fill(
         tr("Manually: sudo {command}"),
         &[(
             "command",
-            &format!("{tool} {} {}", args.join(" "), path.display()),
+            &format!(
+                "{PATINA} {ROOT_INSTALL} {} {tag} {} {}",
+                package.id(),
+                path.display(),
+                signature_path.display()
+            ),
         )],
     );
     match status {
@@ -899,6 +967,137 @@ fn install_package(data: &[u8], file_name: &str, tool: &str, args: &[&str]) -> R
             &[("error", &e.to_string()), ("manual", &manual)],
         )),
     }
+}
+
+/// An error naming the first of `programs` (absolute paths) that is missing.
+fn all_found(programs: &[&str]) -> Result<(), String> {
+    match programs
+        .iter()
+        .copied()
+        .find(|program| !Path::new(program).is_file())
+    {
+        Some(missing) => Err(fill(
+            tr("{program} was not found. Install the package by hand."),
+            &[("program", missing)],
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `patina --root-install <kind> <tag> <package> <signature>` (run as root by pkexec, see
+/// [`install_package`]): the exit code of the install step; `None` for any other command line.
+pub fn root_install_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
+    if args.next()?.as_os_str() != OsStr::new(ROOT_INSTALL) {
+        return None;
+    }
+    let Ok([kind, tag, package, signature]) = <[OsString; 4]>::try_from(args.collect::<Vec<_>>())
+    else {
+        eprintln!("patina: {ROOT_INSTALL} needs <kind> <tag> <package> <signature>");
+        return Some(2);
+    };
+    let checked = root_checked(
+        PUBLIC_KEY,
+        env!("CARGO_PKG_VERSION"),
+        &kind,
+        &tag,
+        Path::new(&package),
+        Path::new(&signature),
+    );
+    let installed = checked.and_then(|(package, name, data)| {
+        let (tool, args) = package.tool();
+        install_copy(Path::new(ROOT_COPIES), name, &data, |copy| {
+            Command::new(tool)
+                .args(args)
+                .arg(copy)
+                .stdin(Stdio::null())
+                .status()
+                .map(|status| status.code().unwrap_or(1))
+        })
+    });
+    Some(installed.unwrap_or_else(|error| {
+        eprintln!("patina: {error}");
+        1
+    }))
+}
+
+/// The install step's checks, as root, of the package and signature the user's Patina stored:
+/// each is read once, and the package must carry a valid signature of `public_key` for release
+/// `tag`, be newer than `current`, and have the file name and format of the install kind.
+/// Gives the kind, the file name and the checked bytes.
+fn root_checked(
+    public_key: &str,
+    current: &str,
+    kind: &OsStr,
+    tag: &OsStr,
+    package: &Path,
+    signature: &Path,
+) -> Result<(PackageKind, String, Vec<u8>), String> {
+    let kind = kind
+        .to_str()
+        .and_then(PackageKind::from_id)
+        .ok_or("unknown install kind")?;
+    let tag = tag.to_str().ok_or("invalid release tag")?;
+    let version = tag.strip_prefix('v').ok_or("invalid release tag")?;
+    // Never a downgrade, not even with the password.
+    if !is_newer(version, current) {
+        return Err(format!("{tag} is not newer than {current}"));
+    }
+    let name = package
+        .file_name()
+        .and_then(OsStr::to_str)
+        .filter(|name| {
+            is_safe_asset_name(name) && package_name_matches(&kind.install_kind(), name, version)
+        })
+        .ok_or("the package file name does not fit")?
+        .to_owned();
+    let read = |path: &Path, max: u64| {
+        crate::config::read_capped_to(path, max)
+            .map_err(|error| format!("{}: {error}", path.display()))
+            .and_then(|bytes| {
+                if bytes.len() as u64 > max {
+                    Err(format!("{}: too large", path.display()))
+                } else {
+                    Ok(bytes)
+                }
+            })
+    };
+    let data = read(package, MAX_PACKAGE_BYTES)?;
+    let signature = String::from_utf8(read(signature, MAX_SIGNATURE_BYTES)?)
+        .map_err(|_| tr("Signature is not text").to_owned())?;
+    verify_with(public_key, &data, &signature, tag)?;
+    check_format(&kind.install_kind(), &data)?;
+    Ok((kind, name, data))
+}
+
+/// Writes `data` as `name` into a fresh folder in `base` that only root can change (the step
+/// runs as root), runs `install` on that copy and removes the folder again.
+fn install_copy(
+    base: &Path,
+    name: String,
+    data: &[u8],
+    install: impl FnOnce(&Path) -> std::io::Result<i32>,
+) -> Result<i32, String> {
+    let error = |error: std::io::Error| error.to_string();
+    // `mkdir` fails on anything already there: the folder is new and ours.
+    let mut made = None;
+    for attempt in 0..100u32 {
+        let dir = base.join(format!("patina-update-{}-{attempt}", std::process::id()));
+        match fs::DirBuilder::new().mode(0o755).create(&dir) {
+            Ok(()) => {
+                made = Some(dir);
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(error(err)),
+        }
+    }
+    let dir = made.ok_or("no folder for the package")?;
+    let copy = dir.join(name);
+    let result = crate::config::write_new(&copy, data)
+        .and_then(|()| install(&copy))
+        .map_err(error);
+    let _ = fs::remove_dir_all(&dir);
+    result
 }
 
 /// Fresh directory `~/.cache/patina/update` (mode 0700).
@@ -1612,14 +1811,112 @@ mod tests {
 
     #[test]
     fn packages_are_installed_by_programs_with_an_absolute_path() {
-        for program in [PKEXEC, APT, DNF, PACMAN] {
+        for program in [PKEXEC, APT, DNF, PACMAN, PATINA, ROOT_COPIES] {
             assert!(Path::new(program).is_absolute(), "{program}");
         }
         // A missing program: an error before anything is written or started.
-        let error = install_package(b"x", "p.deb", "/nonexistent/apt", &["install"]).unwrap_err();
-        assert!(error.contains("was not found"), "{error}");
+        let error = all_found(&["/bin/sh", "/nonexistent/apt"]).unwrap_err();
+        assert!(error.contains("/nonexistent/apt"), "{error}");
+        assert!(all_found(&["/bin/sh"]).is_ok());
         // pkexec itself is not looked up in PATH either.
         assert!(!include_str!("updater.rs").contains(concat!("Command::new(\"", "pkexec")));
+    }
+
+    #[test]
+    fn the_install_step_runs_only_for_its_own_command_line() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(OsString::from)
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(root_install_from_args(args(&[])), None);
+        assert_eq!(root_install_from_args(args(&["--version"])), None);
+        assert_eq!(
+            root_install_from_args(args(&["--new-instance", ROOT_INSTALL])),
+            None
+        );
+        assert_eq!(
+            root_install_from_args(args(&[ROOT_INSTALL, "deb"])),
+            Some(2)
+        );
+        // Checked before anything is installed: a package that is not there ends it.
+        let missing = [
+            ROOT_INSTALL,
+            "deb",
+            "v999.0.0",
+            "/nonexistent/patina_999.0.0_amd64.deb",
+            "/nonexistent/patina_999.0.0_amd64.deb.minisig",
+        ];
+        assert_eq!(root_install_from_args(args(&missing)), Some(1));
+    }
+
+    #[test]
+    fn the_install_step_checks_the_files_again() {
+        let temp = crate::test_dir::TempDir::new();
+        let dir = temp.path();
+        let package = dir.join("patina_0.2.1_amd64.deb");
+        let signature = dir.join("patina_0.2.1_amd64.deb.minisig");
+        fs::write(&package, DATA).unwrap();
+        fs::write(&signature, TEST_SIGNATURE).unwrap();
+        let check = |kind: &str, tag: &str, current: &str, package: &Path| {
+            root_checked(
+                TEST_KEY,
+                current,
+                OsStr::new(kind),
+                OsStr::new(tag),
+                package,
+                &signature,
+            )
+            .map(|(kind, name, _)| (kind, name))
+        };
+        // Signature, release, version and name pass; the test data is no Debian package.
+        let not_a_package = tr("The downloaded file is not a package for this installation");
+        assert_eq!(
+            check("deb", "v0.2.1", "0.2.0", package.as_path()),
+            Err(not_a_package.to_owned())
+        );
+        // Not newer than the installed version, an unknown kind, a name of another kind.
+        let error = check("deb", "v0.2.1", "0.2.1", package.as_path()).unwrap_err();
+        assert!(error.contains("not newer"), "{error}");
+        assert!(check("apt", "v0.2.1", "0.2.0", package.as_path()).is_err());
+        assert!(check("rpm", "v0.2.1", "0.2.0", package.as_path()).is_err());
+        assert!(check("deb", "0.2.1", "0.2.0", package.as_path()).is_err());
+        // The signature of another release.
+        let other = dir.join("patina_0.2.2_amd64.deb");
+        fs::write(&other, DATA).unwrap();
+        let error = check("deb", "v0.2.2", "0.2.0", other.as_path()).unwrap_err();
+        assert_ne!(error, not_a_package);
+        // Another file put in the package's place: the signature does not fit.
+        fs::write(&package, b"!<arch>\ndebian-binary other").unwrap();
+        let error = check("deb", "v0.2.1", "0.2.0", package.as_path()).unwrap_err();
+        assert_ne!(error, not_a_package);
+    }
+
+    #[test]
+    fn the_install_step_installs_a_copy_in_a_new_folder() {
+        let temp = crate::test_dir::TempDir::new();
+        let base = temp.path();
+        let pid = std::process::id();
+        // Something already there under the first name is never used.
+        fs::create_dir(base.join(format!("patina-update-{pid}-0"))).unwrap();
+        let mut seen = None;
+        let code = install_copy(base, "patina_0.2.1_amd64.deb".into(), DATA, |copy| {
+            seen = Some((copy.to_owned(), fs::read(copy)?));
+            Ok(7)
+        });
+        assert_eq!(code, Ok(7));
+        let (copy, bytes) = seen.unwrap();
+        let folder = base.join(format!("patina-update-{pid}-1"));
+        assert_eq!(copy, folder.join("patina_0.2.1_amd64.deb"));
+        assert_eq!(bytes, DATA);
+        assert!(!folder.exists(), "removed afterwards");
+        // A failed install is told, and its folder goes too.
+        let failed = install_copy(base, "x.deb".into(), DATA, |_| {
+            Err(std::io::Error::other("no"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_dir(base).unwrap().count(), 1);
     }
 
     #[test]

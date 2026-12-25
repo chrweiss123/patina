@@ -103,9 +103,10 @@ pub(crate) enum Msg {
     /// switch "Plugins" was turned on).
     Loaded(u64, Arc<Startup>),
     /// The answer of plugin `plugin` to a call; `pane`: the pane that was active when a command
-    /// was started.
+    /// was started; `load`: the load the call was started under (`Plugins::generation`).
     Reply {
         plugin: String,
+        load: u64,
         kind: Kind,
         pane: Option<PaneId>,
         result: Result<Vec<u8>, CallError>,
@@ -344,8 +345,11 @@ pub(crate) struct Plugins {
     token_notice: Option<String>,
     /// Where the plugins are installed (`None`: no home, or tests).
     pub(crate) data_dir: Option<PathBuf>,
-    /// Counts the loads; the answer of an older one is dropped.
-    generation: u64,
+    /// Counts the loads; the answer of an older one is dropped, and so is a call's reply that
+    /// was started before the latest load.
+    pub(crate) generation: u64,
+    /// Grants were changed since the latest load started: what it read is stale.
+    grants_changed: bool,
     /// The plugin file waiting for the user's decision (the install review).
     pub(crate) review: Option<Review>,
     /// Why the last plugin file could not be installed (shown with the review).
@@ -527,6 +531,7 @@ impl App {
     pub(crate) fn reload_plugins(&mut self) -> Task<Message> {
         self.stop_plugins();
         self.plugins.generation += 1;
+        self.plugins.grants_changed = false;
         let Some(dir) = self.plugins.data_dir.clone() else {
             return Task::none();
         };
@@ -666,17 +671,29 @@ impl App {
         match message {
             Msg::Loaded(generation, startup) => {
                 // An older load (the plugins were reloaded meanwhile) is dropped.
-                if generation == self.plugins.generation {
-                    return self.plugins_loaded(&startup);
+                if generation != self.plugins.generation {
+                    return Task::none();
                 }
-                Task::none()
+                // The user changed grants while this load read them (a revoked server or right
+                // would come back): they are read again.
+                if self.plugins.grants_changed {
+                    return self.reload_plugins();
+                }
+                self.plugins_loaded(&startup)
             }
             Msg::Reply {
                 plugin,
+                load,
                 kind,
                 pane,
                 result,
-            } => self.plugin_reply(&plugin, kind, pane, result),
+            } => {
+                // Started before the latest load: it belongs to a plugin object that is gone.
+                if load != self.plugins.generation {
+                    return Task::none();
+                }
+                self.plugin_reply(&plugin, kind, pane, result)
+            }
             Msg::Tick => self.plugin_tick(Instant::now()),
             Msg::Reviewed(generation, result) => {
                 // A review replaced while it was read: the newer one decides what is shown.
@@ -868,6 +885,7 @@ impl App {
         let log = self.plugins.log.clone();
         let plugin = name.to_owned();
         let owner = name.to_owned();
+        let load = self.plugins.generation;
         Task::perform(
             updater::blocking(move || {
                 let fetcher = (!job.hosts.is_empty()).then(|| net.get_or_init(new_fetcher).clone());
@@ -889,6 +907,7 @@ impl App {
             move |result| {
                 Message::Plugin(Msg::Reply {
                     plugin: plugin.clone(),
+                    load,
                     kind,
                     pane,
                     result: result.unwrap_or(Err(CallError::Crashed)),
@@ -2044,7 +2063,10 @@ impl App {
         }
         let installed = &mut plugin.installed;
         installed.grants.limit_to(&installed.manifest);
-        if let Err(error) = install::save_grants(installed) {
+        let saved = install::save_grants(installed);
+        // A load running now read the grants before this change.
+        self.plugins.grants_changed = true;
+        if let Err(error) = saved {
             self.add_notice(fill(
                 tr("Plugin “{plugin}”: {error}"),
                 &[("plugin", name), ("error", &error.to_string())],
@@ -2648,6 +2670,7 @@ mod tests {
     fn reply(app: &mut App, kind: Kind, pane: Option<PaneId>, answer: &str) {
         let _ = app.update(Message::Plugin(Msg::Reply {
             plugin: "demo".to_owned(),
+            load: app.plugins.generation,
             kind,
             pane,
             result: Ok(answer.as_bytes().to_vec()),
@@ -2876,6 +2899,7 @@ mod tests {
         for _ in 0..2 {
             let _ = app.update(Message::Plugin(Msg::Reply {
                 plugin: "demo".to_owned(),
+                load: app.plugins.generation,
                 kind: Kind::Command,
                 pane: None,
                 result: Err(CallError::OutOfFuel),
@@ -2885,6 +2909,7 @@ mod tests {
         // A busy queue is not the plugin's fault.
         let _ = app.update(Message::Plugin(Msg::Reply {
             plugin: "demo".to_owned(),
+            load: app.plugins.generation,
             kind: Kind::Command,
             pane: None,
             result: Err(CallError::Busy),
@@ -2894,6 +2919,7 @@ mod tests {
         for _ in 0..3 {
             let _ = app.update(Message::Plugin(Msg::Reply {
                 plugin: "demo".to_owned(),
+                load: app.plugins.generation,
                 kind: Kind::Command,
                 pane: None,
                 result: Err(CallError::Queued),
@@ -2974,9 +3000,11 @@ mod tests {
             assert_ne!(app.w.key, first);
             app.w.key
         };
+        let load = app.plugins.generation;
         let answer = |pane: PaneId, json: &str| {
             Message::Plugin(Msg::Reply {
                 plugin: "demo".to_owned(),
+                load,
                 kind: Kind::Command,
                 pane: Some(pane),
                 result: Ok(json.as_bytes().to_vec()),
@@ -3255,6 +3283,7 @@ mod tests {
         );
         let _ = app.update(Message::Plugin(Msg::Reply {
             plugin: "net".to_owned(),
+            load: app.plugins.generation,
             kind: Kind::Refresh,
             pane: None,
             result: Ok(SHOW.as_bytes().to_vec()),
@@ -3266,6 +3295,7 @@ mod tests {
         // A failed refresh call is logged with the network right.
         let _ = app.update(Message::Plugin(Msg::Reply {
             plugin: "net".to_owned(),
+            load: app.plugins.generation,
             kind: Kind::Refresh,
             pane: None,
             result: Err(CallError::Timeout),
@@ -3294,6 +3324,7 @@ mod tests {
         assert_eq!(fetched["responses"][0]["body"], r#"{"alarms":2}"#);
         let _ = app.update(Message::Plugin(Msg::Reply {
             plugin: "net".to_owned(),
+            load: app.plugins.generation,
             kind: Kind::Status,
             pane: None,
             result,
@@ -3322,6 +3353,7 @@ mod tests {
             assert!(fetched.contains(r#""error":"failed""#), "{fetched}");
             let _ = app.update(Message::Plugin(Msg::Reply {
                 plugin: "net".to_owned(),
+                load: app.plugins.generation,
                 kind: Kind::Status,
                 pane: None,
                 result,
@@ -3342,6 +3374,7 @@ mod tests {
             assert!(matches!(result, Err(CallError::BadOutput(_))), "{bad}");
             let _ = app.update(Message::Plugin(Msg::Reply {
                 plugin: "net".to_owned(),
+                load: app.plugins.generation,
                 kind: Kind::Status,
                 pane: None,
                 result,
@@ -3404,6 +3437,7 @@ mod tests {
     fn reply_of(app: &mut App, plugin: &str, kind: Kind, answer: &str) {
         let _ = app.update(Message::Plugin(Msg::Reply {
             plugin: plugin.to_owned(),
+            load: app.plugins.generation,
             kind,
             pane: None,
             result: Ok(answer.as_bytes().to_vec()),
@@ -3529,6 +3563,7 @@ mod tests {
         for _ in 0..3 {
             let _ = app.update(Message::Plugin(Msg::Reply {
                 plugin: "feed".to_owned(),
+                load: app.plugins.generation,
                 kind: Kind::Status,
                 pane: None,
                 result: Err(CallError::OutOfFuel),
@@ -4229,6 +4264,7 @@ mod tests {
         for _ in 0..4 {
             let _ = app.update(Message::Plugin(Msg::Reply {
                 plugin: "net".to_owned(),
+                load: app.plugins.generation,
                 kind: Kind::Command,
                 pane: None,
                 result: Err(CallError::Cancelled),
@@ -4321,5 +4357,74 @@ mod tests {
             .expect("the command is offered");
         assert!(hint.contains("can send it to its servers"), "{hint}");
         assert!(!hint.contains("sends text"), "{hint}");
+    }
+
+    #[test]
+    fn grants_changed_while_the_plugins_load_are_read_again() {
+        use super::Startup;
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = net_app(Arc::new(Offline));
+        app.plugins.data_dir = Some(dir.path().to_owned());
+        let _ = app.reload_plugins();
+        let first = app.plugins.generation;
+        // The load read the grants (every server approved); then the user revokes one.
+        app.plugin_set_host("net", "alarms.example.com", false);
+        let read = |hosts: bool| {
+            let mut installed = fixtures::installed_from(NET);
+            if !hosts {
+                installed.grants.hosts.remove("alarms.example.com");
+            }
+            Arc::new(Startup {
+                plugins: vec![(installed, Some(Ok(())))],
+                ..Startup::default()
+            })
+        };
+        let _ = app.plugin_message(Msg::Loaded(first, read(true)));
+        assert_eq!(app.plugins.generation, first + 1, "loaded again");
+        let plugin = &app.plugins.list[0];
+        assert_eq!(plugin.state, State::Disabled, "the stale load is not used");
+        assert!(!plugin.installed.grants.hosts.contains("alarms.example.com"));
+        // The second load is taken.
+        let _ = app.plugin_message(Msg::Loaded(first + 1, read(false)));
+        let plugin = &app.plugins.list[0];
+        assert_eq!(plugin.state, State::Running);
+        assert!(!plugin.installed.grants.hosts.contains("alarms.example.com"));
+        assert!(plugin.installed.grants.hosts.contains("other.example"));
+    }
+
+    #[test]
+    fn a_reply_to_a_call_from_before_a_reload_is_dropped() {
+        use super::Startup;
+        let mut app = app_with(&["palette"]);
+        let _ = app.run_plugin_command("demo", "go");
+        let old = app.plugins.generation;
+        // The plugins are loaded again while the command runs.
+        let _ = app.reload_plugins();
+        let startup = Startup {
+            plugins: vec![(
+                fixtures::installed("demo", &["palette"], &["go"]),
+                Some(Ok(())),
+            )],
+            ..Startup::default()
+        };
+        let generation = app.plugins.generation;
+        let _ = app.plugin_message(Msg::Loaded(generation, Arc::new(startup)));
+        assert_eq!(app.plugins.list[0].state, State::Running);
+        // The new plugin object runs a command of its own; the old call's answers come now.
+        let _ = app.run_plugin_command("demo", "go");
+        assert!(app.plugins.list[0].busy);
+        for _ in 0..3 {
+            let _ = app.update(Message::Plugin(Msg::Reply {
+                plugin: "demo".to_owned(),
+                load: old,
+                kind: Kind::Command,
+                pane: None,
+                result: Err(CallError::OutOfFuel),
+            }));
+        }
+        assert!(app.plugins.list[0].busy, "the new call still runs");
+        assert_eq!(app.plugins.list[0].state, State::Running, "no failure");
+        reply(&mut app, Kind::Command, None, r#"{"actions":[]}"#);
+        assert!(!app.plugins.list[0].busy);
     }
 }
