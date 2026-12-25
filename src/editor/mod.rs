@@ -6,7 +6,8 @@
 //!
 //! This module holds the pure rules, without the app: when the field takes the keys ([`gate`]),
 //! what Enter sends ([`submit_text`], [`submit_bytes`]) and what a paste puts into the field
-//! ([`paste_text`]); the key mapping is in [`keys`].
+//! ([`paste_text`]); the key mapping is in [`keys`], the input history in [`history`] and the
+//! suggestions in [`suggest`].
 //!
 //! The field takes the keys only while the shell waits at a prompt Patina recognises (a prompt
 //! the shell integration marked, or a `user@host` prompt; the rule of "Run again") with an
@@ -14,7 +15,9 @@
 //! password prompt (echo off, or a prompt text that asks for one): then every key goes
 //! straight to the program, as without the editor.
 
+pub mod history;
 pub mod keys;
+pub mod suggest;
 
 use alacritty_terminal::term::TermMode;
 

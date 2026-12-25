@@ -179,6 +179,8 @@ pub enum Command {
     ToggleBroadcastPane,
     /// Start a broadcast over the open panes of the saved selection of this name.
     BroadcastSelection(String),
+    /// Forget the input history of the focused pane's host (see `editor/history.rs`).
+    ClearEditorHistory,
 }
 
 /// One line of the palette.
@@ -364,6 +366,9 @@ pub struct Snapshot<'a> {
     pub broadcast_history: Vec<HistoryInfo>,
     /// The SSH tunnels (none while the policy allows none).
     pub tunnels: Vec<TunnelInfo>,
+    /// The focused pane's input editor has an input history for its host: how the host is
+    /// named ("This computer" for local panes).
+    pub editor_history: Option<String>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -527,6 +532,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     tabs(snapshot, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
+    editor_history(snapshot, &mut entries);
     settings_pages(&mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
@@ -1350,6 +1356,21 @@ fn bookmarks(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     ));
 }
 
+/// "Delete the input history of this host" while the focused pane's host has one.
+fn editor_history(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(host) = &snapshot.editor_history else {
+        return;
+    };
+    out.push(bilingual_entry(
+        "editor:clear-history".to_owned(),
+        Kind::Action,
+        "Delete the input history of this host",
+        None,
+        Some(plain(host)),
+        Command::ClearEditorHistory,
+    ));
+}
+
 impl PaletteEntry {
     /// Texts besides the title that find this entry: the title in the other
     /// language, the hint and the kind's tag (in both languages); in the shortcut
@@ -1465,6 +1486,7 @@ mod tests {
             saved_selections: Vec::new(),
             broadcast_history: Vec::new(),
             tunnels: Vec::new(),
+            editor_history: None,
         }
     }
 
@@ -1773,6 +1795,26 @@ mod tests {
             ("DNS live (1/2)", Some("DNS live"))
         );
         assert_eq!(tabs[1].command, Command::SwitchTab(9));
+    }
+
+    #[test]
+    fn the_input_history_of_the_host_can_be_deleted_while_it_has_commands() {
+        let keymap = Keymap::default();
+        let find = |entries: &[PaletteEntry]| {
+            entries
+                .iter()
+                .find(|entry| entry.command == Command::ClearEditorHistory)
+                .cloned()
+        };
+        assert_eq!(find(&build(&snapshot(&keymap))), None);
+        let entries = build(&Snapshot {
+            editor_history: Some("web01".to_owned()),
+            ..snapshot(&keymap)
+        });
+        let entry = find(&entries).expect("offered");
+        assert_eq!(entry.title, "Delete the input history of this host");
+        assert_eq!(entry.hint.as_deref(), Some("web01"));
+        assert_eq!(entry.id, "editor:clear-history");
     }
 
     #[test]

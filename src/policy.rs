@@ -23,7 +23,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
-use crate::config::{parse_line, scan_array, Line, Value};
+use crate::config::{parse_line, scan_array, HistoryMode, Line, Value};
 use crate::i18n::{fill, tr};
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
@@ -203,6 +203,9 @@ pub struct Policy {
     // SSH tunnels
     /// `[tunnels]`: whether and which tunnels may start.
     pub tunnels: TunnelRules,
+    // Input editor
+    /// `[input_editor] history`: the most the input history may keep (`File`: no limit).
+    pub editor_history: HistoryMode,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -225,6 +228,9 @@ pub enum Locked {
     // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
+    // Input editor
+    /// Terminal: the input history's mode (held to "this session only" or "off").
+    EditorHistory,
 }
 
 impl Policy {
@@ -239,12 +245,13 @@ impl Policy {
             updates: Updates::Auto,
             repos: RepoPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
+            editor_history: HistoryMode::File,
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels.
+    /// tunnels, no input history.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -255,6 +262,7 @@ impl Policy {
             updates: Updates::Off,
             repos: RepoPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
+            editor_history: HistoryMode::Off,
         }
     }
 
@@ -321,6 +329,13 @@ impl Policy {
     /// Patina never installs an update itself (`mode = "notice"` or `"off"`).
     pub fn updater_notice_only(&self) -> bool {
         self.updates != Updates::Auto
+    }
+
+    // ---- Input editor ----
+
+    /// The input history's mode for the setting `wanted`: the stricter of it and the policy's.
+    pub fn editor_history(&self, wanted: HistoryMode) -> HistoryMode {
+        wanted.max(self.editor_history)
     }
 
     // ---- Plugin repositories ----
@@ -392,6 +407,8 @@ impl Policy {
             Locked::UserRepos => !self.user_repos_allowed(),
             // SSH tunnels
             Locked::Tunnels => !self.tunnels.any(),
+            // Input editor
+            Locked::EditorHistory => self.editor_history != HistoryMode::File,
         }
     }
 
@@ -453,6 +470,13 @@ impl Policy {
         rows.extend(self.repo_summary());
         // SSH tunnels
         rows.extend(self.tunnels.summary());
+        // Input editor
+        let history = match self.editor_history {
+            HistoryMode::File => tr("Allowed"),
+            HistoryMode::Memory => tr("Only for this session"),
+            HistoryMode::Off => tr("Off"),
+        };
+        rows.push((tr("Input history").to_owned(), history.to_owned()));
         rows
     }
 
@@ -695,6 +719,8 @@ enum Table {
     Updates,
     // SSH tunnels
     Tunnels,
+    // Input editor
+    InputEditor,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -798,6 +824,8 @@ impl Reader {
             }
             // SSH tunnels
             (Table::Tunnels, key) => return self.policy.tunnels.make_strictest(key),
+            // Input editor
+            (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
             _ => return false,
         }
         true
@@ -883,6 +911,14 @@ impl Reader {
             (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => self.allowed_keys(&keys),
             // SSH tunnels
             (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
+            // Input editor
+            (Table::InputEditor, "history", Value::Str(id)) => match HistoryMode::from_id(&id) {
+                Some(mode) => {
+                    self.policy.editor_history = mode;
+                    true
+                }
+                None => false,
+            },
             _ => false,
         };
         if !understood {
@@ -1099,6 +1135,8 @@ pub fn parse(text: &str) -> Parsed {
                     "plugin_repos" => Table::PluginRepos,
                     // SSH tunnels
                     "tunnels" => Table::Tunnels,
+                    // Input editor
+                    "input_editor" => Table::InputEditor,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1619,12 +1657,67 @@ mod tests {
                 updates: Updates::Notice,
                 repos: RepoPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
+                editor_history: HistoryMode::File,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
         assert!(parsed.policy.right_allowed(Right::Palette));
         assert!(!parsed.policy.automatic_allowed());
         assert!(!parsed.policy.plugin_rules_allowed());
+    }
+
+    #[test]
+    fn the_input_editor_block_limits_the_history() {
+        let open = Policy::unrestricted();
+        assert!(!open.locked(Locked::EditorHistory));
+        for wanted in HistoryMode::ALL {
+            assert_eq!(open.editor_history(wanted), wanted);
+        }
+        assert!(open
+            .summary()
+            .contains(&("Input history".to_owned(), "Allowed".to_owned())));
+        let memory = parse("[input_editor]\nhistory = \"memory\"\n");
+        assert_eq!(memory.problems, []);
+        let memory = memory.policy;
+        assert!(memory.locked(Locked::EditorHistory));
+        assert_eq!(
+            memory.editor_history(HistoryMode::File),
+            HistoryMode::Memory
+        );
+        assert_eq!(
+            memory.editor_history(HistoryMode::Memory),
+            HistoryMode::Memory
+        );
+        assert_eq!(memory.editor_history(HistoryMode::Off), HistoryMode::Off);
+        assert!(memory.summary().contains(&(
+            "Input history".to_owned(),
+            "Only for this session".to_owned()
+        )));
+        let off = policy_of("[input_editor]\nhistory = \"OFF\"\n");
+        assert_eq!(off.editor_history(HistoryMode::File), HistoryMode::Off);
+        assert!(off
+            .summary()
+            .contains(&("Input history".to_owned(), "Off".to_owned())));
+        // A value Patina does not understand, or the key twice: the strictest.
+        for text in [
+            "[input_editor]\nhistory = \"disk\"\n",
+            "[input_editor]\nhistory = true\n",
+            "[input_editor]\nhistory = \"file\"\nhistory = \"file\"\n",
+        ] {
+            let parsed = parse(text);
+            assert_eq!(parsed.policy.editor_history, HistoryMode::Off, "{text}");
+            assert_eq!(parsed.problems.len(), 1, "{text}");
+        }
+        let unknown = parse("[input_editor]\nenabled = false\n");
+        assert_eq!(unknown.policy, Policy::unrestricted());
+        assert_eq!(
+            unknown.problems,
+            [Problem::Unknown {
+                line: 2,
+                key: "enabled".into()
+            }]
+        );
+        assert_eq!(Policy::strictest().editor_history, HistoryMode::Off);
     }
 
     #[test]

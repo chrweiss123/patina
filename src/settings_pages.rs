@@ -1618,6 +1618,7 @@ pub fn terminal<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
     hosts: &'a crate::settings_hosts::State,
+    editor: &'a crate::settings_editor::State,
     keymap: &'a crate::keymap::Keymap,
 ) -> Element<'a, Message> {
     let shapes = vec![
@@ -1685,7 +1686,7 @@ pub fn terminal<'a>(
                 ),
             ],
         ),
-        crate::settings_editor::section(settings, keymap),
+        crate::settings_editor::section(editor, settings, keymap),
         section(Some(tr("Notifications")), notification_rows(settings)),
         section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),
     ])
