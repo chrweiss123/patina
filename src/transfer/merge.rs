@@ -616,10 +616,11 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
         Mode::Replace => {
             let base = config::with_device_values(Settings::default(), current);
             let mut read = config::parse_over(text, &base).settings;
-            // Snippets, rules and layouts are areas of their own.
+            // Snippets, rules, layouts and tunnels are areas of their own.
             read.snippets = current.snippets.clone();
             read.rules = current.rules.clone();
             read.layouts.list = current.layouts.list.clone();
+            read.tunnels = current.tunnels.clone();
             read
         }
     };
