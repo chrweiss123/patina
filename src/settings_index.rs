@@ -233,6 +233,20 @@ pub const ENTRIES: &[Entry] = &[
         "suchen",
         "exportieren",
     ]),
+    row(Terminal, Some("Evidence log"), "Redact by default").keywords(&[
+        "redact",
+        "schwärzen",
+        "token",
+        "password",
+        "passwort",
+        "secret",
+    ]),
+    row(Terminal, Some("Evidence log"), "Own patterns").keywords(&[
+        "redact",
+        "schwärzen",
+        "regex",
+        "muster",
+    ]),
     part(Terminal, "Shell").advanced(),
     row(Terminal, Some("Shell"), "Shell integration")
         .advanced()
@@ -318,6 +332,12 @@ pub const ENTRIES: &[Entry] = &[
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Live host pattern"),
     row(Hosts, Some("Live hosts"), "Try a host name"),
+    row(
+        Hosts,
+        Some("Live hosts"),
+        "Commands that need confirmation on live hosts",
+    )
+    .keywords(&["confirm", "bestätigen", "rückfrage"]),
     part(Hosts, "History"),
     row(Hosts, Some("History"), "Hosts opened before"),
     part(Hosts, "Host lists"),
@@ -435,6 +455,7 @@ pub const ENTRIES: &[Entry] = &[
     whole(Rules),
     part(Rules, "Automatic runs"),
     row(Rules, Some("Automatic runs"), "Run without asking"),
+    row(Rules, Some("Automatic runs"), "Allow list").keywords(&["allow", "freigabe", "whitelist"]),
     part(Rules, "Rule log").advanced(),
     // Plugins
     whole(Plugins),
@@ -574,6 +595,25 @@ mod tests {
             .expect("Log level");
         assert!(ENTRIES[*level].advanced);
         assert!(labels(&search("log")).contains(&"Log level"));
+    }
+
+    #[test]
+    fn the_redaction_the_live_host_commands_and_the_allow_list_are_found() {
+        for query in ["redact", "schwärzen"] {
+            assert!(
+                labels(&search(query)).contains(&"Redact by default"),
+                "{query}"
+            );
+        }
+        assert!(labels(&search("muster")).contains(&"Own patterns"));
+        for query in ["confirmation", "bestätigen"] {
+            assert!(
+                labels(&search(query)).contains(&"Commands that need confirmation on live hosts"),
+                "{query}"
+            );
+        }
+        assert!(labels(&search("allow list")).contains(&"Allow list"));
+        assert!(labels(&search("freigabe")).contains(&"Allow list"));
     }
 
     #[test]

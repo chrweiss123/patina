@@ -25,7 +25,8 @@ use crate::rules::{
 };
 use crate::settings_pages::{
     advanced, button_of, card_row, choice_pick, confirm_row, error_hint, field, locked_switch,
-    muted, note_hint, page, policy_hint, section, segmented_of, setting, switch_with, text_area,
+    muted, note_hint, page, policy_hint, row_label, section, segmented_of, setting, switch_with,
+    text_area,
 };
 use crate::settings_ui::{Category, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -751,7 +752,7 @@ fn automatic_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
     }
     let mut allow = column![
         column![
-            text(tr("Allow list")).size(dim::font_ui()),
+            row_label(tr("Allow list")),
             muted(tr("Exact commands, one per line. A rule runs a command without asking only if it is written here word for word. No placeholders.").to_owned()),
         ]
         .spacing(dim::space_xxs()),

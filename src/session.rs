@@ -783,6 +783,12 @@ impl Session {
         blocks::lock(&self.blocks).typed(&term, id)
     }
 
+    /// The text of a block's own prompt, while it is in the grid (see `Blocks::prompt_text`).
+    pub fn block_prompt(&self, id: BlockId) -> Option<String> {
+        let term = self.term.lock();
+        blocks::lock(&self.blocks).prompt_text(&term, id)
+    }
+
     /// When a block's command started (wall clock), how long it ran and its exit code, as far
     /// as they are known.
     pub fn block_facts(
