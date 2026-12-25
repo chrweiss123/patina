@@ -22,9 +22,11 @@ before. A click at the left edge of a block or on its header selects it
 (verdigris mark); typing clears the selection. The block menu (a click on the
 left edge, **More…**, a right click inside a block, Shift+F10 on the selected
 block; also "Command block: …" in the palette) offers **Copy command**, **Copy
-output**, **Copy as Markdown**, **Select output**, **Save output to file**
-(`<pane>-output-<date-time>.txt`, mode 600, in the recording folder) and **Run
-again**, which only puts the command into the command line: Enter is yours.
+output**, **Copy as Markdown**, **Copy block as evidence** (redacted Markdown,
+see [Evidence log](evidence-log.md#copy-block-as-evidence)), **Select output**,
+**Save output to file** (`<pane>-output-<date-time>.txt`, mode 600, in the
+evidence log folder) and **Run again**, which only puts the command into the
+command line: Enter is yours.
 The output is the plain screen text between the start of the output and the
 end of the command, without trailing blanks; more than 10 MB is cut with a
 note.

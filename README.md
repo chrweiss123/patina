@@ -173,12 +173,18 @@ More in [Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
 - **Commands:** command blocks, notifications for long commands, the prompt's
   `user@host` highlighted – [Command blocks](docs/command-blocks.md),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)
+- **Input editor:** a text field for the command line with mouse, several
+  lines, shell colours, suggestions and a history per host –
+  [Input editor](docs/input-editor.md)
+- **Evidence log:** per pane, commands and output with UTC times, search,
+  export as Markdown or text with redaction – [Evidence log](docs/evidence-log.md)
 - **Automation:** rules on output, command ends and connections –
   [Rules](docs/rules.md)
 - **Everyday tools:** command palette, snippets with placeholders, profiles,
-  bookmarks, recording and search in all panes –
+  bookmarks and search in all panes –
   [Command palette](docs/command-palette.md), [Snippets](docs/snippets.md),
-  [Profiles](docs/profiles.md), [Recording output](docs/recording.md)
+  [Profiles](docs/profiles.md),
+  [Bookmarks](docs/recording.md#bookmarks-and-the-scrollback)
 - **Looks:** seven colour schemes and your own, transparency, bundled fonts,
   images (kitty graphics, Sixel), a performance meter –
   [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
@@ -187,6 +193,11 @@ More in [Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
   repositories – [Plugins](docs/plugins.md)
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
+- **A tidy interface:** a context menu you can trim, settings with a search
+  field and an "Advanced" block for rarely needed options –
+  [Context menu](docs/extras.md#context-menu),
+  [Searching the settings](docs/settings.md#searching-the-settings),
+  [Advanced](docs/settings.md#advanced)
 - **Setup:** settings, the configuration file, export and import to another
   computer – [Settings](docs/settings.md),
   [Configuration file](docs/configuration.md),

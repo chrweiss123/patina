@@ -15,8 +15,9 @@
 - Right click (or Shift+F10, the Menu key) opens the context menu (copy,
   paste, select all, search, split, rename pane, close pane, open host list,
   snippets, settings, save or open the scrollback, a bookmark on the clicked
-  line; while broadcasting also exclude / include the pane, and
-  with a recording option, see [Recording output](recording.md); with
+  line, "Start evidence log" (see [Evidence log](evidence-log.md)) and the
+  input editor (see [Input editor](input-editor.md)); while broadcasting also
+  exclude / include the pane; with
   [SSH tunnels](tunnels.md) set up also "SSH tunnels…", which for a host pane
   lists the tunnels via that host; "Plugin commands…" while a plugin offers
   some). Entries for things that are not set up are left out, and any entry but

@@ -14,8 +14,8 @@ or built.
 
 | Version | Supported |
 |---------|-----------|
-| 0.12.x  | yes       |
-| < 0.12  | no        |
+| 0.13.x  | yes       |
+| < 0.13  | no        |
 
 Only the latest release gets fixes. Please update before reporting.
 
@@ -300,6 +300,74 @@ text, the output is treated as hostile:
   time, rule, pane, host (valid host names only), action and result, never
   output or commands.
 
+## Evidence logs and the input editor
+
+The evidence log (see [Evidence log](docs/evidence-log.md)) writes what a pane
+shows to a file; the input editor (see [Input editor](docs/input-editor.md))
+keeps the commands you send with it. Neither ever records keystrokes or
+password input, and neither uses the network.
+
+- **What an evidence log records.** Started by you, per pane (or for host
+  patterns you set; off by default). It is fed only by the pane's output and
+  the shell-integration marks: the commands as the screen shows them when they
+  start, their output, exit codes and durations, host, user and pane, each line
+  with its time in UTC. Never keystrokes, the line buffer, pastes, snippets,
+  the broadcast input or the input editor's text. A password a program reads
+  without echo is never output, so it is never in the log; when a remote host
+  echoes the input after a line that asks for a password, the rest of that
+  line is left out and a note says so. `patina.log` never gets a log path,
+  host, user or content.
+- **Files.** The log folder must be a real folder of yours (no symbolic link,
+  not another user's) and is set to 700 if others have rights on it when a log
+  starts. Logs and exports are created with `O_NOFOLLOW`, mode 600, and never
+  overwrite an existing name. Listing, searching and reading open files with
+  `O_NOFOLLOW | O_NONBLOCK`, take regular files only, are bounded (64 MiB per
+  log, 1 GB per search, 100 000 folder entries) and never change rights. Saved
+  command output and saved scrollback go into the same checked folder, with
+  the same rules.
+- **Opening a log.** "Open" shows a temporary copy (mode 600, in the private
+  folder `$XDG_RUNTIME_DIR/patina/scrollback`), deleted when its pane closes and
+  swept at the next start after a crash. The viewer (`$EDITOR` or `less`) is
+  started directly, never through a shell, and never opens the original log.
+- **Retention.** "Delete evidence logs after" (`[recording] keep_days`, off by
+  default) deletes only regular files with a log's name, never links, other
+  files or running logs.
+- **Redaction.** Redaction works only on an export or a copy; the original
+  log is never changed after it was written. The built-in patterns and up to
+  16 own regular expressions run on the rules' engine without backtracking, in
+  linear time with size limits; a line whose search takes too long is replaced
+  whole by `[REDACTED]` (fail closed), and overlapping finds are merged so no
+  byte of a find survives. It is best effort: it finds typical patterns, so
+  check the preview. Copies go to the app's clipboard only on your click (OSC
+  52 stays off).
+- **Input editor.** Off by default. What it sends takes the path of typed
+  keys: the live host confirmation (checked with the editor's own text;
+  Cancel keeps the text in the field), the question before text with line
+  breaks goes to several panes, paste cleaning on the way into the field.
+  Control characters never reach a pane from the field, and nothing runs
+  without Enter. It never takes the keys in full-screen programs or at
+  password prompts (echo off, or a prompt asking for a password, passphrase,
+  PIN or secret): there the keys go straight to the program. Ctrl and Alt keys
+  it does not handle are dropped, never typed into the shell behind it. Rules
+  and plugins keep writing to the shell directly, not through the field.
+- **Input history.** The commands sent with the editor, per host, in
+  `input-history.json` in the state folder: file mode 600 in a folder of mode
+  700, written atomically, at most 2 MiB, read without following links (a link
+  or a file that is not regular is neither read nor replaced). Never kept:
+  input at password prompts, commands with a line starting with a space (as
+  bash's `ignorespace`), commands with control characters, and commands held
+  back by the live host question and cancelled. "This session only" or off
+  deletes the file; one host's history or all of it can be deleted (asks
+  first). It is not part of an export. Host keys are checked host names; at
+  most 500 hosts and 4096 characters per command.
+- **Context menu and settings.** Hiding context menu entries (`[menu]
+  hidden`) is cosmetic: the actions stay in the command palette and on their
+  shortcuts, and every safeguard runs as before; "Settings" cannot be hidden.
+  The "Advanced" blocks of the settings never hold rows the system policy
+  holds or security-relevant options. The settings search indexes only
+  Patina's own texts (never hosts, snippets, profiles or tunnels) and keeps the
+  query in memory only.
+
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
@@ -310,7 +378,9 @@ repositories (`[plugin_repos]`: none, without the official one, without the
 user's own, only with listed keys; `[[plugin_repo]]`: repositories every user
 gets), SSH tunnels (`[tunnels]`: none, only some kinds, loopback listen
 addresses only), no rule commands run without asking, no rules from plugins,
-updates only announced or not checked.
+updates only announced or not checked, no evidence logs (`[recording] enabled
+= false`; logs written before stay readable), an input history kept in memory
+only or not at all (`[input_editor] history = "memory"` or `"off"`).
 
 - **Trusted file only.** The file is used only if it is a regular file owned
   by root that only root can change, and `/`, `/etc` and `/etc/patina` are
@@ -324,7 +394,7 @@ updates only announced or not checked.
   permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
   understand gives the strictest settings (no plugins, every right denied, no
   servers, no plugin repositories, no SSH tunnels, no automatic runs, no rules
-  from plugins, no update checks) until
+  from plugins, no update checks, no input history, no evidence logs) until
   it is fixed. A value Patina does not understand makes that one setting as
   strict as possible; a setting it does not know (from a newer version) is
   ignored and reported. `patina --check-policy` shows what applies and every
@@ -338,7 +408,10 @@ updates only announced or not checked.
   through the rights check, which includes the policy; every plugin request is
   checked against the allowed servers right before it would be made; every
   repository request is checked against `[plugin_repos]` before it is made;
-  the ssh command of a tunnel is not built when `[tunnels]` forbids it; the
+  the ssh command of a tunnel is not built when `[tunnels]` forbids it; an
+  evidence log does not start (by hand, by the shortcut or automatically) when
+  `[recording]` forbids it, and the input history is neither read nor written
+  when `[input_editor]` keeps it off the disk; the
   update install refuses, and so does the root step that pkexec starts (it
   reads the policy with the same check). The settings only show it (greyed
   out, "Set by the system policy"). The user's own choices stay in their
@@ -395,7 +468,7 @@ See also the [Security](docs/security.md) page of the documentation.
   host lists marked "Only on this device" (nor their hosts in layouts,
   snippets and saved broadcast selections, nor notes only they hold) or the
   settings of this computer (font size, interface size, blur, log level,
-  recording folder, dropdown screen, meter hardware, VPN names, profile
+  evidence log folder, dropdown screen, meter hardware, VPN names, profile
   environment variables). Import files are read strictly (size limits for the
   file and each part, known names only, no links or folders, each part checked
   by the reader of the file it stands for; fuzzed). An import keeps the
@@ -445,15 +518,9 @@ See also the [Security](docs/security.md) page of the documentation.
   text pretends another host, or whose text is too long or cut to be checked,
   asks first. Clickable host names only fill in the quick connect.
 - **Signals.** SIGTERM and SIGHUP end Patina cleanly (session saved,
-  recordings finished). A repeat within 2 seconds is part of the same burst
+  evidence logs finished). A repeat within 2 seconds is part of the same burst
   (systemd sends SIGHUP right after SIGTERM); a later one ends a hanging
   Patina at once.
-- **Recordings.** The folder must be a real folder of yours (no symbolic link,
-  not another user's) and is set to 700 if others have rights on it; files are
-  created with `O_NOFOLLOW`, mode 600, and never overwrite an existing name.
-  `keep_days` deletes only regular files with a recording's name. Saved
-  command output and saved scrollback go into the same checked folder, with
-  the same rules (mode 600, `O_NOFOLLOW`, never over an existing file).
 - **Shell integration.** Only plain local bash, zsh and fish are set up;
   nothing of it reaches ssh sessions or remote hosts (no variables passed on,
   no files written there). Tests in a temporary home check that your own
@@ -520,9 +587,16 @@ See also the [Security](docs/security.md) page of the documentation.
   group or others.
 - The deny list for profile variables is a guard rail against mistakes, not a
   security boundary: the config file is yours.
-- Recordings, profiles, snippets, host notes and export files are plain text:
-  keep secrets out of them. The broadcast history (when kept on disk) holds
-  the commands you sent.
+- Evidence logs, profiles, snippets, host notes and export files are plain
+  text: keep secrets out of them. The broadcast history (when kept on disk)
+  and the input history hold the commands you sent; a secret typed in clear as
+  an argument is kept like any command (start such a command with a space).
+- Evidence logs are not tamper-evident: you can edit them, and any program can
+  print shell-integration marks and so fake command records. Host and user are
+  best effort, secrets shown on the screen are in the log, and redaction finds
+  typical patterns only: check the preview.
+- The input editor's password detection is best effort on the far side of ssh
+  (a text match on the prompt).
 - GitHub turns off the weekly scheduled CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
@@ -555,7 +629,9 @@ CI runs on every push to `main`, every pull request and every release tag:
   `/proc` and `/sys` readers, the text tools, host lists, the broadcast
   filter, the output comparison and its report, the export file, the command
   blocks, the rules file and the placeholder quoting, the tunnels file and
-  the ssh command of each tunnel, the system policy):
+  the ssh command of each tunnel, the system policy, evidence log files and
+  their export, the redaction, the input editor's text, history file, colours
+  and suggestions):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the

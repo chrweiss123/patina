@@ -50,9 +50,11 @@ also described where the feature is.
 * The link underline uses the interface colour, not the profile's palette.
 * A custom colour scheme file can take on at most 512 different versions per
   run; after that a changed scheme needs a restart (the notice says so).
-* Recordings are plain text: carriage returns and cursor movement outside
+* Evidence logs are plain text: carriage returns and cursor movement outside
   full-screen programs are not interpreted, full-screen programs only get a
-  marker line, and passwords typed without echo never appear.
+  note, and passwords typed without echo never appear. They are not
+  tamper-evident, and redaction finds typical patterns only (see
+  [Evidence log](evidence-log.md)).
 * The session file is written without syncing it to the disk (the settings,
   snippets and layouts are synced): a power cut can lose its last change.
 * A crash inside the terminal emulation ends the pane with a notice.
