@@ -2255,6 +2255,7 @@ mod tests {
                 "Snippets",
                 "Layouts",
                 "Hosts & Broadcast",
+                "Tunnels",
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",
