@@ -1,0 +1,18 @@
+version = 1
+[plugins]
+enabled = true
+deny_rights = ["screen.read", "network", "rule.events"]
+allowed_servers = [
+  "api.example.com",
+  "*.corp.example:8443", # team
+]
+[rules]
+allow_automatic = false
+allow_plugin_rules = false
+[updates]
+mode = "notice"
+[[allowed_plugin]]
+key = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+[[allowed_plugin]]
+name = "jira-status"
+key = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK"

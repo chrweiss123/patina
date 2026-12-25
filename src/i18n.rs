@@ -40,6 +40,7 @@ mod de_panes;
 mod de_picker;
 mod de_plugin_net;
 mod de_plugins;
+mod de_policy;
 mod de_polish;
 mod de_profiles;
 mod de_recording;
@@ -55,7 +56,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 44] = [
+const TABLES: [&[(&str, &str)]; 45] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -99,6 +100,7 @@ const TABLES: [&[(&str, &str)]; 44] = [
     de_plugin_net::ENTRIES,
     de_display::ENTRIES,
     de_polish::ENTRIES,
+    de_policy::ENTRIES,
     de_rules::ENTRIES,
 ];
 
@@ -506,6 +508,7 @@ pub(crate) mod tests {
             include_str!("panename.rs"),
             include_str!("done_notice.rs"),
             include_str!("toast.rs"),
+            include_str!("policy.rs"),
         ] {
             assert_translated(source);
         }

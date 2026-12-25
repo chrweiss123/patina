@@ -29,6 +29,7 @@ Targets:
 - `compare_output`: The output comparison of the broadcast (command, NUL, raw bytes of a pane): the extracted output holds no control or hidden characters, normalising keeps the line count, is bounded and changes nothing the second time, equal outputs share a group and the largest group is the reference, the copied reports have balanced code fences
 - `broadcast_filter`: Broadcast patterns (first line) against panes (`host TAB name` per line): case never counts, `*` takes every host, a host matches itself; or a saved-selections file (starting with `{`): what is kept keeps every rule and reads back the same after writing
 - `export_file`: `.patina-export` files (Settings → Export & Import): only the allowed member names, sizes and counts, a description that matches the content, written back to the same content
+- `policy`: The system policy `/etc/patina/policy.toml`: parsing is deterministic, problems are short plain lines, a broken file gives the strictest settings, and the strictest settings never allow what a parsed policy does not
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

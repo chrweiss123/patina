@@ -190,6 +190,28 @@ pub(crate) fn switch_with<'a>(
     focus::control(toggler, Spec::press(Some(flipped)), dim::scaled(10.0))
 }
 
+/// A switch the system policy holds: greyed out, shows `on`, skipped by the keyboard focus.
+#[allow(
+    dead_code,
+    reason = "used by the policy controls of the settings (stage B2, Part A)"
+)]
+pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
+    focus::control(
+        overlay::switch_locked(on),
+        Spec::press(None),
+        dim::scaled(10.0),
+    )
+}
+
+/// The hint of a row the system policy holds.
+#[allow(
+    dead_code,
+    reason = "used by the policy controls of the settings (stage B2, Part A)"
+)]
+pub(crate) fn policy_hint() -> String {
+    tr("Set by the system policy.").to_owned()
+}
+
 /// Which of the options is the selected one (exactly one at most).
 pub(crate) fn segment_states<T: PartialEq>(options: &[(T, String)], selected: &T) -> Vec<bool> {
     options.iter().map(|(value, _)| value == selected).collect()

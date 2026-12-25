@@ -238,6 +238,8 @@ pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Rev
         signed.as_deref(),
         existing.as_ref().is_some_and(Installed::signed),
     );
+    // The system policy may refuse the plugin: the review never opens for it.
+    crate::policy::current().check_plugin(&manifest.name, trust.key())?;
     Ok(Review {
         source: source.to_owned(),
         installed_version: existing.map(|installed| installed.manifest.version),
@@ -295,6 +297,8 @@ pub fn commit_with(
     let io_error = |error: io::Error| error.to_string();
     let name = review.manifest.name.as_str();
     debug_assert!(valid_name(name));
+    // The final gate before anything is written (the policy holds since the review was made).
+    crate::policy::current().check_plugin(name, review.trust.key())?;
     let plugins = plugins_dir(data_dir);
     crate::logging::make_state_dir(data_dir).map_err(io_error)?;
     crate::logging::make_state_dir(&plugins).map_err(io_error)?;
@@ -1112,5 +1116,43 @@ mod tests {
         let installed = commit(&review, &BTreeSet::new(), &data, 2).unwrap();
         assert_eq!(read_keys(&data).unwrap().get("demo"), Some(fixtures::KEY_A));
         assert!(load_wasm(&installed, &read_keys(&data).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn the_policy_refuses_plugins_at_review_and_install() {
+        use crate::policy::{self, AllowedPlugin, PluginAccess, Policy};
+        let listed = |key: &str| Policy {
+            plugins: PluginAccess::Listed(vec![AllowedPlugin {
+                name: None,
+                key: Some(key.to_owned()),
+            }]),
+            ..Policy::unrestricted()
+        };
+        let data = TempDir::missing("patina");
+        let signed_a = fixtures::signed(&fixtures::signature_a());
+        let unsigned = fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM);
+        let source = Path::new("/x.patina-plugin");
+        // A review made while the policy allowed the plugin.
+        let review = inspect_bytes(&signed_a, source, &data).unwrap();
+
+        policy::set_policy_for_test(Policy {
+            plugins: PluginAccess::Off,
+            ..Policy::unrestricted()
+        });
+        assert_eq!(
+            inspect_bytes(&signed_a, source, &data).unwrap_err(),
+            "The system policy does not allow plugins."
+        );
+        policy::set_policy_for_test(listed(fixtures::KEY_B));
+        assert!(inspect_bytes(&signed_a, source, &data).is_err());
+        assert!(inspect_bytes(&unsigned, source, &data).is_err());
+        // The install itself refuses too, and writes nothing.
+        assert!(commit(&review, &BTreeSet::new(), &data, 1).is_err());
+        assert!(fs::symlink_metadata(plugins_dir(&data).join("demo")).is_err());
+
+        policy::set_policy_for_test(listed(fixtures::KEY_A));
+        assert!(inspect_bytes(&unsigned, source, &data).is_err());
+        let review = inspect_bytes(&signed_a, source, &data).unwrap();
+        assert!(commit(&review, &BTreeSet::new(), &data, 1).is_ok());
     }
 }
