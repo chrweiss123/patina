@@ -197,3 +197,32 @@ src/plugin_app/repos.rs 86
 src/settings_plugins/form.rs 87
 src/settings_plugins/tiles.rs 87
 src/settings_plugins/repos.rs 95
+
+# Files new in 0.13.0 (evidence log, input editor, context menu and settings search): measured in
+# CI run 51865194772 (paket-15 5653d71, before the version bump to 0.13.0) minus 2 points,
+# rounded down.
+
+# Evidence log: file format, framer, redaction, export, folder and search (0.13)
+src/evidence/mod.rs 98
+src/evidence/format.rs 96
+src/evidence/framer.rs 96
+src/evidence/redact.rs 97
+src/evidence/export.rs 95
+src/evidence/store.rs 95
+src/evidence_app.rs 77  # measured 79.3 %: the rest is the export view and the card's view code, not drawn in tests
+src/evidence_list.rs 81  # measured 83.4 %: the rest is the list card's view code, not drawn in tests
+
+# Input editor: gate, keys, lexer, colours, history, suggestions, glue, settings (0.13)
+src/editor/mod.rs 98
+src/editor/keys.rs 97
+src/editor/lex.rs 97
+src/editor/highlight.rs 97
+src/editor/history.rs 91
+src/editor/suggest.rs 98
+src/editor_app.rs 86
+src/settings_editor.rs 83
+
+# Context menu list and settings search (0.13)
+src/menu.rs 93
+src/menu_app.rs 98
+src/settings_index.rs 70  # measured 72.2 %: the rest are the table's const fns, run at compile time
