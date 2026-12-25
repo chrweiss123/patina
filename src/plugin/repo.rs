@@ -1818,8 +1818,16 @@ mod tests {
         assert_eq!(diff.added_secrets, vec!["Token".to_owned()]);
         assert!(diff.needs_attention() && !diff.is_empty());
         let back = rights_diff(&new, &old);
+        assert_eq!(back.added, vec![Right::Status]);
+        assert_eq!(back.removed, vec![Right::Network, Right::ChannelRead]);
         assert_eq!(back.removed_hosts.len(), 2);
-        assert!(!back.needs_attention() && !back.is_empty());
+        assert!(back.added_secrets.is_empty());
+        // Only dropping something is not called out, but it is a change.
+        let dropped = RightsDiff {
+            added: Vec::new(),
+            ..back
+        };
+        assert!(!dropped.needs_attention() && !dropped.is_empty());
         let same = rights_diff(&old, &old);
         assert!(same.is_empty() && same == RightsDiff::default());
     }

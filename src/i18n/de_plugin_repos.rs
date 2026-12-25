@@ -137,8 +137,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
 mod tests {
     #[test]
     fn the_repository_files_are_translated() {
-        for source in [include_str!("../plugin/repo.rs")] {
-            crate::i18n::tests::assert_translated(source);
-        }
+        crate::i18n::tests::assert_translated(include_str!("../plugin/repo.rs"));
     }
 }
