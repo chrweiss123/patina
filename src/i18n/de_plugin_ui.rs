@@ -49,10 +49,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // The page of a plugin
     ("Back", "Zurück"),
     ("Settings…", "Einstellungen …"),
-    (
-        "Its settings and tokens are on a page of their own.",
-        "Seine Einstellungen und Tokens stehen auf einer eigenen Seite.",
-    ),
     ("One entry per line", "Ein Eintrag pro Zeile"),
     (
         "The saved value was not valid; the default is used.",
@@ -67,12 +63,25 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur auf diesem Gerät gespeichert; das Plugin bekommt sie bei jedem Aufruf.",
     ),
     ("Settings saved.", "Einstellungen gespeichert."),
+    // The tiles of the installed plugins
+    ("Palette", "Palette"),
+    ("Status", "Status"),
+    ("Publishes", "Veröffentlicht"),
+    ("Reads", "Liest"),
+    ("Rule events", "Regelereignisse"),
+    ("Rule ideas", "Regelvorschläge"),
+    ("Programs", "Programme"),
+    ("File", "Datei"),
+    ("Imported", "Importiert"),
+    ("Official", "Offiziell"),
+    ("Repository removed", "Repository entfernt"),
+    ("{version} · {author}", "{version} · {author}"),
+    ("Remove “{name}”?", "„{name}“ entfernen?"),
+    ("Also delete its settings", "Auch seine Einstellungen löschen"),
     (
-        "Remove this plugin and its settings?",
-        "Dieses Plugin und seine Einstellungen entfernen?",
+        "Also delete its saved tokens",
+        "Auch seine gespeicherten Tokens löschen",
     ),
-    (
-        "Remove this plugin with its settings and tokens?",
-        "Dieses Plugin mit seinen Einstellungen und Tokens entfernen?",
-    ),
+    ("Source: {source}", "Herkunft: {source}"),
+    ("About", "Über"),
 ];

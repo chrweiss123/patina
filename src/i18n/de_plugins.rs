@@ -364,7 +364,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Signed with the key:", "Signiert mit dem Schlüssel:"),
     ("Not signed.", "Nicht signiert."),
     ("Folder: {path}", "Ordner: {path}"),
-    ("Remove this plugin?", "Dieses Plugin entfernen?"),
     ("Remove", "Entfernen"),
     (
         "Removing keeps its signing key remembered.",

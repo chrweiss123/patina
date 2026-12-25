@@ -159,5 +159,6 @@ pub fn installed_from(text: &str) -> super::install::Installed {
         grants,
         manifest,
         key: None,
+        origin: super::install::Origin::File,
     }
 }

@@ -60,10 +60,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Remove the token from the keyring?",
         "Den Token aus dem Schlüsselbund entfernen?",
     ),
-    (
-        "Remove this plugin and its token?",
-        "Dieses Plugin und seinen Token entfernen?",
-    ),
     ("Sent only to: {hosts}", "Geht nur an: {hosts}"),
     (
         "A token is 1 to 4096 visible ASCII characters, without spaces.",

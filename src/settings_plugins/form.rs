@@ -402,12 +402,9 @@ fn field_rows<'a>(
 }
 
 /// The page of plugin `row`: Back, its settings fields and tokens, the buttons.
-pub(super) fn form_view<'a>(
-    state: &'a State,
-    form: &'a Form,
-    row: &'a Row,
-) -> Element<'a, Message> {
-    let head = row![
+/// The head of the page of a plugin: "Back", its name and version.
+pub(super) fn head(row: &Row) -> Element<'_, Message> {
+    row![
         action_button(tr("Back"), Some(Msg::CloseSettings), ButtonKind::Secondary),
         text(fill(tr("Plugin “{name}”"), &[("name", &row.title)]))
             .size(dim::font_ui())
@@ -418,7 +415,20 @@ pub(super) fn form_view<'a>(
             .color(crate::theme::tokens().text_weak),
     ]
     .spacing(dim::space_l())
-    .align_y(Alignment::Center);
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The section "Settings" of the page of a plugin: its settings fields and tokens, and
+/// [Reset to defaults] [Cancel] [Save]. `None` if it has neither.
+pub(super) fn settings_section<'a>(
+    state: &'a State,
+    form: &'a Form,
+    row: &'a Row,
+) -> Option<Element<'a, Message>> {
+    if row.settings.is_empty() && row.secret.is_none() {
+        return None;
+    }
     let mut fields: Vec<Element<'a, Message>> = Vec::new();
     if row.value_problems.iter().any(|(key, _)| key.is_empty()) {
         fields.push(note_hint(
@@ -488,8 +498,5 @@ pub(super) fn form_view<'a>(
         .align_y(Alignment::Center);
         fields.push(buttons.into());
     }
-    column![head, section(Some(tr("Settings")), fields)]
-        .spacing(dim::space_xl())
-        .width(Length::Fill)
-        .into()
+    Some(section(Some(tr("Settings")), fields))
 }
