@@ -206,8 +206,11 @@ impl App {
             // Input of the dialog's own fields (including the Escape that only leaves a
             // field); nothing for the terminal behind it.
             Modal::Settings if captured => {
+                if crate::settings_ui::State::is_search_chord(key, modifiers) {
+                    return self.focus_settings_search();
+                }
                 if let (true, Some(dialog)) = (escape, &mut self.settings_dialog) {
-                    dialog.leave_field();
+                    dialog.escape_in_field();
                 }
                 Task::none()
             }
