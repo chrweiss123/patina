@@ -30,6 +30,7 @@ use iced::Subscription;
 
 use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
+use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
 use crate::i18n::{fill, tr};
 use crate::layouts::Layouts;
 use crate::profiles::{self, Profile, Profiles};
@@ -151,7 +152,7 @@ pub fn menu_id_ok(id: &str) -> bool {
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RecordingSettings {
     /// Where the files go; empty: `<documents folder>/patina-protokolle`. An absolute path
     /// (or one starting with `~/`); anything else is refused when a recording starts.
@@ -162,6 +163,24 @@ pub struct RecordingSettings {
     /// Host patterns (as `broadcast.live_pattern`) for which the evidence log starts by
     /// itself; empty (the default): never.
     pub auto_hosts: String,
+    /// What is redacted by default: ticked in the export, used by "Copy block as evidence"
+    /// (in the order of `Category::ALL`, no repeats; default: tokens and passwords).
+    pub redact: Vec<Category>,
+    /// The user's own redaction patterns (regular expressions), at most
+    /// `MAX_REDACT_PATTERNS`; compiled where they are used.
+    pub redact_patterns: Vec<String>,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            keep_days: 0,
+            auto_hosts: String::new(),
+            redact: vec![Category::Secret],
+            redact_patterns: Vec::new(),
+        }
+    }
 }
 
 /// Where the input editor's history is kept. Ordered: a stricter mode is greater (the system
@@ -1783,6 +1802,16 @@ impl Reader<'_> {
                     self.text(&name, &value, &base.recording.auto_hosts);
                 true
             }
+            ("recording", "redact") => {
+                self.out.recording.redact =
+                    self.redact_categories(&name, value, &base.recording.redact);
+                true
+            }
+            ("recording", "redact_patterns") => {
+                self.out.recording.redact_patterns =
+                    self.redact_patterns(&name, value, &base.recording.redact_patterns);
+                true
+            }
             ("hosts", "ssh_config") => {
                 self.out.hosts.ssh_config = self.boolean(&name, &value, base.hosts.ssh_config);
                 true
@@ -2093,6 +2122,62 @@ impl Reader<'_> {
         }
         self.cut_list(name, &mut ids, MAX_MENU_HIDDEN);
         ids
+    }
+
+    /// The redaction categories by id: unknown ids are left out with one notice, repeats
+    /// dropped, the order is that of `Category::ALL`; `fallback` for a value that is not a list.
+    fn redact_categories(
+        &mut self,
+        name: &str,
+        value: Value,
+        fallback: &[Category],
+    ) -> Vec<Category> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let ids: Vec<&str> = items.iter().map(|item| item.trim()).collect();
+        let unknown = ids
+            .iter()
+            .filter(|id| Category::from_id(id).is_none())
+            .count();
+        if unknown > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &unknown.to_string())],
+            ));
+        }
+        Category::ALL
+            .into_iter()
+            .filter(|category| ids.contains(&category.id()))
+            .collect()
+    }
+
+    /// The own redaction patterns: one line each, at most `rules::MAX_PATTERN_CHARS`
+    /// characters, no hidden characters (others are left out with one notice), at most
+    /// [`MAX_REDACT_PATTERNS`]; `fallback` for a value that is not a list.
+    fn redact_patterns(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut patterns: Vec<String> = Vec::new();
+        let mut unusable = 0usize;
+        for item in items.iter().filter(|item| !item.trim().is_empty()) {
+            if redact_pattern_ok(item) {
+                patterns.push(item.clone());
+            } else {
+                unusable += 1;
+            }
+        }
+        if unusable > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &unusable.to_string())],
+            ));
+        }
+        self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
+        patterns
     }
 
     /// Cuts `list` to `max` entries, with a notice (the cut entries are lost on the next save).
@@ -2563,9 +2648,24 @@ pub fn serialize(settings: &Settings) -> String {
         settings.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS)
     ));
     out.push_str(&format!(
-        "auto_hosts = {}\n\n",
+        "auto_hosts = {}\n",
         quote(&settings.recording.auto_hosts)
     ));
+    let redact: Vec<String> = Category::ALL
+        .into_iter()
+        .filter(|category| settings.recording.redact.contains(category))
+        .map(|category| category.id().to_owned())
+        .collect();
+    out.push_str(&format!("redact = {}\n", array(&redact)));
+    let patterns: Vec<String> = settings
+        .recording
+        .redact_patterns
+        .iter()
+        .filter(|pattern| redact_pattern_ok(pattern))
+        .take(MAX_REDACT_PATTERNS)
+        .cloned()
+        .collect();
+    out.push_str(&format!("redact_patterns = {}\n\n", array(&patterns)));
 
     let editor = &settings.editor;
     out.push_str("[editor]\n");
@@ -2741,6 +2841,14 @@ pub fn serialize(settings: &Settings) -> String {
         out.push_str(&format!("env = {}\n", array(&env)));
     }
     out
+}
+
+/// An own redaction pattern that can be kept: one line of at most `rules::MAX_PATTERN_CHARS`
+/// characters without hidden characters (whether it compiles is checked where it is used).
+pub(crate) fn redact_pattern_ok(pattern: &str) -> bool {
+    !pattern.trim().is_empty()
+        && pattern.chars().count() <= crate::rules::MAX_PATTERN_CHARS
+        && !pattern.chars().any(crate::cleantext::is_hidden)
 }
 
 /// A short text without control characters (font names, patterns, commands).
@@ -4316,6 +4424,55 @@ mod tests {
             "x".repeat(MAX_TEXT_LEN + 1)
         );
         assert_eq!(parse(&long).settings.recording.auto_hosts, "");
+    }
+
+    #[test]
+    fn recording_redaction_defaults_round_trip_and_drop_what_cannot_be_used() {
+        let defaults = parse("").settings.recording;
+        assert_eq!(defaults.redact, [Category::Secret]);
+        assert!(defaults.redact_patterns.is_empty());
+        let text = serialize(&Settings::default());
+        assert!(text.contains("redact = [\n    \"secret\",\n]\n"), "{text}");
+        assert!(text.contains("redact_patterns = []\n"), "{text}");
+        // Order of the categories, repeats and unknown ids.
+        let report = parse(
+            "[recording]\nredact = [\"email\", \"ip\", \"x\", \"ip\"]\nredact_patterns = [\"ticket-[0-9]+\", \"\", \"a\\u0007b\"]\n",
+        );
+        assert_eq!(
+            report.settings.recording.redact,
+            [Category::Ip, Category::Email]
+        );
+        assert_eq!(report.settings.recording.redact_patterns, ["ticket-[0-9]+"]);
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        assert!(report.notices[0].contains("recording.redact"));
+        let again = parse(&serialize(&report.settings)).settings.recording;
+        assert_eq!(again, report.settings.recording);
+        // Nothing ticked is kept as such.
+        let none = parse("[recording]\nredact = []\n").settings.recording;
+        assert!(none.redact.is_empty());
+        assert!(parse(&serialize(&Settings {
+            recording: none,
+            ..Settings::default()
+        }))
+        .settings
+        .recording
+        .redact
+        .is_empty());
+        // Too many or too long patterns, and a value that is no list.
+        let many: Vec<String> = (0..MAX_REDACT_PATTERNS + 1)
+            .map(|i| format!("\"p{i}\""))
+            .collect();
+        let long = "x".repeat(crate::rules::MAX_PATTERN_CHARS + 1);
+        let report = parse(&format!(
+            "[recording]\nredact_patterns = [{}, \"{long}\"]\nredact = \"ip\"\n",
+            many.join(", ")
+        ));
+        assert_eq!(
+            report.settings.recording.redact_patterns.len(),
+            MAX_REDACT_PATTERNS
+        );
+        assert_eq!(report.settings.recording.redact, [Category::Secret]);
+        assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
     }
 
     #[test]

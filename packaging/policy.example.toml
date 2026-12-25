@@ -71,10 +71,10 @@ loopback_only = false
 # "file" (on disk, the default), "memory" (this session only) or "off".
 history = "file"
 
-# ---- Evidence log (Patina 0.13) ----
+# ---- Evidence logs (Patina 0.13) ----
 [recording]
-# false: no evidence logs ("Start evidence log" and the automatic start are switched off).
-# Logs written before stay where they are, and users can still read them.
+# false: no evidence logs can be started (by hand or automatically). Logs written before stay
+# where they are, and users can still read them.
 enabled = true
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,

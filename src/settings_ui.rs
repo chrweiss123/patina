@@ -208,6 +208,10 @@ pub enum Change {
     RecordingKeepDays(u32),
     /// Host patterns that start the evidence log by themselves (empty: never).
     RecordingAutoHosts(String),
+    /// A redaction category ticked by default (export, "Copy block as evidence") or not.
+    RecordingRedact(crate::evidence::redact::Category, bool),
+    /// The own redaction patterns.
+    RecordingRedactPatterns(Vec<String>),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -289,6 +293,18 @@ impl Change {
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
+            Change::RecordingRedact(category, on) => {
+                let mut ticked = std::mem::take(&mut settings.recording.redact);
+                ticked.retain(|known| *known != category);
+                if on {
+                    ticked.push(category);
+                }
+                settings.recording.redact = crate::evidence::redact::Category::ALL
+                    .into_iter()
+                    .filter(|known| ticked.contains(known))
+                    .collect();
+            }
+            Change::RecordingRedactPatterns(value) => settings.recording.redact_patterns = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -1391,6 +1407,23 @@ mod tests {
             (
                 Change::RecordingAutoHosts("*-live-*".into()),
                 Box::new(|s| s.recording.auto_hosts = "*-live-*".into()),
+            ),
+            (
+                Change::RecordingRedact(crate::evidence::redact::Category::Ip, true),
+                Box::new(|s| {
+                    s.recording.redact = vec![
+                        crate::evidence::redact::Category::Ip,
+                        crate::evidence::redact::Category::Secret,
+                    ]
+                }),
+            ),
+            (
+                Change::RecordingRedact(crate::evidence::redact::Category::Secret, false),
+                Box::new(|s| s.recording.redact = Vec::new()),
+            ),
+            (
+                Change::RecordingRedactPatterns(vec!["ticket-[0-9]+".into()]),
+                Box::new(|s| s.recording.redact_patterns = vec!["ticket-[0-9]+".into()]),
             ),
             (
                 Change::HostsSshConfig(false),

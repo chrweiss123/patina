@@ -12,7 +12,10 @@
 // Used by the export and "Copy block as evidence" (the next stage) and by the tests.
 #![cfg_attr(
     not(test),
-    allow(dead_code, reason = "the export and the block copy use it from the next stage on")
+    allow(
+        dead_code,
+        reason = "the export and the block copy use it from the next stage on"
+    )
 )]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -55,7 +58,9 @@ impl Category {
     }
 
     pub fn from_id(id: &str) -> Option<Category> {
-        Category::ALL.into_iter().find(|category| category.id() == id)
+        Category::ALL
+            .into_iter()
+            .find(|category| category.id() == id)
     }
 
     /// The English label (shown through `tr()`).
@@ -230,7 +235,7 @@ pub fn is_token(text: &str) -> bool {
     detectors()
         .token
         .find_spans(text, 0, 2)
-        .is_ok_and(|spans| spans == [0..text.len()])
+        .is_ok_and(|spans| spans.len() == 1 && spans[0] == (0..text.len()))
 }
 
 /// Redacts the lines of one export or copy (numbers stay the same across its lines).
@@ -398,7 +403,10 @@ impl Redactor {
         }
         if self.wants(Category::Secret) {
             for (matcher, group) in &found.secret {
-                add(matcher.find_spans(text, *group, MAX_SPANS)?, Category::Secret);
+                add(
+                    matcher.find_spans(text, *group, MAX_SPANS)?,
+                    Category::Secret,
+                );
             }
         }
         if self.wants(Category::Email) {
@@ -521,10 +529,18 @@ mod tests {
     /// Asserts that every line of `found` is changed and every line of `kept` is not.
     fn check(category: Category, found: &[(&str, &str)], kept: &[&str]) {
         for (input, output) in found {
-            assert_eq!(redacted(&[category], input), *output, "{category:?}: {input}");
+            assert_eq!(
+                redacted(&[category], input),
+                *output,
+                "{category:?}: {input}"
+            );
         }
         for input in kept {
-            assert_eq!(redacted(&[category], input), *input, "{category:?}: {input}");
+            assert_eq!(
+                redacted(&[category], input),
+                *input,
+                "{category:?}: {input}"
+            );
         }
     }
 
@@ -547,7 +563,10 @@ mod tests {
                 ("from 10.0.0.1:22", "from [IP-1]:22"),
                 ("net 192.168.10.0/24 up", "net [IP-1]/24 up"),
                 ("255.255.255.255", "[IP-1]"),
-                ("a 10.0.0.1 b 10.0.0.2 c 10.0.0.1", "a [IP-1] b [IP-2] c [IP-1]"),
+                (
+                    "a 10.0.0.1 b 10.0.0.2 c 10.0.0.1",
+                    "a [IP-1] b [IP-2] c [IP-1]",
+                ),
                 ("inet6 fe80::1/64", "inet6 [IP-1]/64"),
                 ("addr 2001:db8::8a2e:370:7334.", "addr [IP-1]."),
                 ("lo ::1", "lo [IP-1]"),
@@ -580,7 +599,13 @@ mod tests {
         assert_eq!(line(&mut known, "on WEB01."), "on [HOST-3].");
         assert_eq!(line(&mut known, "again web01"), "again [HOST-3]");
         // Not inside longer names, and not names of one letter.
-        for kept in ["db-live-10", "my-web01", "web01.local", "x marks", "web01-b"] {
+        for kept in [
+            "db-live-10",
+            "my-web01",
+            "web01.local",
+            "x marks",
+            "web01-b",
+        ] {
             assert_eq!(line(&mut known, kept), kept);
         }
         check(
@@ -590,7 +615,13 @@ mod tests {
                 ("a.b.example.org:443", "[HOST-1]:443"),
                 ("Host www.patina.dev", "Host [HOST-1]"),
             ],
-            &["config.toml", "example.com", "1.2.3.4", "v1.2.3", "README.md"],
+            &[
+                "config.toml",
+                "example.com",
+                "1.2.3.4",
+                "v1.2.3",
+                "README.md",
+            ],
         );
     }
 
@@ -629,7 +660,10 @@ mod tests {
                 ("token = \"a b c\" x", "token = [SECRET] x"),
                 ("login --password s3cret -v", "login --password [SECRET] -v"),
                 ("mysql -u root -phunter2 db", "mysql -u root -p[SECRET] db"),
-                ("Authorization: Bearer abc.def", "Authorization: Bearer [SECRET]"),
+                (
+                    "Authorization: Bearer abc.def",
+                    "Authorization: Bearer [SECRET]",
+                ),
                 ("curl -H 'bearer xyz123=='", "curl -H 'bearer [SECRET]'"),
                 ("https://u:p4ss@h.example/", "https://u:[SECRET]@h.example/"),
                 (format!("gh {ghp} x").as_str(), "gh [SECRET] x"),
@@ -736,7 +770,14 @@ mod tests {
 
     #[test]
     fn placeholders_are_known() {
-        for token in ["[IP-1]", "[HOST-12]", "[USER-3]", "[EMAIL-1]", "[SECRET]", "[REDACTED]"] {
+        for token in [
+            "[IP-1]",
+            "[HOST-12]",
+            "[USER-3]",
+            "[EMAIL-1]",
+            "[SECRET]",
+            "[REDACTED]",
+        ] {
             assert!(is_token(token), "{token}");
         }
         for text in ["[IP-]", "[SECRET] x", "IP-1", "[PHONE-1]"] {
@@ -746,11 +787,8 @@ mod tests {
 
     #[test]
     fn own_patterns_are_compiled_with_their_errors() {
-        let (custom, errors) = compile_custom(&[
-            "ticket-[0-9]+".to_owned(),
-            "(".to_owned(),
-            String::new(),
-        ]);
+        let (custom, errors) =
+            compile_custom(&["ticket-[0-9]+".to_owned(), "(".to_owned(), String::new()]);
         assert_eq!(custom.len(), 1);
         assert_eq!(custom[0].source, "ticket-[0-9]+");
         assert_eq!(errors.len(), 2);
@@ -772,7 +810,9 @@ mod tests {
         });
         assert_eq!(off.line("x").0, "x");
         // At most MAX_REDACT_PATTERNS are used.
-        let many: Vec<String> = (0..MAX_REDACT_PATTERNS + 3).map(|i| format!("p{i}")).collect();
+        let many: Vec<String> = (0..MAX_REDACT_PATTERNS + 3)
+            .map(|i| format!("p{i}"))
+            .collect();
         assert_eq!(compile_custom(&many).0.len(), MAX_REDACT_PATTERNS);
     }
 

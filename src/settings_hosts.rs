@@ -42,6 +42,8 @@ const LIST_USER_WIDTH: f32 = 150.0;
 /// Room for "→ not live" / "→ nicht live" after the pattern tester.
 const VERDICT_WIDTH: f32 = 100.0;
 const COMMANDS_HEIGHT: f32 = 140.0;
+/// The editor of the own redaction patterns (evidence log).
+const REDACT_PATTERNS_HEIGHT: f32 = 90.0;
 const LIST_HOSTS_HEIGHT: f32 = 110.0;
 /// The editor of the host notes.
 const NOTES_HEIGHT: f32 = 110.0;
@@ -58,6 +60,8 @@ pub enum Msg {
     FolderInput(String),
     /// Text typed into the field of the host patterns that start the evidence log by themselves.
     AutoHostsInput(String),
+    /// An edit in the own redaction patterns of the evidence log.
+    RedactPatterns(text_editor::Action),
     SampleInput(String),
     Commands(text_editor::Action),
     ResetCommands,
@@ -205,6 +209,53 @@ fn commands_text(commands: &[String]) -> String {
     commands.join("\n")
 }
 
+/// The own redaction patterns of the editor text, one per line (blank lines skipped), and
+/// the lines (numbered from 1) with what is wrong with them. Patterns the config file would
+/// refuse are left out; those that do not compile are kept (the redaction skips them) and
+/// reported too.
+pub fn redact_patterns_from_text(text: &str) -> (Vec<String>, Vec<(usize, String)>) {
+    let mut patterns = Vec::new();
+    let mut problems = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let number = index + 1;
+        if !config::redact_pattern_ok(line) {
+            let problem = if line.chars().count() > crate::rules::MAX_PATTERN_CHARS {
+                tr("The pattern is too long (at most 512 characters).")
+            } else {
+                tr("The pattern contains invisible characters.")
+            };
+            problems.push((number, problem.to_owned()));
+            continue;
+        }
+        if let Err(err) = crate::rules::pattern::compile(line, true, false) {
+            problems.push((number, pattern_problem(&err)));
+        }
+        patterns.push(line.to_owned());
+    }
+    (patterns, problems)
+}
+
+/// What is wrong with a pattern, as the rules editor says it.
+fn pattern_problem(err: &crate::rules::pattern::PatternError) -> String {
+    use crate::rules::pattern::PatternError;
+    let invalid = |detail: &str| {
+        fill(
+            tr("The regular expression is not valid: {error}"),
+            &[("error", detail)],
+        )
+    };
+    match err {
+        PatternError::Invalid(detail) => invalid(detail),
+        // Blank lines are skipped before.
+        PatternError::Empty => invalid(""),
+        PatternError::TooLong => tr("The pattern is too long (at most 512 characters).").to_owned(),
+        PatternError::TooComplex => tr("The regular expression is too complex.").to_owned(),
+    }
+}
+
 /// Hosts per tab typed by the user: a whole number within the allowed range.
 pub fn parse_per_tab(text: &str) -> Option<u32> {
     let count: u32 = text.trim().parse().ok()?;
@@ -237,6 +288,11 @@ pub struct State {
     /// setting is shown); applied like the folder.
     pub auto_hosts: Option<String>,
     auto_hosts_edited: bool,
+    /// The editor of the own redaction patterns, parsed after every change of its text (see
+    /// `redact_patterns_from_text`); applied like the commands.
+    pub redact_patterns: text_editor::Content,
+    redact_parsed: (Vec<String>, Vec<(usize, String)>),
+    redact_patterns_edited: bool,
     /// Which of the pending texts were edited (the others are not read: their fields may never have been shown).
     pattern_edited: bool,
     commands_edited: bool,
@@ -295,6 +351,9 @@ impl State {
             default_folder: String::new(),
             auto_hosts: None,
             auto_hosts_edited: false,
+            redact_patterns: text_editor::Content::new(),
+            redact_parsed: (Vec::new(), Vec::new()),
+            redact_patterns_edited: false,
             pattern_edited: false,
             commands_edited: false,
             folder_edited: false,
@@ -327,6 +386,12 @@ impl State {
         self.commands_default = self.commands_parsed.0 == config::default_confirm_commands();
     }
 
+    /// Shows `patterns` in the editor of the own redaction patterns.
+    fn show_redact_patterns(&mut self, patterns: &[String]) {
+        self.redact_patterns = text_editor::Content::with_text(&patterns.join("\n"));
+        self.redact_parsed = redact_patterns_from_text(&self.redact_patterns.text());
+    }
+
     /// `hosts.toml` (`None` in tests).
     pub fn lists_path(&self) -> Option<&Path> {
         self.lists_path.as_deref()
@@ -344,6 +409,8 @@ impl State {
         self.folder = None;
         self.auto_hosts_edited = false;
         self.auto_hosts = None;
+        self.redact_patterns_edited = false;
+        self.show_redact_patterns(&settings.recording.redact_patterns);
         self.pattern = settings.broadcast.live_pattern.clone();
         self.commands =
             text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
@@ -389,6 +456,11 @@ impl State {
         }
         self.folder = None;
         self.auto_hosts = None;
+        if redact_patterns_from_text(&self.redact_patterns.text()).0
+            != settings.recording.redact_patterns
+        {
+            self.show_redact_patterns(&settings.recording.redact_patterns);
+        }
         self.pattern = settings.broadcast.live_pattern.clone();
         if commands_from_text(&self.commands.text()).0 != settings.broadcast.confirm_commands {
             self.commands = text_editor::Content::with_text(&commands_text(
@@ -436,10 +508,21 @@ impl State {
         {
             settings = Change::RecordingAutoHosts(hosts.to_owned()).applied_to(&settings);
         }
+        if self.redact_patterns_edited {
+            let (patterns, _) = redact_patterns_from_text(&self.redact_patterns.text());
+            settings = Change::RecordingRedactPatterns(
+                patterns
+                    .into_iter()
+                    .take(crate::evidence::redact::MAX_REDACT_PATTERNS)
+                    .collect(),
+            )
+            .applied_to(&settings);
+        }
         self.pattern_edited = false;
         self.commands_edited = false;
         self.folder_edited = false;
         self.auto_hosts_edited = false;
+        self.redact_patterns_edited = false;
         (settings != *current).then_some(settings)
     }
 
@@ -476,6 +559,16 @@ impl State {
             }
             Msg::SampleInput(text) => {
                 self.sample = text;
+                None
+            }
+            Msg::RedactPatterns(action) => {
+                let edit = action.is_edit();
+                self.redact_patterns.perform(action);
+                if edit {
+                    self.redact_parsed = redact_patterns_from_text(&self.redact_patterns.text());
+                    self.redact_patterns_edited = true;
+                    self.save.touch();
+                }
                 None
             }
             Msg::Commands(action) => {
@@ -1002,7 +1095,53 @@ pub(crate) fn recording_rows<'a>(
         ),
     ));
     rows.extend(auto_hosts_rows(state, settings));
+    rows.push(redaction_rows(state, settings));
     rows
+}
+
+/// What exports and "Copy block as evidence" redact by default, and the own patterns.
+fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
+    let mut list = column![
+        text(tr("Redact by default")).size(dim::font_ui()),
+        muted(tr("Ticked in the export and used by “Copy block as evidence”.").to_owned()),
+    ]
+    .spacing(dim::space_s());
+    for category in Category::ALL {
+        let on = settings.recording.redact.contains(&category);
+        list = list.push(
+            row![
+                switch(on, move |on| Change::RecordingRedact(category, on)),
+                text(tr(category.label())).size(dim::font_ui()),
+            ]
+            .spacing(dim::space_m())
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    list = list.push(text(tr("Own patterns")).size(dim::font_ui()));
+    list = list.push(muted(
+        tr("One regular expression per line (no look-around, no backreferences).").to_owned(),
+    ));
+    list = list.push(text_area(
+        "recording-redact-patterns",
+        &state.redact_patterns,
+        None,
+        REDACT_PATTERNS_HEIGHT,
+        |action| msg(Msg::RedactPatterns(action)),
+    ));
+    let (patterns, problems) = &state.redact_parsed;
+    for (line, problem) in problems {
+        list = list.push(error_hint(fill(
+            tr("Line {line}: {error}"),
+            &[("line", &line.to_string()), ("error", problem)],
+        )));
+    }
+    if patterns.len() > MAX_REDACT_PATTERNS {
+        list = list.push(error_hint(
+            tr("Only the first 16 patterns are used.").to_owned(),
+        ));
+    }
+    container(list).padding([dim::space_l(), 0.0]).into()
 }
 
 /// The host patterns for which the evidence log starts by itself; the system policy can hold
@@ -1776,6 +1915,62 @@ mod tests {
         // Opening the page again shows the setting.
         state.open(&applied);
         assert_eq!(state.auto_hosts, None);
+    }
+
+    #[test]
+    fn own_redaction_patterns_are_checked_and_applied_once() {
+        let long = "x".repeat(crate::rules::MAX_PATTERN_CHARS + 1);
+        let (patterns, problems) =
+            redact_patterns_from_text(&format!("ticket-[0-9]+\n\n(\n{long}\na\u{200B}b\n"));
+        assert_eq!(patterns, ["ticket-[0-9]+", "("]);
+        let lines: Vec<usize> = problems.iter().map(|(line, _)| *line).collect();
+        assert_eq!(lines, [3, 4, 5]);
+        assert!(problems[0]
+            .1
+            .starts_with("The regular expression is not valid: "));
+        assert_eq!(
+            problems[1].1,
+            "The pattern is too long (at most 512 characters)."
+        );
+        assert_eq!(problems[2].1, "The pattern contains invisible characters.");
+
+        let settings = Settings::default();
+        let mut state = State::with_paths(None, None);
+        state.open(&settings);
+        let edit = |edit| Msg::RedactPatterns(text_editor::Action::Edit(edit));
+        let _ = state.update(
+            Msg::RedactPatterns(text_editor::Action::SelectAll),
+            &settings,
+        );
+        let _ = state.update(
+            edit(text_editor::Edit::Paste(std::sync::Arc::new(
+                "ticket-[0-9]+\ncustomer [0-9]{6}".to_owned(),
+            ))),
+            &settings,
+        );
+        let applied = state.flush(&settings).expect("the patterns are applied");
+        assert_eq!(
+            applied.recording.redact_patterns,
+            ["ticket-[0-9]+", "customer [0-9]{6}"]
+        );
+        assert_eq!(state.flush(&applied), None, "once");
+        // The page shows a change from outside, and the stored patterns when it opens.
+        let mut outside = applied.clone();
+        outside.recording.redact_patterns = vec!["x".into()];
+        state.settings_reloaded(&outside);
+        assert_eq!(state.redact_patterns.text().trim_end(), "x");
+        state.open(&applied);
+        assert!(state
+            .redact_patterns
+            .text()
+            .starts_with("ticket-[0-9]+\ncustomer"));
+        // Every category has its German label.
+        for category in crate::evidence::redact::Category::ALL {
+            assert!(
+                crate::i18n::tests::has_german(category.label()),
+                "{category:?}"
+            );
+        }
     }
 
     #[test]
