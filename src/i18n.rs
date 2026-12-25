@@ -379,18 +379,88 @@ pub(crate) mod tests {
         joined
     }
 
-    /// Asserts that every text `source` passes to `tr()` as a literal has a German entry.
+    /// Asserts that every text `source` passes to `tr()` as a literal has a German entry, and
+    /// so has every English title passed as a literal to the palette's `bilingual_entry` (its
+    /// third argument), which hands it to `tr_in` for both languages.
     pub(crate) fn assert_translated(source: &str) {
         let source = join_call_lines(source);
-        for part in source.split("tr(\"").skip(1) {
-            let key = &part[..part.find('"').expect("closing quote")];
+        let literals = source
+            .split("tr(\"")
+            .skip(1)
+            .map(|part| &part[..part.find('"').expect("closing quote")]);
+        for key in literals.chain(literal_arguments(&source, "bilingual_entry(", 2)) {
             assert!(has_german(key), "missing German text: {key}");
         }
+    }
+
+    /// The string literals passed as argument `index` (counted from 0) of the calls of `call`
+    /// (the function name with its `(`) in `source`; arguments that are no literal are skipped.
+    /// Commas inside nested brackets and string literals do not count.
+    fn literal_arguments<'a>(source: &'a str, call: &str, index: usize) -> Vec<&'a str> {
+        let mut found = Vec::new();
+        for (at, _) in source.match_indices(call) {
+            let args = &source[at + call.len()..];
+            let (mut depth, mut commas, mut quoted) = (0usize, 0, false);
+            for (i, byte) in args.bytes().enumerate() {
+                match byte {
+                    b'"' if quoted => quoted = false,
+                    _ if quoted => {}
+                    b'"' if depth == 0 && commas == index => {
+                        let rest = &args[i + 1..];
+                        found.push(&rest[..rest.find('"').expect("closing quote")]);
+                        break;
+                    }
+                    b'"' => quoted = true,
+                    b'(' | b'[' | b'{' => depth += 1,
+                    b')' | b']' | b'}' if depth == 0 => break,
+                    b')' | b']' | b'}' => depth -= 1,
+                    b',' if depth == 0 => {
+                        commas += 1;
+                        if commas > index {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found
     }
 
     #[test]
     fn the_source_scan_reads_calls_broken_after_the_parenthesis() {
         assert_translated("let a = tr(\"Close tab\");\nlet b = tr(\n    \"Close tab\",\n);");
+    }
+
+    #[test]
+    fn the_source_scan_reads_the_english_titles_of_palette_entries() {
+        let source = "out.push(bilingual_entry(\n    format!(\"layout:{}\", a.b),\n    \
+                      Kind::Layout,\n    \"Open layout: {name}\",\n    Some((\"name\", &x)),\n));\n\
+                      out.push(bilingual_entry(id, Kind::Info, english, None));\n\
+                      fn bilingual_entry(\n    id: String,\n    kind: Kind,\n    english: &str,\n)";
+        assert_eq!(
+            literal_arguments(&join_call_lines(source), "bilingual_entry(", 2),
+            ["Open layout: {name}"]
+        );
+        assert_translated(source);
+        // The titles of the palette are among those checked.
+        let palette = join_call_lines(include_str!("palette_entries.rs"));
+        let titles = literal_arguments(&palette, "bilingual_entry(", 2);
+        for title in [
+            "Open layout: {name}",
+            "Open host list: {name}",
+            "What's new",
+        ] {
+            assert!(titles.contains(&title), "{title}: {titles:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "missing German text: No such title")]
+    fn the_source_scan_reports_a_missing_palette_title() {
+        assert_translated(
+            "bilingual_entry(\n    \"x\".to_owned(),\n    Kind::Info,\n    \"No such title\",\n)",
+        );
     }
 
     #[test]
