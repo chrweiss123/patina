@@ -610,10 +610,11 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     }
 }
 
-/// A key name from the file for a message (bare keys only contain safe characters; the length is capped).
+/// A key name from the file for a message (bare keys only contain safe characters; quoted ones
+/// lose control characters and those that reorder or hide text; the length is capped).
 fn shown(key: &str) -> String {
     key.chars()
-        .filter(|c| !c.is_control())
+        .filter(|&c| !crate::cleantext::is_hidden(c))
         .take(MAX_NAME_CHARS)
         .collect()
 }
@@ -646,10 +647,16 @@ fn read_theme(path: &Path) -> Result<String, Kind> {
     String::from_utf8(bytes).map_err(|_| Kind::NotUtf8)
 }
 
-/// A file name for a message: printable characters only.
+/// A file name for a message: control characters and those that reorder or hide text become '?'.
 fn shown_file(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if crate::cleantext::is_hidden(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .take(MAX_NAME_CHARS + 8)
         .collect()
 }
@@ -759,11 +766,16 @@ pub fn load_dir(dir: &Path) -> Loaded {
             fail(&mut loaded, problems);
             continue;
         };
-        if !ids.insert(def.id.clone()) || !names.insert(def.name.to_lowercase()) {
+        // Both checked before either is taken: a file rejected for its name must not keep its
+        // id from a later file (`Dark.toml` and `dark.toml` share `custom:dark`).
+        let lower = def.name.to_lowercase();
+        if ids.contains(&def.id) || names.contains(&lower) {
             problems.push(Kind::DuplicateName);
             fail(&mut loaded, problems);
             continue;
         }
+        ids.insert(def.id.clone());
+        names.insert(lower);
         match schemes::intern(def) {
             Some(scheme) => loaded.schemes.push(scheme),
             None => problems.push(Kind::TooManyChanges),
@@ -1345,6 +1357,62 @@ mod tests {
         // None of them is a usable scheme (the file name must be plain ASCII), each one is reported, nothing panics.
         assert!(loaded.schemes.is_empty());
         assert_eq!(loaded.notices.len(), 3, "{:?}", loaded.notices);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Key and file names from a theme file reach a notice without characters that reorder or
+    /// hide text (a quoted key or a file name may hold them).
+    #[test]
+    fn notice_names_lose_bidi_and_invisible_characters() {
+        assert_eq!(shown("a\u{202E}b\u{2066}c\u{200B}d\u{1}e\u{FEFF}"), "abcde");
+        assert_eq!(shown_file("x\u{202E}y\u{7}.toml"), "x?y?.toml");
+        let parsed = parse(
+            "spoof",
+            "name = \"Spoof\"\n[colors]\n\"\u{202E}evil\u{2069}\" = \"#000000\"\n",
+        );
+        let unknown: Vec<&Kind> = parsed
+            .problems
+            .iter()
+            .filter(|p| matches!(p, Kind::UnknownKey(_)))
+            .collect();
+        assert_eq!(
+            unknown,
+            [&Kind::UnknownKey("evil".into())],
+            "{:?}",
+            parsed.problems
+        );
+
+        let dir = temp_dir("bidi-name");
+        fs::write(dir.join("a\u{202E}b.toml"), "name = \"Bidi\"\n").unwrap();
+        let loaded = load_dir(&dir);
+        assert!(loaded.schemes.is_empty());
+        assert_eq!(loaded.notices.len(), 1, "{:?}", loaded.notices);
+        assert!(
+            loaded.notices[0].contains("a?b.toml")
+                && !loaded.notices[0].chars().any(crate::cleantext::is_hidden),
+            "{:?}",
+            loaded.notices
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file rejected for its name must not keep its id: `Dark.toml` (a built-in's name) and
+    /// `dark.toml` share the id `custom:dark`, and the second one is still loaded.
+    #[test]
+    fn a_file_rejected_for_its_name_does_not_block_its_id() {
+        let dir = temp_dir("case-ids");
+        fs::write(dir.join("Dark.toml"), "name = \"Patina Dark\"\n").unwrap();
+        fs::write(dir.join("dark.toml"), "name = \"Case Dark\"\n").unwrap();
+        let loaded = load_dir(&dir);
+        let names: Vec<&str> = loaded.schemes.iter().map(|s| s.name()).collect();
+        assert_eq!(names, ["Case Dark"], "{:?}", loaded.notices);
+        assert_eq!(loaded.schemes[0].id(), "custom:dark");
+        assert_eq!(loaded.notices.len(), 1, "{:?}", loaded.notices);
+        assert!(
+            loaded.notices[0].contains("Dark.toml"),
+            "{:?}",
+            loaded.notices
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

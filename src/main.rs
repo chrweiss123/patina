@@ -3891,7 +3891,7 @@ impl App {
                 .cloned()
                 .unwrap_or_else(|| tr("local").to_owned()),
             target,
-            lists: saved_host_lists(),
+            lists: hosts::lists::saved(),
         }
     }
 
@@ -6106,16 +6106,9 @@ fn color_answer(
     format(colors::rgb_for_index_in(palette, index, overrides))
 }
 
-/// The saved host lists (an unreadable file: none).
-fn saved_host_lists() -> Vec<hosts::lists::HostList> {
-    hosts::lists::default_path()
-        .and_then(|path| hosts::lists::load(&path).ok())
-        .unwrap_or_default()
-}
-
 /// Names of the saved host lists (an unreadable file: none).
 fn saved_list_names() -> Vec<String> {
-    saved_host_lists()
+    hosts::lists::saved()
         .into_iter()
         .map(|list| list.name)
         .collect()
@@ -6143,7 +6136,7 @@ impl App {
     /// hosts are only opened when the user presses "Open"; a list that is gone or
     /// unreadable opens the empty dialog.
     fn open_host_dialog_with_list(&mut self, name: &str) -> Task<Message> {
-        let list = saved_host_lists()
+        let list = hosts::lists::saved()
             .into_iter()
             .find(|list| list.name == name);
         let Some(list) = list else {
@@ -7209,14 +7202,13 @@ impl App {
         let pattern = self.settings.broadcast.live_pattern.clone();
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
-            let maximised = tab.panes.maximized();
-            for (handle, pane) in tab.panes.iter_mut() {
+            for (maximised, pane) in tab.panes_mut_flagged() {
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
                 let live = guard::is_live(host, &pattern);
                 if live != pane.live {
-                    pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.live = live);
+                    pane.change_strip(maximised, metrics, |pane| pane.live = live);
                 }
             }
         }
@@ -7266,12 +7258,18 @@ impl App {
             return Task::none();
         }
         // Cleaned first: the live-host guard and the confirmation see what is really sent.
-        // Snippets are the user's own text and stay as they are.
+        // Snippets are the user's own text and are not cleaned; the control characters a
+        // paste never sends (`keys::prepare_paste`) go from both, so a hidden one inside a
+        // command name ("r\u{1}m") cannot get it past the guard.
         let text = if snippet.is_none() {
             self.clean_pasted(text)
         } else {
             text
         };
+        let text: String = text
+            .chars()
+            .filter(|&c| !keys::dropped_from_paste(c))
+            .collect();
         let origin = match snippet {
             Some(enter) => Origin::Snippet(source, enter),
             None => Origin::Paste(source),
@@ -7846,7 +7844,7 @@ impl App {
                 active: index == self.w.active,
             })
             .collect();
-        let host_lists = saved_host_lists();
+        let host_lists = hosts::lists::saved();
         let plugin_snippets = self.plugin_snippets();
         // The panes a snippet would reach, looked at once (not once per snippet), and only if
         // a snippet has a scope.
@@ -8377,7 +8375,7 @@ impl App {
         // Meant for other panes: asked first (the panes are looked at again, they may have changed).
         if !snippet.scope.is_everywhere() {
             let reached = self.snippet_targets();
-            let host_lists = saved_host_lists();
+            let host_lists = hosts::lists::saved();
             let misses = Self::scope_misses(&snippet.scope, &reached, &host_lists);
             if !misses.is_empty() {
                 self.w.menu = None;
@@ -9571,7 +9569,7 @@ mod tests {
     use super::*;
     use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
-    use crate::test_env::app;
+    use crate::test_env::{app, app_with_config};
 
     use crate::test_env::key_press as press;
 
@@ -11101,13 +11099,6 @@ mod tests {
     }
 
     /// An app whose settings live in a fresh temporary config file.
-    fn app_with_config(dir: &std::path::Path) -> App {
-        let shell = crate::test_env::shell();
-        let path = dir.join("patina").join("config.toml");
-        let report = config::load_from(&path);
-        App::build(Some(shell), Some(path), report, None, true).0
-    }
-
     fn temp_dir(name: &str) -> crate::test_dir::TempDir {
         crate::test_dir::TempDir::sub(name)
     }
@@ -14351,6 +14342,20 @@ mod tests {
         ctrl_enter(&mut app);
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &[id], "pp-8"));
+
+        // A control character inside the command name is dropped before the guard looks
+        // (the delivery drops it too, so the shell would run `rm`).
+        for hidden in ['\u{1}', '\u{7f}', '\u{85}', '\u{1b}'] {
+            let text = format!("r{hidden}m -rf /tmp/patina-guard-none\n");
+            let _ = app.update(Message::Paste(Some(text)));
+            let pending = app.w.pending_run.clone().expect("asks first");
+            assert_eq!(
+                pending.warning.line, "rm -rf /tmp/patina-guard-none",
+                "{hidden:?}"
+            );
+            let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+            assert!(app.w.pending_run.is_none());
+        }
 
         // Into a broadcast: one dialog covers the multi-line paste and the live host.
         let mut app = app_with_group(2, true);
