@@ -590,7 +590,8 @@ mod tests {
         framer.mark(Mark::PromptEnd, None, T0, &mut out);
         framer.data(b"uptime", T0, &mut out);
         framer.mark(Mark::OutputStart, None, T0, &mut out);
-        assert_eq!(texts(&out), ["$ uptime"]);
+        // The command before never got its `D`: it ends at the next prompt.
+        assert_eq!(texts(&out), ["= - 0", "$ uptime"]);
     }
 
     #[test]
@@ -756,7 +757,8 @@ mod tests {
         );
         framer.data(b"late\r\n", T0 - 1000, &mut out);
         assert_eq!(texts(&out), ["@ host db-1", "| late"]);
-        assert_eq!(out[1].at(), T0 + 50);
+        // The second context changed nothing, but its time counts.
+        assert_eq!(out[1].at(), T0 + 60);
     }
 
     #[test]

@@ -1722,10 +1722,10 @@ mod tests {
             shortcut(&entries, Action::NewTab).as_deref(),
             Some("Ctrl+Alt+N")
         );
-        // Entries of other kinds have no shortcut.
+        // Entries of other kinds have no shortcut (but the evidence log's start and stop).
         assert!(entries
             .iter()
-            .filter(|entry| entry.kind != Kind::Action)
+            .filter(|entry| !matches!(entry.kind, Kind::Action | Kind::Recording))
             .all(|entry| entry.shortcut.is_none()));
     }
 
