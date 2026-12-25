@@ -51,6 +51,8 @@ pub enum Message {
     ToggleBookmark(PaneId, Option<i32>),
     /// "SSH tunnels…": the list of the tunnels (over the pane's host, if it has any).
     Tunnels(PaneId),
+    /// "Plugin commands…": the palette with only the commands of the running plugins.
+    PluginCommands,
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -81,6 +83,22 @@ pub enum BlockOp {
     RunAgain,
     /// A new rule prefilled from the block (Settings → Rules).
     CreateRule,
+}
+
+impl BlockOp {
+    /// Its id in [`ENTRIES`] (and in `[menu] hidden`).
+    pub fn id(self) -> &'static str {
+        match self {
+            BlockOp::CopyCommand => "block.copy_command",
+            BlockOp::CopyOutput => "block.copy_output",
+            BlockOp::SelectOutput => "block.select_output",
+            BlockOp::CopyBlock => "block.copy_block",
+            BlockOp::CopyMarkdown => "block.copy_markdown",
+            BlockOp::SaveOutput => "block.save_output",
+            BlockOp::RunAgain => "block.run_again",
+            BlockOp::CreateRule => "block.create_rule",
+        }
+    }
 }
 
 /// The copy entries the extras add (see `extras.rs`).
@@ -139,6 +157,372 @@ pub struct State {
     pub scrollback: Option<Scrollback>,
     /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
     pub tunnels: Option<PaneId>,
+    /// What is set up, for the entries left out without it.
+    pub setup: Setup,
+    /// The entries the user hid (Settings → Extras → Context menu).
+    pub hidden: Hidden,
+}
+
+impl State {
+    /// A menu at `position` with nothing but the regular entries (all flags off, nothing
+    /// hidden). Callers fill in the rest with struct update syntax: `State { …, ..State::at(p) }`.
+    pub fn at(position: Point) -> State {
+        State {
+            position,
+            can_copy: false,
+            broadcast: None,
+            recording: None,
+            block: None,
+            block_only: false,
+            copy_extras: None,
+            rerun: false,
+            block_output: false,
+            scrollback: None,
+            tunnels: None,
+            setup: Setup::default(),
+            hidden: Hidden::NONE,
+        }
+    }
+}
+
+/// What is set up, for the entries left out without it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    /// No own snippet and none from a plugin: "Snippets…" is left out.
+    pub no_snippets: bool,
+    /// No rule: "Create rule from this block" is left out.
+    pub no_rules: bool,
+    /// A running plugin offers palette commands: "Plugin commands…" is offered.
+    pub plugin_commands: bool,
+}
+
+/// Which menu an entry belongs to (the settings list groups by it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The context menu of a pane.
+    Pane,
+    /// The entries of a command block (in the pane menu over a block, and in the menu of its
+    /// exit marker).
+    Block,
+}
+
+/// How a hidden entry is still reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elsewhere {
+    /// Its keymap action: the shortcut (and the palette, where the palette offers it).
+    Shortcut(Action),
+    /// A palette entry with this id, or every id starting with it when it ends in ':'.
+    Palette(&'static str),
+}
+
+/// One entry of the context menus, for hiding it and for the list in the settings.
+#[allow(
+    dead_code,
+    reason = "label, place, elsewhere and only are read by the list in Settings → Extras"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryDef {
+    /// Stable id stored in `[menu] hidden`: regular entries use `Action::id()`, block entries
+    /// "block.<op>".
+    pub id: &'static str,
+    /// The English label in the settings list (a `tr()` key); a neutral one for an entry whose
+    /// label flips.
+    pub label: &'static str,
+    pub place: Place,
+    pub elsewhere: Elsewhere,
+    /// When it is left out automatically (an English `tr()` key, shown under the tick), if ever.
+    pub only: Option<&'static str>,
+    /// False only for "Settings": the menu always leads back to the settings.
+    pub hideable: bool,
+}
+
+/// A line of [`ENTRIES`].
+const fn def(
+    id: &'static str,
+    label: &'static str,
+    place: Place,
+    elsewhere: Elsewhere,
+    only: Option<&'static str>,
+) -> EntryDef {
+    EntryDef {
+        id,
+        label,
+        place,
+        elsewhere,
+        only,
+        hideable: true,
+    }
+}
+
+/// Every entry of the pane menu and the command block menu, in menu order.
+///
+/// A new entry plugs in with:
+/// 1. one line here (id, English label, place, the other way to it, when it is left out);
+/// 2. one arm in [`extra_id`] (or in [`BlockOp::id`] for a new `BlockOp`);
+/// 3. its own [`Message`] variant and its condition in [`extras`], and if needed one `State`
+///    field (default off) filled in by one line in `App::finish_menu` (menu_app.rs);
+/// 4. the German label in its catalog.
+///
+/// Hiding, the settings list, the keyboard highlight, the separators and the test that every
+/// hidden entry stays reachable then cover it with no further change.
+pub const ENTRIES: &[EntryDef] = &[
+    def(
+        "copy",
+        "Copy",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::Copy),
+        None,
+    ),
+    def(
+        "paste",
+        "Paste",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::Paste),
+        None,
+    ),
+    def(
+        "select_all",
+        "Select all",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::SelectAll),
+        None,
+    ),
+    def(
+        "search",
+        "Search",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::Search),
+        None,
+    ),
+    def(
+        "split_below",
+        "Split below",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::SplitBelow),
+        None,
+    ),
+    def(
+        "split_beside",
+        "Split beside",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::SplitBeside),
+        None,
+    ),
+    def(
+        "rename_pane",
+        "Rename pane",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::RenamePane),
+        None,
+    ),
+    def(
+        "close_pane",
+        "Close pane",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ClosePane),
+        None,
+    ),
+    def(
+        "open_host_list",
+        "Open host list…",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::OpenHostList),
+        None,
+    ),
+    def(
+        "open_snippets",
+        "Snippets…",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::OpenSnippets),
+        Some("Only with snippets"),
+    ),
+    EntryDef {
+        id: "open_settings",
+        label: "Settings",
+        place: Place::Pane,
+        elsewhere: Elsewhere::Shortcut(Action::OpenSettings),
+        only: None,
+        hideable: false,
+    },
+    def(
+        "copy_markdown",
+        "Copy selection as Markdown",
+        Place::Pane,
+        Elsewhere::Palette("copy:markdown"),
+        Some("Only when “Copy as Markdown” is on (Extras)"),
+    ),
+    def(
+        "broadcast_pane",
+        "Exclude from or include in broadcast",
+        Place::Pane,
+        Elsewhere::Palette("broadcast:pane"),
+        Some("Only during a broadcast"),
+    ),
+    def(
+        "recording",
+        "Start or stop recording",
+        Place::Pane,
+        Elsewhere::Palette("recording:toggle"),
+        None,
+    ),
+    def(
+        "scrollback_save",
+        "Save scrollback to a file",
+        Place::Pane,
+        Elsewhere::Palette("scrollback:save"),
+        None,
+    ),
+    def(
+        "scrollback_view",
+        "Open scrollback in a new pane",
+        Place::Pane,
+        Elsewhere::Palette("scrollback:view"),
+        None,
+    ),
+    def(
+        "bookmark",
+        "Toggle bookmark",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ToggleBookmark),
+        None,
+    ),
+    def(
+        "tunnels",
+        "SSH tunnels…",
+        Place::Pane,
+        Elsewhere::Palette("tunnels"),
+        Some("Only with SSH tunnels set up"),
+    ),
+    def(
+        "plugin_commands",
+        "Plugin commands…",
+        Place::Pane,
+        Elsewhere::Palette("plugin:"),
+        Some("Only while a plugin offers commands"),
+    ),
+    def(
+        "block.copy_command",
+        "Copy command",
+        Place::Block,
+        Elsewhere::Palette("block:copy_command"),
+        None,
+    ),
+    def(
+        "block.copy_output",
+        "Copy output",
+        Place::Block,
+        Elsewhere::Palette("block:copy_output"),
+        None,
+    ),
+    def(
+        "block.copy_block",
+        "Copy command and output",
+        Place::Block,
+        Elsewhere::Palette("block:copy_block"),
+        Some("Only when “Copy without prompts” is on (Extras)"),
+    ),
+    def(
+        "block.copy_markdown",
+        "Copy as Markdown",
+        Place::Block,
+        Elsewhere::Palette("block:copy_markdown"),
+        None,
+    ),
+    def(
+        "block.select_output",
+        "Select output",
+        Place::Block,
+        Elsewhere::Palette("block:select_output"),
+        None,
+    ),
+    def(
+        "block.save_output",
+        "Save output to file",
+        Place::Block,
+        Elsewhere::Palette("block:save_output"),
+        None,
+    ),
+    def(
+        "block.run_again",
+        "Run again",
+        Place::Block,
+        Elsewhere::Palette("block:run_again"),
+        None,
+    ),
+    def(
+        "block.create_rule",
+        "Create rule from this block",
+        Place::Block,
+        Elsewhere::Palette("block:create_rule"),
+        Some("Only with rules"),
+    ),
+];
+
+/// The most entries [`Hidden`] can hold (one bit each).
+pub const MAX_ENTRIES: usize = 64;
+
+/// The entries the user hid, as bits over [`ENTRIES`] (Copy, so `State` stays Copy).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hidden(u64);
+
+impl Hidden {
+    pub const NONE: Hidden = Hidden(0);
+
+    /// Known hideable ids set their bit; unknown ids and "open_settings" are ignored.
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Hidden {
+        let mut bits = 0u64;
+        for id in ids {
+            if let Some(index) = ENTRIES
+                .iter()
+                .take(MAX_ENTRIES)
+                .position(|entry| entry.hideable && entry.id == id)
+            {
+                bits |= 1u64 << index;
+            }
+        }
+        Hidden(bits)
+    }
+
+    /// Whether the entry `id` is hidden.
+    pub fn hides(self, id: &str) -> bool {
+        ENTRIES
+            .iter()
+            .take(MAX_ENTRIES)
+            .position(|entry| entry.id == id)
+            .is_some_and(|index| self.0 & (1u64 << index) != 0)
+    }
+}
+
+/// The [`ENTRIES`] id of an extra's message (`None`: Close and Choose; a chosen action's id
+/// is the action's).
+pub fn extra_id(message: &Message) -> Option<&'static str> {
+    match message {
+        Message::Close | Message::Choose(_) => None,
+        Message::ToggleBroadcastPane(_) => Some("broadcast_pane"),
+        Message::ToggleRecording(_) => Some("recording"),
+        Message::Block(op, _) => Some(op.id()),
+        Message::CopyMarkdown(_) => Some("copy_markdown"),
+        Message::SaveScrollback(_) => Some("scrollback_save"),
+        Message::ViewScrollback(_) => Some("scrollback_view"),
+        Message::ToggleBookmark(..) => Some("bookmark"),
+        Message::Tunnels(_) => Some("tunnels"),
+        Message::PluginCommands => Some("plugin_commands"),
+    }
+}
+
+/// Removes leading, trailing and doubled separators.
+fn tidy(items: Vec<Item>) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+    for item in items {
+        if item == Item::Separator && matches!(out.last(), None | Some(Item::Separator)) {
+            continue;
+        }
+        out.push(item);
+    }
+    if out.last() == Some(&Item::Separator) {
+        out.pop();
+    }
+    out
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
@@ -187,7 +571,7 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 "Create rule from this block",
                 Glyph::Rule,
                 BlockOp::CreateRule,
-                true,
+                !state.setup.no_rules,
             ),
         ] {
             if shown {
@@ -260,16 +644,34 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::Tunnels(pane),
         });
     }
+    if state.setup.plugin_commands && !state.block_only {
+        extras.push(Extra {
+            label: "Plugin commands…",
+            glyph: Glyph::Bolt,
+            message: Message::PluginCommands,
+        });
+    }
+    extras.retain(|extra| !extra_id(&extra.message).is_some_and(|id| state.hidden.hides(id)));
     extras
 }
 
-/// The regular entries of the menu (none in the menu of a block's exit marker).
+/// The regular entries of the menu (none in the menu of a block's exit marker), without the
+/// hidden ones and "Snippets…" while there are none.
 fn state_items(state: &State, keymap: &Keymap) -> Vec<Item> {
     if state.block_only {
-        Vec::new()
-    } else {
-        items(state.can_copy, keymap)
+        return Vec::new();
     }
+    let shown = items(state.can_copy, keymap)
+        .into_iter()
+        .filter(|item| match item {
+            Item::Entry(entry) => {
+                !(state.hidden.hides(entry.action.id())
+                    || (entry.action == Action::OpenSnippets && state.setup.no_snippets))
+            }
+            Item::Separator => true,
+        })
+        .collect();
+    tidy(shown)
 }
 
 /// Height of the extra entries including the separator before them (if entries come before).
@@ -614,17 +1016,8 @@ mod tests {
 
     fn state(can_copy: bool) -> State {
         State {
-            position: Point::new(0.0, 0.0),
             can_copy,
-            broadcast: None,
-            recording: None,
-            block: None,
-            block_only: false,
-            copy_extras: None,
-            rerun: false,
-            block_output: false,
-            tunnels: None,
-            scrollback: None,
+            ..State::at(Point::new(0.0, 0.0))
         }
     }
 
@@ -763,17 +1156,8 @@ mod tests {
     #[test]
     fn broadcast_entry_follows_the_pane_state() {
         let state = |broadcast| State {
-            position: Point::ORIGIN,
-            can_copy: false,
             broadcast,
-            recording: None,
-            block: None,
-            block_only: false,
-            copy_extras: None,
-            rerun: false,
-            block_output: false,
-            tunnels: None,
-            scrollback: None,
+            ..State::at(Point::ORIGIN)
         };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
@@ -797,17 +1181,9 @@ mod tests {
     #[test]
     fn recording_entry_starts_or_stops_and_comes_last() {
         let state = |recording, broadcast| State {
-            position: Point::ORIGIN,
-            can_copy: false,
             broadcast,
             recording,
-            block: None,
-            block_only: false,
-            copy_extras: None,
-            rerun: false,
-            block_output: false,
-            tunnels: None,
-            scrollback: None,
+            ..State::at(Point::ORIGIN)
         };
         assert!(
             extras(&state(None, None)).is_empty(),
@@ -847,17 +1223,10 @@ mod tests {
     fn block_entries_come_before_the_broadcast_entry() {
         let target = BlockRef { pane: 3, block: 11 };
         let state = State {
-            position: Point::ORIGIN,
-            can_copy: false,
             broadcast: Some((3, false)),
-            recording: None,
             block: Some(target),
-            block_only: false,
-            copy_extras: None,
-            rerun: false,
             block_output: true,
-            tunnels: None,
-            scrollback: None,
+            ..State::at(Point::ORIGIN)
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(
@@ -894,17 +1263,12 @@ mod tests {
     fn the_exit_marker_menu_has_only_the_block_entries() {
         let target = BlockRef { pane: 3, block: 11 };
         let state = State {
-            position: Point::ORIGIN,
             can_copy: true,
             broadcast: Some((3, false)),
-            recording: None,
             block: Some(target),
             block_only: true,
-            copy_extras: None,
-            rerun: false,
             block_output: true,
-            tunnels: None,
-            scrollback: None,
+            ..State::at(Point::ORIGIN)
         };
         assert!(state_items(&state, &Keymap::default()).is_empty());
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
@@ -1086,5 +1450,256 @@ mod tests {
             ),
             Point::new(0.0, 0.0)
         );
+    }
+
+    /// The labels of the regular entries and the extras, `-` for a separator.
+    fn shape(state: &State) -> Vec<String> {
+        let keymap = Keymap::default();
+        let mut shape: Vec<String> = state_items(state, &keymap)
+            .iter()
+            .map(|item| match item {
+                Item::Entry(entry) => entry.label.to_owned(),
+                Item::Separator => "-".to_owned(),
+            })
+            .collect();
+        shape.extend(extras(state).iter().map(|extra| extra.label.to_owned()));
+        shape
+    }
+
+    #[test]
+    fn the_entry_table_is_complete_and_well_formed() {
+        use crate::i18n::{tr_in, Lang};
+        assert!(ENTRIES.len() <= MAX_ENTRIES);
+        let mut seen = std::collections::HashSet::new();
+        for entry in ENTRIES {
+            assert!(seen.insert(entry.id), "duplicate id {}", entry.id);
+            assert!(crate::config::menu_id_ok(entry.id), "{}", entry.id);
+            assert_eq!(
+                entry.hideable,
+                entry.id != "open_settings",
+                "only Settings stays: {}",
+                entry.id
+            );
+            assert_ne!(tr_in(Lang::De, entry.label), entry.label, "{}", entry.id);
+            if let Some(only) = entry.only {
+                assert_ne!(tr_in(Lang::De, only), only, "{}", entry.id);
+            }
+            if entry.id.starts_with("block.") {
+                assert_eq!(entry.place, Place::Block, "{}", entry.id);
+            }
+        }
+        // Every regular entry has its line, under its action's id.
+        for item in items(true, &Keymap::default()) {
+            if let Item::Entry(entry) = item {
+                let def = ENTRIES
+                    .iter()
+                    .find(|def| def.id == entry.action.id())
+                    .expect("a line per regular entry");
+                assert_eq!(def.elsewhere, Elsewhere::Shortcut(entry.action));
+                assert_eq!(def.place, Place::Pane);
+            }
+        }
+        // Every block operation and every extra has its line.
+        let block = BlockRef { pane: 1, block: 2 };
+        let ops = [
+            BlockOp::CopyCommand,
+            BlockOp::CopyOutput,
+            BlockOp::SelectOutput,
+            BlockOp::CopyBlock,
+            BlockOp::CopyMarkdown,
+            BlockOp::SaveOutput,
+            BlockOp::RunAgain,
+            BlockOp::CreateRule,
+        ];
+        let mut messages: Vec<Message> = ops.iter().map(|op| Message::Block(*op, block)).collect();
+        messages.extend([
+            Message::ToggleBroadcastPane(1),
+            Message::ToggleRecording(1),
+            Message::CopyMarkdown(1),
+            Message::SaveScrollback(1),
+            Message::ViewScrollback(1),
+            Message::ToggleBookmark(1, None),
+            Message::Tunnels(1),
+            Message::PluginCommands,
+        ]);
+        for message in messages {
+            let id = extra_id(&message).expect("an id");
+            assert!(ENTRIES.iter().any(|def| def.id == id), "{id}");
+        }
+        assert_eq!(extra_id(&Message::Close), None);
+        assert_eq!(extra_id(&Message::Choose(Action::Copy)), None);
+    }
+
+    #[test]
+    fn hidden_ids_set_bits_for_known_hideable_entries_only() {
+        let hidden =
+            Hidden::from_ids(["split_below", "block.run_again", "no.such", "open_settings"]);
+        assert!(hidden.hides("split_below"));
+        assert!(hidden.hides("block.run_again"));
+        assert!(!hidden.hides("split_beside"));
+        assert!(!hidden.hides("no.such"));
+        assert!(!hidden.hides("open_settings"), "Settings cannot be hidden");
+        assert_eq!(Hidden::from_ids(["open_settings", "x"]), Hidden::NONE);
+        assert_eq!(Hidden::default(), Hidden::NONE);
+        let all = Hidden::from_ids(ENTRIES.iter().map(|entry| entry.id));
+        assert!(ENTRIES
+            .iter()
+            .all(|entry| all.hides(entry.id) == entry.hideable));
+    }
+
+    #[test]
+    fn hidden_regular_entries_leave_no_doubled_separator() {
+        let keymap = Keymap::default();
+        let full = state(true);
+        let hidden = State {
+            hidden: Hidden::from_ids(["split_below", "split_beside"]),
+            ..full
+        };
+        assert_eq!(
+            shape(&hidden),
+            [
+                "Copy",
+                "Paste",
+                "Select all",
+                "Search",
+                "-",
+                "Rename pane",
+                "Close pane",
+                "-",
+                "Open host list…",
+                "Snippets…",
+                "Settings",
+            ]
+        );
+        assert_eq!(
+            size(&full, &keymap).height - size(&hidden, &keymap).height,
+            2.0 * item_height() + separator_height()
+        );
+        assert_eq!(
+            choices(&full, &keymap).len() - choices(&hidden, &keymap).len(),
+            2
+        );
+        // The keyboard highlight walks the shown rows: "Rename pane" follows "Search".
+        let rows = choices(&hidden, &keymap);
+        assert_eq!(rows[4], Some(Message::Choose(Action::RenamePane)));
+        assert_eq!(step_highlight(&rows, Some(3), 1), Some(4));
+        // Everything hidden that can be: only "Settings", no separator.
+        let all = State {
+            hidden: Hidden::from_ids(ENTRIES.iter().map(|entry| entry.id)),
+            broadcast: Some((1, false)),
+            recording: Some((1, false)),
+            ..full
+        };
+        assert_eq!(shape(&all), ["Settings"]);
+        assert_eq!(
+            choices(&all, &keymap),
+            [Some(Message::Choose(Action::OpenSettings))]
+        );
+        let _ = overlay(all, &keymap, 1.0, Some(0));
+    }
+
+    #[test]
+    fn entries_for_things_not_set_up_are_left_out() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let block = State {
+            block: Some(target),
+            ..state(false)
+        };
+        // No snippets: "Snippets…" goes, its separator stays where it belongs.
+        let no_snippets = State {
+            setup: Setup {
+                no_snippets: true,
+                ..Setup::default()
+            },
+            ..state(false)
+        };
+        let labels = shape(&no_snippets);
+        assert!(!labels.contains(&"Snippets…".to_owned()), "{labels:?}");
+        assert_eq!(labels.last().map(String::as_str), Some("Settings"));
+        // No rules: "Create rule from this block" goes, in the full and the marker menu.
+        for block_only in [false, true] {
+            let state = State {
+                block_only,
+                setup: Setup {
+                    no_rules: true,
+                    ..Setup::default()
+                },
+                ..block
+            };
+            assert!(extras(&state)
+                .iter()
+                .all(|extra| extra.message != Message::Block(BlockOp::CreateRule, target)));
+            let with_rules = State {
+                block_only,
+                ..block
+            };
+            assert!(extras(&with_rules)
+                .iter()
+                .any(|extra| extra.message == Message::Block(BlockOp::CreateRule, target)));
+        }
+        // A plugin with commands: "Plugin commands…" after "SSH tunnels…", never at a marker.
+        let plugins = State {
+            tunnels: Some(3),
+            setup: Setup {
+                plugin_commands: true,
+                ..Setup::default()
+            },
+            ..state(false)
+        };
+        let labels: Vec<_> = extras(&plugins).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["SSH tunnels…", "Plugin commands…"]);
+        assert_eq!(extras(&plugins)[1].glyph, Glyph::Bolt);
+        let marker = State {
+            block: Some(target),
+            block_only: true,
+            ..plugins
+        };
+        assert!(extras(&marker)
+            .iter()
+            .all(|extra| extra.message != Message::PluginCommands));
+        // Hidden extras go through their ids.
+        let hidden = State {
+            hidden: Hidden::from_ids(["tunnels", "block.copy_command"]),
+            block: Some(target),
+            ..plugins
+        };
+        let labels: Vec<_> = extras(&hidden).iter().map(|extra| extra.label).collect();
+        assert!(!labels.contains(&"SSH tunnels…") && !labels.contains(&"Copy command"));
+        assert!(labels.contains(&"Plugin commands…") && labels.contains(&"Copy as Markdown"));
+        assert_ne!(
+            crate::i18n::tr_in(crate::i18n::Lang::De, "Plugin commands…"),
+            "Plugin commands…"
+        );
+    }
+
+    #[test]
+    fn tidy_removes_leading_trailing_and_doubled_separators() {
+        let entry = |action| {
+            Item::Entry(Entry {
+                action,
+                label: "x",
+                shortcut: String::new(),
+                enabled: true,
+            })
+        };
+        let (a, b) = (entry(Action::Copy), entry(Action::Paste));
+        let sep = Item::Separator;
+        for (input, expected) in [
+            (vec![], vec![]),
+            (vec![sep.clone()], vec![]),
+            (vec![sep.clone(), sep.clone()], vec![]),
+            (vec![a.clone()], vec![a.clone()]),
+            (vec![sep.clone(), a.clone(), sep.clone()], vec![a.clone()]),
+            (
+                vec![a.clone(), sep.clone(), sep.clone(), b.clone()],
+                vec![a.clone(), sep.clone(), b.clone()],
+            ),
+            (
+                vec![a.clone(), sep.clone(), b.clone(), sep.clone(), sep.clone()],
+                vec![a.clone(), sep.clone(), b.clone()],
+            ),
+        ] {
+            assert_eq!(tidy(input.clone()), expected, "{input:?}");
+        }
     }
 }

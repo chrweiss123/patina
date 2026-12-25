@@ -175,6 +175,8 @@ pub enum Command {
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
     Broadcast(crate::broadcast_menu::Choice),
+    /// Exclude the focused pane from the broadcast or include it again (as its context menu).
+    ToggleBroadcastPane,
     /// Start a broadcast over the open panes of the saved selection of this name.
     BroadcastSelection(String),
 }
@@ -335,6 +337,8 @@ pub struct Snapshot<'a> {
     pub show_hidden_snippets: bool,
     /// "Copy as Markdown" is switched on (offered with a selection).
     pub copy_markdown: bool,
+    /// "Copy without prompts" is switched on ("Copy command and output" of a block).
+    pub copy_whole_block: bool,
     /// The focused pane has a failed command block to jump to.
     pub can_jump_failed: bool,
     /// Automatic rules are on (pausing them is offered).
@@ -436,6 +440,8 @@ pub struct BroadcastState {
     pub grouped: bool,
     /// Its broadcast has a comparison of outputs to show.
     pub result: bool,
+    /// The focused pane is a member of the broadcast: `Some(true)` while it is excluded.
+    pub focused_excluded: Option<bool>,
 }
 
 /// The visible tab as its palette entries need it.
@@ -580,6 +586,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: copy command",
             BlockOp::CopyCommand,
             true,
+        ),
+        (
+            "copy_block",
+            "Command block: copy command and output",
+            BlockOp::CopyBlock,
+            snapshot.copy_whole_block,
         ),
         (
             "copy_markdown",
@@ -821,6 +833,22 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             None,
             None,
             Command::Broadcast(choice),
+        ));
+    }
+    // The focused pane's entry of its context menu.
+    if let Some(excluded) = state.focused_excluded {
+        let english = if excluded {
+            "Include this pane in broadcast"
+        } else {
+            "Exclude this pane from broadcast"
+        };
+        out.push(bilingual_entry(
+            "broadcast:pane".to_owned(),
+            Kind::Broadcast,
+            english,
+            None,
+            None,
+            Command::ToggleBroadcastPane,
         ));
     }
     for selection in &snapshot.saved_selections {
@@ -1421,6 +1449,7 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            copy_whole_block: false,
             can_jump_failed: true,
             automatic: true,
             block: None,
@@ -1823,6 +1852,7 @@ mod tests {
                     on,
                     grouped,
                     result: false,
+                    focused_excluded: None,
                 },
                 ..snapshot(&keymap)
             })
@@ -1880,6 +1910,7 @@ mod tests {
                 on: true,
                 grouped: false,
                 result: true,
+                focused_excluded: None,
             },
             ..snapshot(&keymap)
         });
@@ -2461,5 +2492,108 @@ mod tests {
         assert_eq!(entry.title, "Neuer Tab: Standard");
         assert_eq!(entry.alt_title.as_deref(), Some("New tab: Default"));
         assert_eq!(entry.hint.as_deref(), Some("Standardprofil"));
+    }
+
+    /// A snapshot where everything the context menus can offer is there.
+    fn everything_on(keymap: &Keymap) -> Snapshot<'_> {
+        Snapshot {
+            has_selection: true,
+            copy_markdown: true,
+            copy_whole_block: true,
+            block: Some(true),
+            recording: Some(false),
+            broadcast: BroadcastState {
+                on: true,
+                focused_excluded: Some(false),
+                ..BroadcastState::default()
+            },
+            tunnels: vec![TunnelInfo {
+                name: "db".into(),
+                summary: "Local (-L)".into(),
+                shown: crate::tunnel_list::Shown::Stopped,
+                allowed: true,
+            }],
+            plugin_commands: vec![PluginCommandInfo {
+                plugin: "demo".into(),
+                plugin_title: "Demo".into(),
+                id: "go".into(),
+                title: "Go".into(),
+                powerful: Powerful::No,
+            }],
+            ..snapshot(keymap)
+        }
+    }
+
+    #[test]
+    fn every_context_menu_entry_stays_reachable_when_hidden() {
+        use crate::menu::{Elsewhere, ENTRIES};
+        let keymap = Keymap::default();
+        let snapshot = everything_on(&keymap);
+        assert!(snapshot.comfort.scrollback && snapshot.comfort.viewer.is_some());
+        let ids: Vec<String> = build(&snapshot).into_iter().map(|entry| entry.id).collect();
+        for entry in ENTRIES.iter().filter(|entry| entry.hideable) {
+            match entry.elsewhere {
+                Elsewhere::Shortcut(action) => {
+                    assert!(Action::ALL.contains(&action), "{}", entry.id);
+                    assert!(
+                        !keymap.shortcut_label(action).is_empty(),
+                        "{} has a shortcut",
+                        entry.id
+                    );
+                }
+                Elsewhere::Palette(id) if id.ends_with(':') => {
+                    assert!(
+                        ids.iter().any(|found| found.starts_with(id)),
+                        "{}: {id} in {ids:?}",
+                        entry.id
+                    );
+                }
+                Elsewhere::Palette(id) => {
+                    assert!(
+                        ids.iter().any(|found| found == id),
+                        "{}: {id} in {ids:?}",
+                        entry.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_block_and_broadcast_gaps_of_the_menu_are_in_the_palette() {
+        use crate::menu::BlockOp;
+        let keymap = Keymap::default();
+        let find = |snapshot: &Snapshot<'_>, id: &str| {
+            build(snapshot).into_iter().find(|entry| entry.id == id)
+        };
+        // "Copy command and output" only with "Copy without prompts".
+        let mut state = snapshot(&keymap);
+        state.block = Some(false);
+        assert!(find(&state, "block:copy_block").is_none());
+        state.copy_whole_block = true;
+        let entry = find(&state, "block:copy_block").expect("offered");
+        assert_eq!(entry.command, Command::Block(BlockOp::CopyBlock));
+        assert_eq!(entry.title, "Command block: copy command and output");
+        // The focused pane's broadcast entry flips, and is there only for a member.
+        assert!(find(&state, "broadcast:pane").is_none());
+        state.broadcast = BroadcastState {
+            on: true,
+            focused_excluded: Some(false),
+            ..BroadcastState::default()
+        };
+        let exclude = find(&state, "broadcast:pane").expect("a member");
+        assert_eq!(exclude.title, "Exclude this pane from broadcast");
+        assert_eq!(exclude.command, Command::ToggleBroadcastPane);
+        assert_eq!(exclude.kind, Kind::Broadcast);
+        state.broadcast.focused_excluded = Some(true);
+        let include = find(&state, "broadcast:pane").expect("excluded");
+        assert_eq!(include.title, "Include this pane in broadcast");
+        for text in [
+            "Command block: copy command and output",
+            "Exclude this pane from broadcast",
+            "Include this pane in broadcast",
+        ] {
+            assert_ne!(tr_in(i18n::Lang::De, text), text);
+        }
     }
 }
