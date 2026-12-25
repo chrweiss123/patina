@@ -119,7 +119,8 @@ pub fn escape_over(at: PromptKey, now: Option<PromptKey>, line_clean: bool) -> b
 }
 
 /// The text Enter sends: line breaks as `\n`, without the control characters a paste never
-/// sends (all but tab and line feed), and without one line break at the end.
+/// sends (all but tab and line feed), and without line breaks at the end (Enter follows; empty
+/// lines there would only send more Enters). Made again, it stays the same.
 pub fn submit_text(raw: &str) -> String {
     let text: String = raw
         .replace("\r\n", "\n")
@@ -127,10 +128,7 @@ pub fn submit_text(raw: &str) -> String {
         .chars()
         .filter(|&c| !crate::keys::dropped_from_paste(c))
         .collect();
-    match text.strip_suffix('\n') {
-        Some(stripped) => stripped.to_owned(),
-        None => text,
-    }
+    text.trim_end_matches('\n').to_owned()
 }
 
 /// The bytes Enter writes to a pane in terminal mode `mode`: the text as a paste (bracketed if
@@ -281,7 +279,8 @@ mod tests {
     fn enter_sends_the_text_without_controls_and_one_final_line_break() {
         assert_eq!(submit_text("ls -la"), "ls -la");
         assert_eq!(submit_text("a\r\nb\rc\n"), "a\nb\nc");
-        assert_eq!(submit_text("a\n\n"), "a\n");
+        assert_eq!(submit_text("a\n\n"), "a");
+        assert_eq!(submit_text("a\n\nb\n"), "a\n\nb");
         assert_eq!(
             submit_text("e\x1b[31mcho\x07 \u{9b}x\u{7f}\ty"),
             "e[31mcho x\ty"

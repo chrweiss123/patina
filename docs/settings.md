@@ -32,6 +32,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](user-host.md)) |
 | Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](images.md)) |
 | Terminal           | Also in ssh panes      | off / on (only with images on)                      |
+| Terminal           | Input editor           | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host (1000; 10 to 10000); delete one host's history or all (see [Input editor](input-editor.md)) |
 | Terminal           | Recording folder       | empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path (see [Recording output](recording.md)) |
 | Terminal           | Delete recordings after | off / 1 to 365 days (off; see [Recording output](recording.md)) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](profiles.md)) |

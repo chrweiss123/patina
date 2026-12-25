@@ -11,6 +11,7 @@ impl App {
     pub(crate) fn finish_menu(&self, pane: PaneId, state: &mut menu::State) {
         if !state.block_only {
             state.tunnels = self.tunnel_menu_entry(pane);
+            state.editor = self.editor_menu_entry(pane);
         }
         state.setup = menu::Setup {
             no_snippets: self.settings.snippets.list.is_empty()
@@ -205,5 +206,26 @@ mod tests {
         // The pane menu still opens, with "Settings" at least.
         let state = right_click(&mut app, Some(block));
         assert!(rows(&app, &state).contains(&menu::Message::Choose(Action::OpenSettings)));
+    }
+
+    #[test]
+    fn the_context_menu_turns_the_input_editor_on_and_off() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        let on = menu::Message::ToggleEditor(id);
+        for state in [right_click(&mut app, None), keyboard_menu(&mut app)] {
+            assert_eq!(state.editor, Some((id, false)));
+            assert!(rows(&app, &state).contains(&on));
+        }
+        let _ = app.update(Message::Menu(on));
+        assert!(app.focused().editor.is_some());
+        let state = right_click(&mut app, None);
+        assert_eq!(state.editor, Some((id, true)));
+        let _ = app.update(Message::Menu(on));
+        assert!(app.focused().editor.is_none());
+        // Hidden in the settings: gone from the menu, the shortcut stays.
+        app.settings.menu.hidden = vec!["input_editor".to_owned()];
+        let state = right_click(&mut app, None);
+        assert!(!rows(&app, &state).contains(&on));
     }
 }

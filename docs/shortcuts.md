@@ -40,6 +40,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+P            | Command palette                                | `command_palette` |
 | Ctrl+Shift+B            | Open the broadcast menu (Enter: start / stop)  | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
+| Ctrl+Shift+J            | Toggle the [input editor](input-editor.md) of the pane | `toggle_editor` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 | Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
@@ -54,6 +55,10 @@ vim) F1 stays with the program; Ctrl+Shift+? always opens the overview.
 **Ctrl+Shift+Alt+T** brings back the last tab or pane you closed (folder or ssh
 host, name, colour; host panes come back disconnected), the palette lists the
 last 10. The list is kept in memory only.
+**Ctrl+Shift+J** opens or closes the [input editor](input-editor.md) of the
+focused pane (for new panes: Settings → Terminal). Its own keys (Enter,
+Shift+Enter, Tab, Up/Down, Esc) only apply while the field has the focus; they
+are listed in the overview as fixed keys.
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep

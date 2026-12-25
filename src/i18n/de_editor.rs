@@ -7,6 +7,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Toggle input editor", "Eingabe-Editor ein/aus"),
     ("Turn on the input editor", "Eingabe-Editor einschalten"),
     ("Turn off the input editor", "Eingabe-Editor ausschalten"),
+    (
+        "Turn the input editor on or off",
+        "Eingabe-Editor ein- oder ausschalten",
+    ),
     // Settings
     ("Input editor", "Eingabe-Editor"),
     (

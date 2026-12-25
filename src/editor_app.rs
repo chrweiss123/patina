@@ -598,6 +598,14 @@ impl App {
         self.editor_refresh(pane, true)
     }
 
+    /// The context menu's "Turn on/off the input editor": the pane and whether it has one
+    /// (`None` for the consoles of SSH tunnels).
+    pub(crate) fn editor_menu_entry(&self, pane: PaneId) -> Option<(PaneId, bool)> {
+        self.any_pane(pane)
+            .filter(|found| !found.is_tunnel())
+            .map(|found| (pane, found.editor.is_some()))
+    }
+
     /// Looks at the gate of `pane`'s editor again: the prompt, the terminal's modes, the
     /// shell's line, the end of Esc's normal input. When the field becomes able to take the
     /// keys (or `focus` asks for it) in the focused pane, the task gives it the keyboard focus.

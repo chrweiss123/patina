@@ -38,6 +38,12 @@ highlight_user_host = true # prompt's user@host in bold colour, label in the pan
 images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 
+[editor]                   # the input editor, see Input editor
+enabled = false            # true: Ctrl+Shift+J opens it under the terminal
+history = "file"           # "file", "memory" (this session only), "off"
+history_max = 1000         # commands kept per host, 10 to 10000
+suggestions = true         # grey suggestion from history and snippets
+
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 
@@ -118,6 +124,10 @@ confirm_close_running = false # closing asks while a program other than the shel
 | `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
 | `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
 | `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
+| `editor.enabled`             | `false`         | The [input editor](input-editor.md) can be opened (Ctrl+Shift+J) |
+| `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
+| `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
+| `editor.suggestions`         | `true`          | Grey suggestion in the field, Tab takes it           |
 | `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](live-hosts.md); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |

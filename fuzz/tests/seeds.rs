@@ -147,6 +147,11 @@ fn tunnels_toml() {
 }
 
 #[test]
+fn editor_input() {
+    run("editor_input", patina_fuzz::editor_input);
+}
+
+#[test]
 fn rule_placeholders() {
     run("rule_placeholders", patina_fuzz::rule_placeholders);
 }

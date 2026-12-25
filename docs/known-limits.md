@@ -28,6 +28,13 @@ also described where the feature is.
   AltGr; F1 does.
 * **Start layout + session**: changes to the start layout's tabs are not kept.
 * user@host stays undimmed in panes excluded from broadcast.
+* The input editor works only at a prompt Patina recognises (shell integration
+  or a `user@host` prompt). It guesses the host of its history from the
+  prompt, so after `su` or a further `ssh` commands may land in another host's
+  history, see [Input editor](input-editor.md#limits).
+* The password detection of the input editor is best effort on the far side of
+  ssh (a text match); a token typed as an argument is kept like any command:
+  start such a command with a space.
 * A program's cursor shape wins over the cursor setting while the program runs.
 * While a program uses the mouse, Ctrl+click on links and hosts goes to the
   program; Ctrl+Shift+click opens them.
