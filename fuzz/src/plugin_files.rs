@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use crate::plugin::archive::{self, Archive};
 use crate::plugin::manifest::{self, Manifest};
 use crate::plugin::net::{self, HostEntry, RawRequest, TokenRule};
+use crate::plugin::repo;
 use crate::plugin::{valid_name, Right};
 
 /// Headers a token may never go in (as the manifest's rules say).
@@ -382,4 +383,105 @@ pub fn plugin_output(data: &[u8]) {
             }
         }
     }
+}
+
+/// What every entry of an accepted plugin list promises (the rules of `plugin::repo`).
+fn check_index_entry(entry: &repo::IndexEntry) {
+    assert!(valid_name(&entry.name), "name {:?}", entry.name);
+    assert!(crate::updater::parse_version(&entry.version).is_some());
+    assert!(crate::updater::parse_version(&entry.min_patina).is_some());
+    check_text(&entry.title, manifest::MAX_TITLE);
+    check_text(&entry.description, manifest::MAX_DESCRIPTION);
+    check_text(&entry.author, manifest::MAX_AUTHOR);
+    if let Some(text) = &entry.title_de {
+        check_text(text, manifest::MAX_TITLE);
+    }
+    if let Some(text) = &entry.description_de {
+        check_text(text, manifest::MAX_DESCRIPTION);
+    }
+    assert!((1..=2).contains(&entry.api));
+    let rights: BTreeSet<Right> = entry.rights.iter().copied().collect();
+    assert_eq!(rights.len(), entry.rights.len(), "a right twice");
+    assert!(entry.network.len() <= net::MAX_HOSTS);
+    for id in &entry.network {
+        let host = net::parse_host_entry(id).expect("a server");
+        assert_eq!(&host.id(), id);
+    }
+    assert!(repo::valid_file_path(&entry.file), "{:?}", entry.file);
+    assert!(!entry.file.contains("..") && !entry.file.starts_with('/'));
+    assert!((1..=archive::MAX_ARCHIVE).contains(&entry.size));
+    assert!(entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(!entry.sha256.bytes().any(|b| b.is_ascii_uppercase()));
+    assert!(repo::key_ok(&entry.key));
+    // The address of the file stays below the repository.
+    let base = repo::RepoUrl::parse("https://plugins.example.com/repo/").expect("an address");
+    let url = base.join(&entry.file).expect("a file address");
+    assert!(
+        url.starts_with("https://plugins.example.com/repo/"),
+        "{url}"
+    );
+    assert!(!url["https://".len()..].contains("//"), "{url}");
+    let _ = repo::offer(&entry.clone(), Some("1.0.0"));
+}
+
+/// `index.json` of a plugin repository: an accepted list keeps every rule, is written back
+/// (`index_json`) to a list that reads the same, and a signature check of anything never
+/// panics. The same input as `plugin-repos.toml` (the user's repositories): what is read
+/// writes back to the same.
+pub fn plugin_index(data: &[u8]) {
+    use crate::plugin::repo::RepoOrigin;
+    if let Ok(index) = repo::parse_index(data) {
+        assert!(index.entries.len() + index.skipped <= repo::MAX_ENTRIES);
+        check_text(&index.name, repo::MAX_REPO_NAME);
+        let mut names = BTreeSet::new();
+        for entry in &index.entries {
+            check_index_entry(entry);
+            assert!(names.insert(entry.name.clone()), "{} twice", entry.name);
+        }
+        // Rights this Patina does not know are not written back: those entries are left out.
+        let known: Vec<repo::IndexEntry> = index
+            .entries
+            .iter()
+            .filter(|entry| !entry.unknown_rights)
+            .cloned()
+            .collect();
+        let json = repo::index_json(&index.name, index.generated, &known);
+        let again = repo::parse_index(json.as_bytes()).expect("a written list reads back");
+        let mut sorted = known;
+        sorted.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(again.name, index.name);
+        assert_eq!(again.generated, index.generated);
+        assert_eq!(again.skipped, 0);
+        assert_eq!(again.entries, sorted);
+        assert_eq!(
+            repo::index_json(&again.name, again.generated, &again.entries),
+            json
+        );
+    }
+    let text = String::from_utf8_lossy(data);
+    // Never panics, whatever the signature and the key.
+    let _ = repo::verify_index(data, &text, repo::official_key(), None);
+    let _ = repo::verify_index(data, &text, &text, Some(u64::MAX));
+    // The user's repository file.
+    let file = repo::parse_repo_file(&text);
+    assert!(file.repos.len() <= repo::MAX_USER_REPOS);
+    for (at, def) in file.repos.iter().enumerate() {
+        assert!(valid_name(&def.id) && def.id != repo::OFFICIAL_ID);
+        assert!(!def.id.starts_with(repo::POLICY_PREFIX));
+        assert_eq!(def.origin, RepoOrigin::User);
+        assert!(repo::key_ok(&def.key));
+        check_text(&def.name, repo::MAX_REPO_NAME);
+        assert_eq!(
+            repo::RepoUrl::parse(def.url.as_str()).as_ref(),
+            Ok(&def.url)
+        );
+        assert!(!file.repos[..at]
+            .iter()
+            .any(|other| other.id == def.id || other.url == def.url));
+    }
+    let written = repo::serialize_repo_file(&file);
+    assert_eq!(repo::parse_repo_file(&written), file);
+    // Without a policy that allows them, none of them is used.
+    let views = repo::effective_repos(&file, &crate::policy::Policy::strictest());
+    assert!(views.iter().all(|view| view.blocked.is_some()));
 }
