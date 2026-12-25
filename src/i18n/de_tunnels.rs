@@ -66,8 +66,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Warnings
     (
-        "Others on the ssh host can reach this port if its server allows it (GatewayPorts). Keep 127.0.0.1 unless you need that.",
-        "Andere auf dem SSH-Host können diesen Port erreichen, wenn dessen Server es erlaubt (GatewayPorts). Behalte 127.0.0.1, wenn du das nicht brauchst.",
+        "Others who can reach the ssh host can reach this port if its server allows it (GatewayPorts).",
+        "Andere, die den SSH-Host erreichen, können diesen Port erreichen, wenn dessen Server es erlaubt (GatewayPorts).",
     ),
     (
         "Other computers in your network can use this tunnel. Keep 127.0.0.1 unless you need that.",
@@ -82,8 +82,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Ports unter 1024 brauchen Administratorrechte; ssh kann dort vermutlich nicht lauschen.",
     ),
     (
-        "A remote tunnel opens a way from {host} into this computer. Anyone who can reach port {port} there reaches {target}:{tport} here. Use it only with hosts you trust.",
-        "Ein Remote-Tunnel öffnet einen Weg von {host} in diesen Rechner. Wer dort Port {port} erreicht, erreicht hier {target}:{tport}. Nutze ihn nur mit Hosts, denen du vertraust.",
+        "A remote tunnel opens a way from {host} into this computer. Anyone who can reach port {port} there reaches {target}:{tport} here. If the server has GatewayPorts yes, the port is open to everyone who can reach the ssh host, whatever listen address you choose. Use it only with hosts you trust.",
+        "Ein Remote-Tunnel öffnet einen Weg von {host} in diesen Rechner. Wer dort Port {port} erreicht, erreicht hier {target}:{tport}. Hat der Server GatewayPorts yes, ist der Port für alle offen, die den SSH-Host erreichen, egal welche Adresse du zum Lauschen wählst. Nutze ihn nur mit Hosts, denen du vertraust.",
+    ),
+    (
+        "A line of this tunnel in tunnels.toml could not be read. Fix the file.",
+        "Eine Zeile dieses Tunnels in tunnels.toml konnte nicht gelesen werden. Korrigiere die Datei.",
+    ),
+    (
+        "An IPv6 address works only as the last jump host: {host}. Use a name from ~/.ssh/config for the others.",
+        "Eine IPv6-Adresse geht nur als letzter Jump-Host: {host}. Nimm für die anderen einen Namen aus ~/.ssh/config.",
     ),
     // The tunnels file
     (

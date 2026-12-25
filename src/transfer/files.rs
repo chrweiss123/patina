@@ -100,6 +100,7 @@ fn gather(
     };
     let mut notices = Vec::new();
     let mut held_themes = Vec::new();
+    let mut tunnels_empty = false;
     // The host lists; for an export also what keeps the private hosts out of layouts,
     // snippets, rules, saved broadcast selections and tunnels.
     let wanted = areas.contains(&Area::Hosts)
@@ -244,6 +245,11 @@ fn gather(
                         &mut notices,
                     );
                 }
+                // Every tunnel left out: the area goes as if there were none (see above).
+                if export && tunnels.list.is_empty() {
+                    tunnels_empty = true;
+                    continue;
+                }
                 let (text, left_out) = crate::tunnels::file::serialize_capped(&tunnels);
                 bundle.texts.insert(*area, text);
                 counted(
@@ -253,6 +259,11 @@ fn gather(
                 );
             }
         }
+    }
+    if tunnels_empty {
+        bundle.texts.remove(&Area::Tunnels);
+        bundle.meta.areas.remove(&Area::Tunnels);
+        bundle.meta.format = bundle::format_for(&bundle.meta.areas);
     }
     Ok(Collected {
         bundle,
@@ -1160,6 +1171,16 @@ mod tests {
         assert_eq!(backup.meta.format, 3);
         let held = Imported::from_bundle(backup).tunnels.expect("the tunnels");
         assert_eq!(held.list.len(), 2);
+        // Every tunnel left out: no tunnels area, the format older versions read, the notice.
+        let mut nas = local("Nas");
+        nas.host = "admin@nas".into();
+        sources.settings.tunnels.list = vec![nas];
+        let areas: BTreeSet<Area> = [Area::Tunnels, Area::Snippets].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        assert!(!collected.bundle.meta.areas.contains(&Area::Tunnels));
+        assert!(!collected.bundle.texts.contains_key(&Area::Tunnels));
+        assert_eq!(collected.bundle.meta.format, 1);
+        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
     }
 
     #[test]
