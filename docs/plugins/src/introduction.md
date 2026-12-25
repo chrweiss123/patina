@@ -1,0 +1,61 @@
+# Patina plugins
+
+[Patina](https://github.com/chrweiss123/patina) is a terminal for Linux, built for ssh and
+operations work. Plugins add to it what only your team knows: your hosts, your monitoring, your
+ticket system, your commands.
+
+This book shows how to write a plugin, test it, sign it and publish it. It is written for
+plugin authors. If you only want to *use* plugins, the page Settings → Plugins in Patina and
+the [README](https://github.com/chrweiss123/patina#plugins) are enough.
+
+## What a plugin can do
+
+Each of these needs a [right](rights.md) that the user grants one by one:
+
+- add commands to the command palette,
+- show a short hint in the header,
+- add hosts to quick connect and snippets to the palette,
+- read the active pane when the user runs one of its commands, and type text into a pane,
+- fetch data over HTTPS from servers the user approved, with an API token from the keyring,
+- share data with other plugins in channels,
+- take part in the user's rules: get their events, suggest new rules,
+- have settings fields that Patina turns into a settings page.
+
+## What a plugin cannot do
+
+A plugin is a WebAssembly module in a sandbox. It has no files, no network, no programs, no
+clock and no randomness of its own. It never sees a token. It cannot type into a live pane, or
+into several panes at once, without the user's confirmation. [How plugins
+work](concept.md) explains the model.
+
+## What you need
+
+- [Rust](https://rustup.rs/) with the target `wasm32-unknown-unknown` (any language that
+  compiles to WebAssembly without imports works; Rust has an SDK),
+- Patina 0.12 or newer,
+- [minisign](https://jedisct1.github.io/minisign/) to sign plugins (optional, recommended).
+
+## Versions
+
+This book describes **Patina 0.12**, plugin **API 2** and the Rust SDK
+**`patina-plugin-sdk` 0.4**. Plugins written for API 1 still work. [API versions and
+changes](changes.md) lists what came when.
+
+## How this book is organised
+
+| Part | What is in it |
+|---|---|
+| Getting started | the model and a [tutorial](tutorial.md): a working plugin in 15 minutes |
+| Reference | one topic per page: the [manifest](manifest.md), [rights](rights.md), the [calls](calls.md), [network](network.md), [settings fields](settings.md), … |
+| Shipping | [testing](testing.md), [signing](signing.md), [your own repository](repository.md), the [security checklist](checklist.md) |
+| Examples | the four [example plugins](examples/index.md), annotated |
+
+The [API reference](api-reference.md) of the Rust SDK is generated from its source and
+published with this book.
+
+## Licence
+
+Patina is licensed under GPL-3.0-or-later. The plugin SDK and the example plugins are licensed
+under MIT OR Apache-2.0, so a plugin can use any licence, including a proprietary one; it only
+talks to Patina through the documented JSON interface. The code examples in this book may be
+used under the same terms as the SDK (MIT OR Apache-2.0).

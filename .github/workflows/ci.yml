@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # On every push: test, measure the test coverage, run the stress tests, check formatting and
 # clippy, build, build and check
-# the example plugins, compare the performance with earlier releases, create packages and check
+# the example plugins, build the plugin documentation, compare the performance with earlier
+# releases, create packages and check
 # them on target systems, build the package repositories (dry run) and install from them, and
 # check the dependencies (licences, sources, known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release (its description made from
 # the version's section of CHANGELOG.md by ci/release_notes.py) and update the package
-# repositories (branch gh-pages).
+# repositories, the official plugin repository and the plugin documentation (branch gh-pages).
 # Every Monday: only the cheap checks, so new advisories show up without a push.
 # By hand with quick=true (work branches): only tests, clippy, dependencies and the fuzz build;
 # extra names heavy groups to run anyway.
@@ -24,7 +25,7 @@ on:
         type: boolean
         default: false
       extra:
-        description: 'With quick: heavy groups to run anyway (plugins packages stress fuzz perf arch-de coverage)'
+        description: 'With quick: heavy groups to run anyway (plugins packages stress fuzz perf arch-de coverage docs)'
         type: string
         default: ''
   schedule:
@@ -58,6 +59,10 @@ env:
   # Fuzzing only (jobs fuzz-build and fuzz): a dated nightly and a pinned cargo-fuzz.
   FUZZ_TOOLCHAIN: 'nightly-2026-12-15'
   CARGO_FUZZ_VERSION: '0.13.2'
+  # Plugin documentation only (job plugin-docs): a pinned mdBook release binary, verified checksum
+  # (the same as the asset digest GitHub lists for the release).
+  MDBOOK_VERSION: '0.5.4'
+  MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
 
 jobs:
   test:
@@ -275,7 +280,7 @@ jobs:
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py)
+      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py)
         run: python3 -I -B -m unittest discover -s ci -v
       # The README is short and links into docs/: every relative link and anchor must resolve.
       - name: Relative links of the README and the documentation
@@ -480,6 +485,70 @@ jobs:
         with:
           name: plugin-examples-raw
           path: examples/plugins/raw
+          if-no-files-found: error
+
+  plugin-docs:
+    name: Plugin documentation
+    # docs/plugins (mdBook, a pinned release binary with a verified checksum) with the rustdoc of
+    # the plugin SDK in api/, every relative link and #fragment checked (ci/check_links.py), and
+    # the tutorial plugin of the book tested and built against the SDK of this commit. The release
+    # job publishes the artifact at https://chrweiss123.github.io/patina/docs/plugins/.
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'docs'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Install mdBook (pinned version, verified checksum)
+        run: |
+          bash ci/fetch-tool.sh \
+            "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            "$MDBOOK_SHA256" mdbook
+      - name: Build the book
+        run: |
+          mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/plugin-docs"
+          # An include mdBook could not resolve stays in the page as written.
+          if grep -rl '{{#include' "$RUNNER_TEMP/plugin-docs"; then
+            echo "::error::an {{#include}} of the book was not resolved"
+            exit 1
+          fi
+      - name: Build the API reference (rustdoc of the plugin SDK)
+        working-directory: examples/plugins
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --no-deps -p patina-plugin-sdk
+          cp -R target/doc "$RUNNER_TEMP/plugin-docs/api"
+          # rustdoc of one crate has no index.html at its root (its help and settings pages link
+          # there): one that leads to the crate.
+          printf '%s\n' '<!DOCTYPE html>' '<meta charset="utf-8">' \
+            '<meta http-equiv="refresh" content="0; url=patina_plugin_sdk/index.html">' \
+            '<title>patina_plugin_sdk</title>' \
+            '<a href="patina_plugin_sdk/index.html">patina_plugin_sdk</a>' \
+            > "$RUNNER_TEMP/plugin-docs/api/index.html"
+      - name: Check the links
+        run: |
+          python3 -I -B ci/check_links.py "$RUNNER_TEMP/plugin-docs" \
+            --site-url /patina/docs/plugins/ --no-fragments 'api/*' --no-fragments print.html
+      - name: Test and build the tutorial plugin (with the SDK of this commit)
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          work="$RUNNER_TEMP/hello-plugin"
+          cp -R docs/plugins/tutorial/hello-plugin "$work"
+          sdk="$GITHUB_WORKSPACE/examples/plugins/sdk"
+          sed -i "s|^patina-plugin-sdk = .*|patina-plugin-sdk = { path = \"$sdk\" }|" "$work/Cargo.toml"
+          grep -q "path = \"$sdk\"" "$work/Cargo.toml"
+          cd "$work"
+          cargo test
+          cargo build --release --target wasm32-unknown-unknown
+          ls -la target/wasm32-unknown-unknown/release/hello_plugin.wasm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-docs
+          path: ${{ runner.temp }}/plugin-docs
           if-no-files-found: error
 
   perf:
@@ -1058,7 +1127,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, repo-build, repo-smoke]
+    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
     # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
@@ -1135,6 +1204,14 @@ jobs:
           umask 022
           sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
             "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/minisign.pub "$keys/pass"
+      - name: The plugin documentation
+        # The book and the SDK's API reference of the job plugin-docs, published with the package
+        # repositories below at https://chrweiss123.github.io/patina/docs/plugins/ (plain
+        # versions only).
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-docs
+          path: ${{ runner.temp }}/site-extra/docs/plugins
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}

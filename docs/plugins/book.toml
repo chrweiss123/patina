@@ -1,0 +1,23 @@
+# The plugin documentation of Patina (mdBook). CI builds it in the job plugin-docs, adds the
+# rustdoc of the plugin SDK in api/ and checks every relative link; the release job publishes it
+# at https://chrweiss123.github.io/patina/docs/plugins/.
+[book]
+title = "Patina plugins"
+description = "How to write, test, sign and publish plugins for the Patina terminal."
+language = "en"
+src = "src"
+
+[build]
+# A page named in SUMMARY.md that does not exist is an error, not an empty page.
+create-missing = false
+
+[output.html]
+site-url = "/patina/docs/plugins/"
+git-repository-url = "https://github.com/chrweiss123/patina"
+
+[output.html.search]
+enable = true
+
+# The examples are not meant to run in the Rust playground.
+[output.html.playground]
+runnable = false
