@@ -283,6 +283,8 @@ pub enum Scope {
     Failures,
     /// The list of SSH tunnels.
     Tunnels,
+    /// The card "Evidence logs".
+    EvidenceLogs,
 }
 
 /// What a control sends when it is activated or adjusted.

@@ -379,6 +379,8 @@ pub enum Message {
     Set(Change),
     /// "Check for updates now" on the General page.
     CheckUpdatesNow,
+    /// "Show evidence logs…" on the Terminal page.
+    ShowEvidenceLogs,
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
@@ -436,6 +438,8 @@ pub enum Outcome {
     Apply(Settings),
     /// "Check for updates now": the application runs one check and shows its result here.
     CheckUpdates,
+    /// "Show evidence logs…": the dialog closes and the card "Evidence logs" opens.
+    EvidenceLogs,
     /// Something for the rules only the application can do (resume automatic, clear the log).
     Rules(settings_rules::Request),
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
@@ -608,6 +612,7 @@ impl State {
             Message::Close => Outcome::Close,
             Message::FieldSubmitted => Outcome::Nothing,
             Message::CheckUpdatesNow => Outcome::CheckUpdates,
+            Message::ShowEvidenceLogs => Outcome::EvidenceLogs,
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
                 if let Some(index) = slots

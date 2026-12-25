@@ -538,6 +538,7 @@ pub(crate) mod tests {
             include_str!("settings_editor.rs"),
             include_str!("editor/history.rs"),
             include_str!("evidence_app.rs"),
+            include_str!("evidence_list.rs"),
         ] {
             assert_translated(source);
         }

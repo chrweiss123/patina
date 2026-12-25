@@ -9,15 +9,6 @@
 //! `[REDACTED]` (fail closed). Overlapping finds are merged, so no byte of any find survives.
 //! The log files themselves are never changed: redaction applies to exports and copies.
 
-// Used by the export and "Copy block as evidence" (the next stage) and by the tests.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the export and the block copy use it from the next stage on"
-    )
-)]
-
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -120,7 +111,6 @@ const REDACTED: &str = "[REDACTED]";
 /// One of the user's own patterns, compiled.
 #[derive(Clone, Debug)]
 pub struct Custom {
-    pub source: String,
     matcher: Matcher,
 }
 
@@ -131,10 +121,7 @@ pub fn compile_custom(sources: &[String]) -> (Vec<Custom>, Vec<(usize, PatternEr
     let mut errors = Vec::new();
     for (index, source) in sources.iter().enumerate().take(MAX_REDACT_PATTERNS) {
         match pattern::compile(source, true, false) {
-            Ok(matcher) => compiled.push(Custom {
-                source: source.clone(),
-                matcher,
-            }),
+            Ok(matcher) => compiled.push(Custom { matcher }),
             Err(err) => errors.push((index, err)),
         }
     }
@@ -148,14 +135,6 @@ pub struct Options {
     pub custom: Vec<Custom>,
     pub known_hosts: Vec<String>,
     pub known_users: Vec<String>,
-}
-
-/// One redacted place: its bytes in the input line, why, and what replaced it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hit {
-    pub range: Range<usize>,
-    pub category: Category,
-    pub replacement: String,
 }
 
 /// The built-in patterns, compiled once.
@@ -295,19 +274,18 @@ impl Redactor {
         &self.counts
     }
 
-    /// The line redacted, and the hits in the input's byte coordinates (sorted, disjoint, on
-    /// character boundaries).
-    pub fn line(&mut self, text: &str) -> (String, Vec<Hit>) {
+    /// The line redacted (the finds are merged first, so no byte of any find is left).
+    pub fn line(&mut self, text: &str) -> String {
         if self.wants(Category::Secret) && self.in_private_key {
             if text.contains("-----END ") {
                 self.in_private_key = false;
             } else if !text.trim().is_empty() {
-                return self.whole(text, Category::Secret);
+                return self.whole(Category::Secret);
             }
         }
         let spans = match self.spans(text) {
             Ok(spans) => spans,
-            Err(TooSlow) => return self.whole(text, Category::Custom),
+            Err(TooSlow) => return self.whole(Category::Custom),
         };
         if self.wants(Category::Secret)
             && detectors()
@@ -318,34 +296,21 @@ impl Redactor {
             self.in_private_key = true;
         }
         let mut out = String::with_capacity(text.len());
-        let mut hits = Vec::with_capacity(spans.len());
         let mut at = 0;
         for (range, category) in spans {
             out += &text[at..range.start];
-            let replacement = self.replacement(category, &text[range.clone()]);
-            out += &replacement;
+            out += &self.replacement(category, &text[range.clone()]);
             *self.counts.entry(category).or_default() += 1;
             at = range.end;
-            hits.push(Hit {
-                range,
-                category,
-                replacement,
-            });
         }
         out += &text[at..];
-        (out, hits)
+        out
     }
 
     /// The whole line replaced (a private key's line, or a line that took too long).
-    fn whole(&mut self, text: &str, category: Category) -> (String, Vec<Hit>) {
-        let replacement = category.replacement(0);
+    fn whole(&mut self, category: Category) -> String {
         *self.counts.entry(category).or_default() += 1;
-        let hit = Hit {
-            range: 0..text.len(),
-            category,
-            replacement: replacement.clone(),
-        };
-        (replacement, vec![hit])
+        category.replacement(0)
     }
 
     fn replacement(&mut self, category: Category, value: &str) -> String {
@@ -523,7 +488,7 @@ mod tests {
     }
 
     fn redacted(categories: &[Category], text: &str) -> String {
-        redactor(categories).line(text).0
+        redactor(categories).line(text)
     }
 
     /// Asserts that every line of `found` is changed and every line of `kept` is not.
@@ -590,7 +555,7 @@ mod tests {
             known_hosts: vec!["db-live-1.example.com".into(), "Web01".into(), "x".into()],
             ..Options::default()
         });
-        let line = |redactor: &mut Redactor, text: &str| redactor.line(text).0;
+        let line = |redactor: &mut Redactor, text: &str| redactor.line(text);
         assert_eq!(
             line(&mut known, "ssh db-live-1.example.com"),
             "ssh [HOST-1]"
@@ -632,9 +597,9 @@ mod tests {
             known_users: vec!["alice".into(), "root".into()],
             ..Options::default()
         });
-        assert_eq!(known.line("whoami: alice").0, "whoami: [USER-1]");
-        assert_eq!(known.line("root alice").0, "root [USER-1]");
-        assert_eq!(known.line("malice alice_x").0, "malice alice_x");
+        assert_eq!(known.line("whoami: alice"), "whoami: [USER-1]");
+        assert_eq!(known.line("root alice"), "root [USER-1]");
+        assert_eq!(known.line("malice alice_x"), "malice alice_x");
         check(
             Category::User,
             &[
@@ -693,7 +658,7 @@ mod tests {
             "-----END OPENSSH PRIVATE KEY-----",
             "after",
         ];
-        let out: Vec<String> = lines.iter().map(|line| redactor.line(line).0).collect();
+        let out: Vec<String> = lines.iter().map(|line| redactor.line(line)).collect();
         assert_eq!(
             out,
             [
@@ -708,8 +673,8 @@ mod tests {
         assert_eq!(redactor.counts().get(&Category::Secret), Some(&2));
         // Without the category the key stays (the user unticked it).
         let mut off = redactor_without_secret();
-        assert_eq!(off.line(lines[0]).0, lines[0]);
-        assert_eq!(off.line(lines[1]).0, lines[1]);
+        assert_eq!(off.line(lines[0]), lines[0]);
+        assert_eq!(off.line(lines[1]), lines[1]);
     }
 
     fn redactor_without_secret() -> Redactor {
@@ -733,10 +698,10 @@ mod tests {
     fn overlapping_finds_are_merged_under_the_best_category() {
         let all = [Category::User, Category::Host, Category::Email];
         let mut redactor = redactor(&all);
-        let (out, hits) = redactor.line("to alice@db.example.com");
+        let out = redactor.line("to alice@db.example.com");
         assert_eq!(out, "to [EMAIL-1]");
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].range, 3..23);
+        assert_eq!(redactor.counts().values().sum::<usize>(), 1);
+        assert_eq!(redactor.counts().get(&Category::Email), Some(&1));
         // Without e-mail: user and host apart.
         let out = redacted(&[Category::User, Category::Host], "to alice@db.example.com");
         assert_eq!(out, "to [USER-1]@[HOST-1]");
@@ -749,21 +714,18 @@ mod tests {
     }
 
     #[test]
-    fn hits_point_into_the_input_and_redacting_twice_changes_nothing() {
+    fn every_find_is_replaced_and_redacting_twice_changes_nothing() {
         let mut redactor = redactor(&Category::ALL);
         let input = "ä 10.0.0.1 password=x mail a@b.example.org /home/bob";
-        let (out, hits) = redactor.line(input);
-        let mut rebuilt = String::new();
-        let mut at = 0;
-        for hit in &hits {
-            assert!(at <= hit.range.start);
-            rebuilt += &input[at..hit.range.start];
-            rebuilt += &hit.replacement;
-            at = hit.range.end;
+        let out = redactor.line(input);
+        for original in ["10.0.0.1", "=x", "a@b", "example", "bob"] {
+            assert!(!out.contains(original), "{original}: {out}");
         }
-        rebuilt += &input[at..];
-        assert_eq!(rebuilt, out);
-        let again = redactor.line(&out).0;
+        assert!(
+            out.starts_with("ä [IP-1] ") && out.contains("[SECRET]"),
+            "{out}"
+        );
+        let again = redactor.line(&out);
         assert_eq!(again, out);
         assert_eq!(redactor.counts().get(&Category::Ip), Some(&1));
     }
@@ -790,7 +752,6 @@ mod tests {
         let (custom, errors) =
             compile_custom(&["ticket-[0-9]+".to_owned(), "(".to_owned(), String::new()]);
         assert_eq!(custom.len(), 1);
-        assert_eq!(custom[0].source, "ticket-[0-9]+");
         assert_eq!(errors.len(), 2);
         assert_eq!(errors[0].0, 1);
         assert!(matches!(errors[0].1, PatternError::Invalid(_)));
@@ -800,7 +761,7 @@ mod tests {
             custom,
             ..Options::default()
         });
-        assert_eq!(redactor.line("see ticket-42.").0, "see [REDACTED].");
+        assert_eq!(redactor.line("see ticket-42."), "see [REDACTED].");
         // Only ticked categories count.
         let (none, _) = compile_custom(&["x".to_owned()]);
         let mut off = Redactor::new(Options {
@@ -808,7 +769,7 @@ mod tests {
             custom: none,
             ..Options::default()
         });
-        assert_eq!(off.line("x").0, "x");
+        assert_eq!(off.line("x"), "x");
         // At most MAX_REDACT_PATTERNS are used.
         let many: Vec<String> = (0..MAX_REDACT_PATTERNS + 3)
             .map(|i| format!("p{i}"))
@@ -826,9 +787,7 @@ mod tests {
             ..Options::default()
         });
         let text = "a".repeat(crate::rules::engine::MAX_SCAN_BYTES);
-        let (out, hits) = redactor.line(&text);
-        assert_eq!(out, "[REDACTED]");
-        assert_eq!(hits[0].range, 0..text.len());
+        assert_eq!(redactor.line(&text), "[REDACTED]");
         assert_eq!(redactor.counts().get(&Category::Custom), Some(&1));
     }
 }
