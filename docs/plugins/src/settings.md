@@ -132,4 +132,5 @@ defaults.
 - A changed rule (a shorter `max_length`, a new `pattern`) may make a saved value invalid: the
   user gets the default and a note. Prefer new keys over changed meanings.
 - A plugin from a [repository](repository.md) whose update adds secret fields shows them in the
-  update review.
+  update review ("New token fields: …"); changed fields add "Its settings fields changed; check
+  them after installing."
