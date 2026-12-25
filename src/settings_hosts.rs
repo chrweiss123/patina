@@ -2117,7 +2117,7 @@ mod tests {
     fn indirect_texts_have_german_translations() {
         // Texts that reach `tr()` through a parameter (headings, buttons, counts).
         let source = include_str!("settings_hosts.rs");
-        let view_part = &source[..source.find("#[cfg(test)]").expect("tests")];
+        let view_part = &source[..source.find("#[cfg(test)]\nmod tests").expect("tests")];
         let joined = crate::i18n::tests::join_call_lines(view_part);
         let view_part = joined.as_str();
         let mut keys = Vec::new();
