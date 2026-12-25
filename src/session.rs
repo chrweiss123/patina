@@ -485,6 +485,32 @@ impl Session {
         self.exit.lock().ok().and_then(|exit| *exit)
     }
 
+    /// Sends `signal` to the process group of the child: the child leads its own session and
+    /// group (the PTY makes it so), and the programs it started stay in that group (such as the
+    /// helper ssh of a jump host). `false` for an idle session, after the child ended, or when
+    /// the signal could not be sent.
+    pub fn signal_group(&self, signal: i32) -> bool {
+        let Some(io) = &self.io else {
+            return false;
+        };
+        let Ok(pid) = libc::pid_t::try_from(io.child_pid) else {
+            return false;
+        };
+        // Never a group the child does not lead any more (its id may be reused after its end),
+        // never this process or all processes.
+        if pid <= 1 || self.exit().is_some() {
+            return false;
+        }
+        // SAFETY: kill only sends a signal; a negative id names the child's own process group.
+        unsafe { libc::kill(-pid, signal) == 0 }
+    }
+
+    /// The id of the child process (`None` for an idle session).
+    #[cfg(test)]
+    pub fn child_pid(&self) -> Option<u32> {
+        self.io.as_ref().map(|io| io.child_pid)
+    }
+
     /// The event loop ended without reporting an exit (it panicked, or the PTY failed): the
     /// pane would stay on screen with nobody reading or writing. The exit is then recorded, so
     /// the pane can end like one whose process exited, and `true` is returned once. The loop's

@@ -343,6 +343,8 @@ impl App {
             return Some((key, message));
         }
         let key = match pane {
+            // A hidden tunnel console is in no window: the current one handles its events.
+            Some(pane) if self.tunnels.owns(pane) => self.current,
             Some(pane) => self.owner_of(pane)?,
             None if matches!(message, Message::Settings(_) | Message::SettingsClick) => self
                 .settings_window
@@ -627,9 +629,14 @@ impl App {
             .max_by_key(|(_, win)| (!win.hidden(), win.serial))
             .map(|(index, _)| index)
         else {
+            self.stop_all_tunnels();
             self.view_env.pending.delete_all();
             return iced::exit();
         };
+        // Tunnels belong to the application: the consoles of its tabs hide, the tunnels run on.
+        for index in 0..self.w.tabs.len() {
+            self.park_consoles(index);
+        }
         let next = self.parked.swap_remove(next);
         let closed = std::mem::replace(&mut self.w, next);
         if self.current == closed.key {

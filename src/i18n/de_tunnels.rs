@@ -231,4 +231,60 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Imported tunnels start only when you click Start.",
         "Importierte Tunnel starten erst, wenn du auf „Starten“ klickst.",
     ),
+    // Running tunnels
+    (
+        "{address} is already in use by another program.",
+        "{address} wird schon von einem anderen Programm benutzt.",
+    ),
+    (
+        "Port {port} can only be used with administrator rights; choose a port from 1024 up.",
+        "Port {port} geht nur mit Administratorrechten; wähle einen Port ab 1024.",
+    ),
+    (
+        "{address} is not an address of this computer.",
+        "{address} ist keine Adresse dieses Computers.",
+    ),
+    (
+        "The tunnel “{name}” already listens on this address.",
+        "Der Tunnel „{name}“ lauscht schon auf dieser Adresse.",
+    ),
+    (
+        "The login was refused: check the user, the key or the password.",
+        "Die Anmeldung wurde abgelehnt: Prüfe Benutzer, Schlüssel oder Passwort.",
+    ),
+    (
+        "The host key could not be verified; see the console and ~/.ssh/known_hosts.",
+        "Der Host-Schlüssel konnte nicht bestätigt werden; siehe Konsole und ~/.ssh/known_hosts.",
+    ),
+    (
+        "The host name could not be resolved.",
+        "Der Hostname konnte nicht aufgelöst werden.",
+    ),
+    ("The host cannot be reached.", "Der Host ist nicht erreichbar."),
+    (
+        "The SSH host refused to listen on the remote port.",
+        "Der SSH-Host hat abgelehnt, auf dem entfernten Port zu lauschen.",
+    ),
+    ("The connection was lost.", "Die Verbindung ist abgebrochen."),
+    (
+        "ssh could not be started: {error}",
+        "ssh konnte nicht gestartet werden: {error}",
+    ),
+    (
+        "ssh ended with exit code {code}.",
+        "ssh wurde mit Exit-Code {code} beendet.",
+    ),
+    ("ssh was ended by a signal.", "ssh wurde durch ein Signal beendet."),
+    (
+        "Tunnel “{name}” failed: {reason}",
+        "Tunnel „{name}“ ist fehlgeschlagen: {reason}",
+    ),
+    (
+        "Tunnel “{name}” is active: {forward}",
+        "Tunnel „{name}“ ist aktiv: {forward}",
+    ),
+    (
+        "Tunnel “{name}” lost its connection.",
+        "Tunnel „{name}“ hat die Verbindung verloren.",
+    ),
 ];

@@ -1567,7 +1567,7 @@ impl App {
     /// order (wrapping).
     fn plugin_target(&self, pane: PaneId, to: SendTo) -> Option<PaneId> {
         let (index, _) = self.locate(pane)?;
-        match to {
+        let target = match to {
             SendTo::Active => Some(pane),
             SendTo::Next => {
                 let panes = &self.w.tabs[index].panes;
@@ -1579,7 +1579,11 @@ impl App {
                 let at = order.iter().position(|id| *id == pane)?;
                 order.get((at + 1) % order.len()).copied()
             }
-        }
+        }?;
+        // Plugins never type into a tunnel console.
+        self.pane_by_id(target)
+            .filter(|pane| !pane.is_tunnel())
+            .map(|pane| pane.id)
     }
 
     /// The live host confirmation of a plugin's text was answered.

@@ -143,6 +143,10 @@ mod titlebar;
 mod toast;
 mod transfer;
 mod transfer_app;
+#[allow(
+    dead_code,
+    reason = "the tunnel list, the header pill, the palette and the menu that start tunnels are added in the next step"
+)]
 mod tunnel_app;
 #[allow(
     dead_code,
@@ -535,6 +539,8 @@ struct Pane {
     /// wheel"; not saved), and the cell size for that (`None` without a zoom of its own).
     zoom: i8,
     own_metrics: Option<CellMetrics>,
+    /// The name of the SSH tunnel whose console the pane is (see `tunnel_app.rs`).
+    tunnel: Option<String>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -913,6 +919,8 @@ struct App {
     host_notes: Arc<hosts::lists::Notes>,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
+    /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
+    tunnels: tunnel_app::Tunnels,
 }
 
 /// The state the animations were last started from.
@@ -1101,6 +1109,14 @@ enum Message {
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
+    /// Start, stop or show an SSH tunnel (see `tunnel_app.rs`).
+    #[allow(
+        dead_code,
+        reason = "sent by the tunnel list, the palette and the menu, which are added in the next step"
+    )]
+    Tunnel(tunnel_app::Msg),
+    /// A tunnel starts or stops: time to look at it again.
+    TunnelTick,
     /// Frame tick while a transition is in flight.
     AnimTick,
     /// Time to look at output that open searches have not covered yet.
@@ -1596,6 +1612,7 @@ impl App {
             failures: failures::Failures::default(),
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
+            tunnels: tunnel_app::Tunnels::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -1796,14 +1813,19 @@ impl App {
     /// What the session keeps of `tab`.
     fn tab_snap(tab: &Tab) -> session_state::TabSnap {
         use session_state::{GroupSnap, Layout, PaneSnap, TabSnap};
-        let layout = Layout::from_node(tab.panes.layout(), &|handle| {
+        let leaf = |handle| {
             tab.panes
                 .get(handle)
                 .map_or_else(PaneSnap::default, Self::pane_snap)
-        });
+        };
+        // Tunnel consoles are never kept (a tab never holds only those).
+        let console = |handle| tab.panes.get(handle).is_some_and(Pane::is_tunnel);
+        let layout = Layout::from_node_except(tab.panes.layout(), &console, &leaf)
+            .unwrap_or_else(|| Layout::from_node(tab.panes.layout(), &leaf));
         let focus = session_state::leaf_handles(tab.panes.layout())
-            .iter()
-            .position(|h| *h == tab.focus);
+            .into_iter()
+            .filter(|handle| !console(*handle))
+            .position(|h| h == tab.focus);
         let group = tab
             .group
             .as_ref()
@@ -1899,6 +1921,7 @@ impl App {
         let _ = self.close_settings();
         self.save_session();
         self.stop_all_recordings();
+        self.stop_all_tunnels();
         // The panes are not dropped at the end: their temporary files are deleted now.
         self.view_env.pending.delete_all();
         iced::exit()
@@ -2177,6 +2200,10 @@ impl App {
     /// closing the last tab closes the window.
     /// With "Ask before closing running programs" a program other than the shell asks first.
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        // The console of a running tunnel hides instead (the tunnel runs on).
+        if self.tunnel_before_close(index, handle) {
+            return Task::none();
+        }
         let tab = &self.w.tabs[index];
         if tab.panes.len() <= 1 {
             let id = tab.id;
@@ -2202,6 +2229,9 @@ impl App {
     /// Closes a pane without asking (its recording is finished first); the last pane of a tab
     /// closes the tab.
     fn close_pane_now(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        if self.tunnel_before_close(index, handle) {
+            return Task::none();
+        }
         let tab = &self.w.tabs[index];
         if tab.panes.len() <= 1 {
             let id = tab.id;
@@ -2449,6 +2479,8 @@ impl App {
     /// Closes a tab together with its shells; closing the last tab closes the window (the last
     /// window ends Patina without writing the session: the previous snapshot stays).
     fn close_tab(&mut self, index: usize) -> Task<Message> {
+        // Tunnels belong to the application: their consoles hide, the tunnels run on.
+        self.park_consoles(index);
         self.remember_tab(index);
         for (_, pane) in self.w.tabs[index].panes.iter() {
             self.rules.runtime.pane_closed(pane.id);
@@ -2822,6 +2854,10 @@ impl App {
 
     /// An event of the terminal of pane `id` (in any tab, hidden ones too).
     fn term_message(&mut self, id: PaneId, event: TermEvent) -> Task<Message> {
+        // The consoles of SSH tunnels: the hidden ones, and the end of every one.
+        if let Some(task) = self.tunnel_term_event(id, &event) {
+            return task;
+        }
         // Events reach panes in all tabs, including hidden ones.
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
@@ -3280,6 +3316,8 @@ impl App {
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
+            Message::Tunnel(message) => return self.tunnel_message(message),
+            Message::TunnelTick => return self.tunnel_tick(),
             Message::ConfigPoll => {
                 self.reload_themes();
                 self.reload_settings();
@@ -5999,6 +6037,10 @@ impl App {
         // The comparison of a broadcast command looks at its panes only while it collects.
         if self.compare.run.is_some() {
             subscriptions.push(Subscription::run(compare_app::ticks));
+        }
+        // A starting or stopping tunnel is looked at until it is up or gone.
+        if self.tunnels.ticking() {
+            subscriptions.push(Subscription::run(tunnel_app::ticks));
         }
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
@@ -9441,7 +9483,14 @@ impl Pane {
             progress: None,
             zoom: 0,
             own_metrics: None,
+            tunnel: None,
         }
+    }
+
+    /// Whether the pane is the console of an SSH tunnel: never in a broadcast, the session or a
+    /// layout, and plugins and rules leave it alone.
+    fn is_tunnel(&self) -> bool {
+        self.tunnel.is_some()
     }
 
     /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
