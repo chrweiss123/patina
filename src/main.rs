@@ -1104,8 +1104,9 @@ enum Message {
         block: blocks::BlockId,
         op: block_header::Op,
     },
-    /// "Save output to file" wrote the file (its path), or why not.
-    BlockSaved(Result<PathBuf, String>),
+    /// "Save output to file" wrote the file (its path), or why not; whether the text was cut
+    /// to the first 10 MB.
+    BlockSaved(Result<PathBuf, String>, bool),
     /// "Save scrollback" wrote the file (its path), or why not; whether the text was cut to
     /// the newest 64 MB.
     ScrollbackSaved(Result<PathBuf, String>, bool),
@@ -2801,10 +2802,17 @@ impl App {
             return Task::none();
         };
         match event {
-            // Titles are accepted as plain text only, sanitised and truncated.
-            TermEvent::Title(title) => pane.title = sanitize_title(&title),
-            TermEvent::ResetTitle => pane.title.clear(),
-            TermEvent::PtyWrite(text) => pane.session.write(text.into_bytes()),
+            // Titles are accepted as plain text only, sanitised and truncated. The latest change
+            // waiting in the session wins (titles are coalesced, see `session::Listener`).
+            TermEvent::Title(title) => {
+                let latest = pane.session.take_title().unwrap_or(Some(title));
+                pane.title = latest.map_or_else(String::new, |title| sanitize_title(&title));
+            }
+            TermEvent::ResetTitle => {
+                let latest = pane.session.take_title().flatten();
+                pane.title = latest.map_or_else(String::new, |title| sanitize_title(&title));
+            }
+            TermEvent::PtyWrite(text) => pane.session.write_answer(text.into_bytes()),
             TermEvent::ColorRequest(index, format) => {
                 let palette = scheme.map_or_else(colors::palette, colors::palette_of);
                 let answer =
@@ -3263,7 +3271,7 @@ impl App {
             Message::BlockHeader { pane, block, op } => {
                 return self.block_header_op(pane, block, op);
             }
-            Message::BlockSaved(result) => self.block_saved(result),
+            Message::BlockSaved(result, cut) => self.block_saved(result, cut),
             Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
@@ -8630,7 +8638,7 @@ impl App {
             }
         };
         self.sweep_recordings_if_due(Instant::now());
-        let now = logging::now_secs();
+        let now = clock::now_secs();
         let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
             Ok(created) => created,
             Err(err) => {

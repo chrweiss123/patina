@@ -165,11 +165,6 @@ pub fn file_stamp(unix_secs: u64) -> String {
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
 }
 
-/// Seconds since the epoch now (0 if the clock is before 1970).
-pub fn now_secs() -> u64 {
-    crate::clock::now_secs()
-}
-
 // ---------------------------------------------------------------------------
 // The file
 // ---------------------------------------------------------------------------
@@ -225,7 +220,7 @@ impl Rotator {
             .create(true)
             .append(true)
             .mode(0o600)
-            .custom_flags(no_follow())
+            .custom_flags(NO_FOLLOW)
             .open(self.path(0))?;
         let meta = file.metadata()?;
         // A file somebody made with other rights is fixed once.
@@ -363,9 +358,7 @@ pub fn write_state_file(
 }
 
 /// `O_NOFOLLOW`: opening a symbolic link fails instead of writing to its target.
-pub fn no_follow() -> i32 {
-    libc::O_NOFOLLOW
-}
+pub const NO_FOLLOW: i32 = libc::O_NOFOLLOW;
 
 // ---------------------------------------------------------------------------
 // Flood guard
@@ -473,7 +466,7 @@ impl Logger {
         let Some(sink) = guard.as_mut() else {
             return;
         };
-        let now = now_secs();
+        let now = crate::clock::now_secs();
         let message = clean_message(message, self.home.as_deref());
         let line = match sink.flood.check(now, MAX_LINES_PER_SECOND) {
             Flood::Write => format_line(now, level, target, &message),

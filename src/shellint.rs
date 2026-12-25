@@ -220,7 +220,7 @@ pub fn plan(kind: Kind, program: &str, files: &Files, user_zdotdir: Option<&str>
 /// directory. Relative or missing values are not used.
 pub fn bases(runtime: Option<&str>, state: Option<&str>, home: Option<&str>) -> Vec<Base> {
     let os = |value: Option<&str>| value.map(std::ffi::OsString::from);
-    let state = crate::session_state::state_home_from(os(state), os(home));
+    let state = crate::envpath::state_home_from(os(state), os(home));
     let runtime = crate::envpath::absolute(os(runtime)).map(|path| Base {
         path,
         runtime: true,
@@ -390,6 +390,17 @@ fn own_dir(path: &Path, uid: u32) -> io::Result<()> {
 
 /// Writes a file (mode 0600) through a temporary file in the same directory, unless it is already right.
 fn write_file(path: &Path, content: &str) -> io::Result<()> {
+    write_file_with(path, content, |file, bytes| file.write_all(bytes))
+}
+
+/// [`write_file`] with the writing step passed in (tests make it fail). The temporary file
+/// is removed whenever writing or renaming fails: its name holds the process id, so a later
+/// start would never clear it.
+fn write_file_with(
+    path: &Path,
+    content: &str,
+    write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
     if fs::read(path).is_ok_and(|existing| existing == content.as_bytes()) {
         return Ok(());
     }
@@ -400,11 +411,13 @@ fn write_file(path: &Path, content: &str) -> io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&temp)?;
-    file.write_all(content.as_bytes())?;
+    let written = write(&mut file, content.as_bytes());
     drop(file);
-    fs::rename(&temp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    written
+        .and_then(|()| fs::rename(&temp, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
 }
 
 #[cfg(test)]
@@ -596,6 +609,29 @@ mod tests {
         fs::write(&file, "").unwrap();
         set_mode(&file, 0o600);
         assert!(!trusted(&meta(&file), uid, 0o022));
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file_behind() {
+        let temp = crate::test_dir::TempDir::new();
+        let path = temp.path().join("patina.bash");
+        // The disk fills up halfway through (ENOSPC): the error comes back and the
+        // temporary file is gone.
+        let result = write_file_with(&path, "content", |file, bytes| {
+            file.write_all(&bytes[..3])?;
+            Err(io::Error::other("the disk is full"))
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+        // A write that works leaves only the file itself.
+        write_file(&path, "content").unwrap();
+        let names: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["patina.bash"]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "content");
+        assert_eq!(mode(&path), 0o600);
     }
 
     #[test]

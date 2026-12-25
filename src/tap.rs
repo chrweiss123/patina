@@ -13,7 +13,10 @@
 //!
 //! The bytes the terminal gets are the bytes the PTY delivered, in order, nothing
 //! added, removed or changed; only the way they are cut into reads differs.
-//! Without marks in the stream the reader just scans each read for them.
+//! Without marks in the stream the reader just scans each read for them. The one exception:
+//! an OSC string longer than `osc133::MAX_OSC` loses the bytes past that length (the core would
+//! keep all of them in memory until the string ends, and a string that never ends would use
+//! memory without limit); its terminator still comes through.
 //!
 //! Inside a synchronized update (DEC mode 2026) the core holds the bytes back and applies
 //! them all at its end, so the terminal is not in the state right after a mark there: such
@@ -32,7 +35,10 @@
 //! dropping it: after the command it hands out an end of the update (`CSI ? 2026 l`, so the
 //! core applies what it held back), places the image, and then begins the update again
 //! (`CSI ? 2026 h`) before the rest. These two sequences are the only bytes the reader ever
-//! adds; they are not part of a recording.
+//! adds; they are not part of a recording. A Sixel image ended by a bare ESC (the start of the
+//! next escape sequence, not `ESC \`) is not split: the added sequences would come between that
+//! ESC and the rest of its sequence. Such an image is stored, not shown, like one that could not
+//! be split.
 //!
 //! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
 //! copied to the recorder's slot; without a recording that costs one atomic load.
@@ -130,6 +136,10 @@ pub struct TapReader<R, S> {
     /// The end of the update was handed out after an image inside one (see the module
     /// description); the begin follows once the image is placed.
     split: bool,
+    /// The image found last ends with a bare ESC that began the next escape sequence (see
+    /// `Scanner::cut_after_esc`): the update is not split there, since the end and begin added
+    /// would take that ESC's place.
+    no_split: bool,
     /// Whether the image being decoded may be placed.
     decode_place: bool,
     /// The child has ended: the loop reads what is left in one last pass.
@@ -140,6 +150,8 @@ pub struct TapReader<R, S> {
     sync_deadline: Option<Instant>,
     /// The PTY had nothing more to read since the update was last begun.
     drained: bool,
+    /// The bytes of the read being scanned that are left out (see `Scanner::dropped`).
+    dropped: Vec<std::ops::Range<usize>>,
 }
 
 impl<R: Read, S: Sink> TapReader<R, S> {
@@ -154,11 +166,13 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             gate: Gate::Open,
             found: None,
             split: false,
+            no_split: false,
             decode_place: false,
             exited: false,
             recorder: None,
             sync_deadline: None,
             drained: false,
+            dropped: Vec::new(),
         }
     }
 
@@ -198,6 +212,13 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         let mut offset = 0;
         loop {
             let found = self.scanner.scan_found(&bytes[offset..]);
+            let base = offset;
+            self.dropped.extend(
+                self.scanner
+                    .dropped()
+                    .iter()
+                    .map(|range| range.start + base..range.end + base),
+            );
             if let Some(update) = self.scanner.take_progress() {
                 self.sink.progress(update);
             }
@@ -218,6 +239,7 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                     }
                     let in_sync = self.scanner.in_sync();
                     if matches!(found, Found::Graphics(_)) || !in_sync {
+                        self.no_split = self.scanner.cut_after_esc();
                         return (offset, Some((found, in_sync)));
                     }
                 }
@@ -242,9 +264,9 @@ impl<R: Read, S: Sink> TapReader<R, S> {
     }
 
     /// The bytes handed out end with an image inside a synchronized update that has not
-    /// been split yet.
+    /// been split yet (and may be: not right after an ESC that began the next sequence).
     fn wants_split(&self) -> bool {
-        !self.split && matches!(self.found, Some((Found::Graphics(_), _, true)))
+        !self.split && !self.no_split && matches!(self.found, Some((Found::Graphics(_), _, true)))
     }
 }
 
@@ -360,43 +382,65 @@ impl<R: Read, S: Sink> TapReader<R, S> {
 
     /// Hands out held-back bytes, or reads new ones, up to the next cut.
     fn hand_out(&mut self, buf: &mut [u8]) -> io::Result<(usize, bool)> {
-        if self.pending_from < self.pending.len() {
-            let rest = &self.pending[self.pending_from..];
-            let take = rest.len().min(buf.len());
-            // Only the first `len` bytes count as handed out.
-            buf[..take].copy_from_slice(&rest[..take]);
-            let (len, found) = self.next_cut(&buf[..take]);
-            self.pending_from += len;
-            if self.pending_from == self.pending.len() {
-                self.pending.clear();
-                self.pending_from = 0;
+        loop {
+            let (len, found) = if self.pending_from < self.pending.len() {
+                let rest = &self.pending[self.pending_from..];
+                let take = rest.len().min(buf.len());
+                // Only the first `len` bytes count as handed out.
+                buf[..take].copy_from_slice(&rest[..take]);
+                let (len, found) = self.next_cut(&buf[..take]);
+                self.pending_from += len;
+                if self.pending_from == self.pending.len() {
+                    self.pending.clear();
+                    self.pending_from = 0;
+                }
+                (len, found)
+            } else {
+                let got = match self.inner.read(buf) {
+                    Ok(got) => got,
+                    Err(err) => {
+                        if err.kind() == io::ErrorKind::WouldBlock {
+                            // Nothing more to read right now (see `next_mark`).
+                            self.drained = true;
+                        }
+                        return Err(err);
+                    }
+                };
+                if got == 0 {
+                    return Ok((0, false));
+                }
+                let (len, found) = self.next_cut(&buf[..got]);
+                if len < got {
+                    self.pending.clear();
+                    self.pending.extend_from_slice(&buf[len..got]);
+                    self.pending_from = 0;
+                }
+                (len, found)
+            };
+            let kept = leave_out(buf, len, &mut self.dropped);
+            // All of it was the rest of an overlong OSC string: an empty read would end the
+            // pass (and after the exit, the last one), so read on.
+            if kept == 0 && len > 0 && found.is_none() {
+                continue;
             }
             self.deliver(found);
-            return Ok((len, false));
+            return Ok((kept, false));
         }
-
-        let got = match self.inner.read(buf) {
-            Ok(got) => got,
-            Err(err) => {
-                if err.kind() == io::ErrorKind::WouldBlock {
-                    // Nothing more to read right now (see `next_mark`).
-                    self.drained = true;
-                }
-                return Err(err);
-            }
-        };
-        if got == 0 {
-            return Ok((0, false));
-        }
-        let (len, found) = self.next_cut(&buf[..got]);
-        if len < got {
-            self.pending.clear();
-            self.pending.extend_from_slice(&buf[len..got]);
-            self.pending_from = 0;
-        }
-        self.deliver(found);
-        Ok((len, false))
     }
+}
+
+/// Moves the bytes of `buf[..len]` outside the ranges `dropped` (ordered, inside `..len`) to
+/// the front, and empties `dropped`; how many bytes are left.
+fn leave_out(buf: &mut [u8], len: usize, dropped: &mut Vec<std::ops::Range<usize>>) -> usize {
+    let mut kept = 0;
+    let mut from = 0;
+    for range in dropped.drain(..) {
+        buf.copy_within(from..range.start, kept);
+        kept += range.start - from;
+        from = range.end;
+    }
+    buf.copy_within(from..len, kept);
+    kept + len - from
 }
 
 /// The PTY's registration with the event loop's poller, shared by [`TapPty`] (which the loop
@@ -581,6 +625,7 @@ impl Drop for LoopEnd {
 pub struct TapPty {
     pty: Pty,
     reader: TapReader<File, PtySink>,
+    writer: TapWriter,
     /// The read end of the wake-up socket, for the poller (a copy of the sink's).
     wake: UnixStream,
     registration: Arc<Mutex<Registration>>,
@@ -602,6 +647,10 @@ impl TapPty {
         wake_rx.set_nonblocking(true)?;
         let wake = wake_rx.try_clone()?;
         let file = pty.file().try_clone()?;
+        let writer = TapWriter {
+            file: pty.file().try_clone()?,
+            listener: listener.clone(),
+        };
         let scanner = Scanner::with_images(images.clone());
         // The decoder's thread asks for another pass when an image is decoded.
         let decoder_wake = wake_tx.try_clone()?;
@@ -625,6 +674,7 @@ impl TapPty {
             reader: TapReader::new(file, sink)
                 .with_scanner(scanner)
                 .with_recorder(recorder),
+            writer,
             wake,
             registration,
             end,
@@ -640,9 +690,29 @@ impl TapPty {
     }
 }
 
+/// The PTY's writer for the event loop: it tells the listener how much of the input (keyboard,
+/// pastes, the terminal's answers) went out, so answers stop queueing while a program does not
+/// read (see `session::MAX_BACKLOG`).
+pub struct TapWriter {
+    file: File,
+    listener: Listener,
+}
+
+impl Write for TapWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.file.write(buf)?;
+        self.listener.input_written(written);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 impl EventedReadWrite for TapPty {
     type Reader = TapReader<File, PtySink>;
-    type Writer = File;
+    type Writer = TapWriter;
 
     unsafe fn register(
         &mut self,
@@ -690,8 +760,8 @@ impl EventedReadWrite for TapPty {
         &mut self.reader
     }
 
-    fn writer(&mut self) -> &mut File {
-        self.pty.writer()
+    fn writer(&mut self) -> &mut TapWriter {
+        &mut self.writer
     }
 }
 
@@ -1589,6 +1659,71 @@ mod tests {
         let world = run_images(&[&with_mark], 0);
         assert!(world.marks.is_empty());
         assert_eq!(world.cuts.len(), 1);
+    }
+
+    #[test]
+    fn an_osc_string_past_the_limit_loses_the_rest_but_not_its_end() {
+        use crate::osc133::MAX_OSC;
+        let mut stream = b"x\x1b]2;".to_vec();
+        stream.resize(stream.len() + MAX_OSC + 1000, b't');
+        stream.extend_from_slice(b"\x07\x1b]133;A\x07$ ");
+        // The string after `ESC ]` (from index 3) keeps its first MAX_OSC bytes; the BEL that
+        // ends it and everything after come through.
+        let cut = 3 + MAX_OSC;
+        let bel = stream.len() - b"\x07\x1b]133;A\x07$ ".len();
+        assert_eq!(stream[bel], 0x07);
+        let mut expected = stream[..cut].to_vec();
+        expected.extend_from_slice(&stream[bel..]);
+        let whole = vec![stream.as_slice()];
+        let pieces: Vec<&[u8]> = stream.chunks(1000).collect();
+        for (pieces, busy) in [(&whole, 0), (&pieces, 0), (&pieces, 1)] {
+            let world = run(pieces, busy);
+            assert_eq!(world.parsed.len(), expected.len(), "busy {busy}");
+            assert!(world.parsed == expected, "busy {busy}");
+            assert_eq!(world.marks, [(Mark::PromptStart, expected.len() - 2)]);
+        }
+        // Reads that hold nothing but the dropped part are not handed out as empty reads,
+        // also not in the last pass after the child ended.
+        let mut pieces: Vec<&[u8]> = vec![&stream[..cut + 10]];
+        pieces.extend(stream[cut + 10..bel].chunks(100));
+        pieces.push(&stream[bel..]);
+        for exited in [false, true] {
+            let world = run_with(&pieces, 0, exited);
+            assert!(world.parsed == expected, "exited {exited}");
+        }
+        // A string within the limit is left alone.
+        let short: &[u8] = b"\x1b]2;title\x07rest";
+        assert_eq!(run(&[short], 0).parsed, short);
+    }
+
+    #[test]
+    fn a_sixel_image_ended_by_a_bare_esc_does_not_split_the_update() {
+        // The ESC of the next CSI ends the image: an end and begin of the update added after it
+        // would take that ESC away from `[?25h`, which the core would then print as text.
+        let stream: &[u8] = b"\x1b[?2026h\x1bPq#1~\x1b[?25h\x1b[?2026l";
+        let esc = 8 + b"\x1bPq#1~".len();
+        assert_eq!(&stream[esc..esc + 2], b"\x1b[");
+        for busy in [0, 2] {
+            // In one piece, and with the ESC as the last byte of a read.
+            for pieces in [vec![stream], vec![&stream[..=esc], &stream[esc + 1..]]] {
+                let world = run_images(&pieces, busy);
+                assert_eq!(world.parsed, stream, "busy {busy}: nothing is added");
+                assert_eq!(world.cuts.len(), 1);
+                assert!(
+                    matches!(world.cuts[0].0, graphics::Cut::Sixel(ref body) if body == b"#1~")
+                );
+                // Inside the update and not split: stored, not shown.
+                assert!(!world.cuts[0].2, "busy {busy}");
+            }
+        }
+        // Ended by `ESC \`, the same image still splits the update.
+        let stream: &[u8] = b"\x1b[?2026h\x1bPq#1~\x1b\\\x1b[?25h\x1b[?2026l";
+        let world = run_images(&[stream], 0);
+        assert_eq!(
+            world.parsed.len(),
+            stream.len() + SYNC_END.len() + SYNC_BEGIN.len()
+        );
+        assert!(world.cuts[0].2);
     }
 
     #[test]

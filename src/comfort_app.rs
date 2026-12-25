@@ -17,7 +17,7 @@ use crate::i18n::{fill, tr};
 use crate::keymap::Action;
 use crate::palette_entries::{self, Command, Kind};
 use crate::session::PaneId;
-use crate::{envpath, keyhelp, logging, palette, panename, recorder, reopen, updater};
+use crate::{clock, envpath, keyhelp, palette, panename, recorder, reopen, updater};
 use crate::{printable, reason_text, scrollback_io, session_state};
 use crate::{App, Message, Pane};
 
@@ -387,7 +387,7 @@ impl App {
                 return None;
             }
         };
-        let name = recorder::stamped_name(&label, Some("scrollback"), "txt", logging::now_secs());
+        let name = recorder::stamped_name(&label, Some("scrollback"), "txt", clock::now_secs());
         Some((folder, name, text, cut))
     }
 
@@ -440,7 +440,7 @@ impl App {
             scrollback_io::sweep(&dir, scrollback_io::SWEEP_AGE);
         }
         let (mut file, path) =
-            match recorder::create_file(&dir, &scrollback_io::view_name(logging::now_secs())) {
+            match recorder::create_file(&dir, &scrollback_io::view_name(clock::now_secs())) {
                 Ok(created) => created,
                 Err(err) => {
                     self.scrollback_failed(&err, false);

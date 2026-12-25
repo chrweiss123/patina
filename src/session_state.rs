@@ -957,17 +957,10 @@ pub fn resolve_cwd(saved: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf
 // Files
 // ---------------------------------------------------------------------------
 
-/// `$XDG_STATE_HOME` (absolute), otherwise `~/.local/state` (like the other homes in
-/// `envpath.rs`).
-pub fn state_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    crate::envpath::absolute(xdg)
-        .or_else(|| crate::envpath::absolute(home).map(|home| home.join(".local/state")))
-}
-
 /// Directory for the session file from the given environment values:
 /// `$XDG_STATE_HOME/patina` (must be absolute), otherwise `~/.local/state/patina`.
 pub fn state_dir_from(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    state_home_from(xdg_state_home, home).map(|base| base.join(DIR_NAME))
+    crate::envpath::state_home_from(xdg_state_home, home).map(|base| base.join(DIR_NAME))
 }
 
 /// The real session file. Tests never touch the user's real state directory:

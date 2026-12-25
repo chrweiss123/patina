@@ -19,7 +19,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::logging::{file_stamp, iso_time, make_state_dir, no_follow, now_secs, strip_home};
+use crate::clock::now_secs;
+use crate::logging::{file_stamp, iso_time, make_state_dir, strip_home, NO_FOLLOW};
 
 /// Reports kept; older ones are deleted at startup.
 pub const KEEP_FILES: usize = 10;
@@ -355,7 +356,7 @@ pub fn acknowledge(dir: &Path, report: &Path) -> io::Result<()> {
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .custom_flags(no_follow())
+        .custom_flags(NO_FOLLOW)
         .open(dir.join(ACK_FILE))?;
     file.write_all(name.as_bytes())
 }

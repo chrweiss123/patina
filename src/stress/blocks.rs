@@ -173,7 +173,7 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
     // (`HOME` is the scenario's temporary folder, see `Harness::new`.)
     let home = std::env::var("HOME").map_err(|_| "no HOME")?;
     h.app.settings.recording.folder = format!("{home}/saved-output");
-    let (folder, name, text) = h
+    let (folder, name, text, _cut) = h
         .app
         .output_save(target)
         .ok_or("nothing to save of the oldest block")?;

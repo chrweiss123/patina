@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
@@ -95,17 +95,53 @@ pub struct Listener {
     signals: Arc<Signals>,
 }
 
+/// Most bytes of input that may wait for the PTY (written by the GUI, not yet by the event loop)
+/// before the terminal's answers to programs are dropped. A program that never reads its input
+/// (`cat` of a file full of queries) would otherwise have an answer queued for every query, and
+/// memory would grow with the stream. Keyboard input and pastes are never dropped; they only
+/// count.
+pub const MAX_BACKLOG: usize = 256 * 1024;
+
 /// What the terminal reported that the GUI picks up when it gets to it: whether the bell rang
-/// (one event however often it rings until then) and the progress a program reported.
+/// (one event however often it rings until then), the progress a program reported and the
+/// latest title; and how much input waits for the PTY.
 #[derive(Default)]
 pub struct Signals {
     /// A bell is in flight and has not been handled by the GUI yet.
     bell_pending: AtomicBool,
     /// The pane's progress (see `progress.rs`) and whether it changed since the GUI looked.
     progress: Mutex<(Option<crate::progress::Progress>, bool)>,
+    /// A title change the GUI has not taken yet (`Some(None)`: the title was reset). While one
+    /// waits, newer changes replace it without another event (see `Session::take_title`).
+    title: Mutex<Option<Option<String>>>,
+    /// Bytes of input on their way to the PTY: handed to the event loop (or, for the terminal's
+    /// answers, to the GUI) and not written yet (see [`MAX_BACKLOG`]).
+    backlog: AtomicUsize,
 }
 
 impl Signals {
+    /// The title change waiting for the GUI.
+    fn title_slot(&self) -> std::sync::MutexGuard<'_, Option<Option<String>>> {
+        self.title
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Counts an answer of `len` bytes, unless more than [`MAX_BACKLOG`] bytes wait already
+    /// (`false`: it is dropped).
+    fn reserve(&self, len: usize) -> bool {
+        self.backlog
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
+                (queued <= MAX_BACKLOG).then_some(queued.saturating_add(len))
+            })
+            .is_ok()
+    }
+
+    /// More than [`MAX_BACKLOG`] bytes of input wait for the PTY.
+    fn backlog_full(&self) -> bool {
+        self.backlog.load(Ordering::Acquire) > MAX_BACKLOG
+    }
+
     /// The progress and whether it changed (a panic elsewhere while it was held loses nothing
     /// that matters here).
     fn progress_slot(
@@ -131,6 +167,30 @@ impl Listener {
         };
         if changed {
             self.send_event(Event::Wakeup);
+        }
+    }
+
+    /// `len` bytes of input were written to the PTY (see `tap::TapWriter`).
+    pub fn input_written(&self, len: usize) {
+        let _ = self
+            .signals
+            .backlog
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
+                Some(queued.saturating_sub(len))
+            });
+    }
+
+    /// The title changed (`None`: reset): kept for the GUI, with an event only if no change
+    /// waits already. A program that sets titles in a loop sends one event until the GUI took
+    /// the latest title, not one per title.
+    fn title_changed(&self, title: Option<String>) {
+        let event = match &title {
+            Some(title) => Event::Title(title.clone()),
+            None => Event::ResetTitle,
+        };
+        let waiting = self.signals.title_slot().replace(title).is_some();
+        if !waiting {
+            let _ = self.tx.unbounded_send((self.id, event));
         }
     }
 
@@ -166,13 +226,25 @@ impl EventListener for Listener {
                     let _ = self.tx.unbounded_send((self.id, Event::Wakeup));
                 }
             }
-            // The core's answer to "which features?" (DA1): Sixel is announced (feature 4)
-            // where the pane shows images, as programs such as lsix look for it.
-            Event::PtyWrite(text) if text == DA1 && self.images.allowed_now() => {
-                let _ = self
-                    .tx
-                    .unbounded_send((self.id, Event::PtyWrite(DA1_SIXEL.to_owned())));
+            Event::Title(title) => self.title_changed(Some(title)),
+            Event::ResetTitle => self.title_changed(None),
+            // Answers to programs, counted until written (the GUI writes them with
+            // `Session::write_answer`); dropped while too much input waits (see `MAX_BACKLOG`).
+            Event::PtyWrite(text) => {
+                // The core's answer to "which features?" (DA1): Sixel is announced (feature 4)
+                // where the pane shows images, as programs such as lsix look for it.
+                let text = if text == DA1 && self.images.allowed_now() {
+                    DA1_SIXEL.to_owned()
+                } else {
+                    text
+                };
+                if self.signals.reserve(text.len()) {
+                    let _ = self.tx.unbounded_send((self.id, Event::PtyWrite(text)));
+                }
             }
+            // Questions the GUI answers (through `Session::write`, which counts the answer).
+            Event::ColorRequest(..) | Event::TextAreaSizeRequest(..)
+                if self.signals.backlog_full() => {}
             other => {
                 // Only fails if the GUI has already shut down.
                 let _ = self.tx.unbounded_send((self.id, other));
@@ -647,8 +719,26 @@ impl Session {
     /// Does nothing for an idle session.
     pub fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         if let Some(io) = &self.io {
+            let bytes = bytes.into();
+            self.signals
+                .backlog
+                .fetch_add(bytes.len(), Ordering::AcqRel);
             io.notifier.notify(bytes);
         }
+    }
+
+    /// Sends an answer of the terminal (`Event::PtyWrite`) to the program; the listener
+    /// counted it already (see [`MAX_BACKLOG`]).
+    pub fn write_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
+        if let Some(io) = &self.io {
+            io.notifier.notify(bytes);
+        }
+    }
+
+    /// The latest title change a program made since the last call (`Some(None)`: reset), if
+    /// any; the GUI takes it when it handles `Event::Title` or `Event::ResetTitle`.
+    pub fn take_title(&self) -> Option<Option<String>> {
+        self.signals.title_slot().take()
     }
 
     /// Reports a new size to the terminal state and the PTY.
@@ -684,8 +774,9 @@ impl Session {
 
     /// Command line of the foreground process group of the PTY (for example an
     /// `ssh` started in the shell), or of the shell itself when nothing else runs.
-    /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`.
-    /// `None` if the processes are gone or the files cannot be read.
+    /// Reads `tpgid` from `/proc/<shell>/stat`, then `/proc/<tpgid>/cmdline`; for a pipeline
+    /// also the other members of the group, and an ssh or tsh among them wins (see
+    /// [`foreground_argv`]). `None` if the processes are gone or the files cannot be read.
     pub fn foreground_command(&self) -> Option<Vec<String>> {
         foreground_argv(self.io.as_ref()?.child_pid)
     }
@@ -774,7 +865,11 @@ impl Session {
         if pgid == child {
             return None;
         }
-        let comm = std::fs::read_to_string(format!("/proc/{pgid}/comm")).unwrap_or_default();
+        let read_comm = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
+        // The leader of a pipeline may have ended while the rest still runs.
+        let comm = read_comm(pgid)
+            .or_else(|| group_members(child, pgid).into_iter().find_map(read_comm))
+            .unwrap_or_default();
         Some(job_name(&comm))
     }
 
@@ -1105,16 +1200,109 @@ pub fn clear_startup_env() {
 /// Upper bound for a foreground command line read from `/proc`.
 const MAX_CMDLINE_BYTES: u64 = 64 * 1024;
 
+/// Most members of the foreground process group besides its leader that are looked at.
+const MAX_GROUP_MEMBERS: usize = 16;
+
+/// Most children of the shell (or, without the kernel's list of children, processes) looked at
+/// for members of the foreground process group.
+const MAX_CHILDREN: usize = 256;
+const MAX_PROC_SCAN: usize = 4096;
+
 /// Command line of the foreground process group of the terminal whose shell is `child_pid`
-/// (see [`Session::foreground_command`]).
+/// (see [`Session::foreground_command`]): of its member that is an ssh or tsh connection, if
+/// one is (in `cat cmds | ssh host` the group's leader is `cat`), else of its leader.
 pub fn foreground_argv(child_pid: u32) -> Option<Vec<String>> {
-    let stat = std::fs::read_to_string(format!("/proc/{child_pid}/stat")).ok()?;
-    let pgid = foreground_pgid(&stat)?;
-    let file = std::fs::File::open(format!("/proc/{pgid}/cmdline")).ok()?;
+    preferred_argv(foreground_argvs(child_pid))
+}
+
+/// Of the command lines of a process group (leader first): the first that is an ssh or tsh
+/// connection, else the first.
+fn preferred_argv(argvs: Vec<Vec<String>>) -> Option<Vec<String>> {
+    let index = argvs
+        .iter()
+        .position(|argv| crate::picker::seen_connection(argv).is_some())
+        .unwrap_or(0);
+    argvs.into_iter().nth(index)
+}
+
+/// The command lines of the foreground process group of the terminal whose shell is
+/// `child_pid`: its leader's first (the first command of a pipeline; missing once it has ended),
+/// then those of the other members among the shell's children (the later commands of the
+/// pipeline, at most [`MAX_GROUP_MEMBERS`]). Only the leader is read when it is the shell itself
+/// or an ssh or tsh connection. Empty when nothing can be read.
+pub fn foreground_argvs(child_pid: u32) -> Vec<Vec<String>> {
+    let Some(pgid) = std::fs::read_to_string(format!("/proc/{child_pid}/stat"))
+        .ok()
+        .and_then(|stat| foreground_pgid(&stat))
+    else {
+        return Vec::new();
+    };
+    let mut argvs = Vec::new();
+    if let Some(argv) = read_cmdline(pgid) {
+        if pgid == child_pid || crate::picker::seen_connection(&argv).is_some() {
+            return vec![argv];
+        }
+        argvs.push(argv);
+    } else if pgid == child_pid {
+        return argvs;
+    }
+    argvs.extend(
+        group_members(child_pid, pgid)
+            .into_iter()
+            .filter_map(read_cmdline),
+    );
+    argvs
+}
+
+/// The arguments in `/proc/<pid>/cmdline`; `None` when the process is gone or has none (a
+/// zombie).
+fn read_cmdline(pid: u32) -> Option<Vec<String>> {
+    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
     let mut raw = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw).ok()?;
     let argv = split_cmdline(&raw);
     (!argv.is_empty()).then_some(argv)
+}
+
+/// The members of process group `pgid` other than its leader among the children of the shell
+/// `child_pid` (the other commands of a pipeline), at most [`MAX_GROUP_MEMBERS`]. Without the
+/// kernel's list of children (`/proc/<pid>/task/<pid>/children`), the first [`MAX_PROC_SCAN`]
+/// processes are looked at.
+fn group_members(child_pid: u32, pgid: u32) -> Vec<u32> {
+    let candidates: Vec<u32> =
+        match std::fs::read_to_string(format!("/proc/{child_pid}/task/{child_pid}/children")) {
+            Ok(children) => children
+                .split_whitespace()
+                .take(MAX_CHILDREN)
+                .filter_map(|pid| pid.parse().ok())
+                .collect(),
+            Err(_) => std::fs::read_dir("/proc")
+                .map(|dir| {
+                    dir.take(MAX_PROC_SCAN)
+                        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+    candidates
+        .into_iter()
+        .filter(|&pid| pid != pgid && pid != child_pid)
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| stat_pgrp(&stat))
+                == Some(pgid)
+        })
+        .take(MAX_GROUP_MEMBERS)
+        .collect()
+}
+
+/// The `pgrp` field (process group) of a `/proc/<pid>/stat` line (counted after the last `)`,
+/// like [`foreground_pgid`]).
+fn stat_pgrp(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    // After the name: state ppid pgrp ...
+    rest.split_whitespace().nth(2)?.parse().ok()
 }
 
 /// The `tpgid` field (foreground process group of the controlling terminal) of a
@@ -1628,6 +1816,72 @@ mod tests {
     }
 
     #[test]
+    fn answers_stop_queueing_while_a_program_does_not_read() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 5,
+        };
+        let (_term, listener, ..) = new_term(1, size, tx, TermOptions::default());
+        let mut answers = || {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|(_, event)| {
+                    matches!(event, Event::PtyWrite(_) | Event::TextAreaSizeRequest(_))
+                })
+                .count()
+        };
+        // A cursor position report for every query of a `cat` that never reads its input.
+        let answer = "\x1b[1;1R";
+        for _ in 0..MAX_BACKLOG / answer.len() + 100 {
+            listener.send_event(Event::PtyWrite(answer.to_owned()));
+        }
+        assert_eq!(answers(), MAX_BACKLOG / answer.len() + 1);
+        // Questions the GUI would answer are dropped as well.
+        let size_request = || Event::TextAreaSizeRequest(Arc::new(|_: WindowSize| String::new()));
+        listener.send_event(size_request());
+        assert_eq!(answers(), 0);
+        // Once the event loop wrote the input to the PTY, answers go out again.
+        listener.input_written(usize::MAX);
+        listener.send_event(size_request());
+        listener.send_event(Event::PtyWrite(answer.to_owned()));
+        assert_eq!(answers(), 2);
+        // A single answer is never too large for an empty queue.
+        listener.input_written(usize::MAX);
+        listener.send_event(Event::PtyWrite("x".repeat(MAX_BACKLOG + 1)));
+        assert_eq!(answers(), 1);
+    }
+
+    #[test]
+    fn titles_are_coalesced_until_the_gui_takes_the_latest() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 20,
+            lines: 5,
+        };
+        let session = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        let mut events = || {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|(_, event)| match event {
+                    Event::Title(title) => Some(Some(title)),
+                    Event::ResetTitle => Some(None),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(session.take_title(), None);
+        // A flood of titles: one event, and the GUI takes the latest title with it.
+        let flood: String = (0..1000).map(|n| format!("\x1b]2;title {n}\x07")).collect();
+        crate::blocks::tests::feed_session(&session, &flood);
+        assert_eq!(events(), [Some("title 0".to_owned())]);
+        assert_eq!(session.take_title(), Some(Some("title 999".to_owned())));
+        assert_eq!(session.take_title(), None);
+        // Once it was taken, the next change sends an event again.
+        crate::blocks::tests::feed_session(&session, "\x1b]2;next\x07");
+        assert_eq!(events(), [Some("next".to_owned())]);
+        assert_eq!(session.take_title(), Some(Some("next".to_owned())));
+    }
+
+    #[test]
     fn sixel_is_announced_only_where_images_are_shown() {
         let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize {
@@ -1982,6 +2236,71 @@ mod foreground_tests {
         assert_eq!(foreground_pgid("1 (sh) S 0"), None);
         assert_eq!(foreground_pgid("garbage"), None);
         assert_eq!(foreground_pgid(""), None);
+    }
+
+    #[test]
+    fn the_process_group_is_read_after_the_command_name() {
+        let stat = "4243 (ssh (x) y) S 4000 4242 4000 34816 4242 4194304 0 0";
+        assert_eq!(stat_pgrp(stat), Some(4242));
+        assert_eq!(stat_pgrp("1 (sh) S"), None);
+        assert_eq!(stat_pgrp("1 (sh) S 0 -1"), None);
+        assert_eq!(stat_pgrp("garbage"), None);
+    }
+
+    #[test]
+    fn an_ssh_later_in_a_pipeline_wins() {
+        let argv = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        // `cat cmds | ssh host bash`: the leader is `cat`.
+        assert_eq!(
+            preferred_argv(vec![argv("cat cmds"), argv("ssh host bash")]),
+            Some(argv("ssh host bash"))
+        );
+        // The leader has ended: only the rest of the pipeline is left.
+        assert_eq!(
+            preferred_argv(vec![argv("tsh ssh user@node")]),
+            Some(argv("tsh ssh user@node"))
+        );
+        // Without a connection the leader counts.
+        assert_eq!(
+            preferred_argv(vec![argv("sort"), argv("less")]),
+            Some(argv("sort"))
+        );
+        assert_eq!(preferred_argv(Vec::new()), None);
+    }
+
+    #[test]
+    fn the_rest_of_a_pipeline_is_seen_after_its_first_command_ended() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let session = Session::new(
+            1,
+            Some(crate::test_env::shell()),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        // `true` leads the process group and ends at once; `sleep` goes on.
+        session.write(b"true | sleep 33\n".as_slice());
+        let sleep = vec!["sleep".to_owned(), "33".to_owned()];
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut seen = (None, None);
+        while Instant::now() < end {
+            seen = (session.foreground_command(), session.foreground_job());
+            if seen.0.as_ref() == Some(&sleep) && seen.1.as_deref() == Some("sleep") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(seen, (Some(sleep), Some("sleep".to_owned())));
+        let pid = session.io.as_ref().unwrap().child_pid;
+        assert!(foreground_argvs(pid).iter().any(|argv| argv[0] == "sleep"));
+        session.write(b"\x03".as_slice());
     }
 
     #[test]
