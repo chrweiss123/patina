@@ -14,6 +14,7 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use iced::keyboard::{Key, Modifiers};
@@ -65,7 +66,7 @@ fn preferred_size() -> Size {
 }
 
 /// The pages, in display order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
     General,
     Appearance,
@@ -369,6 +370,8 @@ pub enum Message {
     Selections(settings_selections::Msg),
     /// A message of the "Export & Import" page.
     Transfer(settings_transfer::Msg),
+    /// The header of a page's "Advanced" block: open or close it.
+    ToggleAdvanced(Category),
 }
 
 /// What the application has to do after a dialog message.
@@ -444,6 +447,10 @@ pub struct State {
     pub transfer: settings_transfer::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
+    /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
+    pub advanced: BTreeSet<Category>,
+    /// Parts of the page to scroll into view, in this order, after the last message.
+    scroll_to: Vec<&'static str>,
 }
 
 impl State {
@@ -473,6 +480,8 @@ impl State {
             selections: settings_selections::State::default(),
             transfer: settings_transfer::State::default(),
             reveal: None,
+            advanced: BTreeSet::new(),
+            scroll_to: Vec::new(),
         }
     }
 
@@ -661,6 +670,17 @@ impl State {
                 .transfer
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
+            Message::ToggleAdvanced(page) => {
+                if !self.advanced.remove(&page) {
+                    self.advanced.insert(page);
+                    // The block, then its header: the new rows come into view below the header.
+                    self.scroll_to = vec![
+                        settings_pages::ADVANCED_ID,
+                        settings_pages::ADVANCED_HEADER_ID,
+                    ];
+                }
+                Outcome::Nothing
+            }
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -685,6 +705,11 @@ impl State {
     /// The list box to scroll after the last message (its id and offset), once.
     pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
         self.reveal.take()
+    }
+
+    /// The parts of the page to scroll into view after the last message, in order, once.
+    pub fn take_scroll_to(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.scroll_to)
     }
 
     /// Forgets typed text, e.g. after the value changed from outside (config file).
@@ -838,35 +863,29 @@ impl State {
         size: Size,
         anim: f32,
     ) -> Element<'a, Message> {
+        let build = settings_pages::BuildCtx::opened(self.advanced.clone());
+        self.panel_built(settings, keymap, update_check, size, anim, build)
+            .0
+    }
+
+    /// The panel, with the page built in the build context `build` (given back afterwards).
+    fn panel_built<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
+        size: Size,
+        anim: f32,
+        build: settings_pages::BuildCtx,
+    ) -> (Element<'a, Message>, settings_pages::BuildCtx) {
+        let mut built = settings_pages::BuildCtx::default();
         // The controls register for the keyboard focus in the order they are built:
         // the category list, the page, then the close button.
-        focus::scoped(Scope::Settings, self.focus.shown(), || {
+        let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
-            let page: Element<'a, Message> = match self.category {
-                Category::General => settings_pages::general(settings, update_check, &self.env),
-                Category::Appearance => {
-                    settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
-                }
-                Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
-                Category::Meter => settings_meter::view(&self.meter, settings),
-                Category::Profiles => settings_profiles::view(&self.profiles, settings),
-                Category::Snippets => settings_snippets::view(&self.snippets, settings),
-                Category::Layouts => settings_layouts::view(&self.layouts, settings),
-                Category::Hosts => column![
-                    settings_hosts::view(&self.hosts, settings),
-                    settings_selections::view(&self.selections, settings),
-                ]
-                .spacing(dim::space_xxl())
-                .width(Length::Fill)
-                .into(),
-                Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
-                Category::Extras => settings_extras::view(&self.extras, settings, keymap),
-                Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
-                Category::Rules => settings_rules::view(&self.rules, settings),
-                Category::Plugins => settings_plugins::view(&self.plugins, settings),
-                Category::Transfer => settings_transfer::view(&self.transfer),
-                Category::Policy => settings_policy::view(),
-            };
+            let (page, ctx) =
+                settings_pages::with_build(build, || self.page(settings, keymap, update_check));
+            built = ctx;
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys {
                 page
@@ -931,7 +950,55 @@ impl State {
                 .width(Length::Fixed(size.width))
                 .height(Length::Fixed(size.height))
                 .into()
-        })
+        });
+        (panel, built)
+    }
+
+    /// The shown page (built inside the panel's build context).
+    fn page<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
+    ) -> Element<'a, Message> {
+        match self.category {
+            Category::General => settings_pages::general(settings, update_check, &self.env),
+            Category::Appearance => {
+                settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
+            }
+            Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
+            Category::Meter => settings_meter::view(&self.meter, settings),
+            Category::Profiles => settings_profiles::view(&self.profiles, settings),
+            Category::Snippets => settings_snippets::view(&self.snippets, settings),
+            Category::Layouts => settings_layouts::view(&self.layouts, settings),
+            // One "Advanced" block for the hosts and the broadcast sections, at the end.
+            Category::Hosts => column![
+                settings_hosts::view_main(&self.hosts, settings),
+                settings_selections::view_main(&self.selections),
+                settings_pages::advanced(
+                    Category::Hosts,
+                    settings_hosts::changed(settings),
+                    || {
+                        let mut sections = settings_hosts::advanced_sections(settings);
+                        sections.extend(settings_selections::advanced_sections(
+                            &self.selections,
+                            settings,
+                        ));
+                        sections
+                    }
+                ),
+            ]
+            .spacing(dim::space_xxl())
+            .width(Length::Fill)
+            .into(),
+            Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
+            Category::Extras => settings_extras::view(&self.extras, settings, keymap),
+            Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+            Category::Rules => settings_rules::view(&self.rules, settings),
+            Category::Plugins => settings_plugins::view(&self.plugins, settings),
+            Category::Transfer => settings_transfer::view(&self.transfer),
+            Category::Policy => settings_policy::view(),
+        }
     }
 
     /// Builds the panel once, so the controls register for the keyboard focus (tests: the
@@ -940,6 +1007,22 @@ impl State {
     pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
         let idle = ManualCheck::Idle;
         let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0);
+    }
+
+    /// Builds the panel like `rebuild` and returns what the page builders made.
+    #[cfg(test)]
+    pub fn rebuild_recorded(
+        &self,
+        settings: &Settings,
+        keymap: &Keymap,
+    ) -> Vec<settings_pages::Recorded> {
+        let idle = ManualCheck::Idle;
+        let build = settings_pages::BuildCtx {
+            record: Some(Vec::new()),
+            ..settings_pages::BuildCtx::opened(self.advanced.clone())
+        };
+        let (_, built) = self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, build);
+        built.record.unwrap_or_default()
     }
 
     /// The id of the scrollable that holds the current page.
@@ -1877,8 +1960,14 @@ mod tests {
     #[test]
     fn tab_visits_every_tab_stop_of_every_page_in_order_and_wraps() {
         let settings = Settings::default();
-        for category in Category::ALL {
+        for (category, open) in Category::ALL
+            .into_iter()
+            .flat_map(|category| [(category, false), (category, true)])
+        {
             let mut state = state();
+            if open {
+                state.advanced.insert(category);
+            }
             let slots = slots_of(&mut state, category, &settings);
             let stops: Vec<usize> = (0..slots.len())
                 .filter(|&i| slots[i].tab_stop && slots[i].enabled)
@@ -2000,16 +2089,25 @@ mod tests {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3), log level (5) and dropdown screen (5) segments, six switches.
+        // Language (3) and dropdown screen (5) segments, five switches; the log level and one
+        // switch are in the closed "Advanced" block.
         assert_eq!(
             count(&general, focus::Kind::Radio) - Category::ALL.len(),
-            3 + 5 + 5
+            3 + 5
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            6 + 1 + 1,
-            "six switches, \"Check for updates now\" and the close button"
+            5 + 1 + 1 + 1,
+            "five switches, \"Check for updates now\", the \"Advanced\" header and the close button"
         );
+        state.advanced.insert(Category::General);
+        let general = slots_of(&mut state, Category::General, &settings);
+        assert_eq!(
+            count(&general, focus::Kind::Radio) - Category::ALL.len(),
+            3 + 5 + 5,
+            "with the log level"
+        );
+        assert_eq!(count(&general, focus::Kind::Press), 6 + 1 + 1 + 1);
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
             count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
@@ -2029,8 +2127,15 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
+            2,
+            "scrollback and the days recordings are kept"
+        );
+        state.advanced.insert(Category::Terminal);
+        let terminal = slots_of(&mut state, Category::Terminal, &settings);
+        assert_eq!(
+            count(&terminal, focus::Kind::Adjust),
             3,
-            "scrollback, notification delay and the days recordings are kept"
+            "and the notification delay in the \"Advanced\" block"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(
@@ -2104,6 +2209,184 @@ mod tests {
         .applied_to(&hidden);
         assert_eq!(twice.menu.hidden, ["split_below"]);
         focus::clear(Scope::Settings);
+    }
+
+    /// The pages with an "Advanced" block.
+    const ADVANCED_PAGES: [Category; 11] = [
+        Category::General,
+        Category::Appearance,
+        Category::Terminal,
+        Category::Meter,
+        Category::Profiles,
+        Category::Snippets,
+        Category::Hosts,
+        Category::Tunnels,
+        Category::Extras,
+        Category::Rules,
+        Category::Plugins,
+    ];
+
+    /// Shows `category`, with a new item selected on the list pages whose block belongs to the
+    /// item editor; the settings with that item.
+    fn shown_with_an_item(state: &mut State, category: Category, settings: &Settings) -> Settings {
+        state.category = category;
+        let add = match category {
+            Category::Profiles => Some(Message::Profiles(settings_profiles::Msg::Add)),
+            Category::Snippets => Some(Message::Snippets(settings_snippets::Msg::Add)),
+            Category::Tunnels => Some(Message::Tunnels(settings_tunnels::Msg::Add)),
+            _ => None,
+        };
+        match add.map(|add| state.update(add, settings, &Keymap::default())) {
+            Some(Outcome::Apply(added)) => added,
+            // Nothing to add (a policy that holds the page): the page as it is.
+            _ => settings.clone(),
+        }
+    }
+
+    #[test]
+    fn advanced_blocks_are_closed_until_opened_and_build_their_rows_only_then() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        for category in ADVANCED_PAGES {
+            let mut state = state();
+            let settings = shown_with_an_item(&mut state, category, &Settings::default());
+            let closed = slots_of(&mut state, category, &settings);
+            let header = (0..closed.len())
+                .find(|&i| {
+                    focus::press::<Message>(Scope::Settings, i)
+                        == Some(Message::ToggleAdvanced(category))
+                })
+                .unwrap_or_else(|| panic!("{category:?}: the header"));
+            assert_eq!(closed[header].kind, focus::Kind::Press, "{category:?}");
+            assert!(closed[header].tab_stop && closed[header].enabled);
+            assert!(
+                state
+                    .rebuild_recorded(&settings, &keymap)
+                    .iter()
+                    .all(|seen| !seen.advanced),
+                "{category:?}: nothing inside is built while it is closed"
+            );
+            // Opening scrolls to the block, then keeps its header in view.
+            assert_eq!(
+                state.update(Message::ToggleAdvanced(category), &settings, &keymap),
+                Outcome::Nothing
+            );
+            assert!(state.advanced.contains(&category));
+            assert_eq!(
+                state.take_scroll_to(),
+                [
+                    settings_pages::ADVANCED_ID,
+                    settings_pages::ADVANCED_HEADER_ID
+                ]
+            );
+            assert!(state.take_scroll_to().is_empty(), "once");
+            let open = slots_of(&mut state, category, &settings);
+            assert_eq!(
+                open[..=header],
+                closed[..=header],
+                "{category:?}: the block is at the end of the page"
+            );
+            assert!(
+                state
+                    .rebuild_recorded(&settings, &keymap)
+                    .iter()
+                    .any(|seen| seen.advanced),
+                "{category:?}: rows inside"
+            );
+            // The rule log and "Install from file" may have nothing to press here.
+            if !matches!(category, Category::Rules | Category::Plugins) {
+                assert!(open.len() > closed.len(), "{category:?}: controls inside");
+            }
+            // Closing scrolls nothing and leaves the page as it was.
+            let _ = state.update(Message::ToggleAdvanced(category), &settings, &keymap);
+            assert!(!state.advanced.contains(&category));
+            assert!(state.take_scroll_to().is_empty());
+            assert_eq!(slots_of(&mut state, category, &settings), closed);
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn rows_the_policy_holds_are_never_behind_advanced() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::strictest());
+        let keymap = Keymap::default();
+        let mut locked = 0;
+        for category in Category::ALL {
+            let mut state = state();
+            let settings = shown_with_an_item(&mut state, category, &Settings::default());
+            state.advanced = Category::ALL.into_iter().collect();
+            let recorded = state.rebuild_recorded(&settings, &keymap);
+            for seen in recorded
+                .iter()
+                .filter(|seen| seen.kind == settings_pages::RecordKind::Locked)
+            {
+                locked += 1;
+                assert!(!seen.advanced, "{category:?}: {seen:?}");
+            }
+        }
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        assert!(locked > 0, "the strict policy locks something");
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_advanced_headers_count_the_options_that_differ_from_the_default() {
+        let default = Settings::default();
+        assert_eq!(settings_pages::general_changed(&default), 0);
+        assert_eq!(settings_pages::appearance_changed(&default), 0);
+        assert_eq!(settings_pages::terminal_changed(&default), 0);
+        assert_eq!(settings_meter::changed(&default.meter), 0);
+        assert_eq!(settings_hosts::changed(&default), 0);
+        assert_eq!(settings_extras::changed(&default.extras), 0);
+        assert_eq!(
+            settings_profiles::changed(&crate::profiles::Profile::default()),
+            0
+        );
+        assert_eq!(
+            settings_snippets::changed(&crate::snippets::Snippet::default()),
+            0
+        );
+        assert_eq!(
+            settings_tunnels::changed(&crate::tunnels::Tunnel::default()),
+            0
+        );
+
+        let mut changed = default.clone();
+        changed.general.single_instance = false;
+        changed.general.log_level = crate::config::LogLevelSetting::Debug;
+        changed.appearance.blur = true;
+        changed.shell.integration = false;
+        changed.terminal.highlight_user_host = false;
+        changed.notifications.finished_after_secs = 90;
+        changed.meter.interval_ms = default.meter.interval_ms + 500;
+        changed.meter.mount = "/home".into();
+        changed.meter.vpn_by_type = false;
+        changed.hosts.teleport = false;
+        changed.broadcast.history_file = true;
+        changed.extras.word_boundaries = crate::extras::WordBoundaries::Hosts;
+        assert_eq!(settings_pages::general_changed(&changed), 2);
+        assert_eq!(settings_pages::appearance_changed(&changed), 1);
+        assert_eq!(settings_pages::terminal_changed(&changed), 3);
+        assert_eq!(settings_meter::changed(&changed.meter), 3);
+        assert_eq!(settings_hosts::changed(&changed), 2);
+        assert_eq!(settings_extras::changed(&changed.extras), 1);
+        let profile = crate::profiles::Profile {
+            args: vec!["-l".into()],
+            env: vec![("EDITOR".into(), "vim".into())],
+            ..crate::profiles::Profile::default()
+        };
+        assert_eq!(settings_profiles::changed(&profile), 2);
+        let mut snippet = crate::snippets::Snippet::default();
+        snippet.scope.local = true;
+        assert_eq!(settings_snippets::changed(&snippet), 1);
+        let tunnel = crate::tunnels::Tunnel {
+            user: Some("deploy".into()),
+            ssh_port: Some(2222),
+            jump: vec!["bastion".into()],
+            bind: "0.0.0.0".into(),
+            ..crate::tunnels::Tunnel::default()
+        };
+        assert_eq!(settings_tunnels::changed(&tunnel), 4);
     }
 
     #[test]
@@ -2373,16 +2656,24 @@ mod tests {
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
             let mut state = State::new();
-            for category in Category::ALL {
-                state.category = category;
-                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
-                let _ = state.panel(
-                    &settings,
-                    &keymap,
-                    &ManualCheck::Idle,
-                    preferred_size(),
-                    1.0,
-                );
+            // Every "Advanced" block closed, then open.
+            for open in [false, true] {
+                state.advanced = if open {
+                    Category::ALL.into_iter().collect()
+                } else {
+                    BTreeSet::new()
+                };
+                for category in Category::ALL {
+                    state.category = category;
+                    let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                    let _ = state.panel(
+                        &settings,
+                        &keymap,
+                        &ManualCheck::Idle,
+                        preferred_size(),
+                        1.0,
+                    );
+                }
             }
             state.edits = Edits {
                 font_size: Some("x".into()),

@@ -779,10 +779,31 @@ fn action_button<'a>(
     button_of(tr(label), kind, on_press.map(msg))
 }
 
-pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+/// The page without its "Advanced" block (the dialog adds that once, after the broadcast
+/// sections, so it is at the end of the whole page).
+pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     page(vec![
-        sources(settings),
         groups(state, settings),
+        live_hosts(state),
+        history_section(state),
+        lists_section(state),
+        notes_section(state),
+    ])
+}
+
+/// The sections of the page's "Advanced" block: the host sources, keeping ended connections
+/// and broadcast for opened groups (all on by default).
+pub fn advanced_sections(settings: &Settings) -> Vec<Element<'_, Message>> {
+    vec![
+        sources(settings),
+        section(
+            Some(tr("Groups")),
+            vec![setting(
+                tr("Keep panes open when a connection ends").to_owned(),
+                Some(tr("The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.").to_owned()),
+                switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
+            )],
+        ),
         section(
             Some(tr("Broadcast")),
             vec![setting(
@@ -794,11 +815,36 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
                 ),
             )],
         ),
-        live_hosts(state),
-        history_section(state),
-        lists_section(state),
-        notes_section(state),
-    ])
+    ]
+}
+
+/// How many options of the "Advanced" block of the hosts page differ from the default
+/// (with the broadcast input line of `settings_selections`).
+pub(crate) fn changed(settings: &Settings) -> usize {
+    let hosts = &settings.hosts;
+    let broadcast = &settings.broadcast;
+    let default = Settings::default();
+    [
+        hosts.ssh_config != default.hosts.ssh_config,
+        hosts.lists != default.hosts.lists,
+        hosts.history != default.hosts.history,
+        hosts.teleport != default.hosts.teleport,
+        hosts.keep_ended_connections != default.hosts.keep_ended_connections,
+        broadcast.groups_default != default.broadcast.groups_default,
+        broadcast.compare_outputs != default.broadcast.compare_outputs,
+        broadcast.history_file != default.broadcast.history_file,
+    ]
+    .into_iter()
+    .filter(|differs| *differs)
+    .count()
+}
+
+/// The whole page with every part shown (tests).
+#[cfg(test)]
+pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let mut sections = vec![view_main(state, settings)];
+    sections.extend(advanced_sections(settings));
+    page(sections)
 }
 
 fn sources<'a>(settings: &'a Settings) -> Element<'a, Message> {
@@ -871,11 +917,6 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
         tr("Layout").to_owned(),
         None,
         segmented(layouts, settings.hosts.layout, Change::HostsLayout),
-    ));
-    rows.push(setting(
-        tr("Keep panes open when a connection ends").to_owned(),
-        Some(tr("The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.").to_owned()),
-        switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
     ));
     section(Some(tr("Groups")), rows)
 }

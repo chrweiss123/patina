@@ -19,10 +19,10 @@ use crate::focus;
 use crate::i18n::{fill, tr};
 use crate::profiles::{self, Profile, Profiles};
 use crate::settings_pages::{
-    after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row, muted,
-    note_hint, page, profile_scheme_pick, section, setting, text_area, SaveTimer,
+    advanced, after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row,
+    muted, note_hint, page, profile_scheme_pick, section, setting, text_area, SaveTimer,
 };
-use crate::settings_ui::{Change, Message};
+use crate::settings_ui::{Category, Change, Message};
 use crate::theme::{dim, ButtonKind};
 
 const FIELD_WIDTH: f32 = 260.0;
@@ -380,7 +380,58 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             None => builtin_section(&settings.profiles),
         },
     );
+    if let Some(profile) = state
+        .selected
+        .and_then(|index| settings.profiles.list.get(index))
+    {
+        sections.push(advanced(Category::Profiles, changed(profile), || {
+            vec![section(None, advanced_rows(state))]
+        }));
+    }
     page(sections)
+}
+
+/// How many options of the editor's "Advanced" block are set for `profile`.
+pub(crate) fn changed(profile: &Profile) -> usize {
+    usize::from(!profile.args.is_empty()) + usize::from(!profile.env.is_empty())
+}
+
+/// The rarely needed fields of a profile: arguments and environment variables.
+fn advanced_rows(state: &State) -> Vec<Element<'_, Message>> {
+    let width = Length::Fixed(dim::scaled(FIELD_WIDTH));
+    let mut rows: Vec<Element<'_, Message>> = vec![setting(
+        tr("Arguments").to_owned(),
+        Some(tr("Separated by spaces; use quotes for spaces. Nothing is expanded. With arguments the shell starts exactly as given, without the shell integration.").to_owned()),
+        field("profile-args", "-l", &state.args, |text| msg(Msg::Args(text)), width),
+    )];
+    if let Err(problem) = parse_args(&state.args) {
+        rows.push(error_hint(problem));
+    }
+    let problems = &state.env_problems;
+    let mut env = column![
+        text(tr("Environment variables")).size(dim::font_ui()),
+        note_hint(tr("One NAME=value per line. Do not put secrets here — they are stored in plain text in the config file.").to_owned()),
+        text_area("profile-env", &state.env, Some("EDITOR=vim"), ENV_HEIGHT, |action| msg(
+            Msg::Env(action)
+        )),
+    ]
+    .spacing(dim::space_s());
+    for (line, problem) in problems.iter().take(5) {
+        env = env.push(error_hint(fill(
+            tr("Line {line}: {problem}."),
+            &[("line", &line.to_string()), ("problem", problem.message())],
+        )));
+    }
+    if problems.len() > 5 {
+        env = env.push(error_hint(tr("…and more.").to_owned()));
+    }
+    if !problems.is_empty() {
+        env = env.push(muted(
+            tr("The variables are applied once every line is valid.").to_owned(),
+        ));
+    }
+    rows.push(container(env).padding([dim::space_l(), 0.0]).into());
+    rows
 }
 
 fn list_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
@@ -498,7 +549,7 @@ fn editor_section<'a>(
             .to_owned(),
     ));
 
-    // Shell and arguments.
+    // Shell (arguments and variables are in the "Advanced" block below).
     rows.push(setting(
         tr("Shell").to_owned(),
         Some(tr("A program name or an absolute path. Empty: your usual shell.").to_owned()),
@@ -514,14 +565,6 @@ fn editor_section<'a>(
         rows.push(error_hint(
             tr("Not found or not executable: your usual shell is started instead.").to_owned(),
         ));
-    }
-    rows.push(setting(
-        tr("Arguments").to_owned(),
-        Some(tr("Separated by spaces; use quotes for spaces. Nothing is expanded. With arguments the shell starts exactly as given, without the shell integration.").to_owned()),
-        field("profile-args", "-l", &state.args, |text| msg(Msg::Args(text)), width),
-    ));
-    if let Err(problem) = parse_args(&state.args) {
-        rows.push(error_hint(problem));
     }
 
     // Start directory.
@@ -548,32 +591,6 @@ fn editor_section<'a>(
         Some(tr("Colors of the terminal text area of its panes. Global: the scheme from Appearance.").to_owned()),
         profile_scheme_pick(profile.scheme, move |scheme| Change::ProfileScheme(index, scheme)),
     ));
-
-    // Environment.
-    let problems = &state.env_problems;
-    let mut env = column![
-        text(tr("Environment variables")).size(dim::font_ui()),
-        note_hint(tr("One NAME=value per line. Do not put secrets here — they are stored in plain text in the config file.").to_owned()),
-        text_area("profile-env", &state.env, Some("EDITOR=vim"), ENV_HEIGHT, |action| msg(
-            Msg::Env(action)
-        )),
-    ]
-    .spacing(dim::space_s());
-    for (line, problem) in problems.iter().take(5) {
-        env = env.push(error_hint(fill(
-            tr("Line {line}: {problem}."),
-            &[("line", &line.to_string()), ("problem", problem.message())],
-        )));
-    }
-    if problems.len() > 5 {
-        env = env.push(error_hint(tr("…and more.").to_owned()));
-    }
-    if !problems.is_empty() {
-        env = env.push(muted(
-            tr("The variables are applied once every line is valid.").to_owned(),
-        ));
-    }
-    rows.push(container(env).padding([dim::space_l(), 0.0]).into());
 
     rows.push(
         row![
@@ -994,7 +1011,7 @@ mod tests {
                             state.open(&settings);
                             state.selected = selected;
                             state.load(&settings);
-                            let _ = view(&state, &settings);
+                            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                         }
                         // With problems showing and the confirmation open.
                         state.selected = Some(0);
@@ -1003,7 +1020,7 @@ mod tests {
                         let _ = state.update(Msg::Cwd("relative".into()), &settings);
                         type_env(&mut state, "bad\nLD_PRELOAD=x", &settings);
                         state.confirm_delete = true;
-                        let _ = view(&state, &settings);
+                        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                     });
                 }
             }
@@ -1084,6 +1101,8 @@ mod tests {
             ui.profiles.open(&settings);
             ui.profiles.selected = selected;
             ui.profiles.load(&settings);
+            // The "Advanced" block open: arguments and variables are stops too.
+            ui.advanced.insert(Category::Profiles);
             ui.rebuild(&settings, &Keymap::default());
             let slots = focus::slots(Scope::Settings);
             let stops: Vec<usize> = (0..slots.len())
