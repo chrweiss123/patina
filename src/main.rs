@@ -66,6 +66,7 @@ mod meter;
 mod meter_app;
 mod modal;
 mod mouse_report;
+mod netwatch;
 mod notes_app;
 mod notify;
 mod osc133;
@@ -82,6 +83,7 @@ mod plugin;
 mod plugin_app;
 mod plugin_net;
 mod plugin_rt;
+mod plugin_tool;
 mod policy;
 mod portal;
 mod profile_menu;
@@ -90,6 +92,7 @@ mod progress;
 mod quit_signal;
 mod recorder;
 mod reopen;
+mod repo_client;
 mod rule_form;
 mod rulelog;
 mod rules;
@@ -115,6 +118,7 @@ mod settings_rules;
 mod settings_selections;
 mod settings_snippets;
 mod settings_transfer;
+mod settings_tunnels;
 mod settings_ui;
 mod shellint;
 mod snippet_card;
@@ -142,6 +146,9 @@ mod titlebar;
 mod toast;
 mod transfer;
 mod transfer_app;
+mod tunnel_app;
+mod tunnel_list;
+mod tunnels;
 mod update_check;
 mod updater;
 mod urlhost;
@@ -195,6 +202,7 @@ fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     let mut a = a.clone();
     a.snippets = b.snippets.clone();
     a.rules = b.rules.clone();
+    a.tunnels = b.tunnels.clone();
     a.layouts.list = b.layouts.list.clone();
     a == *b
 }
@@ -323,6 +331,8 @@ fn main() -> iced::Result {
         }
         // For administrators; reads the policy (or the draft), changes nothing.
         instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
+        // For plugin authors and the release job; never touches the installed plugins.
+        instance::Cli::PluginTool(args) => std::process::exit(plugin_tool::run(args)),
         instance::Cli::Run {
             toggle,
             new_instance,
@@ -527,6 +537,11 @@ struct Pane {
     /// wheel"; not saved), and the cell size for that (`None` without a zoom of its own).
     zoom: i8,
     own_metrics: Option<CellMetrics>,
+    /// The name of the SSH tunnel whose console the pane is (see `tunnel_app.rs`).
+    tunnel: Option<String>,
+    /// The network or a VPN went away while the pane's connection ran: it may be broken (a bar
+    /// offers Reconnect; see `netwatch.rs`).
+    net_warning: Option<netwatch::Cause>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -710,6 +725,8 @@ struct Win {
     whats_new: Option<whatsnew::State>,
     /// The open overview of failed connections, otherwise `None`.
     failures: Option<failures::State>,
+    /// The open list of SSH tunnels, otherwise `None`.
+    tunnel_list: Option<tunnel_list::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -720,6 +737,9 @@ struct Win {
     meter_items: Vec<meter::Item>,
     /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
     plugin_hint: Option<plugin_app::Hint>,
+    /// The pills of the header the tab strip makes room for: the one of automatic rules and
+    /// the one of the SSH tunnels (kept in step by `App::sync_header_pills`).
+    header_pills: (Option<bool>, Option<titlebar::TunnelPill>),
     /// The meter's detail card is open in this window.
     meter_card: bool,
     /// Minimised by its own button (or as the window system said) until it gets the focus
@@ -827,6 +847,9 @@ struct App {
     rules_file: WatchedFile,
     /// The rule engine and what the rules remember while Patina runs (see `rules_app.rs`).
     rules: rules_app::RulesState,
+    /// `tunnels.toml` (next to the config file) to save to and watch; no path disables both
+    /// (tests).
+    tunnels_file: WatchedFile,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -902,6 +925,8 @@ struct App {
     host_notes: Arc<hosts::lists::Notes>,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
+    /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
+    tunnels: tunnel_app::Tunnels,
 }
 
 /// The state the animations were last started from.
@@ -1090,6 +1115,12 @@ enum Message {
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
+    /// The list of SSH tunnels, a console's bar: start, stop, show (see `tunnel_app.rs`).
+    Tunnel(tunnel_list::Msg),
+    /// A tunnel starts or stops: time to look at it again.
+    TunnelTick,
+    /// A look at the network (routes, VPNs) while tunnels or host connections run.
+    NetProbed(Option<netwatch::NetState>),
     /// Frame tick while a transition is in flight.
     AnimTick,
     /// Time to look at output that open searches have not covered yet.
@@ -1458,6 +1489,10 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
+        // The SSH tunnels too.
+        let tunnels_path =
+            tunnel_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
+        notices.truncate(MAX_NOTICES);
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1539,6 +1574,7 @@ impl App {
             snippets_file: WatchedFile::new(snippets_path),
             rules_file: WatchedFile::new(rules_path),
             rules: rules_app::RulesState::new(&settings.rules),
+            tunnels_file: WatchedFile::new(tunnels_path),
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
@@ -1580,6 +1616,7 @@ impl App {
             failures: failures::Failures::default(),
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
+            tunnels: tunnel_app::Tunnels::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -1780,14 +1817,19 @@ impl App {
     /// What the session keeps of `tab`.
     fn tab_snap(tab: &Tab) -> session_state::TabSnap {
         use session_state::{GroupSnap, Layout, PaneSnap, TabSnap};
-        let layout = Layout::from_node(tab.panes.layout(), &|handle| {
+        let leaf = |handle| {
             tab.panes
                 .get(handle)
                 .map_or_else(PaneSnap::default, Self::pane_snap)
-        });
+        };
+        // Tunnel consoles are never kept (a tab never holds only those).
+        let console = |handle| tab.panes.get(handle).is_some_and(Pane::is_tunnel);
+        let layout = Layout::from_node_except(tab.panes.layout(), &console, &leaf)
+            .unwrap_or_else(|| Layout::from_node(tab.panes.layout(), &leaf));
         let focus = session_state::leaf_handles(tab.panes.layout())
-            .iter()
-            .position(|h| *h == tab.focus);
+            .into_iter()
+            .filter(|handle| !console(*handle))
+            .position(|h| h == tab.focus);
         let group = tab
             .group
             .as_ref()
@@ -1883,6 +1925,7 @@ impl App {
         let _ = self.close_settings();
         self.save_session();
         self.stop_all_recordings();
+        self.stop_all_tunnels();
         // The panes are not dropped at the end: their temporary files are deleted now.
         self.view_env.pending.delete_all();
         iced::exit()
@@ -2161,6 +2204,10 @@ impl App {
     /// closing the last tab closes the window.
     /// With "Ask before closing running programs" a program other than the shell asks first.
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        // The console of a running tunnel hides instead (the tunnel runs on).
+        if self.tunnel_before_close(index, handle) {
+            return Task::none();
+        }
         let tab = &self.w.tabs[index];
         if tab.panes.len() <= 1 {
             let id = tab.id;
@@ -2186,6 +2233,9 @@ impl App {
     /// Closes a pane without asking (its recording is finished first); the last pane of a tab
     /// closes the tab.
     fn close_pane_now(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+        if self.tunnel_before_close(index, handle) {
+            return Task::none();
+        }
         let tab = &self.w.tabs[index];
         if tab.panes.len() <= 1 {
             let id = tab.id;
@@ -2433,6 +2483,22 @@ impl App {
     /// Closes a tab together with its shells; closing the last tab closes the window (the last
     /// window ends Patina without writing the session: the previous snapshot stays).
     fn close_tab(&mut self, index: usize) -> Task<Message> {
+        // The last tab of the last window ends Patina: running SSH tunnels stop too (asked once).
+        if self.w.tabs.len() <= 1 && self.parked.is_empty() {
+            let tab = &self.w.tabs[index];
+            let id = tab.id;
+            // Its shell ended already (only consoles may be left): Cancel gives it a new one.
+            let ended = tab
+                .panes
+                .iter()
+                .all(|(_, pane)| pane.is_tunnel() || pane.session.exit().is_some());
+            let ended = if ended { vec![id] } else { Vec::new() };
+            if let Some(task) = self.tunnel_quit_guard(vec![id], ended) {
+                return task;
+            }
+        }
+        // Tunnels belong to the application: their consoles hide, the tunnels run on.
+        self.park_consoles(index);
         self.remember_tab(index);
         for (_, pane) in self.w.tabs[index].panes.iter() {
             self.rules.runtime.pane_closed(pane.id);
@@ -2562,6 +2628,7 @@ impl App {
             }
             Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
             Bar::AutomaticPause => return self.toggle_automatic_pause(),
+            Bar::OpenTunnels => return self.open_tunnel_list(None),
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -2587,16 +2654,19 @@ impl App {
         self.make_acting(target);
         focus::set_window(self.w.key.0);
         let acting = self.w.key;
+        self.sync_header_pills();
         // What the work started now answers belongs to this window, whichever is current then.
         let task = self
             .update_acting(message)
             .map(move |message| windows::for_window(acting, message));
+        self.sync_header_pills();
         // Between messages the current window is the acting one.
         let current = self.current;
         self.make_acting(current);
         focus::set_window(self.w.key.0);
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
+        self.sync_tunnel_page();
         task
     }
 
@@ -2806,6 +2876,10 @@ impl App {
 
     /// An event of the terminal of pane `id` (in any tab, hidden ones too).
     fn term_message(&mut self, id: PaneId, event: TermEvent) -> Task<Message> {
+        // The consoles of SSH tunnels: the hidden ones, and the end of every one.
+        if let Some(task) = self.tunnel_term_event(id, &event) {
+            return task;
+        }
         // Events reach panes in all tabs, including hidden ones.
         let Some((index, handle)) = self.locate(id) else {
             return Task::none();
@@ -3081,6 +3155,7 @@ impl App {
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let rules_changed = settings.rules != self.settings.rules;
+                    let tunnels_changed = settings.tunnels != self.settings.tunnels;
                     let old = std::mem::replace(&mut self.settings, settings);
                     let _ = self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
@@ -3089,6 +3164,9 @@ impl App {
                     if rules_changed {
                         self.save_rules();
                         self.rules_rebuild();
+                    }
+                    if tunnels_changed {
+                        self.save_tunnels();
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
@@ -3260,11 +3338,19 @@ impl App {
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
+            Message::Tunnel(message) => return self.tunnel_message(message),
+            Message::TunnelTick => return self.tunnel_tick(),
+            Message::NetProbed(state) => {
+                if let Some(state) = state {
+                    return self.net_probed(state);
+                }
+            }
             Message::ConfigPoll => {
                 self.reload_themes();
                 self.reload_settings();
                 self.reload_snippets();
                 self.reload_rules();
+                self.reload_tunnels();
                 self.reload_layouts();
                 self.reload_selections();
                 return self.sync_plugins_setting();
@@ -3348,7 +3434,8 @@ impl App {
                 self.sweep_recordings_if_due(Instant::now());
                 self.catch_up_prompts();
                 self.save_session();
-                return self.watch_connections();
+                let net = self.net_probe_task();
+                return Task::batch([self.watch_connections(), net]);
             }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
@@ -3484,6 +3571,7 @@ impl App {
             menu::Message::ToggleRecording(id) => self.toggle_recording(id),
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
+            menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -3609,6 +3697,7 @@ impl App {
         }
         // With a selected block, its entries are in the menu.
         let pane = self.focused();
+        let state_pane = pane.id;
         let block = pane.selected_finished_block().map(|block| menu::BlockRef {
             pane: pane.id,
             block,
@@ -3622,6 +3711,7 @@ impl App {
             self.menu_copy_extras(),
             scrollback,
         );
+        state.tunnels = self.tunnel_menu_entry(state_pane);
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
@@ -3651,6 +3741,7 @@ impl App {
             copy_extras: copy.map(|copy| (id, copy)),
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
+            tunnels: None,
             scrollback,
         }
     }
@@ -4014,7 +4105,9 @@ impl App {
         };
         // The Plugins page asks the keyring where the tokens stand when it shows up.
         let tokens = self.plugin_token_check();
-        Task::batch([task, reveal, tokens])
+        // The Tunnels page offers the hosts of the host sources.
+        let hosts = self.tunnel_hosts_task();
+        Task::batch([task, reveal, tokens, hosts])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -4461,6 +4554,7 @@ impl App {
             config::SavedFile::Snippets => &self.snippets_file,
             config::SavedFile::Layouts => &self.layouts_file,
             config::SavedFile::Rules => &self.rules_file,
+            config::SavedFile::Tunnels => &self.tunnels_file,
         };
         if !file.edited_on_disk() {
             return false;
@@ -4486,6 +4580,7 @@ impl App {
                 self.reload_rules();
                 self.add_notice(tr("The rules file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
             }
+            config::SavedFile::Tunnels => self.tunnels_edited_on_disk(),
         }
         true
     }
@@ -4572,10 +4667,12 @@ impl App {
                 // as they are.
                 let snippets = std::mem::take(&mut self.settings.snippets);
                 let rules = std::mem::take(&mut self.settings.rules);
+                let tunnels = std::mem::take(&mut self.settings.tunnels);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.rules = rules;
+                self.settings.tunnels = tunnels;
                 self.settings.layouts.list = layouts;
                 // A value the file lost to a problem falls back to its default: the history
                 // file then only stops being written (`apply_settings` changes nothing more).
@@ -5079,6 +5176,10 @@ impl App {
                     copy_extras,
                     scrollback,
                 ));
+                let tunnels = self.tunnel_menu_entry(id);
+                if let Some(menu) = self.w.menu.as_mut() {
+                    menu.tunnels = tunnels;
+                }
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -5102,6 +5203,7 @@ impl App {
                     copy_extras: copy_extras.map(|copy| (id, copy)),
                     rerun,
                     block_output,
+                    tunnels: None,
                     scrollback: None,
                 });
                 self.w.profile_menu = None;
@@ -5292,6 +5394,7 @@ impl App {
                     .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
                 strip_offset: win.tab_scroll,
                 automatic: self.automatic_pill(),
+                tunnels: self.tunnel_pill(),
             },
             &self.logo,
         )
@@ -5410,13 +5513,48 @@ impl App {
         // The bar sits in the canvas's padded container: as wide as the grid.
         let size = pane.session.window_size();
         let bar_width = f32::from(size.num_cols) * f32::from(size.cell_width);
-        let bar = pane.launch.as_ref().and_then(|launch| {
-            connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
-        });
+        let bar = pane
+            .launch
+            .as_ref()
+            .and_then(|launch| {
+                connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+            })
+            .or_else(|| {
+                // A running connection the network went away under.
+                let cause = pane
+                    .net_warning
+                    .as_ref()
+                    .filter(|_| pane.status.is_running())?;
+                Some(connection::warning_bar(
+                    id,
+                    &cause.text(&self.settings.meter.vpn_names),
+                    bar_width,
+                ))
+            });
         let canvas: Element<'_, Message> = match bar {
             Some(bar) => column![canvas, bar.map(Message::Connection)]
                 .spacing(theme::dim::space_s())
                 .into(),
+            None => canvas,
+        };
+        // The console of an SSH tunnel: what the tunnel does, with its buttons.
+        let tunnel = pane
+            .tunnel
+            .as_deref()
+            .and_then(|name| Some((name, &self.tunnels.get(name)?.phase)));
+        let canvas: Element<'_, Message> = match tunnel {
+            Some((name, phase)) => column![
+                canvas,
+                tunnel_list::pane_bar(
+                    name,
+                    phase,
+                    self.settings.tunnels.get(name).is_none(),
+                    bar_width
+                )
+                .map(Message::Tunnel)
+            ]
+            .spacing(theme::dim::space_s())
+            .into(),
             None => canvas,
         };
         // The rounded pane: its padding keeps text away from the corners and the
@@ -5682,6 +5820,17 @@ impl App {
                     card.focus.shown(),
                 )
                 .map(Message::Failures),
+            );
+        }
+        if let Some(card) = &win.tunnel_list {
+            layers.push(
+                tunnel_list::view(
+                    self.tunnel_rows(card.host.as_deref()),
+                    card,
+                    appear(anim::Key::Tunnels),
+                    card.focus.shown(),
+                )
+                .map(Message::Tunnel),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -5973,6 +6122,10 @@ impl App {
         if self.compare.run.is_some() {
             subscriptions.push(Subscription::run(compare_app::ticks));
         }
+        // A starting or stopping tunnel is looked at until it is up or gone.
+        if self.tunnels.ticking() {
+            subscriptions.push(Subscription::run(tunnel_app::ticks));
+        }
         // The frame tick exists only while a transition is in flight.
         if self.windows().any(|win| win.anims.is_active()) {
             subscriptions.push(Subscription::run(anim_ticks));
@@ -6011,6 +6164,7 @@ impl App {
             .iter()
             .chain(self.snippets_file.path.iter())
             .chain(self.rules_file.path.iter())
+            .chain(self.tunnels_file.path.iter())
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
@@ -6042,6 +6196,7 @@ impl App {
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
             || self.recording_sweep.waiting()
+            || self.net_watch_wanted()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -6688,12 +6843,23 @@ impl App {
         let Some(pending) = self.w.pending_close.take() else {
             return Task::none();
         };
+        // "Quit" with running SSH tunnels: they stop with Patina, nothing asks again.
+        if answer == tabmenu::CloseMsg::Confirm
+            && (pending.tunnels > 0 || matches!(pending.why, tabmenu::CloseWhy::Tunnels(_)))
+        {
+            self.tunnels.quit_confirmed = true;
+        }
         let closing: &[TabId] = match (answer, &pending.why) {
             (
                 tabmenu::CloseMsg::Confirm,
                 tabmenu::CloseWhy::Window { .. }
                 | tabmenu::CloseWhy::Running(tabmenu::RunScope::Window),
             ) => return self.close_window(),
+            (tabmenu::CloseMsg::Confirm, tabmenu::CloseWhy::Tunnels(_))
+                if pending.tabs.is_empty() =>
+            {
+                return self.close_window()
+            }
             (tabmenu::CloseMsg::Confirm, _) => &pending.tabs,
             (tabmenu::CloseMsg::Cancel, _) => &[],
         };
@@ -6705,6 +6871,9 @@ impl App {
             .map(|id| self.restart_shell(*id))
             .collect();
         tasks.push(self.close_tabs_now(closing));
+        // The answer was for this close only: if Patina did not end with it (another window
+        // came meanwhile), a later quit asks again.
+        self.tunnels.quit_confirmed = false;
         // A pane of a tab with others (it may have ended meanwhile: then it is gone already).
         if let (tabmenu::CloseMsg::Confirm, Some(id)) = (answer, pending.pane) {
             if let Some((index, handle)) = self.locate(id) {
@@ -7680,6 +7849,10 @@ impl App {
         key: &Key,
         modifiers: Modifiers,
     ) -> Task<Message> {
+        // The console of a tunnel that failed: R starts the tunnel again.
+        if let Some(name) = self.focused().tunnel.clone() {
+            return self.tunnel_console_key(&name, status, key, modifiers);
+        }
         let id = self.focused().id;
         match connection::key_command(status, key, modifiers) {
             connection::KeyCommand::Reconnect | connection::KeyCommand::Connect => {
@@ -7693,6 +7866,15 @@ impl App {
     fn connection_message(&mut self, message: connection::Msg) -> Task<Message> {
         match message {
             connection::Msg::Reconnect(id) | connection::Msg::Connect(id) => self.connect_pane(id),
+            // Only on a click: the old connection ends, a new one starts in the pane.
+            connection::Msg::ReconnectRunning(id) => self.connect_pane_as(id, true),
+            connection::Msg::Dismiss(id) => {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.net_warning = None;
+                    pane.cache.clear();
+                }
+                Task::none()
+            }
             connection::Msg::Close(id) => match self.locate(id) {
                 Some((index, handle))
                     if self
@@ -7717,10 +7899,16 @@ impl App {
     /// is built and validated again from the launch (`hosts::command`). If it
     /// cannot start, a notice says so and the pane stays as it was.
     fn connect_pane(&mut self, id: PaneId) -> Task<Message> {
+        self.connect_pane_as(id, false)
+    }
+
+    /// [`Self::connect_pane`]; `forced`: also a pane that still runs (its connection may be
+    /// broken after a network loss): the old session ends when the new one takes its place.
+    fn connect_pane_as(&mut self, id: PaneId, forced: bool) -> Task<Message> {
         let Some(pane) = self.pane_by_id(id) else {
             return Task::none();
         };
-        if pane.status.is_running() {
+        if pane.status.is_running() && !forced {
             return Task::none();
         }
         let Some(launch) = pane.launch.clone() else {
@@ -7777,6 +7965,7 @@ impl App {
         };
         pane.session = session;
         pane.status = connection::Status::Running;
+        pane.net_warning = None;
         pane.line = guard::LineBuffer::new();
         pane.search = None;
         // The old session's prompts say nothing about the new one; the header row stays.
@@ -8142,6 +8331,7 @@ impl App {
                 })
                 .collect(),
             broadcast_history: self.palette_history(),
+            tunnels: self.palette_tunnels(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -8332,6 +8522,9 @@ impl App {
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
             Command::Failures => self.open_failures(None),
+            Command::Tunnels => self.open_tunnel_list(None),
+            Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
+            Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
@@ -8771,7 +8964,8 @@ impl App {
 impl App {
     /// Whether the pane's output can be recorded: its process runs.
     fn can_record(pane: &Pane) -> bool {
-        pane.session.can_record() && pane.status.is_running()
+        // Never the console of an SSH tunnel (it is hidden and dropped without a stop).
+        pane.session.can_record() && pane.status.is_running() && !pane.is_tunnel()
     }
 
     /// Changes something about a pane that may add or remove its header row (the REC pill),
@@ -9413,7 +9607,15 @@ impl Pane {
             progress: None,
             zoom: 0,
             own_metrics: None,
+            tunnel: None,
+            net_warning: None,
         }
+    }
+
+    /// Whether the pane is the console of an SSH tunnel: never in a broadcast, the session or a
+    /// layout, and plugins and rules leave it alone.
+    fn is_tunnel(&self) -> bool {
+        self.tunnel.is_some()
     }
 
     /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
@@ -10896,6 +11098,7 @@ mod tests {
                 copy_extras: None,
                 rerun: false,
                 block_output: false,
+                tunnels: None,
                 scrollback: None,
             });
             let _ = app.update(Message::AnimTick);
@@ -10997,6 +11200,7 @@ mod tests {
                 copy_extras: None,
                 rerun: false,
                 block_output: false,
+                tunnels: None,
                 scrollback: None,
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
@@ -11138,6 +11342,7 @@ mod tests {
                 copy_extras: None,
                 rerun: app.focused().rerun_command(block).is_ok(),
                 block_output: true,
+                tunnels: None,
                 scrollback: None,
             })
         );
@@ -11235,6 +11440,7 @@ mod tests {
                 copy_extras: None,
                 rerun: false,
                 block_output: false,
+                tunnels: None,
                 scrollback: Some(menu::Scrollback {
                     pane: first_id,
                     viewer: app.view_env.viewer_name().is_some(),

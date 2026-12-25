@@ -9,20 +9,23 @@
 //! too many rounds) is. Every request is logged with the approved server, the status and the
 //! size, never with its path, query, headers or body.
 //!
-//! A request with `secret` gets the plugin's token (`[secret]`) from the keyring, in the header
-//! of the manifest and only to the servers the token is bound to; the plugin never sees it (it is
-//! taken out of the response). A missing token is an answer too, and a [`Note`] for the user.
+//! A request with `secret` gets one of the plugin's tokens (`[secret]`, or a secret settings
+//! field) from the keyring, in the header of the manifest and only to the servers that token is
+//! bound to; the plugin never sees it (every token read in the exchange is taken out of each
+//! response). A missing token is an answer too, and a [`Note`] for the user.
 //!
 //! Plain Rust (compiled in the fuzz crate too).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::actlog::{self, Entry, NetInfo, Outcome};
 use super::api::{self, Call, FetchFor, OutputError, Reply, Response};
+use super::channels::Channels;
 use super::limits::RateLimit;
-use super::net::{self, FetchError, Fetched, Fetcher, HostEntry, RawRequest, TokenRule};
+use super::net::{self, FetchError, Fetched, Fetcher, HostEntry, RawRequest, SecretRef, TokenRule};
 use super::secret::{SecretError, SecretStore, Token};
 use super::{CallError, Caller, Right};
 use crate::i18n::{tr, Lang};
@@ -52,11 +55,13 @@ pub struct Job {
     pub cancel: Arc<AtomicBool>,
     /// The plugin's requests a minute, shared by all its exchanges (refused ones count too).
     pub limiter: Arc<Mutex<RateLimit>>,
-    /// Its token, if the manifest has a `[secret]`.
-    pub secret: Option<Secret>,
+    /// Its tokens: the `[secret]` one and those of its secret settings fields.
+    pub secrets: Vec<(SecretRef, Secret)>,
+    /// The values of its settings fields, for the `fetched` requests (as the first one has them).
+    pub settings: Option<Arc<api::SettingsJson>>,
 }
 
-/// The token of a plugin as an exchange uses it (the manifest's `[secret]`).
+/// A token of a plugin as an exchange uses it (the manifest's `[secret]` or a secret field).
 pub struct Secret {
     /// The header as the manifest writes it, and what goes before the token there.
     pub header: String,
@@ -65,6 +70,8 @@ pub struct Secret {
     pub hosts: Vec<HostEntry>,
     /// What the token is bound to in the keyring (`secret::key_attr`).
     pub key: String,
+    /// Where it is in the keyring (`secret::slot`).
+    pub slot: String,
 }
 
 /// What the user is to hear of after an exchange (the app says it once per plugin).
@@ -99,7 +106,7 @@ pub fn execute(
 ) -> Ran {
     let mut tokens = Tokens {
         store: secrets,
-        got: None,
+        got: BTreeMap::new(),
         notes: Vec::new(),
     };
     let result = rounds(&mut job, caller, fetcher, &mut tokens, log);
@@ -120,19 +127,20 @@ pub fn run(
     execute(job, caller, fetcher, None, log).result
 }
 
-/// The token of one exchange: read from the keyring for the first request that carries it.
+/// The tokens of one exchange: each read from the keyring for the first request that carries
+/// it (by its slot).
 struct Tokens<'a> {
     store: Option<&'a dyn SecretStore>,
-    got: Option<Result<Token, FetchError>>,
+    got: BTreeMap<String, Result<Token, FetchError>>,
     notes: Vec<Note>,
 }
 
 impl Tokens<'_> {
-    fn token(&mut self, plugin: &str, key: &str) -> Result<Token, FetchError> {
-        if let Some(got) = &self.got {
+    fn token(&mut self, slot: &str, key: &str) -> Result<Token, FetchError> {
+        if let Some(got) = self.got.get(slot) {
             return got.clone();
         }
-        let (got, note) = match self.store.map(|store| store.get(plugin, key)) {
+        let (got, note) = match self.store.map(|store| store.get(slot, key)) {
             Some(Ok(Some(token))) => (Ok(token), None),
             Some(Ok(None)) => (Err(FetchError::SecretMissing), Some(Note::SecretMissing)),
             Some(Err(SecretError::Locked)) => {
@@ -147,9 +155,21 @@ impl Tokens<'_> {
                 Some(Note::KeyringFailed),
             ),
         };
-        self.notes.extend(note);
-        self.got = Some(got.clone());
+        // Each note once for the exchange, whichever token it was about.
+        if let Some(note) = note.filter(|note| !self.notes.contains(note)) {
+            self.notes.push(note);
+        }
+        self.got.insert(slot.to_owned(), got.clone());
         got
+    }
+
+    /// Every token read so far (each response is cleaned of all of them).
+    fn read(&self) -> Vec<String> {
+        self.got
+            .values()
+            .filter_map(|got| got.as_ref().ok())
+            .map(|token| token.expose().to_owned())
+            .collect()
     }
 }
 
@@ -199,13 +219,31 @@ fn rounds(
                 result: one(job, raw, fetcher, deadline, tokens, log),
             });
         }
+        // A token read for a later request of the round may show in an earlier response.
+        let read = tokens.read();
+        for response in &mut responses {
+            if let Ok(reply) = &mut response.result {
+                reply.body = scrubbed(std::mem::take(&mut reply.body), &read);
+                reply.content_type = scrubbed(std::mem::take(&mut reply.content_type), &read);
+                reply.location = reply
+                    .location
+                    .take()
+                    .map(|location| scrubbed(location, &read));
+            }
+        }
         let call = Call::Fetched {
             origin: job.origin,
             command: job.command.clone(),
             state: fetch.state,
             responses,
         };
-        request = fitted(call, job.api, job.lang, api::MAX_INPUT);
+        request = fitted(
+            call,
+            job.api,
+            job.lang,
+            job.settings.as_deref(),
+            api::MAX_INPUT,
+        );
         round += 1;
     }
 }
@@ -238,6 +276,7 @@ impl Logged<'_> {
                     bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
                     token,
                 }),
+                repo: None,
             },
         );
     }
@@ -252,11 +291,20 @@ fn one(
     tokens: &mut Tokens<'_>,
     log: Option<&actlog::Shared>,
 ) -> Result<Reply, FetchError> {
-    let rule = job.secret.as_ref().map(|secret| TokenRule {
-        header: &secret.header,
-        hosts: &secret.hosts,
-    });
-    let planned = net::plan(&job.hosts, raw, rule);
+    let rules: Vec<(SecretRef, TokenRule<'_>)> = job
+        .secrets
+        .iter()
+        .map(|(which, secret)| {
+            (
+                which.clone(),
+                TokenRule {
+                    header: &secret.header,
+                    hosts: &secret.hosts,
+                },
+            )
+        })
+        .collect();
+    let planned = net::plan(&job.hosts, raw, &rules);
     let logged = Logged {
         log,
         plugin: &job.plugin,
@@ -290,16 +338,21 @@ fn one(
         logged.write(Outcome::Failed, None, 0, false);
         return Err(FetchError::Timeout);
     }
-    // `plan` lets a request carry the token only where the `[secret]` allows it.
-    let secret = match (&job.secret, plan.secret) {
-        (Some(secret), true) => match tokens.token(&job.plugin, &secret.key) {
+    // `plan` lets a request carry a token only where the manifest allows it.
+    let chosen = job
+        .secrets
+        .iter()
+        .find(|(which, _)| plan.secret.is_some() && *which == plan.secret)
+        .map(|(_, secret)| secret);
+    let secret = match chosen {
+        Some(secret) => match tokens.token(&secret.slot, &secret.key) {
             Ok(token) => Some((secret, token)),
             Err(error) => {
                 logged.write(Outcome::Failed, None, 0, false);
                 return Err(error);
             }
         },
-        _ => None,
+        None => None,
     };
     let Some(fetcher) = fetcher else {
         logged.write(Outcome::Failed, None, 0, false);
@@ -321,7 +374,7 @@ fn one(
                 fetched.body.len(),
                 carried,
             );
-            reply(fetched, secret.as_ref().map(|(_, token)| token.expose()))
+            reply(fetched, &tokens.read())
         }
         Err(error) => {
             logged.write(Outcome::Failed, None, 0, carried);
@@ -330,39 +383,40 @@ fn one(
     }
 }
 
-/// A header value for the plugin: visible ASCII, without the token, at most `max` bytes (cut
-/// after the token is gone, so no part of it can be left).
-fn header_value(value: &[u8], max: usize, token: Option<&str>) -> String {
-    let text = net::header_text(value, usize::MAX);
-    let text = match token {
-        Some(token) => net::scrub(&text, token),
-        None => text,
-    };
+/// `text` without any of `tokens`.
+fn scrubbed(mut text: String, tokens: &[String]) -> String {
+    for token in tokens {
+        text = net::scrub(&text, token);
+    }
+    text
+}
+
+/// A header value for the plugin: visible ASCII, without the tokens, at most `max` bytes (cut
+/// after the tokens are gone, so no part of one can be left).
+fn header_value(value: &[u8], max: usize, tokens: &[String]) -> String {
+    let text = scrubbed(net::header_text(value, usize::MAX), tokens);
     crate::cleantext::cut_bytes(&text, max).to_owned()
 }
 
-/// The response as the plugin gets it: UTF-8 text only, the token (if one went with the
-/// request) replaced wherever it shows, a body that fits the `fetched` request.
-fn reply(fetched: Fetched, token: Option<&str>) -> Result<Reply, FetchError> {
+/// The response as the plugin gets it: UTF-8 text only, every token of the exchange replaced
+/// wherever it shows, a body that fits the `fetched` request.
+fn reply(fetched: Fetched, tokens: &[String]) -> Result<Reply, FetchError> {
     if fetched.body.len() > net::MAX_BODY {
         return Err(FetchError::TooLarge);
     }
     let body = String::from_utf8(fetched.body).map_err(|_| FetchError::NotText)?;
-    let body = match token {
-        Some(token) => net::scrub(&body, token),
-        None => body,
-    };
+    let body = scrubbed(body, tokens);
     let escaped = serde_json::to_string(&body).map_or(usize::MAX, |json| json.len());
     if escaped > net::MAX_BODY_ESCAPED {
         return Err(FetchError::TooLarge);
     }
     let location = (300..400)
         .contains(&fetched.status)
-        .then(|| header_value(&fetched.location, net::MAX_URL, token))
+        .then(|| header_value(&fetched.location, net::MAX_URL, tokens))
         .filter(|location| !location.is_empty());
     Ok(Reply {
         status: fetched.status,
-        content_type: header_value(&fetched.content_type, net::MAX_TYPE, token),
+        content_type: header_value(&fetched.content_type, net::MAX_TYPE, tokens),
         location,
         body,
     })
@@ -370,9 +424,15 @@ fn reply(fetched: Fetched, token: Option<&str>) -> Result<Reply, FetchError> {
 
 /// The request of `call` (a `fetched` call) in at most `limit` bytes: while it is larger, the
 /// largest response left is replaced by the error `too-large`.
-fn fitted(mut call: Call, api: u32, lang: Lang, limit: usize) -> Vec<u8> {
+fn fitted(
+    mut call: Call,
+    api: u32,
+    lang: Lang,
+    settings: Option<&api::SettingsJson>,
+    limit: usize,
+) -> Vec<u8> {
     loop {
-        let request = api::request_json(&call, api, lang);
+        let request = api::request_json_full(&call, api, lang, &Channels::new(), settings);
         if request.len() <= limit {
             return request;
         }
@@ -512,19 +572,24 @@ mod tests {
             budget: net::EXCHANGE_BUDGET,
             cancel: Arc::new(AtomicBool::new(false)),
             limiter: Arc::new(Mutex::new(RateLimit::network())),
-            secret: None,
+            secrets: Vec::new(),
+            settings: None,
         }
     }
 
     /// The job of a plugin whose token goes to alarms.example.com only.
     fn job_with_token() -> Job {
         Job {
-            secret: Some(Secret {
-                header: "Authorization".into(),
-                prefix: "Bearer ".into(),
-                hosts: vec![net::parse_host_entry("alarms.example.com").unwrap()],
-                key: "K".into(),
-            }),
+            secrets: vec![(
+                SecretRef::Main,
+                Secret {
+                    header: "Authorization".into(),
+                    prefix: "Bearer ".into(),
+                    hosts: vec![net::parse_host_entry("alarms.example.com").unwrap()],
+                    key: "K".into(),
+                    slot: "alarm-feed".into(),
+                },
+            )],
             ..job(&["alarms.example.com", "other.example"])
         }
     }
@@ -566,7 +631,7 @@ mod tests {
         let plugin = Script::new(&[first, second, DONE]);
         // Only a server that got the token can send it back.
         let server = Server::new(|plan| {
-            ok(&if plan.secret {
+            ok(&if plan.secret.is_some() {
                 format!("you sent tok3n to {}", plan.path)
             } else {
                 "{}".to_owned()
@@ -615,6 +680,81 @@ mod tests {
             .map(|entry| entry.net.as_ref().unwrap().token)
             .collect();
         assert_eq!(tokens, [true, false, false, false]);
+    }
+
+    #[test]
+    fn a_secret_field_goes_only_to_its_servers_and_every_token_is_scrubbed() {
+        use crate::plugin::secret::MemoryStore;
+        let store = MemoryStore::default();
+        for (slot, token) in [
+            ("alarm-feed", "main-tok"),
+            ("alarm-feed/ticket", "tick-tok"),
+        ] {
+            store
+                .set(slot, "K", "x", &Token::new(token).unwrap())
+                .unwrap();
+        }
+        let mut job = job_with_token();
+        job.secrets.push((
+            SecretRef::Setting("ticket".into()),
+            Secret {
+                header: "X-Ticket".into(),
+                prefix: String::new(),
+                hosts: vec![net::parse_host_entry("other.example").unwrap()],
+                key: "K".into(),
+                slot: "alarm-feed/ticket".into(),
+            },
+        ));
+        job.settings = Some(Arc::new(
+            serde_json::json!({"path": "/x"})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ));
+        let first = r#"{"fetch":[
+            {"id":"a","url":"https://other.example/t","secret":"ticket"},
+            {"id":"b","url":"https://alarms.example.com/m","secret":true}]}"#;
+        let second = r#"{"fetch":[
+            {"id":"c","url":"https://alarms.example.com/t","secret":"ticket"},
+            {"id":"d","url":"https://other.example/u","secret":"nope"}]}"#;
+        let plugin = Script::new(&[first, second, DONE]);
+        // The servers echo both tokens, whatever they got.
+        let server = Server::new(|_| ok("main-tok and tick-tok"));
+        let ran = execute(job, &plugin, Some(&server), Some(&store), None);
+        assert_eq!(ran.result, Ok(DONE.as_bytes().to_vec()));
+        let seen = server.seen.lock().unwrap().clone();
+        let sent: Vec<(String, Option<(String, String)>)> = seen
+            .into_iter()
+            .map(|(plan, _, auth)| (plan.path, auth))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                (
+                    "/t".to_owned(),
+                    Some(("X-Ticket".into(), "tick-tok".into()))
+                ),
+                (
+                    "/m".to_owned(),
+                    Some(("Authorization".into(), "Bearer main-tok".into()))
+                ),
+            ]
+        );
+        let requests = plugin.requests();
+        let both = format!("{0} and {0}", net::SCRUBBED);
+        assert_eq!(requests[1]["responses"][0]["body"], both);
+        assert_eq!(requests[1]["responses"][1]["body"], both);
+        assert_eq!(requests[2]["responses"][0]["error"], "refused");
+        assert_eq!(requests[2]["responses"][1]["error"], "refused");
+        // The fetched calls carry the settings too.
+        assert_eq!(requests[1]["settings"]["path"], "/x");
+        for request in &requests {
+            let text = request.to_string();
+            assert!(
+                !text.contains("main-tok") && !text.contains("tick-tok"),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -1053,7 +1193,7 @@ mod tests {
                     .into_bytes(),
                 body: format!("you sent {token}, {token}!").into_bytes(),
             },
-            Some(token),
+            &[token.to_owned()],
         )
         .unwrap();
         assert_eq!(reply.body, format!("you sent {0}, {0}!", net::SCRUBBED));
@@ -1070,13 +1210,13 @@ mod tests {
             body: vec![b'x'; net::MAX_BODY + 1],
             ..Fetched::default()
         };
-        assert_eq!(super::reply(big, None), Err(FetchError::TooLarge));
+        assert_eq!(super::reply(big, &[]), Err(FetchError::TooLarge));
         let controls = Fetched {
             status: 200,
             body: vec![1; net::MAX_BODY],
             ..Fetched::default()
         };
-        assert_eq!(super::reply(controls, None), Err(FetchError::TooLarge));
+        assert_eq!(super::reply(controls, &[]), Err(FetchError::TooLarge));
     }
 
     #[test]
@@ -1105,7 +1245,7 @@ mod tests {
         };
         let full = api::request_json(&call, 2, Lang::En).len();
         let fitted_json = |limit| -> serde_json::Value {
-            serde_json::from_slice(&fitted(call.clone(), 2, Lang::En, limit)).unwrap()
+            serde_json::from_slice(&fitted(call.clone(), 2, Lang::En, None, limit)).unwrap()
         };
         assert_eq!(fitted_json(full)["responses"][1]["status"], 200, "it fits");
         let json = fitted_json(full - 1);
@@ -1117,6 +1257,6 @@ mod tests {
         assert_eq!(json["responses"][0]["error"], "too-large");
         assert_eq!(json["state"], "s");
         // Nothing left to drop: given as it is (the runtime refuses it).
-        assert!(fitted(call, 2, Lang::En, 10).len() > 10);
+        assert!(fitted(call, 2, Lang::En, None, 10).len() > 10);
     }
 }

@@ -35,6 +35,7 @@ pub enum Area {
     Selections,
     Themes,
     Plugins,
+    Tunnels,
 }
 
 /// How an import treats an area.
@@ -62,7 +63,7 @@ pub struct AreaInfo {
 }
 
 /// Every area, in the order of `Area`, of the page and of the export file.
-pub static AREAS: [AreaInfo; 8] = [
+pub static AREAS: [AreaInfo; 9] = [
     AreaInfo {
         area: Area::Settings,
         id: "settings",
@@ -122,10 +123,17 @@ pub static AREAS: [AreaInfo; 8] = [
         file: None,
         replace: false,
     },
+    AreaInfo {
+        area: Area::Tunnels,
+        id: "tunnels",
+        label: "SSH tunnels",
+        file: Some(("tunnels.toml", crate::tunnels::MAX_FILE_BYTES)),
+        replace: true,
+    },
 ];
 
 impl Area {
-    pub const ALL: [Area; 8] = [
+    pub const ALL: [Area; 9] = [
         Area::Settings,
         Area::Snippets,
         Area::Rules,
@@ -134,6 +142,7 @@ impl Area {
         Area::Selections,
         Area::Themes,
         Area::Plugins,
+        Area::Tunnels,
     ];
 
     pub fn info(self) -> &'static AreaInfo {

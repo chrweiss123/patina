@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use crate::plugin::archive::{self, Archive};
 use crate::plugin::manifest::{self, Manifest};
-use crate::plugin::net::{self, HostEntry, RawRequest, TokenRule};
+use crate::plugin::net::{self, HostEntry, RawRequest, SecretRef, TokenRule};
+use crate::plugin::repo;
 use crate::plugin::{valid_name, Right};
 
 /// Headers a token may never go in (as the manifest's rules say).
@@ -40,8 +41,8 @@ fn check_text(text: &str, max: usize) {
     assert!(text.chars().count() <= max, "{text:?}");
 }
 
-/// A plain GET request of the server `host`, with or without the token.
-fn request_to(host: &HostEntry, secret: bool) -> RawRequest {
+/// A plain GET request of the server `host`, with or without a token.
+fn request_to(host: &HostEntry, secret: SecretRef) -> RawRequest {
     RawRequest {
         id: "check".into(),
         method: None,
@@ -50,6 +51,63 @@ fn request_to(host: &HostEntry, secret: bool) -> RawRequest {
         body: None,
         secret,
     }
+}
+
+/// The settings fields of an accepted manifest: few, named like plugins, each once, with a
+/// valid default; the token of a secret one goes in an allowed header, only to its servers.
+fn check_settings(manifest: &Manifest) {
+    use crate::plugin::settings;
+    if manifest.api == 1 {
+        assert!(manifest.settings.is_empty());
+    }
+    assert!(manifest.settings.len() <= settings::MAX_SETTINGS);
+    assert!(
+        manifest
+            .settings
+            .iter()
+            .filter(|def| def.is_secret())
+            .count()
+            <= settings::MAX_SECRET_SETTINGS
+    );
+    for (at, def) in manifest.settings.iter().enumerate() {
+        assert!(valid_name(&def.key), "{:?}", def.key);
+        assert!(!manifest.settings[..at]
+            .iter()
+            .any(|known| known.key == def.key));
+        check_text(&def.label, settings::MAX_LABEL);
+        if let Some(text) = &def.description {
+            check_text(text, settings::MAX_DESCRIPTION);
+        }
+        match (&def.kind, def.default_value()) {
+            (settings::Kind::Secret(spec), None) => {
+                assert!(!manifest.network.is_empty() && !spec.hosts.is_empty());
+                assert!(
+                    !FORBIDDEN_SECRET_HEADERS.contains(&spec.header.to_ascii_lowercase().as_str())
+                );
+                let which = SecretRef::Setting(def.key.clone());
+                let rule = TokenRule {
+                    header: &spec.header,
+                    hosts: &spec.hosts,
+                };
+                for host in &spec.hosts {
+                    assert!(manifest.network.contains(host), "{host:?}");
+                    let request = request_to(host, which.clone());
+                    assert!(
+                        net::plan(&manifest.network, &request, &[(which.clone(), rule)]).is_ok()
+                    );
+                }
+            }
+            (_, Some(value)) => assert_eq!(settings::validate(def, &value), Ok(()), "{def:?}"),
+            (kind, None) => panic!("no default: {kind:?}"),
+        }
+    }
+    let defaults = settings::defaults(&manifest.settings);
+    assert_eq!(settings::check_total(&defaults), Ok(()));
+    // A values file written from the defaults reads back as they are.
+    let text = settings::serialize_values(&manifest.name, &defaults);
+    let loaded = settings::parse_values(&text, &manifest.settings);
+    assert_eq!(loaded.values, defaults);
+    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
 }
 
 /// What every accepted manifest promises.
@@ -85,7 +143,7 @@ fn check_manifest(manifest: &Manifest) {
             "{host:?}"
         );
         assert!(
-            net::plan(&manifest.network, &request_to(host, false), None).is_ok(),
+            net::plan(&manifest.network, &request_to(host, SecretRef::None), &[]).is_ok(),
             "{host:?}"
         );
     }
@@ -116,9 +174,11 @@ fn check_manifest(manifest: &Manifest) {
         for (at, host) in spec.hosts.iter().enumerate() {
             assert!(manifest.network.contains(host), "{host:?}");
             assert!(!spec.hosts[..at].contains(host), "a token server twice");
-            assert!(net::plan(&manifest.network, &request_to(host, true), Some(rule)).is_ok());
+            let request = request_to(host, SecretRef::Main);
+            assert!(net::plan(&manifest.network, &request, &[(SecretRef::Main, rule)]).is_ok());
         }
     }
+    check_settings(manifest);
     // Channels: few, named like plugins, each once, with a description.
     assert!(manifest.channels.len() <= manifest::MAX_CHANNELS);
     for (at, def) in manifest.channels.iter().enumerate() {
@@ -222,6 +282,17 @@ pub fn plugin_manifest(data: &[u8]) {
         for right in &manifest.rights {
             assert_eq!(Right::from_id(right.id()), Some(*right));
         }
+        // The text read as a values file for its own fields: every field that is not a secret
+        // gets a valid value, and nothing else.
+        use crate::plugin::settings;
+        let loaded = settings::parse_values(text, &manifest.settings);
+        for def in &manifest.settings {
+            match loaded.values.0.get(&def.key) {
+                Some(value) => assert_eq!(settings::validate(def, value), Ok(())),
+                None => assert!(def.is_secret()),
+            }
+        }
+        assert!(loaded.values.0.len() <= manifest.settings.len());
     }
 }
 
@@ -239,10 +310,23 @@ pub fn plugin_fetch(data: &[u8]) {
         net::parse_host_entry("x.test:8443").expect("a host"),
     ];
     let token_hosts = [approved[0].clone()];
-    let rule = TokenRule {
-        header: "Authorization",
-        hosts: &token_hosts,
-    };
+    let ticket_hosts = [approved[1].clone()];
+    let rules = [
+        (
+            SecretRef::Main,
+            TokenRule {
+                header: "Authorization",
+                hosts: &token_hosts,
+            },
+        ),
+        (
+            SecretRef::Setting("ticket".into()),
+            TokenRule {
+                header: "X-Ticket",
+                hosts: &ticket_hosts,
+            },
+        ),
+    ];
     let Ok(Some(fetch)) = api::parse_fetch(data) else {
         return;
     };
@@ -253,7 +337,7 @@ pub fn plugin_fetch(data: &[u8]) {
     for (at, raw) in fetch.requests.iter().enumerate() {
         assert!(valid_name(&raw.id), "{:?}", raw.id);
         assert!(!fetch.requests[..at].iter().any(|known| known.id == raw.id));
-        let Ok(plan) = net::plan(&approved, raw, Some(rule)) else {
+        let Ok(plan) = net::plan(&approved, raw, &rules) else {
             continue;
         };
         let url = plan.url();
@@ -286,7 +370,10 @@ pub fn plugin_fetch(data: &[u8]) {
                     | "if-none-match"
                     | "if-modified-since"
             ) || (name.starts_with("x-") && name.len() > 2);
-            assert!(allowed && name != "authorization", "{name:?}");
+            assert!(
+                allowed && name != "authorization" && name != "x-ticket",
+                "{name:?}"
+            );
             assert_eq!(*name, name.to_ascii_lowercase());
             assert!(value.len() <= net::MAX_HEADER_VALUE);
             assert!(
@@ -295,8 +382,13 @@ pub fn plugin_fetch(data: &[u8]) {
             );
             assert!(!plan.headers[..at].iter().any(|(known, _)| known == name));
         }
-        if plan.secret {
-            assert!(token_hosts.contains(&plan.host), "{url}");
+        match &plan.secret {
+            SecretRef::None => {}
+            SecretRef::Main => assert!(token_hosts.contains(&plan.host), "{url}"),
+            SecretRef::Setting(key) => {
+                assert_eq!(key, "ticket");
+                assert!(ticket_hosts.contains(&plan.host), "{url}");
+            }
         }
     }
 }
@@ -382,4 +474,161 @@ pub fn plugin_output(data: &[u8]) {
             }
         }
     }
+}
+
+/// What every entry of an accepted plugin list promises (the rules of `plugin::repo`).
+fn check_index_entry(entry: &repo::IndexEntry) {
+    assert!(valid_name(&entry.name), "name {:?}", entry.name);
+    assert!(crate::updater::parse_version(&entry.version).is_some());
+    assert!(crate::updater::parse_version(&entry.min_patina).is_some());
+    check_text(&entry.title, manifest::MAX_TITLE);
+    check_text(&entry.description, manifest::MAX_DESCRIPTION);
+    check_text(&entry.author, manifest::MAX_AUTHOR);
+    if let Some(text) = &entry.title_de {
+        check_text(text, manifest::MAX_TITLE);
+    }
+    if let Some(text) = &entry.description_de {
+        check_text(text, manifest::MAX_DESCRIPTION);
+    }
+    assert!((1..=2).contains(&entry.api));
+    let rights: BTreeSet<Right> = entry.rights.iter().copied().collect();
+    assert_eq!(rights.len(), entry.rights.len(), "a right twice");
+    assert!(entry.network.len() <= net::MAX_HOSTS);
+    for id in &entry.network {
+        let host = net::parse_host_entry(id).expect("a server");
+        assert_eq!(&host.id(), id);
+    }
+    assert!(repo::valid_file_path(&entry.file), "{:?}", entry.file);
+    assert!(!entry.file.contains("..") && !entry.file.starts_with('/'));
+    assert!((1..=archive::MAX_ARCHIVE).contains(&entry.size));
+    assert!(entry.sha256.len() == 64 && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(!entry.sha256.bytes().any(|b| b.is_ascii_uppercase()));
+    assert!(repo::key_ok(&entry.key));
+    // The address of the file stays below the repository.
+    let base = repo::RepoUrl::parse("https://plugins.example.com/repo/").expect("an address");
+    let url = base.join(&entry.file).expect("a file address");
+    assert!(
+        url.starts_with("https://plugins.example.com/repo/"),
+        "{url}"
+    );
+    assert!(!url["https://".len()..].contains("//"), "{url}");
+    let _ = repo::offer(&entry.clone(), Some("1.0.0"));
+}
+
+/// `index.json` of a plugin repository: an accepted list keeps every rule, is written back
+/// (`index_json`) to a list that reads the same, and a signature check of anything never
+/// panics. The same input as `plugin-repos.toml` (the user's repositories): what is read
+/// writes back to the same.
+pub fn plugin_index(data: &[u8]) {
+    use crate::plugin::repo::RepoOrigin;
+    if let Ok(index) = repo::parse_index(data) {
+        assert!(index.entries.len() + index.skipped <= repo::MAX_ENTRIES);
+        check_text(&index.name, repo::MAX_REPO_NAME);
+        let mut names = BTreeSet::new();
+        for entry in &index.entries {
+            check_index_entry(entry);
+            assert!(names.insert(entry.name.clone()), "{} twice", entry.name);
+        }
+        // Rights this Patina does not know are not written back: those entries are left out.
+        let known: Vec<repo::IndexEntry> = index
+            .entries
+            .iter()
+            .filter(|entry| !entry.unknown_rights)
+            .cloned()
+            .collect();
+        let json = repo::index_json(&index.name, index.generated, &known);
+        let again = repo::parse_index(json.as_bytes()).expect("a written list reads back");
+        let mut sorted = known;
+        sorted.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(again.name, index.name);
+        assert_eq!(again.generated, index.generated);
+        assert_eq!(again.skipped, 0);
+        assert_eq!(again.entries, sorted);
+        assert_eq!(
+            repo::index_json(&again.name, again.generated, &again.entries),
+            json
+        );
+    }
+    let text = String::from_utf8_lossy(data);
+    // Never panics, whatever the signature and the key.
+    let _ = repo::verify_index(data, &text, repo::official_key(), None);
+    let _ = repo::verify_index(data, &text, &text, Some(u64::MAX));
+    // The user's repository file.
+    let file = repo::parse_repo_file(&text);
+    assert!(file.repos.len() <= repo::MAX_USER_REPOS);
+    for (at, def) in file.repos.iter().enumerate() {
+        assert!(valid_name(&def.id) && def.id != repo::OFFICIAL_ID);
+        assert!(!def.id.starts_with(repo::POLICY_PREFIX));
+        assert_eq!(def.origin, RepoOrigin::User);
+        assert!(repo::key_ok(&def.key));
+        check_text(&def.name, repo::MAX_REPO_NAME);
+        assert_eq!(
+            repo::RepoUrl::parse(def.url.as_str()).as_ref(),
+            Ok(&def.url)
+        );
+        assert!(!file.repos[..at]
+            .iter()
+            .any(|other| other.id == def.id || other.url == def.url));
+    }
+    let written = repo::serialize_repo_file(&file);
+    assert_eq!(repo::parse_repo_file(&written), file);
+    // Without a policy that allows them, none of them is used.
+    let views = repo::effective_repos(&file, &crate::policy::Policy::strictest());
+    assert!(views.iter().all(|view| view.blocked.is_some()));
+}
+
+/// Settings fields and their values file. The input is split at its first 0xFF byte: the first
+/// part is appended to a valid API 2 manifest (as `[[setting]]` tables), the second is the
+/// values file. Accepted fields read a values file into valid values (defaults where the file
+/// is wrong) that are written back to the same values and fit into a request.
+pub fn plugin_settings(data: &[u8]) {
+    use crate::plugin::settings;
+    const HEADER: &str = "api = 2\nname = \"settings-test\"\nversion = \"1.0.0\"\nauthor = \"A\"\ndescription = \"D\"\nrights = [\"network\"]\n\n[network]\nhosts = [\"a.example.com\", \"b.example.com:8443\"]\n";
+    let (fields, values) = match data.iter().position(|&b| b == 0xff) {
+        Some(at) => (&data[..at], &data[at + 1..]),
+        None => (data, &[][..]),
+    };
+    let Ok(fields) = std::str::from_utf8(fields) else {
+        return;
+    };
+    let Ok(manifest) = manifest::parse(&format!("{HEADER}\n{fields}")) else {
+        return;
+    };
+    check_manifest(&manifest);
+    let defs = &manifest.settings;
+    assert!(defs.len() <= settings::MAX_SETTINGS);
+    assert!(defs.iter().filter(|def| def.is_secret()).count() <= settings::MAX_SECRET_SETTINGS);
+    let mut keys = BTreeSet::new();
+    for def in defs {
+        assert!(valid_name(&def.key), "{:?}", def.key);
+        assert!(keys.insert(def.key.clone()), "{} twice", def.key);
+        check_text(&def.label, settings::MAX_LABEL);
+        match def.default_value() {
+            Some(value) => assert_eq!(settings::validate(def, &value), Ok(())),
+            None => assert!(def.is_secret()),
+        }
+    }
+    // The defaults are valid and fit.
+    let defaults = settings::defaults(defs);
+    assert!(settings::check_total(&defaults).is_ok());
+    let text = String::from_utf8_lossy(values);
+    let loaded = settings::parse_values(&text, defs);
+    let check = |values: &settings::Values| {
+        for def in defs {
+            match values.0.get(&def.key) {
+                Some(value) => assert_eq!(settings::validate(def, value), Ok(()), "{}", def.key),
+                None => assert!(def.is_secret(), "{} has no value", def.key),
+            }
+        }
+        assert!(values.0.keys().all(|key| keys.contains(key)));
+        assert!(settings::check_total(values).is_ok());
+        let json = serde_json::to_vec(&settings::to_json(values)).expect("JSON");
+        assert!(json.len() <= settings::MAX_SETTINGS_JSON);
+    };
+    check(&loaded.values);
+    let written = settings::serialize_values(&manifest.name, &loaded.values);
+    let again = settings::parse_values(&written, defs);
+    assert_eq!(again.values, loaded.values);
+    assert!(again.problems.is_empty(), "{:?}", again.problems);
+    check(&again.values);
 }

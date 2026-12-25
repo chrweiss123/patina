@@ -88,8 +88,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Settings → Policy and the controls the policy holds
     ("Policy", "Richtlinie"),
     (
-        "No system policy is in effect. Administrators can set one in {path} (see the README).",
-        "Es gilt keine Systemrichtlinie. Die Administration kann eine in {path} festlegen (siehe README).",
+        "No system policy is in effect. Administrators can set one in {path}. Guide: /usr/share/doc/patina/docs/policy.md or https://github.com/chrweiss123/patina/blob/main/docs/policy.md",
+        "Es gilt keine Systemrichtlinie. Die Administration kann eine in {path} festlegen. Anleitung: /usr/share/doc/patina/docs/policy.md oder https://github.com/chrweiss123/patina/blob/main/docs/policy.md",
     ),
     (
         "Your administrator set these rules in {path}. They win over your settings and apply from the next start of Patina.",

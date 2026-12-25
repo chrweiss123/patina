@@ -1,0 +1,21 @@
+# Plugin repositories (Patina, Settings → Plugins).
+check_daily = true
+
+[official]
+enabled = false
+
+[[repo]]
+id = "company-plugins"
+name = "Company plugins"
+url = "https://plugins.example.com/patina/"
+key = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+enabled = true
+added = 1767225600
+
+[[repo]]
+id = "lab"
+name = "Lab \"test\""
+url = "https://lab.example:8443/r"
+key = "RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx"
+enabled = false
+added = 0

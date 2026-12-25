@@ -109,6 +109,7 @@ mod patina {
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_transfer;
+    pub mod settings_tunnels;
     pub mod settings_ui;
     pub mod shellint;
     pub mod snippet_card;
@@ -126,6 +127,8 @@ mod patina {
     pub mod titlebar;
     pub mod toast;
     pub mod transfer;
+    pub mod tunnel_list;
+    pub mod tunnels;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;
@@ -147,6 +150,7 @@ mod plugin_files;
 mod readings;
 mod rule_files;
 mod stream;
+mod tunnel_files;
 
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
@@ -156,7 +160,10 @@ pub use files::{
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
-pub use plugin_files::{plugin_archive, plugin_fetch, plugin_manifest, plugin_output};
+pub use plugin_files::{
+    plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
+};
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use stream::terminal;
+pub use tunnel_files::tunnels_toml;

@@ -22,6 +22,60 @@ use crate::i18n::{fill, tr};
 
 pub const GRANTS: &str = "grants.toml";
 const MAX_GRANTS_FILE: u64 = 16 << 10;
+/// Where an installed plugin came from (written at install, never by the plugin).
+pub const ORIGIN: &str = "origin.toml";
+const MAX_ORIGIN_FILE: u64 = 4 << 10;
+
+/// Where a plugin came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Origin {
+    /// A plugin file the user picked (also every plugin installed before Patina 0.12).
+    #[default]
+    File,
+    /// An export file of another device.
+    Import,
+    /// A plugin repository (its id, `repo::RepoDef::id`).
+    Repo { id: String },
+}
+
+impl Origin {
+    /// The text of `origin.toml`.
+    pub fn serialize(&self) -> String {
+        let mut text = String::from("# Where this plugin came from (Patina).\n");
+        match self {
+            Origin::File => text += "source = \"file\"\n",
+            Origin::Import => text += "source = \"import\"\n",
+            Origin::Repo { id } => {
+                text += "source = \"repo\"\n";
+                text += &format!("repo = {}\n", crate::config::quote(id));
+            }
+        }
+        text
+    }
+
+    /// Reads `origin.toml`; anything broken or unknown is a plugin file.
+    pub fn parse(text: &str) -> Origin {
+        let mut source = None;
+        let mut repo = None;
+        for line in text.lines() {
+            match parse_line(line) {
+                Some(Line::Table(_) | Line::TableArray(_)) => break,
+                Some(Line::Pair(key, Value::Str(value))) if key == "source" => {
+                    source.get_or_insert(value);
+                }
+                Some(Line::Pair(key, Value::Str(value))) if key == "repo" => {
+                    repo.get_or_insert(value);
+                }
+                _ => {}
+            }
+        }
+        match (source.as_deref(), repo) {
+            (Some("import"), _) => Origin::Import,
+            (Some("repo"), Some(id)) if valid_name(&id) => Origin::Repo { id },
+            _ => Origin::File,
+        }
+    }
+}
 
 /// What the user allowed a plugin.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -148,6 +202,8 @@ pub struct Installed {
     pub grants: Grants,
     /// The key line of `minisign.pub` if the plugin is signed (verified when it is loaded).
     pub key: Option<String>,
+    /// Where it came from (`origin.toml`).
+    pub origin: Origin,
 }
 
 impl Installed {
@@ -174,6 +230,8 @@ pub struct Review {
     pub trust: Trust,
     /// The version installed now, if any.
     pub installed_version: Option<String>,
+    /// Where the file came from (a plugin file unless the caller says otherwise).
+    pub origin: Origin,
 }
 
 impl Review {
@@ -246,6 +304,7 @@ pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Rev
         archive,
         manifest,
         trust,
+        origin: Origin::File,
     })
 }
 
@@ -345,6 +404,7 @@ pub fn commit_with(
             write_new(&tmp.join(archive::WASM_SIG), sig.wasm_sig.as_bytes())?;
         }
         write_new(&tmp.join(GRANTS), serialize_grants(&grants).as_bytes())?;
+        write_new(&tmp.join(ORIGIN), review.origin.serialize().as_bytes())?;
         sync_dir(&tmp);
         // The key is remembered before the new files go in place: a plugin in place whose key
         // was never remembered would be refused at every load.
@@ -372,6 +432,7 @@ pub fn commit_with(
         manifest: review.manifest.clone(),
         grants,
         key: review.trust.key().map(str::to_owned),
+        origin: review.origin.clone(),
     })
 }
 
@@ -448,11 +509,22 @@ fn read_installed(dir: &Path, name: &str) -> Result<Installed, String> {
         )?)?),
         Err(_) => None,
     };
+    // Never through a link (`read_bounded` refuses what is not a regular file).
+    let origin = match fs::symlink_metadata(dir.join(ORIGIN)) {
+        Ok(meta) if meta.file_type().is_file() => {
+            match crate::config::read_bounded(&dir.join(ORIGIN), MAX_ORIGIN_FILE) {
+                Ok(Some(text)) => Origin::parse(&text),
+                _ => Origin::File,
+            }
+        }
+        _ => Origin::File,
+    };
     Ok(Installed {
         dir: dir.to_owned(),
         manifest,
         grants,
         key,
+        origin,
     })
 }
 
@@ -633,6 +705,7 @@ mod tests {
             archive::MANIFEST_SIG,
             archive::WASM_SIG,
             GRANTS,
+            ORIGIN,
         ] {
             assert_eq!(mode(&installed.dir.join(file)), 0o600, "{file}");
         }
@@ -986,6 +1059,76 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(again.trust, Trust::Changed { .. }));
+    }
+
+    #[test]
+    fn the_origin_reads_back_and_anything_odd_is_a_plugin_file() {
+        for origin in [
+            Origin::File,
+            Origin::Import,
+            Origin::Repo {
+                id: "official".into(),
+            },
+            Origin::Repo {
+                id: "team-2".into(),
+            },
+        ] {
+            assert_eq!(Origin::parse(&origin.serialize()), origin);
+        }
+        for text in [
+            "",
+            "source = \"repo\"\n",
+            "source = \"repo\"\nrepo = \"a b\"\n",
+            "source = \"repo\"\nrepo = \"../x\"\n",
+            "source = \"cloud\"\n",
+            "source = 3\n",
+            "[x]\nsource = \"import\"\n",
+            "\u{0}source = \"import\"",
+        ] {
+            assert_eq!(Origin::parse(text), Origin::File, "{text:?}");
+        }
+        // The first value counts.
+        assert_eq!(
+            Origin::parse("source = \"import\"\nsource = \"repo\"\nrepo = \"x\"\n"),
+            Origin::Import
+        );
+    }
+
+    #[test]
+    fn the_origin_is_written_at_install_and_never_read_through_a_link() {
+        let data = TempDir::missing("patina");
+        let mut review = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_a()),
+            Path::new("/x.patina-plugin"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(
+            review.origin,
+            Origin::File,
+            "a plugin file unless the caller says"
+        );
+        review.origin = Origin::Repo {
+            id: "official".into(),
+        };
+        let installed = commit(&review, &BTreeSet::new(), &data, 100).unwrap();
+        assert_eq!(installed.origin, review.origin);
+        let path = installed.dir.join(ORIGIN);
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(list(&data).0[0].origin, review.origin);
+        // Installed before Patina 0.12: no file, a plugin file.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(list(&data).0[0].origin, Origin::File);
+        // A link is never followed, a file too large is not read.
+        let elsewhere = data.join("elsewhere.toml");
+        fs::write(&elsewhere, Origin::Import.serialize()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert_eq!(list(&data).0[0].origin, Origin::File);
+        fs::remove_file(&path).unwrap();
+        let mut big = Origin::Import.serialize();
+        big += &"#".repeat(MAX_ORIGIN_FILE as usize);
+        fs::write(&path, big).unwrap();
+        assert_eq!(list(&data).0[0].origin, Origin::File);
     }
 
     #[test]

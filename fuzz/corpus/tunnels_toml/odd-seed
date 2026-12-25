@@ -1,0 +1,41 @@
+[[tunnel]]
+name = "A"
+kind = "tcp"
+host = "h"
+listen = 70000
+colour = "red"
+name = "B"
+
+[[tunnel]]
+name = "inject"
+host = "-oProxyCommand=touch /tmp/x"
+listen = 1
+target = "t"
+target_port = 2
+
+[[tunnel]]
+name = 'empty'
+user = ""
+target = ""
+host = "h"
+listen = 0
+jump = ["ok.example", "-oProxyCommand=x",
+  "user@[::1]:22"]
+bind = "0.0.0.0"
+ratio = 1.5e3
+"odd key" = true
+
+[[tunnel]]
+name = "dup"
+kind = "socks"
+host = "[2001:db8::1]"
+bind = "::1"
+listen = 1080
+
+[[tunnel]]
+name = "DUP"
+kind = "remote"
+host = "h2"
+listen = 80
+target = "localhost"
+target_port = 8080

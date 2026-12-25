@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The "Plugins" page of the settings dialog: the master switch, installing a plugin file after a
-//! review of what it asks for, the installed plugins with their rights and the servers they may
-//! contact (each approved on its own, off at first), their API tokens (entered here, kept in the
-//! system keyring), the data channels they publish and the ones of other plugins they read (each
-//! approved on its own, on at first), and the action log.
+//! The "Plugins" page of the settings dialog: the master switch, installing a plugin after a
+//! review of what it asks for, the installed plugins as tiles (`tiles.rs`), the plugins of the
+//! repositories and the repositories themselves (`repos.rs`), installing from a file, and the
+//! action log.
+//! Each plugin has a page of its own: its settings fields (`form.rs`) and API tokens (entered
+//! there, kept in the system keyring), its rights and the servers it may contact (each approved
+//! on its own, off at first), the data channels it publishes and the ones of other plugins it
+//! reads (each approved on its own, on at first), and where it came from.
 //!
 //! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
 //! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
@@ -23,16 +26,24 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::actlog::Entry;
+use crate::plugin::repo::{IndexEntry, Offer, Probe, RepoOrigin, RepoState, RightsDiff};
 use crate::plugin::secret::{SecretError, SecretText};
+use crate::plugin::settings::{Invalid, SettingDef, Values};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::policy::{self, Locked, PluginAccess};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, locked_switch, muted, page,
+    button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint, page,
     path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
+
+mod form;
+mod repos;
+mod tiles;
+
+pub use form::{Edit, Form};
 
 /// The id of the path field.
 pub const PATH_FIELD: &str = "plugins-path";
@@ -42,6 +53,10 @@ pub const TOKEN_FIELD: &str = "plugins-token";
 pub const EXTENSION: &str = "patina-plugin";
 /// Entries of the action log the page shows (newest first).
 pub const LOG_SHOWN: usize = 200;
+/// The id of the review section (the page scrolls to it when a review opens).
+pub const REVIEW_ID: &str = "plugins-review";
+/// The plugin documentation (how plugins work, writing one, running a repository).
+pub const DOCS_URL: &str = "https://chrweiss123.github.io/patina/docs/plugins/";
 
 /// What the user wants done; the application does it (`App::plugin_request`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,13 +80,60 @@ pub enum Request {
     SetHost(String, String, bool),
     /// Approve or revoke a channel a plugin reads (plugin, channel).
     SetRead(String, String, bool),
-    /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one).
-    SetToken(String, SecretText),
-    RemoveToken(String),
-    /// Ask the keyring to unlock (for the token of a plugin).
-    UnlockToken(String),
-    Remove(String),
+    /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one):
+    /// `setting` names a secret settings field, `None` is the `[secret]` token.
+    SetSecret {
+        name: String,
+        setting: Option<String>,
+        text: SecretText,
+    },
+    RemoveSecret {
+        name: String,
+        setting: Option<String>,
+    },
+    /// Ask the keyring to unlock (for a token of a plugin).
+    UnlockSecret {
+        name: String,
+        setting: Option<String>,
+    },
+    /// Remove a plugin; with `settings` the values of its settings fields, with `secrets` its
+    /// tokens as well.
+    Remove {
+        name: String,
+        settings: bool,
+        secrets: bool,
+    },
+    /// Save the values of a plugin's settings fields.
+    SaveSettings {
+        name: String,
+        values: Values,
+    },
     ClearLog,
+    /// Open the plugin documentation in the browser.
+    OpenDocs,
+    /// Fetch the lists of the enabled repositories (the only way the page contacts them).
+    Fetch,
+    /// "Check" a repository the user wants to add: its key (the one typed, if any) and list.
+    ProbeRepo {
+        url: String,
+        key: Option<String>,
+    },
+    /// Forget what "Check" found (the form was closed or its address changed).
+    ClearProbe,
+    /// Add a repository with the key "Check" showed (pinned from now on).
+    AddRepo {
+        name: String,
+        url: String,
+        key: String,
+    },
+    RemoveRepo(String),
+    SetRepoEnabled(String, bool),
+    SetCheckDaily(bool),
+    /// Download a plugin of a repository (install, update or replace) and open its review.
+    InstallFromRepo {
+        repo: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,32 +152,68 @@ pub enum Msg {
     ReviewTrust(bool),
     ReviewInstall,
     ReviewCancel,
-    /// A plugin of the list was chosen (by name).
-    Select(String),
-    /// The switch of a plugin in the list.
+    /// The switch of a plugin's tile.
     Enabled(String, bool),
-    /// A right of the selected plugin switched.
+    /// A right of a plugin switched (on its page).
     Right(String, Right, bool),
-    /// A server of the selected plugin switched (plugin, server).
+    /// A server of a plugin switched (plugin, server).
     Host(String, String, bool),
-    /// A channel the selected plugin reads switched (plugin, channel).
+    /// A channel a plugin reads switched (plugin, channel).
     Read(String, String, bool),
-    /// "Set…" or "Change…": the token field of the selected plugin opens.
-    TokenEdit,
+    /// "Set…" or "Change…": the field for a token of the plugin opens (`Some`: of the secret
+    /// settings field with this key, `None`: the `[secret]` token).
+    TokenEdit(Option<String>),
     TokenInput(SecretText),
     /// "Save in keyring" (or Enter in the token field).
     TokenSave,
     TokenCancel,
     /// "Remove token", then the answer.
-    TokenRemove,
+    TokenRemove(Option<String>),
     TokenRemoveConfirm,
     TokenRemoveCancel,
-    TokenUnlock,
-    /// "Remove", then the answer to "Remove this plugin?".
-    Remove,
+    TokenUnlock(Option<String>),
+    /// "Settings…" (or the head of its tile): the page of a plugin opens (by name).
+    OpenSettings(String),
+    /// "Back" on the page of a plugin.
+    CloseSettings,
+    /// A change on the page of a plugin.
+    Form(Edit),
+    /// "Remove" on a plugin's tile, the ticks of the question, then the answer.
+    Remove(String),
+    RemoveSettings(bool),
+    RemoveSecrets(bool),
     RemoveConfirm,
     RemoveCancel,
     ClearLog,
+    /// "Plugin documentation".
+    OpenDocs,
+    /// "Fetch".
+    Fetch,
+    /// The switch "Check for plugin updates once a day".
+    CheckDaily(bool),
+    /// The switch of a repository (id).
+    RepoEnabled(String, bool),
+    /// "Remove" on a repository (id), then the answer.
+    RepoRemove(String),
+    RepoRemoveConfirm,
+    RepoRemoveCancel,
+    /// "Add repository…", its fields, "Check", "Cancel" and "Add".
+    AddOpen,
+    AddName(String),
+    AddUrl(String),
+    AddKey(String),
+    AddCheck,
+    AddCancel,
+    AddConfirm,
+    /// Text typed into the search field of the available plugins.
+    Search(String),
+    /// The repository the available plugins are filtered by (`None`: all).
+    RepoFilter(Option<String>),
+    /// "Install", "Update" or "Replace" for a plugin of a repository.
+    InstallFromRepo {
+        repo: String,
+        name: String,
+    },
 }
 
 /// Where an installed plugin stands, as the page shows it.
@@ -130,6 +228,33 @@ pub enum RowState {
     Suspended,
 }
 
+/// Where an installed plugin came from, as its tile shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    /// A plugin file (also every plugin installed before Patina 0.12).
+    #[default]
+    File,
+    /// An export file of another device.
+    Import,
+    /// A plugin repository: its id and name (`None`: the repository was removed since).
+    Repo { id: String, name: Option<String> },
+}
+
+impl Source {
+    /// The word of the source pill.
+    pub fn label(&self) -> String {
+        match self {
+            Source::File => tr("File").to_owned(),
+            Source::Import => tr("Imported").to_owned(),
+            Source::Repo { id, .. } if id == plugin::repo::OFFICIAL_ID => tr("Official").to_owned(),
+            Source::Repo {
+                name: Some(name), ..
+            } => plugin::shown(name, 30),
+            Source::Repo { name: None, .. } => tr("Repository removed").to_owned(),
+        }
+    }
+}
+
 /// An installed plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -142,6 +267,8 @@ pub struct Row {
     pub key: Option<String>,
     /// The plugin's folder (shown with `~`).
     pub folder: String,
+    /// Where it came from.
+    pub source: Source,
     pub enabled: bool,
     pub state: RowState,
     /// The rights the manifest asks for, in its order.
@@ -153,6 +280,17 @@ pub struct Row {
     pub approved: BTreeSet<String>,
     /// Its API token, if the manifest asks for one.
     pub secret: Option<SecretRow>,
+    /// The tokens of its secret settings fields (by key).
+    pub secret_settings: Vec<(String, SecretRow)>,
+    /// Its settings fields, in the manifest's order.
+    pub settings: Vec<SettingDef>,
+    /// Their saved values (the defaults where none is saved).
+    pub values: Values,
+    /// Fields whose saved value was not valid (the default is used); an empty key: the file
+    /// could not be read.
+    pub value_problems: Vec<(String, Invalid)>,
+    /// A file with values of its settings exists.
+    pub has_settings_file: bool,
     /// The channels it publishes: full name and description.
     pub publishes: Vec<(String, String)>,
     /// The channels of other plugins it reads, in the manifest's order.
@@ -161,6 +299,8 @@ pub struct Row {
     pub approved_reads: BTreeSet<String>,
     /// The system policy does not allow it: listed, never loaded, cannot be switched on.
     pub blocked: bool,
+    /// The newer version its repository offers (only the repository it came from).
+    pub update: Option<String>,
 }
 
 /// A channel of another plugin that a plugin reads.
@@ -200,6 +340,28 @@ impl Row {
     fn powerful(&self) -> bool {
         plugin::powerful(&allowed_rights(&self.granted))
     }
+
+    /// The token named by `setting` (`None`: the `[secret]` one).
+    fn secret_of(&self, setting: Option<&str>) -> Option<&SecretRow> {
+        match setting {
+            None => self.secret.as_ref(),
+            Some(key) => self
+                .secret_settings
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, secret)| secret),
+        }
+    }
+
+    /// It keeps a token in the keyring.
+    fn has_tokens(&self) -> bool {
+        self.secret.is_some() || !self.secret_settings.is_empty()
+    }
+
+    /// It has settings whose values are saved in a file.
+    fn has_values(&self) -> bool {
+        self.has_settings_file || self.settings.iter().any(|def| !def.is_secret())
+    }
 }
 
 /// The plugin file under review.
@@ -224,11 +386,11 @@ pub struct ReviewInfo {
     /// The servers approved before the user changes anything (an update signed with the same key
     /// keeps the approvals of the installed version; otherwise none).
     pub default_hosts: BTreeSet<String>,
-    /// The token it asks for: its label and the servers it goes to.
-    pub secret: Option<(String, Vec<String>)>,
-    /// The token saved for the installed version stays (an update signed with the same key that
-    /// sends it the same way to the same servers); otherwise it is removed and entered anew.
-    pub token_kept: bool,
+    /// The tokens it asks for (its `[secret]` and its secret settings fields): label, the
+    /// servers it goes to, and whether the token saved for it stays (an update signed with the
+    /// same key that sends it the same way to the same servers; otherwise it is removed and
+    /// entered anew).
+    pub secrets: Vec<(String, Vec<String>, bool)>,
     /// The channels it publishes: full name and description.
     pub publishes: Vec<(String, String)>,
     /// The channels of other plugins it reads.
@@ -238,6 +400,10 @@ pub struct ReviewInfo {
     pub default_reads: BTreeSet<String>,
     /// From an export file (`None`: a plugin file).
     pub imported: Option<ImportInfo>,
+    /// The repository it comes from (its name; `None`: a file).
+    pub repo: Option<String>,
+    /// What changed against the installed version (an update or a replacement).
+    pub diff: Option<RightsDiff>,
 }
 
 /// A plugin of an export file under review.
@@ -280,10 +446,57 @@ pub struct Snapshot {
     pub review_error: Option<String>,
     /// The action log, newest first (at most [`LOG_SHOWN`]).
     pub log: Vec<Entry>,
+    /// The repositories: the official one, those of the system policy, the user's.
+    pub repos: Vec<RepoRow>,
+    /// The plugins of the repositories' lists.
+    pub plugins: Vec<AvailableRow>,
+    /// The lists are being fetched.
+    pub fetching: bool,
+    /// "Check" of a new repository is running.
+    pub probing: bool,
+    /// What the last "Check" found, or why it failed.
+    pub probe: Option<Result<Probe, String>>,
+    pub check_daily: bool,
+    /// Why the last change of a repository or the last install from one failed.
+    pub repo_error: Option<String>,
+}
+
+/// A plugin repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoRow {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// Its pinned key line.
+    pub key: String,
+    pub origin: RepoOrigin,
+    pub enabled: bool,
+    /// Fetched, not yet, failed, or not allowed by the system policy.
+    pub state: RepoState,
+}
+
+/// A plugin of a repository's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AvailableRow {
+    pub repo: String,
+    pub repo_name: String,
+    pub entry: IndexEntry,
+    /// Its title and description in the language of the interface (made safe to show).
+    pub title: String,
+    pub description: String,
+    pub offer: Offer,
+    /// It is installed, but from another source: installing it from here replaces it.
+    pub elsewhere: bool,
+    /// The system policy allows it (the plugin and the repository).
+    pub allowed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
+    /// The page of a plugin, while it is open (it replaces the rest of the page).
+    pub form: Option<Form>,
+    /// The token the open token field or the question is for (`Some`: a secret settings field).
+    token_setting: Option<String>,
     /// The text of the path field.
     pub path: String,
     /// The rights the user chose in the review (`None`: the defaults of the review).
@@ -294,16 +507,25 @@ pub struct State {
     granted_reads: Option<BTreeSet<String>>,
     /// "I trust this plugin" is ticked.
     acknowledged: bool,
-    /// The plugin whose details are shown (by name: survives reloading the list).
-    pub selected: Option<String>,
-    pub confirm_remove: bool,
-    /// The token field of the selected plugin, while it is open.
+    /// The plugin whose tile asks "Remove …?" (by name: survives reloading the list).
+    pub confirm_remove: Option<String>,
+    /// The ticks of that question: delete its settings, delete its saved tokens.
+    remove_settings: bool,
+    remove_secrets: bool,
+    /// The token field on the page of a plugin, while it is open.
     pub token_form: Option<SecretText>,
     /// "Save in keyring" found no valid token in the field.
     token_error: bool,
     pub confirm_token_remove: bool,
     /// Why "Load" did nothing (an empty or relative path).
     pub path_error: Option<String>,
+    /// The search text and the repository filter of the available plugins.
+    pub search: String,
+    pub repo_filter: Option<String>,
+    /// The form "Add repository", while it is open.
+    pub add: Option<repos::AddForm>,
+    /// The repository whose "Remove" waits for the answer (id).
+    pub confirm_repo_remove: Option<String>,
     pub data: Snapshot,
 }
 
@@ -320,6 +542,13 @@ impl State {
         self.acknowledged = false;
     }
 
+    /// Leaves the page of a plugin for the list (where a review, its error and the errors of
+    /// the repositories are shown).
+    pub fn show_list(&mut self) {
+        self.form = None;
+        self.close_token();
+    }
+
     /// A file dropped on the window goes into the path field.
     pub fn set_path(&mut self, path: &Path) {
         self.path = path.display().to_string();
@@ -329,16 +558,47 @@ impl State {
     /// The application's view of the plugins changed.
     pub fn set_data(&mut self, data: Snapshot) {
         if self
-            .selected
+            .confirm_remove
             .as_ref()
             .is_some_and(|name| !data.rows.iter().any(|row| row.name == *name))
         {
-            self.selected = None;
-            self.confirm_remove = false;
+            self.confirm_remove = None;
+        }
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|form| !data.rows.iter().any(|row| row.name == form.plugin))
+        {
+            self.form = None;
             self.close_token();
+        }
+        // The fields of the open page changed underneath it (an update was installed): the page
+        // is built again from the new fields (unsaved edits go).
+        if let Some(form) = &self.form {
+            let old = self.data.rows.iter().find(|row| row.name == form.plugin);
+            let new = data.rows.iter().find(|row| row.name == form.plugin);
+            if let (Some(old), Some(new)) = (old, new) {
+                if old.settings != new.settings {
+                    self.form = Some(Form::new(new));
+                }
+            }
         }
         if data.review.is_none() {
             self.review_opened();
+        }
+        if self
+            .repo_filter
+            .as_ref()
+            .is_some_and(|id| !data.repos.iter().any(|repo| repo.id == *id))
+        {
+            self.repo_filter = None;
+        }
+        if self
+            .confirm_repo_remove
+            .as_ref()
+            .is_some_and(|id| !data.repos.iter().any(|repo| repo.id == *id))
+        {
+            self.confirm_repo_remove = None;
         }
         self.data = data;
     }
@@ -394,15 +654,24 @@ impl State {
             .is_some_and(|review| !review.trust.is_danger() || self.acknowledged)
     }
 
-    fn selected_row(&self) -> Option<&Row> {
-        let name = self.selected.as_ref()?;
-        self.data.rows.iter().find(|row| row.name == *name)
+    fn row_named(&self, name: &str) -> Option<&Row> {
+        self.data.rows.iter().find(|row| row.name == name)
     }
 
-    /// The selected plugin's name, if it has a token.
-    fn token_plugin(&self) -> Option<String> {
-        let row = self.selected_row()?;
-        row.secret.as_ref().map(|_| row.name.clone())
+    /// The plugin whose tokens are shown: the one of the open page.
+    fn token_row(&self) -> Option<&Row> {
+        self.form_row()
+    }
+
+    /// Whether the tile of `name` asks "Remove …?".
+    fn asks_remove(&self, name: &str) -> bool {
+        self.confirm_remove.as_deref() == Some(name)
+    }
+
+    /// The name of the plugin whose tokens are shown, if it has the token `setting` names.
+    fn token_plugin(&self, setting: Option<&str>) -> Option<String> {
+        let row = self.token_row()?;
+        row.secret_of(setting).map(|_| row.name.clone())
     }
 
     /// Closes the token field and its question; what was typed is dropped.
@@ -410,6 +679,13 @@ impl State {
         self.token_form = None;
         self.token_error = false;
         self.confirm_token_remove = false;
+        self.token_setting = None;
+    }
+
+    /// The row of the open page of a plugin.
+    pub fn form_row(&self) -> Option<&Row> {
+        let form = self.form.as_ref()?;
+        self.data.rows.iter().find(|row| row.name == form.plugin)
     }
 
     /// Handles a page message; returns what the application has to do, if anything.
@@ -466,7 +742,6 @@ impl State {
                 if !self.may_install() {
                     return None;
                 }
-                let name = self.data.review.as_ref().map(|review| review.name.clone());
                 let request = Request::Install {
                     rights: self.review_rights().clone(),
                     hosts: self.review_hosts().clone(),
@@ -474,21 +749,11 @@ impl State {
                     acknowledged: self.acknowledged,
                 };
                 self.review_opened();
-                self.selected = name;
-                self.confirm_remove = false;
                 Some(request)
             }
             Msg::ReviewCancel => {
                 self.review_opened();
                 Some(Request::CancelReview)
-            }
-            Msg::Select(name) => {
-                if self.selected.as_ref() != Some(&name) {
-                    self.confirm_remove = false;
-                    self.close_token();
-                }
-                self.selected = Some(name);
-                None
             }
             Msg::Enabled(name, on) => Some(Request::SetEnabled(name, on)),
             Msg::Right(name, right, on) => {
@@ -511,18 +776,18 @@ impl State {
                 }
                 Some(Request::SetRead(name, channel, on))
             }
-            Msg::TokenEdit => {
-                let row = self.selected_row()?;
+            Msg::TokenEdit(setting) => {
+                let row = self.token_row()?;
                 // Without a keyring there is nowhere to save it.
                 if row
-                    .secret
-                    .as_ref()
+                    .secret_of(setting.as_deref())
                     .is_none_or(|secret| secret.status == TokenStatus::NoKeyring)
                 {
                     return None;
                 }
                 self.close_token();
                 self.token_form = Some(SecretText::default());
+                self.token_setting = setting;
                 None
             }
             Msg::TokenInput(text) => {
@@ -533,7 +798,8 @@ impl State {
                 None
             }
             Msg::TokenSave => {
-                let name = self.token_plugin()?;
+                let setting = self.token_setting.clone();
+                let name = self.token_plugin(setting.as_deref())?;
                 let text = self.token_form.as_ref()?;
                 if text.token().is_none() {
                     self.token_error = true;
@@ -541,15 +807,20 @@ impl State {
                 }
                 let text = text.clone();
                 self.close_token();
-                Some(Request::SetToken(name, text))
+                Some(Request::SetSecret {
+                    name,
+                    setting,
+                    text,
+                })
             }
             Msg::TokenCancel => {
                 self.close_token();
                 None
             }
-            Msg::TokenRemove => {
-                self.token_form = None;
-                self.confirm_token_remove = self.token_plugin().is_some();
+            Msg::TokenRemove(setting) => {
+                self.close_token();
+                self.confirm_token_remove = self.token_plugin(setting.as_deref()).is_some();
+                self.token_setting = setting;
                 None
             }
             Msg::TokenRemoveCancel => {
@@ -560,29 +831,178 @@ impl State {
                 if !self.confirm_token_remove {
                     return None;
                 }
-                self.confirm_token_remove = false;
-                self.token_plugin().map(Request::RemoveToken)
+                let setting = self.token_setting.clone();
+                let name = self.token_plugin(setting.as_deref());
+                self.close_token();
+                name.map(|name| Request::RemoveSecret { name, setting })
             }
-            Msg::TokenUnlock => self.token_plugin().map(Request::UnlockToken),
-            Msg::Remove => {
-                self.confirm_remove = self.selected_row().is_some();
+            Msg::TokenUnlock(setting) => self
+                .token_plugin(setting.as_deref())
+                .map(|name| Request::UnlockSecret { name, setting }),
+            Msg::OpenSettings(name) => {
+                let row = self.row_named(&name)?;
+                // A plugin the system policy does not allow has no page.
+                if row.blocked {
+                    return None;
+                }
+                let form = Form::new(row);
+                self.close_token();
+                self.confirm_remove = None;
+                self.form = Some(form);
+                None
+            }
+            Msg::CloseSettings => {
+                self.form = None;
+                self.close_token();
+                None
+            }
+            Msg::Form(edit) => {
+                let form = self.form.as_mut()?;
+                let row = self.data.rows.iter().find(|row| row.name == form.plugin)?;
+                form.update(edit, row)
+            }
+            Msg::Remove(name) => {
+                self.confirm_remove = self.row_named(&name).map(|row| row.name.clone());
+                // Both ticked at first: a removed plugin leaves nothing behind unless asked.
+                self.remove_settings = true;
+                self.remove_secrets = true;
+                None
+            }
+            Msg::RemoveSettings(on) => {
+                self.remove_settings = on;
+                None
+            }
+            Msg::RemoveSecrets(on) => {
+                self.remove_secrets = on;
                 None
             }
             Msg::RemoveCancel => {
-                self.confirm_remove = false;
+                self.confirm_remove = None;
                 None
             }
             Msg::RemoveConfirm => {
-                if !self.confirm_remove {
-                    return None;
-                }
-                self.confirm_remove = false;
-                let name = self.selected_row()?.name.clone();
-                self.selected = None;
-                self.close_token();
-                Some(Request::Remove(name))
+                let name = self.confirm_remove.take()?;
+                let row = self.row_named(&name)?;
+                // A tick that is not shown (nothing of that kind) leaves nothing behind.
+                let settings = self.remove_settings || !row.has_values();
+                let secrets = self.remove_secrets || !row.has_tokens();
+                Some(Request::Remove {
+                    name,
+                    settings,
+                    secrets,
+                })
             }
             Msg::ClearLog => Some(Request::ClearLog),
+            Msg::OpenDocs => Some(Request::OpenDocs),
+            Msg::Fetch => (!self.data.fetching).then_some(Request::Fetch),
+            Msg::CheckDaily(on) => Some(Request::SetCheckDaily(on)),
+            Msg::RepoEnabled(id, on) => {
+                let repo = self.data.repos.iter().find(|repo| repo.id == id)?;
+                // The repositories of the system policy are always on.
+                (repo.origin != RepoOrigin::Policy).then_some(Request::SetRepoEnabled(id, on))
+            }
+            Msg::RepoRemove(id) => {
+                self.confirm_repo_remove = self
+                    .data
+                    .repos
+                    .iter()
+                    .find(|repo| repo.id == id && repo.origin == RepoOrigin::User)
+                    .map(|repo| repo.id.clone());
+                None
+            }
+            Msg::RepoRemoveCancel => {
+                self.confirm_repo_remove = None;
+                None
+            }
+            // Not while a fetch runs: it would write the removed repository's list back.
+            Msg::RepoRemoveConfirm if self.data.fetching => None,
+            Msg::RepoRemoveConfirm => self.confirm_repo_remove.take().map(Request::RemoveRepo),
+            Msg::AddOpen => {
+                if !policy::current().user_repos_allowed() {
+                    return None;
+                }
+                self.add = Some(repos::AddForm::default());
+                Some(Request::ClearProbe)
+            }
+            Msg::AddName(text) => {
+                let form = self.add.as_mut()?;
+                form.name = text;
+                form.error = None;
+                None
+            }
+            Msg::AddUrl(text) => {
+                let form = self.add.as_mut()?;
+                form.url = text;
+                form.error = None;
+                // What "Check" found was for the old address.
+                form.checked = None;
+                Some(Request::ClearProbe)
+            }
+            Msg::AddKey(text) => {
+                let form = self.add.as_mut()?;
+                form.key = text;
+                form.error = None;
+                form.checked = None;
+                Some(Request::ClearProbe)
+            }
+            Msg::AddCheck => {
+                if self.data.probing {
+                    return None;
+                }
+                let form = self.add.as_mut()?;
+                match form.check() {
+                    Ok((url, key)) => {
+                        form.checked = Some(url.clone());
+                        Some(Request::ProbeRepo { url, key })
+                    }
+                    Err(error) => {
+                        form.error = Some(error);
+                        None
+                    }
+                }
+            }
+            Msg::AddCancel => {
+                self.add = None;
+                Some(Request::ClearProbe)
+            }
+            Msg::AddConfirm => {
+                let form = self.add.as_ref()?;
+                let url = form.checked.clone()?;
+                let Some(Ok(probe)) = &self.data.probe else {
+                    return None;
+                };
+                let name = match form.name.trim() {
+                    "" => probe.name.clone(),
+                    typed => typed.to_owned(),
+                };
+                let request = Request::AddRepo {
+                    name,
+                    url,
+                    key: probe.key.clone(),
+                };
+                self.add = None;
+                Some(request)
+            }
+            Msg::Search(text) => {
+                self.search = text;
+                None
+            }
+            Msg::RepoFilter(id) => {
+                self.repo_filter = id;
+                None
+            }
+            Msg::InstallFromRepo { repo, name } => {
+                if self.data.inspecting {
+                    return None;
+                }
+                let installable = self.data.plugins.iter().any(|row| {
+                    row.repo == repo
+                        && row.entry.name == name
+                        && row.allowed
+                        && repos::installable(&row.offer, row.elsewhere)
+                });
+                installable.then_some(Request::InstallFromRepo { repo, name })
+            }
         }
     }
 }
@@ -905,15 +1325,33 @@ fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    let mut sections = vec![master_section(state, settings), install_section(state)];
+    if let (Some(form), Some(row)) = (&state.form, state.form_row()) {
+        return plugin_page(state, form, row);
+    }
+    let mut sections = vec![master_section(state, settings)];
     if let Some(review) = &state.data.review {
-        sections.push(review_section(state, review));
+        // Named, so the page can scroll to it when it opens.
+        sections.push(
+            container(review_section(state, review))
+                .id(REVIEW_ID)
+                .into(),
+        );
     }
-    sections.push(list_section(state));
-    if let Some(row) = state.selected_row() {
-        sections.push(details_section(state, row));
-    }
+    sections.push(tiles::tiles_section(state));
+    sections.extend(repos::available_section(state));
+    sections.push(repos::repos_section(state));
+    sections.push(install_section(state));
     sections.push(log_section(state));
+    page(sections)
+}
+
+/// The page of one plugin: "Back" and its name, its settings and tokens (if it has any), what
+/// it may do, and where it came from.
+fn plugin_page<'a>(state: &'a State, form: &'a Form, row: &'a Row) -> Element<'a, Message> {
+    let mut sections = vec![form::head(row)];
+    sections.extend(form::settings_section(state, form, row));
+    sections.push(rights_section(row));
+    sections.push(about_section(row));
     page(sections)
 }
 
@@ -942,6 +1380,11 @@ fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
             tr("Safe mode: Patina was started with --no-plugins, no plugin runs.").to_owned(),
         ));
     }
+    rows.push(setting(
+        tr("Plugin documentation").to_owned(),
+        Some(DOCS_URL.to_owned()),
+        action_button(tr("Open"), Some(Msg::OpenDocs), ButtonKind::Secondary),
+    ));
     section(None, rows)
 }
 
@@ -1072,7 +1515,13 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
             &[("version", installed)],
         )));
     }
-    rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)])));
+    match &review.repo {
+        Some(name) => rows.push(muted(fill(
+            tr("Source: repository “{name}”"),
+            &[("name", name)],
+        ))),
+        None => rows.push(muted(fill(tr("File: {path}"), &[("path", &review.source)]))),
+    }
     if let Some(imported) = &review.imported {
         rows.push(muted(
             tr("From the import: its rights are asked for again. Only those on by default that the other device allowed are on.")
@@ -1105,6 +1554,9 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         }
     }
     rows.extend(trust_rows(state, &review.trust));
+    if let Some(diff) = review.diff.as_ref().filter(|diff| !diff.is_empty()) {
+        rows.extend(diff_rows(diff));
+    }
     rows.push(sub_heading(tr("What it may do")));
     let servers = !review.hosts.is_empty();
     rows.extend(right_rows(
@@ -1113,18 +1565,21 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         servers,
         |right, on| msg(Msg::ReviewRight(right, on)),
     ));
-    let token_hosts = review
-        .secret
-        .as_ref()
-        .map_or(&[][..], |(_, hosts)| hosts.as_slice());
+    // The servers any of its tokens goes to.
+    let mut token_hosts: Vec<String> = Vec::new();
+    for host in review.secrets.iter().flat_map(|(_, hosts, _)| hosts.iter()) {
+        if !token_hosts.contains(host) {
+            token_hosts.push(host.clone());
+        }
+    }
     rows.extend(host_rows(
         &review.hosts,
         state.review_hosts(),
-        token_hosts,
+        &token_hosts,
         |host, on| msg(Msg::ReviewHost(host, on)),
     ));
-    if let Some((label, hosts)) = &review.secret {
-        rows.push(muted(token_text(label, hosts, review.token_kept)));
+    for (label, hosts, kept) in &review.secrets {
+        rows.push(muted(token_text(label, hosts, *kept)));
     }
     rows.extend(publish_rows(&review.publishes));
     rows.extend(read_rows(
@@ -1160,6 +1615,68 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
     )
 }
 
+/// What an update asks for that the installed version did not (in copper), and what it no
+/// longer asks for.
+fn diff_rows<'a>(diff: &RightsDiff) -> Vec<Element<'a, Message>> {
+    let mut rows = vec![sub_heading(tr("Changes"))];
+    let labels = |rights: &[Right]| {
+        rights
+            .iter()
+            .map(|right| right.label())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut new = Vec::new();
+    if !diff.added.is_empty() {
+        new.push(fill(
+            tr("New rights: {names}"),
+            &[("names", &labels(&diff.added))],
+        ));
+    }
+    if !diff.added_hosts.is_empty() {
+        new.push(fill(
+            tr("New servers: {names}"),
+            &[("names", &diff.added_hosts.join(", "))],
+        ));
+    }
+    if !diff.added_reads.is_empty() {
+        new.push(fill(
+            tr("New channels to read: {names}"),
+            &[("names", &diff.added_reads.join(", "))],
+        ));
+    }
+    if !diff.added_secrets.is_empty() {
+        new.push(fill(
+            tr("New token fields: {names}"),
+            &[("names", &diff.added_secrets.join(", "))],
+        ));
+    }
+    rows.extend(new.into_iter().map(note_hint));
+    let mut gone: Vec<String> = diff
+        .removed
+        .iter()
+        .map(|right| right.label().to_owned())
+        .collect();
+    gone.extend(diff.removed_hosts.iter().cloned());
+    if !gone.is_empty() {
+        rows.push(muted(fill(
+            tr("No longer asked for: {names}"),
+            &[("names", &gone.join(", "))],
+        )));
+    }
+    if diff.settings_changed {
+        rows.push(muted(
+            tr("Its settings fields changed; check them after installing.").to_owned(),
+        ));
+    }
+    if diff.needs_attention() {
+        rows.push(muted(
+            tr("New rights and servers start off; you switch them on.").to_owned(),
+        ));
+    }
+    rows
+}
+
 /// The state of a plugin as a pill.
 fn state_pill<'a>(row: &Row) -> Element<'a, Message> {
     match &row.state {
@@ -1170,82 +1687,78 @@ fn state_pill<'a>(row: &Row) -> Element<'a, Message> {
     }
 }
 
-fn list_section(state: &State) -> Element<'_, Message> {
-    let mut rows: Vec<Element<'_, Message>> = Vec::new();
-    if state.data.rows.is_empty() {
-        rows.push(muted(
-            tr("No plugins installed. Examples and how to build your own: examples/plugins in Patina's source.")
-                .to_owned(),
-        ));
-    }
-    let group = focus::new_group();
-    for row in &state.data.rows {
-        let selected = state.selected.as_ref() == Some(&row.name);
-        let mut line = row![
-            text(row.title.clone())
-                .size(dim::font_ui())
-                .wrapping(text::Wrapping::None),
-            text(row.version.clone())
-                .size(dim::font_caption())
-                .color(theme::tokens().text_weak)
-                .wrapping(text::Wrapping::None),
-            space::horizontal(),
-        ]
-        .spacing(dim::space_m())
-        .align_y(Alignment::Center);
-        if row.powerful() {
-            line = line.push(powerful_pill());
+/// What a plugin may do: its rights, servers and channels, each with its switch.
+fn rights_section(row: &Row) -> Element<'_, Message> {
+    let name = row.name.clone();
+    let mut rows = right_rows(
+        &row.requested,
+        &row.granted,
+        !row.hosts.is_empty(),
+        move |right, on| msg(Msg::Right(name.clone(), right, on)),
+    );
+    let name = row.name.clone();
+    // The servers any of its tokens goes to.
+    let mut token_hosts: Vec<String> = Vec::new();
+    let secrets = row
+        .secret
+        .iter()
+        .chain(row.secret_settings.iter().map(|(_, secret)| secret));
+    for host in secrets.flat_map(|secret| secret.hosts.iter()) {
+        if !token_hosts.contains(host) {
+            token_hosts.push(host.clone());
         }
-        if row.key.is_none() {
-            line = line.push(overlay::pill(tr("Unsigned"), PillKind::Copper));
-        }
-        if row.blocked {
-            line = line.push(overlay::pill(
-                tr("Not allowed by the system policy"),
-                PillKind::Live,
-            ));
-        } else {
-            line = line.push(state_pill(row));
-        }
-        let select = msg(Msg::Select(row.name.clone()));
-        let radius = dim::radius_button();
-        let item = button(container(line).center_y(Length::Fill))
-            .on_press(select.clone())
-            .width(Length::Fill)
-            .height(Length::Fixed(dim::menu_row_height()))
-            .padding([0.0, dim::scaled(10.0)])
-            .style(overlay::row_style(selected, radius));
-        let item = focus::control(item, Spec::list_row(group, Some(select)), radius);
-        let name = row.name.clone();
-        let enabled = if row.blocked {
-            locked_switch(false)
-        } else {
-            switch_with(row.enabled, move |on| msg(Msg::Enabled(name.clone(), on)))
-        };
-        rows.push(
-            row![item, enabled]
-                .spacing(dim::space_m())
-                .align_y(Alignment::Center)
-                .into(),
-        );
     }
-    for problem in &state.data.problems {
-        rows.push(error_hint(problem.clone()));
-    }
+    rows.extend(host_rows(
+        &row.hosts,
+        &row.approved,
+        &token_hosts,
+        move |host, on| msg(Msg::Host(name.clone(), host, on)),
+    ));
+    rows.extend(publish_rows(&row.publishes));
+    let name = row.name.clone();
+    rows.extend(read_rows(
+        &row.reads,
+        &row.approved_reads,
+        move |channel, on| msg(Msg::Read(name.clone(), channel, on)),
+    ));
+    rows.extend(powerful_hints(&row.granted));
     section(
-        Some(tr("Installed plugins")),
-        vec![column(rows).spacing(dim::space_xs()).into()],
+        Some(tr("What it may do")),
+        vec![column(rows).spacing(dim::space_m()).into()],
     )
 }
 
-fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
-    let mut rows: Vec<Element<'a, Message>> = vec![
+/// Who made a plugin, where it came from, its signature and folder, and why it does not run.
+fn about_section(row: &Row) -> Element<'_, Message> {
+    let mut rows: Vec<Element<'_, Message>> = vec![
         muted(fill(
             tr("Version {version} by {author}"),
             &[("version", &row.version), ("author", &row.author)],
         )),
         text(row.description.clone()).size(dim::font_ui()).into(),
     ];
+    rows.extend(state_hints(row));
+    rows.push(muted(fill(
+        tr("Source: {source}"),
+        &[("source", &row.source.label())],
+    )));
+    match &row.key {
+        Some(key) => {
+            rows.push(muted(tr("Signed with the key:").to_owned()));
+            rows.push(key_text(key));
+        }
+        None => rows.push(error_hint(tr("Not signed.").to_owned())),
+    }
+    rows.push(muted(fill(tr("Folder: {path}"), &[("path", &row.folder)])));
+    section(
+        Some(tr("About")),
+        vec![column(rows).spacing(dim::space_m()).into()],
+    )
+}
+
+/// Why a plugin does not run: it failed, it was stopped, or the system policy does not allow it.
+fn state_hints<'a>(row: &Row) -> Vec<Element<'a, Message>> {
+    let mut rows = Vec::new();
     if let RowState::Failed(reason) = &row.state {
         rows.push(error_hint(fill(
             tr("Could not be loaded: {error}"),
@@ -1264,79 +1777,21 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
                 .to_owned(),
         ));
     }
-    match &row.key {
-        Some(key) => {
-            rows.push(muted(tr("Signed with the key:").to_owned()));
-            rows.push(key_text(key));
-        }
-        None => rows.push(error_hint(tr("Not signed.").to_owned())),
-    }
-    rows.push(muted(fill(tr("Folder: {path}"), &[("path", &row.folder)])));
-    rows.push(sub_heading(tr("What it may do")));
-    let name = row.name.clone();
-    rows.extend(right_rows(
-        &row.requested,
-        &row.granted,
-        !row.hosts.is_empty(),
-        move |right, on| msg(Msg::Right(name.clone(), right, on)),
-    ));
-    let name = row.name.clone();
-    let token_hosts = row
-        .secret
-        .as_ref()
-        .map_or(&[][..], |secret| secret.hosts.as_slice());
-    rows.extend(host_rows(
-        &row.hosts,
-        &row.approved,
-        token_hosts,
-        move |host, on| msg(Msg::Host(name.clone(), host, on)),
-    ));
-    if let Some(secret) = &row.secret {
-        rows.extend(token_rows(state, secret));
-    }
-    rows.extend(publish_rows(&row.publishes));
-    let name = row.name.clone();
-    rows.extend(read_rows(
-        &row.reads,
-        &row.approved_reads,
-        move |channel, on| msg(Msg::Read(name.clone(), channel, on)),
-    ));
-    rows.extend(powerful_hints(&row.granted));
-    let question = if row.secret.is_some() {
-        tr("Remove this plugin and its token?")
-    } else {
-        tr("Remove this plugin?")
-    };
-    let remove: Element<'a, Message> = if state.confirm_remove {
-        confirm_row(
-            question,
-            msg(Msg::RemoveCancel),
-            tr("Remove"),
-            msg(Msg::RemoveConfirm),
-        )
-    } else {
-        action_button(tr("Remove"), Some(Msg::Remove), ButtonKind::Danger)
-    };
-    rows.push(
-        row![
-            muted(tr("Removing keeps its signing key remembered.").to_owned()),
-            space::horizontal(),
-            remove
-        ]
-        .spacing(dim::space_m())
-        .align_y(Alignment::Center)
-        .into(),
-    );
-    let title = fill(tr("Plugin “{name}”"), &[("name", &row.title)]);
-    section(
-        Some(&title),
-        vec![column(rows).spacing(dim::space_m()).into()],
-    )
+    rows
 }
 
-/// The token of a plugin: where it stands in the keyring, and setting, changing, removing or
-/// unlocking it. The field hides what is typed; the text goes nowhere but the keyring.
-fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Message>> {
+/// A token of a plugin (`setting`: of that secret settings field, `None`: the `[secret]` one),
+/// under the heading `heading`: where it stands in the keyring, and setting, changing, removing
+/// or unlocking it. The field hides what is typed; the text goes nowhere but the keyring.
+fn token_rows<'a>(
+    state: &'a State,
+    setting: Option<&str>,
+    secret: &'a SecretRow,
+    heading: &str,
+) -> Vec<Element<'a, Message>> {
+    let mine = state.token_setting.as_deref() == setting;
+    let token_form = state.token_form.as_ref().filter(|_| mine);
+    let which = setting.map(str::to_owned);
     let (status, kind) = match &secret.status {
         TokenStatus::Checking => (tr("Checking…"), PillKind::Neutral),
         TokenStatus::Set => (tr("Set"), PillKind::Verdigris),
@@ -1353,16 +1808,16 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
     .spacing(dim::space_m())
     .align_y(Alignment::Center);
     // Without a keyring "Set…" stays off; while the field is open it is not needed.
-    let edit = match (&secret.status, state.token_form.is_some()) {
+    let edit = match (&secret.status, token_form.is_some()) {
         (_, true) => None,
         (TokenStatus::NoKeyring, false) => Some((tr("Set…"), None)),
-        (TokenStatus::Set, false) => Some((tr("Change…"), Some(Msg::TokenEdit))),
-        (_, false) => Some((tr("Set…"), Some(Msg::TokenEdit))),
+        (TokenStatus::Set, false) => Some((tr("Change…"), Some(Msg::TokenEdit(which.clone())))),
+        (_, false) => Some((tr("Set…"), Some(Msg::TokenEdit(which.clone())))),
     };
     if let Some((label, on_press)) = edit {
         head = head.push(action_button(label, on_press, ButtonKind::Secondary));
     }
-    let mut rows: Vec<Element<'a, Message>> = vec![sub_heading(tr("Token")), head.into()];
+    let mut rows: Vec<Element<'a, Message>> = vec![sub_heading(heading), head.into()];
     match &secret.status {
         TokenStatus::NoKeyring => rows.push(error_hint(SecretError::Unavailable.message())),
         TokenStatus::Failed(error) => rows.push(error_hint(error.clone())),
@@ -1370,7 +1825,11 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
             row![
                 muted(SecretError::Locked.message()),
                 space::horizontal(),
-                action_button(tr("Unlock"), Some(Msg::TokenUnlock), ButtonKind::Secondary)
+                action_button(
+                    tr("Unlock"),
+                    Some(Msg::TokenUnlock(which.clone())),
+                    ButtonKind::Secondary
+                )
             ]
             .spacing(dim::space_m())
             .align_y(Alignment::Center)
@@ -1378,7 +1837,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
         ),
         _ => {}
     }
-    if let Some(form) = &state.token_form {
+    if let Some(form) = token_form {
         let input = text_input(tr("Token"), form.as_str())
             .id(TOKEN_FIELD)
             .secure(true)
@@ -1418,7 +1877,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
             .into(),
         );
     } else if matches!(secret.status, TokenStatus::Set | TokenStatus::Locked) {
-        let remove: Element<'a, Message> = if state.confirm_token_remove {
+        let remove: Element<'a, Message> = if state.confirm_token_remove && mine {
             confirm_row(
                 tr("Remove the token from the keyring?"),
                 msg(Msg::TokenRemoveCancel),
@@ -1428,7 +1887,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
         } else {
             action_button(
                 tr("Remove token"),
-                Some(Msg::TokenRemove),
+                Some(Msg::TokenRemove(which)),
                 ButtonKind::Secondary,
             )
         };
@@ -1443,7 +1902,9 @@ pub fn log_line(entry: &Entry) -> String {
         .replace('T', " ")
         .trim_end_matches('Z')
         .to_owned();
-    let mut parts = vec![time, entry.plugin.clone(), entry.right.id().to_owned()];
+    // A request to a repository names what it fetched instead of the right.
+    let what = entry.repo.map_or(entry.right.id(), |what| what.id());
+    let mut parts = vec![time, entry.plugin.clone(), what.to_owned()];
     if let Some(pane) = entry.pane {
         parts.push(fill(tr("pane {id}"), &[("id", &pane.to_string())]));
     }
@@ -1543,12 +2004,13 @@ mod tests {
             defaults: [Right::Palette].into(),
             hosts: Vec::new(),
             default_hosts: BTreeSet::new(),
-            secret: None,
-            token_kept: false,
+            secrets: Vec::new(),
             publishes: Vec::new(),
             reads: Vec::new(),
             default_reads: BTreeSet::new(),
             imported: None,
+            repo: None,
+            diff: None,
         }
     }
 
@@ -1561,6 +2023,7 @@ mod tests {
             description: "x".into(),
             key: None,
             folder: format!("~/.local/share/patina/plugins/{name}"),
+            source: Source::File,
             enabled: true,
             state: RowState::Running,
             requested: vec![Right::Palette, Right::ScreenRead, Right::PaneSend],
@@ -1568,10 +2031,16 @@ mod tests {
             hosts: Vec::new(),
             approved: BTreeSet::new(),
             secret: None,
+            secret_settings: Vec::new(),
+            settings: Vec::new(),
+            values: Values::default(),
+            value_problems: Vec::new(),
+            has_settings_file: false,
             publishes: Vec::new(),
             reads: Vec::new(),
             approved_reads: BTreeSet::new(),
             blocked: false,
+            update: None,
         }
     }
 
@@ -1604,7 +2073,7 @@ mod tests {
                 acknowledged: false
             })
         );
-        assert_eq!(state.selected.as_deref(), Some("demo"));
+        assert!(state.form.is_none(), "the list shows after installing");
     }
 
     fn network_review(default_hosts: &[&str]) -> State {
@@ -1857,31 +2326,66 @@ mod tests {
     }
 
     #[test]
-    fn removing_asks_first_and_the_selection_follows_the_list() {
+    fn removing_asks_on_the_tile_and_deletes_what_is_ticked() {
         let mut state = State::default();
+        let mut feed = fields_row();
+        feed.secret = Some(SecretRow {
+            label: "API token".into(),
+            hosts: vec!["alarms.example.com".into()],
+            status: TokenStatus::Set,
+        });
         state.set_data(Snapshot {
             available: true,
-            rows: vec![row("a"), row("b")],
+            rows: vec![row("a"), row("b"), feed],
             ..Snapshot::default()
         });
-        assert_eq!(state.update(Msg::Remove), None);
-        assert!(!state.confirm_remove, "nothing selected");
-        let _ = state.update(Msg::Select("b".into()));
         assert_eq!(state.update(Msg::RemoveConfirm), None, "not asked yet");
-        let _ = state.update(Msg::Remove);
-        assert!(state.confirm_remove);
+        let _ = state.update(Msg::Remove("gone".into()));
+        assert_eq!(state.confirm_remove, None, "no such plugin");
+        let _ = state.update(Msg::Remove("b".into()));
+        assert_eq!(state.confirm_remove.as_deref(), Some("b"));
         let _ = state.update(Msg::RemoveCancel);
-        assert!(!state.confirm_remove);
-        let _ = state.update(Msg::Remove);
+        assert_eq!(state.confirm_remove, None);
+        // A plugin without settings or tokens leaves nothing behind (no ticks to untick).
+        let _ = state.update(Msg::Remove("b".into()));
+        let _ = state.update(Msg::RemoveSettings(false));
+        let _ = state.update(Msg::RemoveSecrets(false));
         assert_eq!(
             state.update(Msg::RemoveConfirm),
-            Some(Request::Remove("b".into()))
+            Some(Request::Remove {
+                name: "b".into(),
+                settings: true,
+                secrets: true,
+            })
         );
-        assert_eq!(state.selected, None);
-        // A selected plugin that is gone after a reload is no longer selected.
-        let _ = state.update(Msg::Select("a".into()));
+        assert_eq!(state.confirm_remove, None);
+        assert_eq!(
+            state.update(Msg::RemoveConfirm),
+            None,
+            "asked once, answered once"
+        );
+        // Both ticked at first; each tick goes by itself, and asking again ticks both again.
+        for (keep_settings, keep_secrets) in [(false, false), (true, false), (false, true)] {
+            let _ = state.update(Msg::Remove("feed".into()));
+            if keep_settings {
+                let _ = state.update(Msg::RemoveSettings(false));
+            }
+            if keep_secrets {
+                let _ = state.update(Msg::RemoveSecrets(false));
+            }
+            assert_eq!(
+                state.update(Msg::RemoveConfirm),
+                Some(Request::Remove {
+                    name: "feed".into(),
+                    settings: !keep_settings,
+                    secrets: !keep_secrets,
+                })
+            );
+        }
+        // A question for a plugin that is gone after a reload is dropped.
+        let _ = state.update(Msg::Remove("a".into()));
         state.set_data(Snapshot::default());
-        assert_eq!(state.selected, None);
+        assert_eq!(state.confirm_remove, None);
         // Switches and rights go to the application; refused rights are never asked for.
         assert_eq!(
             state.update(Msg::Enabled("a".into(), false)),
@@ -1896,6 +2400,28 @@ mod tests {
             None
         );
         assert_eq!(state.update(Msg::ClearLog), Some(Request::ClearLog));
+        assert_eq!(state.update(Msg::OpenDocs), Some(Request::OpenDocs));
+    }
+
+    #[test]
+    fn the_source_pill_names_where_a_plugin_came_from() {
+        assert_eq!(Source::File.label(), "File");
+        assert_eq!(Source::Import.label(), "Imported");
+        let official = Source::Repo {
+            id: plugin::repo::OFFICIAL_ID.into(),
+            name: Some(plugin::repo::OFFICIAL_NAME.into()),
+        };
+        assert_eq!(official.label(), "Official");
+        let mine = Source::Repo {
+            id: "team".into(),
+            name: Some("Team\u{202E} plugins".into()),
+        };
+        assert_eq!(mine.label(), "Team plugins");
+        let removed = Source::Repo {
+            id: "team".into(),
+            name: None,
+        };
+        assert_eq!(removed.label(), "Repository removed");
     }
 
     #[test]
@@ -1908,6 +2434,7 @@ mod tests {
             outcome: Outcome::Sent,
             count: Some(2),
             net: None,
+            repo: None,
         };
         assert_eq!(
             log_line(&entry),
@@ -2016,17 +2543,26 @@ mod tests {
                     outcome: Outcome::Ok,
                     count: None,
                     net: None,
+                    repo: None,
                 }],
+                ..Snapshot::default()
             });
+            // The list with a question on one tile, and the page of each plugin.
             for name in ["a", "b", "c"] {
-                state.selected = Some(name.into());
-                state.confirm_remove = name == "c";
+                let _ = state.update(Msg::Remove(name.into()));
                 let _ = view(&state, &settings);
+                let _ = state.update(Msg::OpenSettings(name.into()));
+                assert!(state.form.is_some());
+                let _ = view(&state, &settings);
+                let _ = state.update(Msg::CloseSettings);
             }
         }
         let mut review = network_review(&["x.test:8443"]).data.review;
         if let Some(review) = &mut review {
-            review.secret = Some(("API token".into(), vec!["alarms.example.com".into()]));
+            review.secrets = vec![
+                ("API token".into(), vec!["alarms.example.com".into()], false),
+                ("Ticket".into(), vec!["x.test:8443".into()], true),
+            ];
             review.publishes = vec![("demo.alarms".into(), "Open alarms".into())];
             review.reads = vec![read("feed.alarms", None)];
             review.default_reads = ["feed.alarms".to_owned()].into();
@@ -2049,16 +2585,18 @@ mod tests {
                 rows: vec![token_row(status)],
                 ..Snapshot::default()
             });
-            state.selected = Some("feed".into());
             for (form, confirm) in [
                 (None, false),
                 (Some(SecretText::default()), false),
                 (None, true),
             ] {
+                state.confirm_remove = confirm.then(|| "feed".to_owned());
+                let _ = view(&state, &settings);
+                let _ = state.update(Msg::OpenSettings("feed".into()));
                 state.token_form = form;
                 state.confirm_token_remove = confirm;
-                state.confirm_remove = confirm;
                 let _ = view(&state, &settings);
+                let _ = state.update(Msg::CloseSettings);
             }
         }
         state.set_data(Snapshot::default());
@@ -2101,9 +2639,18 @@ mod tests {
                     review: network_review(&["x.test:8443"]).data.review,
                     ..Snapshot::default()
                 });
+                let _ = view(&state, &settings);
                 for name in ["a", "b", "c"] {
-                    state.selected = Some(name.into());
+                    let _ = state.update(Msg::Remove(name.into()));
                     let _ = view(&state, &settings);
+                    let _ = state.update(Msg::OpenSettings(name.into()));
+                    assert_eq!(
+                        state.form.is_some(),
+                        name != "b",
+                        "{name}: blocked, no page"
+                    );
+                    let _ = view(&state, &settings);
+                    let _ = state.update(Msg::CloseSettings);
                 }
             }
         }
@@ -2129,7 +2676,7 @@ mod tests {
             rows: vec![token_row(status), row("plain")],
             ..Snapshot::default()
         });
-        let _ = state.update(Msg::Select("feed".into()));
+        let _ = state.update(Msg::OpenSettings("feed".into()));
         state
     }
 
@@ -2137,7 +2684,7 @@ mod tests {
     fn a_token_is_typed_checked_and_sent_to_the_keyring_once() {
         let mut state = token_page(TokenStatus::NotSet);
         assert_eq!(state.update(Msg::TokenSave), None, "no field open");
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         assert_eq!(state.token_form, Some(SecretText::default()));
         // Not a token: the field stays, with a hint.
         let _ = state.update(Msg::TokenInput(SecretText::new("two words".into())));
@@ -2147,45 +2694,855 @@ mod tests {
         assert!(!state.token_error);
         assert_eq!(
             state.update(Msg::TokenSave),
-            Some(Request::SetToken(
-                "feed".into(),
-                SecretText::new(" tok3n ".into())
-            ))
+            Some(Request::SetSecret {
+                name: "feed".into(),
+                setting: None,
+                text: SecretText::new(" tok3n ".into())
+            })
         );
         assert_eq!(state.token_form, None, "the text is dropped after saving");
-        // Cancel drops it too, and so does choosing another plugin.
-        let _ = state.update(Msg::TokenEdit);
+        // Cancel drops it too, and so do leaving the page and opening another plugin's page.
+        let _ = state.update(Msg::TokenEdit(None));
         let _ = state.update(Msg::TokenInput(SecretText::new("abc".into())));
         let _ = state.update(Msg::TokenCancel);
         assert_eq!(state.token_form, None);
-        let _ = state.update(Msg::TokenEdit);
-        let _ = state.update(Msg::Select("plain".into()));
+        let _ = state.update(Msg::TokenEdit(None));
+        let _ = state.update(Msg::CloseSettings);
+        assert_eq!(state.token_form, None);
+        assert_eq!(state.update(Msg::TokenEdit(None)), None);
+        assert_eq!(state.token_form, None, "no page, no field");
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        let _ = state.update(Msg::TokenEdit(None));
+        let _ = state.update(Msg::OpenSettings("plain".into()));
         assert_eq!(state.token_form, None);
         // A plugin without a token has no field.
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         assert_eq!(state.token_form, None);
-        assert_eq!(state.update(Msg::TokenUnlock), None);
+        assert_eq!(state.update(Msg::TokenUnlock(None)), None);
     }
 
     #[test]
     fn without_a_keyring_nothing_can_be_typed_and_removing_asks_first() {
         let mut state = token_page(TokenStatus::NoKeyring);
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         assert_eq!(state.token_form, None, "\"Set…\" is off without a keyring");
         let mut state = token_page(TokenStatus::Set);
         assert_eq!(state.update(Msg::TokenRemoveConfirm), None, "not asked yet");
-        let _ = state.update(Msg::TokenRemove);
+        let _ = state.update(Msg::TokenRemove(None));
         assert!(state.confirm_token_remove);
         let _ = state.update(Msg::TokenRemoveCancel);
         assert!(!state.confirm_token_remove);
-        let _ = state.update(Msg::TokenRemove);
+        let _ = state.update(Msg::TokenRemove(None));
         assert_eq!(
             state.update(Msg::TokenRemoveConfirm),
-            Some(Request::RemoveToken("feed".into()))
+            Some(Request::RemoveSecret {
+                name: "feed".into(),
+                setting: None,
+            })
         );
         assert_eq!(
-            state.update(Msg::TokenUnlock),
-            Some(Request::UnlockToken("feed".into()))
+            state.update(Msg::TokenUnlock(None)),
+            Some(Request::UnlockSecret {
+                name: "feed".into(),
+                setting: None,
+            })
         );
+    }
+
+    /// A plugin with settings fields of every kind and a secret one.
+    fn fields_row() -> Row {
+        let manifest = crate::plugin::manifest::parse(
+            r#"api = 2
+name = "feed"
+version = "0.2.0"
+author = "Jane"
+description = "Alarms."
+rights = ["network", "status"]
+
+[network]
+hosts = ["alarms.example.com", "tickets.example.com"]
+
+[[setting]]
+key = "path"
+type = "text"
+label = "API path"
+default = "/api"
+required = true
+pattern = "/[a-z/]*"
+
+[[setting]]
+key = "min-count"
+type = "number"
+label = "Show from"
+default = 1
+min = 0
+max = 5
+
+[[setting]]
+key = "show-zero"
+type = "switch"
+label = "Show zero"
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Severity"
+options = ["minor", "major"]
+default = "major"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Hosts"
+max_items = 2
+pattern = "[a-z0-9.-]+"
+
+[[setting]]
+key = "ticket"
+type = "secret"
+label = "Ticket token"
+header = "X-Api-Key"
+hosts = ["tickets.example.com"]
+"#,
+        )
+        .unwrap();
+        let mut feed = row("feed");
+        feed.values = crate::plugin::settings::defaults(&manifest.settings);
+        feed.settings = manifest.settings;
+        feed.secret_settings = vec![(
+            "ticket".into(),
+            SecretRow {
+                label: "Ticket token".into(),
+                hosts: vec!["tickets.example.com".into()],
+                status: TokenStatus::NotSet,
+            },
+        )];
+        feed
+    }
+
+    fn fields_page() -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![fields_row(), row("plain")],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        state
+    }
+
+    fn edit(state: &mut State, edit: Edit) -> Option<Request> {
+        state.update(Msg::Form(edit))
+    }
+
+    #[test]
+    fn the_page_of_a_plugin_checks_every_field_before_it_saves() {
+        use crate::plugin::settings::Value;
+        use iced::widget::text_editor::{Action, Edit as TextEdit};
+        let mut state = fields_page();
+        assert!(state.form.is_some());
+        let saved = fields_row().values;
+        // Nothing changed: nothing to save.
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        // A text that does not fit the pattern, an empty required one: not saved.
+        let _ = edit(&mut state, Edit::Text("path".into(), "api".into()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Text("path".into(), String::new()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Text("path".into(), "/next".into()));
+        // A number field with no number, or one out of range, holds it back too.
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "two".into()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "9".into()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Number("min-count".into(), " 4 ".into()));
+        // "+" never goes past the maximum.
+        let _ = edit(&mut state, Edit::Step("min-count".into(), 6));
+        let _ = edit(&mut state, Edit::Switch("show-zero".into(), true));
+        let _ = edit(&mut state, Edit::Choice("severity".into(), "minor".into()));
+        // A list: one entry per line, empty lines and spaces dropped; too many entries refused.
+        let paste = |text: &str| {
+            Edit::List(
+                "hosts".into(),
+                Action::Edit(TextEdit::Paste(std::sync::Arc::new(text.to_owned()))),
+            )
+        };
+        let _ = edit(&mut state, paste("a\nb\nc"));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::List("hosts".into(), Action::SelectAll));
+        let _ = edit(&mut state, paste(" db-1 \n\ncam-7\n"));
+        let request = edit(&mut state, Edit::Save).expect("all valid: saved");
+        let expected = Values(
+            [
+                ("path", Value::Text("/next".into())),
+                ("min-count", Value::Number(5)),
+                ("show-zero", Value::Switch(true)),
+                ("severity", Value::Choice("minor".into())),
+                ("hosts", Value::List(vec!["db-1".into(), "cam-7".into()])),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+        );
+        assert_eq!(
+            request,
+            Request::SaveSettings {
+                name: "feed".into(),
+                values: expected.clone(),
+            }
+        );
+        // Cancel goes back to the saved values, Reset to the defaults (saved only with Save).
+        let _ = edit(&mut state, Edit::Cancel);
+        assert_eq!(edit(&mut state, Edit::Save), None, "nothing changed");
+        let mut changed = fields_row();
+        changed.values = expected;
+        state.set_data(Snapshot {
+            rows: vec![changed],
+            ..Snapshot::default()
+        });
+        let _ = edit(&mut state, Edit::Reset);
+        assert_eq!(
+            edit(&mut state, Edit::Save),
+            Some(Request::SaveSettings {
+                name: "feed".into(),
+                values: saved,
+            })
+        );
+        // The page shows, and goes when the plugin does.
+        let settings = Settings::default();
+        let _ = view(&state, &settings);
+        state.set_data(Snapshot::default());
+        assert!(state.form.is_none());
+    }
+
+    #[test]
+    fn the_open_page_of_a_plugin_is_built_again_when_its_fields_change() {
+        use crate::plugin::settings::Value;
+        use iced::widget::text_editor::{Action, Edit as TextEdit};
+        // The installed version has no list field yet.
+        let mut old = fields_row();
+        old.settings.retain(|def| def.key != "hosts");
+        old.values.0.remove("hosts");
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![old.clone()],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        // The same fields again: the page and its edits stay.
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "3".into()));
+        state.set_data(Snapshot {
+            rows: vec![old],
+            ..Snapshot::default()
+        });
+        assert!(edit(&mut state, Edit::Save).is_some(), "the edit stayed");
+        // An update adds the list field: the page is built again and the field takes input.
+        state.set_data(Snapshot {
+            rows: vec![fields_row()],
+            ..Snapshot::default()
+        });
+        let _ = edit(
+            &mut state,
+            Edit::List(
+                "hosts".into(),
+                Action::Edit(TextEdit::Paste(std::sync::Arc::new("db-1".to_owned()))),
+            ),
+        );
+        let Some(Request::SaveSettings { values, .. }) = edit(&mut state, Edit::Save) else {
+            panic!("the new field is saved");
+        };
+        assert_eq!(
+            values.0.get("hosts"),
+            Some(&Value::List(vec!["db-1".into()]))
+        );
+        assert_eq!(
+            values.0.get("min-count"),
+            Some(&Value::Number(1)),
+            "edits went"
+        );
+        // Back to the list.
+        state.show_list();
+        assert!(state.form.is_none());
+    }
+
+    #[test]
+    fn the_page_of_a_plugin_opens_unless_the_policy_blocks_it_and_has_its_tokens() {
+        let mut state = State::default();
+        let mut blocked = fields_row();
+        blocked.name = "blocked".into();
+        blocked.blocked = true;
+        state.set_data(Snapshot {
+            rows: vec![fields_row(), row("plain"), blocked],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("blocked".into()));
+        assert!(state.form.is_none(), "not allowed by the policy: no page");
+        let _ = state.update(Msg::OpenSettings("plain".into()));
+        assert!(state.form.is_some(), "no settings: a page with its rights");
+        let _ = state.update(Msg::Form(Edit::Save));
+        assert_eq!(state.update(Msg::Form(Edit::Save)), None, "nothing to save");
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        assert!(state.form.is_some());
+        // The token of the secret field: typed on the page, saved in its own slot.
+        let _ = state.update(Msg::TokenEdit(None));
+        assert_eq!(state.token_form, None, "no [secret] token");
+        let _ = state.update(Msg::TokenEdit(Some("ticket".into())));
+        let _ = state.update(Msg::TokenInput(SecretText::new("tick3t".into())));
+        assert_eq!(
+            state.update(Msg::TokenSave),
+            Some(Request::SetSecret {
+                name: "feed".into(),
+                setting: Some("ticket".into()),
+                text: SecretText::new("tick3t".into()),
+            })
+        );
+        let _ = state.update(Msg::TokenRemove(Some("ticket".into())));
+        assert_eq!(
+            state.update(Msg::TokenRemoveConfirm),
+            Some(Request::RemoveSecret {
+                name: "feed".into(),
+                setting: Some("ticket".into()),
+            })
+        );
+        let _ = state.update(Msg::TokenRemove(Some("nope".into())));
+        assert!(!state.confirm_token_remove, "no such field");
+        // Back shows the list again.
+        let _ = state.update(Msg::CloseSettings);
+        assert!(state.form.is_none());
+        // Removing it takes its settings and tokens.
+        let _ = state.update(Msg::Remove("feed".into()));
+        assert_eq!(
+            state.update(Msg::RemoveConfirm),
+            Some(Request::Remove {
+                name: "feed".into(),
+                settings: true,
+                secrets: true,
+            })
+        );
+    }
+
+    /// The keyboard stops of the settings dialog as it is built now (enabled Tab stops).
+    fn tab_stops() -> Vec<usize> {
+        let slots = focus::slots(focus::Scope::Settings);
+        (0..slots.len())
+            .filter(|&i| slots[i].tab_stop && slots[i].enabled)
+            .collect()
+    }
+
+    /// The slots whose press sends `wanted`.
+    fn pressing(wanted: impl Fn(&Msg) -> bool) -> Vec<usize> {
+        use crate::settings_ui::Message as UiMessage;
+        let slots = focus::slots(focus::Scope::Settings);
+        (0..slots.len())
+            .filter(|&i| {
+                matches!(
+                    focus::press::<UiMessage>(focus::Scope::Settings, i),
+                    Some(UiMessage::Plugins(ref msg)) if wanted(msg)
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_keyboard_reaches_every_tile_and_every_control_of_a_plugin_page() {
+        use crate::keymap::Keymap;
+        use crate::settings_ui::{Category, Message as UiMessage, State as UiState};
+        use iced::keyboard::key::Named;
+        use iced::keyboard::{Key, Modifiers};
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
+        ui.category = Category::Plugins;
+        let mut blocked = row("b");
+        blocked.blocked = true;
+        let mut tokens = token_row(TokenStatus::Set);
+        tokens.name = "d".into();
+        ui.plugins.set_data(Snapshot {
+            available: true,
+            rows: vec![row("a"), blocked, fields_row(), tokens],
+            ..Snapshot::default()
+        });
+        ui.rebuild(&settings, &keymap);
+        let slots = focus::slots(focus::Scope::Settings);
+        // The heads of the tiles: one group, Up and Down walk them in reading order and skip
+        // the blocked one (it has no page); Enter opens the page.
+        let heads: Vec<usize> = (0..slots.len())
+            .filter(|&i| slots[i].kind == focus::Kind::List)
+            .collect();
+        assert_eq!(heads.len(), 4);
+        assert!(!slots[heads[1]].enabled, "a blocked plugin has no page");
+        ui.focus.set(heads[0], &slots);
+        let mut walked = Vec::new();
+        for _ in 0..3 {
+            let _ = ui.key(&Key::Named(Named::ArrowDown), Modifiers::empty());
+            walked.push(ui.focus.current().unwrap());
+        }
+        assert_eq!(walked, [heads[2], heads[3], heads[0]], "wraps");
+        let _ = ui.key(&Key::Named(Named::ArrowUp), Modifiers::empty());
+        assert_eq!(ui.focus.current(), Some(heads[3]));
+        let (message, _) = ui.key(&Key::Named(Named::Enter), Modifiers::empty());
+        assert_eq!(
+            message,
+            Some(UiMessage::Plugins(Msg::OpenSettings("d".into())))
+        );
+        // Every tile has its switch (locked when blocked), Settings… (off when blocked) and
+        // Remove; all of them are Tab stops unless off.
+        let remove = pressing(|msg| matches!(msg, Msg::Remove(_)));
+        assert_eq!(remove.len(), 4, "Remove stays for a blocked plugin");
+        let open = pressing(|msg| matches!(msg, Msg::OpenSettings(_)));
+        assert_eq!(open.len(), 6, "three heads and three Settings… buttons");
+        let switches = pressing(|msg| matches!(msg, Msg::Enabled(..)));
+        assert_eq!(switches.len(), 3, "the blocked one is locked");
+        let stops = tab_stops();
+        for slot in remove.iter().chain(&open).chain(&switches) {
+            assert!(stops.contains(slot), "{slot} is a Tab stop");
+        }
+        // The question of a tile: the ticks, Cancel and Remove.
+        let _ = ui.plugins.update(Msg::Remove("d".into()));
+        ui.rebuild(&settings, &keymap);
+        assert_eq!(
+            pressing(|msg| matches!(msg, Msg::RemoveSecrets(false))).len(),
+            1
+        );
+        assert_eq!(
+            pressing(|msg| matches!(msg, Msg::RemoveSettings(_))).len(),
+            0
+        );
+        assert_eq!(pressing(|msg| *msg == Msg::RemoveConfirm).len(), 1);
+        // Tab walks every stop of the page in order and wraps, on the list and on the pages.
+        for page in [None, Some("feed"), Some("a"), Some("d")] {
+            let _ = ui.plugins.update(match page {
+                Some(name) => Msg::OpenSettings(name.into()),
+                None => Msg::CloseSettings,
+            });
+            ui.rebuild(&settings, &keymap);
+            let stops = tab_stops();
+            if page.is_some() {
+                // The first stop of the page (after the list of categories).
+                let first = stops.iter().find_map(|&i| {
+                    match focus::press::<UiMessage>(focus::Scope::Settings, i) {
+                        Some(UiMessage::Plugins(msg)) => Some(msg),
+                        _ => None,
+                    }
+                });
+                assert_eq!(first, Some(Msg::CloseSettings), "Back first");
+            }
+            if page == Some("feed") {
+                let slots = focus::slots(focus::Scope::Settings);
+                let texts = stops
+                    .iter()
+                    .filter(|&&i| slots[i].kind == focus::Kind::Text)
+                    .count();
+                assert_eq!(texts, 3, "the text, number and list fields");
+            }
+            ui.focus.reset();
+            let mut seen = Vec::new();
+            for _ in 0..stops.len() {
+                let _ = ui.key(&Key::Named(Named::Tab), Modifiers::empty());
+                seen.push(ui.focus.current().unwrap());
+                ui.rebuild(&settings, &keymap);
+            }
+            assert_eq!(seen, stops, "{page:?}");
+            let _ = ui.key(&Key::Named(Named::Tab), Modifiers::empty());
+            assert_eq!(ui.focus.current(), Some(stops[0]), "wraps");
+        }
+    }
+
+    fn entry(name: &str, rights: Vec<Right>) -> IndexEntry {
+        IndexEntry {
+            name: name.into(),
+            version: "0.2.0".into(),
+            title: name.to_uppercase(),
+            title_de: None,
+            description: format!("{name} does things."),
+            description_de: None,
+            author: "Team".into(),
+            api: 2,
+            rights,
+            unknown_rights: false,
+            network: Vec::new(),
+            min_patina: "0.12.0".into(),
+            file: format!("files/{name}-0.2.0.patina-plugin"),
+            size: 10,
+            sha256: "0".repeat(64),
+            key: "RWQ".into(),
+        }
+    }
+
+    fn available(repo: &str, name: &str, offer: Offer, elsewhere: bool) -> AvailableRow {
+        AvailableRow {
+            repo: repo.into(),
+            repo_name: repo.to_uppercase(),
+            entry: entry(
+                name,
+                vec![Right::Status, Right::ScreenRead, Right::PaneSend],
+            ),
+            title: name.to_uppercase(),
+            description: format!("{name} does things."),
+            offer,
+            elsewhere,
+            allowed: true,
+        }
+    }
+
+    fn repo_row(id: &str, origin: RepoOrigin, state: RepoState) -> RepoRow {
+        RepoRow {
+            id: id.into(),
+            name: id.to_uppercase(),
+            url: format!("https://plugins.example.com/{id}/"),
+            key: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            origin,
+            enabled: true,
+            state,
+        }
+    }
+
+    /// A page with every kind of repository and offer.
+    fn repos_page() -> State {
+        use crate::plugin::repo::RepoError;
+        let mut state = State::default();
+        let mut updatable = row("feed");
+        updatable.source = Source::Repo {
+            id: "team".into(),
+            name: Some("Team".into()),
+        };
+        updatable.update = Some("0.3.0".into());
+        let mut blocked = available("team", "nope", Offer::Install, false);
+        blocked.allowed = false;
+        state.set_data(Snapshot {
+            available: true,
+            rows: vec![updatable, row("plain")],
+            repos: vec![
+                repo_row("official", RepoOrigin::Official, RepoState::NotFetched),
+                repo_row(
+                    "company",
+                    RepoOrigin::Policy,
+                    RepoState::Fetched {
+                        at: 1_700_000_000,
+                        plugins: 3,
+                        skipped: 1,
+                    },
+                ),
+                repo_row(
+                    "team",
+                    RepoOrigin::User,
+                    RepoState::Failed(RepoError::KeyChanged),
+                ),
+                repo_row("old", RepoOrigin::User, RepoState::Blocked("No.".into())),
+                repo_row(
+                    "slow",
+                    RepoOrigin::User,
+                    RepoState::Failed(RepoError::Timeout),
+                ),
+            ],
+            plugins: vec![
+                available("company", "alpha", Offer::Install, false),
+                available(
+                    "team",
+                    "feed",
+                    Offer::Update {
+                        from: "0.1.0".into(),
+                    },
+                    false,
+                ),
+                available("team", "plain", Offer::Installed, true),
+                available("team", "same", Offer::Installed, false),
+                available(
+                    "team",
+                    "older",
+                    Offer::Older {
+                        installed: "1.0.0".into(),
+                    },
+                    false,
+                ),
+                available("team", "future", Offer::NeedsPatina("9.0.0".into()), false),
+                available("team", "newer", Offer::NeedsNewer, false),
+                available("team", "odd", Offer::Replace { from: "dev".into() }, false),
+                blocked,
+            ],
+            ..Snapshot::default()
+        });
+        state
+    }
+
+    #[test]
+    fn the_repositories_are_fetched_added_and_removed_only_on_request() {
+        let mut state = repos_page();
+        assert_eq!(state.update(Msg::Fetch), Some(Request::Fetch));
+        state.data.fetching = true;
+        assert_eq!(state.update(Msg::Fetch), None, "one fetch at a time");
+        assert_eq!(
+            state.update(Msg::CheckDaily(true)),
+            Some(Request::SetCheckDaily(true))
+        );
+        assert_eq!(
+            state.update(Msg::RepoEnabled("official".into(), false)),
+            Some(Request::SetRepoEnabled("official".into(), false))
+        );
+        assert_eq!(
+            state.update(Msg::RepoEnabled("company".into(), false)),
+            None,
+            "a repository of the system policy stays on"
+        );
+        // Only the user's repositories can be removed, after the question.
+        let _ = state.update(Msg::RepoRemove("official".into()));
+        assert_eq!(state.confirm_repo_remove, None);
+        let _ = state.update(Msg::RepoRemove("team".into()));
+        let _ = state.update(Msg::RepoRemoveCancel);
+        assert_eq!(state.update(Msg::RepoRemoveConfirm), None);
+        let _ = state.update(Msg::RepoRemove("team".into()));
+        // Not while a fetch runs: the question stays open until it is done.
+        assert_eq!(state.update(Msg::RepoRemoveConfirm), None);
+        assert_eq!(state.confirm_repo_remove.as_deref(), Some("team"));
+        state.data.fetching = false;
+        assert_eq!(
+            state.update(Msg::RepoRemoveConfirm),
+            Some(Request::RemoveRepo("team".into()))
+        );
+        // Adding: "Check" first, then "Add" pins the key it found.
+        assert_eq!(state.update(Msg::AddOpen), Some(Request::ClearProbe));
+        let _ = state.update(Msg::AddUrl("http://plugins.example.com/".into()));
+        assert_eq!(state.update(Msg::AddCheck), None);
+        assert!(state.add.as_ref().unwrap().error.is_some());
+        let _ = state.update(Msg::AddUrl("https://plugins.example.com/new".into()));
+        assert_eq!(state.update(Msg::AddConfirm), None, "not checked yet");
+        assert_eq!(
+            state.update(Msg::AddCheck),
+            Some(Request::ProbeRepo {
+                url: "https://plugins.example.com/new/".into(),
+                key: None
+            })
+        );
+        let probe = Probe {
+            key: "RWQkey".into(),
+            name: "New list".into(),
+            plugins: 2,
+        };
+        state.data.probe = Some(Ok(probe.clone()));
+        let settings = Settings::default();
+        let _ = view(&state, &settings);
+        assert_eq!(
+            state.update(Msg::AddConfirm),
+            Some(Request::AddRepo {
+                name: "New list".into(),
+                url: "https://plugins.example.com/new/".into(),
+                key: "RWQkey".into(),
+            })
+        );
+        assert!(state.add.is_none());
+        // A changed address needs a new check.
+        let _ = state.update(Msg::AddOpen);
+        let _ = state.update(Msg::AddName("Mine".into()));
+        let _ = state.update(Msg::AddUrl("https://plugins.example.com/new".into()));
+        let _ = state.update(Msg::AddCheck);
+        state.data.probe = Some(Ok(probe));
+        assert_eq!(
+            state.update(Msg::AddUrl("https://plugins.example.com/other".into())),
+            Some(Request::ClearProbe)
+        );
+        state.data.probe = None;
+        assert_eq!(state.update(Msg::AddConfirm), None);
+        assert_eq!(state.update(Msg::AddCancel), Some(Request::ClearProbe));
+        assert!(state.add.is_none());
+        // Users may not add repositories: no form.
+        let mut policy = policy::Policy::unrestricted();
+        policy.repos.user_repos = false;
+        policy::set_policy_for_test(policy);
+        assert_eq!(state.update(Msg::AddOpen), None);
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn the_available_plugins_are_searched_filtered_and_installed_through_the_review() {
+        let mut state = repos_page();
+        let names = |state: &State| -> Vec<String> {
+            repos::matching(state)
+                .iter()
+                .map(|row| row.entry.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&state).len(), 9);
+        let _ = state.update(Msg::Search(" ALP ".into()));
+        assert_eq!(names(&state), ["alpha"]);
+        let _ = state.update(Msg::Search("team".into()));
+        assert_eq!(names(&state).len(), 9, "the author matches too");
+        let _ = state.update(Msg::Search(String::new()));
+        let _ = state.update(Msg::RepoFilter(Some("company".into())));
+        assert_eq!(names(&state), ["alpha"]);
+        let _ = state.update(Msg::RepoFilter(None));
+        let install = |state: &mut State, repo: &str, name: &str| {
+            state.update(Msg::InstallFromRepo {
+                repo: repo.into(),
+                name: name.into(),
+            })
+        };
+        for (repo, name, offered) in [
+            ("company", "alpha", true),
+            ("team", "feed", true),
+            ("team", "plain", true),
+            ("team", "odd", true),
+            ("team", "same", false),
+            ("team", "older", false),
+            ("team", "future", false),
+            ("team", "newer", false),
+            ("team", "nope", false),
+            ("company", "feed", false),
+        ] {
+            let request = install(&mut state, repo, name);
+            assert_eq!(request.is_some(), offered, "{repo}/{name}");
+        }
+        state.data.inspecting = true;
+        assert_eq!(
+            install(&mut state, "company", "alpha"),
+            None,
+            "one review at a time"
+        );
+        // A filter for a repository that went away is dropped.
+        let _ = state.update(Msg::RepoFilter(Some("old".into())));
+        state.set_data(Snapshot::default());
+        assert_eq!(state.repo_filter, None);
+    }
+
+    #[test]
+    fn the_repository_parts_build_in_every_state_and_under_every_policy() {
+        use crate::plugin::repo::RepoError;
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let mut state = repos_page();
+        let mut review = review(Trust::Known { key: "K".into() });
+        review.repo = Some("Team".into());
+        review.diff = Some(RightsDiff {
+            added: vec![Right::Network],
+            removed: vec![Right::Palette],
+            added_hosts: vec!["alarms.example.com".into()],
+            removed_hosts: vec!["old.example".into()],
+            added_reads: vec!["feed.alarms".into()],
+            added_secrets: vec!["Ticket".into()],
+            settings_changed: true,
+        });
+        state.data.review = Some(review);
+        state.data.repo_error = Some("broken".into());
+        for current in [
+            policy::Policy::unrestricted(),
+            policy::Policy::strictest(),
+            policy::Policy {
+                repos: policy::RepoPolicy {
+                    user_repos: false,
+                    ..policy::RepoPolicy::unrestricted()
+                },
+                ..policy::Policy::unrestricted()
+            },
+        ] {
+            policy::set_policy_for_test(current);
+            for probe in [
+                None,
+                Some(Ok(Probe {
+                    key: "RWQkey".into(),
+                    name: "New".into(),
+                    plugins: 1,
+                })),
+                Some(Err(RepoError::KeyMismatch.message())),
+            ] {
+                state.data.probe = probe;
+                for add in [None, Some(repos::AddForm::default())] {
+                    state.add = add.map(|mut form| {
+                        form.checked = Some("https://x.example/".into());
+                        form.error = Some("bad".into());
+                        form
+                    });
+                    state.confirm_repo_remove = Some("team".into());
+                    let _ = view(&state, &settings);
+                }
+            }
+            // More plugins than are shown; none fits the search; no list yet.
+            let many: Vec<AvailableRow> = (0..repos::SHOWN_MAX + 3)
+                .map(|i| available("team", &format!("p{i}"), Offer::Install, false))
+                .collect();
+            let mut big = state.clone();
+            big.data.plugins = many;
+            let _ = view(&big, &settings);
+            big.search = "nothing like it".into();
+            let _ = view(&big, &settings);
+            big.data.plugins.clear();
+            big.data.fetching = true;
+            let _ = view(&big, &settings);
+        }
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn a_repository_request_is_a_log_line_of_its_own() {
+        let entry = Entry {
+            time: 0,
+            plugin: "team".into(),
+            right: Right::Network,
+            pane: None,
+            outcome: Outcome::Ok,
+            count: None,
+            net: Some(crate::plugin::actlog::NetInfo {
+                host: Some("plugins.example.com".into()),
+                status: Some(200),
+                bytes: 2048,
+                token: false,
+            }),
+            repo: Some(crate::plugin::actlog::RepoWhat::Index),
+        };
+        assert_eq!(
+            log_line(&entry),
+            "1970-01-01 00:00:00 · team · repo.index · plugins.example.com · 200 · 2.0 KiB · done"
+        );
+    }
+
+    #[test]
+    fn the_keyboard_reaches_the_repositories_and_the_available_plugins() {
+        use crate::keymap::Keymap;
+        use crate::settings_ui::{Category, State as UiState};
+        let _ = crate::view::measure_cell(14.0);
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
+        ui.category = Category::Plugins;
+        ui.plugins = repos_page();
+        ui.rebuild(&settings, &keymap);
+        // Something sends it, and every control that does is a Tab stop.
+        let reachable = |wanted: &dyn Fn(&Msg) -> bool| {
+            let stops = tab_stops();
+            let slots = pressing(wanted);
+            !slots.is_empty() && slots.iter().all(|slot| stops.contains(slot))
+        };
+        let stops = tab_stops();
+        assert!(reachable(&|msg| *msg == Msg::Fetch));
+        assert!(reachable(&|msg| matches!(msg, Msg::CheckDaily(_))));
+        assert!(reachable(&|msg| *msg == Msg::AddOpen));
+        assert_eq!(
+            pressing(|msg| matches!(msg, Msg::RepoEnabled(..))).len(),
+            3,
+            "official, team and slow (the policy's and the blocked one are locked)"
+        );
+        assert_eq!(pressing(|msg| matches!(msg, Msg::RepoRemove(_))).len(), 3);
+        // Install, Update, Replace (twice) and the tile's "Update to".
+        assert_eq!(
+            pressing(|msg| matches!(msg, Msg::InstallFromRepo { .. })).len(),
+            5
+        );
+        assert!(reachable(&|msg| matches!(msg, Msg::InstallFromRepo { .. })));
+        let slots = focus::slots(focus::Scope::Settings);
+        let texts: Vec<_> = stops
+            .iter()
+            .filter(|&&i| slots[i].kind == focus::Kind::Text)
+            .collect();
+        assert_eq!(texts.len(), 2, "the search field and the path field");
+        // The form: its three fields, Cancel and Check.
+        let _ = ui.plugins.update(Msg::AddOpen);
+        ui.rebuild(&settings, &keymap);
+        let stops = tab_stops();
+        let slots = focus::slots(focus::Scope::Settings);
+        let texts = stops
+            .iter()
+            .filter(|&&i| slots[i].kind == focus::Kind::Text)
+            .count();
+        assert_eq!(texts, 5, "search, name, address, key, path");
+        assert!(reachable(&|msg| *msg == Msg::AddCheck));
+        assert!(reachable(&|msg| *msg == Msg::AddCancel));
     }
 }

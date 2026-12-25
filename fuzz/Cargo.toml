@@ -43,6 +43,7 @@ regex-automata = "0.4.19"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 minisign-verify = "0.3.2"
+ring = { version = "0.17.14", default-features = false }
 serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
@@ -98,6 +99,13 @@ bench = false
 [[bin]]
 name = "rules_toml"
 path = "fuzz_targets/rules_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tunnels_toml"
+path = "fuzz_targets/tunnels_toml.rs"
 test = false
 doc = false
 bench = false
@@ -196,6 +204,20 @@ bench = false
 [[bin]]
 name = "plugin_manifest"
 path = "fuzz_targets/plugin_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_index"
+path = "fuzz_targets/plugin_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_settings"
+path = "fuzz_targets/plugin_settings.rs"
 test = false
 doc = false
 bench = false

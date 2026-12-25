@@ -20,12 +20,16 @@ pub mod install;
 pub mod limits;
 pub mod manifest;
 pub mod net;
+pub mod repo;
 pub mod secret;
+pub mod settings;
 pub mod source;
 pub mod trust;
 
 #[cfg(test)]
 pub mod fixtures;
+#[cfg(test)]
+pub mod test_sign;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -145,6 +149,25 @@ impl Right {
             Right::RuleSuggest => tr("Suggest rules"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
+        }
+    }
+
+    /// A word or two for the right, for the badges of a plugin's tile.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Right::Palette => tr("Palette"),
+            Right::Status => tr("Status"),
+            Right::Hosts => tr("Hosts"),
+            Right::Snippets => tr("Snippets"),
+            Right::ScreenRead => tr("Screen"),
+            Right::PaneSend => tr("Send"),
+            Right::Network => tr("Network"),
+            Right::ChannelPublish => tr("Publishes"),
+            Right::ChannelRead => tr("Reads"),
+            Right::RuleEvents => tr("Rule events"),
+            Right::RuleSuggest => tr("Rule ideas"),
+            Right::Files => tr("Files"),
+            Right::Programs => tr("Programs"),
         }
     }
 }

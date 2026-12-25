@@ -2,7 +2,9 @@
 //! The plugin action log: one line per thing a plugin did or tried (time, plugin, right, pane,
 //! outcome, a count), never any content: no text, no screen data, no ssh host names. A network
 //! request adds the approved server it went to, the status and the size of the response and
-//! whether the plugin's token went with it; never a path, a query, a header or a body.
+//! whether the plugin's token went with it; never a path, a query, a header or a body. A request
+//! to a plugin repository is logged the same way, with the repository's id in place of the
+//! plugin and what was fetched (`repo.index`, …) in place of the token column.
 //!
 //! `$XDG_STATE_HOME/patina/plugins.log` (and `.1`), 256 KiB each, mode 600; the newest
 //! [`KEEP`] entries are also kept in memory for the settings page.
@@ -11,7 +13,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::net::parse_host_entry;
+use super::net::{parse_host_entry, HostEntry};
 use super::{valid_name, Right};
 use crate::i18n::tr;
 use crate::logging::Rotator;
@@ -86,6 +88,42 @@ impl Outcome {
     }
 }
 
+/// What a request to a plugin repository fetched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepoWhat {
+    /// `minisign.pub` (when a repository is added).
+    Key,
+    /// `index.json`.
+    Index,
+    /// `index.json.minisig`.
+    Signature,
+    /// A plugin file.
+    Plugin,
+}
+
+impl RepoWhat {
+    const ALL: [RepoWhat; 4] = [
+        RepoWhat::Key,
+        RepoWhat::Index,
+        RepoWhat::Signature,
+        RepoWhat::Plugin,
+    ];
+
+    /// How the log file writes it (in the token column of a network line).
+    pub fn id(self) -> &'static str {
+        match self {
+            RepoWhat::Key => "repo.key",
+            RepoWhat::Index => "repo.index",
+            RepoWhat::Signature => "repo.signature",
+            RepoWhat::Plugin => "repo.plugin",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<RepoWhat> {
+        RepoWhat::ALL.into_iter().find(|what| what.id() == id)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// Unix seconds.
@@ -99,6 +137,8 @@ pub struct Entry {
     pub count: Option<u32>,
     /// A network request (right `network`; `count` is not used then).
     pub net: Option<NetInfo>,
+    /// A request to a plugin repository (with `net`; `plugin` is the repository's id then).
+    pub repo: Option<RepoWhat>,
 }
 
 /// What the log keeps of a network request.
@@ -116,7 +156,9 @@ pub struct NetInfo {
 }
 
 /// One line of the file (with its line break): `<iso time>\t<plugin>\t<right>\t<pane or ->\t<outcome>[\t<count>]`,
-/// or for a network request `…\t<outcome>\t<bytes>\t<server or ->\t<status or ->\t<token or ->`.
+/// or for a network request `…\t<outcome>\t<bytes>\t<server or ->\t<status or ->\t<token or ->`
+/// (a repository request: `repo.key`, `repo.index`, `repo.signature` or `repo.plugin` in place of
+/// the token).
 pub fn format_line(entry: &Entry) -> String {
     let pane = entry
         .pane
@@ -138,7 +180,11 @@ pub fn format_line(entry: &Entry) -> String {
             net.bytes,
             net.host.as_deref().unwrap_or("-"),
             status,
-            if net.token { "token" } else { "-" }
+            match (entry.repo, net.token) {
+                (Some(what), _) => what.id(),
+                (None, true) => "token",
+                (None, false) => "-",
+            }
         ));
     } else if let Some(count) = entry.count {
         line.push_str(&format!("\t{count}"));
@@ -148,7 +194,7 @@ pub fn format_line(entry: &Entry) -> String {
 }
 
 /// The four fields of a network line after the outcome.
-fn parse_net(fields: &[&str]) -> Option<NetInfo> {
+fn parse_net(fields: &[&str]) -> Option<(NetInfo, Option<RepoWhat>)> {
     let [bytes, host, status, token] = fields else {
         return None;
     };
@@ -165,17 +211,20 @@ fn parse_net(fields: &[&str]) -> Option<NetInfo> {
                 .filter(|n| (100..=999).contains(n))?,
         ),
     };
-    let token = match *token {
-        "token" => true,
-        "-" => false,
-        _ => return None,
+    let (token, repo) = match *token {
+        "token" => (true, None),
+        "-" => (false, None),
+        id => (false, Some(RepoWhat::from_id(id)?)),
     };
-    Some(NetInfo {
-        host,
-        status,
-        bytes: bytes.parse().ok()?,
-        token,
-    })
+    Some((
+        NetInfo {
+            host,
+            status,
+            bytes: bytes.parse().ok()?,
+            token,
+        },
+        repo,
+    ))
 }
 
 /// Reads a line written by [`format_line`]; anything else is `None`.
@@ -193,10 +242,13 @@ pub fn parse_line(line: &str) -> Option<Entry> {
     };
     let outcome = Outcome::from_id(fields.next()?)?;
     let rest: Vec<&str> = fields.collect();
-    let (count, net) = match rest.as_slice() {
-        [] => (None, None),
-        [number] => (Some(number.parse().ok()?), None),
-        net if right == Right::Network => (None, Some(parse_net(net)?)),
+    let (count, net, repo) = match rest.as_slice() {
+        [] => (None, None, None),
+        [number] => (Some(number.parse().ok()?), None, None),
+        net if right == Right::Network => {
+            let (net, repo) = parse_net(net)?;
+            (None, Some(net), repo)
+        }
         _ => return None,
     };
     Some(Entry {
@@ -207,6 +259,7 @@ pub fn parse_line(line: &str) -> Option<Entry> {
         outcome,
         count,
         net,
+        repo,
     })
 }
 
@@ -326,9 +379,42 @@ pub fn record_now(
                 outcome,
                 count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
                 net: None,
+                repo: None,
             },
         );
     }
+}
+
+/// Records a request to the plugin repository `repo` (its id), stamped now: what was fetched
+/// from which server, the status and the size; a refused one (`Outcome::Refused`) was never
+/// made.
+pub fn record_repo(
+    log: &Shared,
+    repo: &str,
+    what: RepoWhat,
+    host: &HostEntry,
+    status: Option<u16>,
+    bytes: u64,
+    outcome: Outcome,
+) {
+    record(
+        log,
+        Entry {
+            time: crate::clock::now_secs(),
+            plugin: repo.to_owned(),
+            right: Right::Network,
+            pane: None,
+            outcome,
+            count: None,
+            net: Some(NetInfo {
+                host: Some(host.id()),
+                status,
+                bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+                token: false,
+            }),
+            repo: Some(what),
+        },
+    );
 }
 
 #[cfg(test)]
@@ -345,6 +431,7 @@ mod tests {
             outcome,
             count,
             net: None,
+            repo: None,
         }
     }
 
@@ -386,6 +473,7 @@ mod tests {
             outcome,
             count: None,
             net: Some(net),
+            repo: None,
         }
     }
 
@@ -444,6 +532,55 @@ mod tests {
         ] {
             assert_eq!(parse_line(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn repository_requests_read_back() {
+        let shared = ActionLog::open(None).shared();
+        let host = parse_host_entry("chrweiss123.github.io").unwrap();
+        for what in RepoWhat::ALL {
+            record_repo(
+                &shared,
+                "official",
+                what,
+                &host,
+                Some(200),
+                4321,
+                Outcome::Ok,
+            );
+        }
+        let port = parse_host_entry("localhost:8443").unwrap();
+        record_repo(
+            &shared,
+            "company",
+            RepoWhat::Index,
+            &port,
+            None,
+            0,
+            Outcome::Refused,
+        );
+        let log = shared.lock().unwrap();
+        let entries: Vec<&Entry> = log.entries().collect();
+        assert_eq!(entries.len(), 5);
+        for entry in &entries {
+            let line = format_line(entry);
+            assert_eq!(parse_line(&line).as_ref(), Some(*entry), "{line}");
+            assert_eq!(line.matches('\t').count(), 8);
+        }
+        assert!(format_line(entries[1]).ends_with(
+            "\tofficial\tnetwork\t-\tok\t4321\tchrweiss123.github.io\t200\trepo.index\n"
+        ));
+        assert!(format_line(entries[4])
+            .ends_with("\tcompany\tnetwork\t-\trefused\t0\tlocalhost:8443\t-\trepo.index\n"));
+        assert_eq!(entries[3].repo, Some(RepoWhat::Plugin));
+        assert!(!entries[3].net.as_ref().unwrap().token);
+        // An unknown kind of repository request is not a line of this log.
+        assert_eq!(
+            parse_line(
+                "2025-12-22T10:40:00Z\tofficial\tnetwork\t-\tok\t1\tx.test\t200\trepo.other"
+            ),
+            None
+        );
     }
 
     #[test]

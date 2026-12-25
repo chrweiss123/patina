@@ -1,0 +1,23 @@
+[tunnels]
+enabled = true
+
+[[tunnel]]
+name = "Broken" # comment
+kind = "local"
+host = "db"
+listen = 5432
+target = "db.internal
+target_port = 5432
+jump = ["a", "b"
+
+[[tunnel
+name = "lost"
+
+[[other]]
+x = 1
+
+[[tunnel]]
+name = "After"
+kind = "socks"
+host = "bastion"
+listen = 1081

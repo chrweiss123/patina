@@ -234,7 +234,11 @@ impl App {
         let metrics = self.metrics;
         for tab in windows::all_tabs_mut(&mut self.w, &mut self.parked) {
             for (maximised, pane) in tab.panes_mut_flagged() {
-                if !wanted.contains(&pane.id) || pane.ring == ring {
+                // A tunnel console never takes part in a broadcast.
+                if !wanted.contains(&pane.id)
+                    || pane.ring == ring
+                    || (ring.is_some() && pane.is_tunnel())
+                {
                     continue;
                 }
                 pane.change_strip(maximised, metrics, |pane| pane.ring = ring);

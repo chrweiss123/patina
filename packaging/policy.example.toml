@@ -12,8 +12,9 @@
 # Check the file after every change:   patina --check-policy
 #
 # If Patina cannot read the file or understand a line, it uses its strictest settings
-# (no plugins, no automatic rules, no rules from plugins, no update checks) until the file
-# is fixed. A value it does not understand makes that one setting as strict as possible.
+# (no plugins, no automatic rules, no rules from plugins, no update checks, no SSH tunnels)
+# until the file is fixed. A value it does not understand makes that one setting as strict as
+# possible.
 # Settings it does not know (from a newer Patina) are ignored.
 #
 # The policy can only take things away, never switch anything on.
@@ -51,6 +52,19 @@ allow_plugin_rules = true
 # "off"     Patina does not check for new versions.
 mode = "auto"
 
+[tunnels]
+# false: no SSH tunnels at all (Settings → Tunnels is read-only, nothing can be started).
+enabled = true
+
+# The kinds of tunnels allowed: "local" (-L), "socks" (-D), "remote" (-R).
+# Example, no remote tunnels:  allowed_kinds = ["local", "socks"]
+allowed_kinds = ["local", "socks", "remote"]
+
+# true: Patina asks only for a loopback listen address (127.0.0.1 or ::1). For remote tunnels
+# the ssh server decides in the end: with GatewayPorts yes it listens on all its addresses
+# anyway. To rule remote listeners out, leave "remote" out of allowed_kinds.
+loopback_only = false
+
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
 #   key   the plugin's signing key: the line Patina shows under Settings → Plugins
@@ -65,3 +79,29 @@ mode = "auto"
 # [[allowed_plugin]]
 # name = "jira-status"
 # key = "RWT...the author's key..."
+
+# ---- Plugin repositories (Patina 0.12) ----
+# Plugin repositories are signed lists of plugins on a web server (HTTPS only). Patina
+# contacts them only when the user presses "Fetch" (or turns on the daily check).
+# allowed_servers above does not apply to them; these settings do.
+[plugin_repos]
+# false: no plugin repositories at all, plugins only from files.
+enabled = true
+
+# false: the official repository (the example plugins of Patina) is switched off.
+official = true
+
+# false: users cannot add repositories of their own.
+user_repos = true
+
+# Users may add only repositories signed with one of these keys (the second line of the
+# repository's minisign.pub). Without this line: any key.
+# allowed_keys = ["RWQ...the key of your team's repository..."]
+
+# Repositories every user gets; users cannot remove or change them. One [[plugin_repo]]
+# table per repository, with its name, its address and its key.
+#
+# [[plugin_repo]]
+# name = "Company plugins"
+# url = "https://plugins.example.com/patina/"
+# key = "RWQ...the key of the repository..."

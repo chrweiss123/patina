@@ -1,0 +1,117 @@
+# Rights
+
+A plugin lists the rights it wants in `rights` of its manifest. At install the user sees each
+one with a switch and can take any of them back later. Patina checks the granted rights at
+every action: what the plugin was not granted, it does not get. An action without its right is
+refused and written to the action log as "refused".
+
+## All rights
+
+| Right | API | At install | What the plugin gets |
+|---|---|---|---|
+| `palette` | 1 | on | its `[[command]]`s in the command palette (always shown with the plugin's name) |
+| `status` | 1 | on | a short hint in the header |
+| `hosts` | 1 | on | a host source for quick connect and the host lists |
+| `snippets` | 1 | on | snippets in the palette (they never press Enter) |
+| `screen.read` | 1 | **off** | in command calls only: the visible text and the selection of the active pane, whether it is live and its host |
+| `pane.send` | 1 | **off** | type text into the active or the next pane |
+| `network` | 2 | **off** | HTTPS requests to the servers of `[network]` the user approved, each server on its own |
+| `channel.publish` | 2 | on | publish JSON in its own channels |
+| `channel.read` | 2 | on | the channels of other plugins it lists in `reads` that the user approved |
+| `rule.events` | 2 | **off** | events of the user's rules whose action names the plugin |
+| `rule.suggest` | 2 | on | suggest rules; the user accepts each one, and they never run without asking |
+| `files` | – | never | known, always refused in this version |
+| `programs` | – | never | known, always refused in this version |
+
+Every server of `[network]` also starts off. Channels in `reads` start on (reading shares
+nothing with the outside).
+
+## The rights in detail
+
+### `palette`
+
+The commands of `[[command]]` appear in the palette with the plugin's name. Running one sends a
+`command` call with the command's `id`. A command is the only call that may type into a pane.
+
+### `status`
+
+The answer may hold a `status` action: a hint in the header for 1 to 300 seconds, at most 80
+characters, at most one per second. With `status_interval` the plugin also gets a `status` call
+every N seconds.
+
+```json
+{"actions":[{"status":{"text":"3 open alarms","secs":35}}]}
+```
+
+### `hosts`
+
+The plugin is a host source: it answers the `hosts` call with up to 1000 hosts. Patina drops any
+host that ssh would not take as a host name, or with an invalid user.
+
+```json
+{"hosts":[{"name":"db-1.example.org","user":"postgres"},{"name":"web-1.example.org"}]}
+```
+
+`connect` may be `ssh` (the default) or `tsh`.
+
+### `snippets`
+
+The plugin answers the `snippets` call (once after loading) with up to 50 snippets. Plugin
+snippets never press Enter: the user always sees the text first.
+
+```json
+{"snippets":[{"name":"Uptime","description":"Load and uptime","text":"uptime","hosts":["web-1.example.org"]}]}
+```
+
+Optional scopes as for the user's own snippets: `hosts`, `host_lists`, `profiles`, `local`.
+
+### `screen.read`
+
+Only in a `command` call (the user started it) the request holds `screen` and `selection` of the
+active pane (at most 64 KiB each) and `pane` with `live` and `host`. Rule events also carry the
+command line and pattern values with this right. Without it, these members are missing.
+
+### `pane.send`
+
+A command's answer may type text:
+
+```json
+{"actions":[{"send":{"to":"next","text":"ls -l"}}]}
+```
+
+- `to`: `active` (the pane that was active when the command started) or `next` (the next pane of
+  that tab).
+- `text`: not empty, at most 4096 bytes, no control characters except line break and tab, no
+  characters that hide or reorder text. The SDK's `sendable()` cleans a text.
+- `enter: true` presses Enter after it. Think twice: the user cannot review the line first.
+- At most 4 actions per answer and 5 sends per 10 seconds.
+- A live pane, or several panes (broadcast), always asks the user first, showing the whole text.
+
+### `network`
+
+See [Network](network.md). Needs `[network]` in the manifest (and `[network]` needs the right).
+
+### `channel.publish` and `channel.read`
+
+See [Data channels](channels.md).
+
+### `rule.events` and `rule.suggest`
+
+See [Rules](rules.md).
+
+## Powerful plugins
+
+A plugin with `screen.read` and `pane.send` (it can read a terminal and type into one), or with
+`screen.read` and `network` (it can send what it read to its servers), is marked **powerful**
+everywhere: in the review, on its tile and in its palette commands. Ask for this combination
+only if your plugin cannot work without it; many users will not grant it.
+
+## Design for missing rights
+
+The user may switch any right off, and an administrator can deny rights for every plugin
+(`deny_rights` in the system policy). Your plugin should still answer sensibly:
+
+- No `screen.read`: `selection` and `screen` are missing. Say so in a hint instead of guessing.
+- No `network`: requests are refused (`"error": "refused"`). Publish or show the problem.
+- No `status`: a status action is refused. Do not rely on it to report errors from commands;
+  `{"error": "…"}` always reaches the user.

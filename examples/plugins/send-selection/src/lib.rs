@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Example plugin "send-selection": a palette command that types the selection into the next
-//! pane of the tab.
+//! pane of the tab (or, as its settings field `target` says, back into the active pane).
 //!
 //! Safe patterns it shows:
 //! - It reads only what a command call brings (the selection), only when the user starts it.
@@ -33,8 +33,13 @@ fn send_selection(request: &Request) -> Response {
         };
         return Response::status(hint, 5);
     };
+    // The settings field `target` (a choice: `next` or `active`).
+    let to = match request.setting_text("target") {
+        Some("active") => Target::Active,
+        _ => Target::Next,
+    };
     Response::actions(vec![Action::Send {
-        to: Target::Next,
+        to,
         text,
         enter: false,
     }])
@@ -48,7 +53,7 @@ mod tests {
 
     fn command(selection: Option<&str>, lang: &str) -> Request {
         Request {
-            api: 1,
+            api: 2,
             call: "command".into(),
             command: Some(COMMAND.into()),
             lang: lang.into(),
@@ -79,5 +84,15 @@ mod tests {
         let mut other = command(Some("x"), "en");
         other.command = Some("other".into());
         assert_eq!(handle(&other), Response::empty());
+    }
+
+    #[test]
+    fn the_settings_choose_the_pane() {
+        let mut request = command(Some("ls"), "en");
+        request.settings = [("target".to_owned(), "active".into())].into();
+        let Action::Send { to, .. } = &handle(&request).actions[0] else {
+            panic!("a send");
+        };
+        assert_eq!(*to, Target::Active);
     }
 }

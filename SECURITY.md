@@ -14,8 +14,8 @@ or built.
 
 | Version | Supported |
 |---------|-----------|
-| 0.11.x  | yes       |
-| < 0.11  | no        |
+| 0.12.x  | yes       |
+| < 0.12  | no        |
 
 Only the latest release gets fixes. Please update before reporting.
 
@@ -35,7 +35,7 @@ noted in the changelog.
 
 ## Plugins
 
-Plugins (see [Plugins](README.md#plugins)) are the largest attack surface
+Plugins (see [Plugins](docs/plugins.md)) are the largest attack surface
 Patina has: code from someone else that runs inside it. They are kept small:
 
 - **Sandbox.** A plugin is a WebAssembly module run by Wasmtime 36 (LTS). It
@@ -137,10 +137,107 @@ Patina has: code from someone else that runs inside it. They are kept small:
   of them off. `patina --check-plugin <file>` checks a file and calls it once
   without installing it or touching the installed plugins; it reports servers,
   requests, token and channels but never sends a request or reads a token.
+- **Plugin settings.** Settings fields of a plugin (`[[setting]]`, API 2) are
+  checked against the manifest's rules when you save and when they are read;
+  a stored value that is not valid any more falls back to its default. The
+  values are kept in `plugin-settings/<name>.toml` in the config folder (mode
+  600, outside the plugin's folder) and go to the plugin with every call.
+  Secret fields are kept in the system keyring like the `[secret]` token and
+  never reach the plugin.
+
+## Plugin repositories
+
+A plugin repository is a folder on a web server with a signed list of plugins
+(see [Plugin repositories](docs/plugins.md#plugin-repositories)). Patina comes
+with the official one (<https://chrweiss123.github.io/patina/plugins/>, the
+example plugins); the system policy and the user can add more.
+
+- **Only on request.** Patina contacts a repository only when you press Fetch,
+  Check (adding one), Install, Update or Replace, or when you turned on the
+  daily check of the lists (off by default). Nothing is fetched at start or
+  when the settings open, and nothing is installed without your review.
+- **Transport.** HTTPS only, certificates checked against the system's trusted
+  roots, no redirects followed (a moved repository is an error that names the
+  new address), the proxy of the environment, no cookies, no compression.
+  Timeouts (10 seconds to connect, 15 per read, 30 per list, key or signature,
+  120 per plugin file) and size limits: the list 1 MiB, its signature and the
+  key 4 KiB, a plugin file 8 MiB, at most 500 entries per list.
+- **Pinned key.** Adding a repository fetches its minisign key and shows it;
+  if you typed the owner's key, it must match. From then on the key is pinned:
+  Patina never takes a new key from the server. A list signed with another key
+  blocks the repository ("signed with a different key"); only removing and
+  adding it again (after checking the new key) trusts another one. The
+  official repository's key is the release key built into Patina
+  (`assets/minisign.pub`).
+- **Signed list, no rollback.** `index.json` must carry a valid signature of
+  the pinned key whose trusted comment names the list's own `generated` time,
+  so a signature cannot be moved to another list. A list older than the last
+  one accepted from that repository is refused. A repository that fails one
+  of these checks is blocked: its cached list is not used and none of its
+  plugins is offered until a Fetch succeeds again. The cache (folder 700,
+  files 600) is checked with the pinned key again whenever it is read.
+- **Checksums and signed plugins.** Before anything is written, a plugin file
+  must have exactly the size and SHA-256 of its entry, be a valid plugin
+  archive, be signed (unsigned plugins cannot come from a repository) with the
+  key its entry names, and its manifest must say the same as the entry (name,
+  version, texts, API, rights, servers). Patina must be new enough
+  (`min_patina`), a downgrade is refused, and so is a plugin signed with
+  another key than the version installed before (install that one from a file
+  if you trust the new key).
+- **Plugin updates.** An update goes through the install review, which shows
+  the changes: new rights, servers, channels to read and token fields, and
+  what is no longer asked for. Rights of the installed version stay on when
+  the update is signed with the same key; new sensitive rights and new
+  servers start off.
+- **Logged.** Every request is a line in the plugin action log (time,
+  repository, what: key, list, signature or plugin; server, status, size,
+  outcome), also one the system policy refused before it was made; never a
+  path, query or body.
+- **Policy.** `[plugin_repos]` and `[[plugin_repo]]` (see "System policy"
+  below) are checked again before every request.
+
+## SSH tunnels
+
+Patina can start SSH port forwards (local `-L`, SOCKS `-D`, remote `-R`, see
+[SSH tunnels](docs/tunnels.md)).
+
+- **System ssh, no shell.** A tunnel runs the system's `ssh` (looked up in
+  `PATH`, like ssh panes) with an argument vector, never through a shell. The
+  options Patina adds are constants (`-N`, `ExitOnForwardFailure=yes`,
+  keep-alives, `ConnectTimeout=20`, no connection sharing, `LogLevel=VERBOSE`);
+  the tunnel's name never reaches the command.
+- **Validation.** Host, jump host, target and user names are checked strictly
+  (letters, digits, `.`, `-`, `_`, or an IPv6 address; never starting with
+  `-`; no `%`), the listen address must be an IP literal and ports are numbers. Values
+  only stand where ssh reads them as values (`-l`, `-p`, `-J`, the forward
+  starting with the listen address), and the host is the only argument after
+  `--`. The command is checked again, with the policy, right before it is
+  built.
+- **Only started by you.** A tunnel starts only on a click (Start, Reconnect,
+  the palette entry); never at launch, after a network change, from a rule, a
+  plugin, a session or a layout. Patina never reconnects by itself: a lost
+  network or VPN only marks tunnels and ssh panes with Reconnect. The network
+  check reads `/proc/net` only and opens no connection.
+- **Ends on quit.** Quitting Patina stops every tunnel (it asks first while one
+  runs). The console pane of a tunnel never joins a broadcast; plugins and
+  rules never type into it.
+- **Secrets stay with ssh.** Passwords, keys and host keys are handled by ssh
+  in the console; Patina stores none. `tunnels.toml` is plain text (mode 600,
+  written atomically, never through a link).
+- **Policy.** `[tunnels]` can forbid tunnels, limit the kinds and require a
+  loopback listen address (see "System policy" below); it is enforced where
+  the ssh command is built, not only in the settings.
+- **Remote tunnels.** A remote tunnel opens a way from the SSH host into this
+  computer; the settings page always warns about it. Patina cannot control
+  where the SSH server listens: with `GatewayPorts yes` in its `sshd_config`,
+  sshd binds a remote forward to all its addresses whatever listen address
+  Patina asks for, so `loopback_only` cannot guarantee a loopback-only port on
+  the SSH host. To rule out such listeners, leave `"remote"` out of
+  `allowed_kinds`.
 
 ## Rules and automatic runs
 
-Rules (see [Rules](README.md#rules)) let output, a command's end, a connection
+Rules (see [Rules](docs/rules.md)) let output, a command's end, a connection
 or a plugin channel cause an action. Since any program in a pane can print
 text, the output is treated as hostile:
 
@@ -206,11 +303,14 @@ text, the output is treated as hostile:
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
-`/etc/patina/policy.toml` (see [System policy](README.md#system-policy-administrators)):
+`/etc/patina/policy.toml` (see [System policy](docs/policy.md)):
 plugins off or only those signed with listed keys (or with listed names), plugin
-rights that are never granted, the servers plugins may reach, no rule commands
-run without asking, no rules from plugins, updates only announced or not
-checked.
+rights that are never granted, the servers plugins may reach, plugin
+repositories (`[plugin_repos]`: none, without the official one, without the
+user's own, only with listed keys; `[[plugin_repo]]`: repositories every user
+gets), SSH tunnels (`[tunnels]`: none, only some kinds, loopback listen
+addresses only), no rule commands run without asking, no rules from plugins,
+updates only announced or not checked.
 
 - **Trusted file only.** The file is used only if it is a regular file owned
   by root that only root can change, and `/`, `/etc` and `/etc/patina` are
@@ -223,7 +323,8 @@ checked.
 - **Fail closed.** A trusted file that cannot be read completely (no
   permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
   understand gives the strictest settings (no plugins, every right denied, no
-  servers, no automatic runs, no rules from plugins, no update checks) until
+  servers, no plugin repositories, no SSH tunnels, no automatic runs, no rules
+  from plugins, no update checks) until
   it is fixed. A value Patina does not understand makes that one setting as
   strict as possible; a setting it does not know (from a newer version) is
   ignored and reported. `patina --check-policy` shows what applies and every
@@ -235,7 +336,9 @@ checked.
   plugin that is not allowed; loading skips it (a plugin allowed by its key
   still has its signature checked with that key); every plugin action goes
   through the rights check, which includes the policy; every plugin request is
-  checked against the allowed servers right before it would be made; the
+  checked against the allowed servers right before it would be made; every
+  repository request is checked against `[plugin_repos]` before it is made;
+  the ssh command of a tunnel is not built when `[tunnels]` forbids it; the
   update install refuses, and so does the root step that pkexec starts (it
   reads the policy with the same check). The settings only show it (greyed
   out, "Set by the system policy"). The user's own choices stay in their
@@ -246,7 +349,7 @@ checked.
 
 ## Other protections
 
-See also the [Security](README.md#security) section of the README.
+See also the [Security](docs/security.md) page of the documentation.
 
 - **One Patina per session.** The running Patina listens on a socket in
   `$XDG_RUNTIME_DIR/patina/` (folder 700, socket 600; never in `/tmp`). Both
@@ -387,9 +490,12 @@ See also the [Security](README.md#security) section of the README.
   that out reads only file names and configuration files of apt, dnf and
   pacman and starts nothing. "Check for updates now" makes the same single
   request as the automatic check and downloads nothing.
-- **Network.** Patina connects only for the update check and for requests of
-  plugins to servers you approved (see "Network right" above); there is no
-  telemetry. OSC 52 (clipboard access by programs) is disabled.
+- **Network.** Patina connects only for the update check, for plugin
+  repositories (on Fetch/Check, install/update, or the opt-in daily check; see
+  "Plugin repositories" above), for requests of plugins to servers you
+  approved (see "Network right" above) and for the SSH connections and
+  tunnels you start; there is no telemetry. OSC 52 (clipboard access by
+  programs) is disabled.
 
 ## Known limits
 
@@ -444,13 +550,18 @@ CI runs on every push to `main`, every pull request and every release tag:
 - Fuzzing of the parsers (terminal input including images, configuration and
   state files, colour schemes, shortcuts, the link check, the prompt
   detection, the instance socket's requests, the plugin archive, manifest,
-  answers and request check, the performance meter's `/proc` and `/sys`
-  readers, the text tools, host lists, the broadcast filter, the output
-  comparison and its report, the export file, the command blocks, the rules
-  file and the placeholder quoting, the system policy):
+  answers and request check, plugin settings fields and their values file,
+  the plugin repository list and the repository file, the performance meter's
+  `/proc` and `/sys` readers, the text tools, host lists, the broadcast
+  filter, the output comparison and its report, the export file, the command
+  blocks, the rules file and the placeholder quoting, the tunnels file and
+  the ssh command of each tunnel, the system policy):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
-  packed (signed and unsigned) and checked with `patina --check-plugin`.
+  packed (signed and unsigned) and checked with `patina --check-plugin`; the
+  official plugin repository is built from them in a dry run with a throwaway
+  key and checked with `patina --plugin-tool verify`. The plugin
+  documentation is built and its links are checked.
 - A performance comparison with earlier releases (their downloads are checked
   against their signatures first) and a coverage report. Both are
   informational and do not block a release.
@@ -484,7 +595,9 @@ minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 ```
 
 The built-in updater installs only packages that carry a valid signature from
-this key.
+this key. The same job signs the example plugins and the list of the official
+plugin repository (<https://chrweiss123.github.io/patina/plugins/>) with this
+key and checks them against `assets/minisign.pub` before they are published.
 
 ## Package repositories
 

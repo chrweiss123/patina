@@ -142,6 +142,11 @@ fn rules_toml() {
 }
 
 #[test]
+fn tunnels_toml() {
+    run("tunnels_toml", patina_fuzz::tunnels_toml);
+}
+
+#[test]
 fn rule_placeholders() {
     run("rule_placeholders", patina_fuzz::rule_placeholders);
 }
@@ -239,4 +244,14 @@ fn plugin_fetch() {
 #[test]
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
+}
+
+#[test]
+fn plugin_index() {
+    run("plugin_index", patina_fuzz::plugin_index);
+}
+
+#[test]
+fn plugin_settings() {
+    run("plugin_settings", patina_fuzz::plugin_settings);
 }

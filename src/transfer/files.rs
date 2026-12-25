@@ -78,6 +78,15 @@ fn gather(
     created: u64,
     purpose: Purpose,
 ) -> Result<Collected, String> {
+    let settings = &sources.settings;
+    let export = purpose == Purpose::Export;
+    // An export without tunnels leaves their area out: it stays in the format older versions
+    // read (see `bundle::format_for`).
+    let mut areas = areas.clone();
+    if export && settings.tunnels.list.is_empty() {
+        areas.remove(&Area::Tunnels);
+    }
+    let areas = &areas;
     let mut bundle = Bundle {
         meta: Meta {
             format: bundle::format_for(areas),
@@ -91,15 +100,20 @@ fn gather(
     };
     let mut notices = Vec::new();
     let mut held_themes = Vec::new();
-    let settings = &sources.settings;
-    let export = purpose == Purpose::Export;
+    let mut tunnels_empty = false;
     // The host lists; for an export also what keeps the private hosts out of layouts,
-    // snippets and saved broadcast selections.
+    // snippets, rules, saved broadcast selections and tunnels.
     let wanted = areas.contains(&Area::Hosts)
         || (export
-            && [Area::Layouts, Area::Snippets, Area::Rules, Area::Selections]
-                .iter()
-                .any(|area| areas.contains(area)));
+            && [
+                Area::Layouts,
+                Area::Snippets,
+                Area::Rules,
+                Area::Selections,
+                Area::Tunnels,
+            ]
+            .iter()
+            .any(|area| areas.contains(area)));
     let hosts = match &sources.hosts {
         Some(path) if wanted => lists::load_file(path)?,
         _ => HostsFile::default(),
@@ -220,7 +234,36 @@ fn gather(
                     bundle.plugins = plugins(dir, &mut notices);
                 }
             }
+            Area::Tunnels => {
+                let mut tunnels = settings.tunnels.clone();
+                if export {
+                    let (list, private) = merge::exported_tunnels(&tunnels.list, &hosts);
+                    tunnels.list = list;
+                    counted(
+                        tr("{count} tunnels use hosts of lists marked “Only on this device” and are left out."),
+                        private,
+                        &mut notices,
+                    );
+                }
+                // Every tunnel left out: the area goes as if there were none (see above).
+                if export && tunnels.list.is_empty() {
+                    tunnels_empty = true;
+                    continue;
+                }
+                let (text, left_out) = crate::tunnels::file::serialize_capped(&tunnels);
+                bundle.texts.insert(*area, text);
+                counted(
+                    tr("{count} tunnels do not fit and are left out."),
+                    left_out,
+                    &mut notices,
+                );
+            }
         }
+    }
+    if tunnels_empty {
+        bundle.texts.remove(&Area::Tunnels);
+        bundle.meta.areas.remove(&Area::Tunnels);
+        bundle.meta.format = bundle::format_for(&bundle.meta.areas);
     }
     Ok(Collected {
         bundle,
@@ -925,6 +968,10 @@ mod tests {
             text: "df -h".into(),
             ..crate::snippets::Snippet::default()
         });
+        settings
+            .tunnels
+            .list
+            .push(crate::tunnels::tests::local("Postgres"));
         Sources {
             settings,
             hosts: None,
@@ -1071,6 +1118,9 @@ mod tests {
         let areas: BTreeSet<Area> = [Area::Rules].into_iter().collect();
         let collected = collect(&areas, &sources, 1).unwrap();
         assert_eq!(collected.bundle.meta.format, 2);
+        let with_tunnels: BTreeSet<Area> = [Area::Rules, Area::Tunnels].into_iter().collect();
+        let collected_both = collect(&with_tunnels, &sources, 1).unwrap();
+        assert_eq!(collected_both.bundle.meta.format, 3);
         let read = crate::rules::file::parse(&collected.bundle.texts[&Area::Rules]).rules;
         assert!(!read.automatic.enabled);
         assert_eq!(read.automatic.allow, ["uptime"]);
@@ -1080,6 +1130,73 @@ mod tests {
         // Without the rules an export stays readable by 0.10.
         let plain = collect(&[Area::Snippets].into_iter().collect(), &sources, 1).unwrap();
         assert_eq!(plain.bundle.meta.format, 1);
+    }
+
+    #[test]
+    fn tunnels_travel_without_private_hosts_in_format_3() {
+        use crate::tunnels::tests::local;
+        let dir = TempDir::new();
+        let hosts = dir.0.join("hosts.toml");
+        fs::write(
+            &hosts,
+            "[[list]]\nname = \"home\"\ndevice_only = true\nhosts = [\"nas\"]\n",
+        )
+        .unwrap();
+        let mut sources = sources();
+        sources.hosts = Some(hosts);
+        let mut private = local("Nas");
+        private.host = "nas".into();
+        sources.settings.tunnels.list = vec![local("Postgres"), private];
+        let areas: BTreeSet<Area> = [Area::Tunnels].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        assert_eq!(collected.bundle.meta.format, 3);
+        let read = crate::tunnels::file::parse(&collected.bundle.texts[&Area::Tunnels]).set;
+        let names: Vec<&str> = read.list.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Postgres"]);
+        assert_eq!(read.list[0], sources.settings.tunnels.list[0]);
+        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
+        assert!(collected.notices[0].starts_with('1'));
+        // An import with "Replace" hands the file's tunnels to the application; the backup
+        // before it keeps both of this device's tunnels.
+        let imported = Imported::from_bundle(collected.bundle);
+        let choices = [(Area::Tunnels, Mode::Replace)].into_iter().collect();
+        let backups = dir.0.join("backups");
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000);
+        let applied = applied.unwrap();
+        let settings = applied.settings.clone().expect("the tunnels");
+        assert_eq!(settings.tunnels.list.len(), 1);
+        assert_eq!(applied.areas, [Area::Tunnels]);
+        assert!(applied.config_copy.is_none());
+        let backup = bundle::read(&fs::read(applied.backup.as_ref().unwrap()).unwrap()).unwrap();
+        assert_eq!(backup.meta.format, 3);
+        let held = Imported::from_bundle(backup).tunnels.expect("the tunnels");
+        assert_eq!(held.list.len(), 2);
+        // Every tunnel left out: no tunnels area, the format older versions read, the notice.
+        let mut nas = local("Nas");
+        nas.host = "admin@nas".into();
+        sources.settings.tunnels.list = vec![nas];
+        let areas: BTreeSet<Area> = [Area::Tunnels, Area::Snippets].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        assert!(!collected.bundle.meta.areas.contains(&Area::Tunnels));
+        assert!(!collected.bundle.texts.contains_key(&Area::Tunnels));
+        assert_eq!(collected.bundle.meta.format, 1);
+        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
+    }
+
+    #[test]
+    fn an_export_without_tunnels_leaves_their_area_out() {
+        let mut sources = sources();
+        sources.settings.tunnels.list.clear();
+        let collected = collect(&all(), &sources, 1).unwrap();
+        assert!(!collected.bundle.meta.areas.contains(&Area::Tunnels));
+        assert!(!collected.bundle.texts.contains_key(&Area::Tunnels));
+        assert_eq!(collected.bundle.meta.format, 2, "readable by 0.11");
+        assert!(collected.notices.is_empty(), "{:?}", collected.notices);
+        // The backup before an import holds the (empty) tunnels it may change.
+        let areas: BTreeSet<Area> = [Area::Tunnels].into_iter().collect();
+        let backup = gather(&areas, &sources, 1, Purpose::Backup).unwrap();
+        assert_eq!(backup.bundle.meta.areas, areas);
+        assert_eq!(backup.bundle.meta.format, 3);
     }
 
     #[test]

@@ -215,6 +215,7 @@ impl State {
 /// kinds are translated, others shown as written).
 fn kind_label(kind: &str) -> String {
     match kind {
+        "Highlights" => tr("Highlights").to_owned(),
         "Added" => tr("Added").to_owned(),
         "Changed" => tr("Changed").to_owned(),
         "Deprecated" => tr("Deprecated").to_owned(),
@@ -582,6 +583,7 @@ mod tests {
         );
         assert_eq!(kind_label("Added"), "Hinzugefügt");
         assert_eq!(kind_label("Fixed"), "Behoben");
+        assert_eq!(kind_label("Highlights"), "Das Wichtigste");
         assert_eq!(kind_label("Custom"), "Custom");
         i18n::set_language(i18n::Lang::En);
         assert_eq!(kind_label("Added"), "Added");

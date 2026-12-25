@@ -8,7 +8,11 @@
 //! got), `/redirect` (302 to another server), `/big` (one byte over the plugin limit), `/binary`
 //! (not UTF-8), `/slow` (answers later than the tests' read timeout), `/status/500`,
 //! `/api/v1/alarms` (the open alarms as the example plugin alarm-feed reads them).
+//!
+//! Files set with [`Server::set_file`] (the plugin repository tests) are served before these
+//! paths: a status with its body; for a 3xx the body is the `Location`.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +38,9 @@ pub enum Leaf {
     Untrusted,
 }
 
+/// Answers by path (`/repo/index.json`): a status and its body (for a 3xx: the `Location`).
+pub type Files = Arc<Mutex<BTreeMap<String, (u16, Vec<u8>)>>>;
+
 /// A request as the server got it (header names in lower case).
 #[derive(Clone, Debug)]
 pub struct Seen {
@@ -47,6 +54,7 @@ pub struct Server {
     port: u16,
     ca: Vec<u8>,
     seen: Arc<Mutex<Vec<Seen>>>,
+    files: Files,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -75,6 +83,11 @@ fn leaf(name: &str, ca_params: CertificateParams, ca_key: &KeyPair) -> (Vec<u8>,
 impl Server {
     /// Starts a server that shows `leaf`.
     pub fn start(leaf_kind: Leaf) -> Server {
+        Server::start_with_files(leaf_kind, Files::default())
+    }
+
+    /// Starts a server that shows `leaf` and serves `files` before its fixed paths.
+    pub fn start_with_files(leaf_kind: Leaf, files: Files) -> Server {
         let (ca_params, ca_key, ca_der) = ca("Patina test CA");
         let (cert, key) = match leaf_kind {
             Leaf::Trusted => leaf("localhost", ca_params, &ca_key),
@@ -104,14 +117,14 @@ impl Server {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
-            let (seen, stop) = (seen.clone(), stop.clone());
+            let (seen, files, stop) = (seen.clone(), files.clone(), stop.clone());
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
                     if let Ok(stream) = stream {
-                        serve(stream, &config, &seen);
+                        serve(stream, &config, &seen, &files);
                     }
                 }
             })
@@ -120,6 +133,7 @@ impl Server {
             port,
             ca: ca_der,
             seen,
+            files,
             stop,
             thread: Some(thread),
         }
@@ -138,6 +152,14 @@ impl Server {
     pub fn seen(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
+
+    /// Serves `body` with `status` at `path` from now on (for a 3xx, `body` is the `Location`).
+    pub fn set_file(&self, path: &str, status: u16, body: Vec<u8>) {
+        self.files
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), (status, body));
+    }
 }
 
 impl Drop for Server {
@@ -152,7 +174,12 @@ impl Drop for Server {
 }
 
 /// One connection: the TLS handshake, one request, one answer.
-fn serve(stream: TcpStream, config: &Arc<rustls::ServerConfig>, seen: &Mutex<Vec<Seen>>) {
+fn serve(
+    stream: TcpStream,
+    config: &Arc<rustls::ServerConfig>,
+    seen: &Mutex<Vec<Seen>>,
+    files: &Files,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(connection) = rustls::ServerConnection::new(config.clone()) else {
@@ -194,7 +221,52 @@ fn serve(stream: TcpStream, config: &Arc<rustls::ServerConfig>, seen: &Mutex<Vec
         body: body.clone(),
     });
     let route = path.split('?').next().unwrap_or_default();
-    let (status, extra, answer): (&str, &str, Vec<u8>) = match route {
+    let file = files.lock().unwrap().get(route).cloned();
+    let (status, extra, answer) = match file {
+        Some((code, body)) => file_answer(code, body),
+        None => {
+            let (status, extra, answer) = route_answer(route, body, auth);
+            (status.to_owned(), extra.to_owned(), answer)
+        }
+    };
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
+        answer.len()
+    );
+    let _ = tls.write_all(response.as_bytes());
+    let _ = tls.write_all(&answer);
+    tls.conn.send_close_notify();
+    let _ = tls.flush();
+}
+
+/// The answer for a file set with [`Server::set_file`]: status line, extra headers, body.
+fn file_answer(code: u16, body: Vec<u8>) -> (String, String, Vec<u8>) {
+    let reason = match code {
+        200 => "OK",
+        301 => "Moved Permanently",
+        302 => "Found",
+        404 => "Not Found",
+        _ => "Status",
+    };
+    if (300..400).contains(&code) {
+        let location = String::from_utf8_lossy(&body).into_owned();
+        (
+            format!("{code} {reason}"),
+            format!("Location: {location}\r\n"),
+            Vec::new(),
+        )
+    } else {
+        (
+            format!("{code} {reason}"),
+            "Content-Type: application/octet-stream\r\n".to_owned(),
+            body,
+        )
+    }
+}
+
+/// The answer of a fixed path: status line, extra headers, body.
+fn route_answer(route: &str, body: Vec<u8>, auth: String) -> (&'static str, &'static str, Vec<u8>) {
+    match route {
         "/ok" => (
             "200 OK",
             "Content-Type: application/json\r\n",
@@ -229,15 +301,7 @@ fn serve(stream: TcpStream, config: &Arc<rustls::ServerConfig>, seen: &Mutex<Vec
             br#"{"alarms":[{"host":"cam-7.example.org"},{"host":"db-1.example.org"}]}"#.to_vec(),
         ),
         _ => ("404 Not Found", "", Vec::new()),
-    };
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n",
-        answer.len()
-    );
-    let _ = tls.write_all(response.as_bytes());
-    let _ = tls.write_all(&answer);
-    tls.conn.send_close_notify();
-    let _ = tls.flush();
+    }
 }
 
 /// The request line and headers, up to the empty line.

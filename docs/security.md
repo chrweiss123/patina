@@ -1,0 +1,81 @@
+# Security
+
+- OSC 52 (clipboard access by programs) is disabled.
+- Window titles from escape sequences are taken as plain text and truncated.
+- Pasted text loses escape and other control characters (all but tab, line
+  feed and carriage return), with or without bracketed paste.
+- Links open only if they are `http` or `https`, and without a shell. Links sent by programs show their
+  real target on hover and need a confirmation if the text pretends another address, or if the
+  text is too long (or cut) to be checked.
+- Clickable host names (an [extra](extras.md), off by default) only fill in the
+  quick connect; nothing connects without Enter.
+- The socket of the running Patina (see
+  [One Patina, dropdown window](windows.md#one-patina-dropdown-window)) accepts only your
+  own user and only two requests: open a window, show or hide the dropdown.
+- Network only for the update check (HTTPS, GitHub only, signed packages),
+  for plugin repositories (HTTPS, signed lists; only when you press Fetch or
+  Check, install or update from one, or turn on the daily check), for requests
+  of plugins to servers you approved one by one (HTTPS only, see
+  [Plugins](plugins.md)) and for the SSH connections and tunnels you start; no
+  telemetry. Patina never sends screen contents
+  anywhere by itself; a plugin with screen reading and network access could,
+  which is why it is marked as powerful.
+- The configuration, session, host list and history files have mode 600 in
+  directories with mode 700 and are written atomically. They are read
+  defensively (size limits, no code is ever executed from them).
+- Recording output is started only by you, per pane, and writes private files
+  (mode 600) that never overwrite or follow links; the log can contain
+  sensitive data (see [Recording output](recording.md)).
+- Desktop notifications are off by default. When switched on, they send the
+  program name, exit code and duration of a finished command (never arguments or
+  output) to `notify-send`, started without a shell, and only for local panes
+  (see [Notifications](notifications.md)).
+- Profiles never go through a shell, expand nothing and refuse environment
+  variables that load code or disturb the shell integration; they are stored
+  in plain text, so keep secrets out of them (see [Profiles](profiles.md)).
+- Snippets are text you wrote; they take the path of a paste (broadcast
+  question, live host guard, bracketed paste), a typed value can never add a
+  line break or control character, they are stored in plain text (keep
+  secrets out) and never logged (see [Snippets](snippets.md)).
+- Images (kitty graphics, Sixel; see [Images](images.md)) are decoded within
+  fixed limits on size and memory, only from data sent in the output (never
+  from a file or shared memory), and are off for ssh panes (tmux and screen
+  count as ssh) unless you turn them on. Answers to programs are fixed texts
+  with numbers.
+- The performance meter (off by default, see
+  [Performance meter](performance-meter.md)) reads only `/proc` and `/sys` of
+  this computer, starts no program and uses no network; only NVIDIA GPU
+  values load the driver's library `libnvidia-ml.so.1`.
+- The prompt's `user@host` (see [user@host in the prompt](user-host.md))
+  is read from the screen text only; it colours the text and the header label;
+  nothing in the output triggers anything (a click on the label only copies the
+  host name, never through OSC 52).
+- Rules (see [Rules](rules.md)) are made by you or accepted by you from a
+  plugin's suggestion. Output alone never sends anything: a suggested command
+  waits in the command line, a run asks first, and only a command from your
+  allow list, without placeholders, runs without asking (never on a live host
+  or into a broadcast; Ctrl+Shift+Z pauses it). Values from the output are
+  quoted for the shell and refused where quoting would not protect them.
+- Plugins (see [Plugins](plugins.md)) run as WebAssembly without any access of
+  their own (no files, network or programs); Patina makes HTTPS requests for
+  them only to servers you approved, and only with the rights you grant;
+  text they type into live panes or several panes needs your confirmation.
+  `patina --no-plugins` starts without them.
+- Plugin repositories (see [Plugin repositories](plugins.md#plugin-repositories))
+  are contacted only when you ask (Fetch, Check, install, update, or the daily
+  check, which is off by default). Their key is pinned when you add one (the
+  official repository is signed with Patina's release key), every list must be
+  signed with it and may not be older than the last one, and every plugin file
+  must match the list's size and checksum and be signed. Nothing is installed
+  without your review.
+- SSH tunnels (see [SSH tunnels](tunnels.md)) start only on your click, never
+  by themselves, and stop when Patina quits. `ssh` is started directly (never
+  through a shell) with checked values and the host after `--`; passwords and
+  keys stay with ssh.
+- Hosts: `ssh` and `tsh` run as separate programs, started directly (never
+  through a shell) with `--` before the host. Host and user names are checked
+  strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
+  passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
+  installed and logged in, with a time limit.
+
+To report a vulnerability, see [`SECURITY.md`](../SECURITY.md).

@@ -281,6 +281,8 @@ pub enum Scope {
     GroupConfirm,
     /// The overview of failed connections.
     Failures,
+    /// The list of SSH tunnels.
+    Tunnels,
 }
 
 /// What a control sends when it is activated or adjusted.

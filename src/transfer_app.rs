@@ -434,7 +434,10 @@ mod tests {
         assert!(page(&app).may_export());
         assert!(file.exists() && !dir.0.join("other.patina-export").exists());
         let read = crate::transfer::bundle::read(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(read.meta.areas.len(), Area::ALL.len());
+        // There are no tunnels here: their area is left out, in the format 0.11 reads.
+        assert_eq!(read.meta.areas.len(), Area::ALL.len() - 1);
+        assert!(!read.meta.areas.contains(&Area::Tunnels));
+        assert_eq!(read.meta.format, 2);
         // A failure shows on the page.
         let _ = app.update(Message::Transfer(Msg::Exported(Arc::new(Err(
             "no room".into()
@@ -692,6 +695,11 @@ mod tests {
                 .and_then(|info| info.imported)
                 .map(|from| from.waiting),
             Some(0)
+        );
+        // It is installed as imported.
+        assert_eq!(
+            app.plugins.review.as_ref().map(|review| &review.origin),
+            Some(&install::Origin::Import)
         );
         // Unsigned: nothing is installed before the box is ticked and "Install" pressed.
         assert!(!plugin_page(&app).may_install());

@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "name": "Patina examples",
+  "generated": 1767225600,
+  "plugins": [
+    {
+      "name": "alarm-feed",
+      "version": "0.2.0",
+      "title": "Alarm feed",
+      "description": "Fetches the open alarms from alarms.example.com every minute.",
+      "author": "Patina examples",
+      "api": 2,
+      "rights": [
+        "network",
+        "channel.publish",
+        "status"
+      ],
+      "network": [
+        "alarms.example.com"
+      ],
+      "min_patina": "0.12.0",
+      "file": "files/alarm-feed-0.2.0.patina-plugin",
+      "size": 48213,
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "key": "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91",
+      "title_de": "Alarm-Feed",
+      "description_de": "Holt jede Minute die offenen Alarme von alarms.example.com."
+    },
+    {
+      "name": "hosts-list",
+      "version": "0.2.0",
+      "title": "Hosts list",
+      "description": "The hosts-list example.",
+      "author": "Patina examples",
+      "api": 2,
+      "rights": [
+        "hosts"
+      ],
+      "network": [],
+      "min_patina": "0.12.0",
+      "file": "files/hosts-list-0.2.0.patina-plugin",
+      "size": 48213,
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "key": "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+    },
+    {
+      "name": "send-selection",
+      "version": "0.1.0",
+      "title": "Send selection",
+      "description": "The send-selection example.",
+      "author": "Patina examples",
+      "api": 2,
+      "rights": [
+        "pane.send"
+      ],
+      "network": [],
+      "min_patina": "0.12.0",
+      "file": "files/send-selection-0.1.0.patina-plugin",
+      "size": 48213,
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "key": "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+    },
+    {
+      "name": "alarm-hint",
+      "version": "0.1.0",
+      "title": "Alarm hint",
+      "description": "The alarm-hint example.",
+      "author": "Patina examples",
+      "api": 2,
+      "rights": [
+        "channel.read"
+      ],
+      "network": [],
+      "min_patina": "0.12.0",
+      "file": "files/alarm-hint-0.1.0.patina-plugin",
+      "size": 48213,
+      "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+      "key": "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+    }
+  ]
+}

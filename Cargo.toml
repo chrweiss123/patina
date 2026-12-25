@@ -1,6 +1,6 @@
 [package]
 name = "patina"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 # The oldest Rust that builds Patina with this Cargo.lock (ordered-float needs 1.90); CI uses
 # the pinned RUST_TOOLCHAIN in .github/workflows/ci.yml.
@@ -44,6 +44,9 @@ regex-automata = "0.4.19"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 minisign-verify = "0.3.2"
+# SHA-256 of plugin files in plugin repositories (plugin/repo.rs); already in the tree through
+# rustls, the same version. Tests also make minisign-compatible Ed25519 signatures with it.
+ring = { version = "0.17.14", default-features = false }
 serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"

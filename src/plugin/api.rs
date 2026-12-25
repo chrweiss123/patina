@@ -8,7 +8,9 @@
 //! instead (`{"fetch":[…],"state":…}`, [`parse_fetch`]), which Patina checks and makes, and the
 //! plugin gets the responses in a `fetched` call. An API 2 plugin also gets the data channels it
 //! may read (`channels`, in every request but `fetched`), and the answer to a `status` or
-//! `refresh` call may publish to its own channels.
+//! `refresh` call may publish to its own channels. A plugin with settings fields gets their values
+//! in every request (`settings`, never a secret field), and a request may carry the token of a
+//! secret field (`"secret": "<key>"`).
 //!
 //! Answers are checked here, before anything reaches the app: hosts must be valid ssh targets,
 //! snippets get the same limits as the user's own (and never press Enter), text to send has no
@@ -21,7 +23,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::channels::{self, Channels};
-use super::net::{self, FetchError, RawRequest};
+use super::net::{self, FetchError, RawRequest, SecretRef};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr, Lang};
 use crate::snippet_scope::Scope;
@@ -46,6 +48,9 @@ pub const MAX_OUTPUT: usize = 256 << 10;
 /// The largest request that is sent (`plugin_rt::MAX_INPUT`): two screen-sized texts, or two
 /// response bodies with the state of a fetch exchange.
 pub const MAX_INPUT: usize = 256 << 10;
+
+/// The values of a plugin's settings fields as its requests carry them (`settings::to_json`).
+pub type SettingsJson = serde_json::Map<String, serde_json::Value>;
 
 /// What the active pane shows, for a command of a plugin allowed to read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,6 +223,8 @@ struct Request<'a> {
     channels: Option<BTreeMap<&'a str, ChannelJson<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rule_event: Option<RuleEventJson<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<&'a SettingsJson>,
 }
 
 /// A [`RuleEvent`] as the plugin reads it.
@@ -296,13 +303,29 @@ struct PaneInfo<'a> {
 }
 
 /// The request for `call` to a plugin of manifest API `api`, as JSON.
+#[cfg(test)]
 pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
     request_json_with(call, api, lang, &Channels::new())
 }
 
 /// [`request_json`] with the data `channels` the plugin may read (only API 2 plugins get them,
 /// and never in a `fetched` call).
+#[cfg(test)]
 pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels) -> Vec<u8> {
+    request_json_full(call, api, lang, channels, None)
+}
+
+/// The request for `call` to a plugin of manifest API `api`, as JSON, with the data `channels`
+/// the plugin may read (only API 2 plugins get them, and never in a `fetched` call) and the
+/// values of the plugin's settings fields (API 2 only, in every
+/// request; left out when there are none).
+pub fn request_json_full(
+    call: &Call,
+    api: u32,
+    lang: Lang,
+    channels: &Channels,
+    settings: Option<&SettingsJson>,
+) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
         Call::Fetched { command, .. } => (command.as_deref(), None),
@@ -374,21 +397,43 @@ pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels)
             }),
             _ => None,
         },
+        settings: settings.filter(|values| api >= 2 && !values.is_empty()),
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
 
-/// [`request_json_with`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
-/// channel is left out (the screen of a command goes first); once no channel is left, the longer
-/// of a command's selection and screen is cut to half (escaping in JSON can double a text).
+/// [`request_fitted_with`] without settings fields.
+#[cfg(test)]
 pub fn request_fitted(call: &Call, api: u32, lang: Lang, channels: Channels) -> Vec<u8> {
-    fit(call, api, lang, channels, MAX_INPUT)
+    request_fitted_with(call, api, lang, channels, None)
 }
 
-fn fit(call: &Call, api: u32, lang: Lang, mut channels: Channels, limit: usize) -> Vec<u8> {
+/// [`request_json_full`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
+/// channel is left out (the screen of a command goes first); once no channel is left, the longer
+/// of a command's selection and screen is cut to half (escaping in JSON can double a text). The
+/// values of the settings fields are never left out (they are at most
+/// `settings::MAX_SETTINGS_JSON` bytes).
+pub fn request_fitted_with(
+    call: &Call,
+    api: u32,
+    lang: Lang,
+    channels: Channels,
+    settings: Option<&SettingsJson>,
+) -> Vec<u8> {
+    fit(call, api, lang, channels, settings, MAX_INPUT)
+}
+
+fn fit(
+    call: &Call,
+    api: u32,
+    lang: Lang,
+    mut channels: Channels,
+    settings: Option<&SettingsJson>,
+    limit: usize,
+) -> Vec<u8> {
     let mut call = std::borrow::Cow::Borrowed(call);
     loop {
-        let request = request_json_with(&call, api, lang, &channels);
+        let request = request_json_full(&call, api, lang, &channels, settings);
         if request.len() <= limit {
             return request;
         }
@@ -551,7 +596,18 @@ struct RawFetch {
     #[serde(default)]
     body: Option<String>,
     #[serde(default)]
-    secret: bool,
+    secret: RawSecret,
+}
+
+/// `secret` of a request: `true` (the `[secret]` token), `false`, or the key of a secret
+/// settings field.
+#[derive(Deserialize, Default)]
+#[serde(untagged)]
+enum RawSecret {
+    #[default]
+    Absent,
+    Flag(bool),
+    Field(String),
 }
 
 /// An answer that asks Patina for requests (API 2): what to fetch, and what the plugin gets back
@@ -596,13 +652,24 @@ pub fn parse_fetch(bytes: &[u8]) -> Result<Option<Fetch>, OutputError> {
         if !super::valid_name(&entry.id) || requests.iter().any(|known| known.id == entry.id) {
             return Err(invalid("every request needs its own id"));
         }
+        // Which secret field it is (and whether the plugin has it) is `net::plan`'s part.
+        let secret = match entry.secret {
+            RawSecret::Absent | RawSecret::Flag(false) => SecretRef::None,
+            RawSecret::Flag(true) => SecretRef::Main,
+            RawSecret::Field(key) if super::valid_name(&key) => SecretRef::Setting(key),
+            RawSecret::Field(_) => {
+                return Err(invalid(
+                    "secret is true, false or the key of a secret settings field",
+                ))
+            }
+        };
         requests.push(RawRequest {
             id: entry.id,
             method: entry.method,
             url: entry.url,
             headers: entry.headers.into_iter().collect(),
             body: entry.body,
-            secret: entry.secret,
+            secret,
         });
     }
     let state = match raw.state {
@@ -1197,6 +1264,50 @@ mod tests {
     }
 
     #[test]
+    fn settings_go_into_every_request_of_an_api_2_plugin() {
+        let settings: SettingsJson = serde_json::json!({"path": "/x", "count": 2, "on": true,
+            "hosts": ["a", "b"]})
+        .as_object()
+        .unwrap()
+        .clone();
+        let json = |call: &Call, api: u32, settings: Option<&SettingsJson>| -> serde_json::Value {
+            serde_json::from_slice(&request_json_full(
+                call,
+                api,
+                Lang::En,
+                &Channels::new(),
+                settings,
+            ))
+            .unwrap()
+        };
+        let fetched = Call::Fetched {
+            origin: FetchFor::Refresh,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        for call in [Call::Status, Call::Refresh, Call::Hosts, fetched] {
+            assert_eq!(json(&call, 2, Some(&settings))["settings"]["count"], 2);
+            assert!(json(&call, 2, None).get("settings").is_none());
+            assert!(json(&call, 1, Some(&settings)).get("settings").is_none());
+        }
+        let empty = SettingsJson::new();
+        assert!(json(&Call::Status, 2, Some(&empty))
+            .get("settings")
+            .is_none());
+        // Fitting never drops them.
+        let fitted: serde_json::Value = serde_json::from_slice(&request_fitted_with(
+            &Call::Status,
+            2,
+            Lang::En,
+            Channels::new(),
+            Some(&settings),
+        ))
+        .unwrap();
+        assert_eq!(fitted["settings"]["hosts"][1], "b");
+    }
+
+    #[test]
     fn fetch_answers_are_read_and_checked() {
         let answer = r#"{"fetch":[
             {"id":"alarms","url":"https://alarms.example.com/a?x=1",
@@ -1213,11 +1324,19 @@ mod tests {
                 url: "https://alarms.example.com/a?x=1".into(),
                 headers: vec![("Accept".into(), "application/json".into())],
                 body: None,
-                secret: true,
+                secret: SecretRef::Main,
             }
         );
         assert_eq!(fetch.requests[1].method.as_deref(), Some("post"));
-        assert_eq!(fetch.requests[1].body.as_deref(), Some("{}"));
+        assert_eq!(fetch.requests[1].secret, SecretRef::None);
+        let field = r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":"ticket-token"},
+            {"id":"b","url":"https://a.example/","secret":false}]}"#;
+        let fetch = parse_fetch(field.as_bytes()).unwrap().unwrap();
+        assert_eq!(
+            fetch.requests[0].secret,
+            SecretRef::Setting("ticket-token".into())
+        );
+        assert_eq!(fetch.requests[1].secret, SecretRef::None);
         // Ordinary answers (and what parse_output refuses anyway) ask for nothing.
         for plain in [
             r#"{"actions":[]}"#,
@@ -1246,7 +1365,8 @@ mod tests {
             r#"{"fetch":[{"id":"Not A Name","url":"https://a.example/"}]}"#.to_owned(),
             r#"{"fetch":[{"id":"a"}]}"#.to_owned(),
             r#"{"fetch":[{"id":"a","url":"https://a.example/","headers":{"x-a":1}}]}"#.to_owned(),
-            r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":"yes"}]}"#.to_owned(),
+            r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":"Yes!"}]}"#.to_owned(),
+            r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":5}]}"#.to_owned(),
             format!(r#"{{"fetch":[{request}],"state":7}}"#),
             long_state,
         ] {
@@ -1424,11 +1544,18 @@ mod tests {
         );
         list.insert("a.small".into(), channel(serde_json::json!(1), 1));
         let all = request_json_with(&Call::Status, 2, Lang::En, &list);
-        let fitted = fit(&Call::Status, 2, Lang::En, list.clone(), all.len() - 1);
+        let fitted = fit(
+            &Call::Status,
+            2,
+            Lang::En,
+            list.clone(),
+            None,
+            all.len() - 1,
+        );
         let json: serde_json::Value = serde_json::from_slice(&fitted).unwrap();
         assert!(json["channels"].get("a.big").is_none());
         assert!(json["channels"].get("a.small").is_some());
-        let bare = fit(&Call::Status, 2, Lang::En, list.clone(), 10);
+        let bare = fit(&Call::Status, 2, Lang::En, list.clone(), None, 10);
         assert_eq!(
             bare,
             request_json(&Call::Status, 2, Lang::En),
@@ -1459,7 +1586,7 @@ mod tests {
         assert_eq!(screen, "\\".repeat(MAX_SCREEN));
         assert_eq!(selection, "\"".repeat(MAX_SCREEN / 2));
         // With nothing left to cut, the loop ends.
-        let bare = fit(&call, 1, Lang::En, Channels::new(), 10);
+        let bare = fit(&call, 1, Lang::En, Channels::new(), None, 10);
         let json: serde_json::Value = serde_json::from_slice(&bare).unwrap();
         assert_eq!(json["screen"], "");
         assert_eq!(json["selection"], "");

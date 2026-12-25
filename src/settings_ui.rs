@@ -43,12 +43,13 @@ use crate::settings_rules;
 use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
+use crate::settings_tunnels;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 use crate::update_check::ManualCheck;
 
 /// Id of the scrollable around a page.
-const PAGE_SCROLL: &str = "settings-page";
+pub(crate) const PAGE_SCROLL: &str = "settings-page";
 /// The category list, which scrolls in a low window or at a large interface size.
 const SIDEBAR_SCROLL: &str = "settings-sidebar";
 
@@ -74,6 +75,7 @@ pub enum Category {
     Snippets,
     Layouts,
     Hosts,
+    Tunnels,
     Extras,
     Keys,
     Rules,
@@ -84,7 +86,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 14] = [
+    pub const ALL: [Category; 15] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -93,6 +95,7 @@ impl Category {
         Category::Snippets,
         Category::Layouts,
         Category::Hosts,
+        Category::Tunnels,
         Category::Extras,
         Category::Keys,
         Category::Rules,
@@ -112,6 +115,7 @@ impl Category {
             Category::Snippets => "Snippets",
             Category::Layouts => "Layouts",
             Category::Hosts => "Hosts & Broadcast",
+            Category::Tunnels => "Tunnels",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
@@ -137,6 +141,7 @@ impl Category {
             Category::Snippets => Glyph::Snippet,
             Category::Layouts => Glyph::SplitBeside,
             Category::Hosts => Glyph::Server,
+            Category::Tunnels => Glyph::Tunnel,
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
@@ -327,6 +332,8 @@ pub enum Message {
     Keys(settings_keys::Msg),
     /// A message of the "Hosts & Broadcast" page.
     Hosts(settings_hosts::Msg),
+    /// A message of the "Tunnels" page.
+    Tunnels(settings_tunnels::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -397,6 +404,8 @@ pub struct State {
     pub keys: settings_keys::State,
     /// State of the "Hosts & Broadcast" page (text being edited, host lists, history).
     pub hosts: settings_hosts::State,
+    /// State of the "Tunnels" page (the selected tunnel, text being edited).
+    pub tunnels: settings_tunnels::State,
     /// State of the "Profiles" page (the selected profile, text being edited).
     pub profiles: settings_profiles::State,
     /// State of the "Snippets" page (the selected snippet, text being edited).
@@ -436,6 +445,7 @@ impl State {
             env: settings_pages::Environment::read(),
             keys: settings_keys::State::default(),
             hosts,
+            tunnels: settings_tunnels::State::new(),
             profiles: settings_profiles::State::new(),
             snippets: settings_snippets::State::new(),
             layouts: settings_layouts::State::new(),
@@ -467,6 +477,7 @@ impl State {
         step(&mut out, current, |s| self.profiles.flush(s));
         step(&mut out, current, |s| self.snippets.flush(s));
         step(&mut out, current, |s| self.layouts.flush(s));
+        step(&mut out, current, |s| self.tunnels.flush(s));
         step(&mut out, current, |s| self.meter.flush(s));
         step(&mut out, current, |s| self.extras.flush(s));
         step(&mut out, current, |s| self.commit_ui_scale(s));
@@ -549,6 +560,7 @@ impl State {
                         Category::Profiles => self.profiles.open(base),
                         Category::Snippets => self.snippets.open(base),
                         Category::Layouts => self.layouts.open(base),
+                        Category::Tunnels => self.tunnels.open(base),
                         Category::Meter => self.meter.open(base),
                         Category::Extras => self.extras.open(),
                         Category::Rules => self.rules.open(base),
@@ -595,6 +607,15 @@ impl State {
                 let count = applied.as_ref().unwrap_or(current).layouts.list.len();
                 if (self.layouts.selected, count) != before {
                     self.reveal = self.layouts.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::Tunnels(msg) => {
+                let before = (self.tunnels.selected, current.tunnels.list.len());
+                let applied = self.tunnels.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).tunnels.list.len();
+                if (self.tunnels.selected, count) != before {
+                    self.reveal = self.tunnels.reveal(count);
                 }
                 applied.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -676,6 +697,7 @@ impl State {
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
         self.layouts.settings_reloaded(settings);
+        self.tunnels.settings_reloaded(settings);
         self.meter.settings_reloaded(settings);
         self.extras.settings_reloaded();
         self.rules.settings_reloaded(settings);
@@ -693,6 +715,7 @@ impl State {
             self.profiles.subscription().map(Message::Profiles),
             self.snippets.subscription().map(Message::Snippets),
             self.layouts.subscription().map(Message::Layouts),
+            self.tunnels.subscription().map(Message::Tunnels),
             self.meter.subscription().map(Message::Meter),
             self.extras.subscription().map(Message::Extras),
         ])
@@ -819,6 +842,7 @@ impl State {
                 .spacing(dim::space_xxl())
                 .width(Length::Fill)
                 .into(),
+                Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
                 Category::Extras => settings_extras::view(&self.extras, settings),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
                 Category::Rules => settings_rules::view(&self.rules, settings),
@@ -2231,6 +2255,7 @@ mod tests {
                 "Snippets",
                 "Layouts",
                 "Hosts & Broadcast",
+                "Tunnels",
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",

@@ -1,0 +1,7 @@
+[tunnels]
+enabled = true
+allowed_kinds = ["local", "socks"]
+loopback_only = true
+
+[updates]
+mode = "notice"

@@ -39,6 +39,8 @@ mod de_palette;
 mod de_panes;
 mod de_picker;
 mod de_plugin_net;
+mod de_plugin_repos;
+mod de_plugin_ui;
 mod de_plugins;
 mod de_policy;
 mod de_polish;
@@ -53,11 +55,12 @@ mod de_tabs;
 mod de_terminal;
 mod de_tips;
 mod de_transfer;
+mod de_tunnels;
 mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 46] = [
+const TABLES: [&[(&str, &str)]; 49] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -99,11 +102,14 @@ const TABLES: [&[(&str, &str)]; 46] = [
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
     de_plugin_net::ENTRIES,
+    de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
     de_polish::ENTRIES,
     de_policy::ENTRIES,
     de_rules::ENTRIES,
     de_rule_editor::ENTRIES,
+    de_plugin_ui::ENTRIES,
+    de_tunnels::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,6 +509,12 @@ pub(crate) mod tests {
             include_str!("settings_extras.rs"),
             include_str!("settings_plugins.rs"),
             include_str!("plugin_app.rs"),
+            include_str!("settings_plugins/form.rs"),
+            include_str!("settings_plugins/tiles.rs"),
+            include_str!("settings_plugins/repos.rs"),
+            include_str!("plugin_app/repos.rs"),
+            include_str!("plugin/settings.rs"),
+            include_str!("plugin/mod.rs"),
             include_str!("hostcopy.rs"),
             include_str!("broadcast_menu.rs"),
             include_str!("compare_card.rs"),

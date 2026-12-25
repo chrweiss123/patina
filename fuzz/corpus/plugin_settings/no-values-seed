@@ -1,0 +1,25 @@
+[[setting]]
+key = "path"
+type = "text"
+label = "Path"
+label_de = "Pfad"
+description = "Where the list is."
+default = "/api/v1/alarms"
+required = true
+max_length = 100
+pattern = "/[A-Za-z0-9/_.-]*"
+
+[[setting]]
+key = "min-count"
+type = "number"
+label = "At least"
+min = 0
+max = 1000
+default = 1
+
+[[setting]]
+key = "show-zero"
+type = "switch"
+label = "Show zero"
+default = true
+

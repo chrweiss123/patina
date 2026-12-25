@@ -532,6 +532,32 @@ impl Layout {
         }
     }
 
+    /// Like [`Layout::from_node`], without the leaves `skip` names: a split with one side left
+    /// out becomes its other side. `None` when every leaf is left out.
+    pub fn from_node_except(
+        node: &pane_grid::Node,
+        skip: &dyn Fn(pane_grid::Pane) -> bool,
+        leaf: &dyn Fn(pane_grid::Pane) -> PaneSnap,
+    ) -> Option<Self> {
+        match node {
+            pane_grid::Node::Split {
+                axis, ratio, a, b, ..
+            } => match (
+                Self::from_node_except(a, skip, leaf),
+                Self::from_node_except(b, skip, leaf),
+            ) {
+                (Some(a), Some(b)) => Some(Self::Split {
+                    axis: (*axis).into(),
+                    ratio: *ratio,
+                    a: Box::new(a),
+                    b: Box::new(b),
+                }),
+                (one, None) | (None, one) => one,
+            },
+            pane_grid::Node::Pane(pane) => (!skip(*pane)).then(|| leaf(*pane).into()),
+        }
+    }
+
     /// The data of a leaf (a split has none: the default).
     pub(crate) fn pane(&self) -> PaneSnap {
         match self {
@@ -1143,6 +1169,58 @@ mod tests {
         // Leaves are numbered in snapshot order.
         let order: Vec<i32> = handles.iter().map(|h| state.get(*h).unwrap().0).collect();
         assert_eq!(order, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn leaves_left_out_collapse_their_split() {
+        let layout = split(
+            SplitAxis::Vertical,
+            0.5,
+            pane("/a", None),
+            split(
+                SplitAxis::Horizontal,
+                0.7,
+                pane("/b", None),
+                pane("/c", None),
+            ),
+        );
+        let state = pane_grid::State::with_configuration(
+            layout.to_configuration(&mut |leaf| Some(leaf)).unwrap(),
+        );
+        let grid = &state;
+        let leaf = |handle: pane_grid::Pane| grid.get(handle).unwrap().clone();
+        let named = |cwd: &'static str| {
+            move |handle: pane_grid::Pane| grid.get(handle).unwrap().cwd.as_deref() == Some(cwd)
+        };
+        // Nothing left out: as `from_node`.
+        assert_eq!(
+            Layout::from_node_except(state.layout(), &|_| false, &leaf),
+            Some(Layout::from_node(state.layout(), &leaf))
+        );
+        // "/c" left out: its split becomes "/b".
+        assert_eq!(
+            Layout::from_node_except(state.layout(), &named("/c"), &leaf),
+            Some(split(
+                SplitAxis::Vertical,
+                0.5,
+                pane("/a", None),
+                pane("/b", None)
+            ))
+        );
+        // "/a" left out: the other side as it is.
+        assert_eq!(
+            Layout::from_node_except(state.layout(), &named("/a"), &leaf),
+            Some(split(
+                SplitAxis::Horizontal,
+                0.7,
+                pane("/b", None),
+                pane("/c", None)
+            ))
+        );
+        assert_eq!(
+            Layout::from_node_except(state.layout(), &|_| true, &leaf),
+            None
+        );
     }
 
     #[test]

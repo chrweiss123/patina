@@ -88,7 +88,7 @@ impl Net {
 }
 
 /// The CA certificates of the first bundle that holds any (`None`: no bundle found).
-fn system_roots() -> Option<RootCerts> {
+pub(crate) fn system_roots() -> Option<RootCerts> {
     CA_BUNDLES.iter().find_map(|path| {
         let pem = read_bundle(path)?;
         let certs: Vec<Certificate<'static>> = ureq::tls::parse_pem(&pem)
@@ -238,7 +238,7 @@ mod tests {
             headers: vec![("Accept".into(), "application/json".into())],
             ..RawRequest::default()
         };
-        net::plan(&approved, &request, None).unwrap()
+        net::plan(&approved, &request, &[]).unwrap()
     }
 
     fn fetch(server: &Server, path: &str) -> Result<Fetched, FetchError> {
@@ -334,7 +334,7 @@ mod tests {
             url: format!("https://localhost:{port}/"),
             ..RawRequest::default()
         };
-        let plan = net::plan(&approved, &request, None).unwrap();
+        let plan = net::plan(&approved, &request, &[]).unwrap();
         let net = Net::for_tests(server.ca(), SHORT);
         assert_eq!(
             net.fetch(&plan, None, SHORT.total),
@@ -389,7 +389,8 @@ mod tests {
             budget: net::EXCHANGE_BUDGET,
             cancel: Arc::new(AtomicBool::new(false)),
             limiter: Arc::new(Mutex::new(RateLimit::network())),
-            secret: None,
+            secrets: Vec::new(),
+            settings: None,
         }
     }
 
@@ -435,12 +436,16 @@ mod tests {
             )
             .unwrap();
         let mut job = job(&server);
-        job.secret = Some(Secret {
-            header: "Authorization".into(),
-            prefix: "Bearer ".into(),
-            hosts: vec![host(&server)],
-            key: "unsigned".into(),
-        });
+        job.secrets = vec![(
+            crate::plugin::net::SecretRef::Main,
+            Secret {
+                header: "Authorization".into(),
+                prefix: "Bearer ".into(),
+                hosts: vec![host(&server)],
+                key: "unsigned".into(),
+                slot: "alarm-feed".into(),
+            },
+        )];
         let net = Net::for_tests(server.ca(), SHORT);
         let ran = exchange::execute(job, &plugin, Some(&net), Some(&store), None);
         assert!(ran.result.is_ok() && ran.notes.is_empty());
