@@ -34,6 +34,7 @@ mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_links;
+mod de_menu_settings;
 mod de_meter;
 mod de_notice;
 mod de_palette;
@@ -61,7 +62,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 50] = [
+const TABLES: [&[(&str, &str)]; 51] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -108,6 +109,7 @@ const TABLES: [&[(&str, &str)]; 50] = [
     de_polish::ENTRIES,
     de_policy::ENTRIES,
     de_rules::ENTRIES,
+    de_menu_settings::ENTRIES,
     de_rule_editor::ENTRIES,
     de_plugin_ui::ENTRIES,
     de_tunnels::ENTRIES,

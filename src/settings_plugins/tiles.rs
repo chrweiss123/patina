@@ -12,14 +12,14 @@ use iced::widget::{button, column, container, row, space, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use super::{
-    action_button, allowed_rights, msg, powerful_pill, state_hints, state_pill, tick, Msg, Row,
-    Source, State,
+    action_button, allowed_rights, msg, powerful_pill, state_hints, state_pill, Msg, Row, Source,
+    State,
 };
 use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
-use crate::settings_pages::{error_hint, locked_switch, muted, section, switch_with};
+use crate::settings_pages::{error_hint, locked_switch, muted, section, switch_with, tick};
 use crate::settings_ui::Message;
 use crate::theme::{self, dim, ButtonKind, PillKind};
 

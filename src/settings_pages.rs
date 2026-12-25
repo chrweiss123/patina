@@ -199,6 +199,44 @@ pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
     )
 }
 
+/// A tick box with its label; pressing it (or Space/Enter on it) flips it.
+pub(crate) fn tick<'a>(
+    label: &str,
+    on: bool,
+    message: impl Fn(bool) -> Message,
+) -> Element<'a, Message> {
+    let flipped = message(!on);
+    let content = row![
+        overlay::checkbox_mark(on),
+        text(label.to_owned()).size(dim::font_ui())
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(content)
+        .on_press(flipped.clone())
+        .padding([dim::space_xs(), dim::space_xs()])
+        .style(overlay::row_style(false, radius));
+    focus::control(item, Spec::press(Some(flipped)), radius)
+}
+
+/// A tick that cannot change: checked, greyed out, skipped by the keyboard focus.
+pub(crate) fn locked_tick<'a>(label: &str) -> Element<'a, Message> {
+    let content = row![
+        overlay::checkbox_mark(true),
+        text(label.to_owned())
+            .size(dim::font_ui())
+            .color(theme::tokens().text_tertiary)
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(content)
+        .padding([dim::space_xs(), dim::space_xs()])
+        .style(overlay::row_style(false, radius));
+    focus::control(item, Spec::press(None), radius)
+}
+
 /// The hint of a row the system policy holds.
 pub(crate) fn policy_hint() -> String {
     tr("Set by the system policy.").to_owned()
