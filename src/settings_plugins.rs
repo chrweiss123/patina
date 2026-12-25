@@ -3129,7 +3129,10 @@ hosts = ["tickets.example.com"]
                     .iter()
                     .filter(|&&i| slots[i].kind == focus::Kind::Text)
                     .count();
-                assert_eq!(texts, 3, "the text, number and list fields");
+                assert_eq!(
+                    texts, 4,
+                    "the settings search, the text, number and list fields"
+                );
             }
             ui.focus.reset();
             let mut seen = Vec::new();
@@ -3529,7 +3532,11 @@ hosts = ["tickets.example.com"]
             .iter()
             .filter(|&&i| slots[i].kind == focus::Kind::Text)
             .collect();
-        assert_eq!(texts.len(), 2, "the search field and the path field");
+        assert_eq!(
+            texts.len(),
+            3,
+            "the settings search, the search field and the path field"
+        );
         // The form: its three fields, Cancel and Check.
         let _ = ui.plugins.update(Msg::AddOpen);
         ui.rebuild(&settings, &keymap);
@@ -3539,7 +3546,10 @@ hosts = ["tickets.example.com"]
             .iter()
             .filter(|&&i| slots[i].kind == focus::Kind::Text)
             .count();
-        assert_eq!(texts, 5, "search, name, address, key, path");
+        assert_eq!(
+            texts, 6,
+            "settings search, search, name, address, key, path"
+        );
         assert!(reachable(&|msg| *msg == Msg::AddCheck));
         assert!(reachable(&|msg| *msg == Msg::AddCancel));
     }

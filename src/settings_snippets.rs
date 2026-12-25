@@ -1252,8 +1252,9 @@ mod tests {
                         .iter()
                         .filter(|kind| **kind == focus::Kind::Text)
                         .count(),
-                    6,
-                    "name, description, text, host names, host lists, profiles"
+                    7,
+                    "the settings search, name, description, text, host names, host lists, \
+                     profiles"
                 );
             }
             ui.focus.reset();

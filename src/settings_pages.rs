@@ -127,6 +127,16 @@ pub(crate) fn clamp_selected(selected: Option<usize>, len: usize) -> Option<usiz
 pub const ADVANCED_ID: &str = "settings-advanced";
 /// The id of the header of the "Advanced" block (kept in view after opening).
 pub const ADVANCED_HEADER_ID: &str = "settings-advanced-header";
+/// The id of the row or heading a search hit leads to (highlighted, scrolled into view).
+pub const SEARCH_TARGET_ID: &str = "settings-search-target";
+
+/// What a chosen search hit leads to on its page: a row or a heading, by its text in the
+/// shown language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Row(String),
+    Section(String),
+}
 
 /// What the dialog passes to the page builders while the panel is built (like
 /// `focus::scoped`): the page functions keep their signatures and read it from here.
@@ -134,6 +144,10 @@ pub const ADVANCED_HEADER_ID: &str = "settings-advanced-header";
 pub(crate) struct BuildCtx {
     /// The pages whose "Advanced" block is open.
     pub open: BTreeSet<Category>,
+    /// The row or heading to highlight (the first one with this text).
+    pub target: Option<Target>,
+    /// The target was built (only the first match is highlighted).
+    pub found: bool,
     /// Tests: what the builders saw (labels of rows and headings, locked controls).
     #[cfg(test)]
     pub record: Option<Vec<Recorded>>,
@@ -147,10 +161,23 @@ impl BuildCtx {
     pub(crate) fn opened(open: BTreeSet<Category>) -> Self {
         Self {
             open,
+            target: None,
+            found: false,
             #[cfg(test)]
             record: None,
             #[cfg(test)]
             inside: false,
+        }
+    }
+}
+
+impl BuildCtx {
+    /// The same with `target` to highlight.
+    pub(crate) fn with_target(self, target: Option<Target>) -> Self {
+        Self {
+            target,
+            found: false,
+            ..self
         }
     }
 }
@@ -174,6 +201,8 @@ pub(crate) enum RecordKind {
     Section,
     /// A control the system policy holds.
     Locked,
+    /// The row or heading a search hit leads to, highlighted.
+    Target,
 }
 
 thread_local! {
@@ -195,6 +224,46 @@ pub(crate) fn with_build<T>(ctx: BuildCtx, build: impl FnOnce() -> T) -> (T, Bui
 #[cfg(test)]
 pub(crate) fn with_all_open<T>(build: impl FnOnce() -> T) -> T {
     with_build(BuildCtx::opened(Category::ALL.into_iter().collect()), build).0
+}
+
+/// Whether the row (`kind` Row) or heading (Section) with `label` is the search target and
+/// the first one built: it is then highlighted.
+fn target_hit(kind: RecordKind, label: &str) -> bool {
+    let hit = BUILD.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(ctx) = cell.as_mut() else {
+            return false;
+        };
+        let hit = !ctx.found
+            && match (&ctx.target, kind) {
+                (Some(Target::Row(text)), RecordKind::Row)
+                | (Some(Target::Section(text)), RecordKind::Section) => text == label,
+                _ => false,
+            };
+        ctx.found |= hit;
+        hit
+    });
+    if hit {
+        record(RecordKind::Target, label);
+    }
+    hit
+}
+
+/// The search target, on a soft verdigris ground.
+fn highlighted<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
+    container(content)
+        .id(SEARCH_TARGET_ID)
+        .padding([0.0, dim::space_s()])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(theme::tokens().verdigris_soft)),
+            border: Border {
+                radius: dim::radius_button().into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// Whether the "Advanced" block of `page` is open in the panel being built.
@@ -309,7 +378,12 @@ pub(crate) fn advanced<'a>(
 /// The heading of a part of a page that is no `section` (Appearance's parts).
 pub(crate) fn heading<'a>(title: &str) -> Element<'a, Message> {
     record(RecordKind::Section, title);
-    overlay::section_label(title)
+    let label = overlay::section_label(title);
+    if target_hit(RecordKind::Section, title) {
+        highlighted(label)
+    } else {
+        label
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -322,18 +396,24 @@ pub(crate) fn setting<'a>(
     hint: Option<String>,
     control: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    if !label.is_empty() {
+    let hit = !label.is_empty() && {
         record(RecordKind::Row, &label);
-    }
+        target_hit(RecordKind::Row, &label)
+    };
     let mut texts = column![text(label).size(dim::font_ui())].spacing(dim::space_xxs());
     if let Some(hint) = hint {
         texts = texts.push(overlay::hint(hint));
     }
-    row![container(texts).width(Length::Fill), control]
+    let line: Element<'a, Message> = row![container(texts).width(Length::Fill), control]
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
         .padding([dim::scaled(10.0), 0.0])
-        .into()
+        .into();
+    if hit {
+        highlighted(line)
+    } else {
+        line
+    }
 }
 
 /// A group of rows below a small upper-case heading, with a hairline between the rows.

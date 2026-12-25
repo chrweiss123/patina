@@ -18,7 +18,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
+use iced::widget::{
+    button, column, container, responsive, row, scrollable, space, text, text_input,
+};
 use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
 
 use crate::config::{
@@ -34,6 +36,7 @@ use crate::overlay::{self, CardKind, Place};
 use crate::settings_editor;
 use crate::settings_extras;
 use crate::settings_hosts;
+use crate::settings_index;
 use crate::settings_keys;
 use crate::settings_layouts;
 use crate::settings_meter;
@@ -54,6 +57,12 @@ use crate::update_check::ManualCheck;
 pub(crate) const PAGE_SCROLL: &str = "settings-page";
 /// The category list, which scrolls in a low window or at a large interface size.
 const SIDEBAR_SCROLL: &str = "settings-sidebar";
+/// The id of the search field at the top of the sidebar.
+pub const SEARCH_FIELD: &str = "settings-search";
+/// The focus stop of the search field: the first of the dialog.
+pub const SEARCH_STOP: usize = 0;
+/// The focus stops of the sidebar: the search field, then the categories.
+pub const SIDEBAR_STOPS: usize = 1 + Category::ALL.len();
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
@@ -107,7 +116,7 @@ impl Category {
     ];
 
     /// English name of the page (the translation key).
-    pub fn english_label(self) -> &'static str {
+    pub const fn english_label(self) -> &'static str {
         match self {
             Category::General => "General",
             Category::Appearance => "Appearance",
@@ -406,6 +415,12 @@ pub enum Message {
     Transfer(settings_transfer::Msg),
     /// The header of a page's "Advanced" block: open or close it.
     ToggleAdvanced(Category),
+    /// Text typed into the search field of the sidebar.
+    SearchInput(String),
+    /// Enter in the search field: the first hit opens.
+    SearchSubmit,
+    /// A search hit (an index into `settings_index::ENTRIES`) was chosen.
+    SearchOpen(usize),
 }
 
 /// What the application has to do after a dialog message.
@@ -490,6 +505,13 @@ pub struct State {
     pub advanced: BTreeSet<Category>,
     /// Parts of the page to scroll into view, in this order, after the last message.
     scroll_to: Vec<&'static str>,
+    /// The text in the search field; from `settings_index::MIN_QUERY_CHARS` characters on
+    /// the page area shows the hits instead of the page.
+    pub search: String,
+    /// The hits of `search` (indices into `settings_index::ENTRIES`), best first.
+    hits: Vec<usize>,
+    /// The chosen hit, highlighted on its page until the next change.
+    target: Option<usize>,
 }
 
 impl State {
@@ -501,8 +523,9 @@ impl State {
     pub fn with_hosts(hosts: settings_hosts::State) -> Self {
         Self {
             category: Category::General,
-            // The category list has the focus first; the ring shows after the first key.
-            focus: focus::Ring::starting_at(0),
+            // The category list (after the search field) has the focus first; the ring shows
+            // after the first key.
+            focus: focus::Ring::starting_at(SEARCH_STOP + 1),
             edits: Edits::default(),
             fonts: settings_pages::FontList::new(crate::fonts::installed_monospace()),
             env: settings_pages::Environment::read(),
@@ -522,6 +545,9 @@ impl State {
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
+            search: String::new(),
+            hits: Vec::new(),
+            target: None,
         }
     }
 
@@ -568,6 +594,16 @@ impl State {
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
+        // The highlight of a search hit lasts until the next change (focus moves keep it).
+        if !matches!(
+            message,
+            Message::FieldFocused(_)
+                | Message::FieldBlurred
+                | Message::FieldSubmitted
+                | Message::ToggleAdvanced(_)
+        ) {
+            self.target = None;
+        }
         match message {
             Message::Close => Outcome::Close,
             Message::FieldSubmitted => Outcome::Nothing,
@@ -600,6 +636,8 @@ impl State {
                 Outcome::Nothing
             }
             Message::Select(category) => {
+                // Choosing a page ends a search.
+                self.clear_search();
                 // Leaving a page applies its pending text edits.
                 let flushed = self.flush_pending(current);
                 // The page that is shown already stays as it is (an unsaved editor, the selected entry).
@@ -609,7 +647,7 @@ impl State {
                     && self
                         .focus
                         .current()
-                        .is_none_or(|index| index >= Category::ALL.len())
+                        .is_none_or(|index| index >= SIDEBAR_STOPS)
                 {
                     self.focus.reset();
                 }
@@ -714,6 +752,30 @@ impl State {
                 .transfer
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
+            Message::SearchInput(text) => {
+                self.hits = settings_index::search(&text);
+                self.search = text;
+                Outcome::Nothing
+            }
+            Message::SearchSubmit => match self.hits.first() {
+                Some(&first) => self.update(Message::SearchOpen(first), current, keymap),
+                None => Outcome::Nothing,
+            },
+            Message::SearchOpen(index) => {
+                let Some(entry) = settings_index::ENTRIES.get(index) else {
+                    return Outcome::Nothing;
+                };
+                let outcome = self.update(Message::Select(entry.page), current, keymap);
+                if entry.advanced {
+                    self.advanced.insert(entry.page);
+                }
+                self.target = Some(index);
+                self.scroll_to = match entry.anchor {
+                    settings_index::Anchor::Page => Vec::new(),
+                    _ => vec![settings_pages::SEARCH_TARGET_ID],
+                };
+                outcome
+            }
             Message::ToggleAdvanced(page) => {
                 if !self.advanced.remove(&page) {
                     self.advanced.insert(page);
@@ -749,6 +811,30 @@ impl State {
     /// The list box to scroll after the last message (its id and offset), once.
     pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
         self.reveal.take()
+    }
+
+    /// Whether the page area shows the hits of a search instead of the page.
+    fn searching(&self) -> bool {
+        self.search.trim().chars().count() >= settings_index::MIN_QUERY_CHARS
+    }
+
+    /// Empties the search field (and the hits).
+    fn clear_search(&mut self) {
+        self.search.clear();
+        self.hits.clear();
+    }
+
+    /// Whether a key is Ctrl+F, the dialog's own key for its search field.
+    pub fn is_search_chord(key: &Key, modifiers: Modifiers) -> bool {
+        modifiers == Modifiers::CTRL
+            && matches!(key, Key::Character(c) if c.as_str().eq_ignore_ascii_case("f"))
+    }
+
+    /// Ctrl+F: the keyboard focus moves to the search field (the application moves iced's
+    /// focus there).
+    pub fn focus_search(&mut self) {
+        let slots = focus::slots(Scope::Settings);
+        self.focus.set(SEARCH_STOP, &slots);
     }
 
     /// The parts of the page to scroll into view after the last message, in order, once.
@@ -831,6 +917,27 @@ impl State {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let t = theme::tokens();
+        // The search field first: it is the first focus stop of the dialog (`SEARCH_STOP`).
+        let radius = dim::radius_button_large();
+        let field = text_input(tr("Search settings"), &self.search)
+            .id(SEARCH_FIELD)
+            .on_input(Message::SearchInput)
+            .on_submit(Message::SearchSubmit)
+            .size(dim::font_ui())
+            .padding([dim::scaled(8.0), dim::space_s()])
+            .width(Length::Fill)
+            .style(overlay::input_style(radius));
+        let search = row![
+            icons::icon(Glyph::Search, t.text_tertiary, dim::scaled(14.0)),
+            focus::control(field, Spec::text(SEARCH_FIELD.into()), radius),
+        ]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center)
+        .padding(iced::Padding {
+            bottom: dim::space_m(),
+            left: dim::scaled(10.0),
+            ..iced::Padding::ZERO
+        });
         // Up and Down move between the categories and show their pages; Tab stops at the shown one.
         let group = focus::new_group();
         let items = Category::ALL.map(|category| {
@@ -873,6 +980,7 @@ impl State {
                 right: dim::scaled(10.0),
                 top: 0.0
             }),
+            search,
             // Scrolls when the window is too low for all categories.
             scrollable(column(items).spacing(dim::space_xxs()))
                 .id(SIDEBAR_SCROLL)
@@ -925,13 +1033,32 @@ impl State {
         let mut built = settings_pages::BuildCtx::default();
         // The controls register for the keyboard focus in the order they are built:
         // the category list, the page, then the close button.
+        let searching = self.searching();
         let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
-            let (page, ctx) =
-                settings_pages::with_build(build, || self.page(settings, keymap, update_check));
-            built = ctx;
+            let page = if searching {
+                self.search_results()
+            } else {
+                let target = self.target.and_then(|index| {
+                    let entry = settings_index::ENTRIES.get(index)?;
+                    match entry.anchor {
+                        settings_index::Anchor::Row(label) => {
+                            Some(settings_pages::Target::Row(tr(label).to_owned()))
+                        }
+                        settings_index::Anchor::Section(label) => {
+                            Some(settings_pages::Target::Section(tr(label).to_owned()))
+                        }
+                        settings_index::Anchor::Page => None,
+                    }
+                });
+                let (page, ctx) = settings_pages::with_build(build.with_target(target), || {
+                    self.page(settings, keymap, update_check)
+                });
+                built = ctx;
+                page
+            };
             // The shortcut page scrolls its own list and keeps its buttons in view.
-            let body: Element<'a, Message> = if self.category == Category::Keys {
+            let body: Element<'a, Message> = if self.category == Category::Keys && !searching {
                 page
             } else {
                 scrollable(
@@ -974,8 +1101,13 @@ impl State {
                 tip::with_key("Close", "Escape"),
                 tip::Position::Bottom,
             );
+            let heading = if searching {
+                tr("Search results")
+            } else {
+                self.category.label()
+            };
             let title = row![
-                overlay::title_sized(self.category.label(), dim::font_title()),
+                overlay::title_sized(heading, dim::font_title()),
                 space::horizontal(),
                 close
             ]
@@ -996,6 +1128,33 @@ impl State {
                 .into()
         });
         (panel, built)
+    }
+
+    /// The hits of the search, best first, in place of the page: the option, "Advanced" when
+    /// it is in a page's "Advanced" block, and where it is.
+    fn search_results(&self) -> Element<'_, Message> {
+        if self.hits.is_empty() {
+            return settings_pages::muted(fill(
+                tr("No settings match “{query}”."),
+                &[("query", self.search.trim())],
+            ));
+        }
+        let group = focus::new_group();
+        let rows = self.hits.iter().filter_map(|&index| {
+            let entry = settings_index::ENTRIES.get(index)?;
+            Some(settings_pages::list_row(
+                group,
+                Message::SearchOpen(index),
+                tr(entry.label).to_owned(),
+                entry.advanced.then(|| tr("Advanced")),
+                entry.location(),
+                false,
+            ))
+        });
+        column(rows)
+            .spacing(dim::space_xs())
+            .width(Length::Fill)
+            .into()
     }
 
     /// The shown page (built inside the panel's build context).
@@ -1077,7 +1236,7 @@ impl State {
 
     /// The id of the scrollable that holds the current page.
     fn scroll_id(&self) -> iced::widget::Id {
-        if self.category == Category::Keys {
+        if self.category == Category::Keys && !self.searching() {
             settings_keys::LIST_ID.into()
         } else {
             PAGE_SCROLL.into()
@@ -1086,7 +1245,7 @@ impl State {
 
     /// The scrollable that holds focus stop `index`: the categories are the first stops.
     fn scroll_id_for(&self, index: usize) -> iced::widget::Id {
-        if index < Category::ALL.len() {
+        if index < SIDEBAR_STOPS {
             SIDEBAR_SCROLL.into()
         } else {
             self.scroll_id()
@@ -1154,10 +1313,20 @@ impl State {
             return false;
         }
         if self.focus.in_text() {
-            self.leave_field();
+            self.escape_in_field();
             return true;
         }
         false
+    }
+
+    /// Escape in a text field: in the search field with text it empties the field first (the
+    /// focus stays there); otherwise it leaves the field.
+    pub fn escape_in_field(&mut self) {
+        if self.focus.current() == Some(SEARCH_STOP) && !self.search.is_empty() {
+            self.clear_search();
+        } else {
+            self.leave_field();
+        }
     }
 }
 
@@ -1249,14 +1418,17 @@ mod tests {
         let mut state = State::new();
         let sidebar: iced::widget::Id = SIDEBAR_SCROLL.into();
         let page: iced::widget::Id = PAGE_SCROLL.into();
-        for index in 0..Category::ALL.len() {
+        for index in 0..SIDEBAR_STOPS {
             assert_eq!(state.scroll_id_for(index), sidebar, "{index}");
         }
-        assert_eq!(state.scroll_id_for(Category::ALL.len()), page);
+        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS), page);
         state.category = Category::Keys;
         let keys: iced::widget::Id = settings_keys::LIST_ID.into();
         assert_eq!(state.scroll_id_for(0), sidebar);
-        assert_eq!(state.scroll_id_for(Category::ALL.len() + 3), keys);
+        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS + 3), keys);
+        // While a search shows its hits, they are in the page's scrollable.
+        state.search = "keys".into();
+        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS + 3), page);
     }
 
     #[test]
@@ -1993,14 +2165,17 @@ mod tests {
         for category in Category::ALL {
             let mut state = state();
             let slots = slots_of(&mut state, category, &settings);
-            let n = Category::ALL.len();
+            let n = SIDEBAR_STOPS;
+            // The search field first, then the categories.
+            assert_eq!(slots[SEARCH_STOP].kind, focus::Kind::Text);
+            assert_eq!(slots[SEARCH_STOP].text, Some(SEARCH_FIELD.into()));
             assert!(
-                slots[..n]
+                slots[1..n]
                     .iter()
-                    .all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[0].group),
+                    .all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[1].group),
                 "{category:?}"
             );
-            let chosen: Vec<_> = slots[..n]
+            let chosen: Vec<_> = slots[1..n]
                 .iter()
                 .enumerate()
                 .filter(|(_, slot)| slot.tab_stop)
@@ -2187,8 +2362,8 @@ mod tests {
         );
         assert_eq!(
             count(&appearance, focus::Kind::Text),
-            2,
-            "the font size and the interface size"
+            1 + 2,
+            "the search field, the font size and the interface size"
         );
         assert_eq!(
             count(&appearance, focus::Kind::Adjust),
@@ -2461,6 +2636,210 @@ mod tests {
         assert_eq!(settings_tunnels::changed(&tunnel), 4);
     }
 
+    /// Rows a page builds that the search leaves out on purpose: the plugin master switch
+    /// (the page hit leads there) and the areas of an export or import file.
+    fn unlisted(page: Category, label: &str) -> bool {
+        match page {
+            Category::Plugins => label == "Plugins",
+            Category::Transfer => crate::transfer::Area::ALL
+                .iter()
+                .any(|area| area.label() == label),
+            _ => false,
+        }
+    }
+
+    /// Anchors of the search that this fixture may not build: the meter offers a single
+    /// network interface only when the computer has one that is not shown yet.
+    const MAY_BE_ABSENT: &[&str] = &["Network of one interface"];
+
+    /// Every page with every "Advanced" block open, each row that depends on another shown
+    /// (images, notifications, dimming, start times, own word boundaries), the host files in a
+    /// temporary folder and an item selected on the list pages: what the builders recorded.
+    fn every_row_of(
+        category: Category,
+        dir: &crate::test_dir::TempDir,
+    ) -> Vec<settings_pages::Recorded> {
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(
+            Some(dir.join("hosts.toml")),
+            Some(dir.join("history.json")),
+        ));
+        let mut base = Settings::default();
+        base.terminal.images = true;
+        base.notifications.enabled = true;
+        base.extras.dim_inactive_panes = true;
+        base.extras.block_timestamps = true;
+        base.extras.word_boundaries = crate::extras::WordBoundaries::Custom;
+        let settings = shown_with_an_item(&mut state, category, &base);
+        state.advanced = Category::ALL.into_iter().collect();
+        state.rebuild_recorded(&settings, &Keymap::default())
+    }
+
+    #[test]
+    fn the_search_list_and_the_rows_of_the_pages_agree() {
+        use settings_index::{Anchor, ENTRIES};
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let dir = crate::test_dir::TempDir::new();
+        for category in Category::ALL {
+            let recorded = every_row_of(category, &dir);
+            let entries: Vec<_> = ENTRIES
+                .iter()
+                .filter(|entry| entry.page == category)
+                .collect();
+            // Each row and heading the search leads to is built, and in the "Advanced" block
+            // exactly when the list says so.
+            for entry in &entries {
+                let (kind, label) = match entry.anchor {
+                    Anchor::Row(label) => (RecordKind::Row, label),
+                    Anchor::Section(label) => (RecordKind::Section, label),
+                    Anchor::Page => continue,
+                };
+                match recorded
+                    .iter()
+                    .find(|seen| seen.kind == kind && seen.label == label)
+                {
+                    Some(seen) => assert_eq!(
+                        seen.advanced, entry.advanced,
+                        "{category:?}: “{}” leads to “{label}”, advanced {}",
+                        entry.label, seen.advanced
+                    ),
+                    None => assert!(
+                        MAY_BE_ABSENT.contains(&label),
+                        "{category:?}: “{label}” ({kind:?}) is not on the page"
+                    ),
+                }
+            }
+            // Each row of the program's own texts has its line in the list.
+            for seen in recorded.iter().filter(|seen| {
+                seen.kind == RecordKind::Row
+                    && crate::i18n::tests::has_german(&seen.label)
+                    && !unlisted(category, &seen.label)
+            }) {
+                assert!(
+                    entries.iter().any(|entry| entry.label == seen.label
+                        || matches!(entry.anchor, Anchor::Row(label) if label == seen.label)),
+                    "{category:?}: the row “{}” has no line in settings_index::ENTRIES",
+                    seen.label
+                );
+            }
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn a_search_hit_opens_its_page_and_block_and_highlights_the_row() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+
+        // One character searches nothing and keeps the page.
+        let _ = state.update(Message::SearchInput("l".into()), &settings, &keymap);
+        assert!(!state.searching() && state.hits.is_empty());
+        let _ = state.update(Message::SearchInput("log level".into()), &settings, &keymap);
+        assert!(state.searching());
+        let index = state
+            .hits
+            .iter()
+            .copied()
+            .find(|&index| settings_index::ENTRIES[index].label == "Log level")
+            .expect("Log level is found");
+        // The panel shows the hits, one press per hit (the field first).
+        state.rebuild(&settings, &keymap);
+        let presses = (0..focus::slots(Scope::Settings).len())
+            .filter_map(|i| focus::press::<Message>(Scope::Settings, i))
+            .filter(|message| matches!(message, Message::SearchOpen(_)))
+            .count();
+        assert_eq!(presses, state.hits.len());
+
+        assert_eq!(
+            state.update(Message::SearchOpen(index), &settings, &keymap),
+            Outcome::Nothing
+        );
+        assert_eq!(state.category, Category::General);
+        assert!(state.advanced.contains(&Category::General));
+        assert_eq!(state.target, Some(index));
+        assert!(state.search.is_empty() && state.hits.is_empty());
+        assert_eq!(state.take_scroll_to(), [settings_pages::SEARCH_TARGET_ID]);
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let targets: Vec<_> = recorded
+            .iter()
+            .filter(|seen| seen.kind == RecordKind::Target)
+            .collect();
+        assert_eq!(targets.len(), 1, "{recorded:?}");
+        assert_eq!(targets[0].label, "Log level");
+        assert!(targets[0].advanced);
+        // The highlight lasts through focus moves, not through the next change.
+        let _ = state.update(Message::FieldBlurred, &settings, &keymap);
+        assert_eq!(state.target, Some(index));
+        let _ = state.update(Message::Select(Category::General), &settings, &keymap);
+        assert_eq!(state.target, None);
+
+        // A page hit scrolls nothing; Enter in the field opens the best hit.
+        let _ = state.update(
+            Message::SearchInput("keyboard shortcuts".into()),
+            &settings,
+            &keymap,
+        );
+        let first = *state.hits.first().expect("a hit");
+        let _ = state.update(Message::SearchSubmit, &settings, &keymap);
+        assert_eq!(state.category, settings_index::ENTRIES[first].page);
+        assert_eq!(state.target, Some(first));
+        if settings_index::ENTRIES[first].anchor == settings_index::Anchor::Page {
+            assert!(state.take_scroll_to().is_empty());
+        }
+        // Nothing found: Enter does nothing, the panel says so.
+        let _ = state.update(
+            Message::SearchInput("qqqqxxxzzz".into()),
+            &settings,
+            &keymap,
+        );
+        assert!(state.searching() && state.hits.is_empty());
+        let shown = state.category;
+        assert_eq!(
+            state.update(Message::SearchSubmit, &settings, &keymap),
+            Outcome::Nothing
+        );
+        assert_eq!(state.category, shown);
+        state.rebuild(&settings, &keymap);
+
+        // Choosing a page ends the search.
+        let _ = state.update(Message::SearchInput("cursor".into()), &settings, &keymap);
+        let _ = state.update(Message::Select(Category::Meter), &settings, &keymap);
+        assert!(state.search.is_empty() && state.hits.is_empty());
+
+        // Ctrl+F puts the ring on the field; Escape there empties it first, then leaves it.
+        assert!(State::is_search_chord(
+            &Key::Character("f".into()),
+            Modifiers::CTRL
+        ));
+        assert!(!State::is_search_chord(
+            &Key::Character("f".into()),
+            Modifiers::CTRL | Modifiers::SHIFT
+        ));
+        assert!(!State::is_search_chord(
+            &Key::Character("g".into()),
+            Modifiers::CTRL
+        ));
+        state.rebuild(&settings, &keymap);
+        state.focus_search();
+        assert_eq!(state.focus.current(), Some(SEARCH_STOP));
+        assert!(state.focus.in_text());
+        let _ = state.update(Message::SearchInput("tab".into()), &settings, &keymap);
+        assert!(state.escape_consumed());
+        assert!(state.search.is_empty());
+        assert_eq!(state.focus.current(), Some(SEARCH_STOP));
+        assert!(state.escape_consumed());
+        assert!(!state.focus.in_text());
+        assert!(
+            !state.escape_consumed(),
+            "the next Escape closes the dialog"
+        );
+        focus::clear(Scope::Settings);
+    }
+
     #[test]
     fn arrows_choose_segments_and_step_values_and_the_sidebar_shows_pages() {
         let settings = Settings::default();
@@ -2505,7 +2884,7 @@ mod tests {
         );
 
         // The sidebar: Down shows the next page and keeps the ring in the sidebar.
-        state.focus.set(0, &slots);
+        state.focus.set(1, &slots);
         let (message, _) = state.key(
             &Key::Named(iced::keyboard::key::Named::ArrowDown),
             Modifiers::empty(),
@@ -2521,11 +2900,11 @@ mod tests {
         );
         assert_eq!(
             state.focus.current(),
-            Some(1),
+            Some(2),
             "the ring stays on the category list"
         );
         // A page change by the mouse forgets a ring that was inside the old page.
-        state.focus.set(Category::ALL.len(), &slots);
+        state.focus.set(SIDEBAR_STOPS, &slots);
         let _ = state.update(
             Message::Select(Category::Terminal),
             &settings,

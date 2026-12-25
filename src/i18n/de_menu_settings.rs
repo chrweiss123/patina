@@ -48,6 +48,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // "Advanced" blocks of the settings pages
     ("Advanced", "Erweitert"),
     ("· {n} changed", "· {n} geändert"),
+    // Searching the settings
+    ("Search settings", "Einstellungen durchsuchen"),
+    ("Search results", "Suchergebnisse"),
+    (
+        "No settings match “{query}”.",
+        "Keine Einstellung passt zu „{query}“.",
+    ),
+    ("In each profile", "In jedem Profil"),
+    ("In each snippet", "In jedem Snippet"),
+    ("In each tunnel", "In jedem Tunnel"),
+    ("In the settings", "In den Einstellungen"),
     // Palette entries for what only the menu offered
     (
         "Exclude this pane from broadcast",

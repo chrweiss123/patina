@@ -113,6 +113,7 @@ mod session_state;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
+mod settings_index;
 mod settings_keys;
 mod settings_layouts;
 mod settings_meter;
@@ -4232,7 +4233,20 @@ impl App {
             }
             _ => {}
         }
+        // Ctrl+F, only here: the search field of the dialog.
+        if settings_ui::State::is_search_chord(key, modifiers) {
+            return self.focus_settings_search();
+        }
         Task::none()
+    }
+
+    /// Ctrl+F in the settings dialog: the keyboard focus moves to its search field.
+    pub(crate) fn focus_settings_search(&mut self) -> Task<Message> {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
+        dialog.focus_search();
+        iced::widget::operation::focus(iced::widget::Id::from(settings_ui::SEARCH_FIELD))
     }
 
     /// Keys of the open context menu: the arrow keys move the highlight (wrapping, skipping
@@ -16331,11 +16345,12 @@ mod tests {
         );
     }
 
-    /// The id of the first text field of the page that is shown.
+    /// The id of the first text field of the page that is shown (after the search field).
     fn first_text_field() -> iced::widget::Id {
         let slots = focus::slots(focus::Scope::Settings);
         slots
             .iter()
+            .skip(settings_ui::SIDEBAR_STOPS)
             .find_map(|slot| slot.text.clone())
             .expect("the page has a text field")
     }
@@ -16720,13 +16735,14 @@ mod tests {
     fn tab_and_arrows_operate_the_pages_of_the_open_dialog() {
         use settings_ui::Category;
         let mut app = settings_app();
-        // Down in the category list shows the next page and keeps the ring there.
+        // Down in the category list shows the next page and keeps the ring there (the search
+        // field comes before the list).
         dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(
             app.settings_dialog.as_ref().map(|d| d.category),
             Some(Category::Appearance)
         );
-        assert_eq!(ring_index(&app), Some(1));
+        assert_eq!(ring_index(&app), Some(2));
         dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());
         assert_eq!(
             app.settings_dialog.as_ref().map(|d| d.category),
@@ -16735,7 +16751,7 @@ mod tests {
         // Tab leaves the list for the first control of the page: the language segment that is chosen.
         dialog_key(&mut app, Named::Tab, Modifiers::empty());
         let first = ring_index(&app).unwrap();
-        assert!(first >= Category::ALL.len());
+        assert!(first >= settings_ui::SIDEBAR_STOPS);
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         // Right chooses the next segment and applies it at once; Left chooses back.
         dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
@@ -16749,7 +16765,7 @@ mod tests {
         i18n::set_language(i18n::Lang::En);
         // Shift+Tab goes back to the category list.
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
-        assert_eq!(ring_index(&app), Some(0));
+        assert_eq!(ring_index(&app), Some(1));
         // A stepper: Right and Up make more, Left and Down less.
         select_page(&mut app, Category::Terminal);
         let slots = focus::slots(focus::Scope::Settings);
@@ -16793,11 +16809,48 @@ mod tests {
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
         assert_eq!(
             ring_index(&app),
+            Some(settings_ui::SEARCH_STOP),
+            "Shift+Tab from the start reaches the search field"
+        );
+        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
+        assert_eq!(
+            ring_index(&app),
             Some(focus::slots(focus::Scope::Settings).len() - 1),
-            "Shift+Tab from the start reaches the close button"
+            "then the close button"
         );
         named_key(&mut app, Named::Enter, Modifiers::empty());
         assert!(app.settings_dialog.is_none());
+    }
+
+    #[test]
+    fn ctrl_f_focuses_the_settings_search_and_escape_empties_it_first() {
+        let mut app = settings_app();
+        ctrl(&mut app, "f", false);
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert_eq!(dialog.focus.current(), Some(settings_ui::SEARCH_STOP));
+        assert!(dialog.focus.in_text());
+        let _ = app.update(Message::Settings(settings_ui::Message::SearchInput(
+            "log".into(),
+        )));
+        rebuild_settings(&app);
+        // The first Escape empties the field, the next leaves it, the last closes the dialog.
+        escape(&mut app);
+        let dialog = app.settings_dialog.as_ref().expect("still open");
+        assert!(dialog.search.is_empty());
+        assert!(dialog.focus.in_text(), "still in the field");
+        escape(&mut app);
+        assert!(!app.settings_dialog.as_ref().unwrap().focus.in_text());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+        // The field took the Escape itself (a captured key): the same order.
+        let mut app = settings_app();
+        ctrl(&mut app, "f", false);
+        let _ = app.update(Message::Settings(settings_ui::Message::SearchInput(
+            "log".into(),
+        )));
+        let _ = app.update(Message::SearchKey(escape_event()));
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert!(dialog.search.is_empty() && dialog.focus.in_text());
     }
 
     #[test]

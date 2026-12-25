@@ -1121,8 +1121,8 @@ mod tests {
                         .iter()
                         .filter(|kind| **kind == focus::Kind::Text)
                         .count(),
-                    5,
-                    "name, shell, arguments, directory, variables"
+                    6,
+                    "the settings search, name, shell, arguments, directory, variables"
                 );
             }
             ui.focus.reset();

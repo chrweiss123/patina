@@ -101,6 +101,7 @@ mod patina {
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
+    pub mod settings_index;
     pub mod settings_keys;
     pub mod settings_layouts;
     pub mod settings_meter;

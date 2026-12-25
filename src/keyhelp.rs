@@ -24,7 +24,7 @@ struct Fixed {
 }
 
 /// The fixed keys, as they are shown after the actions.
-const FIXED: [Fixed; 17] = [
+const FIXED: [Fixed; 18] = [
     Fixed {
         key: "Menu",
         label: "Open context menu",
@@ -109,6 +109,11 @@ const FIXED: [Fixed; 17] = [
         key: "Escape",
         label: "Normal input for a moment",
         context: Some("In the input editor"),
+    },
+    Fixed {
+        key: "Ctrl+F",
+        label: "Search settings",
+        context: Some("In the settings"),
     },
 ];
 
