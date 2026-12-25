@@ -1010,14 +1010,13 @@ impl App {
         let first = live.phase.is_running();
         let tunnel = live.tunnel.clone();
         let was_active = live.was_active;
-        let detail: Vec<String> = tail
+        let mut detail: Vec<String> = tail
             .iter()
             .filter(|line| !line.is_empty())
-            .rev()
-            .take(failures::TAIL_LINES)
-            .rev()
             .cloned()
             .collect();
+        let excess = detail.len().saturating_sub(failures::TAIL_LINES);
+        detail.drain(..excess);
         if let Some(live) = self.tunnels.live.get_mut(&key) {
             // The plain end that follows the exit code only brings the last output.
             if first || !detail.is_empty() {
