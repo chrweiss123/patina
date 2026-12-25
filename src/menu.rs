@@ -49,6 +49,8 @@ pub enum Message {
     ViewScrollback(PaneId),
     /// "Toggle bookmark" in the pane: on this grid line (`None`: where its shortcut puts it).
     ToggleBookmark(PaneId, Option<i32>),
+    /// "SSH tunnels…": the list of the tunnels (over the pane's host, if it has any).
+    Tunnels(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -135,6 +137,8 @@ pub struct State {
     pub block_output: bool,
     /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
     pub scrollback: Option<Scrollback>,
+    /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
+    pub tunnels: Option<PaneId>,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
@@ -247,6 +251,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Toggle bookmark",
             glyph: Glyph::Pin,
             message: Message::ToggleBookmark(pane, scrollback.line),
+        });
+    }
+    if let (Some(pane), false) = (state.tunnels, state.block_only) {
+        extras.push(Extra {
+            label: "SSH tunnels…",
+            glyph: Glyph::Tunnel,
+            message: Message::Tunnels(pane),
         });
     }
     extras
@@ -612,6 +623,7 @@ mod tests {
             copy_extras: None,
             rerun: false,
             block_output: false,
+            tunnels: None,
             scrollback: None,
         }
     }
@@ -760,6 +772,7 @@ mod tests {
             copy_extras: None,
             rerun: false,
             block_output: false,
+            tunnels: None,
             scrollback: None,
         };
         assert!(extras(&state(None)).is_empty());
@@ -793,6 +806,7 @@ mod tests {
             copy_extras: None,
             rerun: false,
             block_output: false,
+            tunnels: None,
             scrollback: None,
         };
         assert!(
@@ -842,6 +856,7 @@ mod tests {
             copy_extras: None,
             rerun: false,
             block_output: true,
+            tunnels: None,
             scrollback: None,
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
@@ -888,6 +903,7 @@ mod tests {
             copy_extras: None,
             rerun: false,
             block_output: true,
+            tunnels: None,
             scrollback: None,
         };
         assert!(state_items(&state, &Keymap::default()).is_empty());
@@ -965,6 +981,7 @@ mod tests {
             line: Some(-3),
         };
         let state = State {
+            tunnels: None,
             scrollback: Some(scrollback),
             ..state(false)
         };
@@ -990,6 +1007,7 @@ mod tests {
         );
         // Without a viewer the scrollback cannot be opened; they come after the recording.
         let state = State {
+            tunnels: None,
             scrollback: Some(Scrollback {
                 viewer: false,
                 line: None,

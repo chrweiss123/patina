@@ -218,6 +218,8 @@ pub enum Event {
     OpenMeter,
     /// The automatic pill: pause or resume automatic rules.
     AutomaticPause,
+    /// The tunnels pill: open the list of SSH tunnels.
+    OpenTunnels,
 }
 
 /// A tab as the bar shows it.
@@ -323,6 +325,84 @@ pub struct Bar<'a> {
     pub strip_offset: f32,
     /// Automatic rules: `Some(paused)` while automatic is active (the pill), `None` otherwise.
     pub automatic: Option<bool>,
+    /// The SSH tunnels, while there are any (the pill).
+    pub tunnels: Option<TunnelPill>,
+}
+
+/// The SSH tunnels as the header pill shows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TunnelPill {
+    /// Tunnels that are active.
+    pub active: usize,
+    /// All tunnels (set up, and running ones no longer set up).
+    pub total: usize,
+    /// One failed, or may be broken (the network went away while it ran).
+    pub alert: bool,
+    /// One is starting or stopping.
+    pub starting: bool,
+}
+
+/// The text of the tunnels pill.
+fn tunnel_label(pill: &TunnelPill) -> String {
+    fill(
+        tr("Tunnels {count}"),
+        &[("count", &pill.active.to_string())],
+    )
+}
+
+/// The width the tunnels pill takes in the header (with the gap before it) beside the `taken`
+/// room of meter, hint and automatic pill; 0 without tunnels or when it would take the room of
+/// the last two tabs.
+pub fn tunnel_space(pill: Option<&TunnelPill>, window_width: f32, taken: f32) -> f32 {
+    let Some(pill) = pill else {
+        return 0.0;
+    };
+    let padding = theme::pill_padding();
+    let width = text_width(&tunnel_label(pill), dim::font_caption())
+        + padding.left
+        + padding.right
+        + dim::bar_gap();
+    if meter_room(window_width) - taken >= width {
+        width
+    } else {
+        0.0
+    }
+}
+
+/// The tunnels pill: red while one failed, verdigris while one is active, copper while one is
+/// starting, else neutral; a click opens the list of the tunnels.
+fn tunnel_pill(pill: &TunnelPill) -> Element<'static, Event> {
+    let kind = if pill.alert {
+        theme::PillKind::Live
+    } else if pill.active > 0 {
+        theme::PillKind::Verdigris
+    } else if pill.starting {
+        theme::PillKind::Copper
+    } else {
+        theme::PillKind::Neutral
+    };
+    let content = container(
+        text(tunnel_label(pill))
+            .size(dim::font_caption())
+            .wrapping(text::Wrapping::None),
+    )
+    .padding(theme::pill_padding())
+    .style(theme::pill_style(kind));
+    let button = button(content)
+        .padding(0)
+        .on_press(Event::OpenTunnels)
+        .style(theme::button_style_with_radius(
+            ButtonKind::Ghost,
+            dim::radius_pill(),
+        ));
+    let help = fill(
+        tr("{active} of {total} SSH tunnels active – click for the list"),
+        &[
+            ("active", &pill.active.to_string()),
+            ("total", &pill.total.to_string()),
+        ],
+    );
+    tip::tip(button, help, tip::Position::Bottom)
 }
 
 /// The performance meter as the header bar shows it.
@@ -1129,11 +1209,16 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     );
     let automatic_width =
         automatic_space(bar.automatic, bar.window_width, meter_width + hint_width);
+    let tunnel_width = tunnel_space(
+        bar.tunnels.as_ref(),
+        bar.window_width,
+        meter_width + hint_width + automatic_width,
+    );
     let layout = strip_layout(
         bar.window_width,
         bar.tabs.len(),
         pinned,
-        meter_width + hint_width + automatic_width,
+        meter_width + hint_width + automatic_width + tunnel_width,
     );
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
@@ -1281,7 +1366,13 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .automatic
         .filter(|_| automatic_width > 0.0)
         .map(|paused| automatic_pill(paused, bar.keymap));
+    let tunnels = bar
+        .tunnels
+        .as_ref()
+        .filter(|_| tunnel_width > 0.0)
+        .map(tunnel_pill);
     let controls = row![
+        tunnels,
         automatic,
         hint,
         search,
@@ -1462,6 +1553,30 @@ pub fn resize_edges(enabled: bool) -> Element<'static, Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tunnels_pill_takes_room_only_with_tunnels() {
+        let pill = TunnelPill {
+            active: 2,
+            total: 3,
+            alert: false,
+            starting: false,
+        };
+        assert_eq!(tunnel_space(None, 1200.0, 0.0), 0.0);
+        assert!(tunnel_space(Some(&pill), 1200.0, 0.0) > 0.0);
+        assert_eq!(tunnel_space(Some(&pill), 200.0, 0.0), 0.0);
+        assert_eq!(tunnel_space(Some(&pill), 1200.0, 5000.0), 0.0);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(tunnel_label(&pill), "Tunnels 2");
+        for alert in [false, true] {
+            let _ = tunnel_pill(&TunnelPill { alert, ..pill });
+        }
+        let _ = tunnel_pill(&TunnelPill {
+            active: 0,
+            starting: true,
+            ..pill
+        });
+    }
 
     #[test]
     fn the_automatic_pill_takes_room_only_when_active() {

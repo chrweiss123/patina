@@ -257,7 +257,9 @@ impl App {
         let now = Instant::now();
         let (facts, firing, output) = match &event {
             Queued::CommandEnd { pane, info } => {
-                let Some((tab, p)) = self.tab_and_pane(*pane) else {
+                // Rules leave tunnel consoles alone.
+                let Some((tab, p)) = self.tab_and_pane(*pane).filter(|(_, p)| !p.is_tunnel())
+                else {
                     return Task::none();
                 };
                 let facts = self.rule_facts(tab, p);

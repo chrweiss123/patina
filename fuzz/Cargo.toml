@@ -104,6 +104,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tunnels_toml"
+path = "fuzz_targets/tunnels_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rule_placeholders"
 path = "fuzz_targets/rule_placeholders.rs"
 test = false

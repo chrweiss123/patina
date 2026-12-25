@@ -142,6 +142,11 @@ fn rules_toml() {
 }
 
 #[test]
+fn tunnels_toml() {
+    run("tunnels_toml", patina_fuzz::tunnels_toml);
+}
+
+#[test]
 fn rule_placeholders() {
     run("rule_placeholders", patina_fuzz::rule_placeholders);
 }

@@ -80,6 +80,10 @@ pub enum Msg {
     Connect(PaneId),
     /// Connect every disconnected or ended pane of the pane's tab or group.
     ConnectAll(PaneId),
+    /// Connect a running pane again (the network went away: its connection may be broken).
+    ReconnectRunning(PaneId),
+    /// Take the network warning of a running pane away.
+    Dismiss(PaneId),
 }
 
 /// What a pane does with a key while it is not running.
@@ -200,6 +204,42 @@ pub fn bar<'a>(
     Some(overlay::bar(overlay::bar_row(label.into(), buttons), kind).into())
 }
 
+/// The bar of a running connection that may be broken (the network or a VPN went away):
+/// `text` says why, Reconnect starts it again in the pane (only on a click), Dismiss takes the
+/// bar away. `width` as in [`bar`].
+pub fn warning_bar<'a>(id: PaneId, text: &str, width: f32) -> Element<'a, Msg> {
+    let message = fill(
+        tr("{cause} The connection may be broken."),
+        &[("cause", text)],
+    );
+    let mut actions = vec![
+        (tr("Reconnect"), Msg::ReconnectRunning(id), true),
+        (tr("Dismiss"), Msg::Dismiss(id), false),
+    ];
+    let labels = |actions: &[(&'static str, Msg, bool)]| -> Vec<&'static str> {
+        actions.iter().map(|(label, _, _)| *label).collect()
+    };
+    if message_room(&labels(&actions), width) < theme::dim::scaled(60.0) {
+        actions.truncate(1);
+    }
+    let shown = fitted(&message, Some(text), &labels(&actions), width);
+    let label = text_widget(shown);
+    let buttons = actions
+        .into_iter()
+        .map(|(label, message, primary)| action(label, message, primary))
+        .collect();
+    overlay::bar(overlay::bar_row(label, buttons), BarKind::Accent).into()
+}
+
+/// The one-line message of a bar (clipped, in case the estimate is a few px short).
+fn text_widget<'a>(shown: String) -> Element<'a, Msg> {
+    let label = text(shown)
+        .size(theme::dim::font_ui())
+        .wrapping(text::Wrapping::None)
+        .color(theme::tokens().text);
+    container(label).width(Length::Fill).clip(true).into()
+}
+
 /// The px left for the message beside the buttons `labels` in a bar `width` px wide.
 fn message_room(labels: &[&str], width: f32) -> f32 {
     use theme::dim;
@@ -288,6 +328,8 @@ mod tests {
         assert_eq!(ended_text(None), "Connection ended");
         assert_eq!(disconnected_text("root@db1"), "Disconnected – root@db1");
         assert!(bar(1, Status::Running, "x", true, 400.0).is_none());
+        let _ = warning_bar(1, "The network connection was lost.", 600.0);
+        let _ = warning_bar(1, "The network connection was lost.", 100.0);
         assert!(bar(1, Status::Ended { code: Some(1) }, "x", false, 400.0).is_some());
         assert!(bar(1, Status::Disconnected, "x", true, 400.0).is_some());
         // Even a pane too narrow for anything gets its bar.
