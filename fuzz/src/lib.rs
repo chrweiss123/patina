@@ -109,6 +109,7 @@ mod patina {
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_transfer;
+    pub mod settings_tunnels;
     pub mod settings_ui;
     pub mod shellint;
     pub mod snippet_card;
@@ -126,6 +127,7 @@ mod patina {
     pub mod titlebar;
     pub mod toast;
     pub mod transfer;
+    pub mod tunnels;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;

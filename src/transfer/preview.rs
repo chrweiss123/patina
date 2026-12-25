@@ -274,6 +274,22 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 );
             }
         }
+        Area::Tunnels => {
+            preview
+                .notices
+                .push(tr("Imported tunnels start only when you click Start.").to_owned());
+            if let Some(settings) = settings {
+                diff_named(
+                    &current.settings.tunnels.list,
+                    &settings.tunnels.list,
+                    crate::tunnels::Tunnel::key,
+                    |tunnel| tunnel.name.as_str(),
+                    // What it does now (both lines would not fit).
+                    |_, new| Some(new.summary()),
+                    preview,
+                );
+            }
+        }
         Area::Themes => {
             let (Some(themes), Some(changes)) = (&imported.themes, &merged.themes) else {
                 return;
@@ -592,7 +608,7 @@ mod tests {
     #[test]
     fn settings_changes_are_listed_and_marked() {
         let previews = preview(&imported(), &current(), &modes(Mode::Merge));
-        assert_eq!(previews.len(), 8);
+        assert_eq!(previews.len(), Area::ALL.len());
         let settings = area(&previews, Area::Settings);
         assert!(labels(settings, ChangeKind::Changed).contains(&"general.language"));
         assert!(labels(settings, ChangeKind::Added).contains(&"keys.split"));
@@ -787,6 +803,30 @@ mod tests {
         let plugins = area(&previews, Area::Plugins);
         assert!(plugins.changes.is_empty());
         assert_eq!(plugins.unchanged, 1);
+    }
+
+    #[test]
+    fn tunnels_are_compared_by_name_with_their_summary() {
+        use crate::tunnels::tests::local;
+        let mut current = current();
+        let mut db = local("DB");
+        db.host = "old-bastion".into();
+        current.settings.tunnels.list = vec![db, local("Mine")];
+        let previews = preview(&imported(), &current, &modes(Mode::Merge));
+        let tunnels = area(&previews, Area::Tunnels);
+        assert_eq!(labels(tunnels, ChangeKind::Changed), ["db"]);
+        assert_eq!(labels(tunnels, ChangeKind::Added), ["Proxy"]);
+        assert_eq!(tunnels.unchanged, 1);
+        assert_eq!(
+            tunnels.changes[0].detail.as_deref(),
+            Some("-L 127.0.0.1:5432 → db1:5432 via web1")
+        );
+        assert!(tunnels.notices.iter().any(|n| n.contains("Start")));
+        let previews = preview(&imported(), &current, &modes(Mode::Replace));
+        assert_eq!(
+            labels(area(&previews, Area::Tunnels), ChangeKind::Removed),
+            ["Mine"]
+        );
     }
 
     #[test]

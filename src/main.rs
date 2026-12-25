@@ -115,6 +115,7 @@ mod settings_rules;
 mod settings_selections;
 mod settings_snippets;
 mod settings_transfer;
+mod settings_tunnels;
 mod settings_ui;
 mod shellint;
 mod snippet_card;
@@ -142,6 +143,12 @@ mod titlebar;
 mod toast;
 mod transfer;
 mod transfer_app;
+mod tunnel_app;
+#[allow(
+    dead_code,
+    reason = "the tunnel runtime and its UI are added in the next steps"
+)]
+mod tunnels;
 mod update_check;
 mod updater;
 mod urlhost;
@@ -195,6 +202,7 @@ fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     let mut a = a.clone();
     a.snippets = b.snippets.clone();
     a.rules = b.rules.clone();
+    a.tunnels = b.tunnels.clone();
     a.layouts.list = b.layouts.list.clone();
     a == *b
 }
@@ -827,6 +835,9 @@ struct App {
     rules_file: WatchedFile,
     /// The rule engine and what the rules remember while Patina runs (see `rules_app.rs`).
     rules: rules_app::RulesState,
+    /// `tunnels.toml` (next to the config file) to save to and watch; no path disables both
+    /// (tests).
+    tunnels_file: WatchedFile,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -1458,6 +1469,10 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
+        // The SSH tunnels too.
+        let tunnels_path =
+            tunnel_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
+        notices.truncate(MAX_NOTICES);
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1539,6 +1554,7 @@ impl App {
             snippets_file: WatchedFile::new(snippets_path),
             rules_file: WatchedFile::new(rules_path),
             rules: rules_app::RulesState::new(&settings.rules),
+            tunnels_file: WatchedFile::new(tunnels_path),
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
@@ -3081,6 +3097,7 @@ impl App {
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let rules_changed = settings.rules != self.settings.rules;
+                    let tunnels_changed = settings.tunnels != self.settings.tunnels;
                     let old = std::mem::replace(&mut self.settings, settings);
                     let _ = self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
@@ -3089,6 +3106,9 @@ impl App {
                     if rules_changed {
                         self.save_rules();
                         self.rules_rebuild();
+                    }
+                    if tunnels_changed {
+                        self.save_tunnels();
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
@@ -3265,6 +3285,7 @@ impl App {
                 self.reload_settings();
                 self.reload_snippets();
                 self.reload_rules();
+                self.reload_tunnels();
                 self.reload_layouts();
                 self.reload_selections();
                 return self.sync_plugins_setting();
@@ -4014,7 +4035,9 @@ impl App {
         };
         // The Plugins page asks the keyring where the tokens stand when it shows up.
         let tokens = self.plugin_token_check();
-        Task::batch([task, reveal, tokens])
+        // The Tunnels page offers the hosts of the host sources.
+        let hosts = self.tunnel_hosts_task();
+        Task::batch([task, reveal, tokens, hosts])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -4461,6 +4484,7 @@ impl App {
             config::SavedFile::Snippets => &self.snippets_file,
             config::SavedFile::Layouts => &self.layouts_file,
             config::SavedFile::Rules => &self.rules_file,
+            config::SavedFile::Tunnels => &self.tunnels_file,
         };
         if !file.edited_on_disk() {
             return false;
@@ -4486,6 +4510,7 @@ impl App {
                 self.reload_rules();
                 self.add_notice(tr("The rules file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
             }
+            config::SavedFile::Tunnels => self.tunnels_edited_on_disk(),
         }
         true
     }
@@ -4572,10 +4597,12 @@ impl App {
                 // as they are.
                 let snippets = std::mem::take(&mut self.settings.snippets);
                 let rules = std::mem::take(&mut self.settings.rules);
+                let tunnels = std::mem::take(&mut self.settings.tunnels);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.rules = rules;
+                self.settings.tunnels = tunnels;
                 self.settings.layouts.list = layouts;
                 // A value the file lost to a problem falls back to its default: the history
                 // file then only stops being written (`apply_settings` changes nothing more).
@@ -6011,6 +6038,7 @@ impl App {
             .iter()
             .chain(self.snippets_file.path.iter())
             .chain(self.rules_file.path.iter())
+            .chain(self.tunnels_file.path.iter())
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())

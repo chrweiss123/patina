@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! German translations (SSH tunnels: profiles, the tunnels file, policy, runtime). Key =
+//! English text exactly as passed to `tr()`.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    // Kinds and summaries
+    ("Local (-L)", "Lokal (-L)"),
+    ("SOCKS (-D)", "SOCKS (-D)"),
+    ("Remote (-R)", "Remote (-R)"),
+    (
+        "{flag} {from} → {to} via {host}",
+        "{flag} {from} → {to} über {host}",
+    ),
+    ("{flag} {from} via {host}", "{flag} {from} über {host}"),
+    // Problems of a tunnel
+    ("The tunnel needs a name.", "Der Tunnel braucht einen Namen."),
+    (
+        "The name is longer than {count} characters.",
+        "Der Name ist länger als {count} Zeichen.",
+    ),
+    (
+        "The name has control characters or characters that are not shown.",
+        "Der Name enthält Steuerzeichen oder unsichtbare Zeichen.",
+    ),
+    (
+        "Another tunnel has the same name.",
+        "Ein anderer Tunnel hat denselben Namen.",
+    ),
+    (
+        "Unknown kind of tunnel; use local, socks or remote.",
+        "Unbekannte Tunnelart; erlaubt sind local, socks oder remote.",
+    ),
+    (
+        "The tunnel needs an SSH host.",
+        "Der Tunnel braucht einen SSH-Host.",
+    ),
+    (
+        "Ports are numbers from 1 to 65535.",
+        "Ports sind Zahlen von 1 bis 65535.",
+    ),
+    (
+        "Invalid jump host: {host} (use [user@]host[:port])",
+        "Ungültiger Jump-Host: {host} (Form [benutzer@]host[:port])",
+    ),
+    ("At most {count} jump hosts.", "Höchstens {count} Jump-Hosts."),
+    (
+        "The listen address must be an IP address such as 127.0.0.1 or ::1: {bind}",
+        "Die Lauschadresse muss eine IP-Adresse wie 127.0.0.1 oder ::1 sein: {bind}",
+    ),
+    (
+        "Local and remote tunnels need a target host and port.",
+        "Lokale und Remote-Tunnel brauchen Zielhost und Zielport.",
+    ),
+    (
+        "A SOCKS tunnel has no target; leave the target host and port empty.",
+        "Ein SOCKS-Tunnel hat kein Ziel; lass Zielhost und Zielport leer.",
+    ),
+    ("Invalid target host: {host}", "Ungültiger Zielhost: {host}"),
+    (
+        "The setting “{key}” has a value Patina cannot use or is given twice.",
+        "Die Einstellung „{key}“ hat einen Wert, den Patina nicht verwenden kann, oder steht doppelt da.",
+    ),
+    (
+        "Unknown setting “{key}” (perhaps from a newer Patina).",
+        "Unbekannte Einstellung „{key}“ (vielleicht von einem neueren Patina).",
+    ),
+    // Warnings
+    (
+        "Others on the ssh host can reach this port if its server allows it (GatewayPorts). Keep 127.0.0.1 unless you need that.",
+        "Andere auf dem SSH-Host können diesen Port erreichen, wenn dessen Server es erlaubt (GatewayPorts). Behalte 127.0.0.1, wenn du das nicht brauchst.",
+    ),
+    (
+        "Other computers in your network can use this tunnel. Keep 127.0.0.1 unless you need that.",
+        "Andere Rechner in deinem Netz können diesen Tunnel nutzen. Behalte 127.0.0.1, wenn du das nicht brauchst.",
+    ),
+    (
+        "Ports below 1024 on the ssh host need a root login there; the ssh host will probably refuse it.",
+        "Ports unter 1024 auf dem SSH-Host brauchen dort eine Root-Anmeldung; der SSH-Host lehnt sie vermutlich ab.",
+    ),
+    (
+        "Ports below 1024 need administrator rights; ssh will probably not be able to listen.",
+        "Ports unter 1024 brauchen Administratorrechte; ssh kann dort vermutlich nicht lauschen.",
+    ),
+    (
+        "A remote tunnel opens a way from {host} into this computer. Anyone who can reach port {port} there reaches {target}:{tport} here. Use it only with hosts you trust.",
+        "Ein Remote-Tunnel öffnet einen Weg von {host} in diesen Rechner. Wer dort Port {port} erreicht, erreicht hier {target}:{tport}. Nutze ihn nur mit Hosts, denen du vertraust.",
+    ),
+    // The tunnels file
+    (
+        "The tunnels file has lines that were not understood; they are ignored ({count}).",
+        "Die Tunneldatei hat Zeilen, die nicht verstanden wurden; sie werden ignoriert ({count}).",
+    ),
+    (
+        "The tunnels file has unknown sections or settings; they are ignored ({count}).",
+        "Die Tunneldatei hat unbekannte Abschnitte oder Einstellungen; sie werden ignoriert ({count}).",
+    ),
+    (
+        "Tunnels ignored because of problems in the tunnels file: {count} ({reasons}).",
+        "Wegen Problemen in der Tunneldatei ignorierte Tunnel: {count} ({reasons}).",
+    ),
+    (
+        "There are more than {count} tunnels; the rest is ignored.",
+        "Es gibt mehr als {count} Tunnel; der Rest wird ignoriert.",
+    ),
+    (
+        "Tunnels that cannot start because of problems: {count}. See Settings → Tunnels.",
+        "Tunnel, die wegen Problemen nicht starten können: {count}. Siehe Einstellungen → Tunnel.",
+    ),
+    (
+        "The tunnels file could not be read: {error}",
+        "Die Tunneldatei konnte nicht gelesen werden: {error}",
+    ),
+    (
+        "The tunnels file is too large and was ignored.",
+        "Die Tunneldatei ist zu groß und wurde ignoriert.",
+    ),
+    (
+        "The tunnels file is not valid UTF-8 text and was ignored.",
+        "Die Tunneldatei ist kein gültiger UTF-8-Text und wurde ignoriert.",
+    ),
+    (
+        "The tunnels file could not be understood; the tunnels stay as they are.",
+        "Die Tunneldatei konnte nicht verstanden werden; die Tunnel bleiben, wie sie sind.",
+    ),
+    // System policy
+    (
+        "The system policy does not allow SSH tunnels.",
+        "Die Systemrichtlinie erlaubt keine SSH-Tunnel.",
+    ),
+    (
+        "The system policy does not allow {kind} tunnels.",
+        "Die Systemrichtlinie erlaubt keine Tunnel vom Typ {kind}.",
+    ),
+    (
+        "The system policy allows tunnels only on 127.0.0.1 or ::1.",
+        "Die Systemrichtlinie erlaubt Tunnel nur auf 127.0.0.1 oder ::1.",
+    ),
+    ("Only these kinds: {list}", "Nur diese Arten: {list}"),
+    ("Only 127.0.0.1 and ::1", "Nur 127.0.0.1 und ::1"),
+    ("Any address", "Jede Adresse"),
+    ("SSH tunnels", "SSH-Tunnel"),
+    ("Tunnel listen addresses", "Lauschadressen von Tunneln"),
+    // Settings page
+    ("Tunnels", "Tunnel"),
+    ("New tunnel", "Neuer Tunnel"),
+    ("Add tunnel", "Tunnel hinzufügen"),
+    (
+        "Tunnels start only when you click Start: in the header bar, the command palette or the context menu. ssh reads your ~/.ssh/config as usual.",
+        "Tunnel starten nur, wenn du auf „Starten“ klickst: in der Kopfleiste, der Befehlspalette oder dem Kontextmenü. ssh liest wie gewohnt deine ~/.ssh/config.",
+    ),
+    (
+        "No tunnels yet. Add one with “Add tunnel”.",
+        "Noch keine Tunnel. Lege einen mit „Tunnel hinzufügen“ an.",
+    ),
+    ("cannot start", "kann nicht starten"),
+    ("Delete this tunnel?", "Diesen Tunnel löschen?"),
+    (
+        "Shown in the list, the header bar and the command palette.",
+        "Erscheint in der Liste, der Kopfleiste und der Befehlspalette.",
+    ),
+    ("e.g. Postgres prod", "z. B. Postgres prod"),
+    ("Kind of tunnel", "Tunnelart"),
+    (
+        "Local: a port here leads to a target seen from the SSH host. SOCKS: a proxy here. Remote: a port on the SSH host leads to a target seen from here.",
+        "Lokal: ein Port hier führt zu einem Ziel, wie es der SSH-Host sieht. SOCKS: ein Proxy hier. Remote: ein Port auf dem SSH-Host führt zu einem Ziel, wie es dieser Rechner sieht.",
+    ),
+    ("SSH host", "SSH-Host"),
+    (
+        "An alias of your ~/.ssh/config, a host name or an IP address.",
+        "Ein Alias aus deiner ~/.ssh/config, ein Hostname oder eine IP-Adresse.",
+    ),
+    ("Choose from your hosts", "Aus deinen Hosts wählen"),
+    ("SSH port (optional)", "SSH-Port (optional)"),
+    ("Jump hosts (optional)", "Jump-Hosts (optional)"),
+    (
+        "[user@]host[:port], in order, separated by commas.",
+        "[benutzer@]host[:port], in dieser Reihenfolge, durch Kommas getrennt.",
+    ),
+    (
+        "On the SSH host. 127.0.0.1 unless others there need it.",
+        "Auf dem SSH-Host. 127.0.0.1, außer andere dort brauchen ihn.",
+    ),
+    (
+        "On this computer. 127.0.0.1 unless other computers need it.",
+        "Auf diesem Rechner. 127.0.0.1, außer andere Rechner brauchen ihn.",
+    ),
+    ("Listen address", "Lauschadresse"),
+    ("Listen port", "Lauschport"),
+    (
+        "Seen from this computer, e.g. localhost.",
+        "So, wie dieser Rechner es sieht, z. B. localhost.",
+    ),
+    (
+        "Seen from the SSH host, e.g. db.internal or localhost.",
+        "So, wie der SSH-Host es sieht, z. B. db.internal oder localhost.",
+    ),
+    ("Target host", "Zielhost"),
+    ("Target port", "Zielport"),
+    ("Tunnel “{name}”", "Tunnel „{name}“"),
+    // Saving and reading the file
+    (
+        "The tunnels file is full: {count} tunnels were not saved.",
+        "Die Tunneldatei ist voll: {count} Tunnel wurden nicht gespeichert.",
+    ),
+    (
+        "The tunnels file was changed on disk and has been reloaded. Please repeat your change.",
+        "Die Tunneldatei wurde auf der Festplatte geändert und neu geladen. Bitte wiederhole deine Änderung.",
+    ),
+    (
+        "The tunnels file had content Patina could not keep; the previous version was saved as {path}.",
+        "Die Tunneldatei hatte Inhalt, den Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
+    ),
+    (
+        "Tunnels could not be saved: {error}",
+        "Tunnel konnten nicht gespeichert werden: {error}",
+    ),
+    (
+        "Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away.",
+        "Tunnel wurden nicht gespeichert: Die Tunneldatei hat Inhalt, den Patina nicht übernehmen kann, und {path} enthält schon eine frühere Sicherung. Korrigiere die Datei oder verschiebe die Sicherung.",
+    ),
+    // Export and import
+    (
+        "{count} tunnels use hosts of lists marked “Only on this device” and are left out.",
+        "{count} Tunnel nutzen Hosts aus Listen mit „Nur auf diesem Gerät“ und werden weggelassen.",
+    ),
+    (
+        "{count} tunnels do not fit and are left out.",
+        "{count} Tunnel passen nicht mehr hinein und werden weggelassen.",
+    ),
+    (
+        "Imported tunnels start only when you click Start.",
+        "Importierte Tunnel starten erst, wenn du auf „Starten“ klickst.",
+    ),
+];

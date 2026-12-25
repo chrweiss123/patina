@@ -104,6 +104,9 @@ pub struct Settings {
     /// The rules (see `rules/`). Like the snippets they live in their own file (`rules.toml`)
     /// and are neither read from nor written to the config file.
     pub rules: crate::rules::RuleSet,
+    /// The SSH tunnels (see `tunnels/`). Like the rules they live in their own file
+    /// (`tunnels.toml`) and are neither read from nor written to the config file.
+    pub tunnels: crate::tunnels::TunnelSet,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -751,6 +754,7 @@ impl Settings {
         self.snippets.limited();
         self.layouts.limited();
         self.rules.limited();
+        self.tunnels.list.truncate(crate::tunnels::MAX_TUNNELS);
         self
     }
 }
@@ -2850,6 +2854,7 @@ pub enum SavedFile {
     Snippets,
     Layouts,
     Rules,
+    Tunnels,
 }
 
 impl Saved {
@@ -2863,6 +2868,7 @@ impl Saved {
                     SavedFile::Snippets => tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Layouts => tr("The layouts file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Rules => tr("The rules file had content Patina could not keep; the previous version was saved as {path}."),
+                    SavedFile::Tunnels => tr("The tunnels file had content Patina could not keep; the previous version was saved as {path}."),
                 },
                 &[("path", &backup.display().to_string())],
             )),
@@ -2878,6 +2884,7 @@ impl SaveError {
             (Self::Io(err), SavedFile::Snippets) => fill(tr("Snippets could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Layouts) => fill(tr("Layouts could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Rules) => fill(tr("Rules could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::Io(err), SavedFile::Tunnels) => fill(tr("Tunnels could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::BackupInUse(backup), SavedFile::Config) => fill(
                 tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
@@ -2892,6 +2899,10 @@ impl SaveError {
             ),
             (Self::BackupInUse(backup), SavedFile::Rules) => fill(
                 tr("Rules were not saved: the rules file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+            (Self::BackupInUse(backup), SavedFile::Tunnels) => fill(
+                tr("Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
         }

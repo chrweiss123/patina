@@ -28,6 +28,7 @@ use crate::i18n::{fill, tr};
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
+use crate::tunnels::allowed::TunnelRules;
 
 /// Where the system policy is. Fixed: nothing changes it.
 pub const SYSTEM_PATH: &str = "/etc/patina/policy.toml";
@@ -199,6 +200,9 @@ pub struct Policy {
     pub updates: Updates,
     /// Plugin repositories.
     pub repos: RepoPolicy,
+    // SSH tunnels
+    /// `[tunnels]`: whether and which tunnels may start.
+    pub tunnels: TunnelRules,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -239,6 +243,9 @@ pub enum Locked {
         )
     )]
     UserRepos,
+    // SSH tunnels
+    /// Tunnels: the whole settings page (no tunnel may start).
+    Tunnels,
 }
 
 impl Policy {
@@ -252,11 +259,13 @@ impl Policy {
             plugin_rules: true,
             updates: Updates::Auto,
             repos: RepoPolicy::unrestricted(),
+            tunnels: TunnelRules::unrestricted(),
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
-    /// denied, no servers, no automatic runs, no rules from plugins, no update checks.
+    /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
+    /// tunnels.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -266,6 +275,7 @@ impl Policy {
             plugin_rules: false,
             updates: Updates::Off,
             repos: RepoPolicy::strictest(),
+            tunnels: TunnelRules::strictest(),
         }
     }
 
@@ -401,6 +411,8 @@ impl Policy {
             Locked::Repos => !self.repos_allowed(),
             Locked::OfficialRepo => !self.official_repo_allowed(),
             Locked::UserRepos => !self.user_repos_allowed(),
+            // SSH tunnels
+            Locked::Tunnels => !self.tunnels.any(),
         }
     }
 
@@ -445,7 +457,7 @@ impl Policy {
             Updates::Notice => tr("Shown; your administrator installs them"),
             Updates::Off => tr("Not checked"),
         };
-        let mut lines = vec![
+        let mut rows = vec![
             (tr("Plugins").to_owned(), plugins),
             (tr("Plugin rights never granted").to_owned(), rights),
             (tr("Servers plugins may reach").to_owned(), servers),
@@ -459,8 +471,10 @@ impl Policy {
             ),
             (tr("Updates").to_owned(), updates.to_owned()),
         ];
-        lines.extend(self.repo_summary());
-        lines
+        rows.extend(self.repo_summary());
+        // SSH tunnels
+        rows.extend(self.tunnels.summary());
+        rows
     }
 
     /// The summary lines of `[plugin_repos]` and `[[plugin_repo]]`.
@@ -700,6 +714,8 @@ enum Table {
     Plugins,
     Rules,
     Updates,
+    // SSH tunnels
+    Tunnels,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -801,6 +817,8 @@ impl Reader {
             (Table::PluginRepos, "allowed_keys") => {
                 self.policy.repos.allowed_keys = Some(Vec::new());
             }
+            // SSH tunnels
+            (Table::Tunnels, key) => return self.policy.tunnels.make_strictest(key),
             _ => return false,
         }
         true
@@ -884,6 +902,8 @@ impl Reader {
                 true
             }
             (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => self.allowed_keys(&keys),
+            // SSH tunnels
+            (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1098,6 +1118,8 @@ pub fn parse(text: &str) -> Parsed {
                     "rules" => Table::Rules,
                     "updates" => Table::Updates,
                     "plugin_repos" => Table::PluginRepos,
+                    // SSH tunnels
+                    "tunnels" => Table::Tunnels,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1617,6 +1639,7 @@ mod tests {
                 plugin_rules: false,
                 updates: Updates::Notice,
                 repos: RepoPolicy::unrestricted(),
+                tunnels: TunnelRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2207,6 +2230,11 @@ mod tests {
                 (
                     "Updates".to_owned(),
                     "Checked and installed by Patina".to_owned()
+                ),
+                ("SSH tunnels".to_owned(), "Allowed".to_owned()),
+                (
+                    "Tunnel listen addresses".to_owned(),
+                    "Any address".to_owned()
                 ),
             ]
         );
