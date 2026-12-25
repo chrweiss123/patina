@@ -165,3 +165,18 @@ src/settings_rules.rs 95
 # System policy (0.11)
 src/policy.rs 96
 src/settings_policy.rs 98
+
+# Files new in 0.12.0 (SSH tunnels): measured in CI run 51819788125 (p14-T 2713cd7) minus 2 points,
+# rounded down.
+
+# SSH tunnels: model, file, ssh command, policy, status, port probe, network watch (0.12)
+src/tunnels/mod.rs 95
+src/tunnels/file.rs 96
+src/tunnels/argv.rs 98
+src/tunnels/allowed.rs 98
+src/tunnels/status.rs 98
+src/tunnels/probe.rs 93
+src/netwatch.rs 98
+src/tunnel_app.rs 86
+src/tunnel_list.rs 93
+src/settings_tunnels.rs 93
