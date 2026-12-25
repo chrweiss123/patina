@@ -495,6 +495,64 @@ mod tests {
     }
 
     #[test]
+    fn an_accept_that_cannot_go_in_changes_nothing() {
+        let mut app = app();
+        suggester(&mut app);
+        open_rules(&mut app);
+        answer(&mut app, vec![suggestion("disk", "Disk full")]);
+        assert_eq!(offered(&app), ["disk"]);
+        // A reviewed copy that is not a usable rule: a hint, nothing saved, still offered.
+        let broken = Spec {
+            name: "Disk full".into(),
+            pattern: "No space".into(),
+            action: "run".into(),
+            command: "echo '{{host}}'".into(),
+            ..Spec::default()
+        };
+        let _ = app.rules_request(Request::Accept {
+            plugin: "tips".into(),
+            id: "disk".into(),
+            rule: Some(Box::new(broken)),
+        });
+        assert!(app.settings.rules.list.is_empty());
+        let toast = app
+            .w
+            .toast
+            .as_ref()
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        assert!(toast.contains("{{host}}"), "{toast}");
+        assert_eq!(offered(&app), ["disk"]);
+        // A full list takes no more rules.
+        app.settings.rules.list = (0..MAX_RULES).map(|i| rule(&format!("R{i}"))).collect();
+        check::check_set(&mut app.settings.rules);
+        let _ = app.rules_request(Request::Accept {
+            plugin: "tips".into(),
+            id: "disk".into(),
+            rule: None,
+        });
+        assert_eq!(app.settings.rules.list.len(), MAX_RULES);
+        assert_eq!(offered(&app), ["disk"]);
+    }
+
+    #[test]
+    fn the_page_resumes_only_what_is_paused() {
+        let mut app = app();
+        app.settings.rules.automatic.enabled = true;
+        open_rules(&mut app);
+        assert!(app.automatic_active());
+        assert!(!app.rules.runtime.paused);
+        let _ = app.rules_request(Request::SetPaused(false));
+        assert!(!app.rules.runtime.paused, "not paused: nothing to resume");
+        let _ = app.rules_request(Request::SetPaused(true));
+        assert!(app.rules.runtime.paused);
+        let _ = app.rules_request(Request::SetPaused(true));
+        assert!(app.rules.runtime.paused, "a second pause does not resume");
+        let _ = app.settings_message(UiMessage::Rules(Msg::Resume));
+        assert!(!app.rules.runtime.paused);
+    }
+
+    #[test]
     fn suggestions_are_offered_until_accepted_or_dismissed() {
         let mut app = app();
         suggester(&mut app);

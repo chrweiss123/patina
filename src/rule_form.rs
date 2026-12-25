@@ -756,6 +756,125 @@ mod tests {
         assert!(!text.contains('\n'));
     }
 
+    #[test]
+    fn every_trigger_and_action_has_its_summary() {
+        let spec = |edit: &dyn Fn(&mut Spec)| {
+            let mut spec = Spec {
+                name: "x".into(),
+                pattern: "boom".into(),
+                message: "Look".into(),
+                ..Spec::default()
+            };
+            edit(&mut spec);
+            summary(&spec)
+        };
+        let whens: [(&dyn Fn(&mut Spec), &str); 9] = [
+            (&|_| {}, "When the output contains “boom” · in all panes"),
+            (
+                &|s| s.regex = true,
+                "When the output matches /boom/ · in all panes",
+            ),
+            (
+                &|s| s.trigger = "command_end".into(),
+                "When a command ends · in all panes",
+            ),
+            (
+                &|s| {
+                    s.trigger = "connection".into();
+                    s.panes = "local".into();
+                },
+                "When an ssh connection opens · in local panes",
+            ),
+            (
+                &|s| {
+                    s.trigger = "connection".into();
+                    s.event = "closed".into();
+                },
+                "When an ssh connection closes · in all panes",
+            ),
+            (
+                &|s| {
+                    s.trigger = "connection".into();
+                    s.event = "failed".into();
+                    s.hosts = vec!["db-*".into(), "web1".into()];
+                },
+                "When an ssh connection fails · in all panes · on db-*, web1",
+            ),
+            // A channel rule has no panes.
+            (
+                &|s| {
+                    s.trigger = "channel".into();
+                    s.channel = "feed.alarms".into();
+                },
+                "When “feed.alarms” gets data",
+            ),
+            // Unknown kinds (from a newer version) are shown as written.
+            (&|s| s.trigger = "bell".into(), "bell · in all panes"),
+            (
+                &|s| s.panes = "remote".into(),
+                "When the output contains “boom” · in all panes",
+            ),
+        ];
+        for (edit, want) in whens {
+            let text = spec(edit);
+            assert_eq!(text, format!("{want} → show the notice “Look”"));
+        }
+        let actions: [(&dyn Fn(&mut Spec), &str); 9] = [
+            (&|s| s.action = "mark".into(), "mark the block"),
+            (
+                &|s| {
+                    s.action = "mark".into();
+                    s.mark = "pane".into();
+                },
+                "mark the pane",
+            ),
+            (
+                &|s| {
+                    s.action = "mark".into();
+                    s.mark = "tab".into();
+                },
+                "mark the tab",
+            ),
+            (&|s| s.action = "host_note".into(), "show the host note"),
+            (
+                &|s| {
+                    s.action = "suggest".into();
+                    s.snippet = "Disk usage".into();
+                },
+                "suggest the snippet “Disk usage”",
+            ),
+            (
+                &|s| {
+                    s.action = "suggest".into();
+                    s.command = "df -h".into();
+                },
+                "suggest “df -h”",
+            ),
+            (
+                &|s| {
+                    s.action = "run".into();
+                    s.command = "uptime".into();
+                },
+                "run “uptime” after asking",
+            ),
+            (
+                &|s| {
+                    s.action = "plugin".into();
+                    s.plugin = "tips".into();
+                },
+                "call the plugin “tips”",
+            ),
+            (&|s| s.action = "beep".into(), "beep"),
+        ];
+        for (edit, want) in actions {
+            let text = spec(edit);
+            assert_eq!(
+                text,
+                format!("When the output contains “boom” · in all panes → {want}")
+            );
+        }
+    }
+
     fn block(output: &str) -> BlockInfo {
         BlockInfo {
             command: "systemctl status nginx".into(),

@@ -597,6 +597,46 @@ mod tests {
     }
 
     #[test]
+    fn refused_placeholders_say_where_and_why() {
+        let arithmetic = with(|s| {
+            s.action = "suggest".into();
+            s.message.clear();
+            s.command = "echo $(( {{exit}} + 1 ))".into();
+        });
+        let problem = check(&arithmetic).unwrap_err();
+        assert_eq!(problem, Problem::PlaceholderArithmetic("exit".into()));
+        assert!(problem
+            .message()
+            .starts_with("The placeholder {{exit}} must not stand in arithmetic"));
+        let nested = with(|s| {
+            s.action = "run".into();
+            s.message.clear();
+            s.command = "echo \"$(date) x\" {{host}}".into();
+        });
+        let problem = check(&nested).unwrap_err();
+        assert_eq!(problem, Problem::PlaceholderNested("host".into()));
+        assert!(problem
+            .message()
+            .starts_with("The placeholder {{host}} must not come after $( )"));
+    }
+
+    #[test]
+    fn a_suggestion_without_a_command_suggests_its_snippet() {
+        let snippet = with(|s| {
+            s.action = "suggest".into();
+            s.message.clear();
+            s.snippet = "Disk usage".into();
+        });
+        let rule = compile(&snippet).unwrap();
+        assert!(matches!(
+            rule.action,
+            Action::Suggest {
+                command: Suggestion::Snippet(ref name)
+            } if name == "Disk usage"
+        ));
+    }
+
+    #[test]
     fn every_problem_is_found() {
         use Problem::*;
         let cases: Vec<(Spec, Problem)> = vec![

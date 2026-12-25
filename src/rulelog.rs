@@ -388,6 +388,43 @@ mod tests {
     }
 
     #[test]
+    fn empty_fields_hidden_characters_and_a_long_file_read_back_safely() {
+        // An empty pane name is written as "-" and reads back as no pane.
+        let blank = Fired {
+            pane: Some(String::new()),
+            host: None,
+            ..entry("x", Outcome::Shown)
+        };
+        let line = format_line(&blank);
+        assert!(line.contains("\tx\t-\t-\t"), "{line}");
+        assert_eq!(parse_line(&line).unwrap().pane, None);
+        // A line someone wrote by hand with hidden characters in the pane is not shown.
+        let forged = format_line(&entry("x", Outcome::Shown)).replace("web-1\t", "we\u{202E}b\t");
+        assert_eq!(parse_line(&forged), None);
+        assert_eq!(parse_line("not a line"), None);
+        // More lines in the file than are kept: the newest KEEP come back.
+        let dir = TempDir::new();
+        let text: String = (0..KEEP + 20)
+            .map(|n| format_line(&entry(&format!("r{n}"), Outcome::Shown)))
+            .collect();
+        std::fs::write(dir.join(FILE_NAME), text).unwrap();
+        let log = RuleLog::open(Some(dir.path()));
+        assert_eq!(log.entries().count(), KEEP);
+        assert_eq!(log.entries().next().unwrap().rule, "r20");
+        assert_eq!(
+            format!("{log:?}"),
+            format!("RuleLog {{ file: true, entries: {KEEP} }}")
+        );
+        // Without a state folder it lives in memory only.
+        let mut memory = RuleLog::open(None);
+        memory.push(&entry("one", Outcome::Shown));
+        assert_eq!(memory.entries().count(), 1);
+        memory.clear();
+        assert_eq!(memory.entries().count(), 0);
+        assert_eq!(format!("{memory:?}"), "RuleLog { file: false, entries: 0 }");
+    }
+
+    #[test]
     fn a_link_in_place_of_the_log_is_not_followed() {
         let dir = TempDir::new();
         let target = dir.join("elsewhere");

@@ -602,6 +602,51 @@ mod tests {
     }
 
     #[test]
+    fn many_switched_off_rules_give_a_few_notices_and_a_count() {
+        let mut text = String::new();
+        for index in 0..MAX_OFF_NOTICES + 3 {
+            text += &format!(
+                "[[rule]]\nname = \"R{index}\"\ntrigger = \"output\"\naction = \"notice\"\nmessage = \"m\"\n"
+            );
+        }
+        let parsed = parse(&text);
+        assert!(parsed
+            .rules
+            .list
+            .iter()
+            .all(|spec| !spec.enabled && spec.problem.is_some()));
+        let notices = parsed.notices();
+        assert_eq!(notices.len(), MAX_OFF_NOTICES + 1, "{notices:?}");
+        assert!(notices[0].starts_with("Rule “R0” is switched off: "));
+        assert_eq!(
+            notices[MAX_OFF_NOTICES],
+            "3 more rules are switched off because of problems."
+        );
+        assert!(parsed.log_line().ends_with(", 8 rules switched off"));
+    }
+
+    #[test]
+    fn broken_headers_and_other_tables_are_skipped_with_their_keys() {
+        let parsed = parse(
+            "[automatic]\nenabled = true\nenabled = false\nallow = [\"uptime\"\n\n\
+             [automatic\nallow = [\"ls\"]\n\
+             [[other]]\nname = \"x\"\n\
+             [[rule]]\nname = \"R\"\ntrigger = \"output\"\npattern = \"x\"\naction = \"notice\"\nmessage = \"m\"\n",
+        );
+        // The second `enabled` is not taken, the unclosed list is not understood.
+        assert!(parsed.rules.automatic.enabled);
+        assert!(parsed.rules.automatic.allow.is_empty());
+        assert_eq!(parsed.rules.list.len(), 1);
+        assert!(parsed.rules.list[0].problem.is_none());
+        assert!(parsed.lossy());
+        assert!(parsed.report.syntax_errors >= 2, "{:?}", parsed.report);
+        assert!(parsed.report.unknown >= 2, "{:?}", parsed.report);
+        let notices = parsed.notices().join("\n");
+        assert!(notices.contains("not understood"), "{notices}");
+        assert!(notices.contains("unknown sections"), "{notices}");
+    }
+
+    #[test]
     fn the_export_copy_has_automatic_off() {
         let mut rules = parse(EXAMPLE).rules;
         rules.automatic.enabled = true;

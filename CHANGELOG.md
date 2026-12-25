@@ -8,6 +8,41 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.11.0] - 2026-12-25
+
+### Added
+
+- Rules: when something happens, Patina does one thing. A rule has a name, a switch, a trigger, an action and where it applies (all panes, local or ssh panes, host patterns, tab groups). Rules live in their own file `rules.toml`; a rule Patina cannot use is switched off with a clear message instead of breaking anything. Every matching rule acts.
+- Triggers: text or a regular expression in the output of a command block when it ends (without the shell integration on estimated blocks), the end of a command (exit code equal, not equal or in a range, and a command pattern), an ssh pane to a host pattern opened, closed or failed, and new data in a plugin channel.
+- Actions: show a notice, mark the block, pane or tab, show the host note, suggest a command or snippet (it goes into the command line and is never sent), run a command after asking, or hand the event to a plugin. The question names the command, the pane and the host and shows LIVE for live hosts; Cancel is the default, Run only works by a click or **Ctrl+Enter**, and the live host warning still follows.
+- Placeholders: `{{host}}`, `{{user}}`, `{{exit}}`, `{{match}}`, `{{g1}}` … `{{g9}}` and named regex groups can be used in the commands of "suggest" and "run" only. Each value is quoted for the shell, cleaned of control characters, cut to 256 characters and highlighted in the question.
+- Automatic runs: a rule may run its command without asking only if automatic runs are switched on (off by default), the rule allows it, the command stands word for word on the allow list (no placeholders), the pane is not a live host and is not part of a broadcast. This works in local and ssh panes.
+- Emergency stop: while automatic runs are on, the header bar shows "Automatic active"; a click or **Ctrl+Shift+Z** pauses and resumes them.
+- Limits for every rule: a cooldown per pane (10 s by default, at least 30 s for automatic rules), at most 6 actions per rule and pane in 10 minutes, at most 3 automatic runs per rule and pane and 20 in all in 10 minutes (then automatic runs pause on their own), and a loop guard: the output of a rule's own command does not trigger that rule again. Only one rule command per prompt: once a rule put a command into a pane, no other rule does until the next prompt.
+- Settings → Rules (before Plugins): the list with switch, hits and last triggered, a form to create and edit rules instead of TOML, the switch for automatic runs (it asks first), the pause state and the allow list.
+- Dry run: test a rule against a command block (the selected one, else the newest) and see the match, the placeholder values, the command it would build and whether it would ask or run, without doing anything.
+- "Create rule from this block" in the block menu and the command palette: opens the form filled in from the block (selected text, failed exit code, program, ssh host) and runs the dry run on it.
+- Rule log: time, rule, pane, host, action and result of each rule action, never any output; shown on the Rules page, with "Clear".
+- Rules from plugins: a plugin with the new right `rule.suggest` can suggest up to 8 rules. Each one is accepted (optionally after review) or dismissed on the Rules page, keeps the plugin as its origin and never runs without asking. New right `rule.events`: a rule can hand its event to a plugin. Plugin SDK 0.3.0; the `hosts-list` example suggests a rule.
+- Rules travel with export and import (Settings → Export & Import, area "Rules"). Commands added to the allow list are marked "Check" in the preview, and an import switches automatic runs off.
+- System policy for administrators: `/etc/patina/policy.toml` can switch plugins off or allow only plugins with certain signing keys or names, never grant some rights (for example network or screen reading), limit the servers plugins may reach, forbid automatic runs, forbid rules from plugins and let the updater only announce updates (or not check at all). The policy wins over the user's settings; what it holds is greyed out with "Set by the system policy", and the new page Settings → Policy shows what applies. A commented example comes with the packages (`/usr/share/doc/patina/policy.example.toml`).
+- `patina --check-policy [FILE]` shows what the system policy holds and every problem, or checks a draft before it goes to `/etc`.
+- CI: fuzz targets for `rules.toml`, the placeholder quoting and the policy file, and the stress scenario `many_rules` (200 rules on a lot of output).
+
+### Changed
+
+- **Ctrl+Shift+Z** pauses and resumes automatic runs while they are on; otherwise it still goes to the program. If your configuration gives it to another action, that action keeps it.
+- Export files with rules use format 2, which older versions of Patina cannot read; an export without rules stays format 1.
+- The `hosts-list` example plugin uses plugin API 2 (version 0.2.0).
+
+### Security
+
+- Rules only ever come from you, or from a plugin's suggestion you accepted. Output alone never sends anything: suggestions are never sent, every run asks first, and only an allow-listed command without placeholders can run without asking, never on a live host or into a broadcast.
+- Placeholders are refused where single quotes do not protect a value: inside other quotes, in arithmetic (`$(( ))`, `(( ))`, `$[ ]`), `[[ ]]`, `${ }`, array subscripts, the arguments of `let`, `declare`, `read`, `unset` and the like, after `test -v`/`printf -v` and `case`, and after `$( )`, backticks or `${ }` inside double quotes. A value that holds a backslash or a single quote (fish reads them differently) builds no command at all.
+- Patterns run on a regular expression engine without backtracking, with size limits; each search stops after 25 ms and is logged as over budget.
+- `rules.toml`, `rules.log` and `rule-suggestions` have mode 600 and are never written through a link. The rule log never holds output.
+- The policy file is only used when it and its folders are owned by root and only root can write them; otherwise it is ignored with a notice. A file that cannot be read gives the strictest settings until it is fixed.
+
 ## [0.10.0] - 2026-12-25
 
 ### Added

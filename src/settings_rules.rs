@@ -1670,6 +1670,176 @@ mod tests {
     }
 
     #[test]
+    fn every_field_of_the_form_reaches_the_saved_rule() {
+        use crate::rules::{ConnEvent, MarkTarget, PaneKind};
+        let settings = settings_with(Vec::new());
+        let mut state = State::default();
+        state.update(Msg::New, &settings);
+        for message in [
+            Msg::Name("Build failed".into()),
+            Msg::Trigger(TriggerKind::CommandEnd),
+            Msg::Exit(" !=0 ".into()),
+            Msg::CommandMatch("make*".into()),
+            Msg::Panes(PaneKind::Ssh),
+            Msg::Hosts("web-*, db1".into()),
+            Msg::Groups("Prod".into()),
+            Msg::Action(ActionKind::Mark),
+            Msg::Mark(MarkTarget::Tab),
+            Msg::Cooldown("45".into()),
+            // Fields of other kinds are kept in the form but stay out of the rule.
+            Msg::Pattern("error".into()),
+            Msg::Regex(true),
+            Msg::IgnoreCase(true),
+            Msg::Event(ConnEvent::Failed),
+            Msg::Channel("feed.alarms".into()),
+            Msg::NoticeText("Look".into()),
+            Msg::Snippet("Disk usage".into()),
+            Msg::Plugin("tips".into()),
+        ] {
+            assert_eq!(state.update(message, &settings), None);
+        }
+        let form = &state.editor.as_ref().unwrap().form;
+        assert_eq!(form.event, ConnEvent::Failed);
+        assert_eq!(form.channel, "feed.alarms");
+        assert_eq!(
+            (form.snippet.as_str(), form.plugin.as_str()),
+            ("Disk usage", "tips")
+        );
+        assert!(form.regex && form.ignore_case);
+        let saved = applied(state.update(Msg::Save, &settings));
+        let spec = &saved.rules.list[0];
+        assert_eq!(spec.problem, None);
+        assert_eq!(
+            (
+                spec.trigger.as_str(),
+                spec.exit.as_str(),
+                spec.command_match.as_str()
+            ),
+            ("command_end", "!=0", "make*")
+        );
+        assert_eq!(spec.panes, "ssh");
+        assert_eq!(spec.hosts, ["web-*", "db1"]);
+        assert_eq!(spec.groups, ["Prod"]);
+        assert_eq!((spec.action.as_str(), spec.mark.as_str()), ("mark", "tab"));
+        assert_eq!(spec.cooldown, 45);
+        assert!(spec.pattern.is_empty() && !spec.regex && !spec.ignore_case);
+        assert!(spec.event.is_empty() && spec.channel.is_empty());
+        assert!(spec.message.is_empty() && spec.snippet.is_empty() && spec.plugin.is_empty());
+    }
+
+    #[test]
+    fn the_dry_run_result_shows_on_the_page() {
+        let _ = crate::view::measure_cell(14.0);
+        let mut settings = settings_with(Vec::new());
+        settings.rules.automatic.allow = vec!["systemctl restart nginx".into()];
+        let mut state = State::default();
+        state.open(&settings);
+        state.update(Msg::New, &settings);
+        for message in [
+            Msg::Name("Unit failed".into()),
+            Msg::Pattern(r"unit (\S+) failed".into()),
+            Msg::Regex(true),
+            Msg::Action(ActionKind::Run),
+            Msg::Command("systemctl restart {{g1}}".into()),
+        ] {
+            state.update(message, &settings);
+        }
+        let block = |live: bool, estimated: bool, selected: bool| BlockInfo {
+            command: "systemctl status nginx".into(),
+            output: Some("unit nginx failed".into()),
+            exit: Some(3),
+            estimated,
+            facts: Facts::default(),
+            live,
+            broadcast: false,
+            pane: "web-1".into(),
+            selected,
+        };
+        for (live, estimated, selected) in [(true, true, false), (false, false, true)] {
+            state.set_block(Some(block(live, estimated, selected)));
+            state.update(Msg::DryRun, &settings);
+            let dry = state.editor.as_ref().unwrap().dry.clone().unwrap();
+            assert!(dry.fires);
+            assert_eq!(dry.values, [("g1".to_owned(), "'nginx'".to_owned())]);
+            assert_eq!(
+                dry.command,
+                [
+                    ("systemctl restart ".to_owned(), false),
+                    ("'nginx'".to_owned(), true)
+                ]
+            );
+            assert_eq!(
+                live,
+                dry.notes
+                    .iter()
+                    .any(|note| note.starts_with("The pane is a live host")),
+                "{:?}",
+                dry.notes
+            );
+            let _ = view(&state, &settings);
+        }
+        // An edit after the dry run marks it as old.
+        state.update(Msg::Command("systemctl restart nginx".into()), &settings);
+        assert!(state.editor.as_ref().unwrap().dry_stale);
+        let _ = view(&state, &settings);
+        // The switch "May run without asking" in each of its states.
+        state.update(Msg::AllowAutomatic(true), &settings);
+        assert!(state.editor.as_ref().unwrap().form.automatic);
+        let _ = view(&state, &settings);
+        settings.rules.automatic.enabled = true;
+        settings.rules.automatic.allow.clear();
+        let _ = view(&state, &settings);
+        state.data.automatic_locked = true;
+        let _ = view(&state, &settings);
+        state.data.automatic_locked = false;
+        state.update(Msg::Command("echo {{g1}}".into()), &settings);
+        assert!(!state.editor.as_ref().unwrap().form.automatic_possible());
+        let _ = view(&state, &settings);
+    }
+
+    #[test]
+    fn a_skipped_save_of_an_edit_follows_its_rule_to_its_new_place() {
+        let settings = settings_with(vec![rule("One"), rule("Two")]);
+        let mut state = State::default();
+        state.update(Msg::Edit(1, "Two".into()), &settings);
+        state.update(Msg::Pattern("fatal".into()), &settings);
+        let _ = applied(state.update(Msg::Save, &settings));
+        // Read again from disk: "Two" moved to the front, unchanged.
+        let reloaded = settings_with(vec![rule("Two"), rule("Zero"), rule("One")]);
+        state.after_apply(&reloaded);
+        let editor = state.editor.as_ref().expect("the form stays");
+        assert_eq!(editor.original, Some((0, "Two".to_owned())));
+        let saved = applied(state.update(Msg::Save, &reloaded));
+        assert_eq!(saved.rules.list[0].pattern, "fatal");
+        assert_eq!(saved.rules.list.len(), 3);
+        // Gone from the file: Save adds it again.
+        state.after_apply(&reloaded);
+        let _ = applied(state.update(Msg::Save, &reloaded));
+        let without = settings_with(vec![rule("One")]);
+        state.after_apply(&without);
+        assert_eq!(state.editor.as_ref().unwrap().original, None);
+        let added = applied(state.update(Msg::Save, &without));
+        assert_eq!(added.rules.list.len(), 2);
+        assert_eq!(added.rules.list[1].name, "Two");
+        // Nothing open, nothing saving: nothing to do.
+        let mut idle = State::default();
+        idle.after_apply(&without);
+        assert!(idle.editor.is_none());
+    }
+
+    #[test]
+    fn a_full_list_takes_no_new_rule() {
+        let _ = crate::view::measure_cell(14.0);
+        let list = (0..MAX_RULES).map(|i| rule(&format!("R{i}"))).collect();
+        let settings = settings_with(list);
+        let mut state = State::default();
+        state.open(&settings);
+        assert_eq!(state.update(Msg::New, &settings), None);
+        assert!(state.editor.is_none());
+        let _ = view(&state, &settings);
+    }
+
+    #[test]
     fn clearing_the_log_asks_first() {
         let settings = settings_with(Vec::new());
         let mut state = State::default();

@@ -930,6 +930,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_wanted_events_are_queued_and_the_queue_is_bounded() {
+        let mut set = RuleSet {
+            list: vec![spec("Alarm", |s| {
+                s.trigger = "channel".into();
+                s.channel = "feed.alarms".into();
+            })],
+            ..RuleSet::default()
+        };
+        check::check_set(&mut set);
+        assert_eq!(set.list[0].problem, None);
+        let mut rules = RulesState {
+            engine: Engine::build(&set, build_options()),
+            ..RulesState::default()
+        };
+        // No rule could fire for these: nothing is kept.
+        rules.queue(Queued::Channel {
+            channel: "feed.other".into(),
+            data: "{}".into(),
+        });
+        rules.queue(Queued::Connection {
+            pane: 1,
+            event: ConnEvent::Opened,
+            facts: None,
+        });
+        assert!(rules.queue.is_empty());
+        // A flood keeps the newest MAX_QUEUE events.
+        for n in 0..MAX_QUEUE + 10 {
+            rules.queue(Queued::Channel {
+                channel: "feed.alarms".into(),
+                data: n.to_string(),
+            });
+        }
+        assert_eq!(rules.queue.len(), MAX_QUEUE);
+        let Queued::Channel { data, .. } = &rules.queue[0] else {
+            panic!("a channel event");
+        };
+        assert_eq!(data, "10");
+        assert_eq!(rules.queue[0].pane(), None);
+    }
+
     fn outcomes(app: &App) -> Vec<(String, Outcome)> {
         app.rules
             .runtime

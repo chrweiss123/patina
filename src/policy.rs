@@ -1996,6 +1996,143 @@ mod tests {
     }
 
     #[test]
+    fn every_problem_and_reason_reads_well() {
+        let texts: Vec<String> = [
+            Problem::Unknown {
+                line: 3,
+                key: "colour".into(),
+            },
+            Problem::Invalid {
+                line: 4,
+                key: "mode".into(),
+            },
+            Problem::Twice {
+                line: 5,
+                key: "enabled".into(),
+            },
+            Problem::BadServer {
+                line: 6,
+                entry: "http://x".into(),
+            },
+            Problem::BadPlugin { line: 7 },
+            Problem::TooMany {
+                key: "allowed_servers",
+                count: MAX_SERVERS,
+            },
+            Problem::Newer { version: 9 },
+            Problem::More { count: 2 },
+        ]
+        .iter()
+        .map(Problem::text)
+        .collect();
+        assert_eq!(
+            texts,
+            [
+                "Line 3: unknown setting “colour” (ignored).",
+                "Line 4: invalid value for “mode”; the strictest value applies.",
+                "Line 5: “enabled” is given twice; the strictest value applies.",
+                "Line 6: “http://x” is not a valid server (left out).",
+                "Line 7: plugin entry without a valid name or key (left out).",
+                "More than 128 entries in “allowed_servers”; the rest is left out.",
+                "The policy was written for a newer Patina (version 9); settings it does not know are ignored.",
+                "and 2 more",
+            ]
+        );
+        // Every reason has a text for the user and one for the log; each status its notice
+        // and log line.
+        for why in [
+            Untrusted::NotOwner,
+            Untrusted::Writable,
+            Untrusted::Link,
+            Untrusted::UnsafeFolder,
+            Untrusted::NotRegular,
+        ] {
+            set_for_test(Loaded {
+                policy: Policy::unrestricted(),
+                status: Status::Ignored(why),
+            });
+            assert!(notices()[0].contains(why.reason()), "{why:?}");
+            assert_eq!(
+                log_line(),
+                format!("system policy {SYSTEM_PATH}: ignored ({})", why.id())
+            );
+        }
+        for (why, reason, id) in [
+            (
+                Unusable::PermissionDenied,
+                "permission denied",
+                "permission denied",
+            ),
+            (Unusable::TooLarge, "the file is too large", "too large"),
+            (
+                Unusable::NotUtf8,
+                "the file is not valid UTF-8",
+                "not UTF-8",
+            ),
+            // An I/O error may name a path: the log only says that reading failed.
+            (
+                Unusable::Io("Input/output error".into()),
+                "Input/output error",
+                "read error",
+            ),
+        ] {
+            assert_eq!(why.reason(), reason);
+            set_for_test(Loaded {
+                policy: Policy::strictest(),
+                status: Status::Strictest(why.clone()),
+            });
+            assert!(notices()[0].contains(&format!("({reason})")), "{why:?}");
+            assert_eq!(
+                log_line(),
+                format!("system policy {SYSTEM_PATH}: strictest settings ({id})")
+            );
+        }
+        set_for_test(Loaded {
+            policy: Policy::unrestricted(),
+            status: Status::Active {
+                problems: vec![Problem::BadPlugin { line: 1 }],
+            },
+        });
+        assert_eq!(
+            notices(),
+            ["The system policy has problems; see Settings → Policy."]
+        );
+        assert_eq!(
+            log_line(),
+            format!("system policy {SYSTEM_PATH}: in effect, 1 problem(s)")
+        );
+        set_policy_for_test(Policy::unrestricted());
+        assert_eq!(
+            log_line(),
+            format!("system policy {SYSTEM_PATH}: in effect, 0 problem(s)")
+        );
+    }
+
+    #[test]
+    fn allowed_plugins_and_servers_are_shown_as_written() {
+        let only_key = AllowedPlugin {
+            name: None,
+            key: Some(KEY_A.into()),
+        };
+        assert_eq!(only_key.shown(), "key …u70pmE91");
+        let neither = AllowedPlugin {
+            name: None,
+            key: None,
+        };
+        assert_eq!(neither.shown(), "");
+        let policy =
+            policy_of("[plugins]\nallowed_servers = [\"api.example\", \"*.corp.example:8443\"]\n");
+        let shown: Vec<String> = policy
+            .servers
+            .as_ref()
+            .expect("a list")
+            .iter()
+            .map(Server::shown)
+            .collect();
+        assert_eq!(shown, ["api.example", "*.corp.example:8443"]);
+    }
+
+    #[test]
     fn the_test_override_is_per_thread() {
         set_for_test(Loaded {
             policy: Policy::strictest(),

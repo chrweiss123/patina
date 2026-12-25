@@ -1807,6 +1807,78 @@ mod tests {
         let _ = confirm_dialog(&plugin_pending("a\nb", true), 1.0, None);
     }
 
+    /// A rule's question with every hint: a highlighted value, a cleaned value, `!`, a live
+    /// host, a broadcast and the reason it did not run by itself.
+    fn rule_pending() -> PendingRun {
+        use crate::rules::template::Part;
+        let mut held = pending("df -h '/var'", 1, Origin::Snippet(7, true), 1);
+        held.warning.rule = String::new();
+        held.warning.from_rule = Some(Box::new(crate::rules::ask::Ask {
+            rule: "Disk\u{202e} full".into(),
+            pane: 7,
+            pane_label: "web-live-1".into(),
+            host: Some("web-live-1.example.org".into()),
+            live: true,
+            broadcast: true,
+            parts: vec![
+                Part::Text("df -h ".into()),
+                Part::Value {
+                    name: "g1".into(),
+                    quoted: "'/var\u{1b}'".into(),
+                },
+            ],
+            changed: true,
+            unusual: true,
+            depth: 0,
+            why: Some(crate::rules::gate::Why::Live),
+        }));
+        held
+    }
+
+    #[test]
+    fn a_rules_question_names_the_rule_the_pane_the_host_and_every_hint() {
+        let held = rule_pending();
+        assert_eq!(
+            question(&held),
+            "Rule “Disk\u{FFFD} full” wants to run this command:"
+        );
+        assert_eq!(send_label(&held), "Run");
+        let ask = held.warning.from_rule.as_deref().unwrap();
+        assert_eq!(
+            rule_lines(ask),
+            ["Pane: web-live-1", "Host: web-live-1.example.org"]
+        );
+        assert_eq!(
+            rule_hints(ask),
+            [
+                "Highlighted parts come from the output; Patina quotes them for the shell.",
+                "Control characters were removed from a value, or it was shortened.",
+                "A value contains !, which csh reads differently.",
+                "This pane is a live host.",
+                "Only this pane gets the command, never a broadcast.",
+                "Not run automatically: The pane is a live host.",
+            ]
+        );
+        // The dialog itself builds with and without the focus ring, faded in or not.
+        let _ = confirm_dialog(&held, 1.0, Some(0));
+        let _ = confirm_dialog(&held, 0.5, None);
+
+        // A plain local pane: no host line, no hints.
+        let mut plain = rule_pending();
+        let ask = plain.warning.from_rule.as_deref_mut().unwrap();
+        ask.host = None;
+        ask.live = false;
+        ask.broadcast = false;
+        ask.changed = false;
+        ask.unusual = false;
+        ask.why = None;
+        ask.parts = vec![crate::rules::template::Part::Text("uptime".into())];
+        let ask = plain.warning.from_rule.as_deref().unwrap();
+        assert_eq!(rule_lines(ask), ["Pane: web-live-1"]);
+        assert!(rule_hints(ask).is_empty());
+        let _ = confirm_dialog(&plain, 1.0, None);
+    }
+
     #[test]
     fn shown_command_makes_invisible_format_characters_visible() {
         // Zero-width characters can no longer fill the length unseen.
