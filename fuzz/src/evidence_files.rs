@@ -20,8 +20,10 @@ const T0: Millis = 1_798_192_800_000;
 /// The characters of the planted token.
 const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
-/// The input after the scripted password prompt: never in a record.
-const SECRET: &str = "SECRET-INPUT";
+/// The letters the echoed input after the scripted password prompt is made of: one the input
+/// does not hold is chosen, so that letter in a record can only come from the password input.
+/// No fixed text of the harness or the framer has them (`P` of "Password:" is left out).
+const SECRET_LETTERS: &[u8] = b"QXZJKVWYUGHMNBCDEFIRSTLAO";
 
 /// Every line of a written log is one the reader knows: the first line, header lines, records
 /// with a valid stamp and kind, the footer; no control characters but tab.
@@ -182,6 +184,12 @@ fn framer_script(data: &[u8]) {
     let mut contexts = 0usize;
     let secret_at = usize::from(first >> 1);
     let mut secret_done = false;
+    let letter = SECRET_LETTERS
+        .iter()
+        .copied()
+        .find(|letter| !data.contains(letter));
+    let mut secret = vec![letter.unwrap_or(b'x'); 12];
+    secret.extend_from_slice(b"\r\n");
     let flush = |framer: &mut Framer, chunk: &mut Vec<u8>, now: Millis, out: &mut Vec<Record>| {
         if !chunk.is_empty() {
             framer.data(&chunk[..], now, out);
@@ -226,7 +234,7 @@ fn framer_script(data: &[u8]) {
                 if chunks == secret_at && !secret_done {
                     secret_done = true;
                     framer.data(b"\x18\r\nPassword: ", now, &mut records);
-                    framer.data(b"SECRET-INPUT\r\n", now, &mut records);
+                    framer.data(&secret, now, &mut records);
                 }
             }
             _ => chunk.push(byte),
@@ -235,7 +243,7 @@ fn framer_script(data: &[u8]) {
     flush(&mut framer, &mut chunk, now, &mut records);
     if !secret_done {
         framer.data(b"\x18\r\nPassword: ", now, &mut records);
-        framer.data(b"SECRET-INPUT\r\n", now, &mut records);
+        framer.data(&secret, now, &mut records);
     }
     let failure = (first & 0x80 != 0).then_some("the disk is full");
     framer.finish(now, failure, &mut records);
@@ -263,9 +271,9 @@ fn framer_script(data: &[u8]) {
         if !matches!(record, Record::Command { .. }) {
             assert!(!text.contains('\n'), "{record:?}");
         }
-        if !data.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()) {
+        if let Some(letter) = letter {
             assert!(
-                !text.contains(SECRET),
+                !text.contains(char::from(letter)),
                 "the password input was recorded: {records:?}"
             );
         }
