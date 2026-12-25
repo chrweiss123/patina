@@ -1,0 +1,26 @@
+[[rule]]
+name = "Odd"
+trigger = "output"
+pattern = "x"
+action = "notice"
+message = "hi"
+colour = "red"
+
+[[rule]]
+name = "Bad regex"
+trigger = "output"
+regex = true
+pattern = "(unclosed"
+action = "run"
+command = "ls '{{g1}}'"
+cooldown = "ten"
+
+[[rule]]
+name = "odd"
+enabled = true
+origin = "plugin:demo"
+trigger = "connection"
+event = "opened"
+action = "mark"
+mark = "tab"
+cooldown = 2.5

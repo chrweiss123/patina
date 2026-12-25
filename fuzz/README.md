@@ -13,6 +13,7 @@ Targets:
 - `session`: `session.json`: validation, restoring the pane layouts, saving again
 - `hosts`: `hosts.toml` (host lists); write and read back
 - `snippets`: `snippets.toml`; write and read back
+- `rules_toml`: `rules.toml`; write and read back the same rules (problems and switches included), the export copy has automatic off
 - `layouts`: `layouts.toml` (saved layouts); write and read back, every layout opens as a valid session
 - `theme`: Custom colour scheme files (first line: file name stem, then the content)
 - `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane

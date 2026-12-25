@@ -101,6 +101,9 @@ pub struct Settings {
     /// (`layouts.toml`) and is neither read from nor written to the config file; only the name
     /// of the start layout (`layouts.start`) is `general.start_layout` here.
     pub layouts: Layouts,
+    /// The rules (see `rules/`). Like the snippets they live in their own file (`rules.toml`)
+    /// and are neither read from nor written to the config file.
+    pub rules: crate::rules::RuleSet,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -747,6 +750,7 @@ impl Settings {
         self.profiles.limited();
         self.snippets.limited();
         self.layouts.limited();
+        self.rules.limited();
         self
     }
 }
@@ -2575,7 +2579,7 @@ pub(crate) fn array(items: &[String]) -> String {
 }
 
 /// A float that is read back as a float (always with a decimal point).
-fn float(value: f32) -> String {
+pub(crate) fn float(value: f32) -> String {
     let text = value.to_string();
     if text.contains(['.', 'e', 'E']) {
         text
@@ -2845,6 +2849,7 @@ pub enum SavedFile {
     Config,
     Snippets,
     Layouts,
+    Rules,
 }
 
 impl Saved {
@@ -2857,6 +2862,7 @@ impl Saved {
                     SavedFile::Config => tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Snippets => tr("The snippets file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Layouts => tr("The layouts file had content Patina could not keep; the previous version was saved as {path}."),
+                    SavedFile::Rules => tr("The rules file had content Patina could not keep; the previous version was saved as {path}."),
                 },
                 &[("path", &backup.display().to_string())],
             )),
@@ -2871,6 +2877,7 @@ impl SaveError {
             (Self::Io(err), SavedFile::Config) => fill(tr("Settings could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Snippets) => fill(tr("Snippets could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Layouts) => fill(tr("Layouts could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::Io(err), SavedFile::Rules) => fill(tr("Rules could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::BackupInUse(backup), SavedFile::Config) => fill(
                 tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
@@ -2881,6 +2888,10 @@ impl SaveError {
             ),
             (Self::BackupInUse(backup), SavedFile::Layouts) => fill(
                 tr("Layouts were not saved: the layouts file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+            (Self::BackupInUse(backup), SavedFile::Rules) => fill(
+                tr("Rules were not saved: the rules file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
         }
@@ -4358,6 +4369,24 @@ mod tests {
         let mut settings = Settings::default();
         settings.appearance.ui_scale = 9999;
         assert_eq!(settings.clamped().appearance.ui_scale, UI_SCALE_MAX);
+    }
+
+    #[test]
+    fn the_rules_never_go_into_the_config_file() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.rules, crate::rules::RuleSet::default());
+        assert!(!settings.rules.automatic.enabled);
+        settings.rules.list.push(crate::rules::Spec {
+            name: "Secret rule".into(),
+            ..crate::rules::Spec::default()
+        });
+        let text = serialize(&settings);
+        assert!(!text.contains("[[rule]]") && !text.contains("Secret rule"));
+        assert!(!serialize_portable(&settings).contains("Secret rule"));
+        assert_eq!(
+            parse(&text).settings.rules,
+            crate::rules::RuleSet::default()
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! |------|-------|---------|
 //! | Settings & shortcuts | the file's values; shortcuts and profiles by name (the file wins, local ones stay) | the file's values, shortcuts and profiles |
 //! | Snippets, Layouts | by name (the file wins in place, new ones last), up to the limit | the file's list |
+//! | Rules | rules by name as snippets; the allow list joined | the file's rules and allow list |
 //! | Host lists & notes | lists by name, notes by host (the file wins) | the file's lists and notes |
 //! | Saved broadcast selections | by name (the file wins in place, new ones last), up to the limit | the file's selections |
 //! | Own color schemes | the file's are written (the file wins) | ... and other local ones removed |
@@ -13,7 +14,8 @@
 //! Always kept: the settings of this device (`config::DEVICE_KEYS`) and the environment of each
 //! profile (by name), host lists marked "Only on this device" (they also win a name clash) and
 //! the notes of hosts only they hold. An export also leaves those hosts out of the saved
-//! broadcast selections.
+//! broadcast selections. The switch "automatic" of the rules belongs to this device: an import
+//! never changes it (an export writes it as off).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -324,6 +326,74 @@ pub fn exported_layouts(list: &[SavedLayout], hosts: &HostsFile) -> (Vec<SavedLa
     (kept, left_out)
 }
 
+/// The rules of the file merged into `target` (`current`: the rules before), with the notices.
+/// The rules go by name like the snippets; the allow list is joined (Merge) or the file's
+/// (Replace); the switch "automatic" always stays as it is on this device. Names that clash
+/// now switch the later rule off.
+fn merge_rules(
+    target: &mut crate::rules::RuleSet,
+    current: &crate::rules::RuleSet,
+    file: &crate::rules::RuleSet,
+    mode: Mode,
+) -> Vec<String> {
+    let mut notices = Vec::new();
+    let (list, left_out) = merge_list(
+        mode,
+        &current.list,
+        &file.list,
+        |spec| spec.name.as_str(),
+        crate::rules::MAX_RULES,
+    );
+    target.list = list;
+    notices.extend(count_notice(
+        tr("{count} rules do not fit and are left out."),
+        left_out,
+    ));
+    target.automatic.allow = match mode {
+        Mode::Merge => {
+            let mut allow = current.automatic.allow.clone();
+            for entry in &file.automatic.allow {
+                if allow.len() < crate::rules::MAX_ALLOW && !allow.contains(entry) {
+                    allow.push(entry.clone());
+                }
+            }
+            allow
+        }
+        Mode::Replace => file.automatic.allow.clone(),
+    };
+    target.automatic.enabled = current.automatic.enabled;
+    crate::rules::check::check_set(target);
+    if file.list.iter().any(|spec| spec.automatic) {
+        notices.push(
+            tr("Imported rules may run commands without asking only when automatic is switched on on this device.")
+                .to_owned(),
+        );
+    }
+    notices
+}
+
+/// The rules an export holds: none that names a host only lists marked "Only on this device"
+/// hold, or such a list as its group (leaving the name out would widen the rule). Also how
+/// many are left out.
+pub fn exported_rules(
+    list: &[crate::rules::Spec],
+    hosts: &HostsFile,
+) -> (Vec<crate::rules::Spec>, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let (kept, left_out): (Vec<_>, Vec<_>) = list.iter().cloned().partition(|spec| {
+        !spec
+            .hosts
+            .iter()
+            .any(|pattern| private.contains(&pattern_key(pattern)))
+            && !spec
+                .groups
+                .iter()
+                .any(|group| names.contains(&group.to_lowercase()))
+    });
+    (kept, left_out.len())
+}
+
 /// The snippets an export holds. Their scopes lose the names of lists marked "Only on this
 /// device" and the host patterns that name a host only such lists hold. A snippet offered only
 /// there is left out (its scope would offer it everywhere otherwise). Also how many scopes
@@ -387,6 +457,11 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
             tr("{count} snippets do not fit and are left out."),
             left_out,
         );
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Rules), &imported.rules) {
+        let target = settings.get_or_insert_with(|| current.settings.clone());
+        let notices = merge_rules(&mut target.rules, &current.settings.rules, file, mode);
+        merged.notices.insert(Area::Rules, notices);
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Layouts), &imported.layouts) {
         let target = settings.get_or_insert_with(|| current.settings.clone());
@@ -498,8 +573,9 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
         Mode::Replace => {
             let base = config::with_device_values(Settings::default(), current);
             let mut read = config::parse_over(text, &base).settings;
-            // Snippets and layouts are areas of their own.
+            // Snippets, rules and layouts are areas of their own.
             read.snippets = current.snippets.clone();
+            read.rules = current.rules.clone();
             read.layouts.list = current.layouts.list.clone();
             read
         }
@@ -728,6 +804,12 @@ pub(crate) mod tests {
                     "[[snippet]]\nname = \"disk\"\ntext = \"df -h /\"\n\n[[snippet]]\nname = \"Top\"\ntext = \"top\"\n"
                         .to_owned(),
                 ),
+                (
+                    Area::Rules,
+                    "[automatic]\nenabled = true\nallow = [\"uptime\"]\n\n[[rule]]\nname = \"Disk\"\ntrigger = \"output\"\n\
+                     pattern = \"full\"\naction = \"notice\"\nmessage = \"Disk full\"\n"
+                        .to_owned(),
+                ),
                 (Area::Layouts, String::new()),
                 (
                     Area::Hosts,
@@ -766,6 +848,59 @@ pub(crate) mod tests {
 
     fn only(area: Area, mode: Mode) -> BTreeMap<Area, Mode> {
         [(area, mode)].into_iter().collect()
+    }
+
+    #[test]
+    fn rules_merge_by_name_and_never_switch_automatic_on() {
+        let imported = imported();
+        let mut current = current();
+        current.settings.rules = crate::rules::file::parse(
+            "[automatic]\nenabled = false\nallow = [\"df -h\", \"uptime\"]\n\n[[rule]]\nname = \"Load\"\n\
+             trigger = \"command_end\"\naction = \"mark\"\nmark = \"tab\"\n",
+        )
+        .rules;
+        let merged = merge(&imported, &current, &only(Area::Rules, Mode::Merge));
+        let rules = merged.settings.unwrap().rules;
+        let names: Vec<&str> = rules.list.iter().map(|spec| spec.name.as_str()).collect();
+        assert_eq!(names, ["Load", "Disk"]);
+        assert_eq!(rules.automatic.allow, ["df -h", "uptime"]);
+        // The file says "on"; this device says "off" and stays so.
+        assert!(!rules.automatic.enabled);
+        let merged = merge(&imported, &current, &only(Area::Rules, Mode::Replace));
+        let rules = merged.settings.unwrap().rules;
+        let names: Vec<&str> = rules.list.iter().map(|spec| spec.name.as_str()).collect();
+        assert_eq!(names, ["Disk"]);
+        assert_eq!(rules.automatic.allow, ["uptime"]);
+        assert!(!rules.automatic.enabled);
+        // On stays on, too; the settings area leaves the rules alone.
+        current.settings.rules.automatic.enabled = true;
+        let merged = merge(&imported, &current, &only(Area::Rules, Mode::Replace));
+        assert!(merged.settings.unwrap().rules.automatic.enabled);
+        for mode in [Mode::Merge, Mode::Replace] {
+            let merged = merge(&imported, &current, &only(Area::Settings, mode));
+            assert_eq!(merged.settings.unwrap().rules, current.settings.rules);
+        }
+    }
+
+    #[test]
+    fn imported_rules_that_may_run_alone_get_a_notice() {
+        let mut imported = imported();
+        let mut rules =
+            crate::rules::file::parse(include_str!("../../fuzz/corpus/rules_toml/basic-seed"))
+                .rules;
+        rules.automatic.enabled = true;
+        imported.rules = Some(rules);
+        let current = current();
+        let merged = merge(&imported, &current, &only(Area::Rules, Mode::Merge));
+        let notices = &merged.notices[&Area::Rules];
+        assert!(
+            notices.iter().any(|n| n.contains("automatic")),
+            "{notices:?}"
+        );
+        let settings = merged.settings.unwrap();
+        assert!(!settings.rules.automatic.enabled);
+        // Rules a device keeps with automatic on are still off for the gate: their switch is off.
+        assert!(settings.rules.list.iter().any(|spec| spec.automatic));
     }
 
     #[test]

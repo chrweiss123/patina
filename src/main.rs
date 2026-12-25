@@ -89,6 +89,7 @@ mod progress;
 mod quit_signal;
 mod recorder;
 mod reopen;
+mod rules;
 mod schemes;
 mod scrollback_io;
 mod search;
@@ -180,11 +181,12 @@ const INITIAL_SIZE: Size = Size::new(960.0, 600.0);
 /// Smallest window: the header bar with its buttons needs this width.
 const MIN_SIZE: Size = Size::new(640.0, 360.0);
 
-/// Whether the settings are the same as far as `config.toml` is concerned (the snippets and the
-/// saved layouts are not in it; only the name of the start layout is).
+/// Whether the settings are the same as far as `config.toml` is concerned (the snippets, the
+/// rules and the saved layouts are not in it; only the name of the start layout is).
 fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     let mut a = a.clone();
     a.snippets = b.snippets.clone();
+    a.rules = b.rules.clone();
     a.layouts.list = b.layouts.list.clone();
     a == *b
 }
@@ -809,6 +811,8 @@ struct App {
     config_file: WatchedFile,
     /// `snippets.toml` (next to the config file) to save to and watch; no path disables both (tests).
     snippets_file: WatchedFile,
+    /// `rules.toml` (next to the config file) to save to and watch; no path disables both (tests).
+    rules_file: WatchedFile,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -1418,6 +1422,22 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
+        // The rules too.
+        let rules_path = config_path.as_deref().map(rules::file::path_beside);
+        if let Some(path) = &rules_path {
+            match rules::file::reload_from(path) {
+                rules::file::Reload::Loaded(loaded) => {
+                    if let Some(line) = &loaded.log {
+                        log::warn!("{line}");
+                    }
+                    settings.rules = loaded.rules;
+                    notices.extend(loaded.notices);
+                }
+                rules::file::Reload::Unusable(notice) => notices.push(notice),
+                rules::file::Reload::Missing => {}
+            }
+            notices.truncate(MAX_NOTICES);
+        }
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1497,6 +1517,7 @@ impl App {
             keymap: Keymap::default(),
             config_file: WatchedFile::new(config_path),
             snippets_file: WatchedFile::new(snippets_path),
+            rules_file: WatchedFile::new(rules_path),
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
@@ -3030,10 +3051,14 @@ impl App {
                 let settings = (*settings).clamped();
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
+                    let rules_changed = settings.rules != self.settings.rules;
                     let old = std::mem::replace(&mut self.settings, settings);
                     let _ = self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
                         self.save_snippets();
+                    }
+                    if rules_changed {
+                        self.save_rules();
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
@@ -3209,6 +3234,7 @@ impl App {
                 self.reload_themes();
                 self.reload_settings();
                 self.reload_snippets();
+                self.reload_rules();
                 self.reload_layouts();
                 self.reload_selections();
                 return self.sync_plugins_setting();
@@ -4389,6 +4415,7 @@ impl App {
             config::SavedFile::Config => &self.config_file,
             config::SavedFile::Snippets => &self.snippets_file,
             config::SavedFile::Layouts => &self.layouts_file,
+            config::SavedFile::Rules => &self.rules_file,
         };
         if !file.edited_on_disk() {
             return false;
@@ -4408,6 +4435,11 @@ impl App {
                 log::info!("the layouts file changed on disk before a save; it is reloaded and the save is skipped");
                 self.reload_layouts();
                 self.add_notice(tr("The layouts file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
+            }
+            config::SavedFile::Rules => {
+                log::info!("the rules file changed on disk before a save; it is reloaded and the save is skipped");
+                self.reload_rules();
+                self.add_notice(tr("The rules file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
             }
         }
         true
@@ -4491,11 +4523,14 @@ impl App {
                     log::warn!("{} problem(s) in the changed config file; the affected values use their defaults", report.notices.len());
                 }
                 self.replace_config_notices(report.notices);
-                // The snippets and the saved layouts are not in this file: they stay as they are.
+                // The snippets, the rules and the saved layouts are not in this file: they stay
+                // as they are.
                 let snippets = std::mem::take(&mut self.settings.snippets);
+                let rules = std::mem::take(&mut self.settings.rules);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
+                self.settings.rules = rules;
                 self.settings.layouts.list = layouts;
                 // A value the file lost to a problem falls back to its default: the history
                 // file then only stops being written (`apply_settings` changes nothing more).
@@ -4566,6 +4601,60 @@ impl App {
                 if loaded.snippets != self.settings.snippets {
                     self.settings.snippets = loaded.snippets;
                     self.snippets_changed();
+                    self.dialog_reload();
+                }
+            }
+        }
+    }
+
+    /// Writes `rules.toml`, like `save_snippets` does for the snippets.
+    fn save_rules(&mut self) {
+        let Some(path) = self.rules_file.path.clone() else {
+            return;
+        };
+        if self.skip_save_if_edited(config::SavedFile::Rules) {
+            return;
+        }
+        let omitted = rules::file::serialize_capped(&self.settings.rules).1;
+        match rules::file::save(&path, &self.settings.rules, &mut self.rules_file.backups) {
+            Ok(saved) => {
+                self.rules_file.mark_saved();
+                if omitted > 0 {
+                    log::warn!("the rules file is full: {omitted} rule(s) were not written");
+                    self.add_notice(i18n::fill(
+                        tr("The rules file is full: {count} rules were not saved."),
+                        &[("count", &omitted.to_string())],
+                    ));
+                }
+                if let Some(notice) = saved.notice(config::SavedFile::Rules) {
+                    self.add_notice(notice);
+                }
+            }
+            Err(err) => {
+                log::warn!("rules could not be saved: {}", err.log_reason());
+                self.add_notice(err.notice(config::SavedFile::Rules));
+            }
+        }
+    }
+
+    /// Re-reads `rules.toml` if it was changed by someone else (hand edits).
+    fn reload_rules(&mut self) {
+        let Some(path) = self.rules_file.take_change() else {
+            return;
+        };
+        match rules::file::reload_from(&path) {
+            // Deleted: the running rules stay until the next save recreates the file.
+            rules::file::Reload::Missing => {}
+            rules::file::Reload::Unusable(notice) => self.add_notice(notice),
+            rules::file::Reload::Loaded(loaded) => {
+                if let Some(line) = &loaded.log {
+                    log::warn!("{line}");
+                }
+                for notice in loaded.notices {
+                    self.add_notice(notice);
+                }
+                if loaded.rules != self.settings.rules {
+                    self.settings.rules = loaded.rules;
                     self.dialog_reload();
                 }
             }
@@ -5874,6 +5963,7 @@ impl App {
             .path
             .iter()
             .chain(self.snippets_file.path.iter())
+            .chain(self.rules_file.path.iter())
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
@@ -19750,6 +19840,66 @@ mod tests {
     fn mode_of(path: &std::path::Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn rules_are_read_at_start_saved_privately_and_hand_edits_are_picked_up() {
+        let dir = temp_dir("rules-files");
+        let folder = dir.join("patina");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("rules.toml");
+        let rule = |name: &str| {
+            format!(
+                "[[rule]]\nname = \"{name}\"\ntrigger = \"output\"\npattern = \"full\"\naction = \"notice\"\nmessage = \"Disk full\"\n"
+            )
+        };
+        // A broken rule at start: kept but off, one notice, no crash.
+        std::fs::write(
+            &file,
+            format!(
+                "{}\n{}action = \"jump\"\n",
+                rule("Disk"),
+                rule("Odd").replace("action = \"notice\"\n", "")
+            ),
+        )
+        .unwrap();
+        let mut app = app_with_config(&dir);
+        assert_eq!(app.rules_file.path.as_deref(), Some(file.as_path()));
+        let list = &app.settings.rules.list;
+        assert_eq!(list.len(), 2);
+        assert!(list[0].enabled && !list[1].enabled);
+        assert_eq!(app.notices.len(), 1, "{:?}", app.notices);
+        assert!(app.notices[0].contains("Odd") && app.notices[0].contains("jump"));
+        let _ = app.update(Message::NoticesDismiss);
+        // Editing in the settings writes rules.toml (0600), not config.toml.
+        let mut changed = app.settings.clone();
+        changed.rules.list[1].action = "notice".into();
+        changed.rules.list.truncate(1);
+        let _ = app.update(Message::settings_changed(changed));
+        assert!(!folder.join("config.toml").exists());
+        assert_eq!(mode_of(&file), 0o600);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("name = \"Disk\"") && !written.contains("Odd"));
+        // Our own write is not reloaded as an outside change.
+        let before = app.settings.clone();
+        app.reload_rules();
+        assert_eq!(app.settings, before);
+        // A hand edit is picked up by the poll.
+        std::fs::write(&file, rule("By hand")).unwrap();
+        app.rules_file.stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.settings.rules.list[0].name, "By hand");
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        // A reload of config.toml leaves the rules alone.
+        std::fs::write(
+            folder.join("config.toml"),
+            "[appearance]\nfont_size = 16.0\n",
+        )
+        .unwrap();
+        app.config_file.stamp = None;
+        let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.settings.appearance.font_size, 16.0);
+        assert_eq!(app.settings.rules.list[0].name, "By hand");
     }
 
     #[test]
