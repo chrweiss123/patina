@@ -155,11 +155,36 @@ pub struct RawRequest {
     /// In the order of the answer.
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
-    /// Patina is to add the plugin's token.
-    pub secret: bool,
+    /// The token Patina is to add, if any.
+    pub secret: SecretRef,
 }
 
-/// Where the plugin's token may go, and in which header (the manifest's `[secret]`).
+/// Which of a plugin's tokens a request carries: none, the `[secret]` one, or the one of a
+/// secret settings field (by its key).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SecretRef {
+    #[default]
+    None,
+    Main,
+    Setting(String),
+}
+
+impl SecretRef {
+    pub fn is_some(&self) -> bool {
+        *self != SecretRef::None
+    }
+
+    /// The settings field it names, if any.
+    pub fn setting(&self) -> Option<&str> {
+        match self {
+            SecretRef::Setting(key) => Some(key),
+            _ => None,
+        }
+    }
+}
+
+/// Where one of the plugin's tokens may go, and in which header (the manifest's `[secret]` or a
+/// secret settings field).
 #[derive(Clone, Copy, Debug)]
 pub struct TokenRule<'a> {
     pub header: &'a str,
@@ -178,8 +203,8 @@ pub struct Plan {
     pub headers: Vec<(String, String)>,
     /// POST only.
     pub body: Option<String>,
-    /// Patina adds the token header.
-    pub secret: bool,
+    /// The token whose header Patina adds, if any.
+    pub secret: SecretRef,
 }
 
 impl Plan {
@@ -231,12 +256,13 @@ pub fn header_text_ok(text: &str) -> bool {
     text.bytes().all(|b| (0x20..=0x7e).contains(&b))
 }
 
-/// Checks `request` against the `approved` servers (and the token's rule): the URL, the method,
-/// the headers and the body. Anything not allowed refuses the whole request.
+/// Checks `request` against the `approved` servers (and the rules of the plugin's `tokens`): the
+/// URL, the method, the headers and the body. Anything not allowed refuses the whole request; so
+/// does a token the plugin does not have, or one that is not bound to the server.
 pub fn plan(
     approved: &[HostEntry],
     request: &RawRequest,
-    token: Option<TokenRule<'_>>,
+    tokens: &[(SecretRef, TokenRule<'_>)],
 ) -> Result<Plan, Refused> {
     let url = request.url.as_str();
     if url.len() > MAX_RAW_URL || !url.bytes().all(url_char) || url.contains('#') {
@@ -281,13 +307,16 @@ pub fn plan(
     if request.headers.len() > MAX_HEADERS {
         return Err(refused());
     }
-    let secret_header = token.map(|rule| rule.header.to_ascii_lowercase());
+    let token_headers: Vec<String> = tokens
+        .iter()
+        .map(|(_, rule)| rule.header.to_ascii_lowercase())
+        .collect();
     let mut headers: Vec<(String, String)> = Vec::with_capacity(request.headers.len());
     for (name, value) in &request.headers {
         let name = name.to_ascii_lowercase();
         if !header_name_ok(&name)
             || !header_allowed(&name)
-            || secret_header.as_deref() == Some(name.as_str())
+            || token_headers.contains(&name)
             || !header_value_ok(value)
             || headers.iter().any(|(known, _)| *known == name)
         {
@@ -295,7 +324,11 @@ pub fn plan(
         }
         headers.push((name, value.clone()));
     }
-    if request.secret && !token.is_some_and(|rule| rule.hosts.contains(&host)) {
+    if request.secret.is_some()
+        && !tokens
+            .iter()
+            .any(|(which, rule)| *which == request.secret && rule.hosts.contains(&host))
+    {
         return Err(refused());
     }
     Ok(Plan {
@@ -305,7 +338,7 @@ pub fn plan(
         path,
         headers,
         body,
-        secret: request.secret,
+        secret: request.secret.clone(),
     })
 }
 
@@ -476,7 +509,7 @@ mod tests {
         let plan = plan(
             &approved,
             &get("https://alarms.example.com/api/v1/alarms?state=open"),
-            None,
+            &[],
         )
         .unwrap();
         assert_eq!(plan.method, Method::Get);
@@ -498,12 +531,12 @@ mod tests {
             ("https://x.test:8443/y", "/y"),
         ] {
             let planned =
-                super::plan(&approved, &get(url), None).unwrap_or_else(|_| panic!("{url}"));
+                super::plan(&approved, &get(url), &[]).unwrap_or_else(|_| panic!("{url}"));
             assert_eq!(planned.path, path, "{url}");
             assert!(planned.url().starts_with("https://"));
         }
         assert_eq!(
-            super::plan(&approved, &get("https://x.test:8443/y"), None)
+            super::plan(&approved, &get("https://x.test:8443/y"), &[])
                 .unwrap()
                 .url(),
             "https://x.test:8443/y"
@@ -532,19 +565,19 @@ mod tests {
             "https://[::1]/x",
             "",
         ] {
-            assert!(super::plan(&approved, &get(url), None).is_err(), "{url}");
+            assert!(super::plan(&approved, &get(url), &[]).is_err(), "{url}");
         }
         let long = format!("https://alarms.example.com/{}", "a".repeat(MAX_URL));
         assert_eq!(
-            super::plan(&approved, &get(&long), None),
+            super::plan(&approved, &get(&long), &[]),
             Err(Refused {
                 host: Some(approved[0].clone())
             }),
             "too long: refused, but the server was an approved one"
         );
-        let unapproved = super::plan(&approved, &get("https://evil.com/x"), None);
+        let unapproved = super::plan(&approved, &get("https://evil.com/x"), &[]);
         assert_eq!(unapproved, Err(Refused { host: None }));
-        assert!(super::plan(&[], &get("https://alarms.example.com/"), None).is_err());
+        assert!(super::plan(&[], &get("https://alarms.example.com/"), &[]).is_err());
     }
 
     #[test]
@@ -554,7 +587,7 @@ mod tests {
         let with = |change: &dyn Fn(&mut RawRequest)| {
             let mut request = base.clone();
             change(&mut request);
-            plan(&approved, &request, None)
+            plan(&approved, &request, &[])
         };
         let post = with(&|r| {
             r.method = Some("post".into());
@@ -634,22 +667,52 @@ mod tests {
             header: "X-Api-Key",
             hosts: &bound,
         };
+        let main = [(SecretRef::Main, rule)];
         let mut request = get("https://alarms.example.com/x");
-        request.secret = true;
-        assert!(plan(&approved, &request, Some(rule)).unwrap().secret);
-        assert!(plan(&approved, &request, None).is_err(), "no [secret]");
-        request.url = "https://other.example/x".into();
-        assert!(
-            plan(&approved, &request, Some(rule)).is_err(),
-            "not bound to it"
+        request.secret = SecretRef::Main;
+        assert_eq!(
+            plan(&approved, &request, &main).unwrap().secret,
+            SecretRef::Main
         );
-        request.secret = false;
-        assert!(plan(&approved, &request, Some(rule)).is_ok());
+        assert!(plan(&approved, &request, &[]).is_err(), "no [secret]");
+        request.url = "https://other.example/x".into();
+        assert!(plan(&approved, &request, &main).is_err(), "not bound to it");
+        request.secret = SecretRef::None;
+        assert!(plan(&approved, &request, &main).is_ok());
         request.headers = vec![("x-api-key".into(), "forged".into())];
         assert!(
-            plan(&approved, &request, Some(rule)).is_err(),
+            plan(&approved, &request, &main).is_err(),
             "the token's header"
         );
+        // A secret settings field: its own servers, its own header, and only a field it has.
+        let other_hosts = hosts(&["other.example"]);
+        let both = [
+            (SecretRef::Main, rule),
+            (
+                SecretRef::Setting("ticket".into()),
+                TokenRule {
+                    header: "X-Ticket",
+                    hosts: &other_hosts,
+                },
+            ),
+        ];
+        let mut request = get("https://other.example/x");
+        request.secret = SecretRef::Setting("ticket".into());
+        assert_eq!(
+            plan(&approved, &request, &both).unwrap().secret,
+            SecretRef::Setting("ticket".into())
+        );
+        request.secret = SecretRef::Setting("other".into());
+        assert!(plan(&approved, &request, &both).is_err(), "no such field");
+        request.secret = SecretRef::Main;
+        assert!(plan(&approved, &request, &both).is_err(), "not bound to it");
+        request.secret = SecretRef::None;
+        for header in ["x-ticket", "X-Api-Key"] {
+            request.headers = vec![(header.into(), "forged".into())];
+            assert!(plan(&approved, &request, &both).is_err(), "{header}");
+        }
+        assert_eq!(SecretRef::Setting("k".into()).setting(), Some("k"));
+        assert!(!SecretRef::None.is_some() && SecretRef::Main.setting().is_none());
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod limits;
 pub mod manifest;
 pub mod net;
 pub mod secret;
+pub mod settings;
 pub mod source;
 pub mod trust;
 

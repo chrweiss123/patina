@@ -23,7 +23,9 @@
 //! `fetched` call), a periodic `refresh` call and data channels between plugins
 //! ([`Response::publish`], [`Request::channel`]). Plugins can also take part in the user's rules:
 //! get their events (right `rule.events`) and suggest rules ([`RuleSuggestion`], right
-//! `rule.suggest`).
+//! `rule.suggest`). A plugin can have settings fields the user fills in (`[[setting]]` in the
+//! manifest): every request carries their values ([`Request::setting_text`] and its siblings),
+//! and a request can carry the token of a secret field ([`Fetch::secret_named`]).
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -82,6 +84,11 @@ pub struct Request {
     /// The event of a rule for a `rule_event` call (API 2, right `rule.events`).
     #[serde(default)]
     pub rule_event: Option<RuleEvent>,
+    /// The values of the plugin's settings fields, by key: a string for a text or choice field,
+    /// a number, `true`/`false` for a switch, a list of strings (API 2, Patina 0.12; never the
+    /// secret fields). See [`Request::setting_text`] and its siblings.
+    #[serde(default)]
+    pub settings: BTreeMap<String, serde_json::Value>,
 }
 
 /// What one of the user's rules hands the plugin (a `rule_event` call). The answer may only show
@@ -237,6 +244,30 @@ impl Request {
             .as_deref()
             .filter(|text| !text.trim().is_empty())
     }
+
+    /// The value of the text or choice field `key` (`None`: no such field, or another kind).
+    pub fn setting_text(&self, key: &str) -> Option<&str> {
+        self.settings.get(key)?.as_str()
+    }
+
+    /// The value of the number field `key`.
+    pub fn setting_number(&self, key: &str) -> Option<i64> {
+        self.settings.get(key)?.as_i64()
+    }
+
+    /// The value of the switch `key`.
+    pub fn setting_switch(&self, key: &str) -> Option<bool> {
+        self.settings.get(key)?.as_bool()
+    }
+
+    /// The entries of the list field `key` (empty: none, no such field, or another kind).
+    pub fn setting_list(&self, key: &str) -> Vec<&str> {
+        self.settings
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// A host for quick connect.
@@ -335,10 +366,36 @@ pub struct Fetch {
     /// The body of a POST request (text, at most [`MAX_REQUEST_BODY`] bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// Patina adds the plugin's token (`[secret]` in the manifest), only for the servers it is
-    /// meant for; the plugin never sees it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub secret: bool,
+    /// Which token Patina adds, only for the servers it is meant for; the plugin never sees it.
+    #[serde(skip_serializing_if = "FetchSecret::is_none")]
+    pub secret: FetchSecret,
+}
+
+/// The token a request carries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FetchSecret {
+    #[default]
+    None,
+    /// The plugin's token (`[secret]` in the manifest): `"secret": true`.
+    Token,
+    /// The token of the secret settings field with this key: `"secret": "<key>"` (Patina 0.12).
+    Field(String),
+}
+
+impl FetchSecret {
+    pub fn is_none(&self) -> bool {
+        *self == FetchSecret::None
+    }
+}
+
+impl Serialize for FetchSecret {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FetchSecret::None => serializer.serialize_bool(false),
+            FetchSecret::Token => serializer.serialize_bool(true),
+            FetchSecret::Field(key) => serializer.serialize_str(key),
+        }
+    }
 }
 
 impl Fetch {
@@ -350,7 +407,7 @@ impl Fetch {
             url: url.to_owned(),
             headers: BTreeMap::new(),
             body: None,
-            secret: false,
+            secret: FetchSecret::None,
         }
     }
 
@@ -363,9 +420,15 @@ impl Fetch {
         }
     }
 
-    /// With the plugin's token.
+    /// With the plugin's token (`[secret]` in the manifest).
     pub fn secret(mut self) -> Self {
-        self.secret = true;
+        self.secret = FetchSecret::Token;
+        self
+    }
+
+    /// With the token of the secret settings field `key` (Patina 0.12).
+    pub fn secret_named(mut self, key: &str) -> Self {
+        self.secret = FetchSecret::Field(key.to_owned());
         self
     }
 
@@ -669,6 +732,37 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Response::fetch(vec![post], None)).unwrap(),
             serde_json::json!({"fetch":[{"id":"p","method":"POST","url":"https://x.test:8443/q","body":"{}"}]})
+        );
+    }
+
+    #[test]
+    fn settings_fields_are_read_and_a_request_names_the_token_of_one() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"refresh","lang":"en","settings":{"path":"/api/v1/alarms",
+                "min-count":2,"show-zero":true,"severity":"major","hosts":["db-1","cam-7"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.setting_text("path"), Some("/api/v1/alarms"));
+        assert_eq!(request.setting_text("severity"), Some("major"));
+        assert_eq!(request.setting_number("min-count"), Some(2));
+        assert_eq!(request.setting_switch("show-zero"), Some(true));
+        assert_eq!(request.setting_list("hosts"), ["db-1", "cam-7"]);
+        // Another kind, or no such field: nothing.
+        assert_eq!(request.setting_text("min-count"), None);
+        assert_eq!(request.setting_number("missing"), None);
+        assert!(request.setting_list("path").is_empty());
+        // A request of an older Patina has none.
+        let old: Request = serde_json::from_str(r#"{"api":2,"call":"status"}"#).unwrap();
+        assert!(old.settings.is_empty());
+        let fetch = Fetch::get("t", "https://tickets.example.com/x").secret_named("ticket-token");
+        assert_eq!(
+            serde_json::to_value(&fetch).unwrap(),
+            serde_json::json!({"id":"t","method":"GET","url":"https://tickets.example.com/x",
+                "secret":"ticket-token"})
+        );
+        assert_eq!(
+            serde_json::to_value(Fetch::get("t", "https://a.test/").secret()).unwrap()["secret"],
+            true
         );
     }
 

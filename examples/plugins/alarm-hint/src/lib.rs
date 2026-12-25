@@ -5,6 +5,9 @@
 //! plugin needs no network and no token: the user approves the channel `alarm-feed.alarms` once.
 //! Every `status_interval` seconds it turns the channel into a hint in the header ("3 open
 //! alarms: cam-7, cam-9, db-1 …"), and the hosts with alarms come to quick connect.
+//!
+//! Its settings fields: `min-count` (a hint only from this many open alarms on) and `show-zero`
+//! (a hint "No open alarms" too).
 
 use patina_plugin_sdk::{Call, Host, Request, Response};
 use serde::Deserialize;
@@ -31,7 +34,7 @@ pub fn handle(request: &Request) -> Response {
         .channel(FEED)
         .and_then(|data| Alarms::deserialize(data).ok());
     match request.call() {
-        Call::Status => match alarms.and_then(|alarms| hint(&alarms, request.german())) {
+        Call::Status => match alarms.and_then(|alarms| hint(&alarms, &Shown::of(request))) {
             Some(text) => Response::status(&text, SECS),
             None => Response::empty(),
         },
@@ -44,12 +47,44 @@ pub fn handle(request: &Request) -> Response {
     }
 }
 
-/// The hint for `alarms`, `None` when there is none open.
-fn hint(alarms: &Alarms, german: bool) -> Option<String> {
+/// When a hint shows, from the settings.
+struct Shown {
+    german: bool,
+    /// Only from this many open alarms on.
+    min_count: u64,
+    /// "No open alarms" too.
+    zero: bool,
+}
+
+impl Shown {
+    fn of(request: &Request) -> Self {
+        Self {
+            german: request.german(),
+            min_count: request
+                .setting_number("min-count")
+                .and_then(|n| u64::try_from(n).ok())
+                .unwrap_or(1)
+                .max(1),
+            zero: request.setting_switch("show-zero").unwrap_or(false),
+        }
+    }
+}
+
+/// The hint for `alarms`, `None` when there is none to show.
+fn hint(alarms: &Alarms, shown: &Shown) -> Option<String> {
+    let german = shown.german;
     let Some(count) = alarms.count else {
         return Some(problem(alarms.error.as_deref(), german));
     };
-    if count == 0 {
+    if count == 0 && shown.zero {
+        let text = if german {
+            "Keine offenen Alarme"
+        } else {
+            "No open alarms"
+        };
+        return Some(text.to_owned());
+    }
+    if count < shown.min_count {
         return None;
     }
     let text = match (german, count) {
@@ -106,7 +141,17 @@ mod tests {
 
     /// A `call` request in `lang` with `data` in the channel (none for `null`).
     fn request(call: &str, lang: &str, data: serde_json::Value) -> Request {
-        let mut json = serde_json::json!({"api": 2, "call": call, "lang": lang});
+        request_with(call, lang, data, serde_json::json!({}))
+    }
+
+    fn request_with(
+        call: &str,
+        lang: &str,
+        data: serde_json::Value,
+        settings: serde_json::Value,
+    ) -> Request {
+        let mut json =
+            serde_json::json!({"api": 2, "call": call, "lang": lang, "settings": settings});
         if !data.is_null() {
             json["channels"] = serde_json::json!({FEED: {"data": data, "updated": 1_766_500_000}});
         }
@@ -182,6 +227,38 @@ mod tests {
         );
         assert_eq!(hint_of("en", serde_json::Value::Null), None);
         assert_eq!(hint_of("en", serde_json::json!("not the format")), None);
+    }
+
+    #[test]
+    fn the_settings_choose_when_a_hint_shows() {
+        let hint = |data: serde_json::Value, lang: &str, settings: serde_json::Value| {
+            let answer = handle(&request_with("status", lang, data, settings));
+            let answer = serde_json::to_value(answer).unwrap();
+            answer["actions"][0]["status"]["text"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let two = serde_json::json!({"count": 2, "hosts": []});
+        let zero = serde_json::json!({"count": 0, "hosts": []});
+        let from_three = serde_json::json!({"min-count": 3});
+        assert_eq!(hint(two.clone(), "en", from_three.clone()), None);
+        let five = serde_json::json!({"count": 5, "hosts": []});
+        assert_eq!(
+            hint(five, "en", from_three).as_deref(),
+            Some("5 open alarms")
+        );
+        let with_zero = serde_json::json!({"show-zero": true});
+        assert_eq!(
+            hint(zero.clone(), "en", with_zero.clone()).as_deref(),
+            Some("No open alarms")
+        );
+        assert_eq!(
+            hint(zero, "de", with_zero).as_deref(),
+            Some("Keine offenen Alarme")
+        );
+        // A problem shows whatever the settings say.
+        let problem = serde_json::json!({"count": null, "error": "locked"});
+        assert!(hint(problem, "en", serde_json::json!({"min-count": 9})).is_some());
     }
 
     #[test]

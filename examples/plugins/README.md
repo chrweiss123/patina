@@ -9,11 +9,11 @@ part of Patina's build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk` 0.3: the request and answer types (API 1 and 2) and the `patina_plugin!` macro |
+| `sdk/`            | `patina-plugin-sdk` 0.4: the request and answer types (API 1 and 2, settings fields) and the `patina_plugin!` macro |
 | `hosts-list/`     | a host source: three hosts for quick connect, and a suggested rule for them (API 2; rights `hosts`, `rule.suggest`) |
-| `send-selection/` | a palette command that types the selection into the next pane (rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
-| `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel (API 2; rights `network`, `channel.publish`) |
-| `alarm-hint/`     | reads that channel: a hint in the header and the hosts with alarms in quick connect (API 2; rights `channel.read`, `status`, `hosts`) |
+| `send-selection/` | a palette command that types the selection into the next pane, or the active one as its settings field says (API 2; rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
+| `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel; settings fields for the path, the severity and the hosts (API 2; rights `network`, `channel.publish`) |
+| `alarm-hint/`     | reads that channel: a hint in the header and the hosts with alarms in quick connect; settings fields for when it shows (API 2; rights `channel.read`, `status`, `hosts`) |
 | `pack.sh`         | packs (and optionally signs) a plugin into a `.patina-plugin` file |
 
 ## Build
@@ -245,6 +245,68 @@ approved, and Patina replaces the token with `•••` wherever a response rep
 it. The plugin may not set that header itself. Without a token (none saved, the
 keyring locked or missing) the response says so in `error`. A token belongs to
 the plugin and its signing key and goes when the plugin is removed.
+
+### Settings fields (API 2, Patina 0.12)
+
+A plugin can have up to 16 settings fields the user fills in on its page
+(Settings → Plugins → Settings…). Each `[[setting]]` table is one field:
+
+```toml
+[[setting]]
+key = "path"                              # [a-z0-9][a-z0-9-]{0,39}, unique
+type = "text"                             # text | number | switch | choice | list | secret
+label = "Path of the alarm list"          # at most 60 characters; label_de optional
+description = "Where the open alarms are." # optional, at most 200; description_de optional
+default = "/api/v1/alarms"                # must be valid itself
+required = true                           # text and list: not empty (default false)
+max_length = 100                          # text: 1 to 512 (default 200); list: per entry 1 to 256 (default 100)
+pattern = "/[A-Za-z0-9/_.-]*"             # text and list entries: the whole value must match
+
+[[setting]]
+key = "min-count"
+type = "number"                           # a whole number from min to max
+label = "Show from"
+default = 1
+min = 1
+max = 1000
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Count from severity"
+options = ["minor", "major", "critical"]  # 1 to 16 values
+option_labels = ["Minor", "Major", "Critical"]   # optional, one per option; option_labels_de too
+default = "minor"
+
+[[setting]]
+key = "hosts"
+type = "list"                             # one entry per line; max_items 1 to 64 (default 16)
+label = "Only these hosts"
+
+[[setting]]
+key = "ticket-token"
+type = "secret"                           # at most 3; kept in the system keyring like [secret]
+label = "Ticket system token"
+header = "X-Api-Key"                      # as in [secret]: header, prefix, hosts
+hosts = ["tickets.example.com"]
+```
+
+A `switch` has `default = true|false`. Every request of the plugin carries the
+values of the fields that are not secrets in `settings` (the defaults until the
+user saves others; Patina checks every value before it saves it):
+
+```json
+{"api":2,"call":"refresh","lang":"en",
+ "settings":{"path":"/api/v1/alarms","min-count":1,"severity":"minor","hosts":[]}}
+```
+
+The SDK reads them with `setting_text`, `setting_number`, `setting_switch` and
+`setting_list`. A secret field never appears there: a request with
+`"secret": "ticket-token"` (SDK: `Fetch::secret_named`) carries its token in
+its header, only to its servers, exactly like `"secret": true` does for
+`[secret]`. The values are saved in
+`~/.config/patina/plugin-settings/<plugin>.toml` (file 600), so an update of
+the plugin keeps them; removing the plugin can delete them.
 
 ### Channels (API 2)
 

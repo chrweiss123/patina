@@ -3,7 +3,8 @@
 //! review of what it asks for, the installed plugins with their rights and the servers they may
 //! contact (each approved on its own, off at first), their API tokens (entered here, kept in the
 //! system keyring), the data channels they publish and the ones of other plugins they read (each
-//! approved on its own, on at first), and the action log.
+//! approved on its own, on at first), and the action log. A plugin with settings fields has a
+//! page of its own for them (`form.rs`).
 //!
 //! The page never touches files or the runtime. It shows a [`Snapshot`] the application keeps up
 //! to date (`plugin_app.rs`), and what the user decides leaves as a [`Request`] through
@@ -24,6 +25,7 @@ use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::actlog::Entry;
 use crate::plugin::secret::{SecretError, SecretText};
+use crate::plugin::settings::{Invalid, SettingDef, Values};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::policy::{self, Locked, PluginAccess};
@@ -33,6 +35,10 @@ use crate::settings_pages::{
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
+
+mod form;
+
+pub use form::{Edit, Form};
 
 /// The id of the path field.
 pub const PATH_FIELD: &str = "plugins-path";
@@ -65,12 +71,34 @@ pub enum Request {
     SetHost(String, String, bool),
     /// Approve or revoke a channel a plugin reads (plugin, channel).
     SetRead(String, String, bool),
-    /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one).
-    SetToken(String, SecretText),
-    RemoveToken(String),
-    /// Ask the keyring to unlock (for the token of a plugin).
-    UnlockToken(String),
-    Remove(String),
+    /// Save this token of a plugin in the keyring (checked: `SecretText::token` is one):
+    /// `setting` names a secret settings field, `None` is the `[secret]` token.
+    SetSecret {
+        name: String,
+        setting: Option<String>,
+        text: SecretText,
+    },
+    RemoveSecret {
+        name: String,
+        setting: Option<String>,
+    },
+    /// Ask the keyring to unlock (for a token of a plugin).
+    UnlockSecret {
+        name: String,
+        setting: Option<String>,
+    },
+    /// Remove a plugin; with `settings` the values of its settings fields, with `secrets` its
+    /// tokens as well.
+    Remove {
+        name: String,
+        settings: bool,
+        secrets: bool,
+    },
+    /// Save the values of a plugin's settings fields.
+    SaveSettings {
+        name: String,
+        values: Values,
+    },
     ClearLog,
 }
 
@@ -100,17 +128,24 @@ pub enum Msg {
     Host(String, String, bool),
     /// A channel the selected plugin reads switched (plugin, channel).
     Read(String, String, bool),
-    /// "Set…" or "Change…": the token field of the selected plugin opens.
-    TokenEdit,
+    /// "Set…" or "Change…": the field for a token of the plugin opens (`Some`: of the secret
+    /// settings field with this key, `None`: the `[secret]` token).
+    TokenEdit(Option<String>),
     TokenInput(SecretText),
     /// "Save in keyring" (or Enter in the token field).
     TokenSave,
     TokenCancel,
     /// "Remove token", then the answer.
-    TokenRemove,
+    TokenRemove(Option<String>),
     TokenRemoveConfirm,
     TokenRemoveCancel,
-    TokenUnlock,
+    TokenUnlock(Option<String>),
+    /// "Settings…": the page of a plugin opens (by name).
+    OpenSettings(String),
+    /// "Back" on the page of a plugin.
+    CloseSettings,
+    /// A change on the page of a plugin.
+    Form(Edit),
     /// "Remove", then the answer to "Remove this plugin?".
     Remove,
     RemoveConfirm,
@@ -153,6 +188,17 @@ pub struct Row {
     pub approved: BTreeSet<String>,
     /// Its API token, if the manifest asks for one.
     pub secret: Option<SecretRow>,
+    /// The tokens of its secret settings fields (by key).
+    pub secret_settings: Vec<(String, SecretRow)>,
+    /// Its settings fields, in the manifest's order.
+    pub settings: Vec<SettingDef>,
+    /// Their saved values (the defaults where none is saved).
+    pub values: Values,
+    /// Fields whose saved value was not valid (the default is used); an empty key: the file
+    /// could not be read.
+    pub value_problems: Vec<(String, Invalid)>,
+    /// A file with values of its settings exists.
+    pub has_settings_file: bool,
     /// The channels it publishes: full name and description.
     pub publishes: Vec<(String, String)>,
     /// The channels of other plugins it reads, in the manifest's order.
@@ -199,6 +245,28 @@ pub enum TokenStatus {
 impl Row {
     fn powerful(&self) -> bool {
         plugin::powerful(&allowed_rights(&self.granted))
+    }
+
+    /// The token named by `setting` (`None`: the `[secret]` one).
+    fn secret_of(&self, setting: Option<&str>) -> Option<&SecretRow> {
+        match setting {
+            None => self.secret.as_ref(),
+            Some(key) => self
+                .secret_settings
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, secret)| secret),
+        }
+    }
+
+    /// It keeps a token in the keyring.
+    fn has_tokens(&self) -> bool {
+        self.secret.is_some() || !self.secret_settings.is_empty()
+    }
+
+    /// It has settings whose values are saved in a file.
+    fn has_values(&self) -> bool {
+        self.has_settings_file || self.settings.iter().any(|def| !def.is_secret())
     }
 }
 
@@ -284,6 +352,10 @@ pub struct Snapshot {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
+    /// The page of a plugin, while it is open (it replaces the rest of the page).
+    pub form: Option<Form>,
+    /// The token the open token field or the question is for (`Some`: a secret settings field).
+    token_setting: Option<String>,
     /// The text of the path field.
     pub path: String,
     /// The rights the user chose in the review (`None`: the defaults of the review).
@@ -335,6 +407,14 @@ impl State {
         {
             self.selected = None;
             self.confirm_remove = false;
+            self.close_token();
+        }
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|form| !data.rows.iter().any(|row| row.name == form.plugin))
+        {
+            self.form = None;
             self.close_token();
         }
         if data.review.is_none() {
@@ -399,10 +479,19 @@ impl State {
         self.data.rows.iter().find(|row| row.name == *name)
     }
 
-    /// The selected plugin's name, if it has a token.
-    fn token_plugin(&self) -> Option<String> {
-        let row = self.selected_row()?;
-        row.secret.as_ref().map(|_| row.name.clone())
+    /// The plugin whose tokens are shown: the one of the open page, else the selected one.
+    fn token_row(&self) -> Option<&Row> {
+        let name = match &self.form {
+            Some(form) => &form.plugin,
+            None => self.selected.as_ref()?,
+        };
+        self.data.rows.iter().find(|row| row.name == *name)
+    }
+
+    /// The name of the plugin whose tokens are shown, if it has the token `setting` names.
+    fn token_plugin(&self, setting: Option<&str>) -> Option<String> {
+        let row = self.token_row()?;
+        row.secret_of(setting).map(|_| row.name.clone())
     }
 
     /// Closes the token field and its question; what was typed is dropped.
@@ -410,6 +499,13 @@ impl State {
         self.token_form = None;
         self.token_error = false;
         self.confirm_token_remove = false;
+        self.token_setting = None;
+    }
+
+    /// The row of the open page of a plugin.
+    pub fn form_row(&self) -> Option<&Row> {
+        let form = self.form.as_ref()?;
+        self.data.rows.iter().find(|row| row.name == form.plugin)
     }
 
     /// Handles a page message; returns what the application has to do, if anything.
@@ -511,18 +607,18 @@ impl State {
                 }
                 Some(Request::SetRead(name, channel, on))
             }
-            Msg::TokenEdit => {
-                let row = self.selected_row()?;
+            Msg::TokenEdit(setting) => {
+                let row = self.token_row()?;
                 // Without a keyring there is nowhere to save it.
                 if row
-                    .secret
-                    .as_ref()
+                    .secret_of(setting.as_deref())
                     .is_none_or(|secret| secret.status == TokenStatus::NoKeyring)
                 {
                     return None;
                 }
                 self.close_token();
                 self.token_form = Some(SecretText::default());
+                self.token_setting = setting;
                 None
             }
             Msg::TokenInput(text) => {
@@ -533,7 +629,8 @@ impl State {
                 None
             }
             Msg::TokenSave => {
-                let name = self.token_plugin()?;
+                let setting = self.token_setting.clone();
+                let name = self.token_plugin(setting.as_deref())?;
                 let text = self.token_form.as_ref()?;
                 if text.token().is_none() {
                     self.token_error = true;
@@ -541,15 +638,20 @@ impl State {
                 }
                 let text = text.clone();
                 self.close_token();
-                Some(Request::SetToken(name, text))
+                Some(Request::SetSecret {
+                    name,
+                    setting,
+                    text,
+                })
             }
             Msg::TokenCancel => {
                 self.close_token();
                 None
             }
-            Msg::TokenRemove => {
-                self.token_form = None;
-                self.confirm_token_remove = self.token_plugin().is_some();
+            Msg::TokenRemove(setting) => {
+                self.close_token();
+                self.confirm_token_remove = self.token_plugin(setting.as_deref()).is_some();
+                self.token_setting = setting;
                 None
             }
             Msg::TokenRemoveCancel => {
@@ -560,10 +662,36 @@ impl State {
                 if !self.confirm_token_remove {
                     return None;
                 }
-                self.confirm_token_remove = false;
-                self.token_plugin().map(Request::RemoveToken)
+                let setting = self.token_setting.clone();
+                let name = self.token_plugin(setting.as_deref());
+                self.close_token();
+                name.map(|name| Request::RemoveSecret { name, setting })
             }
-            Msg::TokenUnlock => self.token_plugin().map(Request::UnlockToken),
+            Msg::TokenUnlock(setting) => self
+                .token_plugin(setting.as_deref())
+                .map(|name| Request::UnlockSecret { name, setting }),
+            Msg::OpenSettings(name) => {
+                let row = self.data.rows.iter().find(|row| row.name == name)?;
+                // A plugin the system policy does not allow has no page.
+                if row.blocked || row.settings.is_empty() {
+                    return None;
+                }
+                let form = Form::new(row);
+                self.close_token();
+                self.confirm_remove = false;
+                self.form = Some(form);
+                None
+            }
+            Msg::CloseSettings => {
+                self.form = None;
+                self.close_token();
+                None
+            }
+            Msg::Form(edit) => {
+                let form = self.form.as_mut()?;
+                let row = self.data.rows.iter().find(|row| row.name == form.plugin)?;
+                form.update(edit, row)
+            }
             Msg::Remove => {
                 self.confirm_remove = self.selected_row().is_some();
                 None
@@ -580,7 +708,11 @@ impl State {
                 let name = self.selected_row()?.name.clone();
                 self.selected = None;
                 self.close_token();
-                Some(Request::Remove(name))
+                Some(Request::Remove {
+                    name,
+                    settings: true,
+                    secrets: true,
+                })
             }
             Msg::ClearLog => Some(Request::ClearLog),
         }
@@ -905,6 +1037,9 @@ fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
 }
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    if let (Some(form), Some(row)) = (&state.form, state.form_row()) {
+        return page(vec![form::form_view(state, form, row)]);
+    }
     let mut sections = vec![master_section(state, settings), install_section(state)];
     if let Some(review) = &state.data.review {
         sections.push(review_section(state, review));
@@ -1292,7 +1427,23 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
         move |host, on| msg(Msg::Host(name.clone(), host, on)),
     ));
     if let Some(secret) = &row.secret {
-        rows.extend(token_rows(state, secret));
+        rows.extend(token_rows(state, None, secret, tr("Token")));
+    }
+    if !row.settings.is_empty() && !row.blocked {
+        rows.push(
+            row![
+                muted(tr("Its settings and tokens are on a page of their own.").to_owned()),
+                space::horizontal(),
+                action_button(
+                    tr("Settings…"),
+                    Some(Msg::OpenSettings(row.name.clone())),
+                    ButtonKind::Secondary
+                )
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center)
+            .into(),
+        );
     }
     rows.extend(publish_rows(&row.publishes));
     let name = row.name.clone();
@@ -1302,10 +1453,11 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
         move |channel, on| msg(Msg::Read(name.clone(), channel, on)),
     ));
     rows.extend(powerful_hints(&row.granted));
-    let question = if row.secret.is_some() {
-        tr("Remove this plugin and its token?")
-    } else {
-        tr("Remove this plugin?")
+    let question = match (row.has_tokens(), row.has_values()) {
+        (true, true) => tr("Remove this plugin with its settings and tokens?"),
+        (true, false) => tr("Remove this plugin and its token?"),
+        (false, true) => tr("Remove this plugin and its settings?"),
+        (false, false) => tr("Remove this plugin?"),
     };
     let remove: Element<'a, Message> = if state.confirm_remove {
         confirm_row(
@@ -1334,9 +1486,18 @@ fn details_section<'a>(state: &'a State, row: &'a Row) -> Element<'a, Message> {
     )
 }
 
-/// The token of a plugin: where it stands in the keyring, and setting, changing, removing or
-/// unlocking it. The field hides what is typed; the text goes nowhere but the keyring.
-fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Message>> {
+/// A token of a plugin (`setting`: of that secret settings field, `None`: the `[secret]` one),
+/// under the heading `heading`: where it stands in the keyring, and setting, changing, removing
+/// or unlocking it. The field hides what is typed; the text goes nowhere but the keyring.
+fn token_rows<'a>(
+    state: &'a State,
+    setting: Option<&str>,
+    secret: &'a SecretRow,
+    heading: &str,
+) -> Vec<Element<'a, Message>> {
+    let mine = state.token_setting.as_deref() == setting;
+    let token_form = state.token_form.as_ref().filter(|_| mine);
+    let which = setting.map(str::to_owned);
     let (status, kind) = match &secret.status {
         TokenStatus::Checking => (tr("Checking…"), PillKind::Neutral),
         TokenStatus::Set => (tr("Set"), PillKind::Verdigris),
@@ -1353,16 +1514,16 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
     .spacing(dim::space_m())
     .align_y(Alignment::Center);
     // Without a keyring "Set…" stays off; while the field is open it is not needed.
-    let edit = match (&secret.status, state.token_form.is_some()) {
+    let edit = match (&secret.status, token_form.is_some()) {
         (_, true) => None,
         (TokenStatus::NoKeyring, false) => Some((tr("Set…"), None)),
-        (TokenStatus::Set, false) => Some((tr("Change…"), Some(Msg::TokenEdit))),
-        (_, false) => Some((tr("Set…"), Some(Msg::TokenEdit))),
+        (TokenStatus::Set, false) => Some((tr("Change…"), Some(Msg::TokenEdit(which.clone())))),
+        (_, false) => Some((tr("Set…"), Some(Msg::TokenEdit(which.clone())))),
     };
     if let Some((label, on_press)) = edit {
         head = head.push(action_button(label, on_press, ButtonKind::Secondary));
     }
-    let mut rows: Vec<Element<'a, Message>> = vec![sub_heading(tr("Token")), head.into()];
+    let mut rows: Vec<Element<'a, Message>> = vec![sub_heading(heading), head.into()];
     match &secret.status {
         TokenStatus::NoKeyring => rows.push(error_hint(SecretError::Unavailable.message())),
         TokenStatus::Failed(error) => rows.push(error_hint(error.clone())),
@@ -1370,7 +1531,11 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
             row![
                 muted(SecretError::Locked.message()),
                 space::horizontal(),
-                action_button(tr("Unlock"), Some(Msg::TokenUnlock), ButtonKind::Secondary)
+                action_button(
+                    tr("Unlock"),
+                    Some(Msg::TokenUnlock(which.clone())),
+                    ButtonKind::Secondary
+                )
             ]
             .spacing(dim::space_m())
             .align_y(Alignment::Center)
@@ -1378,7 +1543,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
         ),
         _ => {}
     }
-    if let Some(form) = &state.token_form {
+    if let Some(form) = token_form {
         let input = text_input(tr("Token"), form.as_str())
             .id(TOKEN_FIELD)
             .secure(true)
@@ -1418,7 +1583,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
             .into(),
         );
     } else if matches!(secret.status, TokenStatus::Set | TokenStatus::Locked) {
-        let remove: Element<'a, Message> = if state.confirm_token_remove {
+        let remove: Element<'a, Message> = if state.confirm_token_remove && mine {
             confirm_row(
                 tr("Remove the token from the keyring?"),
                 msg(Msg::TokenRemoveCancel),
@@ -1428,7 +1593,7 @@ fn token_rows<'a>(state: &'a State, secret: &'a SecretRow) -> Vec<Element<'a, Me
         } else {
             action_button(
                 tr("Remove token"),
-                Some(Msg::TokenRemove),
+                Some(Msg::TokenRemove(which)),
                 ButtonKind::Secondary,
             )
         };
@@ -1568,6 +1733,11 @@ mod tests {
             hosts: Vec::new(),
             approved: BTreeSet::new(),
             secret: None,
+            secret_settings: Vec::new(),
+            settings: Vec::new(),
+            values: Values::default(),
+            value_problems: Vec::new(),
+            has_settings_file: false,
             publishes: Vec::new(),
             reads: Vec::new(),
             approved_reads: BTreeSet::new(),
@@ -1875,7 +2045,11 @@ mod tests {
         let _ = state.update(Msg::Remove);
         assert_eq!(
             state.update(Msg::RemoveConfirm),
-            Some(Request::Remove("b".into()))
+            Some(Request::Remove {
+                name: "b".into(),
+                settings: true,
+                secrets: true,
+            })
         );
         assert_eq!(state.selected, None);
         // A selected plugin that is gone after a reload is no longer selected.
@@ -2137,7 +2311,7 @@ mod tests {
     fn a_token_is_typed_checked_and_sent_to_the_keyring_once() {
         let mut state = token_page(TokenStatus::NotSet);
         assert_eq!(state.update(Msg::TokenSave), None, "no field open");
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         assert_eq!(state.token_form, Some(SecretText::default()));
         // Not a token: the field stays, with a hint.
         let _ = state.update(Msg::TokenInput(SecretText::new("two words".into())));
@@ -2147,45 +2321,272 @@ mod tests {
         assert!(!state.token_error);
         assert_eq!(
             state.update(Msg::TokenSave),
-            Some(Request::SetToken(
-                "feed".into(),
-                SecretText::new(" tok3n ".into())
-            ))
+            Some(Request::SetSecret {
+                name: "feed".into(),
+                setting: None,
+                text: SecretText::new(" tok3n ".into())
+            })
         );
         assert_eq!(state.token_form, None, "the text is dropped after saving");
         // Cancel drops it too, and so does choosing another plugin.
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         let _ = state.update(Msg::TokenInput(SecretText::new("abc".into())));
         let _ = state.update(Msg::TokenCancel);
         assert_eq!(state.token_form, None);
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         let _ = state.update(Msg::Select("plain".into()));
         assert_eq!(state.token_form, None);
         // A plugin without a token has no field.
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         assert_eq!(state.token_form, None);
-        assert_eq!(state.update(Msg::TokenUnlock), None);
+        assert_eq!(state.update(Msg::TokenUnlock(None)), None);
     }
 
     #[test]
     fn without_a_keyring_nothing_can_be_typed_and_removing_asks_first() {
         let mut state = token_page(TokenStatus::NoKeyring);
-        let _ = state.update(Msg::TokenEdit);
+        let _ = state.update(Msg::TokenEdit(None));
         assert_eq!(state.token_form, None, "\"Set…\" is off without a keyring");
         let mut state = token_page(TokenStatus::Set);
         assert_eq!(state.update(Msg::TokenRemoveConfirm), None, "not asked yet");
-        let _ = state.update(Msg::TokenRemove);
+        let _ = state.update(Msg::TokenRemove(None));
         assert!(state.confirm_token_remove);
         let _ = state.update(Msg::TokenRemoveCancel);
         assert!(!state.confirm_token_remove);
-        let _ = state.update(Msg::TokenRemove);
+        let _ = state.update(Msg::TokenRemove(None));
         assert_eq!(
             state.update(Msg::TokenRemoveConfirm),
-            Some(Request::RemoveToken("feed".into()))
+            Some(Request::RemoveSecret {
+                name: "feed".into(),
+                setting: None,
+            })
         );
         assert_eq!(
-            state.update(Msg::TokenUnlock),
-            Some(Request::UnlockToken("feed".into()))
+            state.update(Msg::TokenUnlock(None)),
+            Some(Request::UnlockSecret {
+                name: "feed".into(),
+                setting: None,
+            })
+        );
+    }
+
+    /// A plugin with settings fields of every kind and a secret one.
+    fn fields_row() -> Row {
+        let manifest = crate::plugin::manifest::parse(
+            r#"api = 2
+name = "feed"
+version = "0.2.0"
+author = "Jane"
+description = "Alarms."
+rights = ["network", "status"]
+
+[network]
+hosts = ["alarms.example.com", "tickets.example.com"]
+
+[[setting]]
+key = "path"
+type = "text"
+label = "API path"
+default = "/api"
+required = true
+pattern = "/[a-z/]*"
+
+[[setting]]
+key = "min-count"
+type = "number"
+label = "Show from"
+default = 1
+min = 0
+max = 5
+
+[[setting]]
+key = "show-zero"
+type = "switch"
+label = "Show zero"
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Severity"
+options = ["minor", "major"]
+default = "major"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Hosts"
+max_items = 2
+pattern = "[a-z0-9.-]+"
+
+[[setting]]
+key = "ticket"
+type = "secret"
+label = "Ticket token"
+header = "X-Api-Key"
+hosts = ["tickets.example.com"]
+"#,
+        )
+        .unwrap();
+        let mut feed = row("feed");
+        feed.values = crate::plugin::settings::defaults(&manifest.settings);
+        feed.settings = manifest.settings;
+        feed.secret_settings = vec![(
+            "ticket".into(),
+            SecretRow {
+                label: "Ticket token".into(),
+                hosts: vec!["tickets.example.com".into()],
+                status: TokenStatus::NotSet,
+            },
+        )];
+        feed
+    }
+
+    fn fields_page() -> State {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![fields_row(), row("plain")],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        state
+    }
+
+    fn edit(state: &mut State, edit: Edit) -> Option<Request> {
+        state.update(Msg::Form(edit))
+    }
+
+    #[test]
+    fn the_page_of_a_plugin_checks_every_field_before_it_saves() {
+        use crate::plugin::settings::Value;
+        use iced::widget::text_editor::{Action, Edit as TextEdit};
+        let mut state = fields_page();
+        assert!(state.form.is_some());
+        let saved = fields_row().values;
+        // Nothing changed: nothing to save.
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        // A text that does not fit the pattern, an empty required one: not saved.
+        let _ = edit(&mut state, Edit::Text("path".into(), "api".into()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Text("path".into(), String::new()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Text("path".into(), "/next".into()));
+        // A number field with no number, or one out of range, holds it back too.
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "two".into()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "9".into()));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::Number("min-count".into(), " 4 ".into()));
+        // "+" never goes past the maximum.
+        let _ = edit(&mut state, Edit::Step("min-count".into(), 6));
+        let _ = edit(&mut state, Edit::Switch("show-zero".into(), true));
+        let _ = edit(&mut state, Edit::Choice("severity".into(), "minor".into()));
+        // A list: one entry per line, empty lines and spaces dropped; too many entries refused.
+        let paste = |text: &str| {
+            Edit::List(
+                "hosts".into(),
+                Action::Edit(TextEdit::Paste(std::sync::Arc::new(text.to_owned()))),
+            )
+        };
+        let _ = edit(&mut state, paste("a\nb\nc"));
+        assert_eq!(edit(&mut state, Edit::Save), None);
+        let _ = edit(&mut state, Edit::List("hosts".into(), Action::SelectAll));
+        let _ = edit(&mut state, paste(" db-1 \n\ncam-7\n"));
+        let request = edit(&mut state, Edit::Save).expect("all valid: saved");
+        let expected = Values(
+            [
+                ("path", Value::Text("/next".into())),
+                ("min-count", Value::Number(5)),
+                ("show-zero", Value::Switch(true)),
+                ("severity", Value::Choice("minor".into())),
+                ("hosts", Value::List(vec!["db-1".into(), "cam-7".into()])),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+        );
+        assert_eq!(
+            request,
+            Request::SaveSettings {
+                name: "feed".into(),
+                values: expected.clone(),
+            }
+        );
+        // Cancel goes back to the saved values, Reset to the defaults (saved only with Save).
+        let _ = edit(&mut state, Edit::Cancel);
+        assert_eq!(edit(&mut state, Edit::Save), None, "nothing changed");
+        let mut changed = fields_row();
+        changed.values = expected;
+        state.set_data(Snapshot {
+            rows: vec![changed],
+            ..Snapshot::default()
+        });
+        let _ = edit(&mut state, Edit::Reset);
+        assert_eq!(
+            edit(&mut state, Edit::Save),
+            Some(Request::SaveSettings {
+                name: "feed".into(),
+                values: saved,
+            })
+        );
+        // The page shows, and goes when the plugin does.
+        let settings = Settings::default();
+        let _ = view(&state, &settings);
+        state.set_data(Snapshot::default());
+        assert!(state.form.is_none());
+    }
+
+    #[test]
+    fn the_page_of_a_plugin_opens_only_for_one_with_settings_and_has_its_tokens() {
+        let mut state = State::default();
+        let mut blocked = fields_row();
+        blocked.name = "blocked".into();
+        blocked.blocked = true;
+        state.set_data(Snapshot {
+            rows: vec![fields_row(), row("plain"), blocked],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("plain".into()));
+        assert!(state.form.is_none(), "no settings: no page");
+        let _ = state.update(Msg::OpenSettings("blocked".into()));
+        assert!(state.form.is_none(), "not allowed by the policy: no page");
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        assert!(state.form.is_some());
+        // The token of the secret field: typed on the page, saved in its own slot.
+        let _ = state.update(Msg::TokenEdit(None));
+        assert_eq!(state.token_form, None, "no [secret] token");
+        let _ = state.update(Msg::TokenEdit(Some("ticket".into())));
+        let _ = state.update(Msg::TokenInput(SecretText::new("tick3t".into())));
+        assert_eq!(
+            state.update(Msg::TokenSave),
+            Some(Request::SetSecret {
+                name: "feed".into(),
+                setting: Some("ticket".into()),
+                text: SecretText::new("tick3t".into()),
+            })
+        );
+        let _ = state.update(Msg::TokenRemove(Some("ticket".into())));
+        assert_eq!(
+            state.update(Msg::TokenRemoveConfirm),
+            Some(Request::RemoveSecret {
+                name: "feed".into(),
+                setting: Some("ticket".into()),
+            })
+        );
+        let _ = state.update(Msg::TokenRemove(Some("nope".into())));
+        assert!(!state.confirm_token_remove, "no such field");
+        // Back shows the list again.
+        let _ = state.update(Msg::CloseSettings);
+        assert!(state.form.is_none());
+        // Removing it takes its settings and tokens.
+        state.selected = Some("feed".into());
+        let _ = state.update(Msg::Remove);
+        assert_eq!(
+            state.update(Msg::RemoveConfirm),
+            Some(Request::Remove {
+                name: "feed".into(),
+                settings: true,
+                secrets: true,
+            })
         );
     }
 }

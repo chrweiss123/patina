@@ -6,6 +6,8 @@
 "\"headers\":"
 "\"body\":"
 "\"secret\":true"
+"\"secret\":\"ticket\""
+"X-Ticket"
 "\"state\":"
 "https://"
 "alarms.example.com"

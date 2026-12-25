@@ -1,9 +1,10 @@
 # A consumer plugin: reads the channel "alarms" of the example "alarm-feed", shows the open
 # alarms as a hint in the header and offers their hosts in quick connect. It needs neither the
-# network nor a token: the user approves the channel it reads.
+# network nor a token: the user approves the channel it reads. Its settings fields choose from
+# how many open alarms on it shows a hint, and whether "No open alarms" shows too.
 api = 2
 name = "alarm-hint"
-version = "0.1.0"
+version = "0.2.0"
 title = "Alarm hint"
 title_de = "Alarm-Hinweis"
 author = "Patina examples"
@@ -12,3 +13,21 @@ description_de = "Zeigt die offenen Alarme, die alarm-feed veröffentlicht, als 
 rights = ["channel.read", "status", "hosts"]
 reads = ["alarm-feed.alarms"]
 status_interval = 30
+
+[[setting]]
+key = "min-count"
+type = "number"
+label = "Show from"
+label_de = "Anzeigen ab"
+description = "A hint only from this many open alarms on."
+description_de = "Ein Hinweis erst ab so vielen offenen Alarmen."
+default = 1
+min = 1
+max = 1000
+
+[[setting]]
+key = "show-zero"
+type = "switch"
+label = "Show when no alarm is open"
+label_de = "Auch anzeigen, wenn kein Alarm offen ist"
+default = false
