@@ -230,6 +230,15 @@ impl State {
         !self.block_taken
     }
 
+    /// "Create rule from this block": the prefilled form, tested against that block at once.
+    pub fn new_from_block(&mut self, form: Form, block: BlockInfo, settings: &Settings) {
+        self.confirm_delete = None;
+        self.note = None;
+        self.set_block(Some(block));
+        self.editor = Some(Editor::new(None, form));
+        let _ = self.update(Msg::DryRun, settings);
+    }
+
     pub fn set_block(&mut self, block: Option<BlockInfo>) {
         self.block_taken = true;
         self.block = block;

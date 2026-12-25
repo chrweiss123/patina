@@ -10,12 +10,15 @@ use std::path::PathBuf;
 use iced::Task;
 
 use crate::blocks::{self, BlockId};
+use crate::cleantext::same_name;
+use crate::i18n::tr;
+use crate::menu;
 use crate::policy::Locked;
-use crate::rule_form::BlockInfo;
+use crate::rule_form::{BlockInfo, Form};
 use crate::rules::engine::MAX_SCAN_BYTES;
 use crate::session::PaneId;
 use crate::settings_rules::{Request, RuleStat, Snapshot, LOG_SHOWN};
-use crate::settings_ui::Category;
+use crate::settings_ui::{self, Category};
 use crate::{App, Message};
 
 impl App {
@@ -125,6 +128,32 @@ impl App {
         })
     }
 
+    /// "Create rule from this block": the Rules page with a form prefilled from the block (and
+    /// the pane's selected text), tested against it at once. Nothing is saved yet.
+    pub(crate) fn create_rule_from_block(&mut self, target: menu::BlockRef) -> Task<Message> {
+        let Some(block) = self.rule_block_info(target.pane, target.block, true) else {
+            self.show_toast(tr("This command block is no longer available.").to_owned());
+            return Task::none();
+        };
+        let selection = self
+            .pane_by_id(target.pane)
+            .and_then(|pane| pane.session.copy_text(true));
+        let list = &self.settings.rules.list;
+        let (form, field) = Form::from_block(&block, selection.as_deref(), |name| {
+            list.iter().any(|spec| same_name(&spec.name, name))
+        });
+        self.open_settings();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.rules.new_from_block(form, block, &self.settings);
+        }
+        let page = self.settings_message(settings_ui::Message::Select(Category::Rules));
+        let field = iced::widget::Id::from(field);
+        let focus = iced::widget::operation::focus(field.clone()).chain(Task::done(
+            Message::Settings(settings_ui::Message::FieldFocused(field)),
+        ));
+        Task::batch([page, focus])
+    }
+
     /// What the Rules page asked for.
     pub(crate) fn rules_request(&mut self, request: Request) -> Task<Message> {
         let task = match request {
@@ -219,6 +248,52 @@ mod tests {
         let _ = app.settings_message(UiMessage::Rules(Msg::ClearLogConfirm));
         assert!(page(&app).data.log.is_empty());
         assert!(app.rules.runtime.log.is_empty());
+    }
+
+    #[test]
+    fn a_rule_from_a_block_opens_the_page_prefilled_and_tested_without_acting() {
+        use crate::blocks::tests::{command_output, feed_session};
+        let shell =
+            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = App::with_shell(Some(shell)).0;
+        app.w.window = Some(iced::window::Id::unique());
+        let pane = app.focused().id;
+        let session = &app.focused().session;
+        feed_session(
+            session,
+            &command_output("make all", "error: disk full\r\n", 2),
+        );
+        feed_session(session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+        let block = app.focused().palette_block().expect("a finished block");
+        let _ = app.block_action(menu::BlockOp::CreateRule, menu::BlockRef { pane, block });
+        let page = page(&app);
+        assert_eq!(
+            app.settings_dialog.as_ref().unwrap().category,
+            Category::Rules
+        );
+        let editor = page.editor.as_ref().expect("the form");
+        assert_eq!(editor.original, None);
+        assert_eq!(editor.form.name, "When “make” fails");
+        assert_eq!(editor.form.exit, "!=0");
+        let dry = editor.dry.as_ref().expect("tested at once");
+        assert!(dry.fires, "{dry:?}");
+        assert_eq!(page.block.as_ref().unwrap().command, "make all");
+        // Nothing happened: no rule yet, nothing logged or counted.
+        assert!(app.settings.rules.list.is_empty());
+        assert!(app.rules.runtime.log.is_empty());
+        assert!(app.rules.log_file.entries().next().is_none());
+        // Saved, it is a rule like any other.
+        let _ = app.settings_message(UiMessage::Rules(Msg::Save));
+        assert_eq!(app.settings.rules.list.len(), 1);
+        assert_eq!(app.settings.rules.list[0].trigger, "command_end");
+        // A block that is gone says so.
+        let _ = app.block_action(
+            menu::BlockOp::CreateRule,
+            menu::BlockRef {
+                pane,
+                block: block + 1000,
+            },
+        );
     }
 
     #[test]

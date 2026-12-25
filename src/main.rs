@@ -3513,6 +3513,7 @@ impl App {
             }
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
+            menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();

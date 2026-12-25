@@ -194,6 +194,85 @@ impl Form {
     }
 }
 
+/// Longest program name taken into a prefilled rule, in characters.
+const PROGRAM_CHARS: usize = 30;
+/// Longest selection that becomes the pattern of a prefilled rule, in characters.
+const SELECTION_CHARS: usize = 200;
+
+/// The field that wants the keyboard focus after "Create rule from this block".
+pub const NAME_FIELD: &str = "rule-name";
+pub const PATTERN_FIELD: &str = "rule-pattern";
+
+impl Form {
+    /// A rule prefilled from a command block ("Create rule from this block"): the selected text
+    /// (one line) as the output pattern, else a failed command's end, else an output rule whose
+    /// pattern the user types; for the block's pane (its host, or local panes) and its tab group;
+    /// a notice. `taken`: whether a rule of that name exists. Also the field to focus.
+    pub fn from_block(
+        block: &BlockInfo,
+        selection: Option<&str>,
+        taken: impl Fn(&str) -> bool,
+    ) -> (Self, &'static str) {
+        let program: String = block
+            .command
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !crate::cleantext::is_hidden(*c))
+            .take(PROGRAM_CHARS)
+            .collect();
+        let selection = selection
+            .map(str::trim)
+            .filter(|text| {
+                !text.is_empty()
+                    && !text.contains('\n')
+                    && text.chars().count() <= SELECTION_CHARS
+                    && !text.chars().any(crate::cleantext::is_hidden)
+            })
+            .map(str::to_owned);
+        let failed = block.exit.is_some_and(|code| code != 0);
+        let mut form = Form {
+            // A glob on the command line: the program and whatever follows.
+            command_match: if program.is_empty() || program.contains(['*', '?', '[']) {
+                String::new()
+            } else {
+                format!("{program}*")
+            },
+            ..Form::default()
+        };
+        let base = if program.is_empty() {
+            tr("New rule").to_owned()
+        } else if selection.is_none() && failed {
+            fill(tr("When “{command}” fails"), &[("command", &program)])
+        } else {
+            fill(tr("Output of “{command}”"), &[("command", &program)])
+        };
+        let focus = match selection {
+            Some(text) => {
+                form.pattern = text;
+                NAME_FIELD
+            }
+            None if failed => {
+                form.trigger = TriggerKind::CommandEnd;
+                form.exit = "!=0".to_owned();
+                NAME_FIELD
+            }
+            None => PATTERN_FIELD,
+        };
+        if block.facts.ssh {
+            form.panes = PaneKind::Ssh;
+            form.hosts = block.facts.hosts.first().cloned().unwrap_or_default();
+        } else {
+            form.panes = PaneKind::Local;
+        }
+        form.groups = block.facts.group.clone().unwrap_or_default();
+        form.name = crate::cleantext::free_name(&base, crate::rules::MAX_NAME_CHARS, taken);
+        form.message = form.name.clone();
+        (form, focus)
+    }
+}
+
 /// A shown value: one line, control and invisible characters removed, cut.
 fn shown(text: &str, max: usize) -> String {
     one_line_max(text, max)
@@ -806,6 +885,56 @@ mod tests {
         assert!(block("x")
             .label()
             .starts_with("“systemctl status nginx” · exit 3 · web-1"));
+    }
+
+    #[test]
+    fn a_block_prefills_the_form() {
+        let none = |_: &str| false;
+        // A selected line becomes the pattern.
+        let (f, focus) = Form::from_block(&block(""), Some("  unit nginx failed "), none);
+        assert_eq!(focus, NAME_FIELD);
+        assert_eq!(f.trigger, TriggerKind::Output);
+        assert_eq!(f.pattern, "unit nginx failed");
+        assert_eq!(f.command_match, "systemctl*");
+        assert_eq!((f.panes, f.hosts.as_str()), (PaneKind::Ssh, "web-1"));
+        assert_eq!(f.name, "Output of “systemctl”");
+        assert_eq!(f.message, f.name);
+        assert!(f.validate(&[], None).is_ok());
+        // A failed command without a selection: its end with exit code != 0.
+        let (f, focus) = Form::from_block(&block(""), Some("two\nlines"), none);
+        assert_eq!(focus, NAME_FIELD);
+        assert_eq!(
+            (f.trigger, f.exit.as_str()),
+            (TriggerKind::CommandEnd, "!=0")
+        );
+        assert_eq!(f.name, "When “systemctl” fails");
+        assert!(f.validate(&[], None).is_ok());
+        // A command that went well: an output rule whose pattern the user types.
+        let mut fine = block("");
+        fine.exit = Some(0);
+        fine.facts = Facts {
+            group: Some("Prod".into()),
+            ..Facts::default()
+        };
+        fine.command = "make\u{202E}  all".into();
+        let taken = |name: &str| name == "Output of “make”";
+        let (f, focus) = Form::from_block(&fine, None, taken);
+        assert_eq!(focus, PATTERN_FIELD);
+        assert_eq!(f.trigger, TriggerKind::Output);
+        assert_eq!(f.pattern, "");
+        assert_eq!(f.panes, PaneKind::Local);
+        assert_eq!(f.groups, "Prod");
+        assert_eq!(f.name, "Output of “make” 2");
+        assert_eq!(
+            f.validate(&[], None),
+            Err(check::Problem::PatternMissing.message())
+        );
+        // No command at all.
+        let mut empty = fine.clone();
+        empty.command.clear();
+        let (f, _) = Form::from_block(&empty, None, none);
+        assert_eq!(f.name, "New rule");
+        assert_eq!(f.command_match, "");
     }
 
     #[test]
