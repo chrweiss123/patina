@@ -235,7 +235,7 @@ pub fn is_token(text: &str) -> bool {
     detectors()
         .token
         .find_spans(text, 0, 2)
-        .is_ok_and(|spans| spans == [0..text.len()])
+        .is_ok_and(|spans| spans.len() == 1 && spans[0] == (0..text.len()))
 }
 
 /// Redacts the lines of one export or copy (numbers stay the same across its lines).
