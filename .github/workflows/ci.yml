@@ -277,6 +277,11 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py)
         run: python3 -I -B -m unittest discover -s ci -v
+      # The README is short and links into docs/: every relative link and anchor must resolve.
+      - name: Relative links of the README and the documentation
+        run: |
+          python3 -I -B ci/check_md_links.py README.md SECURITY.md RELEASING.md ROADMAP.md \
+            examples/plugins/README.md fuzz/README.md docs/*.md
 
   deny:
     name: Dependencies (cargo-deny)
@@ -699,6 +704,9 @@ jobs:
           pacman -Sy --noconfirm --needed wayland libxkbcommon
           tar -xzf out/patina-*-x86_64-linux.tar.gz -C /
           patina --version
+          # The README's documentation comes along (the other images leave docs out).
+          test -f /usr/share/doc/patina/README.md
+          test -f /usr/share/doc/patina/docs/install.md
       - name: Install and run (Arch package)
         if: matrix.kind == 'pkg'
         run: |

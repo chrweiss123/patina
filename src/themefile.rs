@@ -1257,16 +1257,17 @@ mod tests {
         );
     }
 
-    /// The example file of the README: parses without a single problem, names every key
-    /// of the `[colors]` table and the whole `[terminal]` table, and starts from the base it says.
+    /// The example file of docs/colour-schemes.md: parses without a single problem, names every
+    /// key of the `[colors]` table and the whole `[terminal]` table, and starts from the base it
+    /// says.
     #[test]
-    fn the_readme_example_is_complete_and_valid() {
-        let readme = include_str!("../README.md");
-        let start = readme
+    fn the_documented_example_is_complete_and_valid() {
+        let page = include_str!("../docs/colour-schemes.md");
+        let start = page
             .find("```toml\nname = \"Plum\"")
             .expect("the example file")
             + "```toml\n".len();
-        let example = &readme[start..start + readme[start..].find("```").unwrap()];
+        let example = &page[start..start + page[start..].find("```").unwrap()];
         let parsed = parse("plum", example);
         assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
         let def = parsed.def.unwrap();
@@ -1276,7 +1277,7 @@ mod tests {
                 example
                     .lines()
                     .any(|line| line.starts_with(&format!("{key} = "))),
-                "the README example lacks `{key}`"
+                "the documented example lacks `{key}`"
             );
         }
         for key in [
@@ -1292,7 +1293,7 @@ mod tests {
                 example
                     .lines()
                     .any(|line| line.starts_with(&format!("{key} = "))),
-                "the README example lacks `{key}`"
+                "the documented example lacks `{key}`"
             );
         }
         // The example is Deep Blue with a plum accent: the other colours are Deep Blue's.
@@ -1301,7 +1302,7 @@ mod tests {
             rgb8(Scheme::DeepBlue.tokens().window)
         );
         assert_eq!(rgb8(def.tokens.verdigris), (0xc0, 0x6a, 0xd8));
-        // Every id the README names for `extends` exists.
+        // Every id the page names for `extends` exists.
         for id in [
             "patina-dark",
             "patina-light",

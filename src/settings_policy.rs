@@ -31,7 +31,7 @@ pub fn content(status: &Status, policy: &Policy) -> Content {
     match status {
         Status::Absent => Content {
             status: fill(
-                tr("No system policy is in effect. Administrators can set one in {path} (see the README)."),
+                tr("No system policy is in effect. Administrators can set one in {path} (see docs/policy.md)."),
                 &path,
             ),
             error: false,
