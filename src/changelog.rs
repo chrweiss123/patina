@@ -692,11 +692,27 @@ This version also contains 0.5.0.
                 release.version
             );
             assert!(release.date.is_some(), "{} has no date", release.version);
-            for section in &release.sections {
+            for (index, section) in release.sections.iter().enumerate() {
+                // "Highlights" (optional, first, at most 8 short entries) also opens the
+                // GitHub release description (ci/release_notes.py, RELEASING.md).
+                if section.kind == "Highlights" {
+                    assert_eq!(index, 0, "{}: Highlights come first", release.version);
+                    assert!(
+                        section.items.len() <= 8,
+                        "{}: at most 8 highlights",
+                        release.version
+                    );
+                }
                 assert!(
                     matches!(
                         section.kind.as_str(),
-                        "Added" | "Changed" | "Deprecated" | "Removed" | "Fixed" | "Security"
+                        "Highlights"
+                            | "Added"
+                            | "Changed"
+                            | "Deprecated"
+                            | "Removed"
+                            | "Fixed"
+                            | "Security"
                     ),
                     "{}: unknown section {:?}",
                     release.version,
