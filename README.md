@@ -2314,6 +2314,10 @@ off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
 asked at startup and at most once a minute when an animation would start).
 Nothing ticks while no animation runs.
 
+## Roadmap
+
+Where Patina is heading: [ROADMAP.md](ROADMAP.md).
+
 ## How Patina is built
 
 Patina is developed with AI assistance (Claude Code). The maintainer plans the

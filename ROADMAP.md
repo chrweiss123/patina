@@ -1,0 +1,50 @@
+# Roadmap
+
+Patina is a private project. This roadmap shows direction, not dates.
+
+## Towards 1.0
+
+- [x] Rule engine and admin policy (`/etc/patina/policy.toml`)
+- [ ] Plugin management: tiles in settings, multiple plugin repositories, full developer documentation
+- [ ] SSH tunnels and connections (port forwards, jump hosts, reconnect)
+- [ ] Evidence log (timestamps per line, export, redaction)
+- [ ] Input editor (multi-line input, suggestions from history)
+- [ ] Compatibility, robustness and performance
+- [ ] 1.0 polish (stable config formats, user docs, tidy context menu)
+
+## 2.0 (scope frozen)
+
+Networking and SSH
+- VPN per pane
+- Automatic SSH multiplexing
+- Password filler for sudo prompts
+- Drag and drop files into SSH panes
+- tmux integration (control mode)
+- Persistent sessions
+- Shared live sessions (end-to-end encrypted)
+- Serial console, Mosh, Telnet
+
+Analysis
+- Runbooks with executable steps
+- Watch mode with change highlighting
+- Log highlighting (IPs, hashes, IOC lists)
+- JSON and CSV output as tables
+- Case file / incident mode with tamper-evident timeline
+
+AI assistant
+- Local, self-hosted and cloud providers, selectable models
+- Chat and agent mode
+- Optional data classification levels and guard rails; visible "AI mode" indicator per pane
+
+Comfort and organisation
+- Workspaces
+- Presentation mode (configurable masking)
+- Job overview
+- Git info for local folders, GitHub via plugin
+- File browser (local and SFTP)
+- Team library via Git
+- Host cockpit
+
+## Not planned for now
+
+Session replay, Windows, macOS.
