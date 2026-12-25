@@ -516,6 +516,13 @@ jobs:
         run: |
           cargo doc --locked --no-deps -p patina-plugin-sdk
           cp -R target/doc "$RUNNER_TEMP/plugin-docs/api"
+          # rustdoc of one crate has no index.html at its root (its help and settings pages link
+          # there): one that leads to the crate.
+          printf '%s\n' '<!DOCTYPE html>' '<meta charset="utf-8">' \
+            '<meta http-equiv="refresh" content="0; url=patina_plugin_sdk/index.html">' \
+            '<title>patina_plugin_sdk</title>' \
+            '<a href="patina_plugin_sdk/index.html">patina_plugin_sdk</a>' \
+            > "$RUNNER_TEMP/plugin-docs/api/index.html"
       - name: Check the links
         run: |
           python3 -I -B ci/check_links.py "$RUNNER_TEMP/plugin-docs" \
