@@ -18,6 +18,7 @@ use crate::session_state::{self, Layout, Snapshot};
 use crate::snippet_scope;
 use crate::snippets;
 use crate::themefile;
+use crate::tunnels::Kind;
 
 fn utf8(data: &[u8]) -> Option<&str> {
     std::str::from_utf8(data).ok()
@@ -416,6 +417,23 @@ pub fn policy_toml(data: &[u8]) {
             assert!(policy
                 .check_repo(RepoOrigin::User, "https://u.example/", key)
                 .is_ok());
+        }
+    }
+    // SSH tunnels: the strictest settings allow none; a policy check agrees with its switches.
+    assert!(!strict.tunnels.any());
+    let rules = &policy.tunnels;
+    for kind in Kind::ALL {
+        for bind in ["127.0.0.1", "::1", "0.0.0.0", "192.0.2.7"] {
+            assert!(strict.tunnels.check(kind, bind).is_err());
+            let loopback = bind == "127.0.0.1" || bind == "::1";
+            assert_eq!(
+                rules.check(kind, bind).is_ok(),
+                rules.kind_allowed(kind) && (loopback || !rules.loopback_only),
+                "{kind:?} on {bind}"
+            );
+            if !rules.any() {
+                assert!(rules.check(kind, bind).is_err());
+            }
         }
     }
 }
