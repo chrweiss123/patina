@@ -503,11 +503,11 @@ mod tests {
         let password = compile(r"password=(\S+)", true, false).unwrap();
         let text = format!("{}password={}", "x ".repeat(2035), "v".repeat(100));
         let spans = password.find_spans(&text, 1, usize::MAX).unwrap();
-        assert_eq!(spans, [4079..text.len()]);
+        assert_eq!((spans.len(), spans[0].clone()), (1, 4079..text.len()));
         // One longer than a window and its overlap: its group runs on to the next blank.
         let long = format!("password={} next", "v".repeat(2 * (WINDOW + OVERLAP)));
         let spans = password.find_spans(&long, 1, usize::MAX).unwrap();
-        assert_eq!(spans, [9..long.len() - 5]);
+        assert_eq!((spans.len(), spans[0].clone()), (1, 9..long.len() - 5));
         // Too slow: stopped.
         let slow = compile(r"([a-z]*a[a-z]{2000}[^a-z])", true, false).unwrap();
         let text = "a".repeat(super::super::engine::MAX_SCAN_BYTES);
