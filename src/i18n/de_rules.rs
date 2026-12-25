@@ -267,6 +267,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Importierte Regeln dürfen Befehle nur dann ohne Rückfrage ausführen, wenn die Automatik auf diesem Gerät eingeschaltet ist.",
     ),
     ("Allowed command: {command}", "Freigegebener Befehl: {command}"),
+    (
+        "The import switched automatic rules off.",
+        "Der Import hat die Automatik für Regeln ausgeschaltet.",
+    ),
     // What rules do
     ("Rule “{rule}”: {text}", "Regel „{rule}“: {text}"),
     ("Note for {host}: {note}", "Notiz zu {host}: {note}"),
@@ -306,6 +310,66 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur dieses Pane bekommt den Befehl, nie ein Broadcast.",
     ),
     ("Receive events of your rules", "Ereignisse deiner Regeln empfangen"),
+    // Automatic
+    ("Automatic is switched off.", "Die Automatik ist ausgeschaltet."),
+    ("Automatic is paused.", "Die Automatik ist pausiert."),
+    (
+        "The system policy does not allow automatic runs.",
+        "Die Systemrichtlinie erlaubt keine automatischen Ausführungen.",
+    ),
+    (
+        "This rule does not run commands without asking.",
+        "Diese Regel führt Befehle nicht ohne Rückfrage aus.",
+    ),
+    (
+        "The command has values from the output.",
+        "Der Befehl enthält Werte aus der Ausgabe.",
+    ),
+    (
+        "The command is not on the allow list.",
+        "Der Befehl steht nicht in der Freigabeliste.",
+    ),
+    ("The pane is a live host.", "Das Pane ist ein Live-Host."),
+    (
+        "The pane is part of a broadcast.",
+        "Das Pane ist Teil eines Broadcasts.",
+    ),
+    (
+        "The command was caused by another rule's run.",
+        "Der Befehl wurde durch die Ausführung einer anderen Regel ausgelöst.",
+    ),
+    (
+        "Too many automatic runs in a short time.",
+        "Zu viele automatische Ausführungen in kurzer Zeit.",
+    ),
+    (
+        "Not run automatically: {why}",
+        "Nicht automatisch ausgeführt: {why}",
+    ),
+    ("Automatic active", "Automatik aktiv"),
+    ("Automatic paused", "Automatik pausiert"),
+    (
+        "Click to pause automatic rules ({key})",
+        "Klicken, um die Automatik zu pausieren ({key})",
+    ),
+    (
+        "Click to resume automatic rules ({key})",
+        "Klicken, um die Automatik fortzusetzen ({key})",
+    ),
+    ("Automatic paused.", "Automatik pausiert."),
+    ("Automatic resumed.", "Automatik fortgesetzt."),
+    (
+        "Automatic was paused: more than 20 automatic runs in 10 minutes.",
+        "Die Automatik wurde pausiert: mehr als 20 automatische Ausführungen in 10 Minuten.",
+    ),
+    (
+        "Rule “{rule}” ran “{command}” in {pane}.",
+        "Regel „{rule}“ hat „{command}“ in {pane} ausgeführt.",
+    ),
+    (
+        "Pause or resume automatic rules",
+        "Automatik pausieren oder fortsetzen",
+    ),
 ];
 
 #[cfg(test)]
@@ -320,6 +384,7 @@ mod tests {
             include_str!("../rules/engine.rs"),
             include_str!("../rules/runtime.rs"),
             include_str!("../rules/ask.rs"),
+            include_str!("../rules/gate.rs"),
             include_str!("../rules_app.rs"),
         ] {
             crate::i18n::tests::assert_translated(source);

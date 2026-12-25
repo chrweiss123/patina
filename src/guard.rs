@@ -969,32 +969,40 @@ pub fn rule_lines(ask: &crate::rules::ask::Ask) -> Vec<String> {
 }
 
 /// The hints below a rule's command in the confirmation.
-pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<&'static str> {
+pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<String> {
     let mut hints = Vec::new();
     if ask
         .parts
         .iter()
         .any(|part| matches!(part, crate::rules::template::Part::Value { .. }))
     {
-        hints.push(tr(
-            "Highlighted parts come from the output; Patina quotes them for the shell.",
-        ));
+        hints.push(
+            tr("Highlighted parts come from the output; Patina quotes them for the shell.")
+                .to_owned(),
+        );
     }
     if ask.changed {
-        hints.push(tr(
-            "Control characters were removed from a value, or it was shortened.",
-        ));
+        hints.push(
+            tr("Control characters were removed from a value, or it was shortened.").to_owned(),
+        );
     }
     if ask.unusual {
-        hints.push(tr(
-            "A value contains a backslash or !, which fish and csh read differently.",
-        ));
+        hints.push(
+            tr("A value contains a backslash or !, which fish and csh read differently.")
+                .to_owned(),
+        );
     }
     if ask.live {
-        hints.push(tr("This pane is a live host."));
+        hints.push(tr("This pane is a live host.").to_owned());
     }
     if ask.broadcast {
-        hints.push(tr("Only this pane gets the command, never a broadcast."));
+        hints.push(tr("Only this pane gets the command, never a broadcast.").to_owned());
+    }
+    if let Some(why) = ask.why {
+        hints.push(fill(
+            tr("Not run automatically: {why}"),
+            &[("why", why.message())],
+        ));
     }
     hints
 }

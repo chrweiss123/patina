@@ -27,6 +27,8 @@ pub struct Rule {
     pub action: Action,
     /// Time before the rule acts again in the same pane.
     pub cooldown: Duration,
+    /// The rule may run its command without asking (only through the full gate).
+    pub automatic: bool,
 }
 
 /// Which panes a rule watches: all set criteria must hold.

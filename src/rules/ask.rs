@@ -3,6 +3,7 @@
 
 use crate::session::PaneId;
 
+use super::gate::Why;
 use super::template::Part;
 
 /// A rule wants to run a command in a pane.
@@ -25,4 +26,6 @@ pub struct Ask {
     pub unusual: bool,
     /// How many rule commands led to the event (loop protection).
     pub depth: u8,
+    /// Why a rule that may run without asking asks after all (`None` for other rules).
+    pub why: Option<Why>,
 }

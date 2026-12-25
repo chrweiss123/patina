@@ -18,6 +18,7 @@ pub mod ask;
 pub mod check;
 pub mod engine;
 pub mod file;
+pub mod gate;
 pub mod pattern;
 pub mod runtime;
 pub mod template;
@@ -58,7 +59,7 @@ pub struct RuleSet {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Automatic {
     /// The global switch (default off). This device only: an export writes `false`, an import
-    /// keeps the local one.
+    /// of rules switches it off.
     pub enabled: bool,
     /// Commands that may run without asking, compared word for word (after trimming both ends).
     pub allow: Vec<String>,

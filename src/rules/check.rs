@@ -311,6 +311,7 @@ pub fn compile(spec: &Spec) -> Result<Rule, Problem> {
         trigger,
         action,
         cooldown: Duration::from_secs(u64::from(spec.cooldown)),
+        automatic: spec.automatic,
     })
 }
 

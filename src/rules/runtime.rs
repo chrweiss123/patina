@@ -20,6 +20,11 @@ pub const CAUSED_WINDOW: Duration = Duration::from_secs(30);
 pub const MAX_LOG: usize = 500;
 /// Limits kept at most (rules × panes); older ones are dropped beyond it.
 const MAX_LIMITS: usize = 4096;
+/// Most automatic runs of one rule in one pane within [`AUTO_WINDOW`].
+pub const AUTO_RULE_PANE_MAX: usize = 3;
+/// Most automatic runs of all rules within [`AUTO_WINDOW`]; beyond it automatic pauses itself.
+pub const AUTO_GLOBAL_MAX: usize = 20;
+pub const AUTO_WINDOW: Duration = Duration::from_secs(600);
 
 /// The state of the rules.
 #[derive(Debug, Default)]
@@ -29,6 +34,45 @@ pub struct Runtime {
     caused: HashMap<PaneId, Caused>,
     /// The rule log, newest last.
     pub log: VecDeque<Fired>,
+    /// Automatic is paused (the emergency stop); only while Patina runs.
+    pub paused: bool,
+    auto_limits: HashMap<(String, PaneId), Window>,
+    auto_global: Window,
+}
+
+/// Times of the runs within a sliding window (oldest first).
+#[derive(Debug, Default)]
+struct Window(VecDeque<Instant>);
+
+impl Window {
+    /// Runs still counted at `now`.
+    fn used(&self, now: Instant) -> usize {
+        self.0
+            .iter()
+            .filter(|at| now.saturating_duration_since(**at) < AUTO_WINDOW)
+            .count()
+    }
+
+    fn take(&mut self, now: Instant) {
+        while self
+            .0
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= AUTO_WINDOW)
+        {
+            self.0.pop_front();
+        }
+        self.0.push_back(now);
+    }
+}
+
+/// What the automatic budgets still allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Budget {
+    Left,
+    /// This rule ran its command in this pane often enough.
+    RuleFull,
+    /// All rules together ran often enough: automatic pauses itself.
+    GlobalFull,
 }
 
 /// How often a rule fired.
@@ -148,11 +192,42 @@ impl Runtime {
         self.stats.get(rule)
     }
 
+    /// Whether `rule` may still run a command in `pane` without asking: at most
+    /// [`AUTO_RULE_PANE_MAX`] per rule and pane and [`AUTO_GLOBAL_MAX`] in all within
+    /// [`AUTO_WINDOW`]. Takes nothing.
+    pub fn auto_budget(&self, rule: &str, pane: PaneId, now: Instant) -> Budget {
+        if self.auto_global.used(now) >= AUTO_GLOBAL_MAX {
+            return Budget::GlobalFull;
+        }
+        let used = self
+            .auto_limits
+            .get(&(rule.to_owned(), pane))
+            .map_or(0, |window| window.used(now));
+        if used >= AUTO_RULE_PANE_MAX {
+            Budget::RuleFull
+        } else {
+            Budget::Left
+        }
+    }
+
+    /// Counts an automatic run of `rule` in `pane` (after [`Runtime::auto_budget`] said `Left`).
+    pub fn auto_take(&mut self, rule: &str, pane: PaneId, now: Instant) {
+        if self.auto_limits.len() >= MAX_LIMITS {
+            self.auto_limits.retain(|_, window| window.used(now) > 0);
+        }
+        self.auto_limits
+            .entry((rule.to_owned(), pane))
+            .or_default()
+            .take(now);
+        self.auto_global.take(now);
+    }
+
     /// After the rules changed: forgets what belongs to rules that are gone (by name).
     pub fn retain_rules(&mut self, keep: impl Fn(&str) -> bool) {
         self.stats.retain(|name, _| keep(name));
         self.limits.retain(|(name, _), _| keep(name));
         self.caused.retain(|_, caused| keep(&caused.rule));
+        self.auto_limits.retain(|(name, _), _| keep(name));
     }
 }
 
@@ -180,6 +255,8 @@ pub enum Outcome {
     Asked,
     /// The command ran after the user agreed.
     Ran,
+    /// The command ran without asking (allow list, every condition of the gate held).
+    RanAutomatically,
     /// The user cancelled the question.
     Declined,
     /// The plugin got the event.
@@ -249,6 +326,34 @@ mod tests {
             runtime.admit("r", Some(1), cool, start + RULE_PANE_WINDOW + cool),
             Admit::Yes
         );
+    }
+
+    #[test]
+    fn automatic_budgets_per_rule_and_pane_and_in_all() {
+        let mut runtime = Runtime::default();
+        let start = Instant::now();
+        for _ in 0..AUTO_RULE_PANE_MAX {
+            assert_eq!(runtime.auto_budget("r", 1, start), Budget::Left);
+            runtime.auto_take("r", 1, start);
+        }
+        assert_eq!(runtime.auto_budget("r", 1, start), Budget::RuleFull);
+        assert_eq!(runtime.auto_budget("r", 2, start), Budget::Left);
+        assert_eq!(
+            runtime.auto_budget("r", 1, start + AUTO_WINDOW),
+            Budget::Left
+        );
+        let mut pane = 10;
+        while runtime.auto_global.used(start) < AUTO_GLOBAL_MAX {
+            runtime.auto_take("other", pane, start);
+            pane += 1;
+        }
+        assert_eq!(runtime.auto_budget("new", 99, start), Budget::GlobalFull);
+        assert_eq!(
+            runtime.auto_budget("new", 99, start + AUTO_WINDOW),
+            Budget::Left
+        );
+        runtime.retain_rules(|name| name != "r");
+        assert!(runtime.auto_limits.keys().all(|(name, _)| name != "r"));
     }
 
     #[test]

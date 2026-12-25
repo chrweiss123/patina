@@ -2547,6 +2547,7 @@ impl App {
                 return self.window_task(|id| iced::window::minimize(id, true));
             }
             Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
+            Bar::AutomaticPause => return self.toggle_automatic_pause(),
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -3567,6 +3568,7 @@ impl App {
             | Action::ToggleBookmark
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
+            Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -3737,6 +3739,8 @@ impl App {
             Action::PrevFailedPrompt | Action::NextFailedPrompt => {
                 self.focused().session.has_failed_blocks()
             }
+            // Otherwise the key reaches the program.
+            Action::PauseAutomatic => self.automatic_active(),
             _ => {
                 action.shell_bytes().is_none()
                     || !self
@@ -5266,6 +5270,7 @@ impl App {
                     .as_ref()
                     .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
                 strip_offset: win.tab_scroll,
+                automatic: self.automatic_pill(),
             },
             &self.logo,
         )
@@ -8082,6 +8087,7 @@ impl App {
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
             can_jump_failed: self.focused().session.has_failed_blocks(),
+            automatic: self.automatic_active(),
             block: self
                 .focused()
                 .palette_block()

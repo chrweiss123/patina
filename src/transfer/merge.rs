@@ -15,7 +15,7 @@
 //! profile (by name), host lists marked "Only on this device" (they also win a name clash) and
 //! the notes of hosts only they hold. An export also leaves those hosts out of the saved
 //! broadcast selections. The switch "automatic" of the rules belongs to this device: an import
-//! never changes it (an export writes it as off).
+//! of rules turns it off (an export writes it as off).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -328,7 +328,7 @@ pub fn exported_layouts(list: &[SavedLayout], hosts: &HostsFile) -> (Vec<SavedLa
 
 /// The rules of the file merged into `target` (`current`: the rules before), with the notices.
 /// The rules go by name like the snippets; the allow list is joined (Merge) or the file's
-/// (Replace); the switch "automatic" always stays as it is on this device. Names that clash
+/// (Replace); the switch "automatic" of this device goes off. Names that clash
 /// now switch the later rule off.
 fn merge_rules(
     target: &mut crate::rules::RuleSet,
@@ -361,7 +361,12 @@ fn merge_rules(
         }
         Mode::Replace => file.automatic.allow.clone(),
     };
-    target.automatic.enabled = current.automatic.enabled;
+    // The switch is this device's: an import of rules turns it off until the user turns it on
+    // again here.
+    target.automatic.enabled = false;
+    if current.automatic.enabled {
+        notices.push(tr("The import switched automatic rules off.").to_owned());
+    }
     crate::rules::check::check_set(target);
     if file.list.iter().any(|spec| spec.automatic) {
         notices.push(
@@ -851,7 +856,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rules_merge_by_name_and_never_switch_automatic_on() {
+    fn rules_merge_by_name_and_an_import_switches_automatic_off() {
         let imported = imported();
         let mut current = current();
         current.settings.rules = crate::rules::file::parse(
@@ -872,10 +877,16 @@ pub(crate) mod tests {
         assert_eq!(names, ["Disk"]);
         assert_eq!(rules.automatic.allow, ["uptime"]);
         assert!(!rules.automatic.enabled);
-        // On stays on, too; the settings area leaves the rules alone.
+        // An import of rules switches automatic off on this device; the settings area leaves
+        // the rules alone.
         current.settings.rules.automatic.enabled = true;
-        let merged = merge(&imported, &current, &only(Area::Rules, Mode::Replace));
-        assert!(merged.settings.unwrap().rules.automatic.enabled);
+        for mode in [Mode::Merge, Mode::Replace] {
+            let merged = merge(&imported, &current, &only(Area::Rules, mode));
+            assert!(!merged.settings.unwrap().rules.automatic.enabled);
+            assert!(merged.notices[&Area::Rules]
+                .iter()
+                .any(|n| n == "The import switched automatic rules off."));
+        }
         for mode in [Mode::Merge, Mode::Replace] {
             let merged = merge(&imported, &current, &only(Area::Settings, mode));
             assert_eq!(merged.settings.unwrap().rules, current.settings.rules);

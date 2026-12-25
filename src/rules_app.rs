@@ -22,7 +22,8 @@ use crate::rules::engine::{
     Action, BuildOptions, Engine, Event, Facts, Rule, Suggestion, Trigger, EVENT_BUDGET,
     MAX_SCAN_BYTES,
 };
-use crate::rules::runtime::{Admit, Fired, Outcome, Runtime};
+use crate::rules::gate::{self, Gate, Why};
+use crate::rules::runtime::{Admit, Budget, Fired, Outcome, Runtime};
 use crate::rules::template::{self, Values};
 use crate::rules::{ActionKind, ConnEvent, MarkTarget, RuleSet, TriggerKind, MAX_MESSAGE_CHARS};
 use crate::session::PaneId;
@@ -33,6 +34,8 @@ use crate::{focus, guard, App, Message, Pane, Tab};
 const MAX_QUEUE: usize = 256;
 /// Longest command line handed to a plugin, in characters.
 const MAX_EVENT_COMMAND_CHARS: usize = 256;
+/// Longest command shown in the hint after an automatic run, in characters.
+const MAX_SHOWN_COMMAND_CHARS: usize = 80;
 
 /// The rules while Patina runs.
 #[derive(Debug, Default)]
@@ -40,6 +43,12 @@ pub(crate) struct RulesState {
     pub(crate) engine: Engine,
     pub(crate) runtime: Runtime,
     queue: Vec<Queued>,
+    /// Commands that ran without asking (pane, command), for the tests.
+    #[cfg(test)]
+    pub(crate) ran: Vec<(PaneId, String)>,
+    /// Events handled and the longest time one took, for the stress test.
+    #[cfg(test)]
+    pub(crate) handled: (u64, std::time::Duration),
 }
 
 /// Something rules may react to, kept until the current message is handled.
@@ -214,6 +223,19 @@ impl App {
     }
 
     fn rules_handle(&mut self, event: Queued) -> Task<Message> {
+        #[cfg(test)]
+        let started = Instant::now();
+        let task = self.rules_handle_timed(event);
+        #[cfg(test)]
+        {
+            let (count, longest) = &mut self.rules.handled;
+            *count += 1;
+            *longest = (*longest).max(started.elapsed());
+        }
+        task
+    }
+
+    fn rules_handle_timed(&mut self, event: Queued) -> Task<Message> {
         let now = Instant::now();
         let (facts, firing, output) = match &event {
             Queued::CommandEnd { pane, info } => {
@@ -526,7 +548,41 @@ impl App {
         Outcome::Inserted
     }
 
-    /// Asks before the command runs (Cancel is the default).
+    /// Automatic is switched on and the policy allows it (the header pill shows, the shortcut
+    /// applies).
+    pub(crate) fn automatic_active(&self) -> bool {
+        self.settings.rules.automatic.enabled && crate::policy::current().automatic_allowed()
+    }
+
+    /// For the header bar: `Some(paused)` while automatic is active.
+    pub(crate) fn automatic_pill(&self) -> Option<bool> {
+        self.automatic_active().then_some(self.rules.runtime.paused)
+    }
+
+    /// The pill or the shortcut: pauses or resumes automatic rules (until Patina ends).
+    pub(crate) fn toggle_automatic_pause(&mut self) -> Task<Message> {
+        if !self.automatic_active() {
+            return Task::none();
+        }
+        let paused = !self.rules.runtime.paused;
+        self.rules.runtime.paused = paused;
+        log::info!(
+            "rules: automatic {}",
+            if paused { "paused" } else { "resumed" }
+        );
+        self.show_toast(
+            if paused {
+                tr("Automatic paused.")
+            } else {
+                tr("Automatic resumed.")
+            }
+            .to_owned(),
+        );
+        Task::none()
+    }
+
+    /// Runs the command without asking if every condition of the gate holds, else asks (Cancel
+    /// is the default).
     fn rule_run(
         &mut self,
         rule: &Rule,
@@ -543,17 +599,51 @@ impl App {
         };
         let pane_label = Self::pane_label(p);
         let live = self.guard_live(p);
+        let broadcast = p.ring.is_some();
+        let now = Instant::now();
+        let budget = self.rules.runtime.auto_budget(&rule.name, pane, now);
+        let has_placeholders = command.contains("{{")
+            || rendered
+                .parts
+                .iter()
+                .any(|part| matches!(part, template::Part::Value { .. }));
+        let decision = gate::gate(&gate::Inputs {
+            global_on: self.settings.rules.automatic.enabled,
+            paused: self.rules.runtime.paused,
+            policy_allows: crate::policy::current().automatic_allowed(),
+            rule_allows: rule.automatic,
+            has_placeholders,
+            command: &rendered.command,
+            allow: &self.settings.rules.automatic.allow,
+            live,
+            broadcast,
+            depth: firing.depth,
+            budget_left: budget == Budget::Left,
+        });
+        let why = match decision {
+            Gate::Run => return self.rule_run_now(rule, pane, &pane_label, rendered, firing),
+            Gate::Ask(why) => why,
+        };
+        if why == Why::Budget && budget == Budget::GlobalFull && !self.rules.runtime.paused {
+            // Something keeps triggering: automatic stops itself until the user resumes it.
+            self.rules.runtime.paused = true;
+            log::warn!("rules: automatic paused itself after too many runs");
+            self.add_notice(
+                tr("Automatic was paused: more than 20 automatic runs in 10 minutes.").to_owned(),
+            );
+        }
         let ask = Ask {
             rule: rule.name.clone(),
             pane,
             pane_label: pane_label.clone(),
             host: firing.host.clone(),
             live,
-            broadcast: p.ring.is_some(),
+            broadcast,
             parts: rendered.parts,
             changed: rendered.changed,
             unusual: rendered.unusual,
             depth: firing.depth,
+            why: (rule.automatic && why != Why::NotInRule).then_some(why),
         };
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -574,6 +664,47 @@ impl App {
         self.w.confirm_focus = focus::Ring::starting_at(0);
         focus::clear(focus::Scope::RunConfirm);
         Outcome::Asked
+    }
+
+    /// The gate let the command through: it runs in `pane` alone, as if typed with Enter.
+    fn rule_run_now(
+        &mut self,
+        rule: &Rule,
+        pane: PaneId,
+        pane_label: &str,
+        rendered: template::Rendered,
+        firing: &Firing,
+    ) -> Outcome {
+        let now = Instant::now();
+        self.rules.runtime.auto_take(&rule.name, pane, now);
+        // Set before the command is written: the block it starts is this rule's.
+        self.rules
+            .runtime
+            .note_sent(pane, &rule.name, firing.depth.saturating_add(1), now);
+        let origin = Origin::Snippet(pane, true);
+        let bytes = rendered.command.as_bytes();
+        // Cannot hold here (the pane is no live host), but the live host guard has the last
+        // word: if it holds, its question opens instead.
+        if self.guard_hold(&[pane], bytes, origin) {
+            return Outcome::Asked;
+        }
+        self.deliver(&[pane], bytes, origin);
+        log::info!("rules: a rule ran its command without asking");
+        let text = fill(
+            tr("Rule “{rule}” ran “{command}” in {pane}."),
+            &[
+                (
+                    "command",
+                    &one_line_max(&rendered.command, MAX_SHOWN_COMMAND_CHARS),
+                ),
+                ("pane", &one_line_max(pane_label, MAX_MESSAGE_CHARS)),
+                ("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS)),
+            ],
+        );
+        self.rule_toast(text, Some(pane));
+        #[cfg(test)]
+        self.rules.ran.push((pane, rendered.command));
+        Outcome::RanAutomatically
     }
 
     /// Hands the event to a plugin (right `rule.events`).
@@ -993,7 +1124,7 @@ mod tests {
             .unwrap();
         assert!(ask.broadcast);
         assert!(guard::rule_hints(&ask)
-            .contains(&"Only this pane gets the command, never a broadcast."));
+            .contains(&"Only this pane gets the command, never a broadcast.".to_owned()));
         assert_eq!(guard::rule_lines(&ask), [format!("Pane: #{pane}")]);
         let _ = app.update(Message::Guard(guard::Msg::Run));
         assert!(app.w.pending_run.is_none());
@@ -1021,7 +1152,7 @@ mod tests {
             .clone()
             .unwrap();
         assert!(ask.live);
-        assert!(guard::rule_hints(&ask).contains(&"This pane is a live host."));
+        assert!(guard::rule_hints(&ask).contains(&"This pane is a live host.".to_owned()));
         let _ = app.update(Message::Guard(guard::Msg::Run));
         // The live warning for the dangerous command comes on top.
         let second = app.w.pending_run.as_ref().expect("the live warning");
@@ -1059,6 +1190,316 @@ mod tests {
         let new: Vec<_> = outcomes(&app).split_off(before);
         assert_eq!(new, [("other".to_owned(), Outcome::Shown)]);
         assert!(app.w.pending_run.is_none());
+    }
+
+    /// A rule "auto" that may run `command` without asking, automatic on and `command` on the
+    /// allow list.
+    fn automatic(app: &mut App, command: &str) {
+        set_rules(
+            app,
+            vec![spec("auto", |s| {
+                s.action = "run".into();
+                s.message.clear();
+                s.command = command.into();
+                s.automatic = true;
+                s.cooldown = 30;
+            })],
+        );
+        app.settings.rules.automatic.enabled = true;
+        app.settings.rules.automatic.allow = vec![command.to_owned()];
+    }
+
+    /// Why the open question did not run the command without asking.
+    fn asked_why(app: &App) -> Option<Why> {
+        app.w
+            .pending_run
+            .as_ref()
+            .expect("asks")
+            .warning
+            .from_rule
+            .as_ref()
+            .expect("from the rule")
+            .why
+    }
+
+    /// Forgets cooldowns, limits and the block a rule caused (keeps the pause).
+    fn fresh(app: &mut App) {
+        let paused = app.rules.runtime.paused;
+        app.rules.runtime = Runtime::default();
+        app.rules.runtime.paused = paused;
+    }
+
+    #[test]
+    fn automatic_runs_an_allowed_command_once_and_respects_the_cooldown() {
+        let mut app = app();
+        let pane = app.focused().id;
+        automatic(&mut app, "echo auto-$((6*7))");
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert!(app.w.pending_run.is_none(), "no question");
+        assert_eq!(app.rules.ran, [(pane, "echo auto-$((6*7))".to_owned())]);
+        wait_for_echo(&app, pane, "echo auto-$((6*7))");
+        assert_eq!(
+            outcomes(&app),
+            [("auto".to_owned(), Outcome::RanAutomatically)]
+        );
+        assert_eq!(app.rules.runtime.stats("auto").unwrap().hits, 1);
+        assert!(toast(&app).contains("ran “echo auto-$((6*7))”"));
+        // The block of its own command: the rule stays quiet.
+        finish(&mut app, pane, "echo", "error 42\r\n", 0);
+        assert_eq!(app.rules.ran.len(), 1);
+        // The next error: the cooldown holds it back.
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert_eq!(outcomes(&app).last().unwrap().1, Outcome::Cooldown);
+        assert_eq!(app.rules.ran.len(), 1);
+        assert!(app.w.pending_run.is_none());
+    }
+
+    #[test]
+    fn automatic_never_runs_on_a_live_host() {
+        type Variant = fn(&mut App);
+        let variants: [(&str, Variant); 3] = [
+            ("marked live", |app| app.focused_mut().live = true),
+            ("live host name", |app| {
+                app.focused_mut().host = Some("db-live-01".to_owned());
+            }),
+            ("prompt of a live host", |app| {
+                let pane = app.focused_mut();
+                feed_session(&pane.session, "\r\nroot@db-live-01:~# ");
+                let term = pane.session.term.lock();
+                pane.prompt.refresh(&term, pane.session.blocks());
+            }),
+        ];
+        for (name, make_live) in variants {
+            let mut app = app();
+            let pane = app.focused().id;
+            make_live(&mut app);
+            assert!(app.guard_live(app.focused()), "{name}");
+            automatic(&mut app, "uptime");
+            finish(&mut app, pane, "make", "error\r\n", 1);
+            assert!(app.rules.ran.is_empty(), "{name}");
+            assert_eq!(asked_why(&app), Some(Why::Live), "{name}");
+            assert_eq!(app.focused().line.line(), "", "{name}");
+            let hints = guard::rule_hints(
+                app.w
+                    .pending_run
+                    .as_ref()
+                    .unwrap()
+                    .warning
+                    .from_rule
+                    .as_ref()
+                    .unwrap(),
+            );
+            assert!(
+                hints.contains(&"Not run automatically: The pane is a live host.".to_owned()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_never_runs_in_a_broadcast() {
+        let mut app = app();
+        let pane = app.focused().id;
+        app.split_focused(iced::widget::pane_grid::Axis::Horizontal);
+        let other = app.focused().id;
+        app.set_ring(
+            &[pane, other],
+            Some(crate::broadcast::Ring {
+                id: crate::broadcast::RingId(1),
+                whole: true,
+            }),
+        );
+        automatic(&mut app, "uptime");
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert!(app.rules.ran.is_empty());
+        assert_eq!(asked_why(&app), Some(Why::Broadcast));
+        assert_eq!(app.any_pane(pane).unwrap().line.line(), "");
+        assert_eq!(app.any_pane(other).unwrap().line.line(), "");
+    }
+
+    #[test]
+    fn automatic_never_runs_with_placeholders() {
+        // Such a rule is switched off when it is read.
+        let invalid = spec("auto", |s| {
+            s.action = "run".into();
+            s.message.clear();
+            s.pattern = r"cannot open (\S+)".into();
+            s.regex = true;
+            s.command = "ls {{g1}}".into();
+            s.automatic = true;
+            s.cooldown = 30;
+        });
+        assert!(check::check(&invalid).is_err());
+        // Built by hand, it still asks, even with the typed command on the allow list.
+        let mut app = app();
+        let pane = app.focused().id;
+        set_rules(&mut app, Vec::new());
+        finish(&mut app, pane, "true", "", 0);
+        app.settings.rules.automatic.enabled = true;
+        app.settings.rules.automatic.allow = vec!["ls '/x'".to_owned(), "ls /x".to_owned()];
+        let rule = Rule {
+            name: "auto".to_owned(),
+            scope: crate::rules::engine::Scope {
+                hosts: Vec::new(),
+                groups: Vec::new(),
+                panes: crate::rules::PaneKind::All,
+            },
+            trigger: Trigger::CommandEnd {
+                exit: None,
+                command: None,
+            },
+            action: Action::Run {
+                command: "ls {{g1}}".to_owned(),
+            },
+            cooldown: Duration::from_secs(30),
+            automatic: true,
+        };
+        let values = Values([("g1".to_owned(), "/x".to_owned())].into_iter().collect());
+        let firing = Firing {
+            pane: Some(pane),
+            ..Firing::default()
+        };
+        assert_eq!(
+            app.rule_run(&rule, "ls {{g1}}", &values, &firing),
+            Outcome::Asked
+        );
+        assert!(app.rules.ran.is_empty());
+        assert_eq!(asked_why(&app), Some(Why::Placeholders));
+        assert_eq!(app.focused().line.line(), "");
+    }
+
+    #[test]
+    fn automatic_needs_the_global_switch_and_stops_when_paused() {
+        let mut app = app();
+        let pane = app.focused().id;
+        automatic(&mut app, "uptime");
+        app.settings.rules.automatic.enabled = false;
+        assert_eq!(app.automatic_pill(), None);
+        assert!(!app.shortcut_applies(crate::keymap::Action::PauseAutomatic));
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert_eq!(asked_why(&app), Some(Why::Off));
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        // Switched on: it runs.
+        fresh(&mut app);
+        app.settings.rules.automatic.enabled = true;
+        assert_eq!(app.automatic_pill(), Some(false));
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert_eq!(app.rules.ran.len(), 1);
+        wait_for_echo(&app, pane, "uptime");
+        // Paused with the shortcut: it asks.
+        let _ = app.update(crate::test_env::key_press(
+            iced::keyboard::Key::Character("Z".into()),
+            iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            None,
+        ));
+        assert!(app.rules.runtime.paused);
+        assert_eq!(app.automatic_pill(), Some(true));
+        assert_eq!(toast(&app), "Automatic paused.");
+        fresh(&mut app);
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert_eq!(asked_why(&app), Some(Why::Paused));
+        assert_eq!(app.rules.ran.len(), 1);
+        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        // The pill resumes it.
+        let _ = app.update(Message::Title(crate::titlebar::Event::AutomaticPause));
+        assert!(!app.rules.runtime.paused);
+        assert_eq!(toast(&app), "Automatic resumed.");
+        fresh(&mut app);
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert_eq!(app.rules.ran.len(), 2);
+        assert!(app.w.pending_run.is_none());
+    }
+
+    #[test]
+    fn the_policy_can_forbid_automatic() {
+        crate::policy::set_policy_for_test(crate::policy::Policy {
+            automatic: false,
+            ..crate::policy::Policy::unrestricted()
+        });
+        let mut app = app();
+        let pane = app.focused().id;
+        automatic(&mut app, "uptime");
+        assert_eq!(app.automatic_pill(), None, "no pill");
+        assert!(!app.shortcut_applies(crate::keymap::Action::PauseAutomatic));
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert!(app.rules.ran.is_empty());
+        assert_eq!(asked_why(&app), Some(Why::Policy));
+    }
+
+    #[test]
+    fn a_chain_of_automatic_runs_stops_at_depth_two() {
+        let mut app = app();
+        let pane = app.focused().id;
+        let rule = |name: &str, pattern: &str, command: &str| {
+            let (pattern, command) = (pattern.to_owned(), command.to_owned());
+            spec(name, move |s| {
+                s.pattern = pattern;
+                s.action = "run".into();
+                s.message.clear();
+                s.command = command;
+                s.automatic = true;
+                s.cooldown = 30;
+            })
+        };
+        set_rules(
+            &mut app,
+            vec![
+                rule("first", "error-a", "echo step-b"),
+                rule("second", "error-b", "echo step-c"),
+                rule("third", "error-c", "echo step-d"),
+            ],
+        );
+        app.settings.rules.automatic.enabled = true;
+        app.settings.rules.automatic.allow = ["echo step-b", "echo step-c", "echo step-d"]
+            .map(String::from)
+            .to_vec();
+        // The user's command (depth 0) and the block of the first rule's run (depth 1) may
+        // still run alone; the block of the second rule's run asks.
+        finish(&mut app, pane, "make", "error-a\r\n", 1);
+        wait_for_echo(&app, pane, "echo step-b");
+        finish(&mut app, pane, "echo", "error-b\r\n", 1);
+        wait_for_echo(&app, pane, "echo step-c");
+        assert_eq!(app.rules.ran.len(), 2);
+        finish(&mut app, pane, "echo", "error-c\r\n", 1);
+        assert_eq!(app.rules.ran.len(), 2);
+        assert_eq!(asked_why(&app), Some(Why::Chain));
+    }
+
+    #[test]
+    fn twenty_automatic_runs_pause_automatic() {
+        let mut app = app();
+        let pane = app.focused().id;
+        automatic(&mut app, "uptime");
+        let now = Instant::now();
+        for other in 0..crate::rules::runtime::AUTO_GLOBAL_MAX {
+            app.rules
+                .runtime
+                .auto_take("elsewhere", 1000 + other as PaneId, now);
+        }
+        finish(&mut app, pane, "make", "error\r\n", 1);
+        assert!(app.rules.ran.is_empty());
+        assert_eq!(asked_why(&app), Some(Why::Budget));
+        assert!(app.rules.runtime.paused);
+        assert_eq!(app.automatic_pill(), Some(true));
+        assert!(app
+            .notices
+            .iter()
+            .any(|notice| notice.contains("more than 20 automatic runs")));
+    }
+
+    #[test]
+    fn the_shortcut_reaches_the_program_while_automatic_is_off() {
+        let mut app = app();
+        let pane = app.focused().id;
+        assert!(!app.shortcut_applies(crate::keymap::Action::PauseAutomatic));
+        let _ = app.update(crate::test_env::key_press(
+            iced::keyboard::Key::Character("Z".into()),
+            iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT,
+            None,
+        ));
+        assert!(!app.rules.runtime.paused);
+        assert!(app.w.toast.is_none());
+        let _ = pane;
     }
 
     #[test]
