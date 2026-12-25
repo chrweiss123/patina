@@ -218,4 +218,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away.",
         "Tunnel wurden nicht gespeichert: Die Tunneldatei hat Inhalt, den Patina nicht übernehmen kann, und {path} enthält schon eine frühere Sicherung. Korrigiere die Datei oder verschiebe die Sicherung.",
     ),
+    // Export and import
+    (
+        "{count} tunnels use hosts of lists marked “Only on this device” and are left out.",
+        "{count} Tunnel nutzen Hosts aus Listen mit „Nur auf diesem Gerät“ und werden weggelassen.",
+    ),
+    (
+        "{count} tunnels do not fit and are left out.",
+        "{count} Tunnel passen nicht mehr hinein und werden weggelassen.",
+    ),
+    (
+        "Imported tunnels start only when you click Start.",
+        "Importierte Tunnel starten erst, wenn du auf „Starten“ klickst.",
+    ),
 ];

@@ -434,7 +434,10 @@ mod tests {
         assert!(page(&app).may_export());
         assert!(file.exists() && !dir.0.join("other.patina-export").exists());
         let read = crate::transfer::bundle::read(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(read.meta.areas.len(), Area::ALL.len());
+        // There are no tunnels here: their area is left out, in the format 0.11 reads.
+        assert_eq!(read.meta.areas.len(), Area::ALL.len() - 1);
+        assert!(!read.meta.areas.contains(&Area::Tunnels));
+        assert_eq!(read.meta.format, 2);
         // A failure shows on the page.
         let _ = app.update(Message::Transfer(Msg::Exported(Arc::new(Err(
             "no room".into()

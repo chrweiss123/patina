@@ -10,6 +10,7 @@
 //! | Saved broadcast selections | by name (the file wins in place, new ones last), up to the limit | the file's selections |
 //! | Own color schemes | the file's are written (the file wins) | ... and other local ones removed |
 //! | Plugins | new or different ones go to the install review | (not offered) |
+//! | SSH tunnels | by name (the file wins in place, new ones last), up to the limit | the file's tunnels |
 //!
 //! Always kept: the settings of this device (`config::DEVICE_KEYS`) and the environment of each
 //! profile (by name), host lists marked "Only on this device" (they also win a name clash) and
@@ -399,6 +400,26 @@ pub fn exported_rules(
     (kept, left_out.len())
 }
 
+/// The SSH tunnels an export holds: none whose ssh host, jump host or target is a host only
+/// lists marked "Only on this device" hold. Also how many are left out.
+pub fn exported_tunnels(
+    list: &[crate::tunnels::Tunnel],
+    hosts: &HostsFile,
+) -> (Vec<crate::tunnels::Tunnel>, usize) {
+    let private = private_hosts(hosts);
+    let is_private = |host: &str| private.contains(&pattern_key(crate::tunnels::bare_host(host)));
+    let jump_private = |jump: &str| match crate::tunnels::parse_hop(jump.trim()) {
+        Some(hop) => is_private(&hop.host),
+        None => is_private(jump.rsplit('@').next().unwrap_or(jump)),
+    };
+    let (kept, left_out): (Vec<_>, Vec<_>) = list.iter().cloned().partition(|tunnel| {
+        !is_private(&tunnel.host)
+            && !tunnel.jump.iter().any(|jump| jump_private(jump))
+            && !tunnel.target.as_deref().is_some_and(is_private)
+    });
+    (kept, left_out.len())
+}
+
 /// The snippets an export holds. Their scopes lose the names of lists marked "Only on this
 /// device" and the host patterns that name a host only such lists hold. A snippet offered only
 /// there is left out (its scope would offer it everywhere otherwise). Also how many scopes
@@ -483,6 +504,23 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         merged.left_out(
             Area::Layouts,
             tr("{count} layouts do not fit and are left out."),
+            left_out,
+        );
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Tunnels), &imported.tunnels) {
+        let target = settings.get_or_insert_with(|| current.settings.clone());
+        let (list, left_out) = merge_list(
+            mode,
+            &current.settings.tunnels.list,
+            &file.list,
+            |tunnel| tunnel.name.trim(),
+            crate::tunnels::MAX_TUNNELS,
+        );
+        target.tunnels.list = list;
+        crate::tunnels::check_set(&mut target.tunnels);
+        merged.left_out(
+            Area::Tunnels,
+            tr("{count} tunnels do not fit and are left out."),
             left_out,
         );
     }
@@ -831,6 +869,12 @@ pub(crate) mod tests {
                     ]}"#
                     .to_owned(),
                 ),
+                (
+                    Area::Tunnels,
+                    "[[tunnel]]\nname = \"db\"\nkind = \"local\"\nhost = \"web1\"\nlisten = 5432\ntarget = \"db1\"\n\
+                     target_port = 5432\n\n[[tunnel]]\nname = \"Proxy\"\nkind = \"socks\"\nhost = \"web3\"\nlisten = 1080\n"
+                        .to_owned(),
+                ),
             ]
             .into_iter()
             .collect(),
@@ -912,6 +956,85 @@ pub(crate) mod tests {
         assert!(!settings.rules.automatic.enabled);
         // Rules a device keeps with automatic on are still off for the gate: their switch is off.
         assert!(settings.rules.list.iter().any(|spec| spec.automatic));
+    }
+
+    fn tunnel_names(settings: &Settings) -> Vec<&str> {
+        let list = &settings.tunnels.list;
+        list.iter().map(|tunnel| tunnel.name.as_str()).collect()
+    }
+
+    #[test]
+    fn tunnels_merge_by_name_or_are_replaced() {
+        use crate::tunnels::tests::local;
+        let imported = imported();
+        let mut current = current();
+        let mut old = local("DB");
+        old.host = "old-bastion".into();
+        current.settings.tunnels.list = vec![old, local("Mine")];
+        let merged = merge(&imported, &current, &only(Area::Tunnels, Mode::Merge));
+        let settings = merged.settings.unwrap();
+        // The file's "db" replaces "DB" in place; "Proxy" is new and comes last.
+        assert_eq!(tunnel_names(&settings), ["db", "Mine", "Proxy"]);
+        assert_eq!(settings.tunnels.list[0].host, "web1");
+        assert!(settings.tunnels.list.iter().all(|t| t.problem.is_none()));
+        assert!(!merged.notices.contains_key(&Area::Tunnels));
+        let merged = merge(&imported, &current, &only(Area::Tunnels, Mode::Replace));
+        assert_eq!(tunnel_names(&merged.settings.unwrap()), ["db", "Proxy"]);
+        // Other areas leave the tunnels alone.
+        for area in [Area::Settings, Area::Rules] {
+            let merged = merge(&imported, &current, &only(area, Mode::Replace));
+            assert_eq!(merged.settings.unwrap().tunnels, current.settings.tunnels);
+        }
+        // A full list keeps its tunnels; the new ones of the file are counted.
+        current.settings.tunnels.list = (0..crate::tunnels::MAX_TUNNELS)
+            .map(|n| local(&format!("t{n}")))
+            .collect();
+        let merged = merge(&imported, &current, &only(Area::Tunnels, Mode::Merge));
+        assert_eq!(
+            merged.settings.unwrap().tunnels.list.len(),
+            crate::tunnels::MAX_TUNNELS
+        );
+        assert!(merged.notices[&Area::Tunnels][0].starts_with('2'));
+    }
+
+    #[test]
+    fn merged_tunnels_are_checked_again() {
+        use crate::tunnels::{tests::local, Problem};
+        let mut imported = imported();
+        let mut current = current();
+        current.settings.tunnels.list = vec![local("A")];
+        // Two names that differ only in case in the file: the second one cannot start.
+        imported.tunnels = Some(crate::tunnels::TunnelSet {
+            list: vec![local("B"), local("b ")],
+        });
+        let merged = merge(&imported, &current, &only(Area::Tunnels, Mode::Merge));
+        let list = merged.settings.unwrap().tunnels.list;
+        assert_eq!(list.len(), 2, "the second B replaces the first in place");
+        let merged = merge(&imported, &current, &only(Area::Tunnels, Mode::Replace));
+        let list = merged.settings.unwrap().tunnels.list;
+        assert_eq!(list[0].problem, None);
+        assert_eq!(list[1].problem, Some(Problem::NameTwice));
+    }
+
+    #[test]
+    fn tunnels_over_private_hosts_are_not_exported() {
+        use crate::tunnels::tests::local;
+        let hosts = current().hosts;
+        let shared = local("shared");
+        let mut by_host = local("host");
+        by_host.host = "LAB1".into();
+        let mut by_jump = local("jump");
+        by_jump.jump = vec!["web2".into(), "admin@lab1:2222".into()];
+        let mut by_target = local("target");
+        by_target.target = Some("lab1.".into());
+        // web1 is also in a shared list.
+        let mut also_shared = local("also shared");
+        also_shared.host = "web1".into();
+        let list = [shared, by_host, by_jump, by_target, also_shared];
+        let (kept, left_out) = exported_tunnels(&list, &hosts);
+        let names: Vec<&str> = kept.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["shared", "also shared"]);
+        assert_eq!(left_out, 3);
     }
 
     #[test]

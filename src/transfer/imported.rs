@@ -57,6 +57,8 @@ pub struct Imported {
     pub selections: Option<Vec<Selection>>,
     pub themes: Option<Vec<ThemeImport>>,
     pub plugins: Option<Vec<PluginImport>>,
+    /// The SSH tunnels (each with its problem, if any; none starts by itself).
+    pub tunnels: Option<crate::tunnels::TunnelSet>,
     /// Hints from reading the areas (translated).
     pub notices: BTreeMap<Area, Vec<String>>,
     /// Areas of the file that cannot be imported at all, with the reason (translated).
@@ -90,6 +92,7 @@ impl Imported {
             selections: None,
             themes: None,
             plugins: None,
+            tunnels: None,
             notices: BTreeMap::new(),
             problems: BTreeMap::new(),
         };
@@ -198,6 +201,13 @@ impl Imported {
                     self.problems.insert(area, error);
                 }
             },
+            Area::Tunnels => {
+                let parsed = crate::tunnels::file::parse(&text);
+                for notice in parsed.notices() {
+                    self.notice(area, notice);
+                }
+                self.tunnels = Some(parsed.set);
+            }
             // Never one file.
             Area::Themes | Area::Plugins => {}
         }
@@ -256,7 +266,7 @@ mod tests {
             ("broken".into(), "this is no theme\n".into()),
         ];
         let imported = Imported::from_bundle(bundle);
-        assert_eq!(imported.areas().count(), 8);
+        assert_eq!(imported.areas().count(), 9);
         assert_eq!(
             imported.settings.as_deref(),
             Some("[general]\nlanguage = \"de\"\n")
@@ -282,7 +292,26 @@ mod tests {
             plugins[0].granted,
             [Right::Hosts].into_iter().collect::<BTreeSet<_>>()
         );
+        let tunnels = imported.tunnels.as_ref().unwrap();
+        assert_eq!(tunnels.list.len(), 1);
+        assert_eq!(tunnels.list[0].name, "db");
+        assert_eq!(tunnels.list[0].problem, None);
+        assert!(!imported.notices.contains_key(&Area::Tunnels));
         assert!(imported.problems.is_empty());
+    }
+
+    #[test]
+    fn a_tunnel_with_a_problem_is_read_with_a_notice() {
+        let mut bundle = sample();
+        bundle.texts.insert(
+            Area::Tunnels,
+            "[[tunnel]]\nname = \"bad\"\nkind = \"local\"\nhost = \"-oProxyCommand=x\"\nlisten = 1\ntarget = \"t\"\ntarget_port = 2\n".into(),
+        );
+        let imported = Imported::from_bundle(bundle);
+        let tunnels = imported.tunnels.as_ref().unwrap();
+        assert_eq!(tunnels.list.len(), 1);
+        assert!(tunnels.list[0].problem.is_some());
+        assert_eq!(imported.notices[&Area::Tunnels].len(), 1);
     }
 
     #[test]
