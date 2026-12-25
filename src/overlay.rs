@@ -403,6 +403,28 @@ pub fn input_style(radius: f32) -> impl Fn(&iced::Theme, text_input::Status) -> 
 }
 
 /// An input without fill and border, for use inside a container that draws them.
+/// The style of an inline rename field (a tab's, a pane's name) with the given corner radius.
+pub fn rename_input_style(
+    radius: f32,
+) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style {
+    move |_, status| {
+        let t = theme::tokens();
+        let focused = matches!(status, text_input::Status::Focused { .. });
+        text_input::Style {
+            background: Background::Color(t.fill_faint),
+            border: Border {
+                color: if focused { t.verdigris_border } else { t.line },
+                width: dim::border_width(),
+                radius: radius.into(),
+            },
+            icon: t.text_tertiary,
+            placeholder: t.text_weak,
+            value: t.text,
+            selection: t.verdigris_soft_strong,
+        }
+    }
+}
+
 pub fn bare_input_style(_: &iced::Theme, _: text_input::Status) -> text_input::Style {
     let t = theme::tokens();
     text_input::Style {

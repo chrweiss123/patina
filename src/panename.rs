@@ -15,10 +15,7 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// newlines) and those that reorder or hide text are removed, surrounding whitespace is
 /// trimmed and the length is limited. An empty result means "no name".
 pub fn sanitize_name(raw: &str) -> Option<String> {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !crate::cleantext::is_hidden(*c))
-        .collect();
+    let cleaned: String = crate::cleantext::strip_hidden(raw).collect();
     let name: String = cleaned.trim().chars().take(MAX_NAME_CHARS).collect();
     let name = name.trim_end().to_owned();
     (!name.is_empty()).then_some(name)
@@ -119,7 +116,7 @@ pub fn strip<'a, M: Clone + 'a>(
                 .size(size)
                 .padding([theme::dim::scaled(1.0), theme::dim::pill_padding_x()])
                 .width(Length::Fixed(theme::dim::pane_name_input_width()))
-                .style(rename_style)
+                .style(crate::overlay::rename_input_style(theme::dim::radius_pill()))
                 .into(),
         ),
         None => name.map(|name| -> Element<'a, M> {
@@ -160,10 +157,14 @@ pub fn strip<'a, M: Clone + 'a>(
         items.push(crate::guard::live_tag());
     }
     if let Some(stop) = recording {
-        items.push(recording_pill(stop));
+        items.push(clickable_pill("REC", theme::PillKind::Live, stop));
     }
     if let Some(restore) = maximised {
-        items.push(maximised_pill(restore));
+        items.push(clickable_pill(
+            tr("maximised"),
+            theme::PillKind::Verdigris,
+            restore,
+        ));
     }
     items.extend(name_element);
     if let Some((label, kind)) = user_host {
@@ -208,51 +209,17 @@ pub fn strip<'a, M: Clone + 'a>(
     .into()
 }
 
-/// The "REC" pill (live tone, like the LIVE mark); a click stops the recording.
-fn recording_pill<'a, M: Clone + 'a>(stop: M) -> Element<'a, M> {
-    let pill = container(
-        text("REC")
-            .size(theme::dim::font_caption())
-            .font(crate::fonts::UI_SEMIBOLD),
-    )
-    .padding(theme::pill_padding())
-    .style(theme::pill_style(theme::PillKind::Live));
-    mouse_area(pill)
-        .on_press(stop)
+/// A pill that does something when clicked: "REC" (live tone, like the LIVE mark) stops the
+/// recording, "maximised" brings the other panes back.
+fn clickable_pill<'a, M: Clone + 'a>(
+    label: &str,
+    kind: theme::PillKind,
+    message: M,
+) -> Element<'a, M> {
+    mouse_area(crate::overlay::pill(label, kind))
+        .on_press(message)
         .interaction(iced::mouse::Interaction::Pointer)
         .into()
-}
-
-/// The "maximised" pill; a click on it brings the other panes back.
-fn maximised_pill<'a, M: Clone + 'a>(restore: M) -> Element<'a, M> {
-    let pill = container(
-        text(tr("maximised"))
-            .size(theme::dim::font_caption())
-            .font(crate::fonts::UI_SEMIBOLD),
-    )
-    .padding(theme::pill_padding())
-    .style(theme::pill_style(theme::PillKind::Verdigris));
-    mouse_area(pill)
-        .on_press(restore)
-        .interaction(iced::mouse::Interaction::Pointer)
-        .into()
-}
-
-fn rename_style(_theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
-    let t = theme::tokens();
-    let focused = matches!(status, text_input::Status::Focused { .. });
-    text_input::Style {
-        background: iced::Background::Color(t.fill_faint),
-        border: iced::Border {
-            color: if focused { t.verdigris_border } else { t.line },
-            width: theme::dim::border_width(),
-            radius: theme::dim::radius_pill().into(),
-        },
-        icon: t.text_tertiary,
-        placeholder: t.text_weak,
-        value: t.text,
-        selection: t.verdigris_soft_strong,
-    }
 }
 
 /// Space the header row takes from the terminal: the row and the gap below it.

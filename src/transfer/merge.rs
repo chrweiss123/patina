@@ -137,6 +137,30 @@ fn merge_list<T: Clone>(
     }
 }
 
+/// `base` with each of `incoming` put in place of the first entry with the same `key`, or
+/// appended when there is none.
+fn upsert_by<T>(
+    mut base: Vec<T>,
+    incoming: impl IntoIterator<Item = T>,
+    key: impl Fn(&T) -> String,
+) -> Vec<T> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (index, item) in base.iter().enumerate() {
+        at.entry(key(item)).or_insert(index);
+    }
+    for item in incoming {
+        let item_key = key(&item);
+        match at.get(&item_key) {
+            Some(&index) => base[index] = item,
+            None => {
+                at.insert(item_key, base.len());
+                base.push(item);
+            }
+        }
+    }
+    base
+}
+
 /// `template` (translated, with `{count}`) filled in, or nothing for a count of 0.
 pub(crate) fn count_notice(template: &str, count: usize) -> Option<String> {
     (count > 0).then(|| fill(template, &[("count", &count.to_string())]))
@@ -516,41 +540,14 @@ fn merge_hosts(
         .iter()
         .filter(|note| !private.contains(&lists::note_key(&note.host)));
     match mode {
-        Mode::Merge => {
-            let mut all = current.lists.clone();
-            let mut at: HashMap<String, usize> = HashMap::new();
-            for (index, list) in all.iter().enumerate() {
-                at.entry(list.name.clone()).or_insert(index);
-            }
-            for list in incoming {
-                match at.get(&list.name) {
-                    Some(&index) => all[index] = list,
-                    None => {
-                        at.insert(list.name.clone(), all.len());
-                        all.push(list);
-                    }
-                }
-            }
-            let mut notes = current.notes.clone();
-            let mut at: HashMap<String, usize> = HashMap::new();
-            for (index, note) in notes.iter().enumerate() {
-                at.entry(lists::note_key(&note.host)).or_insert(index);
-            }
-            for note in file_notes {
-                let key = lists::note_key(&note.host);
-                match at.get(&key) {
-                    Some(&index) => notes[index] = note.clone(),
-                    None => {
-                        at.insert(key, notes.len());
-                        notes.push(note.clone());
-                    }
-                }
-            }
-            HostsFile {
-                lists: all,
-                notes: lists::clean_notes(notes),
-            }
-        }
+        Mode::Merge => HostsFile {
+            lists: upsert_by(current.lists.clone(), incoming, |list| list.name.clone()),
+            notes: lists::clean_notes(upsert_by(
+                current.notes.clone(),
+                file_notes.cloned(),
+                |note| lists::note_key(&note.host),
+            )),
+        },
         Mode::Replace => {
             let mut all = incoming;
             all.extend(
@@ -803,6 +800,63 @@ pub(crate) mod tests {
         // Snippets are another area.
         assert_eq!(settings.snippets, current.settings.snippets);
         assert!(merged.hosts.is_none() && merged.themes.is_none());
+    }
+
+    #[test]
+    fn the_shortcuts_of_the_comfort_features_travel_with_the_settings() {
+        use crate::keymap::{Action, Chord, Keymap};
+        // 0.10.0: own shortcuts for reopening, the overview and bookmarks, one of them removed.
+        let config = "[keys]\nreopen_closed = \"ctrl+alt+r\"\nshow_shortcuts = \"f2\"\ntoggle_bookmark = \"\"\n";
+        let bundle = Bundle {
+            meta: Meta {
+                format: FORMAT,
+                patina: "0.10.0".into(),
+                created: 1,
+                areas: [Area::Settings].into_iter().collect(),
+            },
+            texts: [(Area::Settings, config.to_owned())].into_iter().collect(),
+            themes: Vec::new(),
+            plugins: Vec::new(),
+        };
+        let current = current();
+        for mode in [Mode::Merge, Mode::Replace] {
+            let merged = merge(
+                &Imported::from_bundle(bundle.clone()),
+                &current,
+                &only(Area::Settings, mode),
+            );
+            let settings = merged.settings.unwrap();
+            assert_eq!(settings.keys["reopen_closed"], "ctrl+alt+r", "{mode:?}");
+            assert_eq!(settings.keys["show_shortcuts"], "f2", "{mode:?}");
+            assert_eq!(settings.keys["toggle_bookmark"], "", "{mode:?}");
+            // (The local test shortcuts are reserved ones; only the imported ones count here.)
+            let comfort: BTreeMap<String, String> = settings
+                .keys
+                .iter()
+                .filter(|(id, _)| {
+                    ["reopen_closed", "show_shortcuts", "toggle_bookmark"].contains(&id.as_str())
+                })
+                .map(|(id, chord)| (id.clone(), chord.clone()))
+                .collect();
+            let (keymap, notices) = Keymap::from_overrides(&comfort);
+            assert!(notices.is_empty(), "{notices:?}");
+            assert_eq!(
+                keymap.chord(Action::ReopenClosed),
+                Chord::parse("ctrl+alt+r").ok()
+            );
+            assert_eq!(keymap.chord(Action::ShowShortcuts), Chord::parse("f2").ok());
+            assert_eq!(keymap.chord(Action::ToggleBookmark), None);
+            // The others keep their defaults.
+            assert!(keymap.is_default(Action::NextBookmark));
+        }
+        for key in [
+            "reopen_closed",
+            "show_shortcuts",
+            "toggle_bookmark",
+            "next_bookmark",
+        ] {
+            assert!(!config::is_device_key(&format!("keys.{key}")), "{key}");
+        }
     }
 
     #[test]

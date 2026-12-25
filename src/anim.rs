@@ -146,6 +146,13 @@ pub struct Anims<K> {
     running: HashMap<K, Transition>,
 }
 
+/// Animations off, nothing in flight.
+impl<K: Hash + Eq + Copy> Default for Anims<K> {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
 impl<K: Hash + Eq + Copy> Anims<K> {
     pub fn new(enabled: bool) -> Self {
         Self {

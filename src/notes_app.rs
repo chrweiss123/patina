@@ -48,15 +48,14 @@ impl App {
         self.host_notes = Arc::clone(&notes);
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
-            let maximised = tab.panes.maximized();
-            for (handle, pane) in tab.panes.iter_mut() {
+            for (maximised, pane) in tab.panes_mut_flagged() {
                 let note = pane
                     .host
                     .as_deref()
                     .and_then(|host| notes.get(host))
                     .map(str::to_owned);
                 if note != pane.note {
-                    pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.note = note);
+                    pane.change_strip(maximised, metrics, |pane| pane.note = note);
                 }
             }
         }

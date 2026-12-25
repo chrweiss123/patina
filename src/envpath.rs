@@ -6,8 +6,9 @@
 //! specification says to ignore a relative `XDG_*` value). Values are read as `OsString`,
 //! so a name that is not UTF-8 is a path like any other.
 
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 /// The value as a path, if it is set, not empty and absolute.
 pub fn absolute(value: Option<OsString>) -> Option<PathBuf> {
@@ -42,9 +43,30 @@ pub fn data_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<P
     absolute(xdg).or_else(|| absolute(home).map(|home| home.join(".local/share")))
 }
 
+/// `$XDG_STATE_HOME` (absolute), otherwise `~/.local/state`.
+pub fn state_home_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    absolute(xdg).or_else(|| absolute(home).map(|home| home.join(".local/state")))
+}
+
+/// Whether `path` is a regular file with an execute bit set.
+pub fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// The first executable regular file `name` in the directories of `path` (a `PATH` value).
+/// Relative and empty entries (which would mean the current directory) are skipped.
+pub fn find_in_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| is_executable(file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TempDir;
     use std::os::unix::ffi::OsStringExt;
 
     fn os(text: &str) -> Option<OsString> {
@@ -95,6 +117,38 @@ mod tests {
         );
         assert_eq!(cache_home_from(os("/c"), None), Some(PathBuf::from("/c")));
         assert_eq!(cache_home_from(None, os("")), None);
+        assert_eq!(
+            state_home_from(os("/s"), os("/home/u")),
+            Some(PathBuf::from("/s"))
+        );
+        assert_eq!(
+            state_home_from(os("s"), os("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state"))
+        );
+        assert_eq!(state_home_from(None, None), None);
+    }
+
+    #[test]
+    fn path_search_skips_relative_entries() {
+        let temp = TempDir::new();
+        let bin = temp.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let tool = bin.join("tool");
+        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+        assert_eq!(
+            find_in_path("tool", Some(bin.as_os_str())),
+            None,
+            "not executable"
+        );
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable(&tool));
+        let path = std::env::join_paths([PathBuf::from("/nonexistent"), bin.clone()]).unwrap();
+        assert_eq!(find_in_path("tool", Some(&path)), Some(tool));
+        assert_eq!(find_in_path("tool", Some(OsStr::new("bin:.:"))), None);
+        assert_eq!(find_in_path("tool", None), None);
+        std::fs::create_dir_all(bin.join("dir")).unwrap();
+        assert!(!is_executable(&bin.join("dir")));
+        assert_eq!(find_in_path("dir", Some(bin.as_os_str())), None);
     }
 
     #[test]

@@ -19,8 +19,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Paste {lines} lines into {panes} panes?",
         "{lines} Zeilen in {panes} Panes einfügen?",
     ),
-    ("Send to {panes} panes", "An {panes} Panes senden"),
-    ("to {panes} panes", "an {panes} Panes"),
     ("Send", "Senden"),
     ("Cancel", "Abbrechen"),
     (

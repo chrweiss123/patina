@@ -60,8 +60,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Highlight user@host in the prompt", "user@host im Prompt hervorheben"),
     (
-        "Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts.",
-        "Färbt user@host im Prompt fett ein (Grünspan; Kupfer für root, Rot auf Live-Hosts) und zeigt es in der Kopfzeile des Panes. Nur ein Farbhinweis: Ausgaben können nie etwas auslösen, und die Rückfrage vor gefährlichen Befehlen gilt nur für Panes, die als Live-Host geöffnet wurden.",
+        "Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts. Without the shell integration (ssh, other shells) it also estimates where commands start and end; such blocks are marked as estimated.",
+        "Färbt user@host im Prompt fett ein (Grünspan; Kupfer für root, Rot auf Live-Hosts) und zeigt es in der Kopfzeile des Panes. Nur ein Farbhinweis: Ausgaben können nie etwas auslösen, und die Rückfrage vor gefährlichen Befehlen gilt nur für Panes, die als Live-Host geöffnet wurden. Ohne Shell-Integration (ssh, andere Shells) schätzt es auch, wo Befehle beginnen und enden (Blöcke als „geschätzt“ markiert).",
     ),
     // Hosts & Broadcast
     ("Hosts & Broadcast", "Hosts & Broadcast"),

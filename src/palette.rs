@@ -184,6 +184,11 @@ impl State {
         state
     }
 
+    /// The kind it was opened for (`open_with_kind`), if any.
+    pub fn only(&self) -> Option<crate::palette_entries::Kind> {
+        self.only
+    }
+
     /// New entries for the open palette (the snippets for other panes shown or hidden): the
     /// kind it was opened for and the query stay, the selection starts at the top.
     pub fn replace_entries(&mut self, entries: Vec<PaletteEntry>) {
@@ -453,7 +458,12 @@ impl State {
 
     fn header(&self) -> Element<'_, Msg> {
         let t = theme::tokens();
-        let search = text_input(tr("Search commands, settings and tabs"), &self.query)
+        let placeholder = if self.only == Some(crate::palette_entries::Kind::Shortcut) {
+            tr("Search shortcuts")
+        } else {
+            tr("Search commands, settings and tabs")
+        };
+        let search = text_input(placeholder, &self.query)
             .id(self.input_id.clone())
             .on_input(Msg::Query)
             .size(dim::font_heading())
@@ -568,6 +578,7 @@ mod tests {
         let keymap = Keymap::default();
         palette_entries::build(&Snapshot {
             keymap: &keymap,
+            comfort: Default::default(),
             tabs: vec![
                 TabInfo {
                     id: 1,
@@ -597,6 +608,8 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            can_jump_failed: false,
+            block: None,
             pane_zoomed: false,
             broadcast: palette_entries::BroadcastState::default(),
             saved_selections: Vec::new(),
@@ -961,6 +974,7 @@ mod tests {
         let keymap = Keymap::default();
         palette_entries::build(&Snapshot {
             keymap: &keymap,
+            comfort: Default::default(),
             tabs: vec![TabInfo {
                 id: 1,
                 title: "bash".into(),
@@ -998,6 +1012,8 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            can_jump_failed: false,
+            block: None,
             pane_zoomed: false,
             broadcast: palette_entries::BroadcastState::default(),
             saved_selections: Vec::new(),
@@ -1098,6 +1114,7 @@ mod tests {
         let keymap = Keymap::default();
         let built = palette_entries::build(&Snapshot {
             keymap: &keymap,
+            comfort: Default::default(),
             tabs: Vec::new(),
             lists: vec![ListInfo {
                 name: "L".into(),
@@ -1114,6 +1131,8 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            can_jump_failed: false,
+            block: None,
             pane_zoomed: false,
             broadcast: palette_entries::BroadcastState::default(),
             saved_selections: Vec::new(),

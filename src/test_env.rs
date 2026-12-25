@@ -42,6 +42,13 @@ pub fn app() -> crate::App {
     crate::App::with_shell(Some(shell())).0
 }
 
+/// An application whose settings live in a fresh config file under `dir`.
+pub fn app_with_config(dir: &std::path::Path) -> crate::App {
+    let path = dir.join("patina").join("config.toml");
+    let report = crate::config::load_from(&path);
+    crate::App::build(Some(shell()), Some(path), report, None, true).0
+}
+
 /// A first press of `key` with `modifiers`, typing `text`, as the application gets it.
 pub fn key_press(key: Key, modifiers: Modifiers, text: Option<&str>) -> crate::Message {
     crate::Message::Key(keyboard::Event::KeyPressed {

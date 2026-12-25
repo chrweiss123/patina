@@ -67,7 +67,7 @@ use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::blocks::{self, BlockId, OpenPrompt};
 use crate::colors;
-use crate::search::row_id;
+use crate::search::{prefix_hash, row_id, wraps};
 use crate::theme::{PillKind, Tokens};
 
 /// Longest text left of the cursor that is looked at; a longer one is no prompt.
@@ -838,13 +838,6 @@ fn refind(
     Some((at, cols, found, cells))
 }
 
-/// Whether grid line `line` goes on in the next row (a soft wrap).
-fn wraps(grid: &Grid<Cell>, line: i32) -> bool {
-    grid[Line(line)][Column(grid.columns() - 1)]
-        .flags
-        .contains(Flags::WRAPLINE)
-}
-
 /// The first row of the logical line grid line `line` is in (rows joined by soft wraps),
 /// at most [`MAX_KEPT_ROWS`] up.
 fn line_start(grid: &Grid<Cell>, line: i32) -> i32 {
@@ -908,19 +901,6 @@ fn row_text(grid: &Grid<Cell>, line: i32, start: usize, end: usize) -> (Vec<char
         cols.push(col);
     }
     (chars, cols)
-}
-
-/// FNV-1a over characters and attributes of the first `cells` cells of a row.
-fn prefix_hash(grid: &Grid<Cell>, line: i32, cells: usize) -> u64 {
-    let row = &grid[Line(line)];
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for col in 0..cells.min(grid.columns()) {
-        let cell = &row[Column(col)];
-        for part in [u64::from(cell.c), u64::from(cell.flags.bits())] {
-            hash = (hash ^ part).wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-    hash
 }
 
 #[cfg(test)]

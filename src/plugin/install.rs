@@ -10,14 +10,14 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use super::archive::{self, Archive, SignatureFiles};
 use super::manifest::{self, Manifest};
 use super::trust::{self, KeyStore, Trust};
 use super::{keys_path, plugins_dir, valid_name, Right, MAX_INSTALLED};
-use crate::config::{parse_line, scan_array, Line, Value};
+use crate::config::{parse_line, scan_array, write_new, Line, Value};
 use crate::i18n::{fill, tr};
 
 pub const GRANTS: &str = "grants.toml";
@@ -214,9 +214,6 @@ pub fn inspect(file: &Path, data_dir: &Path) -> Result<Review, String> {
             ],
         )
     })?;
-    if bytes.len() as u64 > archive::MAX_ARCHIVE {
-        return Err(archive::ArchiveError::TooLarge.message());
-    }
     inspect_bytes(&bytes, file, data_dir)
 }
 
@@ -248,18 +245,6 @@ pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Rev
         manifest,
         trust,
     })
-}
-
-/// Creates a new file (mode 600, never through a link) with `data`, flushed to the disk.
-fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(crate::logging::no_follow())
-        .open(path)?;
-    file.write_all(data)?;
-    file.sync_all()
 }
 
 fn sync_dir(dir: &Path) {
@@ -338,6 +323,9 @@ pub fn commit_with(
         .mode(0o700)
         .create(&tmp)
         .map_err(io_error)?;
+    // The key store as it was before this install remembered a new key (put back if the swap
+    // fails; `None`: unchanged, or it could not be read).
+    let mut keys_before: Option<KeyStore> = None;
     let written = (|| {
         write_new(
             &tmp.join(archive::MANIFEST),
@@ -354,18 +342,26 @@ pub fn commit_with(
         }
         write_new(&tmp.join(GRANTS), serialize_grants(&grants).as_bytes())?;
         sync_dir(&tmp);
+        // The key is remembered before the new files go in place: a plugin in place whose key
+        // was never remembered would be refused at every load.
+        if let Some(key) = review.trust.key() {
+            let read = read_keys(data_dir);
+            let mut keys = read.as_ref().cloned().unwrap_or_default();
+            if keys.get(name) != Some(key) {
+                keys.set(name, key, now);
+                write_keys(data_dir, &keys)?;
+                keys_before = read.ok();
+            }
+        }
         swap(&plugins, name, &tmp)
     })();
     if let Err(error) = written {
         let _ = remove_entry(&tmp);
-        return Err(error.to_string());
-    }
-    if let Some(key) = review.trust.key() {
-        let mut keys = read_keys(data_dir).unwrap_or_default();
-        if keys.get(name) != Some(key) {
-            keys.set(name, key, now);
-            write_keys(data_dir, &keys).map_err(io_error)?;
+        // A key remembered for files that did not go in place is forgotten again.
+        if let Some(keys) = keys_before {
+            let _ = write_keys(data_dir, &keys);
         }
+        return Err(error.to_string());
     }
     Ok(Installed {
         dir: target,
@@ -480,7 +476,9 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
         let raw = entry.file_name();
         let name = raw.to_string_lossy().into_owned();
         if name.starts_with(".tmp-") || name.starts_with(".old-") {
-            let _ = remove_entry(&entry.path());
+            if !staging_owner_alive(&name) {
+                let _ = remove_entry(&entry.path());
+            }
             continue;
         }
         if name.starts_with('.') {
@@ -513,6 +511,24 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
     (installed, problems)
 }
 
+/// True if the process whose pid ends the staging folder `name` (`.tmp-<plugin>-<pid>`,
+/// `.old-<plugin>-<pid>`) still runs: an install or removal of this or another Patina process on
+/// the same plugins folder (`--new-instance`) may still be going on, so the folder is left alone.
+/// A pid taken over by another program only keeps the folder until that program ends.
+fn staging_owner_alive(name: &str) -> bool {
+    let Some(pid) = name
+        .rsplit_once('-')
+        .and_then(|(_, pid)| pid.parse::<libc::pid_t>().ok())
+        .filter(|pid| *pid > 0)
+    else {
+        return false;
+    };
+    // SAFETY: signal 0 sends nothing; it only checks whether the process exists.
+    let found = unsafe { libc::kill(pid, 0) } == 0;
+    // EPERM: it exists, but belongs to another user.
+    found || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
 /// Removes an installed plugin. Its remembered key stays (a later install with another key is
 /// still called out).
 pub fn remove(data_dir: &Path, name: &str) -> io::Result<()> {
@@ -535,8 +551,10 @@ pub fn remove(data_dir: &Path, name: &str) -> io::Result<()> {
     }
 }
 
-/// Writes the user's choices for an installed plugin.
+/// Writes the user's choices for an installed plugin. A plugin whose folder is gone (removed
+/// meanwhile) gets none: its folder is never made again holding only the choices.
 pub fn save_grants(installed: &Installed) -> io::Result<()> {
+    fs::symlink_metadata(installed.dir.join(archive::MANIFEST))?;
     crate::config::write_atomic(&installed.dir.join(GRANTS), |file| {
         file.write_all(serialize_grants(&installed.grants).as_bytes())
     })
@@ -927,7 +945,8 @@ mod tests {
         )
         .unwrap();
         let plugins = plugins_dir(&data);
-        fs::create_dir(plugins.join(".tmp-demo-1")).unwrap();
+        // No process can have this pid (above the kernel's limit of 2^22).
+        fs::create_dir(plugins.join(".tmp-demo-99999999")).unwrap();
         fs::create_dir(plugins.join("Bad Name")).unwrap();
         fs::create_dir(plugins.join("empty")).unwrap();
         // A folder whose manifest names another plugin.
@@ -940,7 +959,7 @@ mod tests {
         let (listed, problems) = list(&data);
         assert_eq!(listed.len(), 1);
         assert_eq!(problems.len(), 3, "{problems:?}");
-        assert!(!plugins.join(".tmp-demo-1").exists());
+        assert!(!plugins.join(".tmp-demo-99999999").exists());
         // Without grants.toml a plugin is off and has no rights.
         fs::remove_file(listed[0].dir.join(GRANTS)).unwrap();
         let (listed, _) = list(&data);
@@ -991,5 +1010,107 @@ mod tests {
         assert_eq!(inspect(&file, &data).unwrap().manifest.name, "demo");
         assert!(inspect(&dir.join("missing"), &data).is_err());
         assert!(inspect(dir.path(), &data).is_err(), "a folder is no file");
+    }
+
+    #[test]
+    fn listing_leaves_the_staging_folders_of_this_process_alone() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[],
+        )
+        .unwrap();
+        let plugins = plugins_dir(&data);
+        let pid = std::process::id();
+        // An install and a removal running in this process (a reload lists meanwhile) ...
+        let own_tmp = plugins.join(format!(".tmp-net-{pid}"));
+        let own_old = plugins.join(format!(".old-demo-{pid}"));
+        // ... and the leftover of a process that is gone (no pid is above 2^22).
+        let dead = plugins.join(".tmp-net-99999999");
+        for dir in [&own_tmp, &own_old, &dead] {
+            fs::create_dir(dir).unwrap();
+        }
+        let (listed, problems) = list(&data);
+        assert_eq!(listed.len(), 1);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(own_tmp.exists() && own_old.exists());
+        assert!(!dead.exists());
+    }
+
+    #[test]
+    fn listing_leaves_the_staging_folders_of_other_running_processes_alone() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[],
+        )
+        .unwrap();
+        let plugins = plugins_dir(&data);
+        // Another Patina process (`--new-instance`) installing or removing a plugin: the
+        // parent of the test runs, and so does pid 1 (of another user unless the test is root).
+        let parent = plugins.join(format!(".tmp-net-{}", std::os::unix::process::parent_id()));
+        let init = plugins.join(".old-demo-1");
+        // Not a pid: left over from something else, removed.
+        let odd = [".tmp-net-x", ".old-demo-0", ".tmp-net-12x", ".tmp-"].map(|n| plugins.join(n));
+        for dir in [&parent, &init].into_iter().chain(&odd) {
+            fs::create_dir(dir).unwrap();
+        }
+        let (listed, problems) = list(&data);
+        assert_eq!(listed.len(), 1);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(parent.exists() && init.exists());
+        for dir in &odd {
+            assert!(!dir.exists(), "{}", dir.display());
+        }
+        assert!(staging_owner_alive(&format!(
+            ".tmp-x-{}",
+            std::process::id()
+        )));
+        assert!(!staging_owner_alive(".tmp-x-99999999"));
+    }
+
+    #[test]
+    fn the_grants_of_a_removed_plugin_are_not_saved() {
+        let data = TempDir::missing("patina");
+        let installed = install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[Right::Hosts],
+        )
+        .unwrap();
+        remove(&data, "demo").unwrap();
+        let error = save_grants(&installed).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(!installed.dir.exists(), "the folder is not made again");
+        let (listed, problems) = list(&data);
+        assert!(listed.is_empty());
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_remembered_installs_nothing() {
+        let data = TempDir::missing("patina");
+        let review = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_a()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        // The key store cannot be written: a folder in its place.
+        let keys = keys_path(&data);
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("x"), b"x").unwrap();
+        assert!(commit(&review, &BTreeSet::new(), &data, 1).is_err());
+        assert_eq!(fs::read_dir(plugins_dir(&data)).unwrap().count(), 0);
+        let (listed, problems) = list(&data);
+        assert!(listed.is_empty());
+        assert!(problems.is_empty(), "{problems:?}");
+        // Once it can be written, the install goes through and loads.
+        fs::remove_dir_all(&keys).unwrap();
+        let installed = commit(&review, &BTreeSet::new(), &data, 2).unwrap();
+        assert_eq!(read_keys(&data).unwrap().get("demo"), Some(fixtures::KEY_A));
+        assert!(load_wasm(&installed, &read_keys(&data).unwrap()).is_ok());
     }
 }

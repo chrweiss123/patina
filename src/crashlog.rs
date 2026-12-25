@@ -19,7 +19,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::logging::{file_stamp, iso_time, make_state_dir, no_follow, now_secs, strip_home};
+use crate::clock::now_secs;
+use crate::logging::{file_stamp, iso_time, make_state_dir, strip_home, NO_FOLLOW};
 
 /// Reports kept; older ones are deleted at startup.
 pub const KEEP_FILES: usize = 10;
@@ -76,10 +77,19 @@ impl Platform {
     }
 }
 
+/// The most `system_description` reads of one system file.
+const SYSTEM_FILE_MAX: u64 = 64 << 10;
+
 /// `Linux 6.8.0 (Ubuntu 24.04 LTS)` from the kernel files; empty parts are left out.
+/// Runs in the panic hook: only small regular files are read (never a FIFO or a device).
 fn system_description() -> String {
+    let read_small = |path: &str| {
+        crate::config::read_bounded(Path::new(path), SYSTEM_FILE_MAX)
+            .ok()
+            .flatten()
+    };
     let read = |path: &str| {
-        let text = fs::read_to_string(path).unwrap_or_default();
+        let text = read_small(path).unwrap_or_default();
         text.lines()
             .next()
             .unwrap_or("")
@@ -96,9 +106,7 @@ fn system_description() -> String {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
-    let distribution = fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|text| pretty_name(&text));
+    let distribution = read_small("/etc/os-release").and_then(|text| pretty_name(&text));
     match (kernel.is_empty(), distribution) {
         (true, None) => "unknown".to_owned(),
         (true, Some(distribution)) => distribution,
@@ -138,13 +146,8 @@ pub fn payload_text(payload: &(dyn Any + Send)) -> String {
 
 /// Cuts `text` to at most `max` bytes at a character boundary.
 fn cut(text: &mut String, max: usize) {
-    if text.len() > max {
-        let mut end = max;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
+    let end = crate::cleantext::cut_bytes(text, max).len();
+    text.truncate(end);
 }
 
 /// The text of a report. Pure: the caller supplies time, platform and backtrace.
@@ -158,10 +161,7 @@ pub fn build_report(
     home: Option<&str>,
 ) -> String {
     let clean = |text: &str| strip_home(text, home);
-    let mut message: String = data.message.chars().take(MAX_MESSAGE_CHARS).collect();
-    if data.message.chars().count() > MAX_MESSAGE_CHARS {
-        message.push('…');
-    }
+    let message = crate::cleantext::ellipsize_after(&data.message, MAX_MESSAGE_CHARS);
     let mut out = String::new();
     out.push_str("Patina crash report\n===================\n\n");
     out.push_str(&format!(
@@ -356,7 +356,7 @@ pub fn acknowledge(dir: &Path, report: &Path) -> io::Result<()> {
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .custom_flags(no_follow())
+        .custom_flags(NO_FOLLOW)
         .open(dir.join(ACK_FILE))?;
     file.write_all(name.as_bytes())
 }

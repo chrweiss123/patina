@@ -204,6 +204,21 @@ impl TabColor {
             TabColor::Red => "Red",
         }
     }
+
+    /// The id in the files (session, layouts): the serde name.
+    pub fn id(self) -> &'static str {
+        match self {
+            TabColor::Verdigris => "verdigris",
+            TabColor::Copper => "copper",
+            TabColor::Blue => "blue",
+            TabColor::Red => "red",
+        }
+    }
+
+    /// The colour of an [`id`](Self::id) (exact, lowercase).
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|color| color.id() == id)
+    }
 }
 
 /// Membership of a tab in a host group.
@@ -562,7 +577,7 @@ impl Layout {
         }
     }
 
-    #[cfg(test)]
+    /// The number of panes of the layout.
     pub fn leaf_count(&self) -> usize {
         match self {
             Self::Pane { .. } => 1,
@@ -945,9 +960,7 @@ pub fn resolve_cwd(saved: Option<&str>, home: Option<PathBuf>) -> Option<PathBuf
 /// Directory for the session file from the given environment values:
 /// `$XDG_STATE_HOME/patina` (must be absolute), otherwise `~/.local/state/patina`.
 pub fn state_dir_from(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = crate::envpath::absolute(xdg_state_home)
-        .or_else(|| crate::envpath::absolute(home).map(|home| home.join(".local/state")))?;
-    Some(base.join(DIR_NAME))
+    crate::envpath::state_home_from(xdg_state_home, home).map(|base| base.join(DIR_NAME))
 }
 
 /// The real session file. Tests never touch the user's real state directory:

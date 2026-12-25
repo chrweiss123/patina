@@ -225,7 +225,14 @@ fn handle_events(rx: &mut UnboundedReceiver<(PaneId, Event)>, session: &Session)
             Event::ClipboardStore(..) | Event::ClipboardLoad(..) => {
                 panic!("a program reached the clipboard")
             }
-            Event::Title(title) => {
+            // Titles are coalesced: the GUI takes the latest one with the event.
+            Event::Title(_) | Event::ResetTitle => {
+                let latest = session
+                    .take_title()
+                    .expect("a title event without a title to take");
+                let Some(title) = latest else {
+                    continue;
+                };
                 let title = session::sanitize_title(&title);
                 assert!(
                     !title.chars().any(char::is_control),
@@ -317,9 +324,11 @@ pub fn terminal(data: &[u8]) {
         passes += 1;
     }
     // The terminal got the stream unchanged, apart from the ends and begins of synchronized
-    // updates the tap adds around an image inside one.
+    // updates the tap adds around an image inside one. (An OSC string longer than
+    // `osc133::MAX_OSC` loses its middle; inputs are far shorter, see `tap.rs` for its tests.)
     assert!(
-        strip_splits(&world.parsed.borrow(), stream) == stream,
+        stream.len() > crate::osc133::MAX_OSC
+            || strip_splits(&world.parsed.borrow(), stream) == stream,
         "the terminal did not get the stream unchanged"
     );
     check_images(&world.images, &*session.term.lock(), size);
@@ -333,7 +342,7 @@ pub fn terminal(data: &[u8]) {
     let ids = {
         let term = session.term.lock();
         let mut blocks = blocks::lock(session.blocks());
-        let _ = blocks.plan_for(&*term, Some(crate::clock::ClockZone::Utc));
+        let _ = blocks.plan_for(&*term, Some(crate::clock::ClockZone::Utc), None);
         // The finished blocks on screen, found the way the context menu finds them (`view.rs`).
         let top = blocks.viewport_top(&*term);
         let mut ids: Vec<blocks::BlockId> = (0..size.lines as i64)
@@ -408,7 +417,8 @@ fn check_tints<T>(prompt: &crate::userhost::Tracker, term: &Term<T>, size: GridS
 }
 
 /// `parsed` without the pairs `CSI ? 2026 l` `CSI ? 2026 h` the tap adds after an image
-/// inside a synchronized update (where `stream` has no such pair).
+/// inside a synchronized update (where `stream` has no such pair). A pair is never added right
+/// after an ESC of the program: it would end up inside the sequence that ESC begins.
 fn strip_splits(parsed: &[u8], stream: &[u8]) -> Vec<u8> {
     const SPLIT: &[u8] = b"\x1b[?2026l\x1b[?2026h";
     let mut out = Vec::with_capacity(stream.len());
@@ -416,6 +426,10 @@ fn strip_splits(parsed: &[u8], stream: &[u8]) -> Vec<u8> {
     while i < parsed.len() {
         let rest = stream.get(out.len()..).unwrap_or_default();
         if parsed[i..].starts_with(SPLIT) && !rest.starts_with(SPLIT) {
+            assert!(
+                out.last() != Some(&0x1b),
+                "the end of a synchronized update was added inside an escape sequence"
+            );
             i += SPLIT.len();
             continue;
         }

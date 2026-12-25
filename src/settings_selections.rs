@@ -9,14 +9,16 @@
 //! settings (`broadcast.compare_outputs`, `broadcast.history_file`); clearing the history is
 //! a [`Request::ClearHistory`].
 
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, row, space, text};
 use iced::{Element, Length};
 
 use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::i18n::tr;
 use crate::overlay;
-use crate::settings_pages::{button_of, error_hint, field, muted, section, setting, switch};
+use crate::settings_pages::{
+    button_of, card_row, error_hint, field, muted, section, setting, switch,
+};
 use crate::settings_ui::{Change, Message};
 use crate::theme::{dim, ButtonKind};
 
@@ -71,9 +73,25 @@ pub struct State {
 
 impl State {
     /// The application's selections (when the page opens, and after a change was saved or the
-    /// file changed). An open form stays.
+    /// file changed). An open form stays while the selection it edits is still there.
     pub fn show(&mut self, list: &[Selection]) {
         self.list = list.to_vec();
+        self.forget_vanished();
+    }
+
+    /// Drops the form and the delete question of a selection that is no longer in the list:
+    /// the form is only drawn in that selection's row, and while it is open every other button
+    /// of the section is off, so the section would stay frozen.
+    fn forget_vanished(&mut self) {
+        let vanished = |name: Option<&str>| {
+            name.is_some_and(|name| !self.list.iter().any(|selection| selection.name == name))
+        };
+        if vanished(self.editor.as_ref().and_then(|e| e.original.as_deref())) {
+            self.editor = None;
+        }
+        if vanished(self.confirm_delete.as_deref()) {
+            self.confirm_delete = None;
+        }
     }
 
     /// The page is shown again: no form, no question, no old message.
@@ -93,6 +111,7 @@ impl State {
     /// The answer to a [`Request::Selections`]: `Ok` closes the form.
     pub fn saved(&mut self, result: Result<(), String>, list: &[Selection]) {
         self.list = list.to_vec();
+        self.forget_vanished();
         match result {
             Ok(()) => {
                 self.editor = None;
@@ -288,11 +307,7 @@ fn selections_view(state: &State) -> Element<'_, Message> {
 }
 
 fn selection_row<'a>(state: &'a State, selection: &'a Selection) -> Element<'a, Message> {
-    let texts = column![
-        text(crate::hosts::printable(&selection.name)).size(dim::font_ui()),
-        muted(selection.summary())
-    ]
-    .spacing(dim::space_xxs());
+    let name = text(crate::hosts::printable(&selection.name)).size(dim::font_ui());
     let mut controls = row![]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
@@ -323,14 +338,7 @@ fn selection_row<'a>(state: &'a State, selection: &'a Selection) -> Element<'a, 
                 idle.then(|| msg(Msg::Delete(selection.name.clone()))),
             ));
     }
-    overlay::inset(
-        row![container(texts).width(Length::Fill), controls]
-            .spacing(dim::space_l())
-            .align_y(iced::Alignment::Center),
-    )
-    .padding([dim::scaled(10.0), dim::space_l()])
-    .width(Length::Fill)
-    .into()
+    card_row(name, selection.summary(), controls)
 }
 
 fn editor_view(editor: &Editor) -> Element<'_, Message> {
@@ -449,6 +457,38 @@ mod tests {
             panic!("a shorter list")
         };
         assert_eq!(list.len(), 2);
+    }
+
+    /// The file changed while a selection was being edited and that selection is gone: the
+    /// form (drawn only in its row) and a delete question for it go too, so the section's
+    /// buttons work again. A form for a selection that is still there stays.
+    #[test]
+    fn a_vanished_selection_takes_its_form_and_question_along() {
+        let mut state = State::default();
+        state.open(&[selection("DNS", &["dns01"]), selection("Web", &["web01"])]);
+        state.update(Msg::Edit("Web".into()));
+        state.update(Msg::EditorHosts("web02".into()));
+        state.show(&[selection("DNS", &["dns01"]), selection("Web", &["web01"])]);
+        assert_eq!(
+            state.editor.as_ref().unwrap().hosts,
+            "web02",
+            "still there: kept"
+        );
+        state.show(&[selection("DNS", &["dns01"])]);
+        assert!(state.editor.is_none());
+        // A new selection's form has no original and stays.
+        state.update(Msg::Add);
+        state.show(&[selection("Other", &["x"])]);
+        assert!(state.editor.is_some());
+        state.update(Msg::EditorCancel);
+        state.update(Msg::Delete("Other".into()));
+        state.show(&[selection("DNS", &["dns01"])]);
+        assert_eq!(state.confirm_delete, None);
+        // A failed save for a form whose selection is gone shows the error on the section.
+        state.update(Msg::Edit("DNS".into()));
+        state.saved(Err("disk full".into()), &[]);
+        assert!(state.editor.is_none());
+        assert_eq!(state.error.as_deref(), Some("disk full"));
     }
 
     #[test]

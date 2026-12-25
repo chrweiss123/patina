@@ -558,8 +558,16 @@ pub fn sanitize_label(label: &str) -> String {
 
 /// `<label>-<YYYYmmdd-HHMMSS>.log` (UTC).
 pub fn file_name(label: &str, unix_secs: u64) -> String {
+    stamped_name(label, None, "log", unix_secs)
+}
+
+/// `<label>[-<kind>]-<YYYYmmdd-HHMMSS>.<extension>` (UTC), the label made safe for a file
+/// name (`sanitize_label`). A name with a kind is never a recording's (`is_recording_name`),
+/// so the recordings clean-up leaves such files alone.
+pub fn stamped_name(label: &str, kind: Option<&str>, extension: &str, unix_secs: u64) -> String {
+    let kind = kind.map(|kind| format!("-{kind}")).unwrap_or_default();
     format!(
-        "{}-{}.log",
+        "{}{kind}-{}.{extension}",
         sanitize_label(label),
         logging::file_stamp(unix_secs)
     )
@@ -663,7 +671,7 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .custom_flags(logging::no_follow())
+            .custom_flags(logging::NO_FOLLOW)
             .open(&path)
         {
             Ok(file) => return Ok((file, path)),
@@ -675,6 +683,36 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<(File, PathBuf)> {
         io::ErrorKind::AlreadyExists,
         "too many files with this name",
     ))
+}
+
+/// Writes `text` (and a final line break if `trailing_newline`) into a new file `name` in
+/// `folder` (see `create_file`) and syncs it; a file that could not be written completely is
+/// removed again. The end of the process waits for it ([`wait_for_writers`]): run in the
+/// background, it is never cut off halfway by a quit and left looking like a finished file.
+pub fn write_new_file(
+    folder: &Path,
+    name: &str,
+    text: &str,
+    trailing_newline: bool,
+) -> io::Result<PathBuf> {
+    let _running = Running::new();
+    let (mut file, path) = create_file(folder, name)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| {
+            if trailing_newline {
+                file.write_all(b"\n")
+            } else {
+                Ok(())
+            }
+        })
+        .and_then(|()| file.sync_all());
+    if let Err(err) = written {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(err);
+    }
+    Ok(path)
 }
 
 /// Most folder entries one clean-up looks at (a folder with more is cleaned in later runs).
@@ -862,10 +900,7 @@ pub fn footer(ended: u64, offset: i32) -> String {
 
 /// A name or host as one safe line of the header.
 fn one_line(text: &str) -> String {
-    text.chars()
-        .filter(|c| !crate::cleantext::is_hidden(*c))
-        .take(120)
-        .collect()
+    crate::cleantext::strip_hidden(text).take(120).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -891,20 +926,21 @@ impl Output for File {
     }
 }
 
-/// The number of writer threads that have not finished their file yet; Patina waits for
-/// them before the process ends (see [`wait_for_writers`]).
+/// The number of writer threads (and background file writes) that have not finished their file
+/// yet; Patina waits for them before the process ends (see [`wait_for_writers`]).
 static WRITERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
-/// Counts one writer thread while it lives.
-struct Running;
+/// Counts one writer thread (or a file written in the background, see [`write_new_file`])
+/// while it lives.
+pub(crate) struct Running(());
 
 impl Running {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         *WRITERS
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) += 1;
-        Running
+        Running(())
     }
 }
 
@@ -1166,7 +1202,7 @@ fn write_loop(
     if let Some(reason) = shared.reason() {
         out.write_all(format!("# Recording stopped early: {reason}\n").as_bytes())?;
     }
-    let ended = logging::now_secs();
+    let ended = crate::clock::now_secs();
     out.write_all(footer(ended, crate::clock::local_offset(ended)).as_bytes())?;
     out.flush()?;
     out.get_mut().sync()
@@ -1688,6 +1724,24 @@ mod tests {
             file_name("web-01", 1_798_000_000),
             "web-01-20261223-042640.log"
         );
+        // 2024-01-02 03:04:05 UTC
+        let at = 1_704_164_645;
+        assert_eq!(
+            stamped_name("deploy@web01", Some("scrollback"), "txt", at),
+            "deploy_web01-scrollback-20240102-030405.txt"
+        );
+        assert_eq!(
+            stamped_name("", Some("output"), "txt", at),
+            "pane-output-20240102-030405.txt"
+        );
+        for kind in ["scrollback", "output"] {
+            assert!(!is_recording_name(&stamped_name(
+                "x",
+                Some(kind),
+                "txt",
+                at
+            )));
+        }
     }
 
     #[test]

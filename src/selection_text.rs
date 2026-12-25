@@ -40,15 +40,49 @@ pub fn selection_text<T>(term: &Term<T>, prompts: Option<&[Region]>) -> Option<S
             }
             out
         }
-        SelectionType::Lines => bounds(term, start, end, prompts) + "\n",
-        SelectionType::Simple | SelectionType::Semantic => bounds(term, start, end, prompts),
+        SelectionType::Lines => bounds(term, start, end, prompts, usize::MAX).0 + "\n",
+        SelectionType::Simple | SelectionType::Semantic => {
+            bounds(term, start, end, prompts, usize::MAX).0
+        }
     };
     (!text.is_empty()).then_some(text)
 }
 
-/// The text from `start` to `end` (both included) in reading order.
-fn bounds<T>(term: &Term<T>, start: Point, end: Point, prompts: Option<&[Region]>) -> String {
+/// The text from `start` to `end` (both included) as a copy gives it, without a selection
+/// (saving the scrollback): hidden cells blank, soft-wrapped rows joined.
+pub fn range_text<T>(term: &Term<T>, start: Point, end: Point) -> String {
+    bounds(term, start, end, None, usize::MAX).0
+}
+
+/// Like [`range_text`], but the reading stops after roughly `cap` bytes, and the text is cut
+/// there at a character boundary (the flag says it was cut). For the text of command blocks.
+pub fn range_text_capped<T>(
+    term: &Term<T>,
+    start: Point,
+    end: Point,
+    cap: usize,
+) -> (String, bool) {
+    bounds(term, start, end, None, cap)
+}
+
+/// The text from `start` to `end` (both included) in reading order; cut after `cap` bytes
+/// (the flag says so).
+fn bounds<T>(
+    term: &Term<T>,
+    start: Point,
+    end: Point,
+    prompts: Option<&[Region]>,
+    cap: usize,
+) -> (String, bool) {
     let last_column = term.columns().saturating_sub(1);
+    // The regions come sorted and apart (see `Blocks::prompt_regions`): then each line only
+    // needs the few that reach it, found by a binary search. Checked once, so that any other
+    // list gives the same result (only slower).
+    let ordered = prompts.is_some_and(|regions| {
+        regions
+            .windows(2)
+            .all(|pair| pair[0].0 .0 <= pair[1].0 .0 && pair[0].1 <= pair[1].1)
+    });
     let mut out = String::new();
     for line in start.line.0..=end.line.0 {
         let from = if line == start.line.0 {
@@ -61,35 +95,42 @@ fn bounds<T>(term: &Term<T>, start: Point, end: Point, prompts: Option<&[Region]
         } else {
             last_column
         };
+        let here: &[Region] = match prompts {
+            Some(regions) if ordered => {
+                let lo = regions.partition_point(|(_, after)| *after <= (line, 0));
+                let hi = regions.partition_point(|(first, _)| first.0 <= line);
+                &regions[lo..hi.max(lo)]
+            }
+            Some(regions) => regions,
+            None => &[],
+        };
         let in_prompt = |col: usize| {
-            prompts.is_some_and(|regions| {
-                regions
-                    .iter()
-                    .any(|(first, after)| *first <= (line, col) && (line, col) < *after)
-            })
+            here.iter()
+                .any(|(first, after)| *first <= (line, col) && (line, col) < *after)
         };
         let piece = line_text(term, line, from, to, line == end.line.0, &in_prompt);
-        if prompts.is_none() {
+        // With prompts left out, a line that held only (a part of) a prompt is dropped.
+        let prompt_only = prompts.is_some() && piece.skipped && piece.text.trim().is_empty();
+        if !prompt_only {
             out.push_str(&piece.text);
             if piece.newline {
+                if prompts.is_some() {
+                    trim_line_end(&mut out);
+                }
                 out.push('\n');
             }
-            continue;
         }
-        if piece.skipped && piece.text.trim().is_empty() {
-            // A line that held only (a part of) a prompt.
-            continue;
-        }
-        out.push_str(&piece.text);
-        if piece.newline {
-            trim_line_end(&mut out);
-            out.push('\n');
+        if out.len() > cap {
+            let kept = crate::cleantext::cut_bytes(&out, cap).len();
+            out.truncate(kept);
+            return (out, true);
         }
     }
     if prompts.is_some() {
         trim_line_end(&mut out);
     }
-    out.strip_suffix('\n').map(str::to_owned).unwrap_or(out)
+    let out = out.strip_suffix('\n').map(str::to_owned).unwrap_or(out);
+    (out, false)
 }
 
 /// Drops the spaces and tabs at the end of the last line of `text`.

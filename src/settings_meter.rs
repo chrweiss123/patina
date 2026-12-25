@@ -132,9 +132,15 @@ pub enum Msg {
     Tick(Instant),
 }
 
+#[derive(Default)]
 pub struct State {
     texts: [String; 6],
-    edited: bool,
+    /// Which of `texts` were typed in since they were last applied: only those are applied,
+    /// so a field the user did not touch never undoes a change made to the file outside.
+    edited: [bool; 6],
+    /// Whether a display name of "VPN names" was typed since the names were last applied.
+    names_edited: bool,
+    /// When the text edits are applied (an edit waits while it is pending).
     pub save: SaveTimer,
     /// What this machine has (read when the page opens).
     interfaces: Vec<String>,
@@ -144,24 +150,9 @@ pub struct State {
     names: Vec<NameRow>,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl State {
     pub fn new() -> Self {
-        Self {
-            texts: Default::default(),
-            edited: false,
-            save: SaveTimer::default(),
-            interfaces: Vec::new(),
-            sensors: Vec::new(),
-            cards: Vec::new(),
-            tunnels: Vec::new(),
-            names: Vec::new(),
-        }
+        Self::default()
     }
 
     /// The page is shown: fill the fields and look at what this machine has (names only; no
@@ -193,7 +184,8 @@ impl State {
             *slot = field.text_of(&settings.meter);
         }
         self.names = name_rows(&self.tunnels, &settings.meter.vpn_names);
-        self.edited = false;
+        self.edited = [false; 6];
+        self.names_edited = false;
         self.save.clear();
     }
 
@@ -207,12 +199,20 @@ impl State {
     /// The settings with the pending text edits, if they change something. Text that cannot
     /// be used keeps the old value (the field shows a hint).
     pub fn flush(&mut self, current: &Settings) -> Option<Settings> {
-        if !self.save.take() || !std::mem::take(&mut self.edited) {
+        if !self.save.take() {
             return None;
         }
+        let edited = std::mem::take(&mut self.edited);
+        let names_edited = std::mem::take(&mut self.names_edited);
         let mut settings = current.clone();
         let meter = &mut settings.meter;
-        for (text, field) in self.texts.iter().zip(Field::ALL) {
+        for ((text, field), _) in self
+            .texts
+            .iter()
+            .zip(Field::ALL)
+            .zip(edited)
+            .filter(|(_, edited)| *edited)
+        {
             match field {
                 Field::Vpn => {
                     if let Some(list) = patterns(text) {
@@ -242,7 +242,9 @@ impl State {
                 }
             }
         }
-        apply_names(&mut meter.vpn_names, &self.names);
+        if names_edited {
+            apply_names(&mut meter.vpn_names, &self.names);
+        }
         (settings != *current).then_some(settings)
     }
 
@@ -272,8 +274,8 @@ impl State {
             Msg::Name(pattern, text) => {
                 if let Some(row) = self.names.iter_mut().find(|row| row.pattern == pattern) {
                     row.text = text;
+                    self.names_edited = true;
                 }
-                self.edited = true;
                 self.save.touch();
                 None
             }
@@ -283,14 +285,10 @@ impl State {
                 flushed
             }
             Msg::Text(field, text) => {
-                if let Some(slot) = Field::ALL
-                    .iter()
-                    .position(|f| *f == field)
-                    .and_then(|index| self.texts.get_mut(index))
-                {
-                    *slot = text;
+                if let Some(index) = Field::ALL.iter().position(|f| *f == field) {
+                    self.texts[index] = text;
+                    self.edited[index] = true;
                 }
-                self.edited = true;
                 self.save.touch();
                 None
             }
@@ -952,6 +950,31 @@ mod tests {
         outside.meter.mount = "/home".into();
         state.settings_reloaded(&outside);
         assert_eq!(state.texts[3], "/home");
+    }
+
+    /// While one field waits to be applied, the file is changed outside: only the field that
+    /// was typed in is applied, the outside change to another field (and to the VPN names) stays.
+    #[test]
+    fn only_the_typed_fields_are_applied_over_an_outside_change() {
+        let mut state = State::new();
+        let settings = Settings::default();
+        state.open_with(&settings, &FakeFs::default());
+        let _ = state.update(Msg::Text(Field::Net, "eth*".into()), &settings);
+        // The reload is skipped while the edit waits, so the Disk field keeps the old text.
+        let mut outside = settings.clone();
+        outside.meter.disk_device = "nvme1n1".into();
+        outside.meter.vpn_names = vec![named("wg0", "Office")];
+        state.settings_reloaded(&outside);
+        assert_eq!(state.texts[2], "", "Disk");
+        let flushed = state.flush(&outside).expect("the typed field is applied");
+        assert_eq!(flushed.meter.net_interfaces, ["eth*"]);
+        assert_eq!(flushed.meter.disk_device, "nvme1n1", "not undone");
+        assert_eq!(flushed.meter.vpn_names, vec![named("wg0", "Office")]);
+        // The next edit applies only its own field again.
+        let _ = state.update(Msg::Text(Field::Gpu, "card1".into()), &flushed);
+        let next = state.flush(&flushed).expect("applied");
+        assert_eq!(next.meter.gpu_card, "card1");
+        assert_eq!(next.meter.disk_device, "nvme1n1");
     }
 
     fn named(pattern: &str, name: &str) -> VpnName {

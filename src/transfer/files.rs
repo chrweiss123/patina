@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -265,12 +264,10 @@ fn usable_themes(dir: &Path) -> (Vec<LocalTheme>, usize) {
 /// The color scheme files to export, with a notice when some are left out.
 fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
     let (themes, left_out) = usable_themes(dir);
-    if left_out > 0 {
-        notices.push(fill(
-            tr("{count} color scheme files cannot be used and are left out."),
-            &[("count", &left_out.to_string())],
-        ));
-    }
+    notices.extend(merge::count_notice(
+        tr("{count} color scheme files cannot be used and are left out."),
+        left_out,
+    ));
     themes
 }
 
@@ -452,7 +449,7 @@ pub fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    if write_new(&temp, bytes).is_ok() {
+    if crate::config::write_new(&temp, bytes).is_ok() {
         let linked = fs::hard_link(&temp, path);
         let _ = fs::remove_file(&temp);
         match linked {
@@ -462,32 +459,11 @@ pub fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
             Err(_) => {}
         }
     }
-    match write_new(path, bytes) {
+    match crate::config::write_new(path, bytes) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(exists()),
         Err(error) => Err(failed(error)),
     }
-}
-
-/// A new file with `bytes`: never an existing file or a link, mode 600, flushed to the disk.
-/// Removed again when writing fails.
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(crate::logging::no_follow())
-        .open(path)?;
-    let written = (|| {
-        // Exactly 600 whatever the umask; a file system without modes (FAT) refuses, which is fine.
-        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
-        file.write_all(bytes)?;
-        file.sync_all()
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(path);
-    }
-    written
 }
 
 /// Gathers the chosen areas and writes them to `path`; what was left out (translated).
@@ -807,58 +783,10 @@ pub fn apply(
         .get(&Area::Themes)
         .cloned()
         .unwrap_or_default();
-    let mut themes = false;
-    if let (Some(changes), Some(dir)) = (&merged.themes, &sources.themes) {
-        // Only files the backup holds are written over or removed. A file of the folder that
-        // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
-        // 32, a second file of a stem) stays as it is: the merge leaves those out already;
-        // this is the last guard (the folder may have changed since).
-        let held: HashSet<&str> = held_themes.iter().map(String::as_str).collect();
-        let not_held = |file: &str| {
-            fill(
-                tr("{file} was not changed: the backup before the import does not hold it."),
-                &[("file", &shown(&dir.join(file)))],
-            )
-        };
-        let mut kept_stems: HashSet<&str> = HashSet::new();
-        for (stem, text) in &changes.write {
-            let file = format!("{stem}.toml");
-            let path = dir.join(&file);
-            if fs::symlink_metadata(&path).is_ok() && !held.contains(file.as_str()) {
-                notices.push(not_held(file.as_str()));
-                kept_stems.insert(stem.as_str());
-                continue;
-            }
-            match crate::config::write_atomic(&path, |out| out.write_all(text.as_bytes())) {
-                Ok(()) => themes = true,
-                Err(error) => notices.push(fill(
-                    tr("Could not write {file}: {error}"),
-                    &[("file", &shown(&path)), ("error", &error.to_string())],
-                )),
-            }
-        }
-        for file in &changes.remove {
-            if !held.contains(file.as_str()) {
-                notices.push(not_held(file.as_str()));
-                continue;
-            }
-            // The other ending of a stem whose file was not written stays too.
-            let stem = file.get(..file.len().saturating_sub(".toml".len()));
-            if stem.is_some_and(|stem| kept_stems.contains(stem)) {
-                continue;
-            }
-            // A file of the folder as it was just read; a link is removed, never followed.
-            let path = dir.join(file);
-            match fs::remove_file(&path) {
-                Ok(()) => themes = true,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => notices.push(fill(
-                    tr("Could not remove {file}: {error}"),
-                    &[("file", &shown(&path)), ("error", &error.to_string())],
-                )),
-            }
-        }
-    }
+    let themes = match (&merged.themes, &sources.themes) {
+        (Some(changes), Some(dir)) => write_themes(changes, dir, &held_themes, &mut notices),
+        _ => false,
+    };
     let mut hosts = None;
     if let (Some(file), Some(path)) = (merged.hosts, &sources.hosts) {
         if lists::serialize(&file).len() as u64 > lists::MAX_FILE_BYTES {
@@ -896,9 +824,72 @@ pub fn apply(
     })
 }
 
+/// Writes and removes the color scheme files of an import in `dir`; `true` if a file changed.
+/// Problems go to `notices`.
+fn write_themes(
+    changes: &merge::ThemeChanges,
+    dir: &Path,
+    held: &[String],
+    notices: &mut Vec<String>,
+) -> bool {
+    let mut changed = false;
+    // Only files the backup holds are written over or removed. A file of the folder that
+    // Patina cannot use as a color scheme (a typo in a hand edit, a link, past the first
+    // 32, a second file of a stem) stays as it is: the merge leaves those out already;
+    // this is the last guard (the folder may have changed since).
+    let held: HashSet<&str> = held.iter().map(String::as_str).collect();
+    let not_held = |file: &str| {
+        fill(
+            tr("{file} was not changed: the backup before the import does not hold it."),
+            &[("file", &shown(&dir.join(file)))],
+        )
+    };
+    let mut kept_stems: HashSet<&str> = HashSet::new();
+    for (stem, text) in &changes.write {
+        let file = format!("{stem}.toml");
+        let path = dir.join(&file);
+        if fs::symlink_metadata(&path).is_ok() && !held.contains(file.as_str()) {
+            notices.push(not_held(file.as_str()));
+            kept_stems.insert(stem.as_str());
+            continue;
+        }
+        match crate::config::write_atomic(&path, |out| out.write_all(text.as_bytes())) {
+            Ok(()) => changed = true,
+            Err(error) => notices.push(fill(
+                tr("Could not write {file}: {error}"),
+                &[("file", &shown(&path)), ("error", &error.to_string())],
+            )),
+        }
+    }
+    for file in &changes.remove {
+        if !held.contains(file.as_str()) {
+            notices.push(not_held(file.as_str()));
+            continue;
+        }
+        // The other ending of a stem whose file was not written stays too.
+        let stem = file.get(..file.len().saturating_sub(".toml".len()));
+        if stem.is_some_and(|stem| kept_stems.contains(stem)) {
+            continue;
+        }
+        // A file of the folder as it was just read; a link is removed, never followed.
+        let path = dir.join(file);
+        match fs::remove_file(&path) {
+            Ok(()) => changed = true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => notices.push(fill(
+                tr("Could not remove {file}: {error}"),
+                &[("file", &shown(&path)), ("error", &error.to_string())],
+            )),
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
     use crate::hosts::lists::{HostList, HostNote};
     use crate::plugin::{fixtures, Right};
     use crate::test_dir::TempDir;

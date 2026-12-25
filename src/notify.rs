@@ -183,41 +183,12 @@ pub fn notify_argv(notification: &Notification) -> Vec<OsString> {
 // Texts
 // ---------------------------------------------------------------------------
 
-/// Characters that never reach a notification: control and format characters that reorder
-/// or hide text (`cleantext::is_hidden`) and the markup characters of notification bodies.
-fn is_dropped(c: char) -> bool {
-    crate::cleantext::is_hidden(c) || matches!(c, '<' | '>' | '&')
-}
-
 /// Plain one-line text of at most `max` characters: no control or format characters
-/// (a newline included), no markup characters, runs of white space made into one space.
+/// (a newline included) that reorder or hide text (`cleantext::is_hidden`), no markup
+/// characters of notification bodies (`<`, `>`, `&`), runs of white space made into one space.
 pub fn clean(text: &str, max: usize) -> String {
-    let mut out = String::new();
-    let mut pending_space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            pending_space = !out.is_empty();
-            continue;
-        }
-        if is_dropped(c) {
-            continue;
-        }
-        if pending_space {
-            out.push(' ');
-            pending_space = false;
-        }
-        out.push(c);
-    }
-    if out.chars().count() > max {
-        out = out
-            .chars()
-            .take(max.saturating_sub(1))
-            .collect::<String>()
-            .trim_end()
-            .to_owned();
-        out.push('…');
-    }
-    out
+    let plain = text.replace(['<', '>', '&'], "");
+    crate::cleantext::ellipsize(&crate::cleantext::one_line(&plain), max).0
 }
 
 /// The name of the program a typed command starts: the first word that is not a variable
@@ -357,6 +328,11 @@ pub(crate) mod tests {
     use crate::blocks::Block;
     use std::sync::{Arc, Mutex};
 
+    /// Characters that never reach a notification (see [`clean`]).
+    fn is_dropped(c: char) -> bool {
+        crate::cleantext::is_hidden(c) || matches!(c, '<' | '>' | '&')
+    }
+
     /// A runner that only records what it was asked to send.
     #[derive(Clone, Default)]
     pub(crate) struct Recorder(pub Arc<Mutex<Vec<Vec<OsString>>>>);
@@ -386,6 +362,8 @@ pub(crate) mod tests {
                 started_at: None,
                 started_wall: None,
                 finished_at: None,
+                estimated: false,
+                typed: None,
             },
             command: command.to_owned(),
             exit,

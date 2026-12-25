@@ -91,6 +91,10 @@ pub enum Action {
     PrevPrompt,
     /// Scroll to the next prompt (needs the shell integration).
     NextPrompt,
+    /// Scroll to the previous command that failed (needs the shell integration).
+    PrevFailedPrompt,
+    /// Scroll to the next command that failed (needs the shell integration).
+    NextFailedPrompt,
     /// Open the command palette.
     CommandPalette,
     /// Show only the focused pane in its tab, or bring the others back.
@@ -112,11 +116,22 @@ pub enum Action {
     /// Open the context menu of the focused pane at its text cursor. The Menu key does
     /// the same; it is fixed and no chord.
     ContextMenu,
+    /// The overview of all keyboard shortcuts (the palette with only them). Ctrl+Shift+? and
+    /// the Help key do the same; they are fixed and no chord.
+    ShowShortcuts,
+    /// Open the most recently closed tab or pane again (the palette lists the last ten).
+    ReopenClosed,
+    /// Mark the line at the cursor (or the selection's first line) in the scrollback, or unmark it.
+    ToggleBookmark,
+    /// Scroll to the previous bookmark of the focused pane.
+    PrevBookmark,
+    /// Scroll to the next bookmark of the focused pane.
+    NextBookmark,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 44] = [
+    pub const ALL: [Action; 51] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -150,6 +165,8 @@ impl Action {
         Action::ConnectToHost,
         Action::PrevPrompt,
         Action::NextPrompt,
+        Action::PrevFailedPrompt,
+        Action::NextFailedPrompt,
         Action::CommandPalette,
         Action::MaximizePane,
         Action::MovePaneLeft,
@@ -161,6 +178,11 @@ impl Action {
         Action::RenameTab,
         Action::CloseTab,
         Action::ContextMenu,
+        Action::ShowShortcuts,
+        Action::ReopenClosed,
+        Action::ToggleBookmark,
+        Action::PrevBookmark,
+        Action::NextBookmark,
     ];
 
     /// Stable id used as key in the config map.
@@ -199,6 +221,8 @@ impl Action {
             Action::ConnectToHost => "connect_to_host",
             Action::PrevPrompt => "prev_prompt",
             Action::NextPrompt => "next_prompt",
+            Action::PrevFailedPrompt => "prev_failed_prompt",
+            Action::NextFailedPrompt => "next_failed_prompt",
             Action::CommandPalette => "command_palette",
             Action::MaximizePane => "maximize_pane",
             Action::MovePaneLeft => "move_pane_left",
@@ -210,6 +234,11 @@ impl Action {
             Action::RenameTab => "rename_tab",
             Action::CloseTab => "close_tab",
             Action::ContextMenu => "context_menu",
+            Action::ShowShortcuts => "show_shortcuts",
+            Action::ReopenClosed => "reopen_closed",
+            Action::ToggleBookmark => "toggle_bookmark",
+            Action::PrevBookmark => "prev_bookmark",
+            Action::NextBookmark => "next_bookmark",
         }
     }
 
@@ -253,6 +282,8 @@ impl Action {
             Action::ConnectToHost => "Connect to host",
             Action::PrevPrompt => "Previous prompt",
             Action::NextPrompt => "Next prompt",
+            Action::PrevFailedPrompt => "Previous failed command",
+            Action::NextFailedPrompt => "Next failed command",
             Action::CommandPalette => "Command palette",
             Action::MaximizePane => "Maximise pane",
             Action::MovePaneLeft => "Move pane left",
@@ -264,6 +295,11 @@ impl Action {
             Action::RenameTab => "Rename tab",
             Action::CloseTab => "Close tab",
             Action::ContextMenu => "Open context menu",
+            Action::ShowShortcuts => "Show keyboard shortcuts",
+            Action::ReopenClosed => "Reopen closed tab or pane",
+            Action::ToggleBookmark => "Toggle bookmark",
+            Action::PrevBookmark => "Previous bookmark",
+            Action::NextBookmark => "Next bookmark",
         }
     }
 
@@ -314,6 +350,14 @@ impl Action {
             Action::ConnectToHost => ctrl_shift('h'),
             Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
+            // Shift+Alt without Ctrl is used by no other default (Alt+arrows move the focus,
+            // Ctrl+Shift+Alt+arrows move the pane).
+            Action::PrevFailedPrompt => {
+                Chord::new(false, true, true, ChordKey::Named(NamedKey::Up))
+            }
+            Action::NextFailedPrompt => {
+                Chord::new(false, true, true, ChordKey::Named(NamedKey::Down))
+            }
             Action::CommandPalette => ctrl_shift('p'),
             Action::MaximizePane => ctrl_shift('x'),
             Action::MovePaneLeft => ctrl_shift_alt(NamedKey::Left),
@@ -329,6 +373,16 @@ impl Action {
             // The usual key for a context menu besides the Menu key; plain F10 stays with
             // the programs in the terminal (mc, htop quit with it).
             Action::ContextMenu => Chord::new(false, true, false, ChordKey::Named(NamedKey::F(10))),
+            // The usual help key; in a full-screen program (mc, htop, vim) it stays with the
+            // program (see `App::key_action`).
+            Action::ShowShortcuts => {
+                Chord::new(false, false, false, ChordKey::Named(NamedKey::F(1)))
+            }
+            // "T as in tab": Ctrl+Shift+T opens a new tab.
+            Action::ReopenClosed => Chord::new(true, true, true, ChordKey::Char('t')),
+            Action::ToggleBookmark => ctrl_shift('k'),
+            Action::PrevBookmark => alt(NamedKey::PageUp),
+            Action::NextBookmark => alt(NamedKey::PageDown),
         }
     }
 
@@ -369,10 +423,14 @@ impl Action {
                 | Action::ZoomOut
                 | Action::PrevPrompt
                 | Action::NextPrompt
+                | Action::PrevFailedPrompt
+                | Action::NextFailedPrompt
                 | Action::MovePaneLeft
                 | Action::MovePaneRight
                 | Action::MovePaneUp
                 | Action::MovePaneDown
+                | Action::PrevBookmark
+                | Action::NextBookmark
         )
     }
 }
@@ -785,13 +843,23 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 3] = [
+const ADDED_DEFAULTS: [Action; 10] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
     Action::NewWindow,
     // 0.8.0: Ctrl+Shift+G searches all panes.
     Action::SearchAllPanes,
+    // 0.10.0: Shift+Alt+Up/Down jump to failed commands.
+    Action::PrevFailedPrompt,
+    Action::NextFailedPrompt,
+    // 0.10.0: F1 shows the shortcuts, Ctrl+Shift+Alt+T reopens, Ctrl+Shift+K and
+    // Alt+PageUp/PageDown set and find bookmarks.
+    Action::ShowShortcuts,
+    Action::ReopenClosed,
+    Action::ToggleBookmark,
+    Action::PrevBookmark,
+    Action::NextBookmark,
 ];
 
 /// The current assignment of chords to actions.
@@ -814,11 +882,9 @@ impl Default for Keymap {
     }
 }
 
+/// The position of `action` in `Action::ALL` (the enum is declared in that order; a test checks it).
 fn index(action: Action) -> usize {
-    Action::ALL
-        .iter()
-        .position(|a| *a == action)
-        .expect("every action is in ALL")
+    action as usize
 }
 
 impl Keymap {
@@ -963,14 +1029,18 @@ impl Keymap {
     }
 
     /// Back to the default chord of one action. If another action currently holds
-    /// that chord, it is reset to its own default first (so the keymap stays unique).
+    /// that chord, it is reset to its own default as well (so the keymap stays unique).
+    /// The action takes its default before the holder is reset: with swapped or cyclic
+    /// chords the holder's own reset then never finds this action again, and every call
+    /// puts one more action on its (pairwise unique) default, so the recursion ends.
     pub fn reset(&mut self, action: Action) {
         let default = action.default_chord();
-        if let Some(holder) = self.conflict(action, &default) {
-            self.reset(holder);
-        }
+        let holder = self.conflict(action, &default);
         self.chords[index(action)] = Some(default);
         self.removed[index(action)] = false;
+        if let Some(holder) = holder {
+            self.reset(holder);
+        }
     }
 
     pub fn reset_all(&mut self) {
@@ -979,6 +1049,14 @@ impl Keymap {
 
     /// Only the non-default entries, as stored in the config: a removed shortcut is an empty
     /// value; an action without a chord for another reason has no entry.
+    /// Whether `overrides()` would name anything, without building its strings.
+    pub fn has_overrides(&self) -> bool {
+        Action::ALL.into_iter().any(|action| {
+            !self.is_default(action)
+                && (self.removed[index(action)] || self.chord(action).is_some())
+        })
+    }
+
     pub fn overrides(&self) -> BTreeMap<String, String> {
         Action::ALL
             .into_iter()
@@ -1035,6 +1113,13 @@ mod tests {
     }
 
     const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
+
+    #[test]
+    fn index_is_the_position_in_all() {
+        for (position, action) in Action::ALL.into_iter().enumerate() {
+            assert_eq!(index(action), position, "{action:?}");
+        }
+    }
 
     #[test]
     fn parse_and_format_round_trip() {
@@ -1187,7 +1272,7 @@ mod tests {
             let ChordKey::Char(letter) = chord.key else {
                 continue;
             };
-            if !(chord.ctrl && chord.shift && letter.is_ascii_lowercase()) {
+            if !(chord.ctrl && chord.shift && !chord.alt && letter.is_ascii_lowercase()) {
                 continue;
             }
             let control = ((letter as u8 - b'a' + 1) as char).to_string();
@@ -1355,9 +1440,11 @@ mod tests {
                 None,
                 "{letter}"
             );
+            // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0).
+            let with_alt = (letter == "t").then_some(Action::ReopenClosed);
             assert_eq!(
                 pressed(&keymap, character(letter), CS | Modifiers::ALT),
-                None,
+                with_alt,
                 "{letter}"
             );
             assert_eq!(
@@ -1551,10 +1638,10 @@ mod tests {
         assert!(keymap.is_default(Action::Copy));
         assert!(Conflict::Taken(Action::Paste).message().contains("Paste"));
 
-        let free = chord("ctrl+shift+k");
+        let free = chord("ctrl+shift+j");
         assert_eq!(keymap.set(Action::Copy, free), Ok(()));
         assert_eq!(keymap.chord(Action::Copy), Some(free));
-        assert_eq!(pressed(&keymap, character("k"), CS), Some(Action::Copy));
+        assert_eq!(pressed(&keymap, character("j"), CS), Some(Action::Copy));
         assert_eq!(
             pressed(&keymap, character("c"), CS),
             None,
@@ -1572,23 +1659,25 @@ mod tests {
     #[test]
     fn reset_and_overrides() {
         let mut keymap = Keymap::default();
-        keymap.set(Action::Copy, chord("ctrl+shift+k")).unwrap();
+        keymap.set(Action::Copy, chord("ctrl+shift+j")).unwrap();
         keymap.set(Action::Search, chord("alt+f")).unwrap();
         assert_eq!(
             keymap.overrides(),
             BTreeMap::from([
-                ("copy".to_owned(), "ctrl+shift+k".to_owned()),
+                ("copy".to_owned(), "ctrl+shift+j".to_owned()),
                 ("search".to_owned(), "alt+f".to_owned()),
             ])
         );
+        assert!(keymap.has_overrides());
         keymap.reset(Action::Copy);
         assert!(keymap.is_default(Action::Copy));
         assert_eq!(keymap.overrides().len(), 1);
         keymap.reset_all();
         assert_eq!(keymap, Keymap::default());
+        assert!(!keymap.has_overrides());
 
         // Resetting an action whose default chord is held by another one resets that one too.
-        keymap.set(Action::Copy, chord("ctrl+shift+k")).unwrap();
+        keymap.set(Action::Copy, chord("ctrl+shift+j")).unwrap();
         keymap
             .set(Action::Paste, Action::Copy.default_chord())
             .unwrap();
@@ -1614,6 +1703,7 @@ mod tests {
         let mut keymap = Keymap::default();
         let menu_key = Action::ContextMenu.default_chord();
         keymap.remove(Action::ContextMenu);
+        assert!(keymap.has_overrides());
         assert_eq!(keymap.chord(Action::ContextMenu), None);
         assert!(!keymap.is_default(Action::ContextMenu));
         assert_eq!(keymap.shortcut_label(Action::ContextMenu), "");
@@ -1742,6 +1832,49 @@ mod tests {
         assert!(notices.is_empty(), "{notices:?}");
         assert_eq!(pressed(&keymap, character("v"), CS), Some(Action::Copy));
         assert_eq!(pressed(&keymap, character("c"), CS), Some(Action::Paste));
+    }
+
+    #[test]
+    fn reset_ends_for_swapped_and_cyclic_chords() {
+        // Copy and Paste hold each other's defaults: resetting either used to recurse
+        // until the stack overflowed.
+        let overrides = BTreeMap::from([
+            ("copy".to_owned(), "ctrl+shift+v".to_owned()),
+            ("paste".to_owned(), "ctrl+shift+c".to_owned()),
+        ]);
+        let (swapped, notices) = Keymap::from_overrides(&overrides);
+        assert!(notices.is_empty(), "{notices:?}");
+        for action in [Action::Copy, Action::Paste] {
+            let mut keymap = swapped.clone();
+            keymap.reset(action);
+            assert!(keymap.is_default(Action::Copy) && keymap.is_default(Action::Paste));
+        }
+
+        // A longer cycle: Copy holds Paste's default, Paste holds Search's, Search holds Copy's.
+        let mut cyclic = Keymap::default();
+        cyclic.remove(Action::Copy);
+        cyclic.remove(Action::Paste);
+        cyclic.remove(Action::Search);
+        cyclic
+            .set(Action::Copy, Action::Paste.default_chord())
+            .unwrap();
+        cyclic
+            .set(Action::Paste, Action::Search.default_chord())
+            .unwrap();
+        cyclic
+            .set(Action::Search, Action::Copy.default_chord())
+            .unwrap();
+        for action in [Action::Copy, Action::Paste, Action::Search] {
+            let mut keymap = cyclic.clone();
+            keymap.reset(action);
+            for each in [Action::Copy, Action::Paste, Action::Search] {
+                assert!(
+                    keymap.is_default(each),
+                    "{each:?} after resetting {action:?}"
+                );
+            }
+            assert_eq!(keymap, Keymap::default());
+        }
     }
 
     #[test]

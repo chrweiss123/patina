@@ -195,14 +195,18 @@ impl Imported {
     }
 }
 
-/// A plugin of the export: its archive and manifest must be readable and the manifest must
-/// name the plugin as the file does.
+/// A plugin of the export: its archive and manifest must be readable, the manifest must name the
+/// plugin as the file does, and a signature must verify (the install review would refuse it too;
+/// one that does not is never shown as "Signed").
 fn read_plugin(name: &str, archive: Vec<u8>, grants: Option<&str>) -> Result<PluginImport, String> {
     let parsed = crate::plugin::archive::parse(&archive).map_err(|error| error.message())?;
     let manifest =
         crate::plugin::manifest::parse(&parsed.manifest).map_err(|error| error.message())?;
     if manifest.name != name {
         return Err(tr("The plugin's name does not match its file name.").to_owned());
+    }
+    if let Some(sig) = &parsed.signature {
+        crate::plugin::trust::verify(sig, parsed.manifest.as_bytes(), &parsed.wasm)?;
     }
     let grants = grants
         .map(|text| crate::plugin::install::parse_grants(text, &manifest))
@@ -291,6 +295,28 @@ mod tests {
         let notices = &imported.notices[&Area::Plugins];
         assert_eq!(notices.len(), 2, "{notices:?}");
         assert!(notices[0].contains("other") && notices[1].contains("broken"));
+    }
+
+    #[test]
+    fn a_plugin_counts_as_signed_only_when_its_signature_verifies() {
+        use crate::plugin::archive::SignatureFiles;
+        use crate::plugin::fixtures;
+        let good = read_plugin("demo", fixtures::signed(&fixtures::signature_a()), None).unwrap();
+        assert!(good.signed);
+        // The three files are there, but key A did not make signature B.
+        let mixed = SignatureFiles {
+            public_key: fixtures::PUB_A.into(),
+            ..fixtures::signature_b()
+        };
+        assert!(read_plugin("demo", fixtures::signed(&mixed), None).is_err());
+        let garbage = SignatureFiles {
+            public_key: "garbage".into(),
+            manifest_sig: "garbage".into(),
+            wasm_sig: "garbage".into(),
+        };
+        assert!(read_plugin("demo", fixtures::signed(&garbage), None).is_err());
+        let unsigned = fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM);
+        assert!(!read_plugin("demo", unsigned, None).unwrap().signed);
     }
 
     #[test]

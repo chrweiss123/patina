@@ -220,6 +220,11 @@ impl Sampler {
         }
         if plan.card {
             self.scan_procs(fs, &raw);
+        } else {
+            // A scan from before the card was closed is no baseline: the ticks since then
+            // against one interval's would show far too much CPU when it opens again.
+            self.procs.clear();
+            self.top_cpu = None;
         }
         let t_ms = self.t_ms(now);
         for shown in &items {
@@ -376,36 +381,22 @@ impl Sampler {
             Item::Cpu => percent(raw.cpu_total),
             Item::CpuCores => cores(raw),
             Item::CpuFreq => self
-                .timed("cpufreq", |this| {
-                    this.sources
-                        .freqs
-                        .iter()
-                        .filter_map(|path| fs.read(path, SMALL))
-                        .filter_map(|t| sample::parse_u64(&t))
-                        .max()
-                })
+                .timed("cpufreq", |this| max_reading(fs, &this.sources.freqs))
                 .flatten()
                 .map_or(Shown::unknown(item), |khz| {
                     Shown::new(item, sample::fmt_freq_khz(khz))
                 }),
-            Item::Load1 | Item::Load5 | Item::Load15 => {
-                let index = match item {
-                    Item::Load1 => 0,
-                    Item::Load5 => 1,
-                    _ => 2,
-                };
-                match raw.load {
-                    Some(load) => {
-                        let value = load[index];
-                        let mut shown = Shown::new(item, sample::fmt_load(value));
-                        let per_cpu = value / self.sources.cpus.max(1) as f32;
-                        shown.level = Some((per_cpu * 100.0).round() / 100.0);
-                        shown.detail = format!("{} CPUs", self.sources.cpus.max(1));
-                        shown
-                    }
-                    None => Shown::unknown(item),
+            Item::Load1 | Item::Load5 | Item::Load15 => match raw.load {
+                Some(load) => {
+                    let value = load[load_index(item)];
+                    let mut shown = Shown::new(item, sample::fmt_load(value));
+                    let per_cpu = value / self.sources.cpus.max(1) as f32;
+                    shown.level = Some((per_cpu * 100.0).round() / 100.0);
+                    shown.detail = format!("{} CPUs", self.sources.cpus.max(1));
+                    shown
                 }
-            }
+                None => Shown::unknown(item),
+            },
             Item::Ram => {
                 let mut shown = percent(raw.mem.used_percent());
                 if let (Some(total), Some(available)) = (raw.mem.total, raw.mem.available) {
@@ -492,14 +483,7 @@ impl Sampler {
                 }
             }
             Item::Fan => self
-                .timed("fans", |this| {
-                    this.sources
-                        .fans
-                        .iter()
-                        .filter_map(|path| fs.read(path, SMALL))
-                        .filter_map(|t| sample::parse_u64(&t))
-                        .max()
-                })
+                .timed("fans", |this| max_reading(fs, &this.sources.fans))
                 .flatten()
                 .map_or(Shown::unknown(item), |rpm| {
                     Shown::new(item, sample::fmt_rpm(rpm))
@@ -711,7 +695,7 @@ impl Sampler {
     /// The top processes by CPU and memory (`/proc/<pid>/stat` of every process).
     fn scan_procs(&mut self, fs: &dyn Fs, raw: &Raw) {
         let mut seen = HashMap::new();
-        let mut procs = Vec::new();
+        let mut found = Vec::new();
         for name in fs.list("/proc") {
             let Ok(pid) = name.parse::<u32>() else {
                 continue;
@@ -730,34 +714,36 @@ impl Sampler {
                 _ => None,
             };
             seen.insert(pid, (stat.start, stat.ticks));
-            let Some(name) = crate::cleantext::name(&stat.comm, 32) else {
-                continue;
-            };
-            procs.push((
+            found.push(RawProc {
                 cpu,
-                Proc {
-                    pid,
-                    name,
-                    cpu: cpu.unwrap_or(0.0),
-                    ram_bytes: stat.rss_pages.saturating_mul(self.page_size),
-                },
-            ));
+                pid,
+                comm: stat.comm,
+                ram_bytes: stat.rss_pages.saturating_mul(self.page_size),
+            });
         }
         let had_baseline = !self.procs.is_empty() && raw.ticks_per_cpu.is_some();
         self.procs = seen;
-        let mut by_ram: Vec<Proc> = procs.iter().map(|(_, p)| p.clone()).collect();
-        by_ram.sort_by(|a, b| b.ram_bytes.cmp(&a.ram_bytes).then(a.pid.cmp(&b.pid)));
-        by_ram.truncate(TOP);
-        self.top_ram = Some(by_ram);
+        // Sorted by index; the names are cleaned in that order until enough are found, which
+        // gives the same lists as leaving out the unnamed processes first.
+        let mut by_ram: Vec<usize> = (0..found.len()).collect();
+        by_ram.sort_by(|&a, &b| {
+            found[b]
+                .ram_bytes
+                .cmp(&found[a].ram_bytes)
+                .then(found[a].pid.cmp(&found[b].pid))
+        });
+        self.top_ram = Some(top_named(&found, by_ram));
         self.top_cpu = had_baseline.then(|| {
-            let mut by_cpu: Vec<Proc> = procs
-                .into_iter()
-                .filter(|(cpu, _)| cpu.is_some())
-                .map(|(_, p)| p)
+            let cpu = |index: usize| found[index].cpu.unwrap_or(0.0);
+            let mut by_cpu: Vec<usize> = (0..found.len())
+                .filter(|&index| found[index].cpu.is_some())
                 .collect();
-            by_cpu.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(a.pid.cmp(&b.pid)));
-            by_cpu.truncate(TOP);
-            by_cpu
+            by_cpu.sort_by(|&a, &b| {
+                cpu(b)
+                    .total_cmp(&cpu(a))
+                    .then(found[a].pid.cmp(&found[b].pid))
+            });
+            top_named(&found, by_cpu)
         });
     }
 }
@@ -790,7 +776,7 @@ fn history_value(
     raw: &Raw,
     net: &HashMap<String, (f64, f64)>,
 ) -> Option<(f32, Option<f32>)> {
-    if shown.text == "–" {
+    if shown.is_unknown() {
         return None;
     }
     match shown.item {
@@ -806,12 +792,7 @@ fn history_value(
             .map(|(rx, tx)| (*rx as f32, Some(*tx as f32))),
         Item::Net | Item::Disk => parse_back(shown),
         Item::Load1 | Item::Load5 | Item::Load15 => {
-            let index = match shown.item {
-                Item::Load1 => 0,
-                Item::Load5 => 1,
-                _ => 2,
-            };
-            raw.load.map(|load| (load[index], None))
+            raw.load.map(|load| (load[load_index(shown.item)], None))
         }
         Item::CpuFreq | Item::Fan | Item::Uptime | Item::Clock | Item::ClockOther | Item::Vpn => {
             None
@@ -819,6 +800,49 @@ fn history_value(
         Item::Ssh => shown.text.parse::<f32>().ok().map(|v| (v, None)),
         _ => shown.level.map(|v| (v, None)),
     }
+}
+
+/// The position of a load item in the three load averages (1, 5, 15 minutes).
+fn load_index(item: Item) -> usize {
+    match item {
+        Item::Load1 => 0,
+        Item::Load5 => 1,
+        _ => 2,
+    }
+}
+
+/// The largest number in the files `paths` (CPU frequencies, fan speeds).
+fn max_reading(fs: &dyn Fs, paths: &[String]) -> Option<u64> {
+    paths
+        .iter()
+        .filter_map(|path| fs.read(path, SMALL))
+        .filter_map(|t| sample::parse_u64(&t))
+        .max()
+}
+
+/// A process of the scan before its name is cleaned (only the shown ones are).
+struct RawProc {
+    cpu: Option<f32>,
+    pid: u32,
+    comm: String,
+    ram_bytes: u64,
+}
+
+/// The first [`TOP`] processes of `found` in `order` that have a usable name.
+fn top_named(found: &[RawProc], order: Vec<usize>) -> Vec<Proc> {
+    order
+        .into_iter()
+        .filter_map(|index| {
+            let raw = &found[index];
+            Some(Proc {
+                pid: raw.pid,
+                name: crate::cleantext::name(&raw.comm, 32)?,
+                cpu: raw.cpu.unwrap_or(0.0),
+                ram_bytes: raw.ram_bytes,
+            })
+        })
+        .take(TOP)
+        .collect()
 }
 
 /// Network and disk rates back from their texts (good enough for a sparkline).
@@ -981,7 +1005,7 @@ pub fn discover(fs: &dyn Fs, plan: &Plan) -> Sources {
             .into_iter()
             .filter(|name| {
                 name.strip_prefix("cpu")
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    .is_some_and(crate::cleantext::is_digits)
             })
             .collect();
         cpus.sort();
@@ -1129,7 +1153,7 @@ pub fn gpu_cards(fs: &dyn Fs) -> Vec<(String, u16)> {
         .into_iter()
         .filter(|name| {
             name.strip_prefix("card")
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .is_some_and(crate::cleantext::is_digits)
         })
         .filter_map(|card| {
             let vendor = fs.read(&format!("/sys/class/drm/{card}/device/vendor"), SMALL)?;
@@ -1679,6 +1703,41 @@ mod tests {
             sampler.top_ram.as_ref().unwrap()[0].ram_bytes,
             30 * sampler.page_size
         );
+    }
+
+    #[test]
+    fn a_reopened_card_lists_cpu_without_the_scan_from_before_it_closed() {
+        const STAT_C: &str = "cpu  300 0 200 900 0 0 0 0 0 0\ncpu0 190 0 85 425 0 0 0 0\ncpu1 110 0 115 475 0 0 0 0\nintr 1\n";
+        const STAT_D: &str = "cpu  400 0 250 950 0 0 0 0 0 0\ncpu0 240 0 110 450 0 0 0 0\ncpu1 160 0 140 500 0 0 0 0\nintr 1\n";
+        let mut fs = machine();
+        let stat = |ticks: u64| {
+            format!("1 (alpha) S 1 1 1 0 -1 0 0 0 0 0 {ticks} 0 0 0 20 0 1 0 5 0 10 0")
+        };
+        fs.set("/proc/10/stat", &stat(100));
+        let card = Plan {
+            card: true,
+            ..plan(&["cpu"])
+        };
+        let bar = plan(&["cpu"]);
+        let base = Instant::now();
+        let mut sampler = Sampler::new();
+        let _ = sampler.sample(&fs, &card, base, 0, STALE);
+        // The card is closed; the bar samples on while the process works a lot.
+        fs.set("/proc/stat", STAT_B);
+        fs.set("/proc/10/stat", &stat(5000));
+        let _ = sampler.sample(&fs, &bar, at(base, 2), 0, STALE);
+        // Opened again: the scan from before is no baseline (it gave 5000 %).
+        fs.set("/proc/stat", STAT_C);
+        fs.set("/proc/10/stat", &stat(5100));
+        let _ = sampler.sample(&fs, &card, at(base, 4), 0, STALE);
+        assert!(sampler.top_cpu.is_none(), "{:?}", sampler.top_cpu);
+        // The next sample has one: 50 ticks of 100 per CPU.
+        fs.set("/proc/stat", STAT_D);
+        fs.set("/proc/10/stat", &stat(5150));
+        let _ = sampler.sample(&fs, &card, at(base, 6), 0, STALE);
+        let top = sampler.top_cpu.clone().unwrap();
+        assert_eq!(top[0].pid, 10);
+        assert_eq!(top[0].cpu, 50.0);
     }
 
     #[test]

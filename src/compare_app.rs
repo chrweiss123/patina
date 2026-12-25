@@ -40,6 +40,10 @@ fn outliers_note(count: usize) -> String {
 /// How often a collecting run looks at its panes.
 pub const TICK: Duration = Duration::from_millis(250);
 
+/// A pane whose shell integration marked the command's end is done once it was quiet this
+/// long (the prompt is drawn right after the mark).
+pub const MARK_SETTLE: Duration = Duration::from_millis(200);
+
 #[derive(Clone, Debug)]
 pub(crate) enum Msg {
     /// A look at the collecting panes.
@@ -100,12 +104,27 @@ pub(crate) struct Run {
     pub panes: Vec<RunPane>,
 }
 
+impl Run {
+    /// How many panes are done.
+    pub fn done(&self) -> usize {
+        self.panes.iter().filter(|pane| pane.end.is_some()).count()
+    }
+}
+
+/// A run whose captures are compared in the background.
+#[derive(Debug)]
+pub(crate) struct Comparing {
+    pub id: u64,
+    pub command: String,
+    /// How many panes it compares.
+    pub total: usize,
+}
+
 /// The comparison's state (application-wide: a broadcast spans windows).
 #[derive(Debug, Default)]
 pub(crate) struct Compare {
     pub run: Option<Run>,
-    /// A run whose captures are compared in the background: its id, command, panes.
-    pub comparing: Option<(u64, String, usize)>,
+    pub comparing: Option<Comparing>,
     pub outcome: Option<Arc<Outcome>>,
     /// The broadcast the run or result belongs to.
     pub ring: Option<RingId>,
@@ -138,14 +157,14 @@ impl Compare {
         }
         if let Some(run) = &self.run {
             return Some(BarStatus::Collecting {
-                done: run.panes.iter().filter(|pane| pane.end.is_some()).count(),
+                done: run.done(),
                 total: run.panes.len(),
             });
         }
-        if let Some((_, _, total)) = &self.comparing {
+        if let Some(comparing) = &self.comparing {
             return Some(BarStatus::Collecting {
-                done: *total,
-                total: *total,
+                done: comparing.total,
+                total: comparing.total,
             });
         }
         self.outcome
@@ -185,14 +204,14 @@ impl Compare {
         if let Some(run) = &self.run {
             return Some(Shown::Collecting {
                 command: &run.command,
-                done: run.panes.iter().filter(|pane| pane.end.is_some()).count(),
+                done: run.done(),
                 total: run.panes.len(),
             });
         }
-        if let Some((_, command, total)) = &self.comparing {
+        if let Some(comparing) = &self.comparing {
             return Some(Shown::Comparing {
-                command,
-                total: *total,
+                command: &comparing.command,
+                total: comparing.total,
             });
         }
         self.outcome.as_deref().map(Shown::Result)
@@ -359,7 +378,8 @@ impl App {
                 Some(found) => match found.session.capture().progress(run.id) {
                     None => Some(End::Closed),
                     Some(progress) => {
-                        let quiet = now.saturating_duration_since(progress.last) >= timing.quiet;
+                        let since_last = now.saturating_duration_since(progress.last);
+                        let quiet = since_last >= timing.quiet;
                         let timed_out = now.saturating_duration_since(run.started) >= timing.max;
                         let full_screen = || {
                             found
@@ -367,7 +387,10 @@ impl App {
                                 .mode()
                                 .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
                         };
-                        if quiet && full_screen() {
+                        if progress.marked_end && since_last >= MARK_SETTLE {
+                            // The marks said where the command ended: no need to wait for quiet.
+                            Some(End::Done)
+                        } else if quiet && full_screen() {
                             Some(End::Done)
                         } else if !quiet && !timed_out {
                             // Still busy: whether its prompt came back does not matter yet.
@@ -437,7 +460,11 @@ impl App {
             });
         }
         let id = run.id;
-        self.compare.comparing = Some((id, run.command.clone(), inputs.len()));
+        self.compare.comparing = Some(Comparing {
+            id,
+            command: run.command.clone(),
+            total: inputs.len(),
+        });
         let options = self.compare.options;
         let (command, at_unix) = (run.command, run.at_unix);
         let work = move || compare::evaluate(id, &command, at_unix, inputs, options);
@@ -465,7 +492,7 @@ impl App {
                     .compare
                     .comparing
                     .as_ref()
-                    .is_some_and(|(run, _, _)| *run == id)
+                    .is_some_and(|comparing| comparing.id == id)
                 {
                     // Nothing to show: a card left open would show nothing and take the keys.
                     self.compare.comparing = None;
@@ -483,7 +510,7 @@ impl App {
             .compare
             .comparing
             .as_ref()
-            .is_some_and(|(run, _, _)| *run == id);
+            .is_some_and(|comparing| comparing.id == id);
         if waited {
             self.compare.comparing = None;
             self.compare.outcome = Some(outcome);
@@ -603,7 +630,7 @@ impl App {
         let editing = self
             .compare
             .ring
-            .filter(|ring| !self.ring_scope(*ring).is_empty());
+            .filter(|ring| self.ring_members(*ring).next().is_some());
         let task = self.open_broadcast_pick(editing);
         if let Some(state) = &mut self.w.broadcast_pick {
             state.check_only(&open);
@@ -930,6 +957,31 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_whose_marks_say_the_command_ended_is_done_without_the_quiet_time() {
+        let mut app = app();
+        app.compare.timing = Timing {
+            quiet: Duration::from_secs(60),
+            max: Duration::from_secs(120),
+        };
+        let ids = panes(&mut app, 2);
+        // The marks a shell with the integration prints around a command's output.
+        submit(
+            &mut app,
+            "printf '\\033]133;C\\007m-%s\\n\\033]133;D;0\\007' $((3+4))",
+        );
+        let started = Instant::now();
+        settle(&mut app);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "long before the quiet time"
+        );
+        let result = outcome(&app);
+        assert!(result.special.is_empty(), "{result:?}");
+        assert_eq!(result.groups.len(), 1);
+        assert_eq!(result.groups[0].members.len(), ids.len());
+    }
+
+    #[test]
     fn what_a_pane_prints_after_it_is_done_is_not_compared() {
         let mut app = app();
         let ids = panes(&mut app, 2);
@@ -995,7 +1047,11 @@ mod tests {
     #[test]
     fn a_failed_comparison_closes_the_card_and_says_so() {
         let mut app = app();
-        app.compare.comparing = Some((4, "uptime".into(), 2));
+        app.compare.comparing = Some(Comparing {
+            id: 4,
+            command: "uptime".into(),
+            total: 2,
+        });
         app.w.broadcast_card = Some(Card::Result(compare_card::State::default()));
         // Another run's failure changes nothing.
         let _ = app.compare_message(Msg::Failed(3));

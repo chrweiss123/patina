@@ -12,6 +12,7 @@ use std::ops::Range;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::Term;
 
+use crate::cleantext::is_digits;
 use crate::hosts::{validate_host, validate_user};
 use crate::links::{self, Link};
 use crate::search::{joined_cells, piece_containing, Pos};
@@ -69,9 +70,15 @@ fn ends_before(c: Option<char>) -> bool {
     c.is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '\\' | '@')))
 }
 
-/// All hosts in `chars`: sorted, not overlapping, none inside a URL.
+/// All hosts in `chars`: sorted, not overlapping, none inside a URL (the program asks
+/// [`link_or_host_at`]).
+#[cfg(any(test, fuzzing))]
 pub fn find_hosts(chars: &[char]) -> Vec<HostHit> {
-    let urls = links::find_url_ranges(chars);
+    find_hosts_with(chars, &links::find_url_ranges(chars))
+}
+
+/// [`find_hosts`] with the URLs of `chars` already found (`links::find_url_ranges`).
+fn find_hosts_with(chars: &[char], urls: &[Range<usize>]) -> Vec<HostHit> {
     let mut found: Vec<HostHit> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -140,7 +147,7 @@ fn recognise(
     }
     let text: String = name.iter().collect();
     let labels: Vec<&str> = text.split('.').collect();
-    if labels.iter().all(|label| is_decimal(label)) {
+    if labels.iter().all(|label| is_digits(label)) {
         return ipv4(&labels).then_some((first..last, Host::Ipv4(text)));
     }
     host_name(&labels).map(|single| {
@@ -174,10 +181,6 @@ fn trim(chars: &[char], mut start: usize, mut end: usize) -> (usize, usize) {
         end -= 1;
     }
     (start, end)
-}
-
-fn is_decimal(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Four decimal parts of 0 to 255 without leading zeros.
@@ -251,7 +254,7 @@ fn with_user(chars: &[char], range: Range<usize>, host: Host, bracketed: bool) -
         Host::Ipv4(name) | Host::Ipv6(name) | Host::Name(name) => (name, false),
         Host::Single(name) => (name, true),
     };
-    if single && (user.is_none() || is_decimal(&name)) {
+    if single && (user.is_none() || is_digits(&name)) {
         return None;
     }
     if !validate_host(&name) {
@@ -269,9 +272,25 @@ fn with_user(chars: &[char], range: Range<usize>, host: Host, bracketed: bool) -
     })
 }
 
-/// The host that covers column `col` in row `line` (grid coordinate) with its target. Rows of
-/// a soft-wrapped line are joined; hidden text and cells under images are blank there.
+/// The host that covers column `col` in row `line` (grid coordinate) with its target (see
+/// [`link_or_host_at`]).
+#[cfg(test)]
 pub fn host_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<(Link, String)> {
+    let (link, target) = link_or_host_at(term, line, col, true)?;
+    Some((link, target?))
+}
+
+/// What covers column `col` in row `line` (grid coordinate): the URL there (`None` beside
+/// it), else, with `hosts`, the host there with its target (URLs win: a host inside one is
+/// never found). Rows of a soft-wrapped line are joined, so either can be hit on any of its
+/// rows; hidden text and cells under images are blank there. The line is read and scanned
+/// for URLs once for both.
+pub fn link_or_host_at<T>(
+    term: &Term<T>,
+    line: i32,
+    col: usize,
+    hosts: bool,
+) -> Option<(Link, Option<String>)> {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 {
         return None;
@@ -279,14 +298,26 @@ pub fn host_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<(Link, String
     let (first, last) = piece_containing(grid, line);
     let cells = joined_cells(grid, first, last);
     let chars: Vec<char> = cells.iter().map(|cell| cell.c).collect();
+    let urls = links::find_url_ranges(&chars);
     let at = Pos::new(line, col);
-    find_hosts(&chars).into_iter().find_map(|hit| {
-        let link = Link {
-            start: cells[hit.range.start].first(),
-            end: cells[hit.range.end - 1].last(),
-            url: hit.target.clone(),
-        };
-        link.contains(at).then_some((link, hit.target))
+    let link_of = |range: &Range<usize>, url: String| Link {
+        start: cells[range.start].first(),
+        end: cells[range.end - 1].last(),
+        url,
+    };
+    let url = urls
+        .iter()
+        .map(|range| link_of(range, chars[range.clone()].iter().collect()))
+        .find(|link| link.contains(at));
+    if let Some(link) = url {
+        return Some((link, None));
+    }
+    if !hosts {
+        return None;
+    }
+    find_hosts_with(&chars, &urls).into_iter().find_map(|hit| {
+        let link = link_of(&hit.range, hit.target.clone());
+        link.contains(at).then_some((link, Some(hit.target)))
     })
 }
 

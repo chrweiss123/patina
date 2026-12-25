@@ -206,6 +206,8 @@ pub enum CallError {
     BadOutput(String),
     /// The runtime itself failed during the call (an internal error, not the plugin's).
     Crashed,
+    /// The request Patina built is larger than a plugin may get (not the plugin's fault).
+    TooLarge,
     /// Its fetch exchange was ended because the user took back a server or the token, or
     /// removed or stopped the plugin.
     Cancelled,
@@ -242,6 +244,7 @@ impl CallError {
                 &[("error", &shown(detail, 120))],
             ),
             CallError::Crashed => tr("The plugin runtime hit an internal error.").to_owned(),
+            CallError::TooLarge => tr("The request for the plugin is too large.").to_owned(),
             CallError::Cancelled => tr("The plugin's requests were stopped.").to_owned(),
         }
     }
@@ -256,13 +259,7 @@ pub trait Caller: Send + Sync {
 
 /// A one-line text from a plugin for the UI: hidden characters removed, at most `max` characters.
 pub fn shown(text: &str, max: usize) -> String {
-    let line = crate::cleantext::one_line(text);
-    if line.chars().count() <= max {
-        return line;
-    }
-    let mut out: String = line.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    crate::cleantext::ellipsize(&crate::cleantext::one_line(text), max).0
 }
 
 #[cfg(test)]
@@ -336,6 +333,7 @@ mod tests {
             CallError::NotLoaded,
             CallError::Crashed,
             CallError::Cancelled,
+            CallError::TooLarge,
         ];
         for error in &blamed {
             assert!(error.is_plugin_failure(), "{error:?}");

@@ -205,6 +205,9 @@ pub enum ViewEvent {
     },
     /// A click on the exit marker of a command block: open its menu at this window position.
     BlockMenu { block: BlockId, position: Point },
+    /// The pointer moved onto another command block whose command runs or ran (`None`: off
+    /// any): its header shows (see `block_header.rs`).
+    BlockHover(Option<BlockId>),
     /// The pointer came into the pane (only with "Focus follows the mouse").
     PointerEntered,
     /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
@@ -248,6 +251,8 @@ pub struct TerminalView<'a> {
     pub blocks: &'a blocks::Shared,
     /// The images programs showed in the pane (see `graphics/`).
     pub images: &'a graphics::Shared,
+    /// The lines marked in the scrollback, drawn as bars at the right edge.
+    pub bookmarks: Option<&'a std::cell::RefCell<crate::bookmarks::Bookmarks>>,
     /// The colours of the text area: the window's scheme, or the scheme of the pane's profile.
     pub palette: &'static colors::Palette,
     /// The `user@host` of the pane's prompts, drawn in bold colours (`None`: switched off).
@@ -273,6 +278,8 @@ pub struct TerminalView<'a> {
     pub follow_focus: bool,
     /// Ctrl+mouse wheel zooms this pane (extra "pane_zoom").
     pub pane_zoom: bool,
+    /// The selected command block (drawn with a verdigris bar).
+    pub selected_block: Option<BlockId>,
 }
 
 #[derive(Default)]
@@ -306,6 +313,8 @@ pub struct ViewState {
     modes: Option<Modes>,
     /// The pointer is inside the pane (followed only with "Focus follows the mouse").
     inside: bool,
+    /// The command block under the pointer, as last published (`ViewEvent::BlockHover`).
+    hover_block: Option<BlockId>,
 }
 
 /// The terminal facts a mouse report needs.
@@ -381,18 +390,23 @@ impl Program<ViewEvent> for TerminalView<'_> {
         }
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
-                let position = cursor.position_in(bounds)?;
-                // A click on the exit marker of a command block opens its menu.
-                if let Some(block) = self.marker_under(position) {
+                // A click on the exit marker of a command block (in the gutter left of the
+                // grid or on the strip at its left edge) opens its menu.
+                if let Some(block) = marker_position(bounds, cursor)
+                    .filter(|_| !self.owns_mouse(state))
+                    .and_then(|p| self.marker_under(p))
+                {
                     let position = cursor.position()?;
                     return Some(
                         Action::publish(ViewEvent::BlockMenu { block, position }).and_capture(),
                     );
                 }
+                let position = cursor.position_in(bounds)?;
                 // Ctrl+click on a URL opens it and does not start a selection. A link a
                 // program sent (OSC 8) comes first: its target, not its text, is what opens.
                 if state.ctrl {
-                    if let Some(span) = self.hyperlink_under(position) {
+                    let term = self.lock_term();
+                    if let Some(span) = self.hyperlink_under_in(&term, position) {
                         return Some(
                             Action::publish(ViewEvent::OpenHyperlink {
                                 uri: span.link.url,
@@ -403,11 +417,18 @@ impl Program<ViewEvent> for TerminalView<'_> {
                             .and_capture(),
                         );
                     }
-                    if let Some(link) = self.link_under(position) {
-                        return Some(Action::publish(ViewEvent::OpenLink(link.url)).and_capture());
-                    }
-                    if let Some((_, target)) = self.host_under(position) {
-                        return Some(Action::publish(ViewEvent::OpenHost(target)).and_capture());
+                    match self.link_or_host_under_in(&term, position) {
+                        Some((link, None)) => {
+                            return Some(
+                                Action::publish(ViewEvent::OpenLink(link.url)).and_capture(),
+                            );
+                        }
+                        Some((_, Some(target))) => {
+                            return Some(
+                                Action::publish(ViewEvent::OpenHost(target)).and_capture(),
+                            );
+                        }
+                        None => {}
                     }
                 }
                 let (point, side) = self.grid_position(position);
@@ -454,19 +475,33 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             mouse::Event::CursorMoved { .. } => {
                 // Keep the underline of the URL under the pointer and the target of a
-                // program's link up to date (redraw only while one is or was under it).
+                // program's link up to date (redraw only while one is or was under it), and
+                // the command block whose header shows.
                 // (While the terminal is busy the pointer does not wait for it: the hover stays as it was.)
-                let over = match cursor.position_in(bounds) {
-                    None => None,
+                let (over, block) = match cursor.position_in(bounds) {
+                    // Over the block's header (a layer above the canvas): it stays.
+                    None if cursor.is_levitating() => (None, state.hover_block),
+                    None => (None, None),
                     Some(position) => match self.term.try_lock_unfair() {
-                        Some(term) => self.hyperlink_cell_in(&term, position),
+                        Some(term) => (
+                            self.hyperlink_cell_in(&term, position),
+                            self.block_at_position(&term, position, state.shift),
+                        ),
                         None => return state.ctrl.then(Action::request_redraw),
                     },
                 };
                 let changed = std::mem::replace(&mut state.hover, over) != over;
+                if block != state.hover_block {
+                    state.hover_block = block;
+                    return Some(Action::publish(ViewEvent::BlockHover(block)));
+                }
                 if changed || state.ctrl {
                     return Some(Action::request_redraw());
                 }
+            }
+            mouse::Event::CursorLeft if state.hover_block.is_some() => {
+                state.hover_block = None;
+                return Some(Action::publish(ViewEvent::BlockHover(None)));
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
@@ -526,15 +561,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return None;
         }
 
-        let (mode, columns, lines, offset) = {
-            let term = self.lock_term();
-            (
-                *term.mode(),
-                term.columns(),
-                term.screen_lines(),
-                term.grid().display_offset(),
-            )
-        };
+        let Modes {
+            mode,
+            columns,
+            lines,
+            offset,
+        } = Modes::of(&*self.lock_term());
         let up = steps > 0.0;
         let count = steps.abs() as usize;
         let owned = mouse_report::program_owns_mouse(mode, state.shift, offset, self.running);
@@ -588,14 +620,24 @@ impl Program<ViewEvent> for TerminalView<'_> {
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         self.origin.set(Some(bounds.position()));
-        let geometry = self.cache.draw(renderer, bounds.size(), |frame| {
+        // The frame reaches into the gutters left and right of the grid (exit markers,
+        // bookmarks); the cells and backgrounds stay inside the canvas.
+        let gutter = marker_gutter();
+        let area = Rectangle {
+            x: -gutter,
+            y: 0.0,
+            width: bounds.width + 2.0 * gutter,
+            height: bounds.height,
+        };
+        let geometry = self.cache.draw_with_bounds(renderer, area, |frame| {
             let term = self.lock_term();
-            let plan = blocks::lock(self.blocks).plan_for(&term, self.stamps);
+            let plan = blocks::lock(self.blocks).plan_for(&term, self.stamps, self.selected_block);
             let tints = self.prompt.map_or_else(Vec::new, |prompt| {
                 prompt.tints(&term, self.live_pattern, self.live)
             });
             paint(
                 frame,
+                bounds.size(),
                 &term,
                 self.metrics,
                 self.focused,
@@ -608,6 +650,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.images,
                 self.dim,
             );
+            if let Some(Ok(mut marks)) = self.bookmarks.map(std::cell::RefCell::try_borrow_mut) {
+                let rows = marks.rows_in_view(&term);
+                crate::bookmarks::paint(frame, &rows, self.metrics, term.columns());
+            }
         });
         let mut geometries = vec![geometry];
         // The visual bell: a short wash over the whole pane, outside the cache.
@@ -625,50 +671,45 @@ impl Program<ViewEvent> for TerminalView<'_> {
         }
         // The underline lives in its own layer and does not need the cache.
         // Only a pointer inside the pane can hover a link; no need to look at the terminal otherwise.
-        let owns = cursor.position_in(bounds).is_some() && self.owns_mouse(state);
-        let span = if owns {
-            None
-        } else {
-            cursor
-                .position_in(bounds)
-                .and_then(|p| self.hyperlink_under(p))
+        let Some(pointer) = cursor.position_in(bounds) else {
+            return geometries;
+        };
+        // One lock for everything the hover needs to know.
+        let (span, plain, modes) = {
+            let term = self.lock_term();
+            let modes = Modes::of(&*term);
+            let owns = self.owns_mouse_in(modes, state);
+            let span = if owns {
+                None
+            } else {
+                self.hyperlink_under_in(&term, pointer)
+            };
+            // A URL, else a host name (URLs win: a host inside one is never found).
+            let plain = if span.is_none() && state.ctrl && !owns {
+                self.link_or_host_under_in(&term, pointer)
+                    .map(|(link, target)| (link, target.is_some()))
+            } else {
+                None
+            };
+            (span, plain, modes)
         };
         if let Some(span) = &span {
             let mut frame = Frame::new(renderer, bounds.size());
-            self.paint_hover(&mut frame, span, cursor.position_in(bounds), state.ctrl);
+            self.paint_hover(&mut frame, span, modes, Some(pointer), state.ctrl);
             geometries.push(frame.into_geometry());
-        } else if state.ctrl && !owns {
-            // A URL, else a host name (URLs win: a host inside one is never found).
-            let hover = cursor.position_in(bounds).and_then(|p| {
-                self.link_under(p)
-                    .map(|link| (link, false))
-                    .or_else(|| self.host_under(p).map(|(link, _)| (link, true)))
-            });
-            if let Some((link, host)) = hover {
-                let (offset, columns, lines) = {
-                    let term = self.lock_term();
-                    (
-                        term.grid().display_offset() as i32,
-                        term.columns(),
-                        term.screen_lines() as i32,
-                    )
-                };
-                let mut frame = Frame::new(renderer, bounds.size());
-                // A URL on a soft-wrapped line covers several rows; the visible ones get underlined.
-                for (line, first, last) in link.rows(columns) {
-                    let row = line + offset;
-                    if !(0..lines).contains(&row) {
-                        continue;
-                    }
-                    let x = first as f32 * self.metrics.width;
-                    let width = (last - first + 1) as f32 * self.metrics.width;
-                    let y = (row as f32 + 1.0) * self.metrics.height - LINE_THICKNESS - 1.0;
-                    frame.fill_rectangle(
-                        Point::new(x, y),
-                        Size::new(width, LINE_THICKNESS),
-                        theme::tokens().link,
-                    );
-                }
+        } else if let Some((link, host)) = plain {
+            let mut frame = Frame::new(renderer, bounds.size());
+            // A URL on a soft-wrapped line covers several rows; the visible ones get underlined.
+            self.underline(
+                &mut frame,
+                link.rows(modes.columns),
+                modes,
+                LINE_THICKNESS,
+                theme::tokens().link,
+            );
+            if host {
+                self.paint_host_pill(&mut frame, &link.url, Some(pointer));
+            } else {
                 // The same pill as for a program's link: where it leads, and whether it asks.
                 let span = hyperlinks::Span {
                     text: link.url.clone(),
@@ -676,14 +717,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     link,
                     cut: false,
                 };
-                let pointer = cursor.position_in(bounds);
-                if host {
-                    self.paint_host_pill(&mut frame, &span.link.url, pointer);
-                } else {
-                    self.paint_pill(&mut frame, &span, pointer, true);
-                }
-                geometries.push(frame.into_geometry());
+                self.paint_pill(&mut frame, &span, Some(pointer), true);
             }
+            geometries.push(frame.into_geometry());
         }
         geometries
     }
@@ -698,18 +734,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
         // Ctrl over a link, or over a block marker; not while the program owns the mouse.
         let over_link = || {
             state.ctrl
-                && inside.is_some()
-                && !self.owns_mouse(state)
                 && inside.is_some_and(|p| {
-                    self.hyperlink_cell(p).is_some()
-                        || self.link_under(p).is_some()
-                        || self.host_under(p).is_some()
+                    let term = self.lock_term();
+                    !self.owns_mouse_in(Modes::of(&*term), state)
+                        && (self.hyperlink_cell_in(&term, p).is_some()
+                            || self.link_or_host_under_in(&term, p).is_some())
                 })
         };
         let over_marker = || {
-            inside.is_some_and(|p| p.x < marker_hit_width())
-                && !self.owns_mouse(state)
-                && inside.is_some_and(|p| self.marker_under(p).is_some())
+            marker_position(bounds, cursor)
+                .is_some_and(|p| !self.owns_mouse(state) && self.marker_under(p).is_some())
         };
         if over_link() || over_marker() {
             mouse::Interaction::Pointer
@@ -772,13 +806,12 @@ impl TerminalView<'_> {
 
     /// Whether the program in this pane owns the mouse right now.
     fn owns_mouse(&self, state: &ViewState) -> bool {
-        let term = self.lock_term();
-        mouse_report::program_owns_mouse(
-            *term.mode(),
-            state.shift,
-            term.grid().display_offset(),
-            self.running,
-        )
+        self.owns_mouse_in(Modes::of(&*self.lock_term()), state)
+    }
+
+    /// [`Self::owns_mouse`] with the terminal's modes already read.
+    fn owns_mouse_in(&self, modes: Modes, state: &ViewState) -> bool {
+        mouse_report::program_owns_mouse(modes.mode, state.shift, modes.offset, self.running)
     }
 
     /// The modifiers a mouse report carries (Shift is never among them while
@@ -885,6 +918,13 @@ impl TerminalView<'_> {
                 );
                 Some(report.map(|bytes| Action::publish(ViewEvent::Write(bytes)).and_capture()))
             }
+            mouse::Event::CursorMoved { .. } if owns && state.hover_block.is_some() => {
+                // The program took the mouse while a block's header showed: it goes (the
+                // next motion is reported).
+                state.hover_block = None;
+                state.report_cell = None;
+                Some(Some(Action::publish(ViewEvent::BlockHover(None))))
+            }
             mouse::Event::CursorMoved { .. } if owns => {
                 // Motion is only reported inside the grid, once per cell.
                 let cell = cursor
@@ -916,9 +956,10 @@ impl TerminalView<'_> {
         }
     }
 
-    /// The command block whose exit marker is under a position in the canvas.
+    /// The command block whose exit marker is under a position in the canvas (negative x:
+    /// in the gutter left of the grid, where the marker is drawn).
     fn marker_under(&self, position: Point) -> Option<BlockId> {
-        if position.x < 0.0 || position.x >= marker_hit_width() || position.y < 0.0 {
+        if position.x < -marker_gutter() || position.x >= marker_hit_width() || position.y < 0.0 {
             return None;
         }
         let term = self.lock_term();
@@ -926,8 +967,35 @@ impl TerminalView<'_> {
         if row >= term.screen_lines() {
             return None;
         }
-        let plan = blocks::lock(self.blocks).plan_for(&term, None);
-        plan.marker_at(row).map(|marker| marker.block)
+        blocks::lock(self.blocks).marker_at(&term, row)
+    }
+
+    /// The command block (running or finished) whose lines contain a position in the canvas.
+    /// None while a program owns the mouse (`shift`: Shift is held): its header would cover
+    /// what the program drew and take its clicks.
+    fn block_at_position(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+        shift: bool,
+    ) -> Option<BlockId> {
+        let owned = mouse_report::program_owns_mouse(
+            *term.mode(),
+            shift,
+            term.grid().display_offset(),
+            self.running,
+        );
+        if position.y < 0.0 || owned || term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let row = (position.y / self.metrics.height).floor() as usize;
+        if row >= term.screen_lines() {
+            return None;
+        }
+        let mut blocks = blocks::lock(self.blocks);
+        blocks.sync(term);
+        let line = blocks.viewport_top(term) + row as i64;
+        blocks.block_at(line).map(|block| block.id)
     }
 
     /// The finished command block that contains a position in the canvas.
@@ -946,12 +1014,8 @@ impl TerminalView<'_> {
         blocks.finished_block_at(line).map(|block| block.id)
     }
 
-    /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
-    fn hyperlink_cell(&self, position: Point) -> Option<(usize, usize)> {
-        self.hyperlink_cell_in(&self.lock_term(), position)
-    }
-
-    fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
+    /// Screen cell (row, column) at a position in the canvas, if it is on the grid.
+    fn screen_cell(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
         let column = (position.x / self.metrics.width).floor();
         let row = (position.y / self.metrics.height).floor();
         if column < 0.0
@@ -961,17 +1025,25 @@ impl TerminalView<'_> {
         {
             return None;
         }
+        Some((row as usize, column as usize))
+    }
+
+    /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
+    fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
         let offset = term.grid().display_offset() as i32;
-        hyperlinks::has_link(term, row as i32 - offset, column as usize)
-            .then_some((row as usize, column as usize))
+        self.screen_cell(term, position)
+            .filter(|&(row, column)| hyperlinks::has_link(term, row as i32 - offset, column))
     }
 
     /// The program's link (OSC 8) under a position in the canvas.
-    fn hyperlink_under(&self, position: Point) -> Option<hyperlinks::Span> {
-        let (row, column) = self.hyperlink_cell(position)?;
-        let term = self.lock_term();
+    fn hyperlink_under_in(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+    ) -> Option<hyperlinks::Span> {
+        let (row, column) = self.hyperlink_cell_in(term, position)?;
         hyperlinks::span_at(
-            &term,
+            term,
             row as i32 - term.grid().display_offset() as i32,
             column,
         )
@@ -984,20 +1056,27 @@ impl TerminalView<'_> {
         &self,
         frame: &mut Frame,
         span: &hyperlinks::Span,
+        modes: Modes,
         pointer: Option<Point>,
         ctrl: bool,
     ) {
-        let t = theme::tokens();
-        let (offset, columns, lines) = {
-            let term = self.lock_term();
-            (
-                term.grid().display_offset() as i32,
-                term.columns(),
-                term.screen_lines() as i32,
-            )
-        };
         let thickness = theme::dim::border_width().max(1.5);
-        for (line, first, last) in span.link.rows(columns) {
+        let rows = span.link.rows(modes.columns);
+        self.underline(frame, rows, modes, thickness, theme::tokens().link_hover);
+        self.paint_pill(frame, span, pointer, ctrl);
+    }
+
+    /// Underlines the parts of a link's `rows` (see `links::Link::rows`) that are in view.
+    fn underline(
+        &self,
+        frame: &mut Frame,
+        rows: impl Iterator<Item = (i32, usize, usize)>,
+        modes: Modes,
+        thickness: f32,
+        color: iced::Color,
+    ) {
+        let (offset, lines) = (modes.offset as i32, modes.lines as i32);
+        for (line, first, last) in rows {
             let row = line + offset;
             if !(0..lines).contains(&row) {
                 continue;
@@ -1005,9 +1084,8 @@ impl TerminalView<'_> {
             let x = first as f32 * self.metrics.width;
             let width = (last - first + 1) as f32 * self.metrics.width;
             let y = (row as f32 + 1.0) * self.metrics.height - thickness - 1.0;
-            frame.fill_rectangle(Point::new(x, y), Size::new(width, thickness), t.link_hover);
+            frame.fill_rectangle(Point::new(x, y), Size::new(width, thickness), color);
         }
-        self.paint_pill(frame, span, pointer, ctrl);
     }
 
     /// The pill at the bottom edge of the pane: arrow, real target, and what to do or what
@@ -1021,8 +1099,6 @@ impl TerminalView<'_> {
     ) {
         let t = theme::tokens();
         let size = theme::dim::font_small();
-        let margin = theme::dim::scaled(6.0);
-        let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
         let (hint, tone) = match span.verdict() {
             hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => {
                 (Some(tr("Link text differs")), t.live_text)
@@ -1038,9 +1114,8 @@ impl TerminalView<'_> {
             }
             _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
         };
-        let gap = theme::dim::scaled(10.0);
-        let hint_width = hint.map_or(0.0, |hint| gap + ui_text_width(hint, size));
-        let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
+        let hint_width = pill_hint_width(hint);
+        let available = pill_room(frame, hint_width);
         if available < size * 4.0 {
             return;
         }
@@ -1056,89 +1131,29 @@ impl TerminalView<'_> {
             }
             chars = chars * 4 / 5;
         }
-        let width = ui_text_width(&target, size).min(available) + hint_width + 2.0 * pad.width;
-        let height = size * 1.3 + 2.0 * pad.height;
-        let on_left = pointer.is_none_or(|p| {
-            hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
-        });
-        let origin = Point::new(
-            if on_left {
-                margin
-            } else {
-                frame.width() - margin - width
-            },
-            frame.height() - margin - height,
-        );
-        let path = canvas::Path::rounded_rectangle(
-            origin,
-            Size::new(width, height),
-            theme::dim::radius_button().into(),
-        );
-        frame.fill(&path, t.card);
-        frame.stroke(
-            &path,
-            canvas::Stroke::default()
-                .with_color(t.line)
-                .with_width(theme::dim::border_width()),
-        );
-        let mut text = |content: String, x: f32, color: iced::Color| {
-            frame.fill_text(Text {
-                content,
-                position: Point::new(x, origin.y + height / 2.0),
-                max_width: TEXT_MAX_WIDTH,
-                color,
-                size: Pixels(size),
-                line_height: LineHeight::default(),
-                font: crate::fonts::UI_FONT,
-                align_x: Alignment::Left,
-                align_y: Vertical::Center,
-                shaping: Shaping::Advanced,
-            });
-        };
-        let text_x = origin.x + pad.width;
-        let target_width = width - 2.0 * pad.width - hint_width;
-        text(target, text_x, t.text);
-        if let Some(hint) = hint {
-            text(hint.to_string(), text_x + target_width + gap, tone);
-        }
+        let target_width = ui_text_width(&target, size).min(available);
+        let hint = hint.map(|hint| (hint, tone));
+        draw_pill(frame, target, target_width, hint, hint_width, pointer);
     }
 
-    /// Host name or address under a position in the canvas, with its quick connect target
-    /// (only with the extra on).
-    fn host_under(&self, position: Point) -> Option<(links::Link, String)> {
-        if !self.host_links {
-            return None;
-        }
-        let term = self.lock_term();
-        let (row, column) = self.cell_under(&term, position)?;
-        hostlinks::host_at(&term, row, column)
-    }
-
-    /// Row (grid coordinate) and column of the cell at a position in the canvas, if any.
-    fn cell_under(&self, term: &Term<Listener>, position: Point) -> Option<(i32, usize)> {
+    /// URL under a position in the canvas (`None` beside it), else a host name or address with
+    /// its quick connect target (only with the extra on).
+    fn link_or_host_under_in(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+    ) -> Option<(links::Link, Option<String>)> {
         let offset = term.grid().display_offset() as i32;
-        let column = (position.x / self.metrics.width).floor();
-        let row = (position.y / self.metrics.height).floor();
-        if column < 0.0
-            || row < 0.0
-            || column as usize >= term.columns()
-            || row as usize >= term.screen_lines()
-        {
-            return None;
-        }
-        Some((row as i32 - offset, column as usize))
+        let (row, column) = self.screen_cell(term, position)?;
+        hostlinks::link_or_host_at(term, row as i32 - offset, column, self.host_links)
     }
 
     /// The pill for a host under Ctrl: where the quick connect will be prefilled to.
     fn paint_host_pill(&self, frame: &mut Frame, target: &str, pointer: Option<Point>) {
-        let t = theme::tokens();
         let size = theme::dim::font_small();
-        let margin = theme::dim::scaled(6.0);
-        let pad = Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0));
         let hint = tr("Ctrl+click: quick connect");
-        let gap = theme::dim::scaled(10.0);
-        let hint_width = gap + ui_text_width(hint, size);
-        let available = frame.width() - 2.0 * (margin + pad.width) - hint_width;
+        let hint_width = pill_hint_width(Some(hint));
+        let available = pill_room(frame, hint_width);
         if available < size * 4.0 {
             return;
         }
@@ -1148,59 +1163,8 @@ impl TerminalView<'_> {
             crate::urlhost::truncate_middle(&crate::cleantext::one_line(target), chars)
         );
         let shown_width = ui_text_width(&shown, size).min(available);
-        let width = shown_width + hint_width + 2.0 * pad.width;
-        let height = size * 1.3 + 2.0 * pad.height;
-        let on_left = pointer.is_none_or(|p| {
-            hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
-        });
-        let origin = Point::new(
-            if on_left {
-                margin
-            } else {
-                frame.width() - margin - width
-            },
-            frame.height() - margin - height,
-        );
-        let path = canvas::Path::rounded_rectangle(
-            origin,
-            Size::new(width, height),
-            theme::dim::radius_button().into(),
-        );
-        frame.fill(&path, t.card);
-        frame.stroke(
-            &path,
-            canvas::Stroke::default()
-                .with_color(t.line)
-                .with_width(theme::dim::border_width()),
-        );
-        let mut text = |content: String, x: f32, color: iced::Color| {
-            frame.fill_text(Text {
-                content,
-                position: Point::new(x, origin.y + height / 2.0),
-                max_width: TEXT_MAX_WIDTH,
-                color,
-                size: Pixels(size),
-                line_height: LineHeight::default(),
-                font: crate::fonts::UI_FONT,
-                align_x: Alignment::Left,
-                align_y: Vertical::Center,
-                shaping: Shaping::Advanced,
-            });
-        };
-        let text_x = origin.x + pad.width;
-        text(shown, text_x, t.text);
-        text(
-            hint.to_string(),
-            text_x + shown_width + gap,
-            t.text_secondary,
-        );
-    }
-
-    /// URL under a position in the canvas.
-    fn link_under(&self, position: Point) -> Option<links::Link> {
-        let term = self.lock_term();
-        let (row, column) = self.cell_under(&term, position)?;
-        links::link_at(&term, row, column)
+        let hint = Some((hint, theme::tokens().text_secondary));
+        draw_pill(frame, shown, shown_width, hint, hint_width, pointer);
     }
 
     /// Grid cell and cell half for a position in the canvas.
@@ -1291,31 +1255,168 @@ fn marker_width() -> f32 {
     theme::dim::scaled(2.0)
 }
 
-/// Separators and exit markers of the command blocks. They are drawn before the cells,
-/// so text and cell backgrounds always lie above them.
+/// Room left and right of the grid, inside the pane's padding, in which the canvas draws:
+/// the exit markers left of the first column and the bookmarks right of the last, so they
+/// never cover text.
+pub(crate) fn marker_gutter() -> f32 {
+    theme::dim::scaled(8.0)
+}
+
+/// Left edge of the exit marker: in the gutter, a small gap before the first column.
+fn marker_x() -> f32 {
+    -(theme::dim::scaled(3.0) + marker_width())
+}
+
+/// The link pills' text size, margin to the pane's edges, inner padding and gap before the hint.
+fn pill_metrics() -> (f32, f32, Size, f32) {
+    (
+        theme::dim::font_small(),
+        theme::dim::scaled(6.0),
+        Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0)),
+        theme::dim::scaled(10.0),
+    )
+}
+
+/// The width a link pill's hint takes, with the gap before it (none without a hint).
+fn pill_hint_width(hint: Option<&str>) -> f32 {
+    let (size, _, _, gap) = pill_metrics();
+    hint.map_or(0.0, |hint| gap + ui_text_width(hint, size))
+}
+
+/// The room for the shown text in a link pill whose hint takes `hint_width`.
+fn pill_room(frame: &Frame, hint_width: f32) -> f32 {
+    let (_, margin, pad, _) = pill_metrics();
+    frame.width() - 2.0 * (margin + pad.width) - hint_width
+}
+
+/// A link pill at the bottom edge of the pane (at the left unless the pointer is there):
+/// `shown`, `shown_width` wide, then the hint in its tone (`hint_width` with its gap).
+fn draw_pill(
+    frame: &mut Frame,
+    shown: String,
+    shown_width: f32,
+    hint: Option<(&str, iced::Color)>,
+    hint_width: f32,
+    pointer: Option<Point>,
+) {
+    let t = theme::tokens();
+    let (size, margin, pad, gap) = pill_metrics();
+    let width = shown_width + hint_width + 2.0 * pad.width;
+    let height = size * 1.3 + 2.0 * pad.height;
+    let on_left = pointer.is_none_or(|p| {
+        hyperlinks::pill_on_left(p.x, p.y, frame.width(), frame.height(), width, height)
+    });
+    let origin = Point::new(
+        if on_left {
+            margin
+        } else {
+            frame.width() - margin - width
+        },
+        frame.height() - margin - height,
+    );
+    let path = canvas::Path::rounded_rectangle(
+        origin,
+        Size::new(width, height),
+        theme::dim::radius_button().into(),
+    );
+    frame.fill(&path, t.card);
+    frame.stroke(
+        &path,
+        canvas::Stroke::default()
+            .with_color(t.line)
+            .with_width(theme::dim::border_width()),
+    );
+    let mut text = |content: String, x: f32, color: iced::Color| {
+        frame.fill_text(Text {
+            content,
+            position: Point::new(x, origin.y + height / 2.0),
+            max_width: TEXT_MAX_WIDTH,
+            color,
+            size: Pixels(size),
+            line_height: LineHeight::default(),
+            font: crate::fonts::UI_FONT,
+            align_x: Alignment::Left,
+            align_y: Vertical::Center,
+            shaping: Shaping::Advanced,
+        });
+    };
+    let text_x = origin.x + pad.width;
+    text(shown, text_x, t.text);
+    if let Some((hint, tone)) = hint {
+        text(hint.to_string(), text_x + shown_width + gap, tone);
+    }
+}
+
+/// The pointer's position relative to the canvas when it is over the strip in which a click
+/// hits an exit marker: the gutter left of the grid and the first pixels of the grid.
+fn marker_position(bounds: Rectangle, cursor: mouse::Cursor) -> Option<Point> {
+    let gutter = marker_gutter();
+    let strip = Rectangle {
+        x: bounds.x - gutter,
+        width: gutter + marker_hit_width(),
+        ..bounds
+    };
+    cursor
+        .position_in(strip)
+        .map(|p| Point::new(p.x - gutter, p.y))
+}
+
+/// Separators and bars of the command blocks: a hairline above each prompt (dashed and
+/// lighter for a guessed block, verdigris for the selected one), a fine red bar along a
+/// failed block and a verdigris bar along the selected one; successful blocks get no bar.
+/// They are drawn before the cells, so text and cell backgrounds always lie above them.
 fn paint_block_lines(frame: &mut Frame, plan: &blocks::Plan, metrics: CellMetrics, columns: usize) {
     let t = theme::tokens();
     let width = columns as f32 * metrics.width;
     let hairline = theme::dim::border_width();
-    for &row in &plan.separators {
-        frame.fill_rectangle(
-            Point::new(0.0, row as f32 * metrics.height),
-            Size::new(width, hairline),
-            t.line,
-        );
+    let dash = theme::dim::scaled(3.0);
+    for separator in &plan.separators {
+        let y = separator.row as f32 * metrics.height;
+        let color = if separator.selected {
+            iced::Color {
+                a: 0.7,
+                ..t.verdigris
+            }
+        } else {
+            t.line
+        };
+        if separator.estimated {
+            let color = iced::Color {
+                a: color.a * 0.5,
+                ..color
+            };
+            let mut x = 0.0;
+            while x < width {
+                frame.fill_rectangle(
+                    Point::new(x, y),
+                    Size::new(dash.min(width - x), hairline),
+                    color,
+                );
+                x += dash * 2.0;
+            }
+        } else {
+            frame.fill_rectangle(Point::new(0.0, y), Size::new(width, hairline), color);
+        }
     }
     let inset = theme::dim::scaled(2.0);
     for marker in &plan.markers {
-        let base = if marker.failed {
-            t.live_text
+        let color = if marker.failed {
+            iced::Color {
+                a: 0.85,
+                ..t.live_text
+            }
+        } else if marker.selected {
+            iced::Color {
+                a: 0.7,
+                ..t.verdigris
+            }
         } else {
-            t.verdigris
+            continue;
         };
-        let color = iced::Color { a: 0.85, ..base };
         let top = marker.first_row as f32 * metrics.height + inset;
         let bottom = (marker.last_row + 1) as f32 * metrics.height - inset;
         frame.fill_rectangle(
-            Point::new(0.0, top),
+            Point::new(marker_x(), top),
             Size::new(marker_width(), (bottom - top).max(1.0)),
             color,
         );
@@ -1414,6 +1515,7 @@ fn paint_durations(
 )]
 fn paint(
     frame: &mut Frame,
+    size: Size,
     term: &Term<Listener>,
     metrics: CellMetrics,
     focused: bool,
@@ -1451,9 +1553,9 @@ fn paint(
     // canvas only paints a background a program set (OSC 11), with the same alpha.
     let alpha = theme::surface::alpha();
     if alpha >= 1.0 {
-        frame.fill_rectangle(Point::ORIGIN, frame.size(), base);
+        frame.fill_rectangle(Point::ORIGIN, size, base);
     } else if !excluded && default_bg != palette.background {
-        frame.fill_rectangle(Point::ORIGIN, frame.size(), theme::with_alpha(base, alpha));
+        frame.fill_rectangle(Point::ORIGIN, size, theme::with_alpha(base, alpha));
     }
     if !plan.is_empty() {
         paint_block_lines(frame, plan, metrics, term.columns());
@@ -2044,6 +2146,7 @@ mod tests {
             running,
             blocks: session.blocks(),
             images: session.images(),
+            bookmarks: None,
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -2056,6 +2159,7 @@ mod tests {
             flash: false,
             follow_focus: false,
             pane_zoom: false,
+            selected_block: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2276,6 +2380,7 @@ mod tests {
             running: true,
             blocks: session.blocks(),
             images: session.images(),
+            bookmarks: None,
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -2288,6 +2393,7 @@ mod tests {
             flash: false,
             follow_focus: false,
             pane_zoom: false,
+            selected_block: None,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2365,6 +2471,7 @@ mod tests {
             running,
             blocks: session.blocks(),
             images: session.images(),
+            bookmarks: None,
             palette: colors::palette(),
             prompt: None,
             live_pattern: "",
@@ -2377,6 +2484,7 @@ mod tests {
             flash: false,
             follow_focus: false,
             pane_zoom: false,
+            selected_block: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -2808,22 +2916,32 @@ mod tests {
         let pane = pane_with_block();
         let id = first_block(&pane);
         let mut state = state();
-        // The strip at the left edge, on a row of the finished block (cells are 10 x 20).
-        for y in [5.0, 30.0, 50.0] {
+        // The marker in the gutter left of the grid and the strip at the grid's left edge,
+        // on a row of the finished block (cells are 10 x 20).
+        for (x, y) in [(3.0, 5.0), (3.0, 30.0), (3.0, 50.0), (-4.0, 30.0)] {
             let result = mouse_event(
                 &pane,
                 &mut state,
                 true,
                 press(mouse::Button::Left),
-                at(3.0, y),
+                at(x, y),
             );
             let Some((Some(ViewEvent::BlockMenu { block, position }), true)) = result else {
-                panic!("y {y}: {result:?}");
+                panic!("({x}, {y}): {result:?}");
             };
             assert_eq!(block, id);
-            assert_eq!(position, Point::new(BOUNDS.x + 3.0, BOUNDS.y + y));
+            assert_eq!(position, Point::new(BOUNDS.x + x, BOUNDS.y + y));
             assert!(!state.dragging, "no selection starts");
         }
+        // Left of the gutter (the pane's border): nothing for the canvas.
+        let result = mouse_event(
+            &pane,
+            &mut state,
+            true,
+            press(mouse::Button::Left),
+            at(-marker_gutter() - 1.0, 30.0),
+        );
+        assert!(result.is_none(), "{result:?}");
         // Beside the strip, below the block (the prompt waiting) and outside the grid: the usual selection.
         for (x, y) in [(20.0, 30.0), (3.0, 70.0), (3.0, 300.0)] {
             let result = mouse_event(
@@ -2841,6 +2959,106 @@ mod tests {
                 "({x}, {y}): {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn markers_and_bookmarks_stay_in_the_gutters_beside_the_grid() {
+        for percent in [100, 150, 200] {
+            theme::dim::with_ui_scale(percent, || {
+                let gutter = marker_gutter();
+                // Inside the pane's padding, which also holds the border.
+                assert!(
+                    gutter < theme::dim::pane_padding_x() - theme::dim::border_width(),
+                    "{percent} %"
+                );
+                // The exit marker: left of the first column, a gap before it.
+                assert!(marker_x() >= -gutter, "{percent} %");
+                assert!(marker_x() + marker_width() < 0.0, "{percent} %");
+                // A bookmark bar: right of the last column, inside the gutter.
+                let (left, bar) = crate::bookmarks::bar_span(800.0);
+                assert!(left > 800.0 && left + bar <= 800.0 + gutter, "{percent} %");
+            });
+        }
+    }
+
+    #[test]
+    fn no_block_hover_while_a_program_owns_the_mouse() {
+        let pane = pane_with_block();
+        let id = first_block(&pane);
+        let mut state = state();
+        let row = at(200.0, 30.0);
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(row), row),
+            Some((Some(ViewEvent::BlockHover(Some(block))), false)) if block == id
+        ));
+        // A program in the main screen asks for mouse reports (fzf): the hover goes once,
+        // then the motion is the program's and no block is hovered.
+        blocks::tests::feed_session(&pane, "\x1b[?1003h\x1b[?1006h");
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(row), row),
+            Some((Some(ViewEvent::BlockHover(None)), false))
+        ));
+        let other = at(250.0, 45.0);
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(other), other),
+            Some((Some(ViewEvent::Write(_)), false))
+        ));
+        assert_eq!(state.hover_block, None);
+        // Nor does the header show for the selected block.
+        assert_eq!(pane.block_header(id), Some(None));
+        // With Shift the terminal's own handling is back, the block's hover too.
+        state.shift = true;
+        assert!(matches!(
+            mouse_event(&pane, &mut state, true, moved(row), row),
+            Some((Some(ViewEvent::BlockHover(Some(block))), false)) if block == id
+        ));
+    }
+
+    #[test]
+    fn moving_onto_a_block_publishes_its_hover_once() {
+        let pane = pane_with_block();
+        let id = first_block(&pane);
+        let mut state = state();
+        let hover = |state: &mut ViewState, cursor: mouse::Cursor| match mouse_event(
+            &pane,
+            state,
+            true,
+            moved(cursor),
+            cursor,
+        ) {
+            Some((Some(ViewEvent::BlockHover(block)), captured)) => {
+                assert!(!captured, "links and selections keep working");
+                Some(block)
+            }
+            _ => None,
+        };
+        // A row of the finished block (cells are 10 x 20): its hover, once.
+        assert_eq!(hover(&mut state, at(200.0, 30.0)), Some(Some(id)));
+        assert_eq!(hover(&mut state, at(250.0, 45.0)), None);
+        // Over the header, a layer above the canvas (the cursor levitates): it stays.
+        let above = mouse::Cursor::Levitating(Point::new(BOUNDS.x + 300.0, BOUNDS.y + 30.0));
+        assert_eq!(hover(&mut state, above), None);
+        assert_eq!(state.hover_block, Some(id));
+        // The prompt that waits is no block to act on; outside the pane neither.
+        assert_eq!(hover(&mut state, at(200.0, 70.0)), Some(None));
+        assert_eq!(hover(&mut state, at(200.0, 5.0)), Some(Some(id)));
+        assert_eq!(hover(&mut state, at(-50.0, 5.0)), Some(None));
+        // The pointer leaves the window.
+        assert_eq!(hover(&mut state, at(200.0, 5.0)), Some(Some(id)));
+        let left = mouse_event(
+            &pane,
+            &mut state,
+            true,
+            mouse::Event::CursorLeft,
+            at(200.0, 5.0),
+        );
+        assert!(
+            matches!(left, Some((Some(ViewEvent::BlockHover(None)), false))),
+            "{left:?}"
+        );
+        // Over a full-screen program there are no blocks.
+        blocks::tests::feed_session(&pane, "\x1b[?1049h");
+        assert_eq!(hover(&mut state, at(200.0, 30.0)), None);
     }
 
     #[test]
@@ -2945,7 +3163,7 @@ mod tests {
             Some((Some(ViewEvent::ContextMenu { block: None, .. }), true))
         ));
         assert!(blocks::lock(pane.blocks())
-            .plan_for(&pane.term.lock(), None)
+            .plan_for(&pane.term.lock(), None, None)
             .is_empty());
     }
 

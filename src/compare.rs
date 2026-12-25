@@ -82,26 +82,18 @@ impl Own {
             if lower.is_empty() || lower.chars().any(|c| c.is_whitespace() || c.is_control()) {
                 continue;
             }
-            let host = match lower.rsplit_once('@') {
-                Some((_, host)) => {
-                    names.push(lower.clone());
-                    host
-                }
-                None => lower.as_str(),
-            };
-            let host = host
-                .strip_prefix('[')
-                .and_then(|inner| inner.strip_suffix(']'))
-                .unwrap_or(host);
-            let host = host.strip_suffix('.').unwrap_or(host);
+            if lower.contains('@') {
+                names.push(lower.clone());
+            }
+            let host = crate::hosts::comparable_host(&lower);
             if host.parse::<IpAddr>().is_ok() {
-                ips.push(host.to_owned());
+                ips.push(host);
                 continue;
             }
-            names.push(host.to_owned());
             if let Some((first, _)) = host.split_once('.') {
                 names.push(first.to_owned());
             }
+            names.push(host);
         }
         names.retain(|name| name.chars().count() >= 2);
         names.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
@@ -1140,25 +1132,22 @@ pub fn report_text(outcome: &Outcome, hosts_only: bool) -> String {
         if hosts_only {
             continue;
         }
-        if group.excerpt.is_empty() {
-            out += "    ";
-            out.push_str(tr("No output"));
-            out.push('\n');
-        }
-        for line in &group.excerpt {
-            out += "    ";
+        let indent = |out: &mut String, line: &str| {
+            *out += "    ";
             out.push_str(line);
             out.push('\n');
+        };
+        if group.excerpt.is_empty() {
+            indent(&mut out, tr("No output"));
+        }
+        for line in &group.excerpt {
+            indent(&mut out, line);
         }
         if let Some(more) = more_lines(group) {
-            out += "    ";
-            out.push_str(&more);
-            out.push('\n');
+            indent(&mut out, &more);
         }
         if group.truncated {
-            out += "    ";
-            out.push_str(tr("Output cut: only its start is compared"));
-            out.push('\n');
+            indent(&mut out, tr("Output cut: only its start is compared"));
         }
     }
     if !outcome.special.is_empty() {
@@ -1192,7 +1181,7 @@ fn counts(outcome: &Outcome, markdown: bool) -> String {
 }
 
 /// Markdown's special characters in a label get a backslash.
-pub fn escape_markdown(text: &str) -> String {
+fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(
@@ -1223,17 +1212,21 @@ fn escape_line_start(line: &str) -> String {
 /// Inline code that no backtick in `text` can end early: the fence is one backtick longer
 /// than the longest run inside.
 fn inline_code(text: &str) -> String {
-    let (mut longest, mut run) = (0, 0);
-    for c in text.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    let fence = "`".repeat(longest + 1);
+    let fence = "`".repeat(crate::copyfmt::longest_backtick_run(text) + 1);
     if text.starts_with('`') || text.ends_with('`') {
         format!("{fence} {text} {fence}")
     } else {
         format!("{fence}{text}{fence}")
     }
+}
+
+/// The members' labels for Markdown: plain, escaped, separated by commas.
+fn md_hosts(members: &[Member]) -> String {
+    members
+        .iter()
+        .map(|member| escape_markdown(&plain(&member.label)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The result as Markdown (headings in the UI language). `hosts_only` leaves out the output
@@ -1273,12 +1266,7 @@ pub fn report_markdown(outcome: &Outcome, hosts_only: bool) -> String {
     out.push_str(&format!("- {}\n", counts(outcome, true)));
     for group in &outcome.groups {
         out.push_str(&format!("\n### {}\n", group_heading(group)));
-        let hosts: Vec<String> = group
-            .members
-            .iter()
-            .map(|member| escape_markdown(&plain(&member.label)))
-            .collect();
-        out.push_str(&escape_line_start(&hosts.join(", ")));
+        out.push_str(&escape_line_start(&md_hosts(&group.members)));
         out.push('\n');
         if hosts_only {
             continue;
@@ -1312,14 +1300,10 @@ pub fn report_markdown(outcome: &Outcome, hosts_only: bool) -> String {
         out.push('\n');
     }
     for (kind, members) in &outcome.special {
-        let hosts: Vec<String> = members
-            .iter()
-            .map(|member| escape_markdown(&plain(&member.label)))
-            .collect();
         out.push_str(&format!(
             "- **{}:** {}\n",
             special_heading(*kind),
-            hosts.join(", ")
+            md_hosts(members)
         ));
     }
     out

@@ -29,6 +29,12 @@
 /// Longest sequence body (after `ESC ] 133 ;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 96;
 
+/// Longest OSC string (bytes after `ESC ]`) the terminal gets; the reader drops the rest up to
+/// its end (see `tap.rs`). The core's parser keeps every byte of an OSC string until it ends,
+/// so a string that never ends would otherwise use memory without limit. Nothing the core does
+/// with an OSC string needs more (titles, colours, links).
+pub const MAX_OSC: usize = 16 * 1024;
+
 /// The largest exit code that is recorded (shells report 0..=255).
 pub const MAX_EXIT: i32 = 255;
 
@@ -59,14 +65,15 @@ enum State {
     Ground,
     /// After ESC.
     Esc,
-    /// After `ESC ]`: this many bytes of `133;` matched.
-    Prefix(u8),
-    /// After `ESC ]`: this many bytes of `9;4;` matched.
-    ProgressPrefix(u8),
+    /// After `ESC ]`: this many bytes of `133;` (or, with `progress`, of `9;4;`) matched.
+    Prefix { matched: u8, progress: bool },
     /// Inside the body of an OSC 133 sequence.
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
     BodyEsc,
+    /// Inside another OSC string: this many bytes of it so far (at most [`MAX_OSC`]; the
+    /// bytes past it are dropped, see [`Scanner::dropped`]).
+    Osc { len: usize },
     /// After `ESC [`: a control sequence (only synchronized updates matter).
     Csi(Csi),
     /// After `ESC _` (an APC string; `G` makes it a kitty graphics command).
@@ -91,6 +98,13 @@ const PROGRESS_PREFIX: &[u8; 4] = b"9;4;";
 
 /// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
 const SYNC_PREFIX: &[u8; 5] = b"?2026";
+
+/// Control characters the core's parser carries out (or ignores, for DEL and bytes past
+/// ASCII) without leaving the sequence it is in: everything below 0x20 except CAN, SUB and
+/// ESC, plus 0x7f..=0xff.
+const fn is_executed_or_ignored(byte: u8) -> bool {
+    matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff)
+}
 
 /// What the bytes of a control sequence so far say about a synchronized update, read the
 /// way the core's parser (vte) reads them.
@@ -136,7 +150,7 @@ impl Csi {
             0x18 | 0x1a => return Err(CsiEnd::Cancelled),
             // Control characters are carried out without ending the sequence; DEL and bytes
             // past ASCII are ignored.
-            0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
+            _ if is_executed_or_ignored(byte) => {}
             b'0'..=b'9' => {
                 self.value = self
                     .value
@@ -160,7 +174,7 @@ impl Csi {
             // Intermediates, or a private marker after the start: not a plain private mode.
             _ => self.private = false,
         }
-        if !matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff) {
+        if !is_executed_or_ignored(byte) {
             self.started = true;
         }
         self.exact = exact;
@@ -197,6 +211,12 @@ pub struct Scanner {
     body_progress: bool,
     /// The last progress report since `take_progress` was called.
     progress: Option<crate::progress::Update>,
+    /// The image command found by the last `scan_found` was a Sixel image ended by a bare
+    /// ESC (not `ESC \`): its cut lies after that ESC, which already began the next escape
+    /// sequence.
+    cut_after_esc: bool,
+    /// The bytes of the last `scan_found` the terminal must not get (see `dropped`).
+    dropped: Vec<std::ops::Range<usize>>,
 }
 
 impl Default for Scanner {
@@ -209,6 +229,8 @@ impl Default for Scanner {
             sync_begun: false,
             body_progress: false,
             progress: None,
+            cut_after_esc: false,
+            dropped: Vec::new(),
         }
     }
 }
@@ -257,6 +279,20 @@ impl Scanner {
         }
     }
 
+    /// Whether the image command found by the last [`Scanner::scan_found`] ends with a bare
+    /// ESC that begins the next escape sequence (a Sixel image without `ESC \`). Nothing may
+    /// be inserted at such a cut: the core's parser is inside that escape sequence there.
+    pub fn cut_after_esc(&self) -> bool {
+        self.cut_after_esc
+    }
+
+    /// The ranges of the bytes given to the last [`Scanner::scan_found`] (before its cut) that
+    /// must not reach the terminal: the part of an OSC string past [`MAX_OSC`]. The reader
+    /// leaves them out (see `tap.rs`); the core then ends the string at its terminator as usual.
+    pub fn dropped(&self) -> &[std::ops::Range<usize>] {
+        &self.dropped
+    }
+
     /// The last progress report scanned since the last call (see `progress.rs`).
     pub fn take_progress(&mut self) -> Option<crate::progress::Update> {
         self.progress.take()
@@ -293,6 +329,8 @@ impl Scanner {
 
     /// Like `scan`, for marks and finished image commands.
     pub fn scan_found(&mut self, bytes: &[u8]) -> Option<(usize, Found)> {
+        self.cut_after_esc = false;
+        self.dropped.clear();
         let mut i = 0;
         while i < bytes.len() {
             match self.state {
@@ -343,21 +381,52 @@ impl Scanner {
                     }
                     continue;
                 }
+                State::Osc { len } => {
+                    // The core ends an OSC string at BEL, CAN, SUB or ESC; everything else is
+                    // kept (or ignored), up to the limit.
+                    let rest = &bytes[i..];
+                    let end = rest
+                        .iter()
+                        .position(|&b| matches!(b, 0x07 | 0x18 | 0x1a | 0x1b))
+                        .unwrap_or(rest.len());
+                    let kept = end.min(MAX_OSC.saturating_sub(len));
+                    if kept < end {
+                        self.dropped.push(i + kept..i + end);
+                    }
+                    i += end;
+                    let Some(&byte) = bytes.get(i) else {
+                        self.state = State::Osc { len: len + kept };
+                        return None;
+                    };
+                    i += 1;
+                    self.state = if byte == 0x1b {
+                        State::Esc
+                    } else {
+                        State::Ground
+                    };
+                    continue;
+                }
                 _ => {}
             }
             let byte = bytes[i];
             i += 1;
             match self.state {
-                State::Ground | State::Apc | State::Sixel => unreachable!("handled above"),
+                State::Ground | State::Apc | State::Sixel | State::Osc { .. } => {
+                    unreachable!("handled above")
+                }
                 State::Esc => {
                     self.state = match byte {
-                        b']' => State::Prefix(0),
+                        b']' => State::Prefix {
+                            matched: 0,
+                            progress: false,
+                        },
                         b'[' => State::Csi(Csi::new()),
                         b'_' => State::ApcFirst,
                         b'P' => State::DcsParams,
                         // The core's parser stays in the escape for these (and executes the
                         // control characters).
-                        0x1b | 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::Esc,
+                        0x1b => State::Esc,
+                        _ if is_executed_or_ignored(byte) => State::Esc,
                         _ => State::Ground,
                     }
                 }
@@ -387,7 +456,7 @@ impl Scanner {
                         b'0'..=b'9' | b';' => State::DcsParams,
                         b'q' if self.images.sixel_start() => State::Sixel,
                         // Ignored by the core's parser here.
-                        0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => State::DcsParams,
+                        _ if is_executed_or_ignored(byte) => State::DcsParams,
                         0x1b => State::Esc,
                         // Another DCS string (with intermediates, such as DECRQSS and
                         // XTGETTCAP), or Sixel while images are off: skipped up to the next ESC.
@@ -402,6 +471,7 @@ impl Scanner {
                     } else {
                         self.state = State::Esc;
                         i -= 1;
+                        self.cut_after_esc = cut.is_some();
                     }
                     if let Some(cut) = cut {
                         return Some((i, Found::Graphics(cut)));
@@ -432,36 +502,26 @@ impl Scanner {
                         }
                     }
                 }
-                State::Prefix(matched) => {
-                    self.state = if byte == PREFIX[usize::from(matched)] {
-                        if usize::from(matched) + 1 == PREFIX.len() {
+                State::Prefix { matched, progress } => {
+                    let pattern = if progress { PROGRESS_PREFIX } else { PREFIX };
+                    self.state = if byte == pattern[usize::from(matched)] {
+                        if usize::from(matched) + 1 == pattern.len() {
                             self.body.clear();
-                            self.body_progress = false;
+                            self.body_progress = progress;
                             State::Body
                         } else {
-                            State::Prefix(matched + 1)
+                            State::Prefix {
+                                matched: matched + 1,
+                                progress,
+                            }
                         }
-                    } else if matched == 0 && byte == PROGRESS_PREFIX[0] {
-                        State::ProgressPrefix(1)
-                    } else if byte == 0x1b {
-                        State::Esc
-                    } else {
-                        State::Ground
-                    }
-                }
-                State::ProgressPrefix(matched) => {
-                    self.state = if byte == PROGRESS_PREFIX[usize::from(matched)] {
-                        if usize::from(matched) + 1 == PROGRESS_PREFIX.len() {
-                            self.body.clear();
-                            self.body_progress = true;
-                            State::Body
-                        } else {
-                            State::ProgressPrefix(matched + 1)
+                    } else if !progress && matched == 0 && byte == PROGRESS_PREFIX[0] {
+                        State::Prefix {
+                            matched: 1,
+                            progress: true,
                         }
-                    } else if byte == 0x1b {
-                        State::Esc
                     } else {
-                        State::Ground
+                        other_osc(byte, usize::from(matched) + 1)
                     }
                 }
                 State::Body => match byte {
@@ -474,7 +534,7 @@ impl Scanner {
                     0x1b => self.state = State::BodyEsc,
                     // Printable ASCII only; anything else (or too much) is no mark.
                     0x20..=0x7e if self.body.len() < self.body_limit() => self.body.push(byte),
-                    _ => self.state = State::Ground,
+                    _ => self.state = other_osc(byte, PREFIX.len() + self.body.len() + 1),
                 },
                 State::BodyEsc => {
                     if byte == b'\\' {
@@ -491,6 +551,16 @@ impl Scanner {
             }
         }
         None
+    }
+}
+
+/// The state after `byte` in an OSC string that is no mark or progress report, with `len`
+/// bytes of the string so far (`byte` included): its end, or the rest of it.
+fn other_osc(byte: u8, len: usize) -> State {
+    match byte {
+        0x1b => State::Esc,
+        0x07 | 0x18 | 0x1a => State::Ground,
+        _ => State::Osc { len },
     }
 }
 
@@ -859,6 +929,64 @@ mod tests {
         b"\x1b]133;\x1b\x1b]133;A\x1b\\",
         b"\x1b]\x1b]133;B\x07\x1b]133;D;=1\x07\x1b]133",
     ];
+
+    #[test]
+    fn an_osc_string_keeps_at_most_the_limit() {
+        // `ESC ] 0 ;` and then more than the limit, a BEL and a mark.
+        let mut stream = b"\x1b]0;".to_vec();
+        stream.resize(stream.len() + MAX_OSC + 100, b'a');
+        stream.extend_from_slice(b"\x07\x1b]133;A\x07");
+        let bel = stream.len() - 9;
+        assert_eq!(stream[bel], 0x07);
+        // In one piece: the string (from index 2) keeps MAX_OSC bytes, up to its BEL.
+        let mut scanner = Scanner::new();
+        assert_eq!(
+            scanner.scan_found(&stream),
+            Some((stream.len(), Found::Mark(Mark::PromptStart)))
+        );
+        assert_eq!(scanner.dropped().len(), 1);
+        assert_eq!(scanner.dropped()[0], 2 + MAX_OSC..bel);
+        // In pieces of any size the same bytes are dropped.
+        for size in [1, 7, 1000, MAX_OSC] {
+            let mut scanner = Scanner::new();
+            let mut dropped = Vec::new();
+            let mut marks = Vec::new();
+            for (index, piece) in stream.chunks(size).enumerate() {
+                let mut offset = 0;
+                loop {
+                    let found = scanner.scan_found(&piece[offset..]);
+                    let base = index * size + offset;
+                    dropped.extend(
+                        scanner
+                            .dropped()
+                            .iter()
+                            .flat_map(|range| range.start + base..range.end + base),
+                    );
+                    let Some((end, found)) = found else { break };
+                    marks.push(found);
+                    offset += end;
+                }
+            }
+            assert_eq!(
+                dropped,
+                (2 + MAX_OSC..bel).collect::<Vec<_>>(),
+                "size {size}"
+            );
+            assert_eq!(marks, [Found::Mark(Mark::PromptStart)], "size {size}");
+        }
+        // Each string counts on its own, and a short one loses nothing; ESC, CAN and SUB end
+        // a string like BEL.
+        let ends: [&[u8]; 4] = [b"\x07", b"\x1b\\", b"\x18", b"\x1a"];
+        for end in ends {
+            let mut scanner = Scanner::new();
+            let mut stream = b"\x1b]2;".to_vec();
+            stream.resize(MAX_OSC + 2, b'b');
+            stream.extend_from_slice(end);
+            stream.extend_from_slice(b"\x1b]8;;https://example.org/\x1b\\");
+            assert_eq!(scanner.scan_found(&stream), None);
+            assert!(scanner.dropped().is_empty(), "{end:?}");
+        }
+    }
 
     #[test]
     fn fuzz_inputs_scan_the_same_in_any_two_pieces() {

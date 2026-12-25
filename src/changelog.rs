@@ -112,11 +112,7 @@ fn bullet(trimmed: &str) -> Option<&str> {
 
 /// Parses the changelog text. Never panics; unreadable parts are left out.
 pub fn parse(text: &str) -> Vec<Release> {
-    let mut end = text.len().min(MAX_INPUT_BYTES);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    let text = &text[..end];
+    let text = crate::cleantext::cut_bytes(text, MAX_INPUT_BYTES);
 
     let mut releases: Vec<Release> = Vec::new();
     // Whether lines belong to the last release (false below a skipped heading).
@@ -222,21 +218,26 @@ pub fn entries_since_in(
         return Vec::new();
     };
     let last_seen = last_seen.and_then(core_version);
+    newest_first(releases, |version| match last_seen {
+        Some(seen) => version > seen && version <= current,
+        None => version == current,
+    })
+    .into_iter()
+    .cloned()
+    .collect()
+}
+
+/// The releases with entries whose version passes `keep`, newest first, one per version.
+fn newest_first(releases: &[Release], keep: impl Fn((u64, u64, u64)) -> bool) -> Vec<&Release> {
     let mut found: Vec<((u64, u64, u64), &Release)> = releases
         .iter()
         .filter(|release| release.item_count() > 0)
         .filter_map(|release| core_version(&release.version).map(|version| (version, release)))
-        .filter(|(version, _)| match last_seen {
-            Some(seen) => *version > seen && *version <= current,
-            None => *version == current,
-        })
+        .filter(|(version, _)| keep(*version))
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
     found.dedup_by(|a, b| a.0 == b.0);
-    found
-        .into_iter()
-        .map(|(_, release)| release.clone())
-        .collect()
+    found.into_iter().map(|(_, release)| release).collect()
 }
 
 /// [`entries_since_in`] for the built-in changelog (the program itself passes the
@@ -252,18 +253,10 @@ pub fn latest_in(releases: &[Release], current: &str, count: usize) -> Vec<Relea
     let Some(current) = core_version(current) else {
         return Vec::new();
     };
-    let mut found: Vec<((u64, u64, u64), &Release)> = releases
-        .iter()
-        .filter(|release| release.item_count() > 0)
-        .filter_map(|release| core_version(&release.version).map(|version| (version, release)))
-        .filter(|(version, _)| *version <= current)
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    found.dedup_by(|a, b| a.0 == b.0);
-    found
+    newest_first(releases, |version| version <= current)
         .into_iter()
         .take(count)
-        .map(|(_, release)| release.clone())
+        .cloned()
         .collect()
 }
 

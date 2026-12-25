@@ -18,13 +18,13 @@ use iced::widget::{column, container, row, space, text, text_editor};
 use iced::{Element, Length, Subscription};
 
 use crate::config::Settings;
-use crate::focus::{self, Spec};
+use crate::focus;
 use crate::i18n::{fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, error_hint, field, list_row, list_row_stop, muted, page, section, setting, switch,
-    SaveTimer,
+    after_remove, button_of, clamp_selected, confirm_row, error_hint, field, list_row,
+    list_row_stop, muted, note_hint, page, section, setting, switch, text_area, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::snippet_scope::{self, Scope, Target};
@@ -93,6 +93,10 @@ pub struct PaneContext {
 pub struct State {
     /// The snippet being edited: an index into the list.
     pub selected: Option<usize>,
+    /// The name of that snippet as the fields were filled (names are unique). Pending edits
+    /// are applied to the snippet of this name, not to whatever sits at `selected` after the
+    /// file was reloaded from outside.
+    editing: Option<String>,
     pub name: String,
     pub description: String,
     pub text: text_editor::Content,
@@ -114,6 +118,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             selected: None,
+            editing: None,
             name: String::new(),
             description: String::new(),
             text: text_editor::Content::new(),
@@ -130,11 +135,7 @@ impl State {
 
     /// The page is shown: select the first snippet and fill the fields.
     pub fn open(&mut self, settings: &Settings) {
-        self.selected = if settings.snippets.list.is_empty() {
-            None
-        } else {
-            Some(0)
-        };
+        self.selected = (!settings.snippets.list.is_empty()).then_some(0);
         self.load(settings);
     }
 
@@ -143,8 +144,9 @@ impl State {
         let snippet = self
             .selected
             .and_then(|index| settings.snippets.list.get(index))
-            .cloned()
-            .unwrap_or_default();
+            .cloned();
+        self.editing = snippet.as_ref().map(|snippet| snippet.name.clone());
+        let snippet = snippet.unwrap_or_default();
         self.name = snippet.name;
         self.description = snippet.description;
         self.text = text_editor::Content::with_text(&snippet.text);
@@ -156,18 +158,31 @@ impl State {
         self.confirm_delete = false;
     }
 
-    /// The snippets file changed from outside: show it unless the user is typing.
+    /// The snippets file changed from outside: show it unless the user is typing. While an
+    /// edit waits, the selection follows the edited snippet to its new place; if that snippet
+    /// is gone, the edit is dropped.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         if self.save.pending() {
-            return;
+            match self.position(settings) {
+                Some(index) => {
+                    self.selected = Some(index);
+                    return;
+                }
+                None => self.save.clear(),
+            }
         }
-        if self
-            .selected
-            .is_some_and(|index| index >= settings.snippets.list.len())
-        {
-            self.selected = settings.snippets.list.len().checked_sub(1);
-        }
+        self.selected = clamp_selected(self.selected, settings.snippets.list.len());
         self.load(settings);
+    }
+
+    /// Where the edited snippet is in `settings`.
+    fn position(&self, settings: &Settings) -> Option<usize> {
+        let name = self.editing.as_deref()?;
+        settings
+            .snippets
+            .list
+            .iter()
+            .position(|snippet| snippet.name == name)
     }
 
     /// The settings with the pending text edits, if there are any (and they change something).
@@ -177,9 +192,8 @@ impl State {
             return None;
         }
         let edited = std::mem::take(&mut self.edited);
-        let index = self
-            .selected
-            .filter(|index| *index < current.snippets.list.len())?;
+        let index = self.position(current)?;
+        self.selected = Some(index);
         let mut settings = current.clone();
         let list = &mut settings.snippets;
         if edited.name {
@@ -212,6 +226,8 @@ impl State {
                 snippet.scope.profiles = items;
             }
         }
+        // A rename was applied: later edits belong to the new name.
+        self.editing = Some(snippet.name.clone());
         (settings != *current).then_some(settings)
     }
 
@@ -290,12 +306,7 @@ impl State {
                 if let Some(index) = self.selected.filter(|_| self.confirm_delete) {
                     settings.snippets.remove(index);
                     // The snippet that moved up takes its place, else the one before.
-                    let left = settings.snippets.list.len();
-                    self.selected = if left == 0 {
-                        None
-                    } else {
-                        Some(index.min(left - 1))
-                    };
+                    self.selected = after_remove(index, settings.snippets.list.len());
                 }
                 self.load(&settings);
                 (settings != *current).then_some(settings)
@@ -504,9 +515,10 @@ fn scope_section<'a>(
         switch(snippet.scope.local, move |on| Change::SnippetLocal(index, on)),
     ));
     let t = theme::tokens();
-    if state.typed_scope(&snippet.scope).is_everywhere() {
+    let typed = state.typed_scope(&snippet.scope);
+    if typed.is_everywhere() {
         rows.push(muted(tr("Offered in every pane.").to_owned()));
-    } else if let (Some(context), Some(fits)) = (&state.context, fits_current(state, snippet)) {
+    } else if let (Some(context), Some(fits)) = (&state.context, fits_current(state, &typed)) {
         let (template, color) = if fits {
             (
                 tr("Matches the current pane ({pane}): yes"),
@@ -526,21 +538,17 @@ fn scope_section<'a>(
     section(Some(tr("Show in")), rows)
 }
 
-/// Whether the scope as typed fits the focused pane (`None`: everywhere, or no pane known).
-fn fits_current(state: &State, snippet: &snippets::Snippet) -> Option<bool> {
-    let scope = state.typed_scope(&snippet.scope);
+/// Whether the scope as typed (`typed`, see `State::typed_scope`) fits the focused pane
+/// (`None`: everywhere, or no pane known).
+fn fits_current(state: &State, typed: &Scope) -> Option<bool> {
     let context = state.context.as_ref()?;
-    (!scope.is_everywhere())
-        .then(|| snippet_scope::matches(&scope, &context.target, &context.lists))
+    (!typed.is_everywhere()).then(|| snippet_scope::matches(typed, &context.target, &context.lists))
 }
 
 /// "Unknown names: a, b" (shortened).
 fn unknown_names<'a>(names: &[String], template: &str) -> Element<'a, Message> {
     let names = crate::palette_entries::plain(&names.join(", "));
-    overlay::hint_colored(
-        fill(template, &[("names", &names)]),
-        theme::tokens().copper_text,
-    )
+    note_hint(fill(template, &[("names", &names)]))
 }
 
 /// The hint of a list row: the description or first line, and the scope if there is one.
@@ -575,6 +583,7 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
                 group,
                 msg(Msg::Select(index)),
                 snippet.name.clone(),
+                None,
                 row_hint(snippet),
                 state.selected == Some(index),
             )
@@ -585,14 +594,12 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
     let selected = state.selected.filter(|index| *index < snippets.list.len());
     let can_add = snippets.list.len() < snippets::MAX_SNIPPETS;
     let delete: Element<'a, Message> = if state.confirm_delete {
-        row![
-            text(tr("Delete this snippet?")).size(dim::font_ui()),
-            action_button("Cancel", Some(Msg::DeleteCancel), ButtonKind::Secondary),
-            action_button("Delete", Some(Msg::DeleteConfirm), ButtonKind::Danger),
-        ]
-        .spacing(dim::space_m())
-        .align_y(iced::Alignment::Center)
-        .into()
+        confirm_row(
+            tr("Delete this snippet?"),
+            msg(Msg::DeleteCancel),
+            tr("Delete"),
+            msg(Msg::DeleteConfirm),
+        )
     } else {
         action_button("Delete", selected.map(|_| Msg::Delete), ButtonKind::Danger)
     };
@@ -628,9 +635,8 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
     let hint = muted(
         tr("Snippets are inserted from the command palette (Ctrl+Shift+P) or the context menu; they go through the same checks as pasted text.").to_owned(),
     );
-    let secrets = overlay::hint_colored(
+    let secrets = note_hint(
         tr("Do not put secrets (passwords, tokens) into snippets — they are stored in plain text in snippets.toml.").to_owned(),
-        theme::tokens().copper_text,
     );
     section(
         Some(tr("Snippets")),
@@ -680,28 +686,24 @@ fn editor_section<'a>(
     ));
 
     // The text, with the placeholders it holds.
-    let cleaned = snippets::clean_text(&state.text.text());
+    let typed = state.text.text();
+    let cleaned = snippets::clean_text(&typed);
     let found = snippets::placeholders(&cleaned);
     let mut text_column = column![
         text(tr("Text")).size(dim::font_ui()),
         muted(tr("Use {{name}} for a value that is asked for before inserting. The text may have several lines.").to_owned()),
-        focus::control(
-            text_editor(&state.text)
-                .id("snippet-text")
-                .placeholder("ls -la {{folder}}")
-                .on_action(|action| msg(Msg::Text(action)))
-                .size(dim::font_ui())
-                .padding(dim::space_m() + dim::space_xxs())
-                .height(Length::Fixed(dim::scaled(TEXT_HEIGHT)))
-                .style(overlay::editor_style(dim::radius_button_large())),
-            Spec::text("snippet-text".into()),
-            dim::radius_button_large(),
+        text_area(
+            "snippet-text",
+            &state.text,
+            Some("ls -la {{folder}}"),
+            TEXT_HEIGHT,
+            |action| msg(Msg::Text(action)),
         ),
     ]
     .spacing(dim::space_s());
     if let Err(problem) = snippets::check_text(&cleaned) {
         text_column = text_column.push(error_hint(problem.message().to_owned()));
-        if state.save.pending() || state.text.text() != snippet.text {
+        if state.save.pending() || typed != snippet.text {
             text_column = text_column.push(muted(
                 tr("The text is applied once it is valid.").to_owned(),
             ));
@@ -885,17 +887,25 @@ mod tests {
         // Meanwhile the snippet's text was changed elsewhere (the file was edited by hand).
         let mut changed = settings.clone();
         changed.snippets.list[0].text = "echo from the file".into();
-        changed.snippets.list[0].name = "Renamed outside".into();
+        changed.snippets.list[0].enter = true;
         let flushed = state.flush(&changed).unwrap();
         assert_eq!(flushed.snippets.list[0].description, "typed");
         assert_eq!(
             flushed.snippets.list[0].text, "echo from the file",
             "the text was not edited: not touched"
         );
-        assert_eq!(
-            flushed.snippets.list[0].name, "Renamed outside",
-            "the name was not edited: not touched"
+        assert_eq!(flushed.snippets.list[0].name, "Work");
+        assert!(
+            flushed.snippets.list[0].enter,
+            "the switch was not edited: not touched"
         );
+        // Renamed outside meanwhile: the edit can no longer be told to belong to it (the
+        // entry at the old place may be another snippet now), so it is dropped, never
+        // written over another snippet.
+        let _ = state.update(Msg::Description("typed again".into()), &flushed);
+        let mut renamed = flushed.clone();
+        renamed.snippets.list[0].name = "Renamed outside".into();
+        assert_eq!(state.flush(&renamed), None);
     }
 
     #[test]
@@ -946,9 +956,17 @@ mod tests {
         let settings = settings_with(&["Work"]);
         state.open(&settings);
         let snippet = settings.snippets.list[0].clone();
-        assert_eq!(fits_current(&state, &snippet), None, "everywhere");
+        assert_eq!(
+            fits_current(&state, &state.typed_scope(&snippet.scope)),
+            None,
+            "everywhere"
+        );
         let _ = state.update(Msg::Hosts("web-*".into()), &settings);
-        assert_eq!(fits_current(&state, &snippet), None, "no pane known");
+        assert_eq!(
+            fits_current(&state, &state.typed_scope(&snippet.scope)),
+            None,
+            "no pane known"
+        );
         let mut target = Target::default();
         target.add_host("web-01");
         state.context = Some(PaneContext {
@@ -957,15 +975,18 @@ mod tests {
             lists: Vec::new(),
         });
         assert_eq!(
-            fits_current(&state, &snippet),
+            fits_current(&state, &state.typed_scope(&snippet.scope)),
             Some(true),
             "as typed, before saving"
         );
         let _ = state.update(Msg::Hosts("db-*".into()), &settings);
-        assert_eq!(fits_current(&state, &snippet), Some(false));
+        assert_eq!(
+            fits_current(&state, &state.typed_scope(&snippet.scope)),
+            Some(false)
+        );
         let _ = state.update(Msg::Hosts("db 1".into()), &settings);
         assert_eq!(
-            fits_current(&state, &snippet),
+            fits_current(&state, &state.typed_scope(&snippet.scope)),
             None,
             "a bad field counts as saved (empty)"
         );
@@ -1038,6 +1059,46 @@ mod tests {
         shorter.snippets.list.clear();
         state.settings_reloaded(&shorter);
         assert_eq!(state.selected, None);
+    }
+
+    /// The file is reloaded from outside while an edit waits: the edit still goes to the
+    /// snippet it was typed for, never to the one that now sits at the old position; if that
+    /// snippet is gone, the edit is dropped.
+    #[test]
+    fn a_pending_edit_follows_its_snippet_through_a_reload() {
+        let mut state = State::new();
+        let settings = settings_with(&["A", "B", "C"]);
+        state.open(&settings);
+        let _ = state.update(Msg::Select(1), &settings);
+        let _ = state.update(Msg::Description("for B".into()), &settings);
+        let _ = state.update(Msg::Name("B2".into()), &settings);
+        // A was removed outside.
+        let shorter = settings_with(&["B", "C"]);
+        state.settings_reloaded(&shorter);
+        assert_eq!(state.selected, Some(0));
+        assert_eq!(state.description, "for B", "the typed text stays");
+        let saved = state.flush(&shorter).expect("the edit is applied");
+        assert_eq!(saved.snippets.list[0].name, "B2");
+        assert_eq!(saved.snippets.list[0].description, "for B");
+        assert_eq!(
+            saved.snippets.list[1], shorter.snippets.list[1],
+            "C untouched"
+        );
+        // After the rename, later edits belong to the new name.
+        let _ = state.update(Msg::Description("again".into()), &saved);
+        let again = state.flush(&saved).expect("applied to B2");
+        assert_eq!(again.snippets.list[0].description, "again");
+
+        // The edited snippet is gone: the edit is dropped and C keeps its text.
+        let mut state = State::new();
+        state.open(&settings);
+        let _ = state.update(Msg::Select(1), &settings);
+        let _ = state.update(Msg::Description("for B".into()), &settings);
+        let without_b = settings_with(&["A", "C"]);
+        state.settings_reloaded(&without_b);
+        assert_eq!(state.selected, Some(1));
+        assert_eq!(state.description, "", "C is shown as it is");
+        assert_eq!(state.flush(&without_b), None);
     }
 
     fn state() -> UiState {

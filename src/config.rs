@@ -751,11 +751,12 @@ impl Settings {
     }
 }
 
-/// Limits a font size to the allowed range (NaN and infinity give the default).
+/// Limits a background opacity (percent) to the allowed range.
 pub fn clamp_opacity(percent: u32) -> u32 {
     percent.clamp(MIN_OPACITY, MAX_OPACITY)
 }
 
+/// Limits a font size to the allowed range (NaN and infinity give the default).
 pub fn clamp_font_size(size: f32) -> f32 {
     if size.is_finite() {
         size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
@@ -1188,33 +1189,10 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
     let mut section = String::new();
     // Unknown sections are reported once; their content is skipped.
     let mut skipping = false;
-    let lines: Vec<&str> = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
-        .collect();
-    let mut index = 0;
-    while index < lines.len() {
-        let number = index + 1;
-        let header_like = is_header_line(lines[index]);
-        let line = parse_line(lines[index]);
-        index += 1;
-        let line = match line {
-            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
-                Ok((items, used)) => {
-                    index += used;
-                    Some(Line::Pair(key, Value::Array(items)))
-                }
-                Err(skip) => {
-                    index += skip;
-                    None
-                }
-            },
-            other => other,
-        };
+    each_line(text, |number, line, taken| {
         match line {
             None => {
-                if header_like {
+                if is_header_line(taken[0]) {
                     // A header that is not understood (like `[hosts.extra]`): its keys are skipped, not
                     // applied to the section before it.
                     reader.finish_profile();
@@ -1277,7 +1255,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                 }
             }
         }
-    }
+    });
     reader.finish_profile();
     reader.check_default_profile();
     Parsed {
@@ -1288,6 +1266,37 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
         syntax_errors: reader.syntax_errors,
         recognized: reader.recognized,
         dropped: reader.dropped,
+    }
+}
+
+/// Goes through the logical lines of a config text (after a BOM): `visit` gets the number of the
+/// first line (from 1), the parsed line and the lines it took. An array over several lines comes
+/// as one `Pair` with the whole array; a line that is not understood (or a broken array) as `None`.
+fn each_line<'a>(text: &'a str, mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str])) {
+    let lines: Vec<&str> = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .collect();
+    let mut index = 0;
+    while index < lines.len() {
+        let start = index;
+        let line = parse_line(lines[index]);
+        index += 1;
+        let line = match line {
+            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
+                Ok((items, used)) => {
+                    index += used;
+                    Some(Line::Pair(key, Value::Array(items)))
+                }
+                Err(skip) => {
+                    index += skip;
+                    None
+                }
+            },
+            other => other,
+        };
+        visit(start + 1, line, &lines[start..index]);
     }
 }
 
@@ -1332,6 +1341,13 @@ impl Reader<'_> {
         self.notice(
             tr("Setting '{name}' has an invalid value and was ignored.").replace("{name}", name),
         );
+    }
+
+    /// The notice for a custom scheme that is missing now (Patina Dark is shown meanwhile).
+    fn placeholder_notice(&mut self, setting: SchemeSetting) {
+        if setting.scheme().is_some_and(schemes::is_placeholder) {
+            self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
+        }
     }
 
     fn limited(&mut self, name: &str, limit: &str) {
@@ -1406,13 +1422,7 @@ impl Reader<'_> {
             }
             ("general", "start_layout") => {
                 // Whether the layout exists is only known once layouts.toml is read (at start).
-                self.out.layouts.start = match &value {
-                    Value::Str(layout) if usable_text(layout) => layout.trim().to_owned(),
-                    _ => {
-                        self.invalid(&name);
-                        base.layouts.start.clone()
-                    }
-                };
+                self.out.layouts.start = self.text(&name, &value, &base.layouts.start);
                 true
             }
             ("general", "animations") => {
@@ -1420,13 +1430,7 @@ impl Reader<'_> {
                 true
             }
             ("general", "default_profile") => {
-                self.out.profiles.default = match &value {
-                    Value::Str(name) if usable_text(name) => name.trim().to_owned(),
-                    _ => {
-                        self.invalid(&name);
-                        base.profiles.default.clone()
-                    }
-                };
+                self.out.profiles.default = self.text(&name, &value, &base.profiles.default);
                 true
             }
             ("general", "log_level") => {
@@ -1442,11 +1446,9 @@ impl Reader<'_> {
                 self.out.appearance.scheme = match &value {
                     Value::Str(text) => match SchemeSetting::from_config_id(text) {
                         Some(setting) => {
-                            if setting.scheme().is_some_and(schemes::is_placeholder) {
-                                // A custom scheme that is not there now (its file is broken, renamed or still missing):
-                                // the id stays, so the setting is not lost; Patina Dark colours are shown meanwhile.
-                                self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
-                            }
+                            // A custom scheme that is not there now (its file is broken, renamed or still missing):
+                            // the id stays, so the setting is not lost; Patina Dark colours are shown meanwhile.
+                            self.placeholder_notice(setting);
                             setting
                         }
                         None => {
@@ -1471,10 +1473,7 @@ impl Reader<'_> {
             }
             ("appearance", "font_family") => {
                 match &value {
-                    Value::Str(family)
-                        if family.chars().count() <= MAX_TEXT_LEN
-                            && !family.chars().any(char::is_control) =>
-                    {
+                    Value::Str(family) if usable_text(family) => {
                         let family = family.trim();
                         self.out.appearance.font_family =
                             (!family.is_empty()).then(|| family.to_owned());
@@ -1508,36 +1507,21 @@ impl Reader<'_> {
                 true
             }
             ("appearance", "ui_scale") => {
-                self.out.appearance.ui_scale = match value {
-                    Value::Int(percent) => {
-                        let clamped =
-                            percent.clamp(i64::from(UI_SCALE_MIN), i64::from(UI_SCALE_MAX));
-                        if clamped != percent {
-                            self.limited(&name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(&name);
-                        base.appearance.ui_scale
-                    }
-                };
+                self.out.appearance.ui_scale = self.int_in(
+                    &name,
+                    &value,
+                    (UI_SCALE_MIN, UI_SCALE_MAX),
+                    base.appearance.ui_scale,
+                );
                 true
             }
             ("appearance", "background_opacity") => {
-                self.out.appearance.background_opacity = match value {
-                    Value::Int(percent) => {
-                        let clamped = percent.clamp(i64::from(MIN_OPACITY), i64::from(MAX_OPACITY));
-                        if clamped != percent {
-                            self.limited(&name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(&name);
-                        base.appearance.background_opacity
-                    }
-                };
+                self.out.appearance.background_opacity = self.int_in(
+                    &name,
+                    &value,
+                    (MIN_OPACITY, MAX_OPACITY),
+                    base.appearance.background_opacity,
+                );
                 true
             }
             ("appearance", "blur") => {
@@ -1559,19 +1543,12 @@ impl Reader<'_> {
                 true
             }
             ("terminal", "scrollback_lines") => {
-                self.out.terminal.scrollback_lines = match value {
-                    Value::Int(lines) => {
-                        let clamped = lines.clamp(0, i64::from(MAX_SCROLLBACK_LINES));
-                        if clamped != lines {
-                            self.limited(&name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(&name);
-                        base.terminal.scrollback_lines
-                    }
-                };
+                self.out.terminal.scrollback_lines = self.int_in(
+                    &name,
+                    &value,
+                    (0, MAX_SCROLLBACK_LINES),
+                    base.terminal.scrollback_lines,
+                );
                 true
             }
             ("terminal", "copy_on_select") => {
@@ -1608,32 +1585,22 @@ impl Reader<'_> {
                 true
             }
             ("notifications", "finished_after_secs") => {
-                self.out.notifications.finished_after_secs = match value {
-                    Value::Int(secs) => {
-                        let clamped = secs.clamp(
-                            i64::from(MIN_FINISHED_AFTER_SECS),
-                            i64::from(MAX_FINISHED_AFTER_SECS),
-                        );
-                        if clamped != secs {
-                            self.limited(&name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(&name);
-                        base.notifications.finished_after_secs
-                    }
-                };
+                self.out.notifications.finished_after_secs = self.int_in(
+                    &name,
+                    &value,
+                    (MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS),
+                    base.notifications.finished_after_secs,
+                );
                 true
             }
             ("dropdown", "height") => {
                 self.out.dropdown.height =
-                    self.percent(&name, &value, DROPDOWN_HEIGHT_RANGE, base.dropdown.height);
+                    self.int_in(&name, &value, DROPDOWN_HEIGHT_RANGE, base.dropdown.height);
                 true
             }
             ("dropdown", "width") => {
                 self.out.dropdown.width =
-                    self.percent(&name, &value, DROPDOWN_WIDTH_RANGE, base.dropdown.width);
+                    self.int_in(&name, &value, DROPDOWN_WIDTH_RANGE, base.dropdown.width);
                 true
             }
             ("dropdown", "screen") => {
@@ -1664,32 +1631,19 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
                 true
             }
-            ("meter", _) => return self.meter_pair(key, &name, value),
-            ("extras", _) => return self.extras_pair(key, &name, value),
+            ("meter", _) => self.meter_pair(key, &name, value),
+            ("extras", _) => self.extras_pair(key, &name, value),
             ("recording", "folder") => {
-                self.out.recording.folder = match &value {
-                    Value::Str(folder) if usable_text(folder) => folder.trim().to_owned(),
-                    _ => {
-                        self.invalid(&name);
-                        base.recording.folder.clone()
-                    }
-                };
+                self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
             }
             ("recording", "keep_days") => {
-                self.out.recording.keep_days = match value {
-                    Value::Int(days) => {
-                        let clamped = days.clamp(0, i64::from(MAX_RECORDING_KEEP_DAYS));
-                        if clamped != days {
-                            self.limited(&name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(&name);
-                        base.recording.keep_days
-                    }
-                };
+                self.out.recording.keep_days = self.int_in(
+                    &name,
+                    &value,
+                    (0, MAX_RECORDING_KEEP_DAYS),
+                    base.recording.keep_days,
+                );
                 true
             }
             ("hosts", "ssh_config") => {
@@ -1709,20 +1663,12 @@ impl Reader<'_> {
                 true
             }
             ("hosts", "per_tab") => {
-                self.out.hosts.per_tab = match value {
-                    Value::Int(count) => {
-                        let clamped =
-                            count.clamp(i64::from(MIN_HOSTS_PER_TAB), i64::from(MAX_HOSTS_PER_TAB));
-                        if clamped != count {
-                            self.limited(&name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(&name);
-                        base.hosts.per_tab
-                    }
-                };
+                self.out.hosts.per_tab = self.int_in(
+                    &name,
+                    &value,
+                    (MIN_HOSTS_PER_TAB, MAX_HOSTS_PER_TAB),
+                    base.hosts.per_tab,
+                );
                 true
             }
             ("hosts", "layout") => {
@@ -1751,13 +1697,8 @@ impl Reader<'_> {
                 true
             }
             ("broadcast", "live_pattern") => {
-                self.out.broadcast.live_pattern = match &value {
-                    Value::Str(pattern) if usable_text(pattern) => pattern.trim().to_owned(),
-                    _ => {
-                        self.invalid(&name);
-                        base.broadcast.live_pattern.clone()
-                    }
-                };
+                self.out.broadcast.live_pattern =
+                    self.text(&name, &value, &base.broadcast.live_pattern);
                 true
             }
             ("broadcast", "confirm_commands") => {
@@ -1769,14 +1710,7 @@ impl Reader<'_> {
                             .filter(|item| !item.is_empty())
                             .map(String::from)
                             .collect();
-                        if commands.len() > MAX_CONFIRM_COMMANDS {
-                            commands.truncate(MAX_CONFIRM_COMMANDS);
-                            self.dropped += 1;
-                            self.notice(fill(
-                                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
-                                &[("name", &name), ("count", &MAX_CONFIRM_COMMANDS.to_string())],
-                            ));
-                        }
+                        self.cut_list(&name, &mut commands, MAX_CONFIRM_COMMANDS);
                         commands
                     }
                     _ => {
@@ -1796,12 +1730,12 @@ impl Reader<'_> {
         }
     }
 
-    /// A key of `[extras]`.
-    fn extras_pair(&mut self, key: &str, name: &str, value: Value) {
+    /// A key of `[extras]`; false if it is not known.
+    fn extras_pair(&mut self, key: &str, name: &str, value: Value) -> bool {
         use crate::extras::{valid_separators, WordBoundaries};
         let all = self.base;
         let base = &all.extras;
-        let known = if let Some(fallback) = extras_flag(&mut base.clone(), key).map(|on| *on) {
+        if let Some(fallback) = extras_flag(&mut base.clone(), key).map(|on| *on) {
             let on = self.boolean(name, &value, fallback);
             if let Some(slot) = extras_flag(&mut self.out.extras, key) {
                 *slot = on;
@@ -1814,19 +1748,8 @@ impl Reader<'_> {
             true
         } else if key == "dim_strength" {
             use crate::extras::{DIM_MAX, DIM_MIN};
-            self.out.extras.dim_strength = match value {
-                Value::Int(percent) => {
-                    let clamped = percent.clamp(i64::from(DIM_MIN), i64::from(DIM_MAX));
-                    if clamped != percent {
-                        self.limited(name, &clamped.to_string());
-                    }
-                    clamped as u32
-                }
-                _ => {
-                    self.invalid(name);
-                    base.dim_strength
-                }
-            };
+            self.out.extras.dim_strength =
+                self.int_in(name, &value, (DIM_MIN, DIM_MAX), base.dim_strength);
             true
         } else if key == "copy_group_hosts" {
             // Retired in 0.9.0: the tab menu always offers "Copy host names". Accepted and
@@ -1844,20 +1767,14 @@ impl Reader<'_> {
             true
         } else {
             false
-        };
-        if known {
-            self.recognized += 1;
-        } else {
-            self.dropped += 1;
-            self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
         }
     }
 
-    /// A key of `[meter]`.
-    fn meter_pair(&mut self, key: &str, name: &str, value: Value) {
+    /// A key of `[meter]`; false if it is not known.
+    fn meter_pair(&mut self, key: &str, name: &str, value: Value) -> bool {
         let all = self.base;
         let base = &all.meter;
-        let out = match key {
+        match key {
             "enabled" => {
                 let enabled = self.boolean(name, &value, base.enabled);
                 self.out.meter.enabled = enabled;
@@ -1865,19 +1782,8 @@ impl Reader<'_> {
             }
             "interval_ms" => {
                 let (_, min, max) = crate::meter::INTERVAL_MS;
-                self.out.meter.interval_ms = match value {
-                    Value::Int(ms) => {
-                        let clamped = ms.clamp(i64::from(min), i64::from(max));
-                        if clamped != ms {
-                            self.limited(name, &clamped.to_string());
-                        }
-                        clamped as u32
-                    }
-                    _ => {
-                        self.invalid(name);
-                        base.interval_ms
-                    }
-                };
+                self.out.meter.interval_ms =
+                    self.int_in(name, &value, (min, max), base.interval_ms);
                 true
             }
             "items" => {
@@ -1994,12 +1900,6 @@ impl Reader<'_> {
                 true
             }
             _ => false,
-        };
-        if out {
-            self.recognized += 1;
-        } else {
-            self.dropped += 1;
-            self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", name));
         }
     }
 
@@ -2031,31 +1931,25 @@ impl Reader<'_> {
                 &[("name", name), ("count", &unusable.to_string())],
             ));
         }
-        if names.len() > MAX_VPN_NAMES {
-            names.truncate(MAX_VPN_NAMES);
+        self.cut_list(name, &mut names, MAX_VPN_NAMES);
+        names
+    }
+
+    /// Cuts `list` to `max` entries, with a notice (the cut entries are lost on the next save).
+    fn cut_list<T>(&mut self, name: &str, list: &mut Vec<T>, max: usize) {
+        if list.len() > max {
+            list.truncate(max);
             self.dropped += 1;
             self.notice(fill(
                 tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
-                &[("name", name), ("count", &MAX_VPN_NAMES.to_string())],
+                &[("name", name), ("count", &max.to_string())],
             ));
         }
-        names
     }
 
     /// A list of short names (meter settings): trimmed, empty entries dropped, at most `max`;
     /// `None` (with a notice) for a value that is not a list of usable names.
     fn meter_list(&mut self, name: &str, value: Value, max: usize) -> Option<Vec<String>> {
-        self.meter_list_of(name, value, max, meter_name_ok)
-    }
-
-    /// Like `meter_list`, with the check each entry must pass.
-    fn meter_list_of(
-        &mut self,
-        name: &str,
-        value: Value,
-        max: usize,
-        valid: fn(&str) -> bool,
-    ) -> Option<Vec<String>> {
         let Value::Array(items) = value else {
             self.invalid(name);
             return None;
@@ -2066,23 +1960,27 @@ impl Reader<'_> {
             .filter(|item| !item.is_empty())
             .map(String::from)
             .collect();
-        if !list.iter().all(|item| valid(item)) {
+        if !list.iter().all(|item| meter_name_ok(item)) {
             self.invalid(name);
             return None;
         }
-        if list.len() > max {
-            list.truncate(max);
-            self.dropped += 1;
-            self.notice(fill(
-                tr("Setting '{name}' has more than {count} entries; only the first {count} are used."),
-                &[("name", name), ("count", &max.to_string())],
-            ));
-        }
+        self.cut_list(name, &mut list, max);
         Some(list)
     }
 
+    /// A text setting: a usable text (trimmed), else `fallback` with a notice.
+    fn text(&mut self, name: &str, value: &Value, fallback: &str) -> String {
+        match value {
+            Value::Str(text) if usable_text(text) => text.trim().to_owned(),
+            _ => {
+                self.invalid(name);
+                fallback.to_owned()
+            }
+        }
+    }
+
     /// A whole number in `range` (a number outside is limited to it, with a notice).
-    fn percent(&mut self, name: &str, value: &Value, range: (u32, u32), fallback: u32) -> u32 {
+    fn int_in(&mut self, name: &str, value: &Value, range: (u32, u32), fallback: u32) -> u32 {
         match value {
             Value::Int(number) => {
                 let clamped = (*number).clamp(i64::from(range.0), i64::from(range.1));
@@ -2227,9 +2125,7 @@ impl Reader<'_> {
                 Value::Str(text) if matches!(text.trim(), "" | "global") => {}
                 Value::Str(text) => match SchemeSetting::from_config_id(text.trim()) {
                     Some(setting) => {
-                        if setting.scheme().is_some_and(schemes::is_placeholder) {
-                            self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
-                        }
+                        self.placeholder_notice(setting);
                         profile.scheme = Some(setting);
                     }
                     None => bad(self, "scheme"),
@@ -2784,36 +2680,18 @@ pub fn is_device_key(name: &str) -> bool {
 /// (headers, comments, blank lines, lines that are not understood); `lines` are the lines it
 /// takes (more than one for an array over several lines).
 fn walk<'a>(text: &'a str, mut visit: impl FnMut(Option<(&str, &Value)>, &[&'a str])) {
-    let lines: Vec<&str> = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
-        .collect();
     let mut section = String::new();
-    let mut index = 0;
-    while index < lines.len() {
-        let start = index;
-        let parsed = parse_line(lines[index]);
-        index += 1;
-        let pair = match parsed {
+    each_line(text, |_, line, taken| {
+        let pair = match line {
             Some(Line::Table(name) | Line::TableArray(name)) => {
                 section = name;
                 None
             }
             Some(Line::Pair(key, value)) => Some((key, value)),
-            Some(Line::ArrayStart(key, first)) => match scan_array(first, &lines[index..]) {
-                Ok((items, used)) => {
-                    index += used;
-                    Some((key, Value::Array(items)))
-                }
-                Err(skip) => {
-                    index += skip;
-                    None
-                }
-            },
-            Some(Line::Blank) => None,
+            // `each_line` turns `ArrayStart` into a pair (or `None`).
+            Some(Line::Blank | Line::ArrayStart(..)) => None,
             None => {
-                if is_header_line(lines[start]) {
+                if is_header_line(taken[0]) {
                     // An unknown table: no key after it matches a known name.
                     section = "\0".to_owned();
                 }
@@ -2828,8 +2706,8 @@ fn walk<'a>(text: &'a str, mut visit: impl FnMut(Option<(&str, &Value)>, &[&'a s
             }
         });
         let setting = name.as_deref().zip(pair.as_ref().map(|(_, value)| value));
-        visit(setting, &lines[start..index]);
-    }
+        visit(setting, taken);
+    });
 }
 
 /// The settings of a config text as `(name, value)` in file order, named as in
@@ -3093,6 +2971,98 @@ fn would_lose_content(path: &Path, limit: u64, loses: impl Fn(&str) -> bool) -> 
     Ok(loses(&text))
 }
 
+/// What reading a list file (snippets, layouts) could not use, counted. Never a name or a text.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FileReport<F> {
+    /// Lines that could not be understood.
+    pub syntax_errors: usize,
+    /// Entries left out, by what was wrong.
+    pub faults: BTreeMap<F, usize>,
+    /// Entries left out because the list was full.
+    pub over_limit: usize,
+    /// Unknown sections and keys (ignored).
+    pub unknown: usize,
+    /// Entries seen, usable or not.
+    pub entries: usize,
+}
+
+impl<F> Default for FileReport<F> {
+    fn default() -> Self {
+        Self {
+            syntax_errors: 0,
+            faults: BTreeMap::new(),
+            over_limit: 0,
+            unknown: 0,
+            entries: 0,
+        }
+    }
+}
+
+/// The translated notice templates of one list file (see [`FileReport::notices`]).
+pub(crate) struct ReportTexts {
+    /// Lines not understood (`{count}`).
+    pub syntax: &'static str,
+    /// Unknown sections or settings (`{count}`).
+    pub unknown: &'static str,
+    /// Entries left out (`{count}`, `{reasons}`).
+    pub faults: &'static str,
+    /// More entries than the list holds (`{count}`: `max`).
+    pub over_limit: &'static str,
+    /// How many entries the list holds.
+    pub max: usize,
+}
+
+impl<F: Ord + Copy> FileReport<F> {
+    /// Whether rewriting the file would drop anything it holds.
+    pub fn lossy(&self) -> bool {
+        self.syntax_errors > 0 || self.unknown > 0 || self.over_limit > 0 || !self.faults.is_empty()
+    }
+
+    /// How many entries were left out.
+    pub fn dropped(&self) -> usize {
+        self.faults.values().sum::<usize>() + self.over_limit
+    }
+
+    /// The hints for the user (translated through `texts`); empty for a clean file.
+    pub fn notices(&self, texts: &ReportTexts, reason: fn(F) -> &'static str) -> Vec<String> {
+        let mut notices = Vec::new();
+        if self.syntax_errors > 0 {
+            notices.push(fill(
+                texts.syntax,
+                &[("count", &self.syntax_errors.to_string())],
+            ));
+        }
+        if self.unknown > 0 {
+            notices.push(fill(texts.unknown, &[("count", &self.unknown.to_string())]));
+        }
+        let faulty: usize = self.faults.values().sum();
+        if faulty > 0 {
+            let reasons: Vec<&str> = self.faults.keys().map(|fault| reason(*fault)).collect();
+            notices.push(fill(
+                texts.faults,
+                &[
+                    ("count", &faulty.to_string()),
+                    ("reasons", &reasons.join(", ")),
+                ],
+            ));
+        }
+        if self.over_limit > 0 {
+            notices.push(fill(texts.over_limit, &[("count", &texts.max.to_string())]));
+        }
+        notices
+    }
+
+    /// A line for the log about the `file` file: counts only.
+    pub fn log_line(&self, file: &str) -> String {
+        format!(
+            "{file} file: {} entries ignored, {} lines not understood, {} unknown",
+            self.dropped(),
+            self.syntax_errors,
+            self.unknown
+        )
+    }
+}
+
 /// Reads at most `MAX_FILE_BYTES + 1` bytes (one more than allowed, to detect oversized files).
 pub(crate) fn read_capped(path: &Path) -> io::Result<Vec<u8>> {
     read_capped_to(path, MAX_FILE_BYTES)
@@ -3252,6 +3222,27 @@ pub(crate) fn write_atomic_as(
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// A new file with `bytes`: never an existing file or a link, mode 600, flushed to the disk.
+/// Removed again when writing fails.
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(crate::logging::NO_FOLLOW)
+        .open(path)?;
+    let written = (|| {
+        // Exactly 600 whatever the umask; a file system without modes (FAT) refuses, which is fine.
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    written
 }
 
 // ---------------------------------------------------------------------------

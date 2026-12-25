@@ -11,8 +11,8 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
-use iced::{Element, Length, Padding, Point, Size};
+use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::{Element, Length, Point, Size};
 
 use crate::broadcast::RingId;
 use crate::i18n::{fill, tr};
@@ -92,6 +92,8 @@ pub struct Member {
     pub detail: String,
     pub live: bool,
     pub excluded: bool,
+    /// Its process runs; an ended or disconnected pane receives nothing.
+    pub running: bool,
 }
 
 /// What the rows are made from.
@@ -176,13 +178,16 @@ pub fn rows(context: &Context) -> Vec<Row> {
         recent_rows(&context.recent, &mut rows);
         return rows;
     };
-    let receiving = members.iter().filter(|member| !member.excluded).count();
+    let receiving = members
+        .iter()
+        .filter(|member| !member.excluded && member.running)
+        .count();
     let mut rows = vec![Row::heading(fill(
-        tr("Broadcast to {n} of {total} panes"),
-        &[
-            ("n", &receiving.to_string()),
-            ("total", &members.len().to_string()),
-        ],
+        tr("Broadcast to {panes}"),
+        &[(
+            "panes",
+            &crate::broadcast::receiving_text(receiving, members.len()),
+        )],
     ))];
     rows.extend(members.iter().map(|member| Row {
         label: member.label.clone(),
@@ -348,11 +353,7 @@ impl State {
         {
             top -= 1;
         }
-        if top < self.first {
-            self.first = top;
-        } else if highlight >= self.first + MAX_ROWS {
-            self.first = highlight + 1 - MAX_ROWS;
-        }
+        self.first = profile_menu::follow(self.first, top, highlight);
     }
 
     /// The next row to choose from `from` in the direction `delta` (wrapping, over headings).
@@ -418,9 +419,7 @@ pub fn key(state: &mut State, key: &Key, modifiers: Modifiers) -> Step {
 
 /// Moves the window of shown rows by `rows` (the mouse wheel), within the list.
 pub fn scroll(state: &mut State, rows: i32) {
-    let last = state.rows.len().saturating_sub(MAX_ROWS);
-    let first = i64::try_from(state.first).unwrap_or(i64::MAX) + i64::from(rows);
-    state.first = usize::try_from(first.max(0)).unwrap_or(0).min(last);
+    state.first = profile_menu::scroll_first(state.first, state.rows.len(), rows);
 }
 
 fn width() -> f32 {
@@ -433,13 +432,13 @@ fn padding() -> f32 {
 
 /// The menu as a layer over the whole window; a click outside closes it.
 pub fn overlay(state: &State, anim: f32) -> Element<'_, Message> {
-    responsive(move |window: Size| {
-        let count = state.rows.len();
+    let count = state.rows.len();
+    let height = profile_menu::visible(count, state.first).len() as f32 * dim::menu_row_height()
+        + 2.0 * padding();
+    let size = Size::new(width(), height);
+    crate::menu::anchored(state.position, size, 0.0, Message::Close, move || {
         let shown_rows = profile_menu::visible(count, state.first);
         let shown = shown_rows.len();
-        let height = shown as f32 * dim::menu_row_height() + 2.0 * padding();
-        let x = state.position.x.min(window.width - width()).max(0.0);
-        let y = state.position.y.min(window.height - height).max(0.0);
         let first = shown_rows.start;
         let list = column(
             shown_rows.map(|index| row_of(&state.rows[index], state.highlight == Some(index))),
@@ -455,27 +454,12 @@ pub fn overlay(state: &State, anim: f32) -> Element<'_, Message> {
         };
         let list =
             mouse_area(list).on_scroll(|delta| Message::Scroll(profile_menu::wheel_rows(delta)));
-        let card = overlay::card(list, CardKind::Menu, anim)
+        overlay::card(list, CardKind::Menu, anim)
             .padding(padding())
             .width(Length::Fixed(width()))
-            .height(Length::Fixed(height));
-        let positioned = container(opaque(card))
-            .padding(Padding {
-                top: y,
-                left: x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: no tooltip of the window below opens over the menu.
-        mouse_area(positioned)
-            .on_press(Message::Close)
-            .on_right_press(Message::Close)
-            .interaction(iced::mouse::Interaction::Idle)
+            .height(Length::Fixed(height))
             .into()
     })
-    .into()
 }
 
 /// The check box of a member: a check mark in a filled box, or an empty box.
@@ -583,6 +567,7 @@ mod tests {
             detail: "web (1/2)".into(),
             live: pane == 2,
             excluded,
+            running: true,
         }
     }
 
@@ -695,8 +680,14 @@ mod tests {
         }
         state.refresh(&changed);
         assert_eq!(state.highlight, Some(2));
-        assert_eq!(state.rows[0].label, "Broadcast to 3 of 3 panes");
+        assert_eq!(state.rows[0].label, "Broadcast to 3 panes");
         assert_eq!(state.rows[2].checked, Some(true));
+        // An ended pane receives nothing: it is not counted.
+        if let Some(members) = &mut changed.members {
+            members[0].running = false;
+        }
+        state.refresh(&changed);
+        assert_eq!(state.rows[0].label, "Broadcast to 2 of 3 panes");
         // Escape closes; other keys and shortcuts are not the menu's.
         assert_eq!(press(&mut state, Named::Escape), Step::Close);
         assert_eq!(press(&mut state, Named::Tab), Step::Other);

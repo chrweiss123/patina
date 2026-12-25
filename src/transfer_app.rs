@@ -49,12 +49,11 @@ pub(crate) struct State {
     pub(crate) hosts: Option<PathBuf>,
     /// Where the backups before an import go (`None` in tests: no import).
     pub(crate) backups: Option<PathBuf>,
-    /// Imported plugins waiting for the install review, in the order of the file.
-    pub(crate) plugin_queue: VecDeque<PluginImport>,
+    /// Imported plugins waiting for the install review, in the order of the file (a later
+    /// import's after them), each with the export file it comes from (shown in its review).
+    pub(crate) plugin_queue: VecDeque<(PluginImport, PathBuf)>,
     /// The imported plugin whose review is open (or being read, or being installed).
     pub(crate) reviewing: Option<String>,
-    /// The export file the queued plugins come from (shown in their review).
-    plugin_source: PathBuf,
 }
 
 impl State {
@@ -135,7 +134,7 @@ impl App {
             settings: self.settings.clone(),
             hosts: self.transfer.hosts.clone(),
             selections: self.selections.path.clone(),
-            themes: self.themes_dir.clone(),
+            themes: self.themes_dir.path.clone(),
             data: self.plugins.data_dir.clone(),
         }
     }
@@ -233,9 +232,7 @@ impl App {
         let mut task = Task::none();
         if let Some(settings) = &applied.settings {
             task = self.update_message(Message::settings_changed(settings.clone()));
-            if let Some(dialog) = &mut self.settings_dialog {
-                dialog.settings_reloaded(&self.settings);
-            }
+            self.dialog_reload();
         }
         if let Some(file) = &applied.hosts {
             self.set_host_notes(&hosts::lists::Notes::new(&file.notes));
@@ -277,6 +274,7 @@ impl App {
     }
 
     /// The imported plugins go to the install review one after another, on the Plugins page.
+    /// While plugins of an earlier import are still reviewed, these wait behind them.
     fn transfer_review_plugins(
         &mut self,
         plugins: Vec<PluginImport>,
@@ -285,19 +283,30 @@ impl App {
         if self.plugins.data_dir.is_none() {
             return Task::none();
         }
-        self.transfer.plugin_queue = plugins.into();
-        self.transfer.plugin_source = source;
+        let busy = self.transfer.reviewing.is_some() || !self.transfer.plugin_queue.is_empty();
+        self.transfer
+            .plugin_queue
+            .extend(plugins.into_iter().map(|plugin| (plugin, source.clone())));
         self.open_settings();
         let shown =
             self.settings_message(settings_ui::Message::Select(settings_ui::Category::Plugins));
-        let next = self.transfer_next_plugin();
+        let next = if busy {
+            // The open review counts the new ones among those waiting.
+            let waiting = self.transfer.plugin_queue.len();
+            if let Some(from) = &mut self.plugins.imported {
+                from.waiting = waiting;
+            }
+            Task::none()
+        } else {
+            self.transfer_next_plugin()
+        };
         self.plugin_page_refresh();
         Task::batch([shown, next])
     }
 
     /// Reads the next imported plugin for its review (none left: the queue is done).
     fn transfer_next_plugin(&mut self) -> Task<Message> {
-        let Some(plugin) = self.transfer.plugin_queue.pop_front() else {
+        let Some((plugin, source)) = self.transfer.plugin_queue.pop_front() else {
             self.transfer.reviewing = None;
             if self.plugins.review.is_none() {
                 self.plugins.imported = None;
@@ -311,7 +320,6 @@ impl App {
             reads: plugin.reads,
             waiting: self.transfer.plugin_queue.len(),
         };
-        let source = self.transfer.plugin_source.clone();
         self.plugin_inspect_bytes(plugin.archive, source, from)
     }
 
@@ -864,6 +872,43 @@ mod tests {
             .notices
             .iter()
             .any(|notice| notice.contains("alpha") && notice.contains("left out")));
+    }
+
+    #[test]
+    fn a_second_import_waits_behind_the_review_of_the_first() {
+        let dir = TempDir::new();
+        let first = dir.0.join("first.patina-export");
+        let second = dir.0.join("second.patina-export");
+        let mut app = app();
+        app.plugins.data_dir = Some(dir.0.join("plugins"));
+        let alpha = plugin_import("alpha", &["palette"], &[]);
+        let beta = plugin_import("beta", &["palette"], &[]);
+        let gamma = plugin_import("gamma", &["palette"], &[]);
+        imported_plugins(&mut app, &first, vec![alpha.clone(), beta.clone()]);
+        reviewed(&mut app, &alpha, &first);
+        // A second file is imported while alpha's review is open: the review stays, and the
+        // new plugin waits behind beta.
+        imported_plugins(&mut app, &second, vec![gamma.clone()]);
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("alpha"));
+        let shown = app.plugins.review.as_ref().expect("alpha's review");
+        assert_eq!(shown.manifest.name, "alpha");
+        assert_eq!(app.transfer.plugin_queue.len(), 2);
+        assert_eq!(
+            app.plugins.imported.as_ref().map(|from| from.waiting),
+            Some(2)
+        );
+        assert!(!app.notices.iter().any(|notice| notice.contains("left out")));
+        // Put aside: beta follows, then gamma, each from its own file.
+        let _ = app.plugin_request(settings_plugins::Request::CancelReview);
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("beta"));
+        assert_eq!(app.transfer.plugin_queue[0].1, second);
+        reviewed(&mut app, &beta, &first);
+        let _ = app.plugin_request(settings_plugins::Request::CancelReview);
+        assert_eq!(app.transfer.reviewing.as_deref(), Some("gamma"));
+        assert!(app.transfer.plugin_queue.is_empty());
+        reviewed(&mut app, &gamma, &second);
+        let _ = app.plugin_request(settings_plugins::Request::CancelReview);
+        assert!(app.transfer.reviewing.is_none());
     }
 
     #[test]

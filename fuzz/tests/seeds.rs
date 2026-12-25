@@ -112,6 +112,11 @@ fn terminal() {
 }
 
 #[test]
+fn blocks() {
+    run("blocks", patina_fuzz::blocks);
+}
+
+#[test]
 fn config() {
     run("config", patina_fuzz::config_toml);
 }

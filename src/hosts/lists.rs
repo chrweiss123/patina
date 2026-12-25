@@ -229,13 +229,7 @@ impl Notes {
 /// `text` cut to `max` characters for a narrow place, with "…" when something is left out
 /// (the whole text is then shown as its tooltip).
 pub fn shown_note(text: &str, max: usize) -> (String, bool) {
-    if text.chars().count() <= max {
-        return (text.to_owned(), false);
-    }
-    let mut shown: String = text.chars().take(max.saturating_sub(1)).collect();
-    shown.truncate(shown.trim_end().len());
-    shown.push('…');
-    (shown, true)
+    crate::cleantext::ellipsize(text, max)
 }
 
 /// The notes as Patina keeps them: the host must be a valid host name (without a user) and
@@ -324,6 +318,13 @@ fn invalid_user(user: &str) -> String {
 /// The real file. In tests: `None`.
 pub fn default_path() -> Option<PathBuf> {
     super::files::config_file(FILE_NAME)
+}
+
+/// The saved host lists of the real file (an unreadable file: none; in tests: none).
+pub fn saved() -> Vec<HostList> {
+    default_path()
+        .and_then(|path| load(&path).ok())
+        .unwrap_or_default()
 }
 
 /// Reads all lists. A missing file means no lists. Lists without a name and

@@ -96,15 +96,25 @@ fn running_targets<'a>(
         .collect()
 }
 
+impl Tab {
+    /// The panes of the tab, each with whether it is the maximised one (what `change_strip`
+    /// needs to know).
+    pub(crate) fn panes_mut_flagged(&mut self) -> impl Iterator<Item = (bool, &mut Pane)> {
+        let maximised = self.panes.maximized();
+        self.panes
+            .iter_mut()
+            .map(move |(handle, pane)| (maximised == Some(*handle), pane))
+    }
+}
+
 /// The panes of a tab that is taken out of its window (moved to another one) leave their
 /// broadcasts.
 pub(crate) fn leave_rings(tab: &mut Tab, metrics: CellMetrics) {
-    let maximised = tab.panes.maximized();
-    for (handle, pane) in tab.panes.iter_mut() {
+    for (maximised, pane) in tab.panes_mut_flagged() {
         if pane.ring.is_none() {
             continue;
         }
-        pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.ring = None);
+        pane.change_strip(maximised, metrics, |pane| pane.ring = None);
     }
 }
 
@@ -223,12 +233,11 @@ impl App {
         let wanted: HashSet<PaneId> = ids.iter().copied().collect();
         let metrics = self.metrics;
         for tab in windows::all_tabs_mut(&mut self.w, &mut self.parked) {
-            let maximised = tab.panes.maximized();
-            for (handle, pane) in tab.panes.iter_mut() {
+            for (maximised, pane) in tab.panes_mut_flagged() {
                 if !wanted.contains(&pane.id) || pane.ring == ring {
                     continue;
                 }
-                pane.change_strip(maximised == Some(*handle), metrics, |pane| pane.ring = ring);
+                pane.change_strip(maximised, metrics, |pane| pane.ring = ring);
             }
         }
         self.prune_input_lines();
@@ -246,11 +255,7 @@ impl App {
     /// Ends the broadcast `ring` in every window. Exclusions are kept (they show again when
     /// the pane takes part in a broadcast once more).
     pub(crate) fn stop_ring(&mut self, ring: RingId) {
-        let ids: Vec<PaneId> = self
-            .ring_scope(ring)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        let ids: Vec<PaneId> = self.ring_members(ring).map(|pane| pane.id).collect();
         self.set_ring(&ids, None);
     }
 
@@ -970,9 +975,12 @@ impl App {
 
     /// Puts a command of the broadcast history into the visible tab's input line, opening it
     /// if needed (like Ctrl+Shift+I: a tab without a broadcast gets one over all its panes,
-    /// which the bar shows). Never sends: Enter in the field does.
+    /// which the bar shows). Never sends: Enter in the field does. While a question is open it
+    /// waits, and a notice says so.
     pub(crate) fn recall_into_input_line(&mut self, command: String) -> Task<Message> {
         if self.w.pending_run.is_some() || self.w.pending_close.is_some() {
+            // The question decides first; the command stays in the history.
+            self.show_toast(tr("Answer the open question first.").to_owned());
             return Task::none();
         }
         if self.tab().input_line.is_none() {
@@ -1029,6 +1037,7 @@ impl App {
                 detail: self.place_label(key, tab),
                 live: self.shows_live(tab, pane),
                 excluded: pane.broadcast_excluded,
+                running: pane.status.is_running(),
             })
             .collect()
     }
@@ -2049,6 +2058,7 @@ mod tests {
         .to_string();
         let _ = app.update(Message::Plugin(crate::plugin_app::Msg::Reply {
             plugin: "demo".to_owned(),
+            load: app.plugins.generation,
             kind: crate::plugin_app::Kind::Command,
             pane: Some(a),
             result: Ok(answer.into_bytes()),
@@ -2439,6 +2449,53 @@ mod tests {
         let id = plain.focused().id;
         assert!(wait_for_row(&plain, &[id], "$"));
         assert!(!plain.any_pane(id).unwrap().session.echo_hidden());
+    }
+
+    #[test]
+    fn a_recall_while_a_question_is_open_says_why_it_waits() {
+        let mut app = app();
+        let id = app.focused().id;
+        let toast = |app: &App| app.w.toast.as_ref().map(|toast| toast.text.clone());
+        app.w.pending_run = Some(guard::PendingRun {
+            origin: Origin::InputLine(app.tab().id),
+            bytes: b"reboot\r".to_vec(),
+            targets: vec![id],
+            warning: guard::LiveWarning {
+                line: "reboot".into(),
+                rule: "reboot".into(),
+                hosts: vec!["db-live-1".into()],
+                uncertain: false,
+                plugin: None,
+            },
+        });
+        let _ = app.recall_into_input_line("ls".into());
+        assert!(app.tab().input_line.is_none(), "nothing opens meanwhile");
+        assert_eq!(
+            toast(&app).as_deref(),
+            Some("Answer the open question first.")
+        );
+        app.w.pending_run = None;
+        app.w.toast = None;
+        app.w.pending_close = Some(crate::tabmenu::PendingClose::new(
+            vec![app.tab().id],
+            crate::tabmenu::CloseWhy::Tab("work".into()),
+        ));
+        let _ = app.recall_into_input_line("ls".into());
+        assert!(app.tab().input_line.is_none());
+        assert_eq!(
+            toast(&app).as_deref(),
+            Some("Answer the open question first.")
+        );
+        // Once answered, the recall works.
+        app.w.pending_close = None;
+        let _ = app.recall_into_input_line("ls".into());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some("ls")
+        );
     }
 
     #[test]

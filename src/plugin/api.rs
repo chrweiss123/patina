@@ -240,18 +240,6 @@ struct PaneInfo<'a> {
     host: Option<&'a str>,
 }
 
-/// `text` cut to at most `max` bytes at a character boundary.
-pub fn cut(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
 /// The request for `call` to a plugin of manifest API `api`, as JSON.
 pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
     request_json_with(call, api, lang, &Channels::new())
@@ -290,12 +278,12 @@ pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels)
             live: context.live,
             host: context.host.as_deref(),
         }),
-        screen: context.map(|context| cut(&context.screen, MAX_SCREEN)),
+        screen: context.map(|context| crate::cleantext::cut_bytes(&context.screen, MAX_SCREEN)),
         selection: context.map(|context| {
             context
                 .selection
                 .as_deref()
-                .map(|text| cut(text, MAX_SCREEN))
+                .map(|text| crate::cleantext::cut_bytes(text, MAX_SCREEN))
         }),
         origin,
         state,
@@ -321,14 +309,16 @@ pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels)
 }
 
 /// [`request_json_with`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
-/// channel is left out (the screen of a command goes first).
+/// channel is left out (the screen of a command goes first); once no channel is left, the longer
+/// of a command's selection and screen is cut to half (escaping in JSON can double a text).
 pub fn request_fitted(call: &Call, api: u32, lang: Lang, channels: Channels) -> Vec<u8> {
     fit(call, api, lang, channels, MAX_INPUT)
 }
 
 fn fit(call: &Call, api: u32, lang: Lang, mut channels: Channels, limit: usize) -> Vec<u8> {
+    let mut call = std::borrow::Cow::Borrowed(call);
     loop {
-        let request = request_json_with(call, api, lang, &channels);
+        let request = request_json_with(&call, api, lang, &channels);
         if request.len() <= limit {
             return request;
         }
@@ -336,14 +326,49 @@ fn fit(call: &Call, api: u32, lang: Lang, mut channels: Channels, limit: usize) 
             .iter()
             .max_by_key(|(_, value)| value.bytes)
             .map(|(id, _)| id.clone());
-        match largest {
-            Some(id) => {
-                channels.remove(&id);
-            }
-            // Nothing left to drop: the runtime refuses the request as too large.
+        if let Some(id) = largest {
+            channels.remove(&id);
+            continue;
+        }
+        match halved(&call) {
+            Some(smaller) => call = std::borrow::Cow::Owned(smaller),
+            // Nothing left to cut: the runtime refuses the request as too large.
             None => return request,
         }
     }
+}
+
+/// `call` with the longer of its selection and screen (as sent: at most [`MAX_SCREEN`] bytes) cut
+/// to half; `None` when it is no command with text to cut.
+fn halved(call: &Call) -> Option<Call> {
+    let Call::Command {
+        id,
+        context: Some(context),
+    } = call
+    else {
+        return None;
+    };
+    let half = |text: &str| {
+        let text = crate::cleantext::cut_bytes(text, MAX_SCREEN);
+        crate::cleantext::cut_bytes(text, text.len() / 2).to_owned()
+    };
+    let mut context = context.clone();
+    let screen = context.screen.len().min(MAX_SCREEN);
+    let selection = context
+        .selection
+        .as_deref()
+        .map_or(0, |text| text.len().min(MAX_SCREEN));
+    if selection > 0 && selection >= screen {
+        context.selection = context.selection.as_deref().map(half);
+    } else if screen > 0 {
+        context.screen = half(&context.screen);
+    } else {
+        return None;
+    }
+    Some(Call::Command {
+        id: id.clone(),
+        context: Some(context),
+    })
 }
 
 /// Where a send action types.
@@ -678,10 +703,12 @@ fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
         let Ok(entry) = serde_json::from_value::<RawHost>(value) else {
             continue;
         };
-        let connect = match entry.connect.as_deref() {
-            None | Some("ssh") => Connect::Ssh,
-            Some("tsh") => Connect::Tsh,
-            Some(_) => continue,
+        let Some(connect) = entry
+            .connect
+            .as_deref()
+            .map_or(Some(Connect::Ssh), Connect::from_id)
+        else {
+            continue;
         };
         if !hosts::validate_host(&entry.name)
             || entry
@@ -1252,6 +1279,37 @@ mod tests {
             "nothing left to drop"
         );
         assert_eq!(request_fitted(&Call::Status, 2, Lang::En, list), all);
+    }
+
+    #[test]
+    fn a_command_too_large_after_escaping_is_cut_until_it_fits() {
+        // Backslashes and quotes take two bytes each in JSON.
+        let call = Call::Command {
+            id: "go".into(),
+            context: Some(Context {
+                screen: "\\".repeat(MAX_SCREEN + 10),
+                selection: Some("\"".repeat(MAX_SCREEN)),
+                live: false,
+                host: None,
+            }),
+        };
+        assert!(request_json(&call, 1, Lang::En).len() > MAX_INPUT);
+        let fitted = request_fitted(&call, 1, Lang::En, Channels::new());
+        assert!(fitted.len() <= MAX_INPUT, "{}", fitted.len());
+        let json: serde_json::Value = serde_json::from_slice(&fitted).unwrap();
+        let screen = json["screen"].as_str().unwrap();
+        let selection = json["selection"].as_str().unwrap();
+        // Only what is needed is cut: the selection (as long as the screen) to half.
+        assert_eq!(screen, "\\".repeat(MAX_SCREEN));
+        assert_eq!(selection, "\"".repeat(MAX_SCREEN / 2));
+        // With nothing left to cut, the loop ends.
+        let bare = fit(&call, 1, Lang::En, Channels::new(), 10);
+        let json: serde_json::Value = serde_json::from_slice(&bare).unwrap();
+        assert_eq!(json["screen"], "");
+        assert_eq!(json["selection"], "");
+        // Other calls are never cut.
+        assert_eq!(halved(&Call::Status), None);
+        assert_eq!(halved(&command()), None);
     }
 
     #[test]

@@ -58,6 +58,26 @@ pub enum Connect {
     Tsh,
 }
 
+impl Connect {
+    /// The id in the files (layouts, plugin hosts): the serde name. Not a program name: the
+    /// argv builder (`launch.rs`) names its programs itself.
+    pub fn id(self) -> &'static str {
+        match self {
+            Connect::Ssh => "ssh",
+            Connect::Tsh => "tsh",
+        }
+    }
+
+    /// The connection of an [`id`](Self::id) (exact, lowercase).
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "ssh" => Some(Connect::Ssh),
+            "tsh" => Some(Connect::Tsh),
+            _ => None,
+        }
+    }
+}
+
 /// Where a host comes from: a small, stable identifier plus a display label.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SourceId {
@@ -252,6 +272,27 @@ pub fn host_key(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// A host name for comparing (snippet scopes, broadcast filters, saved selections, output
+/// comparison): without `user@`, IPv6 brackets and a trailing dot (in any order, until none is
+/// left, so the result stays the same when it is made again), lowercase. Not checked.
+pub fn comparable_host(raw: &str) -> String {
+    let mut host = raw.rsplit('@').next().unwrap_or(raw).trim();
+    loop {
+        let next = host
+            .strip_suffix('.')
+            .or_else(|| {
+                host.strip_prefix('[')
+                    .and_then(|inner| inner.strip_suffix(']'))
+            })
+            .unwrap_or(host);
+        if next == host {
+            break;
+        }
+        host = next;
+    }
+    host.to_lowercase()
+}
+
 /// Makes text from files or other programs safe for a one-line notice:
 /// control characters and those that reorder or hide text become `?`, and it is cut to
 /// 80 characters.
@@ -303,6 +344,21 @@ pub(crate) fn write_error(file: &std::path::Path, error: impl std::fmt::Display)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparable_hosts_have_one_form() {
+        for (raw, host) in [
+            ("root@[FE80::1]", "fe80::1"),
+            ("[fe80::1].", "fe80::1"),
+            ("[fe80::1.]", "fe80::1"),
+            (" ann@Web-01.Example. ", "web-01.example"),
+            ("web", "web"),
+            ("", ""),
+        ] {
+            assert_eq!(comparable_host(raw), host, "{raw}");
+            assert_eq!(comparable_host(host), host, "{raw} again");
+        }
+    }
 
     struct Fixed(&'static str, Result<Vec<Host>, String>);
 

@@ -27,6 +27,7 @@
 mod patina {
     pub mod anim;
     pub mod blocks;
+    pub mod bookmarks;
     pub mod boxdraw;
     pub mod broadcast;
     pub mod broadcast_filter;
@@ -130,6 +131,7 @@ mod patina {
 
 pub(crate) use patina::*;
 
+mod blocks_marks;
 mod broadcasting;
 mod export;
 mod files;
@@ -139,6 +141,7 @@ mod plugin_files;
 mod readings;
 mod stream;
 
+pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use export::export_file;
 pub use files::{config_toml, hosts_toml, layouts_toml, session_json, snippets_toml, theme_file};

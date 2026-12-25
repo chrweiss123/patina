@@ -100,20 +100,7 @@ impl Profiles {
     /// A free name starting with `base`: `base`, `base 2`, `base 3`, ...
     pub fn free_name(&self, base: &str) -> String {
         let base = sanitize_name(base).unwrap_or_else(|| "Profile".to_owned());
-        let fits = |number: usize| -> String {
-            let suffix = if number == 1 {
-                String::new()
-            } else {
-                format!(" {number}")
-            };
-            let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
-            let head: String = base.chars().take(room).collect();
-            format!("{}{suffix}", head.trim_end())
-        };
-        (1..)
-            .map(fits)
-            .find(|name| !self.name_taken(name, None))
-            .expect("a number is free")
+        crate::cleantext::free_name(&base, MAX_NAME_CHARS, |name| self.name_taken(name, None))
     }
 
     /// Adds a new, empty profile; returns its index (`None`: the list is full).
@@ -499,9 +486,7 @@ pub struct System;
 
 impl Host for System {
     fn is_executable_file(&self, path: &Path) -> bool {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        crate::envpath::is_executable(path)
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -509,11 +494,7 @@ impl Host for System {
     }
 
     fn search_path(&self, name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| dir.join(name))
-            .find(|candidate| self.is_executable_file(candidate))
+        crate::envpath::find_in_path(name, std::env::var_os("PATH").as_deref())
     }
 
     fn home(&self) -> Option<PathBuf> {

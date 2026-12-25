@@ -43,6 +43,24 @@ pub enum Message {
     Block(BlockOp, BlockRef),
     /// "Copy as Markdown": the pane's selection as a Markdown code block.
     CopyMarkdown(PaneId),
+    /// "Save scrollback to a file" for the pane.
+    SaveScrollback(PaneId),
+    /// "Open scrollback in a new pane" for the pane.
+    ViewScrollback(PaneId),
+    /// "Toggle bookmark" in the pane: on this grid line (`None`: where its shortcut puts it).
+    ToggleBookmark(PaneId, Option<i32>),
+}
+
+/// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
+/// program has its screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scrollback {
+    pub pane: PaneId,
+    /// A viewer for "Open scrollback in a new pane" exists (`$EDITOR` or `less`).
+    pub viewer: bool,
+    /// The grid line that was clicked: a bookmark goes there (`None`: the keyboard opened the
+    /// menu, the bookmark goes where its shortcut puts it).
+    pub line: Option<i32>,
 }
 
 /// What the menu can do with a command block.
@@ -55,6 +73,10 @@ pub enum BlockOp {
     CopyBlock,
     /// Command and output as a Markdown code block ("Copy as Markdown").
     CopyMarkdown,
+    /// The output into a new file in the recording folder.
+    SaveOutput,
+    /// The command into the shell's command line again (never followed by Enter).
+    RunAgain,
 }
 
 /// The copy entries the extras add (see `extras.rs`).
@@ -105,6 +127,12 @@ pub struct State {
     pub block_only: bool,
     /// The clicked pane and the copy entries the extras add.
     pub copy_extras: Option<(PaneId, CopyExtras)>,
+    /// The block's command can go into the shell's command line now ("Run again").
+    pub rerun: bool,
+    /// The block has output in the grid: its output entries are offered.
+    pub block_output: bool,
+    /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
+    pub scrollback: Option<Scrollback>,
 }
 
 /// An entry that is not an app action (no shortcut), shown after the regular items.
@@ -123,25 +151,32 @@ pub fn extras(state: &State) -> Vec<Extra> {
     if let Some(block) = state.block {
         for (label, glyph, op, shown) in [
             ("Copy command", Glyph::Copy, BlockOp::CopyCommand, true),
-            ("Copy output", Glyph::Copy, BlockOp::CopyOutput, true),
+            (
+                "Copy output",
+                Glyph::Copy,
+                BlockOp::CopyOutput,
+                state.block_output,
+            ),
             (
                 "Copy command and output",
                 Glyph::Copy,
                 BlockOp::CopyBlock,
                 copy.whole_block,
             ),
-            (
-                "Copy as Markdown",
-                Glyph::Copy,
-                BlockOp::CopyMarkdown,
-                copy.markdown,
-            ),
+            ("Copy as Markdown", Glyph::Copy, BlockOp::CopyMarkdown, true),
             (
                 "Select output",
                 Glyph::SelectAll,
                 BlockOp::SelectOutput,
-                true,
+                state.block_output,
             ),
+            (
+                "Save output to file",
+                Glyph::Disk,
+                BlockOp::SaveOutput,
+                state.block_output,
+            ),
+            ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
         ] {
             if shown {
                 extras.push(Extra {
@@ -152,8 +187,8 @@ pub fn extras(state: &State) -> Vec<Extra> {
             }
         }
     }
-    // The selection as Markdown (the block's own entry says "Copy as Markdown" too, so only
-    // one of them is offered: the block's wins under the pointer).
+    // The selection as Markdown (the block's own entry, always there, says "Copy as Markdown"
+    // too, so only one of them is offered: the block's wins under the pointer).
     if let Some((pane, copy)) = state.copy_extras {
         if copy.markdown && state.can_copy && !state.block_only && state.block.is_none() {
             extras.push(Extra {
@@ -183,6 +218,27 @@ pub fn extras(state: &State) -> Vec<Extra> {
             },
             glyph: Glyph::List,
             message: Message::ToggleRecording(pane),
+        });
+    }
+    // Over a command block its entries take their place (the menu stays short enough).
+    if let (Some(scrollback), None) = (state.scrollback, state.block) {
+        let pane = scrollback.pane;
+        extras.push(Extra {
+            label: "Save scrollback to a file",
+            glyph: Glyph::Disk,
+            message: Message::SaveScrollback(pane),
+        });
+        if scrollback.viewer {
+            extras.push(Extra {
+                label: "Open scrollback in a new pane",
+                glyph: Glyph::List,
+                message: Message::ViewScrollback(pane),
+            });
+        }
+        extras.push(Extra {
+            label: "Toggle bookmark",
+            glyph: Glyph::Pin,
+            message: Message::ToggleBookmark(pane, scrollback.line),
         });
     }
     extras
@@ -248,18 +304,68 @@ pub fn menu_size(items: &[Item]) -> Size {
 
 /// Size of the menu for `state`: its entries and the extra entries after them.
 pub fn size(state: &State, keymap: &Keymap) -> Size {
-    let items = state_items(state, keymap);
-    let mut size = menu_size(&items);
-    size.height += extras_height(&extras(state), !items.is_empty());
+    size_of(&state_items(state, keymap), &extras(state))
+}
+
+/// The size of a card with `items` and `extras`.
+fn size_of(items: &[Item], extras: &[Extra]) -> Size {
+    let mut size = menu_size(items);
+    size.height += extras_height(extras, !items.is_empty());
     size
 }
 
-/// Top-left corner of the menu: at the mouse position, but shifted so it lies
-/// fully inside the window (if the window is too small: 0 at the edge).
-pub fn place(position: Point, menu: Size, window: Size) -> Point {
-    let x = position.x.min(window.width - menu.width).max(0.0);
-    let y = position.y.min(window.height - menu.height).max(0.0);
+/// Top-left corner of the menu: at the mouse position, but shifted so it lies fully inside
+/// the window with `gap` to its right and bottom edge (if the window is too small: 0 at the
+/// edge).
+fn place(position: Point, menu: Size, window: Size, gap: f32) -> Point {
+    let x = position.x.min(window.width - menu.width - gap).max(0.0);
+    let y = position.y.min(window.height - menu.height - gap).max(0.0);
     Point::new(x, y)
+}
+
+/// A menu `card` of `size` as a layer over the whole window, at `position` but shifted to lie
+/// inside the window (`gap` to its right and bottom edge, see `place`); a click outside the
+/// card sends `close`.
+pub(crate) fn anchored<'a, M: Clone + 'a>(
+    position: Point,
+    size: Size,
+    gap: f32,
+    close: M,
+    card: impl Fn() -> Element<'a, M> + 'a,
+) -> Element<'a, M> {
+    responsive(move |window| {
+        let origin = place(position, size, window, gap);
+        let positioned = container(opaque(card()))
+            .padding(Padding {
+                top: origin.y,
+                left: origin.x,
+                right: 0.0,
+                bottom: 0.0,
+            })
+            .width(Length::Fill)
+            .height(Length::Fill);
+        // Not `None` outside the card: the window below sees no pointer, so no tooltip of
+        // its buttons opens over the menu.
+        mouse_area(positioned)
+            .on_press(close.clone())
+            .on_right_press(close.clone())
+            .interaction(iced::mouse::Interaction::Idle)
+            .into()
+    })
+    .into()
+}
+
+/// The thin line between groups of menu rows.
+pub(crate) fn separator<'a, M: 'a>() -> Element<'a, M> {
+    container(overlay::divider())
+        .padding([dim::space_xs(), dim::space_s()])
+        .height(Length::Fixed(separator_height()))
+        .into()
+}
+
+/// Gap between a shifted menu and the window's right or bottom edge.
+fn edge_gap() -> f32 {
+    dim::space_s()
 }
 
 /// What each selectable row sends, in display order (separators do not count); `None` for a
@@ -318,41 +424,24 @@ pub fn overlay<'a>(
 ) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
-    let size = size(&state, keymap);
-    responsive(move |window| {
-        let origin = place(state.position, size, window);
-        let positioned = container(opaque(menu_widget(&items, &extras, anim, highlight)))
-            .padding(Padding {
-                top: origin.y,
-                left: origin.x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: the window below sees no pointer, so no tooltip of
-        // its buttons opens over the menu.
-        mouse_area(positioned)
-            .on_press(Message::Close)
-            .on_right_press(Message::Close)
-            .interaction(iced::mouse::Interaction::Idle)
-            .into()
-    })
-    .into()
+    let size = size_of(&items, &extras);
+    anchored(
+        state.position,
+        size,
+        edge_gap(),
+        Message::Close,
+        move || menu_widget(&items, &extras, size, anim, highlight),
+    )
 }
 
+/// The card of `items` and `extras`; `size` is `size_of` them.
 fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
+    size: Size,
     anim: f32,
     highlight: Option<usize>,
 ) -> Element<'a, Message> {
-    let separator = || -> Element<'a, Message> {
-        container(overlay::divider())
-            .padding([dim::space_xs(), dim::space_s()])
-            .height(Length::Fixed(separator_height()))
-            .into()
-    };
     let mut row_index = 0;
     let mut rows: Vec<Element<'a, Message>> = items
         .iter()
@@ -373,8 +462,6 @@ fn menu_widget<'a>(
             rows.push(extra_widget(extra, highlight == Some(row_index - 1)));
         }
     }
-    let mut size = menu_size(items);
-    size.height += extras_height(extras, !items.is_empty());
     overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
         .padding(menu_padding())
         .width(Length::Fixed(size.width))
@@ -400,8 +487,6 @@ fn glyph(action: Action) -> Glyph {
     }
 }
 
-/// One row: icon, label, the shortcut at the right in the weak colour. "Close pane"
-/// is drawn in the warning colour; a disabled entry is muted and inert.
 /// One row of a menu (also of the tab menu): icon, label, the shortcut at the right in the
 /// weak colour. A dangerous one is drawn in the warning colour; a disabled one is muted.
 pub(crate) fn row_widget<'a, M: Clone + 'a>(
@@ -517,6 +602,9 @@ mod tests {
             block: None,
             block_only: false,
             copy_extras: None,
+            rerun: false,
+            block_output: false,
+            scrollback: None,
         }
     }
 
@@ -567,7 +655,8 @@ mod tests {
         let keymap = Keymap::default();
         for highlight in [None, Some(0), Some(3), Some(9)] {
             let _ = overlay(state(false), &keymap, 1.0, highlight);
-            let _ = menu_widget(&items(true, &keymap), &[], 1.0, highlight);
+            let items = items(true, &keymap);
+            let _ = menu_widget(&items, &[], size_of(&items, &[]), 1.0, highlight);
         }
     }
 
@@ -661,6 +750,9 @@ mod tests {
             block: None,
             block_only: false,
             copy_extras: None,
+            rerun: false,
+            block_output: false,
+            scrollback: None,
         };
         assert!(extras(&state(None)).is_empty());
         let exclude = extras(&state(Some((7, false))));
@@ -691,6 +783,9 @@ mod tests {
             block: None,
             block_only: false,
             copy_extras: None,
+            rerun: false,
+            block_output: false,
+            scrollback: None,
         };
         assert!(
             extras(&state(None, None)).is_empty(),
@@ -737,6 +832,9 @@ mod tests {
             block: Some(target),
             block_only: false,
             copy_extras: None,
+            rerun: false,
+            block_output: true,
+            scrollback: None,
         };
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
         assert_eq!(
@@ -744,7 +842,9 @@ mod tests {
             [
                 "Copy command",
                 "Copy output",
+                "Copy as Markdown",
                 "Select output",
+                "Save output to file",
                 "Exclude from broadcast"
             ]
         );
@@ -753,8 +853,12 @@ mod tests {
             Message::Block(BlockOp::CopyOutput, target)
         );
         assert_eq!(
-            extras(&state)[2].message,
+            extras(&state)[3].message,
             Message::Block(BlockOp::SelectOutput, target)
+        );
+        assert_eq!(
+            extras(&state)[4].message,
+            Message::Block(BlockOp::SaveOutput, target)
         );
         assert_eq!(
             extras(&state)[0].message,
@@ -773,12 +877,37 @@ mod tests {
             block: Some(target),
             block_only: true,
             copy_extras: None,
+            rerun: false,
+            block_output: true,
+            scrollback: None,
         };
         assert!(state_items(&state, &Keymap::default()).is_empty());
         let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
-        assert_eq!(labels, ["Copy command", "Copy output", "Select output"]);
+        assert_eq!(
+            labels,
+            [
+                "Copy command",
+                "Copy output",
+                "Copy as Markdown",
+                "Select output",
+                "Save output to file"
+            ]
+        );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 3.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 5.0 * item_height());
+        // "Run again" while the block's pane can take the command.
+        let rerun = extras(&State {
+            rerun: true,
+            ..state
+        });
+        assert_eq!(
+            rerun.last(),
+            Some(&Extra {
+                label: "Run again",
+                glyph: Glyph::Prompt,
+                message: Message::Block(BlockOp::RunAgain, target)
+            })
+        );
         let full = State {
             block_only: false,
             copy_extras: None,
@@ -791,30 +920,127 @@ mod tests {
     }
 
     #[test]
+    fn a_block_without_output_offers_no_output_entries() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State {
+            block: Some(target),
+            block_only: true,
+            block_output: false,
+            ..state(false)
+        };
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["Copy command", "Copy as Markdown"]);
+    }
+
+    #[test]
+    fn the_scrollback_entries_follow_the_pane() {
+        let scrollback = Scrollback {
+            pane: 5,
+            viewer: true,
+            line: Some(-3),
+        };
+        let state = State {
+            scrollback: Some(scrollback),
+            ..state(false)
+        };
+        assert_eq!(
+            extras(&state),
+            [
+                Extra {
+                    label: "Save scrollback to a file",
+                    glyph: Glyph::Disk,
+                    message: Message::SaveScrollback(5)
+                },
+                Extra {
+                    label: "Open scrollback in a new pane",
+                    glyph: Glyph::List,
+                    message: Message::ViewScrollback(5)
+                },
+                Extra {
+                    label: "Toggle bookmark",
+                    glyph: Glyph::Pin,
+                    message: Message::ToggleBookmark(5, Some(-3))
+                },
+            ]
+        );
+        // Without a viewer the scrollback cannot be opened; they come after the recording.
+        let state = State {
+            scrollback: Some(Scrollback {
+                viewer: false,
+                line: None,
+                ..scrollback
+            }),
+            recording: Some((5, false)),
+            ..state
+        };
+        let labels: Vec<_> = extras(&state).iter().map(|extra| extra.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Record output",
+                "Save scrollback to a file",
+                "Toggle bookmark"
+            ]
+        );
+        assert_eq!(
+            extras(&state).last().map(|extra| extra.message),
+            Some(Message::ToggleBookmark(5, None))
+        );
+        // Not over a command block (its entries are there), nor in its exit marker's menu.
+        for block_only in [false, true] {
+            let over_block = State {
+                block: Some(BlockRef { pane: 5, block: 1 }),
+                block_only,
+                ..state
+            };
+            assert!(extras(&over_block).iter().all(|extra| !matches!(
+                extra.message,
+                Message::SaveScrollback(_)
+                    | Message::ViewScrollback(_)
+                    | Message::ToggleBookmark(..)
+            )));
+        }
+        for label in [
+            "Save scrollback to a file",
+            "Open scrollback in a new pane",
+            "Toggle bookmark",
+        ] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
+        }
+    }
+
+    #[test]
     fn menu_stays_inside_the_window() {
         let menu = Size::new(280.0, 200.0);
         let window = Size::new(960.0, 600.0);
         // Enough room: exactly at the mouse position.
         assert_eq!(
-            place(Point::new(100.0, 50.0), menu, window),
+            place(Point::new(100.0, 50.0), menu, window, edge_gap()),
             Point::new(100.0, 50.0)
         );
-        // Too close to the right or bottom: shifted left or up.
+        // Too close to the right or bottom: shifted left or up, a small gap to the edge.
+        let gap = edge_gap();
+        assert!(gap > 0.0);
         assert_eq!(
-            place(Point::new(900.0, 50.0), menu, window),
-            Point::new(680.0, 50.0)
+            place(Point::new(900.0, 50.0), menu, window, edge_gap()),
+            Point::new(680.0 - gap, 50.0)
         );
         assert_eq!(
-            place(Point::new(100.0, 550.0), menu, window),
-            Point::new(100.0, 400.0)
+            place(Point::new(100.0, 550.0), menu, window, edge_gap()),
+            Point::new(100.0, 400.0 - gap)
         );
         assert_eq!(
-            place(Point::new(959.0, 599.0), menu, window),
-            Point::new(680.0, 400.0)
+            place(Point::new(959.0, 599.0), menu, window, edge_gap()),
+            Point::new(680.0 - gap, 400.0 - gap)
         );
         // Window too small: never negative coordinates.
         assert_eq!(
-            place(Point::new(10.0, 10.0), menu, Size::new(100.0, 100.0)),
+            place(
+                Point::new(10.0, 10.0),
+                menu,
+                Size::new(100.0, 100.0),
+                edge_gap()
+            ),
             Point::new(0.0, 0.0)
         );
     }

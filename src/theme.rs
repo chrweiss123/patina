@@ -917,8 +917,16 @@ pub fn button_style_with_radius(
     move |_, status| {
         let t = tokens();
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        // Any disabled button but a ghost keeps a faint box with a thin outline, so it still
+        // reads as a button (a ghost button has no box; disabled it stays a weak label).
+        let outline = if kind != ButtonKind::Ghost && status == button::Status::Disabled {
+            border(t.line_strong, dim::border_width(), radius)
+        } else {
+            border(Color::TRANSPARENT, 0.0, radius)
+        };
         let (background, text) = match (kind, status) {
-            (_, button::Status::Disabled) => (Color::TRANSPARENT, t.text_weak),
+            (ButtonKind::Ghost, button::Status::Disabled) => (Color::TRANSPARENT, t.text_weak),
+            (_, button::Status::Disabled) => (over_alpha(t.fill_button, 0.5), t.text_weak),
             (ButtonKind::Primary, _) => (
                 if hovered {
                     t.verdigris_hover
@@ -974,7 +982,7 @@ pub fn button_style_with_radius(
         button::Style {
             background: (background.a > 0.0).then_some(Background::Color(background)),
             text_color: text,
-            border: border(Color::TRANSPARENT, 0.0, radius),
+            border: outline,
             shadow: Shadow::default(),
             snap: false,
         }
@@ -1414,7 +1422,17 @@ mod tests {
         let primary = button_style(ButtonKind::Primary)(&theme, button::Status::Active);
         assert_eq!(primary.background, Some(Background::Color(DARK.verdigris)));
         let disabled = button_style(ButtonKind::Primary)(&theme, button::Status::Disabled);
-        assert!(disabled.background.is_none());
+        assert_eq!(
+            disabled.background,
+            Some(Background::Color(over_alpha(DARK.fill_button, 0.5)))
+        );
+        // A disabled button has a thin outline; enabled ones and a disabled ghost have none.
+        assert_eq!(disabled.border.color, DARK.line_strong);
+        assert_eq!(disabled.border.width, dim::border_width());
+        assert_eq!(primary.border.width, 0.0);
+        let ghost = button_style(ButtonKind::Ghost)(&theme, button::Status::Disabled);
+        assert!(ghost.background.is_none());
+        assert_eq!(ghost.border.width, 0.0);
         let (bg, fg) = pill_colors(PillKind::Live);
         assert_eq!((bg, fg), (DARK.live_soft, DARK.live_text));
     }

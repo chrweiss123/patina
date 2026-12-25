@@ -288,7 +288,11 @@ impl Shared {
                 return remote;
             }
         }
-        let remote = crate::session::foreground_argv(pid).is_some_and(|argv| follows_ssh(&argv));
+        // Any member of the foreground process group: in `cat cmds | ssh host` the leader is
+        // `cat`, and it may have ended while ssh still runs.
+        let remote = crate::session::foreground_argvs(pid)
+            .iter()
+            .any(|argv| follows_ssh(argv.as_slice()));
         *last = Some((now, remote));
         remote
     }

@@ -55,10 +55,9 @@ impl App {
 
     /// The receiving members of the broadcast `ring` (all windows, running or not).
     pub(crate) fn receiving_members(&self, ring: RingId) -> Vec<PaneId> {
-        self.ring_scope(ring)
-            .into_iter()
-            .filter(|(_, excluded)| !excluded)
-            .map(|(id, _)| id)
+        self.ring_members(ring)
+            .filter(|pane| !pane.broadcast_excluded)
+            .map(|pane| pane.id)
             .collect()
     }
 

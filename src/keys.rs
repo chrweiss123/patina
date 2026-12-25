@@ -256,10 +256,10 @@ fn encode_named(
         Named::PageUp => tilde_sequence(5, modifiers),
         Named::PageDown => tilde_sequence(6, modifiers),
 
-        Named::F1 => function_low('P', modifiers),
-        Named::F2 => function_low('Q', modifiers),
-        Named::F3 => function_low('R', modifiers),
-        Named::F4 => function_low('S', modifiers),
+        Named::F1 => cursor_sequence('P', modifiers, true),
+        Named::F2 => cursor_sequence('Q', modifiers, true),
+        Named::F3 => cursor_sequence('R', modifiers, true),
+        Named::F4 => cursor_sequence('S', modifiers, true),
         Named::F5 => tilde_sequence(15, modifiers),
         Named::F6 => tilde_sequence(17, modifiers),
         Named::F7 => tilde_sequence(18, modifiers),
@@ -273,16 +273,6 @@ fn encode_named(
         _ => return encode_text(modifiers, text),
     };
     Some(bytes)
-}
-
-/// F1-F4: `ESC O P`, or with modifiers `ESC [ 1 ; <m> P`.
-fn function_low(final_byte: char, modifiers: Modifiers) -> Vec<u8> {
-    let m = modifier_param(modifiers);
-    if m > 1 {
-        format!("\x1b[1;{m}{final_byte}").into_bytes()
-    } else {
-        format!("\x1bO{final_byte}").into_bytes()
-    }
 }
 
 fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -> Option<Vec<u8>> {
@@ -314,7 +304,7 @@ fn encode_character(character: &str, modifiers: Modifiers, text: Option<&str>) -
 /// Is `c` a control character a paste never sends? All C0 controls except tab, line feed and
 /// carriage return, DEL and the C1 controls: an escape character could start a sequence that ends
 /// a bracketed paste early or, without bracketed paste, act as a key (ESC, Ctrl+C, Ctrl+D).
-fn dropped_from_paste(c: char) -> bool {
+pub(crate) fn dropped_from_paste(c: char) -> bool {
     c.is_control() && !matches!(c, '\t' | '\n' | '\r')
 }
 

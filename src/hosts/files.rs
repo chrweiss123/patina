@@ -17,14 +17,7 @@ pub fn config_file(name: &str) -> Option<PathBuf> {
 /// `$XDG_STATE_HOME/patina/<name>` (default `~/.local/state/patina/<name>`).
 /// Tests never touch the user's real files: they get `None`.
 pub fn state_file(name: &str) -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    let dir = crate::session_state::state_dir_from(
-        std::env::var_os("XDG_STATE_HOME"),
-        std::env::var_os("HOME"),
-    )?;
-    Some(dir.join(name))
+    crate::logging::state_dir().map(|dir| dir.join(name))
 }
 
 pub use crate::config::read_bounded;

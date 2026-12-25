@@ -78,8 +78,16 @@ pub(crate) struct Seen {
     /// Its window has the keyboard focus.
     pub(crate) window_focused: bool,
     /// It shows a remote host (opened through the host picker or a group). A local pane with
-    /// ssh or tsh in its foreground is checked after the decision (`ssh_in_foreground`).
+    /// ssh or tsh in its foreground is checked after the decision (`long_command_ended`).
     pub(crate) remote: bool,
+}
+
+impl Seen {
+    /// The pane is on the screen: its tab is shown, no other pane is maximised over it and its
+    /// window is not hidden.
+    fn visible(&self) -> bool {
+        self.tab_active && self.shown_in_tab && !self.window_hidden
+    }
 }
 
 /// What to do about an ended command.
@@ -99,7 +107,7 @@ pub(crate) fn decide(settings: &Notifications, ended: &Ended, seen: &Seen) -> Te
     if !settings.enabled || ended.duration < threshold {
         return Tell::default();
     }
-    let visible = seen.tab_active && seen.shown_in_tab && !seen.window_hidden;
+    let visible = seen.visible();
     Tell {
         notice: !(visible && seen.window_current),
         mark: (!seen.tab_active).then(|| mark_for(ended.exit)),
@@ -170,6 +178,66 @@ impl Watch {
     }
 }
 
+/// Whether `argv` (the command line of the terminal's foreground process) is an interactive
+/// shell: a known shell without a command (`-c`) or a script to run. Options that take a
+/// value (bash `--rcfile`/`--init-file`, fish `-C`/`--init-command`, `-o`) are skipped with it, so
+/// a shell set up by the shell integration counts; `bash script.sh` does not.
+pub(crate) fn interactive_shell(argv: &[String]) -> bool {
+    const SHELLS: [&str; 10] = [
+        "sh", "bash", "dash", "zsh", "fish", "ksh", "mksh", "tcsh", "csh", "ash",
+    ];
+    let Some(first) = argv.first() else {
+        return false;
+    };
+    // A login shell's name starts with a dash.
+    let mut name = first
+        .rsplit('/')
+        .next()
+        .unwrap_or(first)
+        .trim_start_matches('-');
+    let mut rest = &argv[1..];
+    if name == "busybox" {
+        match rest.split_first() {
+            Some((applet, more)) if applet == "sh" || applet == "ash" => {
+                name = applet;
+                rest = more;
+            }
+            _ => return false,
+        }
+    }
+    if !SHELLS.contains(&name) {
+        return false;
+    }
+    let takes_value = |arg: &str| match name {
+        "bash" => matches!(arg, "--rcfile" | "--init-file" | "-o" | "+o"),
+        "fish" => matches!(arg, "-C" | "--init-command"),
+        "tcsh" | "csh" => false,
+        _ => matches!(arg, "-o" | "+o"),
+    };
+    let mut args = rest.iter();
+    while let Some(arg) = args.next() {
+        if takes_value(arg) {
+            args.next();
+        } else if arg == "--" {
+            // What follows is a script and its arguments.
+            return args.next().is_none();
+        } else if arg.starts_with("--") {
+            // `--login`, `--norc`, `--init-command=...`, ...
+            if arg == "--command" || arg.starts_with("--command=") {
+                return false;
+            }
+        } else if let Some(short) = arg.strip_prefix('-').or_else(|| arg.strip_prefix('+')) {
+            if short.contains('c') {
+                return false;
+            }
+        } else {
+            // A script.
+            return false;
+        }
+    }
+    true
+}
+
 /// The endings one notice stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Batch {
@@ -227,12 +295,6 @@ impl Batch {
     }
 }
 
-/// Whether ssh or tsh runs in the foreground of `pane` (the rule of images and of copying
-/// host names).
-fn ssh_in_foreground(pane: &crate::Pane) -> bool {
-    pane.foreground_connection().is_some()
-}
-
 impl App {
     /// A long command may have ended in pane `id` (`info`: what the shell integration saw;
     /// `None` for a prompt coming back): marks its tab, shows the notice and sends the desktop
@@ -287,8 +349,9 @@ impl App {
         let name = pane.name.clone();
         let mut tell = decide(&self.settings.notifications, ended, &seen);
         // ssh or tsh typed into a local pane: the marks may come from the other host. Looked
-        // up (two small /proc reads) only when a notification would go out.
-        if tell.desktop && ssh_in_foreground(pane) {
+        // up (two small /proc reads) only when a notification would go out; the rule of images
+        // and of copying host names.
+        if tell.desktop && pane.foreground_connection().is_some() {
             tell.desktop = false;
         }
         if let Some(mark) = tell.mark {
@@ -299,7 +362,7 @@ impl App {
             let ctx = notify::Context {
                 pane: id,
                 pane_name: name.as_deref(),
-                pane_visible: seen.tab_active && seen.shown_in_tab && !seen.window_hidden,
+                pane_visible: seen.visible(),
                 window_focused: seen.window_focused,
                 now: Instant::now(),
             };
@@ -341,12 +404,16 @@ impl App {
         let Some((index, handle)) = win.locate(id) else {
             return String::new();
         };
-        let pane = win.tabs[index].panes.get(handle);
-        let label = pane
-            .and_then(|pane| pane.name.clone())
-            .filter(|name| !name.trim().is_empty())
-            .or_else(|| pane.and_then(|pane| pane.launch.as_ref().map(|l| l.host.clone())))
-            .or_else(|| pane.and_then(|pane| pane.prompt.current().map(|i| i.label())))
+        let label = win.tabs[index]
+            .panes
+            .get(handle)
+            .and_then(|pane| {
+                pane.name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(|| pane.launch.as_ref().map(|l| l.host.clone()))
+                    .or_else(|| pane.prompt.current().map(|i| i.label()))
+            })
             .unwrap_or_else(|| fill(tr("tab {number}"), &[("number", &(index + 1).to_string())]));
         let label = notify::clean(&label, MAX_PANE_CHARS);
         if notice.is_none_or(|key| key == owner) {
@@ -642,11 +709,11 @@ mod tests {
         set_language(Lang::De);
         assert_eq!(
             notice_text("web-01", &ok),
-            "Befehl in web-01 beendet (Exit 0) · 42.0 s"
+            "Befehl in web-01 beendet (Exit 0) · 42,0 s"
         );
         assert_eq!(
             notice_text("web-01", &bad),
-            "Befehl in web-01 fehlgeschlagen (Exit 3) · 42.0 s"
+            "Befehl in web-01 fehlgeschlagen (Exit 3) · 42,0 s"
         );
         assert_eq!(
             notice_text("build", &unknown),
@@ -1024,6 +1091,44 @@ mod tests {
         assert_eq!(shown.tabs[0].finished, Some(TabMark::Success));
     }
 
+    #[test]
+    fn interactive_shells_are_told_from_scripts_and_commands() {
+        let argv = |line: &str| -> Vec<String> { line.split(' ').map(str::to_owned).collect() };
+        for shell in [
+            "/bin/sh",
+            "-bash",
+            "bash --rcfile /run/user/1000/patina/shell-integration/bashrc",
+            "/usr/bin/zsh -l",
+            "zsh -i",
+            "fish --init-command source",
+            "fish -C source --login",
+            "dash -o vi",
+            "busybox sh",
+            "/usr/bin/bash --norc --noprofile",
+            "bash --",
+        ] {
+            assert!(interactive_shell(&argv(shell)), "{shell}");
+        }
+        for other in [
+            "",
+            "sleep 600",
+            "ssh host",
+            "bash script.sh",
+            "bash -c ls",
+            "sh -ec true",
+            "bash -- script.sh",
+            "fish --command ls",
+            "fish --command=ls",
+            "busybox ls",
+            "busybox",
+            "vim",
+            "/usr/bin/python3",
+        ] {
+            assert!(!interactive_shell(&argv(other)), "{other}");
+        }
+        assert!(!interactive_shell(&[]));
+    }
+
     // -----------------------------------------------------------------------------------
     // Without the shell integration: the prompt comes back
     // -----------------------------------------------------------------------------------
@@ -1188,5 +1293,70 @@ mod tests {
         assert_eq!(watch(&app, pane), None);
         assert!(app.w.toast.is_none());
         assert_eq!(app.w.tabs[0].finished, None);
+    }
+
+    /// An app whose pane runs the tests' POSIX shell (an interactive shell in the foreground).
+    fn shell_app() -> (App, Recorder) {
+        let mut app = crate::test_env::app();
+        app.w.window = Some(iced::window::Id::unique());
+        let recorder = Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
+        (app, recorder)
+    }
+
+    #[test]
+    fn enter_at_an_unknown_prompt_of_a_shell_ends_a_lingering_watch() {
+        let (mut app, recorder) = shell_app();
+        let pane = app.focused().id;
+        // The shell runs (its foreground process is itself).
+        let end = Instant::now() + Duration::from_secs(5);
+        while !app
+            .focused()
+            .session
+            .foreground_command()
+            .is_some_and(|argv| interactive_shell(&argv))
+        {
+            assert!(Instant::now() < end, "the shell did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // An ssh session's remote prompt; `exit` typed there started a watch.
+        feed(&mut app, pane, "\r\nme@host-1:~$ ");
+        let count = app.focused().prompt.prompt_count();
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 600);
+        // The local prompt has no user@host: the watch lingers ...
+        feed(&mut app, pane, "\r\nlogout\r\n$ ");
+        assert!(watch(&app, pane).is_some());
+        app.new_tab();
+        // ... until Enter at that prompt, while the shell has the terminal.
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        assert_eq!(watch(&app, pane), None);
+        // The next ssh session's prompt brings no notice of a long-gone command.
+        feed(&mut app, pane, "\r\nme@host-2:~$ ");
+        assert!(app.win(app.w.key).expect("window").toast.is_none());
+        assert_eq!(app.w.tabs[0].finished, None);
+        assert!(recorder.sent().is_empty());
+    }
+
+    #[test]
+    fn a_running_program_keeps_the_watch_and_the_marks_end_it() {
+        // `sleep` in the foreground: Enter answers the program, the watch stays.
+        let (mut app, _) = app();
+        let pane = app.focused().id;
+        feed(&mut app, pane, "me@host-1:~$ ");
+        let count = app.focused().prompt.prompt_count();
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 60);
+        feed(&mut app, pane, "\r\nPassword: ");
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        assert!(watch(&app, pane).is_some());
+        // The shell integration reports the end of a command: the watch goes with it.
+        finish(&mut app, pane, Some(0), 1);
+        assert_eq!(watch(&app, pane), None);
+        // A prompt the shell integration marked ends it too, without a notice of its own.
+        app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 60);
+        app.new_tab();
+        app.w.toast = None;
+        feed(&mut app, pane, "\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert_eq!(watch(&app, pane), None);
+        assert!(app.w.toast.is_none());
     }
 }
