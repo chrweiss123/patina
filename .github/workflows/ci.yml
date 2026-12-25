@@ -356,10 +356,13 @@ jobs:
   plugin-examples:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
-    # examples, then the plugins built for WebAssembly, packed (hosts-list and alarm-feed signed
-    # with a throwaway key, the others unsigned) and checked end to end with the binary of the
-    # build job (--check-plugin never sends a request).
-    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins'))
+    # examples, then the plugins built for WebAssembly, packed with `patina --plugin-tool` of the
+    # build job (hosts-list and alarm-feed signed with a throwaway key, the others unsigned; one
+    # with pack.sh, which stays for authors) and checked end to end (--check-plugin never sends a
+    # request). A plugin repository of all four is built, signed and verified with the tool, and
+    # a changed file must fail its check. The raw examples (manifest and module) go to the
+    # release job, which builds the official repository from them with the release key.
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages'))
     needs: build
     runs-on: ubuntu-latest
     defaults:
@@ -397,28 +400,81 @@ jobs:
         with:
           name: binary
           path: bin
-      - name: Pack and check with patina --check-plugin
+      - name: Pack with patina --plugin-tool and check with patina --check-plugin
         run: |
-          chmod +x "$GITHUB_WORKSPACE/bin/patina"
+          patina="$GITHUB_WORKSPACE/bin/patina"
+          chmod +x "$patina"
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT
           minisign -G -W -p "$keys/example.pub" -s "$keys/example.key"
+          sign=(--key "$keys/example.key" --pub "$keys/example.pub")
           release=target/wasm32-unknown-unknown/release
           mkdir -p out
-          ./pack.sh hosts-list "$release/hosts_list.wasm" out/hosts-list.patina-plugin \
-            "$keys/example.key" "$keys/example.pub"
+          "$patina" --plugin-tool pack hosts-list "$release/hosts_list.wasm" \
+            out/hosts-list.patina-plugin "${sign[@]}"
           ./pack.sh send-selection "$release/send_selection.wasm" out/send-selection.patina-plugin
-          ./pack.sh alarm-feed "$release/alarm_feed.wasm" out/alarm-feed.patina-plugin \
-            "$keys/example.key" "$keys/example.pub"
-          ./pack.sh alarm-hint "$release/alarm_hint.wasm" out/alarm-hint.patina-plugin
+          "$patina" --plugin-tool pack alarm-feed "$release/alarm_feed.wasm" \
+            out/alarm-feed.patina-plugin "${sign[@]}"
+          "$patina" --plugin-tool pack alarm-hint "$release/alarm_hint.wasm" \
+            out/alarm-hint.patina-plugin
           ls -la out
           for file in out/*.patina-plugin; do
-            "$GITHUB_WORKSPACE/bin/patina" --check-plugin "$file"
+            "$patina" --check-plugin "$file"
           done
+      - name: Build and verify a plugin repository with patina --plugin-tool
+        run: |
+          patina="$GITHUB_WORKSPACE/bin/patina"
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          minisign -G -W -p "$keys/repo.pub" -s "$keys/repo.key"
+          sign=(--key "$keys/repo.key" --pub "$keys/repo.pub")
+          release=target/wasm32-unknown-unknown/release
+          mkdir -p raw repo/files
+          for name in hosts-list send-selection alarm-feed alarm-hint; do
+            module="$release/${name//-/_}.wasm"
+            version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$name/manifest.toml" | head -n 1)
+            [ -n "$version" ] || { echo "::error::$name has no plain version"; exit 1; }
+            mkdir -p "raw/$name"
+            cp "$name/manifest.toml" "raw/$name/manifest.toml"
+            cp "$module" "raw/$name/plugin.wasm"
+            "$patina" --plugin-tool pack "raw/$name" "raw/$name/plugin.wasm" \
+              "repo/files/$name-$version.patina-plugin" "${sign[@]}"
+          done
+          "$patina" --plugin-tool index repo "${sign[@]}" --name "Patina examples" \
+            --generated "$(git log -1 --format=%ct)"
+          "$patina" --plugin-tool verify repo
+          "$patina" --plugin-tool verify repo --pub "$keys/repo.pub"
+          for file in repo/files/*.patina-plugin; do
+            "$patina" --check-plugin "$file"
+          done
+          # Built again from the same input: the same list (minisign signatures are deterministic).
+          cp repo/index.json "$keys/index.json"
+          "$patina" --plugin-tool index repo "${sign[@]}" --name "Patina examples" \
+            --generated "$(git log -1 --format=%ct)"
+          cmp repo/index.json "$keys/index.json"
+          # A plugin file changed after the list was signed fails the check (exit code 1).
+          cp -R repo tampered
+          for file in tampered/files/*.patina-plugin; do
+            printf 'x' >> "$file"
+            break
+          done
+          code=0
+          "$patina" --plugin-tool verify tampered || code=$?
+          [ "$code" -eq 1 ] || { echo "::error::verify of a changed file gave $code, not 1"; exit 1; }
+          # Another key than the repository's fails as well.
+          minisign -G -W -p "$keys/other.pub" -s "$keys/other.key"
+          code=0
+          "$patina" --plugin-tool verify repo --pub "$keys/other.pub" || code=$?
+          [ "$code" -eq 1 ] || { echo "::error::verify with another key gave $code, not 1"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plugin-examples
           path: examples/plugins/out/*.patina-plugin
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-examples-raw
+          path: examples/plugins/raw
           if-no-files-found: error
 
   perf:
@@ -663,9 +719,11 @@ jobs:
     name: Package repositories (build)
     # packaging/repo/publish.sh without REPO_PUSH: the versions to keep, the earlier releases
     # downloaded and checked with minisign, all three repositories built and every signature
-    # checked. Nothing is pushed and no secret is used.
+    # checked, and the official plugin repository (plugins/) built from the raw examples with a
+    # throwaway key as the release job builds it with the release key. Nothing is pushed and no
+    # secret is used.
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
-    needs: [package, arch-package]
+    needs: [package, arch-package, build, plugin-examples]
     runs-on: ubuntu-latest
     outputs:
       fingerprint: ${{ steps.build.outputs.fingerprint }}
@@ -684,11 +742,28 @@ jobs:
         with:
           name: arch-repo
           path: arch-repo
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-examples-raw
+          path: plugin-examples-raw
       - name: Install tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             apt-utils createrepo-c rpm gnupg minisign shellcheck
+      - name: Build the official plugin repository (dry run, throwaway key with a password)
+        run: |
+          keys=$(mktemp -d)
+          printf 'ci-test\n' > "$keys/pass"
+          # minisign reads the password (twice) from a pipe.
+          printf 'ci-test\nci-test\n' | minisign -G -p "$keys/throwaway.pub" -s "$keys/throwaway.key"
+          sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
+            "$RUNNER_TEMP/site-extra/plugins" "$keys/throwaway.key" "$keys/throwaway.pub" "$keys/pass"
+          rm -rf "$keys"
       - name: Check the scripts
         run: shellcheck packaging/repo/*.sh ci/*.sh
       - name: The README shows the fingerprint of the repository key
@@ -718,9 +793,13 @@ jobs:
           gpg --batch --armor --export > "$RUNNER_TEMP/ci-key.asc"
           fpr=$(gpg --batch --with-colons --list-keys | awk -F: '/^fpr:/ {print $10; exit}')
           REPO_KEY="$RUNNER_TEMP/ci-key.asc" REPO_PASSFILE="$RUNNER_TEMP/pass" \
+            SITE_EXTRA="$RUNNER_TEMP/site-extra" \
             sh packaging/repo/publish.sh "v$version" out arch-repo site
           cmp "$RUNNER_TEMP/ci-key.asc" site/patina-repo.asc
           test -f site/.nojekyll
+          test -f site/plugins/index.json && test -f site/plugins/index.json.minisig
+          test -f site/plugins/minisign.pub
+          ls site/plugins/files/*.patina-plugin
           grep -q "$fpr" site/index.html
           find site -type f | sort
           echo "fingerprint=$fpr" >> "$GITHUB_OUTPUT"
@@ -971,7 +1050,7 @@ jobs:
   release:
     name: Sign and publish
     if: github.ref_type == 'tag' && github.event_name != 'schedule'
-    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, package, arch-package, smoke, plugin-examples, repo-build, repo-smoke]
+    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
     # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
@@ -1022,6 +1101,32 @@ jobs:
             minisign -V -p assets/minisign.pub -m "$file"
           done
           ls -la out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-examples-raw
+          path: plugin-examples-raw
+      - name: Build the official plugin repository
+        # The example plugins, packed and signed with the release key (the official repository's
+        # key built into Patina), listed in index.json, signed and checked with
+        # assets/minisign.pub. Published with the package repositories below at
+        # https://chrweiss123.github.io/patina/plugins/ (plain versions only). Not in out/:
+        # these are no release assets.
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keys/release.key"
+          printf '%s\n' "$MINISIGN_PASSWORD" > "$keys/pass"
+          umask 022
+          sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
+            "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/minisign.pub "$keys/pass"
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1075,7 +1180,8 @@ jobs:
           printf '%s\n' "$REPO_GPG_SECRET_KEY" | gpg --batch --quiet --pinentry-mode loopback \
             --passphrase-file "$REPO_PASSFILE" --import
           umask 022
-          REPO_PUSH=1 sh packaging/repo/publish.sh "$GITHUB_REF_NAME" out arch-repo "$RUNNER_TEMP/site"
+          REPO_PUSH=1 SITE_EXTRA="$RUNNER_TEMP/site-extra" \
+            sh packaging/repo/publish.sh "$GITHUB_REF_NAME" out arch-repo "$RUNNER_TEMP/site"
       - name: Update the AUR PKGBUILD on main
         # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
         # sha256sums (update.sh refuses anything else), from the tarball signed and published
@@ -1132,3 +1238,17 @@ jobs:
             sleep 30
           done
           echo "::warning::$url does not list $version after 10 minutes: check the Pages build."
+      - name: Check that the Pages site serves the official plugin repository
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          generated=$(git log -1 --format=%ct "$GITHUB_SHA")
+          url="https://chrweiss123.github.io/patina/plugins/index.json"
+          for attempt in $(seq 1 20); do
+            if curl -fsSL "$url" 2>/dev/null | grep -q "\"generated\": *$generated\b"; then
+              echo "The Pages site serves the plugin list of this release (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url is not the list of this release after 10 minutes: check the Pages build."

@@ -88,7 +88,7 @@ impl Net {
 }
 
 /// The CA certificates of the first bundle that holds any (`None`: no bundle found).
-fn system_roots() -> Option<RootCerts> {
+pub(crate) fn system_roots() -> Option<RootCerts> {
     CA_BUNDLES.iter().find_map(|path| {
         let pem = read_bundle(path)?;
         let certs: Vec<Certificate<'static>> = ureq::tls::parse_pem(&pem)

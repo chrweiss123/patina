@@ -15,6 +15,9 @@
 #   GNUPGHOME, REPO_KEY, REPO_PASSFILE  passed on to build-repos.sh
 #   REPO_PUSH=1                       push the site to gh-pages (the release job only; without
 #                                     it this is a dry run, which CI does on every run)
+#   SITE_EXTRA=<dir>                  more of the site, copied in after the repositories (the
+#                                     official plugin repository in plugins/); it must not
+#                                     contain anything the repositories use
 set -eu
 umask 022
 
@@ -109,6 +112,18 @@ while read -r t; do
 done < "$work/kept"
 
 sh "$root/packaging/repo/build-repos.sh" "$pkgs" "$archdb" "$site"
+
+extra=${SITE_EXTRA:-}
+if [ -n "$extra" ]; then
+    [ -d "$extra" ] || die "SITE_EXTRA is not a folder: $extra"
+    for name in apt rpm arch index.html patina-repo.asc .nojekyll; do
+        if [ -e "$extra/$name" ] || [ -L "$extra/$name" ]; then
+            die "SITE_EXTRA must not contain $name"
+        fi
+    done
+    cp -R "$extra"/. "$site"/
+    echo "Added to the site: $(cd "$extra" && find . -mindepth 1 -maxdepth 1 | sort | paste -sd' ')"
+fi
 
 if [ "$push" != 1 ]; then
     echo "Dry run: the site is in $site, nothing pushed."

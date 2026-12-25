@@ -240,3 +240,13 @@ fn plugin_fetch() {
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
 }
+
+#[test]
+fn plugin_index() {
+    run("plugin_index", patina_fuzz::plugin_index);
+}
+
+#[test]
+fn plugin_settings() {
+    run("plugin_settings", patina_fuzz::plugin_settings);
+}

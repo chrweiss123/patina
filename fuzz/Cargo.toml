@@ -202,6 +202,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_index"
+path = "fuzz_targets/plugin_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_settings"
+path = "fuzz_targets/plugin_settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin_output"
 path = "fuzz_targets/plugin_output.rs"
 test = false

@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 
 use super::manifest::{self, Manifest};
 use super::net::{self, HostEntry};
+use super::settings::Kind;
 use super::{archive, trust, valid_name, Right};
 use crate::config::{parse_line, quote, Line, Value};
 use crate::i18n::{fill, tr, Lang};
@@ -1003,8 +1004,9 @@ pub struct RightsDiff {
     pub added_hosts: Vec<String>,
     pub removed_hosts: Vec<String>,
     pub added_reads: Vec<String>,
-    /// The labels of new token fields.
+    /// The labels of new token fields (`[secret]` and secret settings fields).
     pub added_secrets: Vec<String>,
+    /// Settings fields were added or removed or changed their type.
     pub settings_changed: bool,
 }
 
@@ -1036,10 +1038,27 @@ fn missing<T: PartialEq + Clone>(new: &[T], old: &[T]) -> Vec<T> {
 pub fn rights_diff(old: &Manifest, new: &Manifest) -> RightsDiff {
     let old_hosts: Vec<String> = old.network.iter().map(HostEntry::id).collect();
     let new_hosts: Vec<String> = new.network.iter().map(HostEntry::id).collect();
-    let added_secrets = match (&old.secret, &new.secret) {
+    let mut added_secrets = match (&old.secret, &new.secret) {
         (None, Some(spec)) => vec![spec.label.clone()],
         _ => Vec::new(),
     };
+    let old_secret_keys: Vec<&str> = old.secret_settings().map(|(key, _)| key).collect();
+    added_secrets.extend(
+        new.secret_settings()
+            .filter(|(key, _)| !old_secret_keys.contains(key))
+            .map(|(_, spec)| spec.label.clone()),
+    );
+    // A field is its key and its type.
+    let fields = |manifest: &Manifest| -> Vec<(String, std::mem::Discriminant<Kind>)> {
+        manifest
+            .settings
+            .iter()
+            .map(|def| (def.key.clone(), std::mem::discriminant(&def.kind)))
+            .collect()
+    };
+    let (old_fields, new_fields) = (fields(old), fields(new));
+    let settings_changed = !missing(&new_fields, &old_fields).is_empty()
+        || !missing(&old_fields, &new_fields).is_empty();
     RightsDiff {
         added: missing(&new.rights, &old.rights),
         removed: missing(&old.rights, &new.rights),
@@ -1047,7 +1066,7 @@ pub fn rights_diff(old: &Manifest, new: &Manifest) -> RightsDiff {
         removed_hosts: missing(&old_hosts, &new_hosts),
         added_reads: missing(&new.reads, &old.reads),
         added_secrets,
-        settings_changed: false,
+        settings_changed,
     }
 }
 
@@ -2008,6 +2027,33 @@ mod tests {
         assert!(!dropped.needs_attention() && !dropped.is_empty());
         let same = rights_diff(&old, &old);
         assert!(same.is_empty() && same == RightsDiff::default());
+    }
+
+    #[test]
+    fn rights_diff_names_new_token_fields_and_changed_settings() {
+        let base = "api = 2\nname = \"p\"\nversion = \"1.0.0\"\nauthor = \"A\"\ndescription = \"D\"\nrights = [\"network\"]\n\n[network]\nhosts = [\"a.test\"]\n";
+        let text = "\n[[setting]]\nkey = \"path\"\ntype = \"text\"\nlabel = \"Path\"\n";
+        let number = "\n[[setting]]\nkey = \"path\"\ntype = \"number\"\nlabel = \"Path\"\nmin = 0\nmax = 10\ndefault = 1\n";
+        let relabelled = "\n[[setting]]\nkey = \"path\"\ntype = \"text\"\nlabel = \"Where\"\n";
+        let token = "\n[[setting]]\nkey = \"token\"\ntype = \"secret\"\nlabel = \"Second token\"\nheader = \"X-Key\"\n";
+        let parse = |extra: &str| manifest::parse(&format!("{base}{extra}")).unwrap();
+        let plain = parse("");
+        let with_text = parse(text);
+        let added = rights_diff(&plain, &with_text);
+        assert!(added.settings_changed && !added.is_empty());
+        assert!(!added.needs_attention(), "a plain field asks for nothing");
+        assert!(rights_diff(&with_text, &plain).settings_changed);
+        assert!(rights_diff(&with_text, &parse(number)).settings_changed);
+        assert!(!rights_diff(&with_text, &parse(relabelled)).settings_changed);
+        let with_token = parse(&format!("{text}{token}"));
+        let diff = rights_diff(&with_text, &with_token);
+        assert_eq!(diff.added_secrets, ["Second token".to_owned()]);
+        assert!(diff.needs_attention() && diff.settings_changed);
+        let same = rights_diff(&with_token, &with_token);
+        assert!(same.is_empty() && same.added_secrets.is_empty());
+        assert!(rights_diff(&with_token, &with_text)
+            .added_secrets
+            .is_empty());
     }
 
     #[test]
