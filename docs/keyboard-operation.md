@@ -17,6 +17,13 @@ terminal.
   a row starts capturing; while capturing, Tab and the arrow keys are captured
   as the new shortcut, Backspace or Delete removes the shortcut and Esc cancels. The host dialog is the exception: Esc
   cancels it directly.
+- **Settings search**: Ctrl+F in the settings dialog puts the focus on the
+  search field at the top of the sidebar (Shift+Tab from the category list
+  reaches it too). Enter
+  opens the first hit; Esc empties the field, a second Esc leaves it (see
+  [Searching the settings](settings.md#searching-the-settings)).
+- **Advanced blocks** at the end of a settings page open and close with Enter or
+  Space on their header; a closed block has no stops for Tab.
 - **Confirmations** (paste with several lines, running on live hosts): Enter
   presses the safe default (Cancel when running on live hosts, Paste for a
   paste), Tab moves to the other button, Space presses the focused one,

@@ -107,6 +107,9 @@ ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled 
 word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
 dim_inactive_panes = false # dim the panes without the focus (dim_strength = 10..70, default 30)
 confirm_close_running = false # closing asks while a program other than the shell runs
+
+[menu]
+hidden = []                # ids of context menu entries to leave out; see below
 ```
 
 | Key                          | Default         | Meaning                                              |
@@ -155,3 +158,42 @@ confirm_close_running = false # closing asks while a program other than the shel
   `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`
   `remove`/`erase`, `apt`/`apt-get` `remove`/`purge`, `zypper remove`, `mkfs`,
   `wipefs`, `dd`, `kill -9 1`, `kill -9 -1`.
+
+## Context menu entries
+
+`[menu] hidden` lists the context menu entries you hid (Settings, Extras,
+Context menu), for example `hidden = ["split_below", "block.run_again"]`. A
+hidden entry is only left out of the menu; its action stays in the command
+palette and on its shortcut. At most 64 ids of at most 48 characters (lower-case
+letters, digits, `_` and `.`, starting with a letter); a malformed id is left
+out with a notice. Ids this version does not know are kept for other versions
+and change nothing. `open_settings` cannot be hidden.
+
+| Id                    | Entry                                    | Menu          |
+|-----------------------|------------------------------------------|---------------|
+| `copy`                | Copy                                     | pane          |
+| `paste`               | Paste                                    | pane          |
+| `select_all`          | Select all                               | pane          |
+| `search`              | Search                                   | pane          |
+| `split_below`         | Split below                              | pane          |
+| `split_beside`        | Split beside                             | pane          |
+| `rename_pane`         | Rename pane                              | pane          |
+| `close_pane`          | Close pane                               | pane          |
+| `open_host_list`      | Open host list…                          | pane          |
+| `open_snippets`       | Snippets…                                | pane          |
+| `copy_markdown`       | Copy selection as Markdown               | pane          |
+| `broadcast_pane`      | Exclude from or include in broadcast     | pane          |
+| `recording`           | Start or stop recording                  | pane          |
+| `scrollback_save`     | Save scrollback to a file                | pane          |
+| `scrollback_view`     | Open scrollback in a new pane            | pane          |
+| `bookmark`            | Toggle bookmark                          | pane          |
+| `tunnels`             | SSH tunnels…                             | pane          |
+| `plugin_commands`     | Plugin commands…                         | pane          |
+| `block.copy_command`  | Copy command                             | command block |
+| `block.copy_output`   | Copy output                              | command block |
+| `block.copy_block`    | Copy command and output                  | command block |
+| `block.copy_markdown` | Copy as Markdown                         | command block |
+| `block.select_output` | Select output                            | command block |
+| `block.save_output`   | Save output to file                      | command block |
+| `block.run_again`     | Run again                                | command block |
+| `block.create_rule`   | Create rule from this block              | command block |

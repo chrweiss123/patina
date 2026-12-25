@@ -51,6 +51,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Tunnels            | list, editor           | add, delete; name, kind, SSH host (or choose from your hosts), user, SSH port, jump hosts, listen address and port, target host and port; read only when the system policy allows no tunnels (see [SSH tunnels](tunnels.md)) |
 | Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](performance-meter.md) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](extras.md)) |
+| Extras             | Context menu           | a tick per entry of the pane menu and the command block menu; "Show all again" (see [Context menu](extras.md#context-menu)) |
 | Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
 | Rules              | Automatic runs, allow list, rules, rule log | automatic runs off; rule list with form editor and dry run, suggestions of plugins (see [Rules](rules.md)) |
 | Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins as tiles, the page of a plugin (its settings, rights, servers, channels and token, about), remove, activity (see [Plugins](plugins.md)) |
@@ -87,6 +88,46 @@ Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
 Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
 Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
 is Ctrl+_, undo in readline) always goes to the terminal.
+
+## Searching the settings
+
+The field at the top of the sidebar searches every page. Ctrl+F (only while
+the settings are open) puts the focus there; in the shell Ctrl+F stays cursor
+forward. From 2 characters on, the page area lists the options that match, at
+most 50, each with its page and section and a mark when it sits in the page's
+"Advanced" block. The search knows the labels in English and German, whichever
+language is shown, and a few other words ("sprung" or "bastion" find the jump
+hosts of a tunnel). Enter opens the first hit; a click or Enter on a hit opens
+it. Its page is shown, its "Advanced" block opened if needed, and the row or
+section is highlighted and scrolled into view until the next change. Esc
+empties the field first and leaves it the second time; choosing a page in the
+sidebar also ends the search.
+
+Only the texts of Patina are searched, never your hosts, snippets, profiles or
+tunnels. The query stays in the dialog and is not saved.
+
+## Advanced
+
+Options most people set once or never sit in a block "Advanced" at the end of
+their page, closed each time the dialog opens. Its header says how many of
+them differ from the default ("· 2 changed"), so a changed value is never
+hidden without a trace. Enter or a click opens it and scrolls it into view.
+Rows that the [system policy](policy.md) holds and options that matter for
+security always stay outside the block.
+
+| Page              | In "Advanced"                                                    |
+|-------------------|------------------------------------------------------------------|
+| General           | One Patina for all windows, log level                            |
+| Appearance        | Blur behind the terminal                                         |
+| Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish" |
+| Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
+| Profiles          | Arguments and environment variables of each profile              |
+| Snippets          | "Show in" of each snippet                                        |
+| Hosts & Broadcast | Sources, keep panes open when a connection ends, broadcast on for opened groups, broadcast input line |
+| Tunnels           | User, SSH port, jump hosts and listen address of each tunnel     |
+| Extras            | Word boundaries for double click                                 |
+| Rules             | Rule log                                                         |
+| Plugins           | Install from file (an error of a dropped file shows outside the block) |
 
 ## Languages
 
