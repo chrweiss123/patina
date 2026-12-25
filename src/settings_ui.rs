@@ -228,6 +228,13 @@ pub enum Change {
     DimStrength(u32),
     /// The master switch of the plugins.
     PluginsEnabled(bool),
+    /// Hide the context menu entry `id` (see `menu::ENTRIES`) or show it again.
+    MenuHidden {
+        id: &'static str,
+        hidden: bool,
+    },
+    /// Show every context menu entry again.
+    MenuShowAll,
 }
 
 impl Change {
@@ -298,6 +305,16 @@ impl Change {
             Change::WordBoundaries(value) => settings.extras.word_boundaries = value,
             Change::DimStrength(value) => settings.extras.dim_strength = value,
             Change::PluginsEnabled(value) => settings.plugins.enabled = value,
+            Change::MenuHidden { id, hidden } => {
+                let list = &mut settings.menu.hidden;
+                let known = list.iter().any(|entry| entry == id);
+                if hidden && !known {
+                    list.push(id.to_owned());
+                } else if !hidden {
+                    list.retain(|entry| entry != id);
+                }
+            }
+            Change::MenuShowAll => settings.menu.hidden.clear(),
         }
         settings.clamped()
     }
@@ -843,7 +860,7 @@ impl State {
                 .width(Length::Fill)
                 .into(),
                 Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
-                Category::Extras => settings_extras::view(&self.extras, settings),
+                Category::Extras => settings_extras::view(&self.extras, settings, keymap),
                 Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
                 Category::Rules => settings_rules::view(&self.rules, settings),
                 Category::Plugins => settings_plugins::view(&self.plugins, settings),
@@ -1311,6 +1328,21 @@ mod tests {
                 Change::DimStrength(70),
                 Box::new(|s| s.extras.dim_strength = 70),
             ),
+            (
+                Change::MenuHidden {
+                    id: "split_below",
+                    hidden: true,
+                },
+                Box::new(|s| s.menu.hidden = vec!["split_below".into()]),
+            ),
+            (
+                Change::MenuHidden {
+                    id: "split_below",
+                    hidden: false,
+                },
+                Box::new(|_| {}),
+            ),
+            (Change::MenuShowAll, Box::new(|_| {})),
         ];
         for (change, expected) in cases {
             let mut want = base.clone();
@@ -2006,6 +2038,72 @@ mod tests {
             crate::keymap::Action::ALL.len(),
             "one chord field per action"
         );
+    }
+
+    #[test]
+    fn the_context_menu_list_hides_and_shows_entries() {
+        let mut state = state();
+        let presses = |slots: &[focus::Slot]| -> Vec<Option<Message>> {
+            (0..slots.len())
+                .map(|index| focus::press::<Message>(Scope::Settings, index))
+                .collect()
+        };
+        let disabled = |slots: &[focus::Slot]| slots.iter().filter(|slot| !slot.enabled).count();
+        let settings = Settings::default();
+        let slots = slots_of(&mut state, Category::Extras, &settings);
+        let messages = presses(&slots);
+        let ticks = messages
+            .iter()
+            .filter(|message| matches!(message, Some(Message::Set(Change::MenuHidden { .. }))))
+            .count();
+        assert_eq!(
+            ticks,
+            crate::menu::ENTRIES
+                .iter()
+                .filter(|entry| entry.hideable)
+                .count(),
+            "a tick per entry, none for Settings"
+        );
+        assert!(!messages.contains(&Some(Message::Set(Change::MenuShowAll))));
+        // Unticking hides.
+        let hide = Some(Message::Set(Change::MenuHidden {
+            id: "split_below",
+            hidden: true,
+        }));
+        let at = messages
+            .iter()
+            .position(|message| *message == hide)
+            .expect("the tick of Split below");
+        assert!(slots[at].enabled);
+        let hidden = apply(&mut state, hide.clone().unwrap(), &settings);
+        assert_eq!(hidden.menu.hidden, ["split_below"]);
+        // Now it shows again, and "Show all again" is offered.
+        let again = slots_of(&mut state, Category::Extras, &hidden);
+        let messages = presses(&again);
+        assert_eq!(
+            messages[at],
+            Some(Message::Set(Change::MenuHidden {
+                id: "split_below",
+                hidden: false,
+            }))
+        );
+        assert!(messages.contains(&Some(Message::Set(Change::MenuShowAll))));
+        assert_eq!(
+            disabled(&slots),
+            disabled(&again) + 1,
+            "the button was the other skipped stop besides Settings"
+        );
+        assert!(disabled(&again) >= 1, "the locked tick of Settings");
+        let all = apply(&mut state, Message::Set(Change::MenuShowAll), &hidden);
+        assert!(all.menu.hidden.is_empty());
+        // Hiding twice keeps one id.
+        let twice = Change::MenuHidden {
+            id: "split_below",
+            hidden: true,
+        }
+        .applied_to(&hidden);
+        assert_eq!(twice.menu.hidden, ["split_below"]);
+        focus::clear(Scope::Settings);
     }
 
     #[test]

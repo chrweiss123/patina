@@ -34,7 +34,7 @@ use crate::plugin::{self, Right};
 use crate::policy::{self, Locked, PluginAccess};
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint, page,
-    path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with,
+    path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with, tick,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -1076,23 +1076,6 @@ fn danger_box<'a>(content: Vec<Element<'a, Message>>) -> Element<'a, Message> {
             }
         })
         .into()
-}
-
-/// A tick box with its label; pressing it (or Space/Enter on it) flips it.
-fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element<'a, Message> {
-    let flipped = message(!on);
-    let content = row![
-        overlay::checkbox_mark(on),
-        text(label.to_owned()).size(dim::font_ui())
-    ]
-    .spacing(dim::space_m())
-    .align_y(Alignment::Center);
-    let radius = dim::radius_button();
-    let item = button(content)
-        .on_press(flipped.clone())
-        .padding([dim::space_xs(), dim::space_xs()])
-        .style(overlay::row_style(false, radius));
-    focus::control(item, Spec::press(Some(flipped)), radius)
 }
 
 /// The rights of `rights` the system policy does not deny.
