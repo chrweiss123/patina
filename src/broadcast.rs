@@ -52,6 +52,9 @@ pub enum Origin {
     Plugin(PaneId, bool),
     /// The broadcast input line of this tab.
     InputLine(TabId),
+    /// Enter in the input editor of this pane (see `editor/`): the text is sent as a snippet
+    /// with "Send Enter" is, to the panes typing in this pane reaches.
+    Editor(PaneId),
 }
 
 /// Messages of the broadcast widgets.
@@ -97,6 +100,9 @@ pub struct PendingPaste {
     pub panes: usize,
     /// `Some(send_enter)` for a snippet: the text is sent as the snippet's, with Enter after it if set.
     pub snippet: Option<bool>,
+    /// The text comes from the input editor of `source` (with `snippet: Some(true)`): it is sent
+    /// as the editor's, and the question says "send" instead of "paste".
+    pub editor: bool,
 }
 
 impl PendingPaste {
@@ -156,10 +162,11 @@ pub fn needs_confirmation(text: &str, targets: usize) -> bool {
 /// The question of the paste confirmation.
 pub fn question(pending: &PendingPaste) -> String {
     let lines = pasted_lines(&pending.effective_text());
-    let template = if lines == 1 {
-        tr("Paste 1 line into {panes} panes?")
-    } else {
-        tr("Paste {lines} lines into {panes} panes?")
+    let template = match (pending.editor, lines == 1) {
+        (true, true) => tr("Send 1 line to {panes} panes?"),
+        (true, false) => tr("Send {lines} lines to {panes} panes?"),
+        (false, true) => tr("Paste 1 line into {panes} panes?"),
+        (false, false) => tr("Paste {lines} lines into {panes} panes?"),
     };
     crate::i18n::fill(
         template,
@@ -428,9 +435,26 @@ mod tests {
             text: text.to_owned(),
             panes: 4,
             snippet: None,
+            editor: false,
         };
         assert_eq!(question(&pending("a\nb\nc")), "Paste 3 lines into 4 panes?");
         assert_eq!(question(&pending("reboot\n")), "Paste 1 line into 4 panes?");
+    }
+
+    #[test]
+    fn the_editors_question_says_send() {
+        let editor = |text: &str| PendingPaste {
+            source: 1,
+            text: text.to_owned(),
+            panes: 2,
+            snippet: Some(true),
+            editor: true,
+        };
+        assert_eq!(
+            question(&editor("echo a\necho b")),
+            "Send 2 lines to 2 panes?"
+        );
+        assert_eq!(question(&editor("echo a")), "Send 1 line to 2 panes?");
     }
 
     #[test]
@@ -440,6 +464,7 @@ mod tests {
             text: text.to_owned(),
             panes: 3,
             snippet: Some(enter),
+            editor: false,
         };
         let runs = snippet("reboot", true);
         assert_eq!(runs.effective_text(), "reboot\n");

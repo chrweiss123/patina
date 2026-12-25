@@ -1580,6 +1580,7 @@ pub fn terminal<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
     hosts: &'a crate::settings_hosts::State,
+    keymap: &'a crate::keymap::Keymap,
 ) -> Element<'a, Message> {
     let shapes = vec![
         (CursorShapeSetting::Block, tr("Block").to_owned()),
@@ -1646,6 +1647,7 @@ pub fn terminal<'a>(
                 ),
             ],
         ),
+        crate::settings_editor::section(settings, keymap),
         section(Some(tr("Notifications")), notification_rows(settings)),
         section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),
     ])

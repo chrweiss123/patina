@@ -86,6 +86,8 @@ pub enum Action {
     OpenHostList,
     ToggleBroadcast,
     ToggleBroadcastInput,
+    /// Switch the input editor of the focused pane on or off (see `editor/`).
+    ToggleEditor,
     ConnectToHost,
     /// Scroll to the previous prompt (needs the shell integration).
     PrevPrompt,
@@ -133,7 +135,7 @@ pub enum Action {
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 52] = [
+    pub const ALL: [Action; 53] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -164,6 +166,7 @@ impl Action {
         Action::OpenHostList,
         Action::ToggleBroadcast,
         Action::ToggleBroadcastInput,
+        Action::ToggleEditor,
         Action::ConnectToHost,
         Action::PrevPrompt,
         Action::NextPrompt,
@@ -221,6 +224,7 @@ impl Action {
             Action::OpenHostList => "open_host_list",
             Action::ToggleBroadcast => "toggle_broadcast",
             Action::ToggleBroadcastInput => "broadcast_input",
+            Action::ToggleEditor => "toggle_editor",
             Action::ConnectToHost => "connect_to_host",
             Action::PrevPrompt => "prev_prompt",
             Action::NextPrompt => "next_prompt",
@@ -283,6 +287,7 @@ impl Action {
             Action::OpenHostList => "Open host list…",
             Action::ToggleBroadcast => "Broadcast menu",
             Action::ToggleBroadcastInput => "Toggle broadcast input line",
+            Action::ToggleEditor => "Toggle input editor",
             Action::ConnectToHost => "Connect to host",
             Action::PrevPrompt => "Previous prompt",
             Action::NextPrompt => "Next prompt",
@@ -352,6 +357,8 @@ impl Action {
             Action::OpenHostList => ctrl_shift('l'),
             Action::ToggleBroadcast => ctrl_shift('b'),
             Action::ToggleBroadcastInput => ctrl_shift('i'),
+            // J was free; U is the desktop's Unicode entry, Q quits other terminals.
+            Action::ToggleEditor => ctrl_shift('j'),
             Action::ConnectToHost => ctrl_shift('h'),
             Action::PrevPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Up)),
             Action::NextPrompt => Chord::new(true, true, false, ChordKey::Named(NamedKey::Down)),
@@ -851,7 +858,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 11] = [
+const ADDED_DEFAULTS: [Action; 12] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -870,6 +877,8 @@ const ADDED_DEFAULTS: [Action; 11] = [
     Action::NextBookmark,
     // 0.11.0: Ctrl+Shift+Z pauses automatic rules (the old default of maximising before 0.6.1).
     Action::PauseAutomatic,
+    // 0.13.0: Ctrl+Shift+J switches the input editor.
+    Action::ToggleEditor,
 ];
 
 /// The current assignment of chords to actions.
@@ -1435,6 +1444,7 @@ mod tests {
             ("r", Action::RenamePane),
             ("b", Action::ToggleBroadcast),
             ("i", Action::ToggleBroadcastInput),
+            ("j", Action::ToggleEditor),
             ("l", Action::OpenHostList),
             ("h", Action::ConnectToHost),
         ] {
@@ -1653,10 +1663,10 @@ mod tests {
         assert!(keymap.is_default(Action::Copy));
         assert!(Conflict::Taken(Action::Paste).message().contains("Paste"));
 
-        let free = chord("ctrl+shift+j");
+        let free = chord("ctrl+shift+y");
         assert_eq!(keymap.set(Action::Copy, free), Ok(()));
         assert_eq!(keymap.chord(Action::Copy), Some(free));
-        assert_eq!(pressed(&keymap, character("j"), CS), Some(Action::Copy));
+        assert_eq!(pressed(&keymap, character("y"), CS), Some(Action::Copy));
         assert_eq!(
             pressed(&keymap, character("c"), CS),
             None,
@@ -1674,12 +1684,12 @@ mod tests {
     #[test]
     fn reset_and_overrides() {
         let mut keymap = Keymap::default();
-        keymap.set(Action::Copy, chord("ctrl+shift+j")).unwrap();
+        keymap.set(Action::Copy, chord("ctrl+shift+y")).unwrap();
         keymap.set(Action::Search, chord("alt+f")).unwrap();
         assert_eq!(
             keymap.overrides(),
             BTreeMap::from([
-                ("copy".to_owned(), "ctrl+shift+j".to_owned()),
+                ("copy".to_owned(), "ctrl+shift+y".to_owned()),
                 ("search".to_owned(), "alt+f".to_owned()),
             ])
         );
@@ -1692,7 +1702,7 @@ mod tests {
         assert!(!keymap.has_overrides());
 
         // Resetting an action whose default chord is held by another one resets that one too.
-        keymap.set(Action::Copy, chord("ctrl+shift+j")).unwrap();
+        keymap.set(Action::Copy, chord("ctrl+shift+y")).unwrap();
         keymap
             .set(Action::Paste, Action::Copy.default_chord())
             .unwrap();
@@ -1841,6 +1851,25 @@ mod tests {
         let mut reset = keymap.clone();
         reset.reset(Action::MaximizePane);
         assert!(reset.is_default(Action::MaximizePane) && reset.is_default(Action::SplitBelow));
+    }
+
+    #[test]
+    fn the_input_editor_gets_ctrl_shift_j_unless_an_own_shortcut_has_it() {
+        let (keymap, notices) = Keymap::from_overrides(&BTreeMap::new());
+        assert!(notices.is_empty());
+        assert_eq!(
+            pressed(&keymap, character("j"), CS),
+            Some(Action::ToggleEditor)
+        );
+        assert_eq!(Action::from_id("toggle_editor"), Some(Action::ToggleEditor));
+        // A config of an earlier release gave Ctrl+Shift+J to another action: that stays,
+        // the editor's action has no chord and nothing is written down for it.
+        let own = BTreeMap::from([("copy".to_owned(), "ctrl+shift+j".to_owned())]);
+        let (keymap, notices) = Keymap::from_overrides(&own);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(pressed(&keymap, character("j"), CS), Some(Action::Copy));
+        assert_eq!(keymap.chord(Action::ToggleEditor), None);
+        assert_eq!(keymap.overrides(), own);
     }
 
     #[test]
