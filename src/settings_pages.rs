@@ -741,27 +741,19 @@ pub fn general<'a>(
         (LanguageSetting::German, "Deutsch".to_owned()),
     ];
     let policy = crate::policy::current();
-    let (updates_hint, updates_switch) = if policy.locked(crate::policy::Locked::CheckUpdates) {
-        (
-            Some(tr("Set by the system policy: Patina does not check for updates.").to_owned()),
-            locked_switch(false),
+    let updates_locked = policy.locked(crate::policy::Locked::CheckUpdates);
+    let updates_hint = if updates_locked {
+        Some(tr("Set by the system policy: Patina does not check for updates.").to_owned())
+    } else if env.no_update {
+        Some(
+            tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.")
+                .to_owned(),
         )
     } else {
-        let hint = if env.no_update {
-            Some(
-                tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.")
-                    .to_owned(),
-            )
-        } else {
-            policy.updater_notice_only().then(|| {
-                tr("Set by the system policy: Patina shows new versions, your administrator installs them.")
-                    .to_owned()
-            })
-        };
-        (
-            hint,
-            switch(settings.general.check_updates, Change::CheckUpdates),
-        )
+        policy.updater_notice_only().then(|| {
+            tr("Set by the system policy: Patina shows new versions, your administrator installs them.")
+                .to_owned()
+        })
     };
     page(vec![section(
         None,
@@ -774,7 +766,12 @@ pub fn general<'a>(
             setting(
                 tr("Check for updates automatically").to_owned(),
                 updates_hint,
-                updates_switch,
+                // Built here, in the order of the page: the keyboard focus counts controls as they are built.
+                if updates_locked {
+                    locked_switch(false)
+                } else {
+                    switch(settings.general.check_updates, Change::CheckUpdates)
+                },
             ),
             update_check_row(check, env.no_update),
             setting(

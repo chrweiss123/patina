@@ -1791,7 +1791,10 @@ mod tests {
                 focus::press::<Message>(Scope::Settings, slots.len() - 1),
                 Some(Message::Close)
             );
-            assert!(slots.len() > n + 1, "{category:?} has controls");
+            // The policy page only shows text.
+            if category != Category::Policy {
+                assert!(slots.len() > n + 1, "{category:?} has controls");
+            }
         }
     }
 
@@ -2211,7 +2214,8 @@ mod tests {
                 "Extras",
                 "Keyboard shortcuts",
                 "Plugins",
-                "Export & Import"
+                "Export & Import",
+                "Policy"
             ]
         );
     }
