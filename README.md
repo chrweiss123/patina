@@ -1572,8 +1572,8 @@ these hold:
 4. the pane is not a live host, and
 5. the command does not go to a broadcast.
 
-This works in local and ssh panes. Otherwise the rule asks, and the question
-says why it did not run by itself.
+This works in local and ssh panes. Otherwise the rule asks; for a rule that
+may run without asking, the question says why it did not.
 
 **Emergency stop.** While automatic runs are on, the header bar shows
 "Automatic active". A click or **Ctrl+Shift+Z** pauses them ("Automatic

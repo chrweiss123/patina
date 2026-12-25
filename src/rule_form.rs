@@ -758,7 +758,9 @@ mod tests {
 
     #[test]
     fn every_trigger_and_action_has_its_summary() {
-        let spec = |edit: &dyn Fn(&mut Spec)| {
+        /// A change to the rule and the summary (or its part) it gives.
+        type Case = (fn(&mut Spec), &'static str);
+        let spec = |edit: fn(&mut Spec)| {
             let mut spec = Spec {
                 name: "x".into(),
                 pattern: "boom".into(),
@@ -768,32 +770,32 @@ mod tests {
             edit(&mut spec);
             summary(&spec)
         };
-        let whens: [(&dyn Fn(&mut Spec), &str); 9] = [
-            (&|_| {}, "When the output contains “boom” · in all panes"),
+        let whens: [Case; 9] = [
+            (|_| {}, "When the output contains “boom” · in all panes"),
             (
-                &|s| s.regex = true,
+                |s| s.regex = true,
                 "When the output matches /boom/ · in all panes",
             ),
             (
-                &|s| s.trigger = "command_end".into(),
+                |s| s.trigger = "command_end".into(),
                 "When a command ends · in all panes",
             ),
             (
-                &|s| {
+                |s| {
                     s.trigger = "connection".into();
                     s.panes = "local".into();
                 },
                 "When an ssh connection opens · in local panes",
             ),
             (
-                &|s| {
+                |s| {
                     s.trigger = "connection".into();
                     s.event = "closed".into();
                 },
                 "When an ssh connection closes · in all panes",
             ),
             (
-                &|s| {
+                |s| {
                     s.trigger = "connection".into();
                     s.event = "failed".into();
                     s.hosts = vec!["db-*".into(), "web1".into()];
@@ -802,16 +804,16 @@ mod tests {
             ),
             // A channel rule has no panes.
             (
-                &|s| {
+                |s| {
                     s.trigger = "channel".into();
                     s.channel = "feed.alarms".into();
                 },
                 "When “feed.alarms” gets data",
             ),
             // Unknown kinds (from a newer version) are shown as written.
-            (&|s| s.trigger = "bell".into(), "bell · in all panes"),
+            (|s| s.trigger = "bell".into(), "bell · in all panes"),
             (
-                &|s| s.panes = "remote".into(),
+                |s| s.panes = "remote".into(),
                 "When the output contains “boom” · in all panes",
             ),
         ];
@@ -819,52 +821,52 @@ mod tests {
             let text = spec(edit);
             assert_eq!(text, format!("{want} → show the notice “Look”"));
         }
-        let actions: [(&dyn Fn(&mut Spec), &str); 9] = [
-            (&|s| s.action = "mark".into(), "mark the block"),
+        let actions: [Case; 9] = [
+            (|s| s.action = "mark".into(), "mark the block"),
             (
-                &|s| {
+                |s| {
                     s.action = "mark".into();
                     s.mark = "pane".into();
                 },
                 "mark the pane",
             ),
             (
-                &|s| {
+                |s| {
                     s.action = "mark".into();
                     s.mark = "tab".into();
                 },
                 "mark the tab",
             ),
-            (&|s| s.action = "host_note".into(), "show the host note"),
+            (|s| s.action = "host_note".into(), "show the host note"),
             (
-                &|s| {
+                |s| {
                     s.action = "suggest".into();
                     s.snippet = "Disk usage".into();
                 },
                 "suggest the snippet “Disk usage”",
             ),
             (
-                &|s| {
+                |s| {
                     s.action = "suggest".into();
                     s.command = "df -h".into();
                 },
                 "suggest “df -h”",
             ),
             (
-                &|s| {
+                |s| {
                     s.action = "run".into();
                     s.command = "uptime".into();
                 },
                 "run “uptime” after asking",
             ),
             (
-                &|s| {
+                |s| {
                     s.action = "plugin".into();
                     s.plugin = "tips".into();
                 },
                 "call the plugin “tips”",
             ),
-            (&|s| s.action = "beep".into(), "beep"),
+            (|s| s.action = "beep".into(), "beep"),
         ];
         for (edit, want) in actions {
             let text = spec(edit);

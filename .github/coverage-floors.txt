@@ -140,3 +140,28 @@ src/reopen.rs 96
 src/scrollback_io.rs 92
 src/bookmarks.rs 93
 src/comfort_app.rs 91
+
+# Files new in 0.11.0: measured in CI run 51787902187 (p13-Z 59adfad, version 0.11.0) minus 2
+# points, rounded down.
+
+# Rules: model, checks, patterns, placeholders, automatic gate, runtime limits (0.11)
+src/rules/mod.rs 98
+src/rules/check.rs 97
+src/rules/engine.rs 96
+src/rules/file.rs 97
+src/rules/gate.rs 97
+src/rules/pattern.rs 96
+src/rules/runtime.rs 95
+src/rules/template.rs 97
+src/rules_app.rs 93
+
+# Rule editor, dry run, rule log, rules from plugins (0.11)
+src/rule_form.rs 97
+src/rulelog.rs 96
+src/rules_suggest.rs 96
+src/rules_editor_app.rs 95
+src/settings_rules.rs 95
+
+# System policy (0.11)
+src/policy.rs 96
+src/settings_policy.rs 98
