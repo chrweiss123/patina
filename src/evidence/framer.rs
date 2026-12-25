@@ -243,7 +243,7 @@ impl Framer {
         let pending = self.stripper.pending();
         let ends_like_prompt = pending
             .trim_end()
-            .ends_with(|c: char| matches!(c, '$' | '#' | '%' | '>'));
+            .ends_with(['$', '#', '%', '>']);
         if !ends_like_prompt {
             return;
         }
@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(texts(&out), ["| ok"]);
         // In the typing phase of a marked prompt, and still pending at C.
         for ending in [&b"hunter2\r\n"[..], b"hunter2"] {
-            let mut framer = framer();
+            let mut framer = self::framer();
             let mut out = Vec::new();
             framer.mark(Mark::PromptStart, None, T0, &mut out);
             framer.data(b"$ ", T0, &mut out);
@@ -700,7 +700,7 @@ mod tests {
             assert!(all.contains("$ Password:"), "{all}");
         }
         // A secret still pending when a mark or the end comes.
-        let mut framer = framer();
+        let mut framer = self::framer();
         let mut out = Vec::new();
         framer.data(b"Passphrase for key: ", T0, &mut out);
         framer.data(b"s3cret", T0, &mut out);

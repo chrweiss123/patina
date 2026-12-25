@@ -18181,7 +18181,7 @@ mod tests {
                 started_notice: String::new(),
             });
             pane.session
-                .start_recording(Box::new(FullDisk), "header\n".into())
+                .start_recording(Box::new(FullDisk), evidence::format::Header::default())
         });
         assert!(matches!(started, Some(Ok(()))));
         type_text(&mut app, "echo still-works-$((6*7))");
