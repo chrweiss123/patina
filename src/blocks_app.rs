@@ -131,12 +131,17 @@ impl App {
 
     /// "Save output to file": the block's output goes into a new file (mode 0600, never
     /// overwriting, links not followed) in the recording folder, written in the background.
+    /// The end of the process waits for it from now on (`recorder::Running`).
     pub(crate) fn save_block_output(&mut self, target: menu::BlockRef) -> Task<Message> {
         let Some((folder, name, text, cut)) = self.output_save(target) else {
             return Task::none();
         };
+        let running = recorder::Running::new();
         Task::perform(
-            updater::blocking(move || write_output(&folder, &name, &text)),
+            updater::blocking(move || {
+                let _running = running;
+                write_output(&folder, &name, &text)
+            }),
             move |result| Message::BlockSaved(result.and_then(|saved| saved), cut),
         )
     }
@@ -792,8 +797,11 @@ mod tests {
                 ),
             ]
         );
-        // The menu's entry writes in the background.
-        assert!(app.save_block_output(target).units() > 0);
+        // The menu's entry writes in the background; the end of the process waits for it.
+        let task = app.save_block_output(target);
+        assert!(task.units() > 0);
+        assert!(!recorder::wait_for_writers(Duration::from_millis(20)));
+        drop(task);
         // Without a folder (no home folder in the tests): a notice, nothing to write.
         app.notices.clear();
         app.settings.recording.folder.clear();

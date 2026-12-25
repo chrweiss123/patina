@@ -362,13 +362,18 @@ impl App {
     }
 
     /// Saves the scrollback of pane `id` as a new text file in the recording folder, written in
-    /// the background (`Message::ScrollbackSaved`).
+    /// the background (`Message::ScrollbackSaved`). The end of the process waits for it from
+    /// now on, also before the background work has started (`recorder::Running`).
     fn save_scrollback(&mut self, id: PaneId) -> Task<Message> {
         let Some((folder, name, text, cut)) = self.scrollback_save(id) else {
             return Task::none();
         };
+        let running = recorder::Running::new();
         Task::perform(
-            updater::blocking(move || write_scrollback(&folder, &name, &text)),
+            updater::blocking(move || {
+                let _running = running;
+                write_scrollback(&folder, &name, &text)
+            }),
             move |result| Message::ScrollbackSaved(result.and_then(|saved| saved), cut),
         )
     }
@@ -848,8 +853,14 @@ mod tests {
         let mut app = quiet_app(&dir);
         app.focused_mut().name = Some("build".into());
         crate::blocks::tests::feed_session(&app.focused().session, "first line\r\nsecond line\r\n");
-        // The file is written in the background: the command only hands out that work.
-        assert_eq!(app.run_comfort_command(Command::SaveScrollback).units(), 1);
+        // The file is written in the background: the command only hands out that work. Until
+        // that is done, the end of the process waits for it.
+        let task = app.run_comfort_command(Command::SaveScrollback);
+        assert_eq!(task.units(), 1);
+        assert!(!crate::recorder::wait_for_writers(
+            std::time::Duration::from_millis(20)
+        ));
+        drop(task);
         assert!(files_named(&dir, "-scrollback-").is_empty());
         // What the background task does.
         let (folder, name, text, cut) = app

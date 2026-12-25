@@ -472,13 +472,11 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
         return (Vec::new(), problems);
     };
     let mut names: Vec<String> = Vec::new();
-    // This process's own staging folders belong to an install or removal still running.
-    let own = format!("-{}", std::process::id());
     for entry in entries.flatten() {
         let raw = entry.file_name();
         let name = raw.to_string_lossy().into_owned();
         if name.starts_with(".tmp-") || name.starts_with(".old-") {
-            if !name.ends_with(&own) {
+            if !staging_owner_alive(&name) {
                 let _ = remove_entry(&entry.path());
             }
             continue;
@@ -511,6 +509,24 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
         }
     }
     (installed, problems)
+}
+
+/// True if the process whose pid ends the staging folder `name` (`.tmp-<plugin>-<pid>`,
+/// `.old-<plugin>-<pid>`) still runs: an install or removal of this or another Patina process on
+/// the same plugins folder (`--new-instance`) may still be going on, so the folder is left alone.
+/// A pid taken over by another program only keeps the folder until that program ends.
+fn staging_owner_alive(name: &str) -> bool {
+    let Some(pid) = name
+        .rsplit_once('-')
+        .and_then(|(_, pid)| pid.parse::<libc::pid_t>().ok())
+        .filter(|pid| *pid > 0)
+    else {
+        return false;
+    };
+    // SAFETY: signal 0 sends nothing; it only checks whether the process exists.
+    let found = unsafe { libc::kill(pid, 0) } == 0;
+    // EPERM: it exists, but belongs to another user.
+    found || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// Removes an installed plugin. Its remembered key stays (a later install with another key is
@@ -929,7 +945,8 @@ mod tests {
         )
         .unwrap();
         let plugins = plugins_dir(&data);
-        fs::create_dir(plugins.join(".tmp-demo-1")).unwrap();
+        // No process can have this pid (above the kernel's limit of 2^22).
+        fs::create_dir(plugins.join(".tmp-demo-99999999")).unwrap();
         fs::create_dir(plugins.join("Bad Name")).unwrap();
         fs::create_dir(plugins.join("empty")).unwrap();
         // A folder whose manifest names another plugin.
@@ -942,7 +959,7 @@ mod tests {
         let (listed, problems) = list(&data);
         assert_eq!(listed.len(), 1);
         assert_eq!(problems.len(), 3, "{problems:?}");
-        assert!(!plugins.join(".tmp-demo-1").exists());
+        assert!(!plugins.join(".tmp-demo-99999999").exists());
         // Without grants.toml a plugin is off and has no rights.
         fs::remove_file(listed[0].dir.join(GRANTS)).unwrap();
         let (listed, _) = list(&data);
@@ -1009,8 +1026,8 @@ mod tests {
         // An install and a removal running in this process (a reload lists meanwhile) ...
         let own_tmp = plugins.join(format!(".tmp-net-{pid}"));
         let own_old = plugins.join(format!(".old-demo-{pid}"));
-        // ... and the leftover of another process.
-        let dead = plugins.join(format!(".tmp-net-{}", pid.wrapping_add(1)));
+        // ... and the leftover of a process that is gone (no pid is above 2^22).
+        let dead = plugins.join(".tmp-net-99999999");
         for dir in [&own_tmp, &own_old, &dead] {
             fs::create_dir(dir).unwrap();
         }
@@ -1019,6 +1036,39 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert!(own_tmp.exists() && own_old.exists());
         assert!(!dead.exists());
+    }
+
+    #[test]
+    fn listing_leaves_the_staging_folders_of_other_running_processes_alone() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[],
+        )
+        .unwrap();
+        let plugins = plugins_dir(&data);
+        // Another Patina process (`--new-instance`) installing or removing a plugin: the
+        // parent of the test runs, and so does pid 1 (of another user unless the test is root).
+        let parent = plugins.join(format!(".tmp-net-{}", std::os::unix::process::parent_id()));
+        let init = plugins.join(".old-demo-1");
+        // Not a pid: left over from something else, removed.
+        let odd = [".tmp-net-x", ".old-demo-0", ".tmp-net-12x", ".tmp-"].map(|n| plugins.join(n));
+        for dir in [&parent, &init].into_iter().chain(&odd) {
+            fs::create_dir(dir).unwrap();
+        }
+        let (listed, problems) = list(&data);
+        assert_eq!(listed.len(), 1);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(parent.exists() && init.exists());
+        for dir in &odd {
+            assert!(!dir.exists(), "{}", dir.display());
+        }
+        assert!(staging_owner_alive(&format!(
+            ".tmp-x-{}",
+            std::process::id()
+        )));
+        assert!(!staging_owner_alive(".tmp-x-99999999"));
     }
 
     #[test]
