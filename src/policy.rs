@@ -2231,6 +2231,12 @@ mod tests {
                     "Updates".to_owned(),
                     "Checked and installed by Patina".to_owned()
                 ),
+            ]
+        );
+        // SSH tunnels: their rows come last.
+        assert_eq!(
+            open[open.len() - 2..],
+            [
                 ("SSH tunnels".to_owned(), "Allowed".to_owned()),
                 (
                     "Tunnel listen addresses".to_owned(),
