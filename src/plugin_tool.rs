@@ -634,6 +634,25 @@ fn verify(dir: &Path, public: Option<&Path>) -> (bool, Vec<String>) {
         Err(error) => return (false, vec![error]),
     };
     lines.push(fill(tr("Key: {key}"), &[("key", &key)]));
+    // With --pub, the key file the clients fetch must hold that key as well.
+    let mut ok = true;
+    if public.is_some() {
+        let served = dir.join(repo::KEY_FILE);
+        let file = served.display().to_string();
+        let problem = match public_key(&served) {
+            Ok((served_key, _)) if served_key == key => None,
+            Ok(_) => Some(fill(
+                tr("{file} holds another key than --pub."),
+                &[("file", &file)],
+            )),
+            Err(_) if !served.exists() => Some(fill(tr("{file} is missing."), &[("file", &file)])),
+            Err(error) => Some(error),
+        };
+        if let Some(problem) = problem {
+            ok = false;
+            lines.push(format!("  {}  {problem}", tr("Problem")));
+        }
+    }
     let index = read(&dir.join(repo::INDEX), repo::MAX_INDEX).and_then(|bytes| {
         let sig = read_text(&dir.join(repo::INDEX_SIG), repo::MAX_SIG)?;
         repo::verify_index(&bytes, &sig, &key, None).map_err(|error| error.message())
@@ -653,7 +672,6 @@ fn verify(dir: &Path, public: Option<&Path>) -> (bool, Vec<String>) {
             ("generated", &index.generated.to_string()),
         ],
     ));
-    let mut ok = true;
     if index.skipped > 0 {
         ok = false;
         lines.push(fill(
@@ -940,6 +958,27 @@ mod tests {
         let other = tmp.path().join("other.pub");
         fs::write(&other, TestKey::new(6).pub_file()).unwrap();
         assert!(!verify(&dir, Some(&other)).0);
+        // With --pub, the key file the clients fetch must hold the same key.
+        let right = tmp.path().join("right.pub");
+        fs::write(&right, key.pub_file()).unwrap();
+        let (ok, lines) = verify(&dir, Some(&right));
+        assert!(ok, "{lines:?}");
+        fs::write(dir.join(repo::KEY_FILE), TestKey::new(6).pub_file()).unwrap();
+        let (ok, lines) = verify(&dir, Some(&right));
+        assert!(!ok);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("another key than --pub")),
+            "{lines:?}"
+        );
+        fs::remove_file(dir.join(repo::KEY_FILE)).unwrap();
+        let (ok, lines) = verify(&dir, Some(&right));
+        assert!(
+            !ok && lines.iter().any(|line| line.contains("is missing")),
+            "{lines:?}"
+        );
+        fs::write(dir.join(repo::KEY_FILE), key.pub_file()).unwrap();
         // A plugin file changed after the list was made.
         let file = dir.join(&index.entries[1].file);
         let mut bytes = fs::read(&file).unwrap();

@@ -68,8 +68,8 @@ pub struct Got {
 
 /// The network as the client sees it (the tests put files in memory or on a local server).
 pub trait RepoNet: Send + Sync {
-    /// A GET of `url`; a body over `limit` bytes is `TooLarge`.
-    fn get(&self, url: &str, limit: u64) -> Result<Got, RepoError>;
+    /// A GET of `url` that may take `total` in all; a body over `limit` bytes is `TooLarge`.
+    fn get(&self, url: &str, limit: u64, total: Duration) -> Result<Got, RepoError>;
 }
 
 /// The HTTPS client for repositories.
@@ -133,12 +133,7 @@ fn net_error(error: &ureq::Error) -> RepoError {
 }
 
 impl RepoNet for HttpsRepoNet {
-    fn get(&self, url: &str, limit: u64) -> Result<Got, RepoError> {
-        let total = if limit > repo::MAX_INDEX {
-            PLUGIN_TOTAL
-        } else {
-            SMALL.total
-        };
+    fn get(&self, url: &str, limit: u64, total: Duration) -> Result<Got, RepoError> {
         let mut response = self
             .agent
             .get(url)
@@ -171,12 +166,14 @@ impl RepoNet for HttpsRepoNet {
     }
 }
 
-/// Files in memory by their full address (`files`), and the addresses asked for (`seen`).
+/// Files in memory by their full address (`files`), and the addresses asked for (`seen`) with
+/// the time each request was given (`totals`).
 #[cfg(test)]
 #[derive(Default)]
 pub struct MemoryRepoNet {
     pub files: Mutex<BTreeMap<String, (u16, Vec<u8>)>>,
     pub seen: Mutex<Vec<String>>,
+    pub totals: Mutex<Vec<Duration>>,
 }
 
 #[cfg(test)]
@@ -192,8 +189,9 @@ impl MemoryRepoNet {
 
 #[cfg(test)]
 impl RepoNet for MemoryRepoNet {
-    fn get(&self, url: &str, limit: u64) -> Result<Got, RepoError> {
+    fn get(&self, url: &str, limit: u64, total: Duration) -> Result<Got, RepoError> {
         self.seen.lock().unwrap().push(url.to_owned());
+        self.totals.lock().unwrap().push(total);
         let file = self.files.lock().unwrap().get(url).cloned();
         let Some((status, body)) = file else {
             return Ok(Got {
@@ -291,7 +289,13 @@ impl Ctx<'_> {
     ) -> Result<Vec<u8>, RepoError> {
         let host = url.host();
         let address = url.join(rel).ok_or(RepoError::Invalid("file"))?;
-        let got = self.net.get(&address, limit);
+        // A plugin file may take longer than a key, a list or a signature (whatever its size).
+        let total = if what == RepoWhat::Plugin {
+            PLUGIN_TOTAL
+        } else {
+            SMALL.total
+        };
+        let got = self.net.get(&address, limit, total);
         let (status, bytes, outcome) = match &got {
             Ok(got) if got.status == 200 => (Some(200), got.body.len() as u64, Outcome::Ok),
             Ok(got) => (Some(got.status), 0, Outcome::Failed),
@@ -434,6 +438,11 @@ fn cache_dir(data_dir: &Path, id: &str) -> Option<PathBuf> {
 /// `state.toml` of a repository.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct State {
+    /// The address and the key of the repository the cache belongs to: a cache of another
+    /// repository under the same id (removed and added again, a policy repository with a new key
+    /// or address, a new built-in key) is not used.
+    url: Option<String>,
+    key: Option<String>,
     /// When the cached list was fetched.
     fetched: u64,
     /// The `generated` of the last accepted list.
@@ -452,6 +461,8 @@ fn parse_state(text: &str) -> State {
             continue;
         };
         match (key.as_str(), value) {
+            ("url", Value::Str(url)) => state.url = Some(url),
+            ("key", Value::Str(key)) => state.key = Some(key),
             ("fetched", Value::Int(at)) => state.fetched = u64::try_from(at).unwrap_or(0),
             ("generated", Value::Int(at)) => state.generated = u64::try_from(at).ok(),
             ("blocked", Value::Str(what)) => blocked = Some(what),
@@ -474,6 +485,12 @@ fn parse_state(text: &str) -> State {
 
 fn serialize_state(state: &State) -> String {
     let mut out = String::from("# Plugin repository state (Patina). Rewritten by every fetch.\n");
+    if let Some(url) = &state.url {
+        out += &format!("url = {}\n", crate::config::quote(url));
+    }
+    if let Some(key) = &state.key {
+        out += &format!("key = {}\n", crate::config::quote(key));
+    }
     out += &format!("fetched = {}\n", state.fetched);
     if let Some(generated) = state.generated {
         out += &format!("generated = {generated}\n");
@@ -519,6 +536,14 @@ fn read_state(dir: &Path) -> State {
     }
 }
 
+/// The state of the cache of `def`, if the cache is `def`'s (written for its address and key);
+/// `None`: no usable cache.
+fn read_state_for(dir: &Path, def: &RepoDef) -> Option<State> {
+    let state = read_state(dir);
+    (state.url.as_deref() == Some(def.url.as_str()) && state.key.as_deref() == Some(&def.key))
+        .then_some(state)
+}
+
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), RepoError> {
     crate::config::write_atomic(path, |out| out.write_all(bytes))
         .map_err(|error| RepoError::Io(error.to_string()))
@@ -552,7 +577,9 @@ pub fn load_cached(data_dir: &Path, repos: &[RepoView]) -> Vec<(String, RepoStat
             let Some(dir) = cache_dir(data_dir, &id) else {
                 return (id, RepoState::NotFetched, None);
             };
-            let state = read_state(&dir);
+            let Some(state) = read_state_for(&dir, &view.def) else {
+                return (id, RepoState::NotFetched, None);
+            };
             if let Some(danger) = state.blocked.clone() {
                 return (id, RepoState::Failed(danger), None);
             }
@@ -635,31 +662,46 @@ pub fn probe(ctx: &Ctx, url: &RepoUrl, expected_key: Option<&str>) -> Result<Pro
 }
 
 /// Fetches the list of one repository and keeps it in the cache if it is valid.
+///
+/// A cache of another repository under the same id is not used (it starts afresh). A list
+/// whose signature does not match is fetched once more (a cache between may have served a new
+/// list with an old signature); if it still does not match, the fetch fails, but only another
+/// key and an older list are kept as a danger until a fetch succeeds.
 fn fetch_one(ctx: &Ctx, def: &RepoDef) -> Result<Index, RepoError> {
     let dir = cache_dir(ctx.data_dir, &def.id).ok_or(RepoError::Invalid("id"))?;
-    let state = read_state(&dir);
-    let index = ctx.fetch(
-        &def.id,
-        &def.url,
-        RepoWhat::Index,
-        repo::INDEX,
-        repo::MAX_INDEX,
-    )?;
-    let sig = ctx.fetch(
-        &def.id,
-        &def.url,
-        RepoWhat::Signature,
-        repo::INDEX_SIG,
-        repo::MAX_SIG,
-    )?;
-    let checked = String::from_utf8(sig.clone())
-        .map_err(|_| RepoError::BadSignature)
-        .and_then(|text| repo::verify_index(&index, &text, &def.key, state.generated));
+    let state = read_state_for(&dir, def).unwrap_or_default();
+    let mut tries = 0;
+    let (index, sig, checked) = loop {
+        tries += 1;
+        let index = ctx.fetch(
+            &def.id,
+            &def.url,
+            RepoWhat::Index,
+            repo::INDEX,
+            repo::MAX_INDEX,
+        )?;
+        let sig = ctx.fetch(
+            &def.id,
+            &def.url,
+            RepoWhat::Signature,
+            repo::INDEX_SIG,
+            repo::MAX_SIG,
+        )?;
+        let checked = String::from_utf8(sig.clone())
+            .map_err(|_| RepoError::BadSignature)
+            .and_then(|text| repo::verify_index(&index, &text, &def.key, state.generated));
+        if tries < 2 && matches!(checked, Err(RepoError::BadSignature)) {
+            continue;
+        }
+        break (index, sig, checked);
+    };
     match checked {
         Ok(list) => {
             write_file(&dir.join(repo::INDEX), &index)?;
             write_file(&dir.join(repo::INDEX_SIG), &sig)?;
             let fresh = State {
+                url: Some(def.url.as_str().to_owned()),
+                key: Some(def.key.clone()),
                 fetched: ctx.now,
                 generated: Some(list.generated),
                 blocked: None,
@@ -668,9 +710,11 @@ fn fetch_one(ctx: &Ctx, def: &RepoDef) -> Result<Index, RepoError> {
             Ok(list)
         }
         Err(error) => {
-            if error.blocks() {
+            if matches!(error, RepoError::KeyChanged | RepoError::Rollback { .. }) {
                 // The cached list stays as it was, but is not used until a fetch succeeds.
                 let blocked = State {
+                    url: Some(def.url.as_str().to_owned()),
+                    key: Some(def.key.clone()),
                     blocked: Some(error.clone()),
                     ..state
                 };
@@ -956,6 +1000,83 @@ mod tests {
             remove_repo(&mut file, dir.path(), "team-plugins"),
             Err(RepoError::NotFound)
         );
+    }
+
+    #[test]
+    fn a_cache_is_used_only_for_its_address_and_key_and_a_bad_signature_is_asked_again() {
+        let key = TestKey::new(7);
+        let net = MemoryRepoNet::default();
+        let dir = TempDir::new();
+        let log = ActionLog::open(None).shared();
+        let policy = Policy::unrestricted();
+        let ctx = ctx(&net, &dir, &log, &policy);
+        let base = "https://plugins.test/team/";
+        net.serve(base, &test_repo(&key, "Team", 100, &[(V1, &wasm())]));
+        let team = view("team", base, &key.key_line(), RepoOrigin::User);
+        let index = fetch_all(&ctx, std::slice::from_ref(&team))
+            .remove(0)
+            .1
+            .unwrap();
+        // A list and a signature get the short timeout, a plugin file the long one.
+        assert_eq!(*net.totals.lock().unwrap(), [SMALL.total, SMALL.total]);
+        assert!(download(&ctx, &team, &index.entries[0], None).is_ok());
+        assert_eq!(net.totals.lock().unwrap().last(), Some(&PLUGIN_TOTAL));
+        let cached = |view: &RepoView| load_cached(dir.path(), std::slice::from_ref(view));
+        assert!(matches!(cached(&team)[0].1, RepoState::Fetched { .. }));
+        // The same id with another key or at another address (removed and added again, a
+        // policy repository that changed): the cache is not theirs.
+        let rekeyed = view("team", base, &TestKey::new(8).key_line(), RepoOrigin::User);
+        assert_eq!(cached(&rekeyed)[0].1, RepoState::NotFetched);
+        assert!(cached(&rekeyed)[0].2.is_none());
+        let mirror = "https://mirror.test/team/";
+        let moved = view("team", mirror, &key.key_line(), RepoOrigin::User);
+        assert_eq!(cached(&moved)[0].1, RepoState::NotFetched);
+        // Its first fetch starts afresh: an older list there is no rollback.
+        net.serve(mirror, &test_repo(&key, "Team", 50, &[(V1, &wasm())]));
+        assert!(fetch_all(&ctx, std::slice::from_ref(&moved))[0].1.is_ok());
+        assert!(matches!(cached(&moved)[0].1, RepoState::Fetched { .. }));
+        assert_eq!(cached(&team)[0].1, RepoState::NotFetched);
+        assert!(fetch_all(&ctx, std::slice::from_ref(&team))[0].1.is_ok());
+        // A new list with the old signature (a cache between): asked once more, then a failure
+        // that is not kept; the last good list is used after a restart.
+        let newer = test_repo(&key, "Team", 200, &[(V2, &wasm())]);
+        net.files.lock().unwrap().insert(
+            format!("{base}{}", repo::INDEX),
+            (200, newer[repo::INDEX].clone()),
+        );
+        net.seen.lock().unwrap().clear();
+        assert_eq!(
+            fetch_all(&ctx, std::slice::from_ref(&team))[0].1,
+            Err(RepoError::BadSignature)
+        );
+        assert_eq!(
+            net.seen.lock().unwrap().len(),
+            4,
+            "index and signature twice"
+        );
+        assert!(matches!(
+            cached(&team)[0].1,
+            RepoState::Fetched { plugins: 1, .. }
+        ));
+        // A matching pair is accepted.
+        net.serve(base, &newer);
+        assert_eq!(
+            fetch_all(&ctx, std::slice::from_ref(&team))[0]
+                .1
+                .as_ref()
+                .map(|index| index.generated),
+            Ok(200)
+        );
+        // Another key is kept as a danger.
+        net.serve(
+            base,
+            &test_repo(&TestKey::new(9), "Team", 300, &[(V2, &wasm())]),
+        );
+        assert_eq!(
+            fetch_all(&ctx, std::slice::from_ref(&team))[0].1,
+            Err(RepoError::KeyChanged)
+        );
+        assert_eq!(cached(&team)[0].1, RepoState::Failed(RepoError::KeyChanged));
     }
 
     #[test]
@@ -1483,6 +1604,8 @@ mod tests {
         for state in [
             State::default(),
             State {
+                url: Some("https://plugins.test/team/".into()),
+                key: Some("RWQ\"odd\\key".into()),
                 fetched: NOW,
                 generated: Some(100),
                 blocked: None,
@@ -1491,16 +1614,19 @@ mod tests {
                 fetched: NOW,
                 generated: Some(100),
                 blocked: Some(RepoError::KeyChanged),
+                ..State::default()
             },
             State {
                 fetched: NOW,
                 generated: Some(100),
                 blocked: Some(RepoError::BadSignature),
+                ..State::default()
             },
             State {
                 fetched: NOW,
                 generated: Some(100),
                 blocked: Some(RepoError::Rollback { seen: 100, got: 7 }),
+                ..State::default()
             },
         ] {
             assert_eq!(parse_state(&serialize_state(&state)), state);

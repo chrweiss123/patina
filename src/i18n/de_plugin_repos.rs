@@ -212,6 +212,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Problem",
         "Problem",
     ),
+    (
+        "{file} holds another key than --pub.",
+        "{file} enthält einen anderen Schlüssel als --pub.",
+    ),
+    ("{file} is missing.", "{file} fehlt."),
+    ("Blocked, see below", "Gesperrt, siehe unten"),
 ];
 
 #[cfg(test)]

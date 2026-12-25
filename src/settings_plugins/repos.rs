@@ -17,7 +17,7 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::plugin::repo::{self, Offer, RepoOrigin, RepoState, RepoUrl};
-use crate::policy;
+use crate::policy::{self, Locked};
 use crate::settings_pages::{
     choice_pick, error_hint, locked_switch, muted, policy_hint, section, setting, switch_with,
 };
@@ -103,7 +103,7 @@ pub(super) fn matching(state: &State) -> Vec<&AvailableRow> {
 
 /// The section "Available plugins": search, repository filter and one row per plugin.
 pub(super) fn available_section(state: &State) -> Option<Element<'_, Message>> {
-    if !policy::current().repos_allowed() {
+    if policy::current().locked(Locked::Repos) {
         return None;
     }
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
@@ -275,6 +275,8 @@ fn state_text(state: &RepoState) -> String {
             tr("Fetched {time}, {count} plugins"),
             &[("time", &utc_minutes(*at)), ("count", &plugins.to_string())],
         ),
+        // The danger box below the row says why.
+        RepoState::Failed(error) if error.blocks() => tr("Blocked, see below").to_owned(),
         RepoState::Failed(error) => error.message(),
         RepoState::Blocked(reason) => reason.clone(),
     }
@@ -285,7 +287,7 @@ fn state_text(state: &RepoState) -> String {
 pub(super) fn repos_section(state: &State) -> Element<'_, Message> {
     let policy = policy::current();
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
-    if !policy.repos_allowed() {
+    if policy.locked(Locked::Repos) {
         rows.push(muted(
             tr("The system policy does not allow plugin repositories.").to_owned(),
         ));
@@ -326,7 +328,7 @@ pub(super) fn repos_section(state: &State) -> Element<'_, Message> {
         Some(tr("Only the lists are fetched; nothing is installed without you.").to_owned()),
         switch_with(state.data.check_daily, |on| msg(Msg::CheckDaily(on))),
     ));
-    if !policy.user_repos_allowed() {
+    if policy.locked(Locked::UserRepos) {
         rows.push(setting(
             tr("Add repository…").to_owned(),
             Some(policy_hint()),
@@ -389,8 +391,10 @@ fn repo_row<'a>(state: &'a State, repo: &'a RepoRow) -> Element<'a, Message> {
         state_text(&repo.state)
     );
     let id = repo.id.clone();
-    let switch = if blocked || repo.origin == RepoOrigin::Policy {
-        locked_switch(repo.enabled && !blocked)
+    let official_locked =
+        repo.origin == RepoOrigin::Official && policy::current().locked(Locked::OfficialRepo);
+    let switch = if blocked || official_locked || repo.origin == RepoOrigin::Policy {
+        locked_switch(repo.enabled && !blocked && !official_locked)
     } else {
         switch_with(repo.enabled, move |on| {
             msg(Msg::RepoEnabled(id.clone(), on))
@@ -398,7 +402,8 @@ fn repo_row<'a>(state: &'a State, repo: &'a RepoRow) -> Element<'a, Message> {
     };
     let mut controls = row![].spacing(dim::space_m()).align_y(Alignment::Center);
     let asks = state.confirm_repo_remove.as_deref() == Some(repo.id.as_str());
-    if repo.origin == RepoOrigin::User && !asks {
+    // Not while a fetch runs (it would write the removed repository's list back).
+    if repo.origin == RepoOrigin::User && !asks && !state.data.fetching {
         controls = controls.push(action_button(
             tr("Remove"),
             Some(Msg::RepoRemove(repo.id.clone())),
