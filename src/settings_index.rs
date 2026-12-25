@@ -224,6 +224,12 @@ pub const ENTRIES: &[Entry] = &[
         "Start automatically for hosts",
     )
     .keywords(&["auto", "live"]),
+    row(Terminal, Some("Evidence log"), "Saved evidence logs").keywords(&[
+        "search",
+        "export",
+        "suchen",
+        "exportieren",
+    ]),
     part(Terminal, "Shell").advanced(),
     row(Terminal, Some("Shell"), "Shell integration")
         .advanced()
