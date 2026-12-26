@@ -2650,6 +2650,7 @@ mod tests {
                 title: "Go".into(),
                 powerful: Powerful::No,
             }],
+            shared_connection: Some("root@web01".into()),
             ..snapshot(keymap)
         }
     }

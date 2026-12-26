@@ -1189,7 +1189,7 @@ pub(crate) fn share_keep_steps(seconds: u32) -> (Option<u32>, Option<u32>) {
 pub(crate) fn share_keep_label(seconds: u32) -> String {
     if seconds == 3600 {
         tr("1 h").to_owned()
-    } else if seconds >= 60 && seconds % 60 == 0 {
+    } else if seconds >= 60 && seconds.is_multiple_of(60) {
         fill(tr("{n} min"), &[("n", &(seconds / 60).to_string())])
     } else {
         fill(tr("{n} s"), &[("n", &seconds.to_string())])

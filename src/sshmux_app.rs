@@ -459,8 +459,11 @@ exec sleep 600
         }
     }
 
+    /// A path below a folder: a file's bytes and time of change, or `None` for a folder.
+    type Entry = (PathBuf, Option<(Vec<u8>, SystemTime)>);
+
     /// Every file below `dir` with its bytes and time of change, and every folder.
-    fn tree(dir: &Path) -> Vec<(PathBuf, Option<(Vec<u8>, SystemTime)>)> {
+    fn tree(dir: &Path) -> Vec<Entry> {
         let mut out = Vec::new();
         let mut entries: Vec<_> = fs::read_dir(dir)
             .unwrap()
