@@ -657,8 +657,12 @@ pub(crate) mod tests {
     static SERVICE_FORBIDS: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
-    fn service_policy() -> bool {
-        !SERVICE_FORBIDS.load(std::sync::atomic::Ordering::SeqCst)
+    fn service_policy() -> policy::SessionsVerdict {
+        if SERVICE_FORBIDS.load(std::sync::atomic::Ordering::SeqCst) {
+            policy::SessionsVerdict::Forbidden
+        } else {
+            policy::SessionsVerdict::Allowed
+        }
     }
 
     #[test]

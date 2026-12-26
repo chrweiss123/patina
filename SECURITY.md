@@ -259,10 +259,15 @@ open.
   folder goes away, on SIGTERM, SIGHUP or SIGINT, when no shell and no window
   is left, and when the system policy forbids it (read again at every
   connection and every 5 seconds, also while no window is open; a Patina
-  started under a forbidding policy tells a running service at once).
+  started under a forbidding policy tells a running service at once). A
+  policy file that cannot be used at that moment (a line not understood,
+  unreadable, too large, not UTF-8) only refuses new connections: the running
+  shells stay until the file is fixed or forbids them.
 - **Ends with the login.** With `XDG_SESSION_ID` the service watches that
-  logind session (file gone or `STATE=closing`). Without it (for example when
-  started from the desktop's launcher) it watches the user file
+  logind session (file gone or `STATE=closing`) if it is open when the service
+  starts. Without it (for example when started from the desktop's launcher),
+  or when it names a session that is gone or closing (left over from an
+  earlier login), it watches the user file
   `/run/systemd/users/<uid>` and ends when the user is `lingering`, `closing`
   or `offline`, or no session of the user's own (`CLASS=user*`, not closing)
   is left; the user manager's and background sessions do not count. logind's
@@ -653,7 +658,8 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   problem.
 - **Fixed path.** No environment variable or option changes the path; tests
   use a constructor that exists only in test builds and never read `/etc`.
-  The policy is read once at start (changes apply from the next start).
+  The policy is read once at start (changes apply from the next start); only
+  the session service reads `[sessions]` again while it runs.
 - **Enforced where it happens.** The plugin review and the install refuse a
   plugin that is not allowed; loading skips it (a plugin allowed by its key
   still has its signature checked with that key); every plugin action goes

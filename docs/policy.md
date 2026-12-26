@@ -25,7 +25,9 @@ Settings → Policy shows what applies.
 - Run `patina --check-policy` after every change: it prints what applies and
   every problem (exit code 1 if there is one). `patina --check-policy draft.toml`
   checks a draft before it goes to `/etc`.
-- Patina reads the policy when it starts: changes apply from the next start.
+- Patina reads the policy when it starts: changes apply from the next start
+  (only the service for [kept shells](#persistent-sessions) reads it again
+  while it runs).
 - It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
 ## Plugin repositories and SSH tunnels
@@ -114,7 +116,9 @@ persistent = true     # false: Patina never keeps shells running in the backgrou
   background" (Settings → General) is off and shows "Set by the system policy";
   every shell ends with its window as usual. A session service that still runs
   re-reads the policy at every connection and every few seconds, and ends
-  itself and its shells when the policy forbids them.
+  itself and its shells when the policy forbids them. A policy file that
+  cannot be used for a moment (a typo, being saved) only refuses new kept
+  shells: the running ones stay until it is fixed or forbids them.
 - A value that is not understood counts as `false`. The policy can only forbid
   kept shells, never force them on.
 
