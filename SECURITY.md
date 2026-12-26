@@ -14,7 +14,7 @@ or built.
 
 | Version    | Supported |
 |------------|-----------|
-| 1.0.0-rc.1 | release candidate for testing (never published; reports welcome, fixes go into the next candidate or 1.0.0) |
+| 1.0.0-rc.2 | release candidate for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next candidate or 1.0.0) |
 | 0.13.x     | yes       |
 | < 0.13     | no        |
 

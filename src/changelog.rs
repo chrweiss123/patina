@@ -51,13 +51,27 @@ impl Release {
 }
 
 /// The numeric part of a version: `0.6.0`, `v0.6.0`, `0.6.0-rc1` and `0.6.0+build`
-/// all give `(0, 6, 0)`. A pre-release counts as its release (the changelog only
-/// lists releases). `None` if it is not `X.Y.Z`.
+/// all give `(0, 6, 0)`. `None` if it is not `X.Y.Z`.
 pub fn core_version(text: &str) -> Option<(u64, u64, u64)> {
     let text = text.trim();
     let text = text.strip_prefix('v').unwrap_or(text);
     let end = text.find(['-', '+']).unwrap_or(text.len());
     crate::updater::parse_version(&text[..end])
+}
+
+/// A version's place in the order of releases, see [`version_order`].
+type Order = ((u64, u64, u64), u64);
+
+/// Where a version sorts: its [`core_version`], then a release candidate `X.Y.Z-rc.N` by
+/// its number, below its release `X.Y.Z` (the changelog has a section per candidate). Any
+/// other suffix (`0.6.0-rc1`, `0.6.0-dev`, `0.6.0+git`) counts as its release.
+fn version_order(text: &str) -> Option<Order> {
+    let text = text.trim();
+    let text = text.strip_prefix('v').unwrap_or(text);
+    if let Some((core, Some(candidate))) = crate::updater::parse_installed(text) {
+        return Some((core, candidate));
+    }
+    core_version(text).map(|core| (core, u64::MAX))
 }
 
 /// Text made harmless: control characters and those that reorder or hide text removed,
@@ -214,10 +228,10 @@ pub fn entries_since_in(
     last_seen: Option<&str>,
     current: &str,
 ) -> Vec<Release> {
-    let Some(current) = core_version(current) else {
+    let Some(current) = version_order(current) else {
         return Vec::new();
     };
-    let last_seen = last_seen.and_then(core_version);
+    let last_seen = last_seen.and_then(version_order);
     newest_first(releases, |version| match last_seen {
         Some(seen) => version > seen && version <= current,
         None => version == current,
@@ -228,11 +242,11 @@ pub fn entries_since_in(
 }
 
 /// The releases with entries whose version passes `keep`, newest first, one per version.
-fn newest_first(releases: &[Release], keep: impl Fn((u64, u64, u64)) -> bool) -> Vec<&Release> {
-    let mut found: Vec<((u64, u64, u64), &Release)> = releases
+fn newest_first(releases: &[Release], keep: impl Fn(Order) -> bool) -> Vec<&Release> {
+    let mut found: Vec<(Order, &Release)> = releases
         .iter()
         .filter(|release| release.item_count() > 0)
-        .filter_map(|release| core_version(&release.version).map(|version| (version, release)))
+        .filter_map(|release| version_order(&release.version).map(|version| (version, release)))
         .filter(|(version, _)| keep(*version))
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
@@ -250,7 +264,7 @@ pub fn entries_since(last_seen: Option<&str>, current: &str) -> Vec<Release> {
 /// The newest `count` releases up to and including `current`, newest first (what
 /// "What's new" shows when it is opened by hand).
 pub fn latest_in(releases: &[Release], current: &str, count: usize) -> Vec<Release> {
-    let Some(current) = core_version(current) else {
+    let Some(current) = version_order(current) else {
         return Vec::new();
     };
     newest_first(releases, |version| version <= current)
@@ -648,6 +662,54 @@ This version also contains 0.5.0.
     }
 
     #[test]
+    fn release_candidates_sort_below_their_release() {
+        // Newest first, as CHANGELOG.md has them: a section per candidate until the release.
+        let releases = parse("## [1.0.0] - d\n### Fixed\n- one\n## [1.0.0-rc.2] - d\n### Fixed\n- rc two\n## [1.0.0-rc.1] - d\n### Added\n- rc one\n## [0.13.0] - d\n### Added\n- thirteen\n");
+        let candidates = &releases[1..];
+        // From the last release to the second candidate: both candidates, newest first.
+        assert_eq!(
+            versions(&entries_since_in(candidates, Some("0.13.0"), "1.0.0-rc.2")),
+            ["1.0.0-rc.2", "1.0.0-rc.1"]
+        );
+        // From one candidate to the next: only the new one.
+        assert_eq!(
+            versions(&entries_since_in(
+                candidates,
+                Some("1.0.0-rc.1"),
+                "1.0.0-rc.2"
+            )),
+            ["1.0.0-rc.2"]
+        );
+        assert!(entries_since_in(candidates, Some("1.0.0-rc.2"), "1.0.0-rc.2").is_empty());
+        assert!(entries_since_in(candidates, Some("1.0.0-rc.2"), "1.0.0-rc.1").is_empty());
+        assert_eq!(
+            versions(&entries_since_in(candidates, None, "1.0.0-rc.2")),
+            ["1.0.0-rc.2"]
+        );
+        // From a candidate to the release: the release, never a candidate of it.
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("1.0.0-rc.2"), "1.0.0")),
+            ["1.0.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("0.13.0"), "1.0.0")),
+            ["1.0.0", "1.0.0-rc.2", "1.0.0-rc.1"]
+        );
+        // A candidate never shows the notes of its release (a changelog ahead of the binary).
+        assert_eq!(
+            versions(&latest_in(&releases, "1.0.0-rc.1", 5)),
+            ["1.0.0-rc.1", "0.13.0"]
+        );
+        assert_eq!(
+            versions(&latest_in(&releases, "1.0.0", 2)),
+            ["1.0.0", "1.0.0-rc.2"]
+        );
+        // Other suffixes count as their release.
+        assert!(entries_since_in(&releases, Some("1.0.0-rc2"), "1.0.0").is_empty());
+        assert!(entries_since_in(&releases, Some("1.0.0-dev"), "1.0.0").is_empty());
+    }
+
+    #[test]
     fn the_latest_releases_for_a_manual_look() {
         let releases = sample_releases();
         assert_eq!(
@@ -679,7 +741,7 @@ This version also contains 0.5.0.
         );
         let numbers: Vec<_> = releases
             .iter()
-            .map(|release| core_version(&release.version).expect("a version"))
+            .map(|release| version_order(&release.version).expect("a version"))
             .collect();
         assert!(
             numbers.windows(2).all(|pair| pair[0] > pair[1]),

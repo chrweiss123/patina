@@ -8,6 +8,12 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [1.0.0-rc.2] - 2026-12-26
+
+### Fixed
+
+- "What's new" after an update from one release candidate to the next shows the new candidate's entries (it showed nothing); an update from 0.13 shows those of every candidate, and the update from a candidate to 1.0.0 will show the release.
+
 ## [1.0.0-rc.1] - 2026-12-26
 
 ### Highlights
