@@ -161,6 +161,7 @@ pub const ENTRIES: &[Entry] = &[
     whole(Appearance),
     part(Appearance, "Color scheme").keywords(&["theme", "dark", "light", "thema", "farben"]),
     part(Appearance, "Font").keywords(&["font size", "family", "schrift"]),
+    row(Appearance, Some("Font"), "Ligatures").keywords(&["ligature", "ligaturen", "fira code"]),
     part(Appearance, "Interface size").keywords(&["scale", "zoom", "skalierung"]),
     part(Appearance, "Transparency").keywords(&["opacity", "deckkraft"]),
     row(Appearance, Some("Transparency"), "Background opacity").keywords(&["transparent"]),
@@ -259,6 +260,10 @@ pub const ENTRIES: &[Entry] = &[
     )
     .advanced()
     .keywords(&["delay", "seconds", "sekunden"]),
+    part(Terminal, "Keyboard").advanced(),
+    row(Terminal, Some("Keyboard"), "Kitty keyboard protocol")
+        .advanced()
+        .keywords(&["csi u", "kitty", "tastatur"]),
     // Performance meter
     whole(Meter),
     row(Meter, None, "Show the performance meter").keywords(&["cpu", "ram", "load"]),

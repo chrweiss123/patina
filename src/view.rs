@@ -280,6 +280,8 @@ pub struct TerminalView<'a> {
     pub pane_zoom: bool,
     /// The selected command block (drawn with a verdigris bar).
     pub selected_block: Option<BlockId>,
+    /// Letter combinations are drawn as the font's ligatures (`->`, `!=`).
+    pub ligatures: bool,
 }
 
 #[derive(Default)]
@@ -649,6 +651,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.palette,
                 self.images,
                 self.dim,
+                self.ligatures,
             );
             if let Some(Ok(mut marks)) = self.bookmarks.map(std::cell::RefCell::try_borrow_mut) {
                 let rows = marks.rows_in_view(&term);
@@ -1527,6 +1530,7 @@ fn paint(
     palette: &colors::Palette,
     images: &graphics::Shared,
     dim: f32,
+    ligatures: bool,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -1568,7 +1572,7 @@ fn paint(
     );
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
-    let mut painter = RowPainter::new(metrics, default_bg);
+    let mut painter = RowPainter::new(metrics, default_bg, ligatures);
     let mut link_runs = LinkRuns::default();
     let mut image_runs = graphics::paint::Runs::default();
     for indexed in content.display_iter {
@@ -1781,16 +1785,19 @@ struct RowPainter {
     /// (first column, count, color) of the open background run.
     background: Option<(usize, usize, Rgb)>,
     run: Option<TextRun>,
+    /// Text runs are shaped with the font's ligatures (see `flush_run`).
+    ligatures: bool,
 }
 
 impl RowPainter {
-    fn new(metrics: CellMetrics, default_bg: Rgb) -> Self {
+    fn new(metrics: CellMetrics, default_bg: Rgb, ligatures: bool) -> Self {
         Self {
             metrics,
             default_bg,
             row: -1,
             background: None,
             run: None,
+            ligatures,
         }
     }
 
@@ -1847,7 +1854,14 @@ impl RowPainter {
             let mut text = run.text;
             text.truncate(text.trim_end().len());
             if !text.is_empty() {
-                self.draw_text(frame, run.start_col, text, run.style, Shaping::Basic);
+                // Advanced shaping applies the font's ligatures (`calt`, `liga`); a run ends
+                // at every change of style, so the cursor's cell is drawn on its own.
+                let shaping = if self.ligatures {
+                    Shaping::Advanced
+                } else {
+                    Shaping::Basic
+                };
+                self.draw_text(frame, run.start_col, text, run.style, shaping);
             }
         }
     }
@@ -2160,6 +2174,7 @@ mod tests {
             follow_focus: false,
             pane_zoom: false,
             selected_block: None,
+            ligatures: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2394,6 +2409,7 @@ mod tests {
             follow_focus: false,
             pane_zoom: false,
             selected_block: None,
+            ligatures: false,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2485,6 +2501,7 @@ mod tests {
             follow_focus: false,
             pane_zoom: false,
             selected_block: None,
+            ligatures: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

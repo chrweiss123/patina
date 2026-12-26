@@ -1714,6 +1714,11 @@ pub fn appearance<'a>(
             false,
         )));
     }
+    font_rows.push(setting(
+        tr("Ligatures").to_owned(),
+        Some(tr("Draws combinations such as -> and != as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character.").to_owned()),
+        switch(settings.appearance.ligatures, Change::Ligatures),
+    ));
     page(vec![
         column![heading(tr("Color scheme")), cards]
             .spacing(dim::space_m())
@@ -2036,6 +2041,14 @@ pub fn terminal<'a>(
                     Some(tr("Evidence log")),
                     crate::settings_hosts::recording_advanced_rows(hosts, settings),
                 ),
+                section(
+                    Some(tr("Keyboard")),
+                    vec![setting(
+                        tr("Kitty keyboard protocol").to_owned(),
+                        Some(tr("Programs that ask for it (such as Neovim, Helix or fish 4) get every key with its modifiers unambiguously. Off: all programs get the classic xterm keys. Patina's shortcuts are not affected.").to_owned()),
+                        switch(settings.terminal.kitty_keyboard, Change::KittyKeyboard),
+                    )],
+                ),
             ]
         }),
     ])
@@ -2050,6 +2063,7 @@ pub(crate) fn terminal_changed(settings: &Settings) -> usize {
                 != crate::config::DEFAULT_FINISHED_AFTER_SECS,
         )
         + crate::settings_hosts::recording_changed(settings)
+        + usize::from(!settings.terminal.kitty_keyboard)
 }
 
 /// The seconds a command may run before it notifies: a ladder of round values.

@@ -62,6 +62,8 @@ mod keyhelp;
 mod keymap;
 mod keyring;
 mod keys;
+mod kitty_app;
+mod kitty_keys;
 mod layouts;
 mod linkcard;
 mod links;
@@ -767,6 +769,9 @@ struct Win {
     hover_focus: Option<(PaneId, Instant)>,
     /// A selection is being dragged with the mouse (from its start to the button's release).
     selecting: bool,
+    /// Keys whose press reached programs using the kitty keyboard protocol, until their
+    /// release (see `kitty_app.rs`).
+    keys_down: Vec<kitty_app::KeyDown>,
 }
 
 impl Win {
@@ -3066,6 +3071,8 @@ impl App {
 
     /// A key pressed in a window (not taken by a text field).
     fn key_message(&mut self, event: keyboard::Event) -> Task<Message> {
+        // The raw key, for programs using the kitty keyboard protocol (see `kitty_app.rs`).
+        let stroke = kitty_app::pressed(&event);
         let keyboard::Event::KeyPressed {
             key,
             modified_key,
@@ -3104,7 +3111,7 @@ impl App {
             );
         }
         let keypad = keys::keypad_final(physical_key, location, &key);
-        self.key_pressed(&key, modifiers, text.as_deref(), keypad)
+        self.key_pressed(&key, modifiers, text.as_deref(), keypad, stroke)
     }
 
     /// A key a text field (search bar, name field, a card's field) captured: what it means
@@ -3421,8 +3428,10 @@ impl App {
             Message::Key(event @ keyboard::Event::KeyPressed { .. }) => {
                 return self.key_message(event);
             }
-            Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
-            | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Message::Key(event @ keyboard::Event::KeyReleased { .. }) => {
+                return self.key_released(event);
+            }
+            Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
                 self.modifiers = modifiers
             }
             Message::SearchKey(event @ keyboard::Event::KeyPressed { .. }) => {
@@ -4301,12 +4310,14 @@ impl App {
     }
 
     /// `keypad`: the application keypad final byte if the key is a keypad key (`keys::keypad_final`).
+    /// `stroke`: the raw key for the kitty keyboard protocol (`None`: classic bytes only).
     fn key_pressed(
         &mut self,
         key: &Key,
         modifiers: Modifiers,
         text: Option<&str>,
         keypad: Option<u8>,
+        stroke: Option<kitty_keys::Stroke>,
     ) -> Task<Message> {
         // Escape drops a pane that is being moved by its name, or a dragged tab (nothing changes).
         if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
@@ -4405,13 +4416,13 @@ impl App {
         let pane = self.focused();
         let mode = pane.session.mode();
         // Application keypad mode (DECKPAM): keypad keys send their own sequences.
-        if let Some(bytes) = keypad.and_then(|last| keys::encode_keypad(last, modifiers, mode)) {
-            return self.write_input(bytes);
+        let legacy = keypad
+            .and_then(|last| keys::encode_keypad(last, modifiers, mode))
+            .or_else(|| keys::encode(key, modifiers, text, mode));
+        match stroke {
+            Some(stroke) => self.write_key(legacy, stroke),
+            None => legacy.map_or_else(Task::none, |bytes| self.write_input(bytes)),
         }
-        if let Some(bytes) = keys::encode(key, modifiers, text, mode) {
-            return self.write_input(bytes);
-        }
-        Task::none()
     }
 
     /// Changes the window's font size and adapts all panes in all tabs to the new cell size.
@@ -5536,6 +5547,7 @@ impl App {
             follow_focus: self.settings.extras.focus_follows_mouse,
             pane_zoom: self.settings.extras.pane_zoom,
             selected_block: pane.blocks.selected,
+            ligatures: self.settings.appearance.ligatures,
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -7300,6 +7312,20 @@ impl App {
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
+        self.deliver_with(targets, bytes, origin, None);
+    }
+
+    /// [`App::deliver`]; with `stroke` (a typed key, see `kitty_app.rs`) each pane whose program
+    /// asked for the kitty keyboard protocol gets that encoding instead of `bytes`, while its
+    /// line buffer is fed `bytes` (the classic encoding). The panes the key was written to.
+    fn deliver_with(
+        &mut self,
+        targets: &[PaneId],
+        bytes: &[u8],
+        origin: Origin,
+        stroke: Option<&kitty_keys::Stroke>,
+    ) -> Vec<PaneId> {
+        let mut typed = Vec::new();
         let input_line = matches!(origin, Origin::InputLine(_));
         let editor = matches!(origin, Origin::Editor(_));
         // Enter at a prompt without marks starts watching for the command's end.
@@ -7320,6 +7346,24 @@ impl App {
             else {
                 continue;
             };
+            let kitty = match (origin, stroke) {
+                (Origin::Typed(_), Some(stroke)) => {
+                    match kitty_keys::encode(stroke, pane.session.mode()) {
+                        kitty_keys::Encoded::Legacy if bytes.is_empty() => continue,
+                        kitty_keys::Encoded::Legacy => None,
+                        kitty_keys::Encoded::Bytes(kitty) => Some(kitty),
+                        kitty_keys::Encoded::Nothing => continue,
+                    }
+                }
+                _ => None,
+            };
+            typed.push(*id);
+            if let (true, Some(kitty)) = (bytes.is_empty(), &kitty) {
+                // A key that means nothing on a command line (Shift alone, a lock key): only
+                // the program that asked for it gets it; the selection and the view stay.
+                pane.session.write(kitty.clone());
+                continue;
+            }
             if input_line || editor {
                 reached.push(*id);
             }
@@ -7363,7 +7407,7 @@ impl App {
                 }
             }
             pane.session.scroll_to_bottom();
-            pane.session.write(data);
+            pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
         }
         // The input line's commands go into the broadcast history once they really went out.
@@ -7376,6 +7420,7 @@ impl App {
                 self.editor_remember(source, &String::from_utf8_lossy(bytes));
             }
         }
+        typed
     }
 
     /// How a question names a pane: its host, else its name, else `#id`.
