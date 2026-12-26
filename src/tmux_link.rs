@@ -88,7 +88,7 @@ pub struct WindowInfo {
 }
 
 /// What the link tells the GUI.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum LinkEvent {
     /// tmux answered and is new enough; the window list is on its way.
     Ready {
@@ -545,9 +545,7 @@ impl Reader {
         loop {
             {
                 let mut guard = lock(&self.process);
-                let Some(child) = guard.as_mut() else {
-                    return None;
-                };
+                let child = guard.as_mut()?;
                 match child.try_wait() {
                     Ok(Some(status)) => return status.code(),
                     Ok(None) if started.elapsed() > Duration::from_secs(3) => {
@@ -569,7 +567,14 @@ impl Reader {
     fn handle(&mut self, event: Event) {
         match event {
             Event::Output { pane, data } => self.output(pane, &data),
-            Event::Reply { ok, lines, .. } => {
+            Event::Reply {
+                ok,
+                lines,
+                truncated,
+            } => {
+                if truncated {
+                    log::debug!("tmux link: a reply was cut at its limit");
+                }
                 let pending = lock(&self.sender.pending).pop_front();
                 match pending {
                     Some(pending) => self.reply(pending, ok, lines),
@@ -590,7 +595,15 @@ impl Reader {
                 lock(&self.decided).get_or_insert(End::Protocol);
                 terminate(&self.process);
             }
-            Event::WindowAdd { .. } | Event::SessionChanged { .. } => {}
+            Event::WindowAdd { window } => {
+                log::debug!("tmux link: window @{window} came before attaching");
+            }
+            Event::SessionChanged { session, name } => {
+                log::debug!("tmux link: attached to session ${session}");
+                if name != SESSION_NAME {
+                    log::warn!("tmux link: tmux attached another session than Patina's");
+                }
+            }
         }
     }
 

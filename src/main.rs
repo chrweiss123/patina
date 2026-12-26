@@ -161,20 +161,9 @@ mod themefile;
 mod ticker;
 mod tip;
 mod titlebar;
-#[allow(
-    dead_code,
-    reason = "the tmux integration (tmux_app.rs) uses it; wired up in its last step"
-)]
+mod tmux_app;
 mod tmux_cm;
-#[allow(
-    dead_code,
-    reason = "the tmux integration (tmux_app.rs) uses it; wired up in its last step"
-)]
 mod tmux_layout;
-#[allow(
-    dead_code,
-    reason = "the tmux integration (tmux_app.rs) uses it; wired up in its last step"
-)]
 mod tmux_link;
 mod toast;
 mod transfer;
@@ -602,6 +591,8 @@ struct Pane {
     net_warning: Option<netwatch::Cause>,
     /// The input editor below the terminal while it is switched on (see `editor_app.rs`).
     editor: Option<editor_app::PaneEditor>,
+    /// The tmux pane it shows (see `tmux_app.rs`): no process of its own, tmux sizes it.
+    tmux: Option<tmux_app::PaneRef>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -637,6 +628,9 @@ struct Tab {
     layouts: Vec<layouts::LayoutId>,
     /// The bell rang in one of its panes while it was in the background (cleared when shown).
     bell: bool,
+    /// The tmux window it shows (see `tmux_app.rs`): tmux arranges its panes, and it is kept
+    /// nowhere (session, layouts, closed tabs).
+    tmux: Option<tmux_app::TabRef>,
 }
 
 impl Tab {
@@ -677,6 +671,7 @@ impl Tab {
             protected: false,
             layouts: Vec::new(),
             bell: false,
+            tmux: None,
         }
     }
 
@@ -996,6 +991,8 @@ struct App {
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
     tunnels: tunnel_app::Tunnels,
+    /// The tmux connections (see `tmux_app.rs`).
+    tmux: tmux_app::Tmux,
 }
 
 /// The state the animations were last started from.
@@ -1197,6 +1194,8 @@ enum Message {
     Tunnel(tunnel_list::Msg),
     /// A tunnel starts or stops: time to look at it again.
     TunnelTick,
+    /// What a tmux connection reports (see `tmux_app.rs`).
+    Tmux(tmux_app::Msg),
     /// A look at the network (routes, VPNs) while tunnels or host connections run.
     NetProbed(Option<netwatch::NetState>),
     /// Frame tick while a transition is in flight.
@@ -1710,6 +1709,7 @@ impl App {
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
+            tmux: tmux_app::Tmux::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -1914,13 +1914,31 @@ impl App {
             .collect();
         let windows: Vec<_> = wins.iter().map(|win| win.snap()).collect();
         let active = windows.first().map_or(0, |window| window.active);
-        session_state::Snapshot::new(active, tabs).with_windows(windows)
+        let snapshot = session_state::Snapshot::new(active, tabs).with_windows(windows);
+        // tmux tabs are tmux's to keep (see `tmux_app.rs`).
+        let keep: Vec<bool> = wins
+            .iter()
+            .flat_map(|win| &win.tabs)
+            .map(|tab| tab.tmux.is_none())
+            .collect();
+        if keep.contains(&false) {
+            snapshot.keep_tabs(&keep)
+        } else {
+            snapshot
+        }
     }
 
     /// The tabs of the acting window only (a copy of a tab, "Save window as layout").
     fn window_snapshot(&self) -> session_state::Snapshot {
         let tabs = self.w.tabs.iter().map(Self::tab_snap).collect();
-        session_state::Snapshot::new(self.w.active, tabs)
+        let snapshot = session_state::Snapshot::new(self.w.active, tabs);
+        // tmux tabs are tmux's to keep (see `tmux_app.rs`).
+        let keep: Vec<bool> = self.w.tabs.iter().map(|tab| tab.tmux.is_none()).collect();
+        if keep.contains(&false) {
+            snapshot.keep_tabs(&keep)
+        } else {
+            snapshot
+        }
     }
 
     /// What the session keeps of `tab`.
@@ -2007,8 +2025,10 @@ impl App {
         .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
         .flatten();
         if let Some(start) = start {
+            // The snapshot has no tmux tabs.
             let keep: Vec<bool> = self
                 .ordered_tabs()
+                .filter(|tab| tab.tmux.is_none())
                 .map(|tab| !tab.layouts.contains(&start))
                 .collect();
             snapshot = snapshot.keep_tabs(&keep);
@@ -2042,6 +2062,7 @@ impl App {
         self.save_session();
         self.stop_all_recordings();
         self.stop_all_tunnels();
+        self.tmux_kill_all();
         // The panes are not dropped at the end: their temporary files are deleted now.
         self.view_env.pending.delete_all();
         iced::exit()
@@ -2296,6 +2317,10 @@ impl App {
 
     /// Splits the focused pane; the new shell starts in the same directory.
     fn split_focused(&mut self, axis: Axis) {
+        // In a tmux tab tmux splits its pane.
+        if self.tmux_split(axis) {
+            return;
+        }
         let focused = self.focused();
         let size = half_grid(&focused.session, axis);
         let cwd = focused.session.working_directory();
@@ -2310,6 +2335,10 @@ impl App {
     /// Puts `pane` beside the focused pane and focuses it. It joins the broadcast of the tab or
     /// group the focused pane takes part in (never a ring of picked panes).
     fn split_in(&mut self, axis: Axis, pane: Pane) {
+        // tmux arranges a tmux tab: another pane gets a tab of its own.
+        let Some(pane) = self.tmux_keep_out(pane) else {
+            return;
+        };
         let (id, ring) = (pane.id, self.focused().ring.filter(|ring| ring.whole));
         let tab = self.tab_mut();
         let focus = tab.focus;
@@ -2332,6 +2361,10 @@ impl App {
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
         // The console of a running tunnel hides instead (the tunnel runs on).
         if self.tunnel_before_close(index, handle) {
+            return Task::none();
+        }
+        // A pane of a running tmux connection detaches it instead (the session keeps running).
+        if self.tmux_intercept_close_pane(index, handle) {
             return Task::none();
         }
         let tab = &self.w.tabs[index];
@@ -2396,6 +2429,7 @@ impl App {
         }
         // Its tab may have lost its last broadcasting pane (and with it its input line).
         self.prune_input_lines();
+        self.tmux_prune_links();
         Task::none()
     }
 
@@ -2404,6 +2438,9 @@ impl App {
     /// not laid out while hidden, so their terminals keep their last size).
     fn toggle_maximise(&mut self) {
         self.w.pane_drag = None;
+        if self.tmux_guard() {
+            return;
+        }
         let metrics = self.metrics;
         let tab = self.tab_mut();
         let focus = tab.focus;
@@ -2436,6 +2473,10 @@ impl App {
         }
         self.set_focus(handle);
         self.w.input_line_focused = false;
+        // tmux arranges a tmux tab: its panes cannot be dragged.
+        if self.tab().tmux.is_some() {
+            return;
+        }
         self.w.pane_drag = Some(panedrag::Drag::press(self.tab().id, id));
     }
 
@@ -2640,6 +2681,7 @@ impl App {
         drop(self.detach_tab(index));
         // Broadcasts it alone took part in are forgotten.
         self.prune_input_lines();
+        self.tmux_prune_links();
         Task::none()
     }
 
@@ -3110,7 +3152,8 @@ impl App {
         }
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
-        pane.session.set_remote(pane.launch.is_some());
+        pane.session
+            .set_remote(pane.launch.is_some() || pane.tmux.is_some());
         // The prompt's user@host: it only colours and fills the header row.
         // A hidden tab's panes catch up when it is shown (`tab_shown`).
         // (A pane that waits for a command's end follows it in a hidden tab
@@ -3494,6 +3537,7 @@ impl App {
             Message::Connection(message) => return self.connection_message(message),
             Message::Tunnel(message) => return self.tunnel_message(message),
             Message::TunnelTick => return self.tunnel_tick(),
+            Message::Tmux(message) => return self.tmux_message(message),
             Message::NetProbed(state) => {
                 if let Some(state) = state {
                     return self.net_probed(state);
@@ -3621,7 +3665,12 @@ impl App {
                 return self.paste(source, text);
             }
             Message::Paste(None) => {}
-            Message::GridResized(event) => self.tab_mut().panes.resize(event.split, event.ratio),
+            // tmux arranges a tmux tab: its dividers stay.
+            Message::GridResized(event) => {
+                if self.tab().tmux.is_none() {
+                    self.tab_mut().panes.resize(event.split, event.ratio);
+                }
+            }
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
@@ -3668,6 +3717,7 @@ impl App {
             Message::Evidence(event) => return self.evidence_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
+                self.tmux_force_size();
                 self.w.window_width = size.width;
                 self.w.window_height = size.height;
                 if !self.w.maximized {
@@ -4044,6 +4094,9 @@ impl App {
     /// by its name). The focus stays with the pane. Nothing happens at the edge, with a single
     /// pane or while a pane is maximised.
     fn move_focused_pane(&mut self, direction: Direction) {
+        if self.tmux_guard() {
+            return;
+        }
         let tab = self.tab_mut();
         if tab.panes.maximized().is_some() {
             return;
@@ -4581,6 +4634,9 @@ impl App {
                 pane.apply_metrics(before, pane.metrics(metrics));
             }
         }
+        // tmux panes keep tmux's sizes: tmux is told the room there is now.
+        self.tmux_force_size();
+        self.tmux_area_changed(self.w.active);
     }
 
     /// Makes the current settings take effect (language, font size, color scheme,
@@ -5321,6 +5377,10 @@ impl App {
                 pane.area = size;
                 pane.fit_grid(pane.metrics(metrics));
                 pane.cache.clear();
+                // tmux sizes a tmux pane: it is told the room there is.
+                if pane.tmux.is_some() {
+                    self.tmux_area_changed(index);
+                }
             }
             ViewEvent::Scroll(lines) => {
                 pane.session.scroll(lines);
@@ -5757,6 +5817,17 @@ impl App {
             .as_ref()
             .and_then(|launch| {
                 connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+            })
+            .or_else(|| {
+                // An ended tmux connection: Reconnect attaches again.
+                let tmux = pane.tmux?;
+                connection::bar(
+                    id,
+                    pane.status,
+                    &self.tmux_title(tmux.link),
+                    false,
+                    bar_width,
+                )
             })
             .or_else(|| {
                 // A running connection the network went away under.
@@ -6880,11 +6951,23 @@ impl App {
     /// profiles, pane and tab names and options. Host panes come back disconnected (as after
     /// a restart): nothing connects by itself.
     fn duplicate_tab(&mut self, index: usize) {
-        let mut saved = self.window_snapshot();
-        if index >= saved.tabs.len() {
+        // A tmux tab is tmux's (the snapshot leaves tmux tabs out).
+        if self.w.tabs.get(index).is_some_and(|tab| tab.tmux.is_some()) {
+            self.show_toast(tr("Not available in tmux tabs.").to_owned());
             return;
         }
-        let mut tab = saved.tabs.swap_remove(index);
+        let kept = self
+            .w
+            .tabs
+            .iter()
+            .take(index)
+            .filter(|tab| tab.tmux.is_none())
+            .count();
+        let mut saved = self.window_snapshot();
+        if kept >= saved.tabs.len() {
+            return;
+        }
+        let mut tab = saved.tabs.swap_remove(kept);
         // A copy does not join the host group, and so it loses the group's "name (1/3)" too.
         if tab.group.take().is_some() {
             tab.title = None;
@@ -6993,6 +7076,11 @@ impl App {
     /// running programs") a program other than the shell runs in one, asks first: one
     /// question for both.
     fn close_tabs_checked(&mut self, ids: Vec<TabId>) -> Task<Message> {
+        // The tabs of a running tmux connection detach it instead.
+        let ids = self.tmux_intercept_close_tabs(ids);
+        if ids.is_empty() {
+            return Task::none();
+        }
         let indices: Vec<usize> = ids.iter().filter_map(|id| self.tab_index(*id)).collect();
         let protected: Vec<usize> = indices
             .iter()
@@ -8156,6 +8244,12 @@ impl App {
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
+        // A tmux pane whose port went (tmux moved it, or its connection is gone) stays, ended.
+        if pane.tmux.is_some() {
+            pane.status = connection::Status::Ended { code: None };
+            pane.cache.clear();
+            return Task::none();
+        }
         if let Some(launch) = &pane.launch {
             // Late news from a session a reconnect has replaced: the current one still runs.
             let Some(recorded) = pane.session.exit() else {
@@ -8291,6 +8385,10 @@ impl App {
     /// [`Self::connect_pane`]; `forced`: also a pane that still runs (its connection may be
     /// broken after a network loss): the old session ends when the new one takes its place.
     fn connect_pane_as(&mut self, id: PaneId, forced: bool) -> Task<Message> {
+        // A tmux pane reconnects its whole tmux connection.
+        if let Some(task) = self.tmux_reconnect_pane(id) {
+            return task;
+        }
         let Some(pane) = self.pane_by_id(id) else {
             return Task::none();
         };
@@ -8735,6 +8833,7 @@ impl App {
                 .collect(),
             broadcast_history: self.palette_history(),
             tunnels: self.palette_tunnels(),
+            tmux: self.tmux_palette(),
             editor_history: self.palette_editor_history(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
@@ -8929,6 +9028,16 @@ impl App {
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
+            Command::TmuxConnect => self.tmux_connect(),
+            Command::TmuxReconnect => self.tmux_reconnect_focused(),
+            Command::TmuxNewWindow => {
+                self.tmux_new_window();
+                Task::none()
+            }
+            Command::TmuxDetach => {
+                self.tmux_detach_focused();
+                Task::none()
+            }
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::ClearEditorHistory => self.clear_editor_history(),
             Command::InsertPluginSnippet { plugin, name } => {
@@ -9066,6 +9175,10 @@ impl App {
     /// layout of the visible tab, of all tabs of the window or of all windows under a free name
     /// and shows it in the settings, with the cursor in its name.
     fn save_as_layout(&mut self, scope: LayoutScope) -> Task<Message> {
+        // A tmux tab is tmux's to keep.
+        if matches!(scope, LayoutScope::Tab) && self.tmux_guard() {
+            return Task::none();
+        }
         let snapshot = self.window_snapshot();
         let layout = match scope {
             LayoutScope::Tab => {
@@ -9821,6 +9934,7 @@ impl Pane {
             tunnel: None,
             net_warning: None,
             editor: None,
+            tmux: None,
         }
     }
 
@@ -9949,6 +10063,10 @@ impl Pane {
     /// Resizes the grid (and tells the shell) when the pane's area at `metrics` (the pane's own,
     /// see `Pane::metrics`) holds another grid than the session has.
     fn fit_grid(&mut self, metrics: CellMetrics) {
+        // tmux decides the size of a tmux pane (see `tmux_app.rs`).
+        if self.tmux.is_some() {
+            return;
+        }
         let grid = grid_size(self.area, metrics);
         let current = self.session.window_size();
         if (grid.columns, grid.lines)
@@ -9964,6 +10082,11 @@ impl Pane {
     /// Adapts the grid to a changed cell size (zoom) and reports it to the shell.
     /// Without a known area (never been visible) the previous grid size serves as the area.
     fn apply_metrics(&mut self, old: CellMetrics, new: CellMetrics) {
+        // tmux decides the size of a tmux pane (see `tmux_app.rs`).
+        if self.tmux.is_some() {
+            self.cache.clear();
+            return;
+        }
         let current = self.session.window_size();
         let area = if self.area.width >= 1.0 && self.area.height >= 1.0 {
             self.area

@@ -494,6 +494,7 @@ fn layout_order(node: &GridNode) -> Vec<pane_grid::Pane> {
 }
 
 /// The handle of the pane with this tmux id.
+#[cfg(test)]
 pub fn handle_of<T>(
     state: &State<T>,
     id: u32,

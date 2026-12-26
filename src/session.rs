@@ -1745,7 +1745,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(5);
         let mut answer = None;
         while answer.is_none() && Instant::now() < end {
-            while let Ok(Some((_, event))) = rx.try_next() {
+            while let Ok((_, event)) = rx.try_recv() {
                 if let Event::PtyWrite(text) = event {
                     answer = Some(text);
                 }
@@ -1770,7 +1770,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(5);
         let mut exited = false;
         while !exited && Instant::now() < end {
-            while let Ok(Some((_, event))) = rx.try_next() {
+            while let Ok((_, event)) = rx.try_recv() {
                 exited |= matches!(event, Event::Exit);
             }
             std::thread::sleep(Duration::from_millis(20));

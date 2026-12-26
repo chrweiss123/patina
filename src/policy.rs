@@ -209,6 +209,9 @@ pub struct Policy {
     // Evidence logs
     /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
     pub recording: bool,
+    // tmux integration
+    /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
+    pub tmux: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -253,12 +256,13 @@ impl Policy {
             tunnels: TunnelRules::unrestricted(),
             editor_history: HistoryMode::File,
             recording: true,
+            tmux: true,
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs.
+    /// tunnels, no input history, no evidence logs, no tmux integration.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -271,6 +275,7 @@ impl Policy {
             tunnels: TunnelRules::strictest(),
             editor_history: HistoryMode::Off,
             recording: false,
+            tmux: false,
         }
     }
 
@@ -322,6 +327,11 @@ impl Policy {
     /// Evidence logs may be started (`[recording] enabled`); existing ones stay readable.
     pub fn recording_allowed(&self) -> bool {
         self.recording
+    }
+
+    /// "Connect with tmux" may attach to tmux on a host (`[tmux] enabled`).
+    pub fn tmux_allowed(&self) -> bool {
+        self.tmux
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -492,6 +502,8 @@ impl Policy {
             HistoryMode::Off => tr("Off"),
         };
         rows.push((tr("Input history").to_owned(), history.to_owned()));
+        // tmux integration
+        rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -740,6 +752,8 @@ enum Table {
     InputEditor,
     // Evidence logs
     Recording,
+    // tmux integration
+    Tmux,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -847,6 +861,8 @@ impl Reader {
             (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
             // Evidence logs
             (Table::Recording, "enabled") => self.policy.recording = false,
+            // tmux integration
+            (Table::Tmux, "enabled") => self.policy.tmux = false,
             _ => return false,
         }
         true
@@ -943,6 +959,11 @@ impl Reader {
             // Evidence logs
             (Table::Recording, "enabled", Value::Bool(on)) => {
                 self.policy.recording = on;
+                true
+            }
+            // tmux integration
+            (Table::Tmux, "enabled", Value::Bool(on)) => {
+                self.policy.tmux = on;
                 true
             }
             _ => false,
@@ -1165,6 +1186,8 @@ pub fn parse(text: &str) -> Parsed {
                     "input_editor" => Table::InputEditor,
                     // Evidence logs
                     "recording" => Table::Recording,
+                    // tmux integration
+                    "tmux" => Table::Tmux,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1687,6 +1710,7 @@ mod tests {
                 tunnels: TunnelRules::unrestricted(),
                 editor_history: HistoryMode::File,
                 recording: true,
+                tmux: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2920,6 +2944,37 @@ mod tests {
         // An unknown key in the table is reported and changes nothing.
         let parsed = parse("[recording]\nforce = true\n");
         assert!(parsed.policy.recording_allowed());
+        assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_tmux_integration_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().tmux_allowed());
+        assert!(!Policy::strictest().tmux_allowed());
+        let policy = policy_of("[tmux]\nenabled = false\n");
+        assert!(!policy.tmux_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("tmux integration".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[tmux]\nenabled = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(Policy::unrestricted()
+            .summary()
+            .contains(&("tmux integration".to_owned(), "Allowed".to_owned())));
+        // An invalid value takes it away.
+        let parsed = parse("[tmux]\nenabled = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.tmux_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "enabled".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[tmux]\nsession = \"x\"\n");
+        assert!(parsed.policy.tmux_allowed());
         assert_eq!(parsed.problems.len(), 1);
     }
 }

@@ -561,6 +561,7 @@ pub(crate) mod tests {
             include_str!("evidence_app.rs"),
             include_str!("evidence_list.rs"),
             include_str!("tmux_link.rs"),
+            include_str!("tmux_app.rs"),
             include_str!("recovery_app.rs"),
             include_str!("render_mode.rs"),
         ] {

@@ -313,6 +313,7 @@ fn octal(digits: &[u8]) -> Option<u8> {
 
 /// tmux's escaping of output (control characters and the backslash as `\ooo`); for tests
 /// and the fuzz target.
+#[cfg(any(test, fuzzing))]
 pub fn escape_output(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len());
     for &byte in raw {
