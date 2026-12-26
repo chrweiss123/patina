@@ -69,6 +69,7 @@
 
 - [Keyboard shortcuts](shortcuts.md)
 - [Keyboard operation](keyboard-operation.md)
+- [Compatibility](compatibility.md)
 - [Security](security.md)
 - [Building from source](building.md)
 

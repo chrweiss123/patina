@@ -8,7 +8,18 @@ Every system, and every host you connect to, knows `xterm-256color`, so
 programs like vim, less, htop and tmux work everywhere without installing
 anything. Patina also sets `COLORTERM=truecolor`, which tells programs that it
 shows all colours. Nothing is installed or changed on the hosts you connect
-to.
+to. The tested programs and the few deliberate differences from other
+terminals are in [Compatibility](compatibility.md).
+
+## Should I use `TERM=patina`?
+
+Only if you need what it adds: true colour inside tmux, underline styles,
+synchronized output. The packages bring the terminfo entry `patina` (not the
+AppImage); set `TERM=patina` in a profile's environment variables. Hosts you
+reach with ssh from such a shell usually lack the entry ("unknown terminal
+type"): there use `TERM=xterm-256color ssh host`, or open the host from
+Patina's host list, whose panes always keep `xterm-256color`. See
+[TERM and terminfo](compatibility.md#term-and-terminfo).
 
 ## Where are my settings, and how do I reset them?
 

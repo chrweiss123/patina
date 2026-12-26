@@ -74,6 +74,7 @@ for writing plugins.
 ## Reference
 
 - [Keyboard shortcuts](shortcuts.md), search
+- [Compatibility](compatibility.md): TERM and terminfo, tested programs, deliberate deviations
 - [Keyboard operation](keyboard-operation.md), accessibility
 - [Security](security.md): what Patina does to keep you safe; see also [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md)
 - [Building](building.md): from source, tests
