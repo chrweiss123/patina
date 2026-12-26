@@ -246,8 +246,12 @@ pub fn parse_stamp(text: &str) -> Option<Millis> {
     Some(seconds * 1000 + number(&text[20..23]))
 }
 
-/// `2026-12-25T10:59:58+01:00` (the times of the older logs) in milliseconds (UTC).
+/// `2026-12-25T10:59:58+01:00` (the times of the older logs) in milliseconds (UTC); also
+/// `2026-12-25T09:59:58Z` (UTC, the times of Patina 0.6 and 0.7).
 fn parse_offset_stamp(text: &str) -> Option<Millis> {
+    if text.len() == 20 && fits_shape(text, b"0000-00-00T00:00:00Z") {
+        return Some(civil_seconds(text)? * 1000);
+    }
     if text.len() != 25 || !fits_shape(text, b"0000-00-00T00:00:00+00:00") {
         return None;
     }
@@ -926,6 +930,14 @@ mod tests {
             parse_stamp("2026-12-23T04:26:40.000Z")
         );
         assert_eq!(parse_offset_stamp("2026-12-22T23:26:40*05:00"), None);
+        // Patina 0.6 and 0.7 wrote UTC with `Z`.
+        assert_eq!(
+            parse_offset_stamp("2026-12-23T04:26:40Z"),
+            parse_stamp("2026-12-23T04:26:40.000Z")
+        );
+        assert_eq!(parse_offset_stamp("2026-13-23T04:26:40Z"), None);
+        assert_eq!(parse_offset_stamp("2026-12-23T04:26:40z"), None);
+        assert_eq!(parse_offset_stamp("2026-12-23 04:26:40Z"), None);
         for bad in [
             "2026-12-25T10:00:01.123Z",
             "2026-12-25T10:00:01.123Z ",

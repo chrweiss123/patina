@@ -1,0 +1,26 @@
+# Patina snippets. Plain text: do not store secrets here.
+# Insert them from the command palette (Ctrl+Shift+P) or the context menu.
+# {{name}} in a text asks for a value before the snippet is inserted.
+# hosts/host_lists/profiles/local limit where a snippet is offered.
+
+[[snippet]]
+name = "Disk usage"
+description = "Largest folders under a path"
+text = "du -sh {{path}}/* | sort -h | tail -n 20"
+enter = true
+hosts = [
+    "web-*",
+    "db?",
+]
+host_lists = [
+    "DNS live",
+]
+profiles = [
+    "Work",
+]
+local = true
+
+[[snippet]]
+name = "Restart \"web\""
+text = "sudo systemctl restart nginx\nsudo systemctl status nginx"
+enter = false

@@ -533,11 +533,11 @@ fn keys_without_the_keyboard_focus_still_land_in_the_field() {
 fn snippets_and_run_again_fill_the_field() {
     let mut app = app();
     let pane = ready(&mut app);
-    let _ = app.snippet_send("uptime".to_owned(), false);
+    let _ = app.snippet_send("uptime".to_owned(), false, None);
     assert_eq!(field(&app, pane), "uptime");
     no_echo(&app, pane, "uptime");
     // A snippet with "Send Enter" goes out through the editor's checks.
-    let _ = app.snippet_send(" -p".to_owned(), true);
+    let _ = app.snippet_send(" -p".to_owned(), true, None);
     wait_for_echo(&app, pane, "uptime -p");
     assert_eq!(field(&app, pane), "");
     // "Run again" replaces what is in the field.
@@ -548,7 +548,7 @@ fn snippets_and_run_again_fill_the_field() {
     // Without the editor taking keys, a snippet takes its usual way.
     command(&mut app, pane, Command::Escape);
     assert!(!app.editor_takes_rerun(pane, "make"));
-    let _ = app.snippet_send("whoami".to_owned(), false);
+    let _ = app.snippet_send("whoami".to_owned(), false, None);
     wait_for_echo(&app, pane, "whoami");
     assert_eq!(field(&app, pane), "make test");
 }
@@ -1089,7 +1089,7 @@ fn a_send_enter_snippet_through_the_editor_asks_before_it_reaches_several_panes(
         feed(&mut app, *id, PROMPT);
     }
     assert_eq!(gate(&app, first), Gate::Active);
-    let _ = app.snippet_send("echo one".to_owned(), true);
+    let _ = app.snippet_send("echo one".to_owned(), true, None);
     let pending = app.w.pending_paste.clone().expect("the question is open");
     assert!(pending.editor && pending.source == first);
     assert_eq!(broadcast::question(&pending), "Send 1 line to 2 panes?");

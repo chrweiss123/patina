@@ -13,9 +13,14 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
 4. Notes and changes: the entries of "### Removed", "### Deprecated" and "### Changed" that
    are not a highlight already, cut to their first sentence (at most 8).
 5. Install / verify: the package commands for this version, the minisign check with the key
-   in assets/minisign.pub and the setup of the package repositories.
+   in assets/minisign.pub and the setup of the package repositories. A release candidate
+   (X.Y.Z-rc.N) gets the file names of its packages (X.Y.Z~rc.N for deb and rpm, X.Y.Zrc.N for
+   Arch, as packaging/pkg-version.sh makes them) and a pointer to its CI artifacts instead of
+   the signature check and the package repositories: a candidate is never signed with the
+   release key and never in the repositories.
 6. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
-   whose tags hold no CHANGELOG.md), with the number of entries.
+   whose tags hold no CHANGELOG.md, and for release candidates, which are never tagged), with
+   the number of entries.
 
 A long first sentence is cut at a colon or semicolon, else at a comma or word with "…".
 Exit codes: 0 printed; 1 the changelog has no section for the version, or it has no entries;
@@ -45,6 +50,8 @@ MAX_LISTED = 8
 # A first sentence longer than this is cut further.
 MAX_CHARS = 180
 
+# A release candidate as RELEASING.md section 3 allows it (packaging/pkg-version.sh).
+CANDIDATE = re.compile(r"^(\d+\.\d+\.\d+)-(rc\.\d+)$")
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]*)?$")
 HEADING = re.compile(r"^##\s+\[?v?(\d+\.\d+\.\d+)\]?(.*)$")
 ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.")
@@ -217,15 +224,42 @@ def anchor(heading):
     return slug.replace(" ", "-")
 
 
+def package_versions(version):
+    """(deb and rpm, Arch) package versions, as packaging/pkg-version.sh makes them."""
+    candidate = CANDIDATE.match(version)
+    if candidate is None:
+        return version, version
+    core, pre = candidate.groups()
+    return f"{core}~{pre}", f"{core}{pre}"
+
+
 def install(numbers, version, pubkey):
     """The block "Install / verify"."""
+    linux, arch = package_versions(version)
     rows = [
-        ("Ubuntu, Debian", f"sudo apt install ./patina_{version}_amd64.deb"),
-        ("Fedora, AlmaLinux, RHEL", f"sudo dnf install ./patina-{version}-1.x86_64.rpm"),
+        ("Ubuntu, Debian", f"sudo apt install ./patina_{linux}_amd64.deb"),
+        ("Fedora, AlmaLinux, RHEL", f"sudo dnf install ./patina-{linux}-1.x86_64.rpm"),
     ]
     if numbers >= ARCH_PACKAGE_SINCE:
-        rows.append(("Arch, CachyOS", f"sudo pacman -U ./patina-{version}-1-x86_64.pkg.tar.zst"))
+        rows.append(("Arch, CachyOS", f"sudo pacman -U ./patina-{arch}-1-x86_64.pkg.tar.zst"))
     rows.append(("Anywhere (AppImage)", f"chmod +x Patina-{version}-x86_64.AppImage"))
+    table = ["| System | Command |", "|---|---|"]
+    table += [f"| {system} | `{command}` |" for system, command in rows]
+    candidate = CANDIDATE.match(version)
+    if candidate is not None:
+        # Never signed with the release key, never in the repositories (RELEASING.md section 3).
+        return [
+            "### Install / verify",
+            "",
+            "This is a release candidate: it is not signed with the release key and not in the "
+            "package repositories or the AUR. Take the file for your system from the artifacts "
+            "of its CI run (`gh run download <run id> -n packages`); the release "
+            f"{candidate.group(1)} updates it.",
+            "",
+        ] + table + [
+            "",
+            f"More in the [installation guide](https://github.com/{REPO}#installation).",
+        ]
     lines = [
         "### Install / verify",
         "",
@@ -236,10 +270,7 @@ def install(numbers, version, pubkey):
         f"minisign -Vm <file> -P {pubkey}",
         "```",
         "",
-        "| System | Command |",
-        "|---|---|",
-    ]
-    lines += [f"| {system} | `{command}` |" for system, command in rows]
+    ] + table
     lines += [
         "",
         "Or install from the package repositories for apt, dnf and pacman: they always hold "
@@ -316,7 +347,7 @@ def notes(section, numbers, version, tag, pubkey):
     lines += install(numbers, version, pubkey) + [""]
     counts = ", ".join(f"{len(items)} {kind.lower()}" for kind, items in section.parts.items()
                        if kind != "Highlights")
-    ref = tag if numbers >= CHANGELOG_SINCE else "main"
+    ref = tag if numbers >= CHANGELOG_SINCE and not CANDIDATE.match(version) else "main"
     link = f"https://github.com/{REPO}/blob/{ref}/CHANGELOG.md#{anchor(section.heading)}"
     lines.append(f"**Full changelog** ({counts}): [CHANGELOG.md]({link})")
     return "\n".join(lines) + "\n"

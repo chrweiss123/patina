@@ -1,0 +1,1 @@
+{"version":1,"entries":[{"at":1798189925,"command":"systemctl status nginx","hosts":["web01","web02"],"panes":2},{"at":1798187862,"command":"uptime","hosts":["web01","db1","#3"],"panes":3}]}

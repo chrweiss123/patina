@@ -4,6 +4,17 @@ Deliberate choices and limits of the toolkit or the desktop. Most of them are
 also described where the feature is.
 
 * Screen contents are never saved (by design).
+* Terminal emulation: no VT52 mode, no screen read-back (DECRQCRA), widths per
+  code point, and a few more differences from other terminals; each is listed
+  under [Deliberate deviations](compatibility.md#deliberate-deviations).
+* **Keyboard protocol**: programs using the kitty keyboard protocol never get
+  Caps Lock or Num Lock reported (the toolkit does not tell them), and a
+  program can push at most 256 keyboard modes per screen. The protocol is
+  switched off in Settings → Terminal → Advanced → Kitty keyboard protocol, see
+  [Keyboard](compatibility.md#keyboard).
+* **Ligatures**: `->`, `!=` and `||` stay two characters even with ligatures on
+  (the text engine shapes them as two words); `=>`, `==`, `<=` and `>=` are
+  joined where the font has them, see [Font](fonts.md#ligatures).
 * Live hosts: the warning while typing directly into a pane is best effort; the
   broadcast input line is checked reliably, see [Live hosts](live-hosts.md).
 * Without shell integration, old output and a bare `$ ` arriving at once can look
@@ -67,7 +78,7 @@ also described where the feature is.
   need the mouse, clicking a text field does not move the focus ring, and the
   path in the crash bar is copied with its button, not selected.
 * The profile menu at "+" has no shortcut of its own; the palette has "New tab:
-  <profile>".
+  &lt;profile&gt;".
 * A maximised pane is not maximised again after a restart.
 * Closing the last pane with `exit` keeps the saved session from before:
   changes of the last few seconds are lost.
@@ -85,3 +96,19 @@ also described where the feature is.
 * Plugins are installed from a path typed into the settings (on X11 also by
   dropping the file); the answer of a plugin command is dropped when its pane
   closed meanwhile.
+* **Panes and windows**: at most 16 windows and 256 panes in all; fewer
+  running panes with a low limit of open files (`ulimit -n`): about
+  (limit − 256) / 14, so about 54 with the usual 1024. Patina never raises the
+  limit (the shells would inherit it). Running panes are the ones with a
+  program, the consoles of running tunnels included; disconnected host panes
+  hold no files and count only against the 256. A pane, connection or tunnel
+  beyond the limit is refused with a notice; a group or layout with more panes
+  opens as far as it fits. A restored session brings its host panes back
+  disconnected; if other panes of it did not start, `session.json` is first
+  copied to `session.json.bak` (see [Session](session.md)).
+* **Memory per pane** grows with the scrollback: about lines × columns × 24
+  bytes when it is full (10 000 lines of 140 columns ≈ 32 MiB; 100 000 lines of
+  200 columns ≈ 460 MiB). Lower `scrollback_lines` when running many panes.
+* **Software rendering** is slower than the graphics card; wgpu on a CPU-only
+  adapter (llvmpipe) counts as a graphics card, see
+  [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty).

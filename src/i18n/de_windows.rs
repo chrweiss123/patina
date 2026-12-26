@@ -24,4 +24,20 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Alle Fenster als Layout speichern…",
     ),
     ("Windows", "Fenster"),
+    (
+        "There are already {count} panes, the most possible here.",
+        "Es sind schon {count} Panes offen, mehr sind hier nicht möglich.",
+    ),
+    (
+        "A new shell could not be started ({reason}).",
+        "Eine neue Shell konnte nicht gestartet werden ({reason}).",
+    ),
+    (
+        "Not every pane of the last session could start; the session file was copied to {path} first.",
+        "Nicht alle Panes der letzten Sitzung konnten starten; die Sitzungsdatei wurde vorher nach {path} kopiert.",
+    ),
+    (
+        "Not every pane of the last session could start, and the session file could not be copied to {path}. It is not changed while Patina runs.",
+        "Nicht alle Panes der letzten Sitzung konnten starten, und die Sitzungsdatei konnte nicht nach {path} kopiert werden. Sie wird nicht geändert, solange Patina läuft.",
+    ),
 ];

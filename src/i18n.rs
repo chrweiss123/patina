@@ -15,6 +15,7 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_comfort;
+mod de_compat;
 mod de_config;
 mod de_connection;
 mod de_core;
@@ -25,6 +26,7 @@ mod de_editor;
 mod de_evidence;
 mod de_extras;
 mod de_fixes;
+mod de_formats;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
@@ -63,11 +65,12 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 52] = [
+const TABLES: [&[(&str, &str)]; 54] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
+    de_formats::ENTRIES,
     de_keymap::ENTRIES,
     de_palette::ENTRIES,
     de_panes::ENTRIES,
@@ -116,6 +119,7 @@ const TABLES: [&[(&str, &str)]; 52] = [
     de_plugin_ui::ENTRIES,
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
+    de_compat::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -539,8 +543,17 @@ pub(crate) mod tests {
             include_str!("editor/history.rs"),
             include_str!("evidence_app.rs"),
             include_str!("evidence_list.rs"),
+            include_str!("recovery_app.rs"),
+            include_str!("render_mode.rs"),
         ] {
             assert_translated(source);
+        }
+        // The buttons of the restore offer reach `tr()` through `bar_button`.
+        let recovery = join_call_lines(include_str!("recovery_app.rs"));
+        let buttons = literal_arguments(&recovery, "bar_button(", 0);
+        assert!(buttons.contains(&"Restore") && buttons.contains(&"Dismiss"));
+        for key in buttons {
+            assert!(has_german(key), "missing German text: {key}");
         }
         // Texts that reach `tr()` through variables.
         for entry in crate::menu::items(true, &crate::keymap::Keymap::default()) {

@@ -1,0 +1,24 @@
+# Patina evidence log 1
+# Started: 2026-12-25T09:59:58.000Z
+# Pane: web-1
+# Host: web01.example.org
+# User: deploy
+# Patina: 0.13.0
+2026-12-25T10:00:01.123Z $ ls -la /etc/ssh
+2026-12-25T10:00:01.130Z | total 12
+2026-12-25T10:00:01.131Z | -rw-r--r-- 1 root root 3289 Dec 25 10:00 sshd_config
+2026-12-25T10:00:01.300Z = 0 177
+2026-12-25T10:00:05.000Z $ for i in 1 2
+2026-12-25T10:00:05.000Z > do echo $i; done
+2026-12-25T10:00:05.010Z | 1
+2026-12-25T10:00:05.011Z | 2
+2026-12-25T10:00:05.020Z = 1 20
+2026-12-25T10:00:09.500Z @ host db1.example.org
+2026-12-25T10:00:09.500Z @ user admin
+2026-12-25T10:00:12.000Z $ sudo -i
+2026-12-25T10:00:12.050Z | [sudo] password for admin:
+2026-12-25T10:00:15.000Z ! input at a password prompt not recorded
+2026-12-25T10:00:20.000Z $ htop
+2026-12-25T10:00:20.100Z ! full-screen program: output not recorded
+2026-12-25T10:00:40.000Z = - -
+# Ended: 2026-12-25T10:01:00.000Z

@@ -353,6 +353,7 @@ pub fn read_repo_file(path: &Path) -> RepoFile {
 /// Writes the user's repositories (mode 600, atomically).
 pub fn write_repo_file(path: &Path, file: &RepoFile) -> io::Result<()> {
     let text = repo::serialize_repo_file(file);
+    crate::formats::backup_before_rewrite(path, crate::formats::Kind::PluginRepos, MAX_REPO_FILE)?;
     crate::config::write_atomic(path, |out| out.write_all(text.as_bytes()))
 }
 
@@ -484,7 +485,10 @@ fn parse_state(text: &str) -> State {
 }
 
 fn serialize_state(state: &State) -> String {
-    let mut out = String::from("# Plugin repository state (Patina). Rewritten by every fetch.\n");
+    let mut out = crate::formats::header_with_version(
+        "# Plugin repository state (Patina). Rewritten by every fetch.\n",
+        crate::formats::Kind::RepoState,
+    );
     if let Some(url) = &state.url {
         out += &format!("url = {}\n", crate::config::quote(url));
     }

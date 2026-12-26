@@ -127,6 +127,11 @@ fn session() {
 }
 
 #[test]
+fn run_marker() {
+    run("run_marker", patina_fuzz::run_marker);
+}
+
+#[test]
 fn hosts() {
     run("hosts", patina_fuzz::hosts_toml);
 }
@@ -189,6 +194,11 @@ fn prompt() {
 #[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
+}
+
+#[test]
+fn kitty_keys() {
+    run("kitty_keys", patina_fuzz::kitty_keys);
 }
 
 #[test]

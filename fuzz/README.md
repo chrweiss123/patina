@@ -5,12 +5,13 @@ output, its own files and pasted or typed text. They run in CI (job `fuzz` in
 `.github/workflows/ci.yml`): about two minutes per target on every push, pull request
 and manual run, fifteen minutes per target in the weekly scheduled run.
 
-Targets:
+Targets (35):
 
-- `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
+- `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
 - `config`: `config.toml`; what Patina writes must read back to the same settings; the `[keys]` table as keymap
-- `session`: `session.json`: validation, restoring the pane layouts, saving again
+- `session`: `session.json`: validation, restoring the pane layouts, saving again (`recovery.json` has the same format)
+- `run_marker`: The run marker `running` in the state folder (crash detection): never panics, what reads as a marker writes back to the same marker within 256 bytes
 - `hosts`: `hosts.toml` (host lists); write and read back
 - `snippets`: `snippets.toml`; write and read back
 - `rules_toml`: `rules.toml`; write and read back the same rules (problems and switches included), the export copy has automatic off; the active rules run against a block whose output is the input, and the commands of the hits take their values
@@ -23,6 +24,7 @@ Targets:
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
 - `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form
+- `kitty_keys`: Keys in the kitty keyboard protocol (key, position, modifiers, event type, flags, typed text): without flags every key keeps its classic bytes; every sequence is well formed and reads back to its modifiers and event type; the text never carries a control character
 - `sixel`: Sixel image data: colours, repeats, raster size, bands; the image stays inside the limits and the work is bounded
 - `plugin_archive`: `.patina-plugin` files (the ustar subset) and the manifest inside: only the allowed member names, sizes within the limits, signature files all or none
 - `plugin_manifest`: `manifest.toml` of a plugin: accepted manifests have a safe name, unique command ids, one-line texts without hidden characters and known rights

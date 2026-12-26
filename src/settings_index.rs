@@ -161,12 +161,16 @@ pub const ENTRIES: &[Entry] = &[
     whole(Appearance),
     part(Appearance, "Color scheme").keywords(&["theme", "dark", "light", "thema", "farben"]),
     part(Appearance, "Font").keywords(&["font size", "family", "schrift"]),
+    row(Appearance, Some("Font"), "Ligatures").keywords(&["ligature", "ligaturen", "fira code"]),
     part(Appearance, "Interface size").keywords(&["scale", "zoom", "skalierung"]),
     part(Appearance, "Transparency").keywords(&["opacity", "deckkraft"]),
     row(Appearance, Some("Transparency"), "Background opacity").keywords(&["transparent"]),
     row(Appearance, Some("Transparency"), "Blur behind the terminal")
         .advanced()
         .keywords(&["kde", "wayland"]),
+    row(Appearance, None, "Software rendering")
+        .advanced()
+        .keywords(&["gpu", "graphics", "driver", "wgpu", "grafik", "treiber"]),
     // Terminal
     whole(Terminal),
     part(Terminal, "Cursor"),
@@ -259,6 +263,10 @@ pub const ENTRIES: &[Entry] = &[
     )
     .advanced()
     .keywords(&["delay", "seconds", "sekunden"]),
+    part(Terminal, "Keyboard").advanced(),
+    row(Terminal, Some("Keyboard"), "Kitty keyboard protocol")
+        .advanced()
+        .keywords(&["csi u", "kitty", "tastatur"]),
     // Performance meter
     whole(Meter),
     row(Meter, None, "Show the performance meter").keywords(&["cpu", "ram", "load"]),
@@ -614,6 +622,16 @@ mod tests {
         }
         assert!(labels(&search("allow list")).contains(&"Allow list"));
         assert!(labels(&search("freigabe")).contains(&"Allow list"));
+    }
+
+    #[test]
+    fn software_rendering_is_found_by_the_graphics_words() {
+        for query in ["gpu", "graphics", "driver", "treiber", "software"] {
+            assert!(
+                labels(&search(query)).contains(&"Software rendering"),
+                "{query}"
+            );
+        }
     }
 
     #[test]

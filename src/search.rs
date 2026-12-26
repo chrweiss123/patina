@@ -1368,6 +1368,10 @@ pub(crate) mod tests {
         let term = term_with(3, 30, "x日本y\r\n");
         let (found, _) = find_all(&term, "本y", false);
         assert_eq!(found, vec![one_row(0, 3, 5)]);
+        // An emoji: its match covers both of its columns.
+        let term = term_with(3, 30, "a\u{1f600}b\r\n");
+        let (found, _) = find_all(&term, "\u{1f600}", false);
+        assert_eq!(found, vec![one_row(0, 1, 2)]);
     }
 
     #[test]

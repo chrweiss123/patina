@@ -21,4 +21,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "What patina.log in Patina's state folder records. Applies at once, no restart needed. Never contains terminal contents or typed text.",
         "Wie ausführlich patina.log im Statusordner von Patina schreibt. Gilt sofort, ohne Neustart. Enthält nie Terminalinhalte oder Eingaben.",
     ),
+    (
+        "Patina was not closed properly last time. Restore the tabs and panes of that session? Host panes come back disconnected.",
+        "Patina wurde beim letzten Mal nicht regulär beendet. Tabs und Panes dieser Sitzung wiederherstellen? Host-Panes kommen getrennt zurück.",
+    ),
+    (
+        "The last session could not be restored: none of its panes started.",
+        "Die letzte Sitzung konnte nicht wiederhergestellt werden: Keines ihrer Panes ist gestartet.",
+    ),
 ];

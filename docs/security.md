@@ -34,6 +34,18 @@
   history (mode 600, per host) never keeps input at password prompts or
   commands starting with a space, and can be kept in memory only or switched
   off.
+- The [kitty keyboard protocol](compatibility.md#keyboard) changes only what a
+  program that asks for it receives. The live host guard, paste protection,
+  broadcast and the line buffer keep reading the classic key bytes; the key of
+  a Patina shortcut never reaches a program; held keys are kept in memory
+  only. A program cannot crash its pane by pushing endless keyboard modes.
+- The files for the [restore after a crash](session.md#after-a-crash) (`running`,
+  `recovery.json`) hold no output, commands or credentials, have mode 600, are
+  never read through a link and are removed on a clean exit. Restored host
+  panes never connect by themselves.
+- Backups made for the [file formats](formats.md#backups) (`.format-<N>.bak`,
+  `.bak`, `session.json.bak`) have mode 600, are new files that never overwrite
+  anything or follow a link, are never exported and never deleted by Patina.
 - Desktop notifications are off by default. When switched on, they send the
   program name, exit code and duration of a finished command (never arguments or
   output) to `notify-send`, started without a shell, and only for local panes
@@ -67,7 +79,8 @@
 - Plugins (see [Plugins](plugins.md)) run as WebAssembly without any access of
   their own (no files, network or programs); Patina makes HTTPS requests for
   them only to servers you approved, and only with the rights you grant;
-  text they type into live panes or several panes needs your confirmation.
+  text they type into live panes or several panes needs your confirmation,
+  and so does a plugin snippet with a line break, in any pane.
   `patina --no-plugins` starts without them.
 - Plugin repositories (see [Plugin repositories](plugins.md#plugin-repositories))
   are contacted only when you ask (Fetch, Check, install, update, or the daily
@@ -86,4 +99,4 @@
   passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
   installed and logged in, with a time limit.
 
-To report a vulnerability, see [`SECURITY.md`](../SECURITY.md).
+To report a vulnerability, see [`SECURITY.md`](https://github.com/chrweiss123/patina/blob/main/SECURITY.md).

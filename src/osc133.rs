@@ -133,6 +133,12 @@ impl Csi {
         }
     }
 
+    /// Neither `CSI ? 2026` exactly nor a private mode sequence: whatever follows, the sequence
+    /// can neither begin nor end a synchronized update, so only where it ends matters.
+    fn is_plain(&self) -> bool {
+        self.started && !self.private && self.exact.is_none()
+    }
+
     fn end_value(&mut self) {
         if !self.subparameter && self.value == 2026 {
             self.mode_2026 = true;
@@ -379,6 +385,21 @@ impl Scanner {
                             self.state = State::Ground;
                         }
                     }
+                    continue;
+                }
+                State::Csi(csi) if csi.is_plain() => {
+                    // Most control sequences (colours, cursor moves) only need their end: the
+                    // final byte, or an ESC, CAN or SUB (what `Csi::byte` would do byte by byte).
+                    let rest = &bytes[i..];
+                    let end = rest
+                        .iter()
+                        .position(|&b| matches!(b, 0x18 | 0x1a | 0x1b | 0x40..=0x7e))?;
+                    i += end + 1;
+                    self.state = if rest[end] == 0x1b {
+                        State::Esc
+                    } else {
+                        State::Ground
+                    };
                     continue;
                 }
                 State::Osc { len } => {
@@ -839,6 +860,35 @@ mod tests {
         stream.extend(std::iter::repeat_n(b'x', MAX_BODY - "D;5;aid=".len()));
         stream.push(7);
         assert_eq!(marks(&stream), [Mark::Finished(Some(5))]);
+    }
+
+    #[test]
+    fn plain_control_sequences_are_skipped_to_their_end() {
+        // Colours and cursor moves around marks and updates, split at every byte.
+        let stream: &[u8] = b"\x1b[38;2;1;2;3mred\x1b[0m\x1b[12;40H\x1b]133;A\x07\x1b[1;3\x1b]133;B\x07\
+            \x1b[3\x18]133;C\x07\x1b[4\xc3\xa4\n2m\x1b[?2026h\x1b[31m\x1b[?2026l\x1b[2026h\x1b[?25h";
+        let expected = [Mark::PromptStart, Mark::PromptEnd];
+        assert_eq!(marks(stream), expected);
+        for cut in 0..=stream.len() {
+            let mut scanner = Scanner::new();
+            let mut found = Vec::new();
+            let mut begun = false;
+            for part in [&stream[..cut], &stream[cut..]] {
+                let mut rest = part;
+                while let Some((end, mark)) = scanner.scan(rest) {
+                    found.push(mark);
+                    rest = &rest[end..];
+                }
+                begun |= scanner.take_sync_begun();
+            }
+            assert_eq!(found, expected, "cut at {cut}");
+            assert!(begun, "cut at {cut}: the update began");
+            assert!(!scanner.in_sync(), "cut at {cut}: and ended");
+        }
+        // A plain sequence before the update's own: still found inside a chunk.
+        let mut scanner = Scanner::new();
+        assert_eq!(scanner.scan(b"\x1b[1m\x1b[?2026h\x1b[0m"), None);
+        assert!(scanner.in_sync());
     }
 
     #[test]

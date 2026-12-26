@@ -57,7 +57,10 @@ host that ssh would not take as a host name, or with an invalid user.
 ### `snippets`
 
 The plugin answers the `snippets` call (once after loading) with up to 50 snippets. Plugin
-snippets never press Enter: the user always sees the text first.
+snippets never press Enter: a one-line snippet waits on the command line. A snippet whose text
+holds a line break is inserted only after the user confirmed it, into any pane: the question
+shows the whole text and says that its line breaks can run each line (a shell without
+bracketed paste runs each line as it arrives).
 
 ```json
 {"snippets":[{"name":"Uptime","description":"Load and uptime","text":"uptime","hosts":["web-1.example.org"]}]}

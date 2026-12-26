@@ -12,6 +12,54 @@ off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
 asked at startup and at most once a minute when an animation would start).
 Nothing ticks while no animation runs.
 
+A notice "… is from a newer Patina" or a `.format-<n>.bak` file next to one of
+your files: see [Files and formats](formats.md) (what changed, and how to go
+back to an older version).
+
+## "unknown terminal type" or odd keys after ssh
+
+You set `TERM=patina` (see [TERM and terminfo](compatibility.md#term-and-terminfo))
+and the other host does not know that entry. Start ssh as
+`TERM=xterm-256color ssh host`, or remove `TERM=patina` from the profile.
+
+## A program misreads keys, or ignores Caps Lock and Num Lock
+
+Programs that ask for the kitty keyboard protocol (Neovim, Helix, fish 4 and
+others) get every key in that encoding. If one misreads keys, switch the
+protocol off in **Settings → Terminal → Advanced → Kitty keyboard protocol**
+(`kitty_keyboard = false` under `[terminal]`): every program gets the classic
+keys at once. Caps Lock and Num Lock are never reported to such programs (the
+toolkit does not tell them), so a program cannot learn their state from
+Patina. `PATINA_DEBUG_KEYS=1` (above) shows what the keyboard sends. See
+[Keyboard](compatibility.md#keyboard).
+
+## Ligatures: `->` or `!=` stay two characters
+
+That is expected. With ligatures on (Settings → Appearance → Ligatures), pairs
+like `=>`, `==`, `<=` and `>=` are joined where the font has them (JetBrains
+Mono does, DejaVu Sans Mono does not); pairs with a place where a line may
+break, such as `->`, `!=` and `||`, stay two characters. See
+[Font](fonts.md#ligatures).
+
+## Drawing is slow or the window stays empty
+
+Patina draws with the graphics card (wgpu) when it finds a usable one and falls
+back to software (tiny-skia) by itself when it does not; a notice then says
+"No usable graphics driver was found". Software rendering is slower but needs
+no graphics driver.
+
+- **Settings → Appearance → Advanced → Software rendering**
+  (`[appearance] software_rendering = true`) always draws in software. It takes
+  effect after a restart; the settings page shows what draws now.
+- For a single start: `ICED_BACKEND=tiny-skia patina`. Patina leaves a value
+  you set alone and gives the programs in its panes your value back.
+- A machine whose only "graphics card" is the CPU (Mesa llvmpipe or lavapipe)
+  counts as one; software rendering may be faster there.
+- If Patina did not draw its first picture last time (a driver that hung or
+  crashed), the next start draws in software once and says so: "Patina did not
+  draw its first picture last time". If that keeps happening, turn on software
+  rendering.
+
 ## Crash reports and log
 
 Both live in Patina's state folder: `$XDG_STATE_HOME/patina/` (default

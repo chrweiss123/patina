@@ -124,9 +124,14 @@ const MAX_NESTING: usize = 4;
 ///   default (`echo done #; rm -rf x`).
 /// - Leading `sudo` and `doas` (with their options, e.g. `sudo -u root`),
 ///   `env` (with options and `VAR=x`), plain `VAR=x` assignments, `nohup`,
-///   `nice`, `time`, `command`, `exec`, `builtin`, `!` and keywords such as
-///   `then` or `do` are skipped. The argument of `sh -c`/`bash -c` and of
-///   `eval` is checked as a line of its own.
+///   `nice`, `time`, `command`, `exec`, `builtin`, `timeout`, `chrt`,
+///   `taskset`, `flock`, `ionice`, `stdbuf`, `pkexec`, `setsid`, `unbuffer`,
+///   `busybox`, `xargs` (with their options and values), `!` and keywords such
+///   as `then` or `do` are skipped. The argument of `sh -c`/`bash -c`, `su -c`
+///   and `flock FILE -c`, and the words of `eval` and `watch`, are checked as a
+///   line of their own, and so is the text of `$(…)` and backquotes inside
+///   double quotes. The commands after `find`'s `-exec`, `-execdir`, `-ok` and
+///   `-okdir` are checked as commands of their own.
 /// - The first rule word is the command. It matches the command's file name
 ///   (so `/usr/bin/rm` is `rm`) exactly or followed by a dot: `mkfs` matches
 ///   `mkfs.ext4`, while `dd` matches neither `ddrescue` nor `add`.
@@ -142,35 +147,80 @@ pub fn dangerous(line: &str, commands: &[String]) -> Option<String> {
 }
 
 fn dangerous_at(line: &str, commands: &[String], depth: usize) -> Option<String> {
-    let mut simple = simple_commands(line, true);
+    let mut quoted = Vec::new();
+    let mut simple = simple_commands(line, true, &mut quoted);
     // zsh without INTERACTIVE_COMMENTS (its default) reads `#` as an ordinary
     // character, so what follows a `#` may still run: check it as well.
     if line.contains('#') {
-        simple.extend(simple_commands(line, false));
+        simple.extend(simple_commands(line, false, &mut quoted));
     }
     for words in simple {
-        let words = strip_wrappers(&words);
-        let Some(name) = words.first() else {
-            continue;
-        };
-        if depth < MAX_NESTING {
-            if let Some(script) = nested_script(name, &words[1..]) {
-                if let Some(rule) = dangerous_at(&script, commands, depth + 1) {
-                    return Some(rule);
-                }
-            }
+        if let Some(rule) = dangerous_command(&words, commands, depth) {
+            return Some(rule);
         }
-        if let Some(rule) = commands.iter().find(|rule| rule_matches(rule, words)) {
-            return Some(rule.trim().to_owned());
+    }
+    // `$(…)` and backquotes inside double quotes run as well (`echo "x $(rm -rf /d)"`).
+    if depth < MAX_NESTING {
+        for script in quoted {
+            if let Some(rule) = dangerous_at(&script, commands, depth + 1) {
+                return Some(rule);
+            }
         }
     }
     None
 }
 
+/// The first rule of `commands` that the simple command `words` matches (see `dangerous`),
+/// also through the script it hands to a shell and the commands `find` runs.
+fn dangerous_command(words: &[String], commands: &[String], depth: usize) -> Option<String> {
+    let words = strip_wrappers(words);
+    let name = words.first()?;
+    if depth < MAX_NESTING {
+        if let Some(script) = nested_script(name, &words[1..]) {
+            if let Some(rule) = dangerous_at(&script, commands, depth + 1) {
+                return Some(rule);
+            }
+        }
+        if base_name(name) == "find" {
+            for command in find_commands(&words[1..]) {
+                if let Some(rule) = dangerous_command(command, commands, depth + 1) {
+                    return Some(rule);
+                }
+            }
+        }
+    }
+    commands
+        .iter()
+        .find(|rule| rule_matches(rule, words))
+        .map(|rule| rule.trim().to_owned())
+}
+
+/// The commands `find` runs: the words after each `-exec`, `-execdir`, `-ok` and `-okdir` up
+/// to its `;` or `+` (one pass over `args`).
+fn find_commands(args: &[String]) -> Vec<&[String]> {
+    let mut found = Vec::new();
+    let mut rest = args;
+    while let Some(start) = rest
+        .iter()
+        .position(|word| matches!(word.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"))
+    {
+        let after = &rest[start + 1..];
+        let end = after
+            .iter()
+            .position(|word| word == ";" || word == "+")
+            .unwrap_or(after.len());
+        found.push(&after[..end]);
+        rest = &after[end..];
+    }
+    found
+}
+
 /// Splits a command line into simple commands, each a list of words with
 /// quotes and backslashes already resolved. With `comments`, a `#` at the
 /// start of a word begins a comment; without, it is an ordinary character.
-fn simple_commands(line: &str, comments: bool) -> Vec<Vec<String>> {
+/// The text of each `$(…)` and backquoted command inside double quotes is
+/// added to `quoted` (the words themselves are read as before).
+fn simple_commands(line: &str, comments: bool, quoted: &mut Vec<String>) -> Vec<Vec<String>> {
     let mut commands = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
@@ -196,22 +246,71 @@ fn simple_commands(line: &str, comments: bool) -> Vec<Vec<String>> {
             }
             '"' => {
                 in_word = true;
+                // A command substitution being read: backquoted or not, its open
+                // parentheses and its text so far.
+                let mut sub: Option<(bool, usize, String)> = None;
                 while let Some(c) = chars.next() {
                     match c {
                         '"' => break,
-                        '\\' => match chars.peek() {
-                            Some(&next @ ('"' | '\\' | '$' | '`')) => {
-                                word.push(next);
-                                chars.next();
+                        '\\' => {
+                            let escaped = match chars.peek() {
+                                Some(&next @ ('"' | '\\' | '$' | '`')) => {
+                                    chars.next();
+                                    Some(next)
+                                }
+                                Some('\n') => {
+                                    chars.next();
+                                    None
+                                }
+                                _ => Some('\\'),
+                            };
+                            if let Some(escaped) = escaped {
+                                word.push(escaped);
+                                if let Some((_, _, text)) = &mut sub {
+                                    text.push(escaped);
+                                }
                             }
-                            Some('\n') => {
-                                chars.next();
+                        }
+                        c => {
+                            word.push(c);
+                            let closed = match &mut sub {
+                                None => false,
+                                Some((true, _, text)) => {
+                                    let end = c == '`';
+                                    if !end {
+                                        text.push(c);
+                                    }
+                                    end
+                                }
+                                Some((false, open, text)) => {
+                                    if c == '(' {
+                                        *open += 1;
+                                    } else if c == ')' {
+                                        *open -= 1;
+                                    }
+                                    let end = *open == 0;
+                                    if !end {
+                                        text.push(c);
+                                    }
+                                    end
+                                }
+                            };
+                            if closed {
+                                quoted.extend(sub.take().map(|(_, _, text)| text));
+                            } else if sub.is_none() {
+                                if c == '$' && chars.peek() == Some(&'(') {
+                                    word.push('(');
+                                    chars.next();
+                                    sub = Some((false, 1, String::new()));
+                                } else if c == '`' {
+                                    sub = Some((true, 0, String::new()));
+                                }
                             }
-                            _ => word.push('\\'),
-                        },
-                        c => word.push(c),
+                        }
                     }
                 }
+                // A substitution still open where the quotes end is checked as far as it goes.
+                quoted.extend(sub.map(|(_, _, text)| text));
             }
             '\\' => match chars.next() {
                 // A line continuation joins the lines.
@@ -313,6 +412,49 @@ fn strip_wrappers(words: &[String]) -> &[String] {
                 "time" => 1 + options(&rest[1..], "fo", &["format", "output"]),
                 "exec" => 1 + options(&rest[1..], "a", &[]),
                 "nohup" | "command" | "builtin" => 1 + options(&rest[1..], "", &[]),
+                // The command comes after a duration, a priority, a CPU mask or a file.
+                "timeout" => 2 + options(&rest[1..], "sk", &["signal", "kill-after"]),
+                "chrt" => {
+                    2 + options(
+                        &rest[1..],
+                        "TPD",
+                        &["sched-runtime", "sched-period", "sched-deadline"],
+                    )
+                }
+                "taskset" => 2 + options(&rest[1..], "", &[]),
+                "flock" => {
+                    let file = 2 + options(&rest[1..], "wE", &["timeout", "conflict-exit-code"]);
+                    // `flock FILE -c '…'` hands a script to a shell (`nested_script`).
+                    match rest.get(file).map(String::as_str) {
+                        Some("-c" | "--command") => 0,
+                        _ => file,
+                    }
+                }
+                "ionice" => {
+                    1 + options(
+                        &rest[1..],
+                        "cnpPu",
+                        &["class", "classdata", "pid", "pgid", "uid"],
+                    )
+                }
+                "stdbuf" => 1 + options(&rest[1..], "ioe", &["input", "output", "error"]),
+                "pkexec" => 1 + options(&rest[1..], "", &["user"]),
+                "setsid" | "unbuffer" | "busybox" => 1 + options(&rest[1..], "", &[]),
+                // The rest is a command line of its own (`ls | xargs rm -rf`).
+                "xargs" => {
+                    1 + options(
+                        &rest[1..],
+                        "adEILnPs",
+                        &[
+                            "arg-file",
+                            "delimiter",
+                            "max-args",
+                            "max-procs",
+                            "max-chars",
+                            "process-slot-var",
+                        ],
+                    )
+                }
                 _ => 0,
             },
         };
@@ -358,10 +500,22 @@ fn options(words: &[String], with_value: &str, long_with_value: &[&str]) -> usiz
     count.min(words.len())
 }
 
-/// The script of `sh -c '…'` (and other shells), `su -c '…'` or `eval …`.
+/// The script of `sh -c '…'` (and other shells), `su -c '…'`, `flock FILE -c '…'`, `eval …`
+/// or `watch …`.
 fn nested_script(name: &str, args: &[String]) -> Option<String> {
     match base_name(name) {
         "eval" => Some(args.join(" ")),
+        // watch hands its words to `sh -c`, joined.
+        "watch" => {
+            let rest = &args[options(args, "nq", &["interval", "equexit"])..];
+            (!rest.is_empty()).then(|| rest.join(" "))
+        }
+        "flock" => {
+            let index = args
+                .iter()
+                .position(|arg| arg == "-c" || arg == "--command")?;
+            args.get(index + 1).cloned()
+        }
         "sh" | "bash" | "dash" | "zsh" | "ksh" | "mksh" | "fish" | "su" => {
             let index = args.iter().position(|arg| {
                 arg == "--command"
@@ -545,6 +699,12 @@ impl LineBuffer {
     /// True if the line may differ from what the shell has (see the type's docs).
     pub fn uncertain(&self) -> bool {
         self.uncertain
+    }
+
+    /// The shell may have changed the line in a way the buffer cannot follow: the line becomes
+    /// uncertain and keeps the known text (so a check still sees it).
+    pub fn mark_uncertain(&mut self) {
+        self.uncertain = true;
     }
 
     /// Forgets the line, e.g. when a new prompt is known to start.
@@ -910,10 +1070,13 @@ fn visible_char(c: char) -> char {
 }
 
 /// What a plugin's held text does once sent: whether Enter follows, and whether its line breaks
-/// run the lines before them. Empty for input that is not a plugin's.
+/// run the lines before them. Empty for input that is not a plugin's (sent by it, or one of its
+/// snippets, see `App::hold_plugin_snippet`).
 pub fn plugin_notes(pending: &PendingRun) -> Vec<&'static str> {
-    let Origin::Plugin(_, enter) = pending.origin else {
-        return Vec::new();
+    let enter = match pending.origin {
+        Origin::Plugin(_, enter) => enter,
+        Origin::Snippet(_, enter) if pending.warning.plugin.is_some() => enter,
+        _ => return Vec::new(),
     };
     let mut notes = vec![if enter {
         tr("Then Enter is pressed: the text runs at once.")
@@ -1487,6 +1650,90 @@ mod tests {
             "-u takes the next word as its value"
         );
         assert_eq!(check("bash script.sh"), None);
+    }
+
+    #[test]
+    fn dangerous_looks_through_xargs_find_and_command_runners() {
+        for (line, rule) in [
+            ("ls /srv/old | xargs rm -rf", "rm -rf"),
+            ("ls | xargs -n1 -P4 rm -rf", "rm -rf"),
+            ("ls | xargs -I {} -d '\n' rm -rf {}", "rm -rf"),
+            ("ls | xargs --max-procs 4 -0 rm -rf", "rm -rf"),
+            ("find /x -exec rm -rf {} +", "rm -rf"),
+            ("find /x -exec rm -rf {} \\;", "rm -rf"),
+            (
+                "find /x -name '*.d' -execdir sudo rm -rf {} ';' -print",
+                "rm -rf",
+            ),
+            ("find / -ok reboot ;", "reboot"),
+            (
+                "find /x -print -okdir ls {} \\; -exec rm -fr {} +",
+                "rm -rf",
+            ),
+            ("timeout 30 systemctl stop nginx", "systemctl stop"),
+            ("sudo timeout -s KILL 5 reboot", "reboot"),
+            ("timeout --kill-after 5 10 reboot", "reboot"),
+            ("pkexec reboot", "reboot"),
+            ("pkexec --user root systemctl stop x", "systemctl stop"),
+            ("setsid reboot", "reboot"),
+            ("busybox reboot", "reboot"),
+            ("unbuffer rm -rf x", "rm -rf"),
+            ("ionice -c3 rm -rf /d", "rm -rf"),
+            ("ionice -c 3 -n 7 reboot", "reboot"),
+            ("stdbuf -oL rm -rf x", "rm -rf"),
+            ("chrt -f 99 reboot", "reboot"),
+            ("taskset -c 0,1 reboot", "reboot"),
+            ("taskset 0x3 reboot", "reboot"),
+            ("flock -w 5 /tmp/l rm -rf x", "rm -rf"),
+            ("flock /tmp/l -c 'rm -rf x'", "rm -rf"),
+            ("watch -n1 systemctl restart app", "systemctl restart"),
+            ("watch 'reboot'", "reboot"),
+            ("echo \"x $(rm -rf /d)\"", "rm -rf"),
+            ("echo \"done: $(cd /; rm -rf data) ok\"", "rm -rf"),
+            ("echo \"x `reboot`\"", "reboot"),
+            ("echo \"$(echo \"$(reboot)\")\"", "reboot"),
+            ("echo \"unclosed $(reboot", "reboot"),
+            ("sudo sh -c \"echo $(reboot)\"", "reboot"),
+        ] {
+            assert_eq!(check(line).as_deref(), Some(rule), "{line:?}");
+        }
+        for line in [
+            "xargs echo rm",
+            "ls | xargs -n1 echo reboot",
+            "find . -name rm",
+            "find . -name reboot -print",
+            "find . -exec ls {} + -name rm",
+            "echo \"rm -rf\"",
+            "echo \"\\$(reboot)\"",
+            "echo \"\\`reboot\\`\"",
+            "echo '$(reboot)'",
+            "echo \"$((1 + 2))\"",
+            "timeout 5 ls",
+            "timeout 5",
+            "chrt -p 99 1234",
+            "watch -n1 df -h",
+            "flock /tmp/l ls",
+        ] {
+            assert_eq!(check(line), None, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn dangerous_stays_linear_on_long_substitutions() {
+        // Many substitutions inside quotes, deep nesting and long find chains: each is read
+        // a bounded number of times, so this ends at once.
+        let many = format!("echo \"{}\"", "$(ls) `ls` ".repeat(20_000));
+        assert_eq!(check(&many), None);
+        let deep = format!(
+            "echo \"{}reboot{}\"",
+            "$(echo \"".repeat(2_000),
+            "\")".repeat(2_000)
+        );
+        let _ = check(&deep);
+        let chain = format!("find /x {}", "-exec ls {} + ".repeat(20_000));
+        assert_eq!(check(&chain), None);
+        let xargs = format!("ls | {}rm -rf x", "xargs ".repeat(20_000));
+        assert_eq!(check(&xargs).as_deref(), Some("rm -rf"));
     }
 
     #[test]

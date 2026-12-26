@@ -49,6 +49,10 @@ pub struct TermOptions {
     pub images: graphics::PolicySetting,
     /// The characters that end a word for a double click (see `extras::Extras::separators`).
     pub word_separators: String,
+    /// Programs may switch on the kitty keyboard protocol (see `kitty_keys.rs`). Turning it
+    /// off empties the keyboard-mode stacks of running sessions: their programs get the
+    /// classic keys at once.
+    pub kitty_keyboard: bool,
 }
 
 impl Default for TermOptions {
@@ -58,6 +62,7 @@ impl Default for TermOptions {
             default_cursor_shape: CursorShape::Block,
             images: graphics::PolicySetting::default(),
             word_separators: alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS.to_owned(),
+            kitty_keyboard: true,
         }
     }
 }
@@ -75,6 +80,7 @@ impl TermOptions {
             },
             // Security: OSC 52 (clipboard access by programs) is disabled.
             osc52: Osc52::Disabled,
+            kitty_keyboard: self.kitty_keyboard,
             ..Config::default()
         }
     }
@@ -330,6 +336,9 @@ pub struct Session {
     recording: Option<recorder::Recording>,
     /// Set when the event loop has ended (`None` for an idle session, see `tap::LoopEnd`).
     loop_ended: Option<Arc<AtomicBool>>,
+    /// Tests: every byte given to `write`, also for an idle session (see `take_sent`).
+    #[cfg(test)]
+    sent: Mutex<Vec<u8>>,
 }
 
 /// The process side of a session.
@@ -393,6 +402,8 @@ impl Session {
             ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
         ]);
         // Tests: a fixed shell and environment, never the machine's (see `test_env.rs`).
+        // Programs never inherit an ICED_BACKEND Patina set for itself (see `render_mode`).
+        env.extend(crate::render_mode::child_env());
         #[cfg(test)]
         let shell = shell.or_else(|| Some(crate::test_env::shell()));
         #[cfg(test)]
@@ -453,6 +464,8 @@ impl Session {
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
         })
     }
 
@@ -480,11 +493,24 @@ impl Session {
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
             loop_ended: None,
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
         }
     }
 
-    /// Whether a process runs (or ran) in this session; `false` for an idle one.
+    /// Tests: the bytes given to `write` since the last call.
     #[cfg(test)]
+    pub fn take_sent(&self) -> Vec<u8> {
+        std::mem::take(
+            &mut *self
+                .sent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
+    /// Whether a process runs (or ran) in this session, so it holds a PTY; `false` for an
+    /// idle one.
     pub fn has_process(&self) -> bool {
         self.io.is_some()
     }
@@ -824,8 +850,13 @@ impl Session {
     /// Sends bytes (keyboard input, paste) to the shell.
     /// Does nothing for an idle session.
     pub fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
+        let bytes = bytes.into();
+        #[cfg(test)]
+        self.sent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(&bytes);
         if let Some(io) = &self.io {
-            let bytes = bytes.into();
             self.signals
                 .backlog
                 .fetch_add(bytes.len(), Ordering::AcqRel);
@@ -1308,6 +1339,45 @@ pub fn clear_startup_env() {
     for name in STARTUP_ENV.iter().chain(&APPIMAGE_ENV) {
         std::env::remove_var(name);
     }
+}
+
+/// Most panes of all windows together.
+pub const MAX_PANES: usize = 256;
+/// File descriptors one pane holds (13 measured in the stress scenario `pane_limit`, which also
+/// checks this bound and lists their kinds in its report: the PTY, the event loop's poller,
+/// wake-up and timer, the child signal socket pair, ...), plus one.
+pub const FDS_PER_PANE: u64 = 14;
+/// File descriptors kept free for everything else (fonts, the log, plugins, recordings,
+/// sockets, scrollback views).
+pub const FD_RESERVE: u64 = 256;
+/// Never fewer panes than this, whatever the limit of open files says.
+const MIN_PANES: usize = 16;
+
+/// The most panes for a soft limit of open files `soft` (pure): what fits beside the reserve,
+/// at most [`MAX_PANES`] and at least 16.
+pub fn pane_limit(soft: u64) -> usize {
+    let fit = soft.saturating_sub(FD_RESERVE) / FDS_PER_PANE;
+    usize::try_from(fit)
+        .unwrap_or(usize::MAX)
+        .clamp(MIN_PANES, MAX_PANES)
+}
+
+/// The soft limit of open files of this process (`u64::MAX` when it cannot be read). Patina
+/// never raises it: the shells would inherit a higher one, and programs that use `select()`
+/// break above 1024.
+pub fn soft_fd_limit() -> u64 {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit` only writes the `rlimit` it is given, which lives for the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return u64::MAX;
+    }
+    if limit.rlim_cur == libc::RLIM_INFINITY {
+        return u64::MAX;
+    }
+    limit.rlim_cur
 }
 
 /// Upper bound for a foreground command line read from `/proc`.
@@ -2675,5 +2745,17 @@ mod foreground_tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let idle = Session::idle(2, size, (8, 16), tx, TermOptions::default());
         assert_eq!(idle.foreground_job(), None);
+    }
+
+    #[test]
+    fn the_pane_limit_follows_the_open_file_limit() {
+        // The usual desktop limit of 1024: (1024 - 256) / 7 panes.
+        assert_eq!(pane_limit(1024), 54);
+        assert_eq!(pane_limit(512), 18);
+        assert_eq!(pane_limit(65_536), MAX_PANES);
+        assert_eq!(pane_limit(u64::MAX), MAX_PANES);
+        assert_eq!(pane_limit(0), 16);
+        assert_eq!(pane_limit(300), 16);
+        assert!(soft_fd_limit() > 0);
     }
 }

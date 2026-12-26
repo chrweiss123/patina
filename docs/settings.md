@@ -19,9 +19,11 @@ the rows near the visible part, so thousands of entries stay smooth.
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
+| Appearance         | Ligatures              | off / on (`=>`, `==`, `<=` as one symbol where the font has them; see [Font](fonts.md#ligatures)) |
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
 | Appearance         | Background opacity     | 100 % (30 to 100 %): below 100 the terminal area is see-through, see [Transparency](colour-schemes.md#transparency) |
 | Appearance         | Blur behind the terminal | off / on (KDE Plasma on Wayland only)             |
+| Appearance         | Software rendering     | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
@@ -39,6 +41,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal           | Own patterns           | empty; regular expressions, one per line, at most 16 |
 | Terminal           | Folder for evidence logs | in "Advanced": empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path |
 | Terminal           | Delete evidence logs after | in "Advanced": off / 1 to 365 days |
+| Terminal           | Kitty keyboard protocol | in "Advanced": on / off (programs that ask for it get every key with its modifiers unambiguously; off: classic xterm keys for all programs) |
 | Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](profiles.md)) |
 | Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter; show in: host names, host lists or groups, profiles, local panes (see [Snippets](snippets.md)) |
 | Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
@@ -71,7 +74,8 @@ notes (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 Save, Delete and Clear write them at once. Before a save rewrites a
 `hosts.toml` with content Patina cannot keep (comments, unknown keys or
 tables, lists without a name or with a duplicate name, notes it drops), the file is first
-copied to `hosts.toml.bak`, as for `config.toml`.
+copied to `hosts.toml.bak`, as for `config.toml`. Every file Patina keeps is listed in
+[Files and formats](formats.md).
 
 "Follow system" reads the desktop's `color-scheme` from the XDG desktop
 portal (`org.freedesktop.portal.Settings`, namespace `org.freedesktop.appearance`:
@@ -123,8 +127,8 @@ security always stay outside the block.
 | Page              | In "Advanced"                                                    |
 |-------------------|------------------------------------------------------------------|
 | General           | One Patina for all windows, log level                            |
-| Appearance        | Blur behind the terminal                                         |
-| Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish" |
+| Appearance        | Blur behind the terminal, software rendering                     |
+| Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish", kitty keyboard protocol |
 | Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
 | Profiles          | Arguments and environment variables of each profile              |
 | Snippets          | "Show in" of each snippet                                        |

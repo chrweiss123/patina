@@ -1,0 +1,29 @@
+version = 1
+# Patina SSH tunnels (Settings → Tunnels). Plain text: do not store secrets here.
+# A tunnel starts only when you click Start. ssh reads ~/.ssh/config as usual.
+
+[[tunnel]]
+name = "Postgres prod"
+kind = "local"                 # local (-L) | socks (-D) | remote (-R)
+host = "db-bastion"            # ssh host: ~/.ssh/config alias, host of your lists, name or IP
+user = "deploy"                # optional (else ssh / ~/.ssh/config decides)
+ssh_port = 2222                # optional (else ssh / ~/.ssh/config decides)
+jump = ["jump1.example.org", "admin@jump2.example.org:2222"]   # optional, -J in this order
+bind = "127.0.0.1"             # listen address; default 127.0.0.1 (local/socks: here; remote: on the ssh host)
+listen = 5432                  # listen port
+target = "db.internal"         # local: seen from the ssh host; remote: seen from this computer
+target_port = 5432
+
+[[tunnel]]
+name = "SOCKS via bastion"
+kind = "socks"
+host = "bastion"
+listen = 1080
+
+[[tunnel]]
+name = "Share dev server"
+kind = "remote"
+host = "demo.example.org"
+listen = 8080
+target = "localhost"
+target_port = 3000

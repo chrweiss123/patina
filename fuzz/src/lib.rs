@@ -51,6 +51,7 @@ mod patina {
     pub mod extras;
     pub mod focus;
     pub mod fonts;
+    pub mod formats;
     pub mod graphics;
     pub mod group;
     pub mod guard;
@@ -63,8 +64,10 @@ mod patina {
     pub mod i18n;
     pub mod icons;
     pub mod instance;
+    pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
+    pub mod kitty_keys;
     pub mod layouts;
     pub mod linkcard;
     pub mod links;
@@ -90,6 +93,8 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod recovery;
+    pub mod render_mode;
     pub mod rule_form;
     pub mod rules;
     pub mod rules_suggest;
@@ -152,6 +157,7 @@ mod export;
 mod files;
 mod images;
 mod input;
+mod keyboard;
 mod plugin_files;
 mod readings;
 mod rule_files;
@@ -164,10 +170,12 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, layouts_toml, policy_toml, session_json, snippets_toml, theme_file,
+    config_toml, hosts_toml, layouts_toml, policy_toml, run_marker, session_json, snippets_toml,
+    theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use keyboard::kitty_keys;
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
 };

@@ -999,10 +999,10 @@ pub fn default_file() -> Option<PathBuf> {
     Some(dir.join(FILE_NAME))
 }
 
-/// Reads and validates the session file. Any problem means `None` (also anything but a regular
-/// file: a FIFO there must not hang the start).
+/// Reads and validates the session file (also `recovery.json`). Any problem means `None`, also
+/// anything but a regular file: a FIFO there must not hang the start, and a link is not followed.
 pub fn load(file: &Path) -> Option<Snapshot> {
-    let text = crate::config::read_bounded(file, MAX_FILE_BYTES).ok()??;
+    let text = String::from_utf8(read_regular(file, MAX_FILE_BYTES)?).ok()?;
     sanitize(serde_json::from_str(&text).ok()?)
 }
 
@@ -1015,10 +1015,68 @@ pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
     crate::logging::write_state_file(file, false, |out| out.write_all(&json))
 }
 
+/// Copies the session file `file` to `backup` before a save may overwrite it: as a new file
+/// (mode 600, never over another file or through a link). A backup that holds the same bytes
+/// already (a regular file) is fine; one with other bytes is never replaced (an error). A
+/// session file that is a link (or no regular file of at most 1 MiB) is not read: an error.
+pub fn back_up(file: &Path, backup: &Path) -> std::io::Result<()> {
+    let bytes = read_regular(file, MAX_FILE_BYTES).ok_or_else(|| {
+        std::io::Error::other("the session file is no regular file of at most 1 MiB")
+    })?;
+    match crate::config::write_new(backup, &bytes) {
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            if read_regular(backup, MAX_FILE_BYTES).is_some_and(|found| found == bytes) {
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+        other => other,
+    }
+}
+
+/// The bytes of the regular file at `path` (never through a link, never waiting for a FIFO),
+/// if it has at most `limit` of them.
+pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .ok()?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
 /// Held for as long as this process owns the session file (see [`claim`]); dropping it (the
 /// process ends) lets the next Patina take over.
 pub struct InstanceLock {
     _file: std::fs::File,
+}
+
+/// The session lock of this process while the app runs (see [`hold`]).
+static HELD: std::sync::Mutex<Option<InstanceLock>> = std::sync::Mutex::new(None);
+
+/// Keeps `lock` outside the app state until [`release`]: the app state is dropped inside the
+/// event loop, before `main` removes the run files (`recovery::finish_clean`), and the next
+/// Patina must not take over the session in between.
+pub fn hold(lock: InstanceLock) {
+    *HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(lock);
+}
+
+/// Lets the session lock that [`hold`] kept go (`main`, after the clean end was recorded).
+pub fn release() {
+    let lock = HELD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    drop(lock);
 }
 
 /// Who restores and saves the session file.
@@ -1085,10 +1143,81 @@ pub fn claim(file: &Path) -> Claim {
     Claim::Owner(None)
 }
 
+/// Whether no other Patina holds the session lock of `file` (see [`claim`]) right now: the lock
+/// is tried and let go at once. Also true without a lock file, when it cannot be opened or is
+/// not a regular file (the start then behaves as without a lock). Never creates anything, never
+/// follows a link, never waits (a FIFO there must not hang the start).
+pub fn lock_is_free(file: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut name = file
+        .file_name()
+        .map_or_else(|| FILE_NAME.into(), std::ffi::OsStr::to_os_string);
+    name.push(".lock");
+    let Ok(lock) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file.with_file_name(name))
+    else {
+        return true;
+    };
+    if !lock.metadata().is_ok_and(|meta| meta.file_type().is_file()) {
+        return true;
+    }
+    // SAFETY: `flock` on a file descriptor that `lock` owns and keeps open for the call.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        // Closing the file lets the lock go.
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::EWOULDBLOCK)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_lock_probe_sees_a_running_owner() {
+        let dir = crate::test_dir::TempDir::new();
+        let file = dir.join("session.json");
+        // No lock file yet: free, and the probe creates none.
+        assert!(lock_is_free(&file));
+        assert!(!dir.join("session.json.lock").exists());
+        let Claim::Owner(Some(lock)) = claim(&file) else {
+            panic!("the lock was not taken");
+        };
+        assert!(!lock_is_free(&file));
+        drop(lock);
+        assert!(lock_is_free(&file));
+    }
+
+    #[test]
+    fn a_fifo_in_place_of_the_lock_does_not_hang_the_probe() {
+        let dir = crate::test_dir::TempDir::new();
+        let file = dir.join("session.json");
+        crate::config::make_fifo(&dir.join("session.json.lock"));
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(lock_is_free(&file));
+        });
+        let free = receive
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("the probe waits on the FIFO");
+        assert!(free);
+    }
+
+    #[test]
+    fn a_held_lock_is_kept_until_it_is_released() {
+        let dir = crate::test_dir::TempDir::new();
+        let file = dir.join("session.json");
+        let Claim::Owner(Some(lock)) = claim(&file) else {
+            panic!("the lock was not taken");
+        };
+        hold(lock);
+        assert!(!lock_is_free(&file));
+        release();
+        assert!(lock_is_free(&file));
+    }
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
         Layout::Pane {
@@ -1357,6 +1486,33 @@ mod tests {
         assert!(save(&link.join("session.json"), &sample()).is_err());
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_backup_copies_only_a_regular_session_file() {
+        let dir = temp_dir("back-up");
+        let file = dir.join("session.json");
+        let backup = dir.join("session.json.bak");
+        // A link in place of the session file is not read: an error, and no copy.
+        let elsewhere = dir.join("elsewhere.json");
+        std::fs::write(&elsewhere, "not the session").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert!(back_up(&file, &backup).is_err());
+        assert!(std::fs::symlink_metadata(&backup).is_err());
+        // A regular one is copied (mode 600), and copying it again is fine.
+        std::fs::remove_file(&file).unwrap();
+        save(&file, &sample()).unwrap();
+        back_up(&file, &backup).unwrap();
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            std::fs::read(&file).unwrap()
+        );
+        assert_eq!(mode_of(&backup), 0o600);
+        back_up(&file, &backup).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&elsewhere).unwrap(),
+            "not the session"
+        );
     }
 
     #[test]

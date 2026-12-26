@@ -8,6 +8,68 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [1.0.0-rc.1] - 2026-12-26
+
+### Highlights
+
+- Checked against real programs: vttest, tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf run against Patina in CI, and every deliberate deviation is documented.
+- Kitty keyboard protocol for programs that ask for it (Neovim, Helix, fish 4 …): Tab and Ctrl+I, Enter and Shift+Enter are told apart. Programs that do not ask get exactly the keys they got before.
+- Emoji and wide characters fit their cells and come in colour from your emoji font; ligatures can be switched on; the packages bring an optional terminfo entry `patina`.
+- Patina starts without a usable graphics driver: it draws in software by itself and says so.
+- After a crash, a bar offers to bring back the tabs and panes of the last session (layout, folders, hosts; never output).
+- A pane limit keeps a huge host list, layout or session from using up the system's open files; a refused pane gets a notice instead of failing later.
+- Stable file formats: every file Patina writes has a format version, files of every version since 0.2.0 are read, and a copy is kept before a file moves to the new format.
+- The documentation is a handbook with first steps, panes and tabs, an FAQ and a search, online with the next release.
+
+### Added
+
+- Kitty keyboard protocol (progressive enhancement): a program that asks for it gets every key with its modifiers unambiguously, key releases and the other flags it asked for; each pane gets the encoding its own program asked for. On by default; Settings → Terminal → Advanced → Kitty keyboard protocol (`[terminal] kitty_keyboard`) switches it off for all programs at once. Keys still held when the window loses the focus are released for the programs that asked for releases. Caps Lock and Num Lock are never reported.
+- Ligatures (Settings → Appearance → Ligatures, `[appearance] ligatures`; off by default): `=>`, `==`, `<=`, `>=` and `===` become one symbol where the font has it (`->` and `!=` stay two characters); the pair under the cursor is always drawn as two characters.
+- terminfo entry `patina` in every package (deb, rpm, Arch, tarball), optional: TERM stays `xterm-256color`. It adds true colour for tmux, underline styles (drawn as one plain underline) and synchronized output, and leaves out what Patina does not do (OSC 52, left and right margins, the visual bell). Patina never installs it on other hosts. See `docs/compatibility.md`.
+- Software rendering: without a usable graphics driver Patina draws in software by itself and says so in a notice. Settings → Appearance → Advanced → Software rendering (`[appearance] software_rendering`, after a restart) always draws in software. If a start never drew its first picture (a driver that hung or crashed), the next start draws in software once and says so.
+- Restore after a crash: if Patina did not end cleanly last time, a bar offers to bring back the tabs and panes of that session (host panes disconnected, no output) when the session did not come back by itself (restore off, or a start layout). The Patina that owns the session keeps a run marker (`running`) and, while restore is off, `recovery.json` in its state folder; both are removed on a clean exit.
+- Pane limit: at most 256 panes in all; panes with a running program (and the consoles of running tunnels) also stay within the open-file limit, about (limit − 256) / 14, so 54 with the usual 1024. Disconnected host panes count only against the 256, so a restored session brings all its host panes back. New tabs, splits, host groups, layouts, restored sessions, connects and tunnels beyond the limit are refused with a notice; a shell that cannot start gives a notice with the reason.
+- When a restored session could not start every pane, `session.json` is copied to `session.json.bak` before it is saved again, with a notice; an existing `.bak` with other content is never replaced (then `session.json` is not changed while Patina runs).
+- Format versions: `version = 1` at the top of `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`, `plugin-repos.toml`, plugin rights, trusted plugin keys and plugin origins, `format_version = 1` in plugin settings. Colour scheme files may have one.
+- Before Patina saves a file of an older format for the first time, it keeps the old file as `<file>.format-<N>.bak` next to it (mode 600, never overwritten, never deleted by Patina) and says so in the notice bar. When all nine backup names of a file are taken, the save is refused and the notice says so.
+- A file from a newer Patina is reported ("… is from a newer Patina (format N); what this version does not know is ignored"; for `hosts.toml` on Settings → Hosts) and copied to `<file>.bak` before it is rewritten. Plugin files of a newer or unreadable format get the same `.bak`; an earlier `.bak` with other content is never replaced, the save is refused until it is moved away.
+- The documentation is a handbook: the pages of `docs/` as one book with a table of contents, search and new pages – First steps, Panes and tabs, FAQ, Compatibility (TERM and terminfo, tested programs, the conformance tests and every deliberate deviation) and Files and formats (every file Patina keeps, its format version, what is stable from 1.0, how formats change and how to go back). It is published with the next release at https://chrweiss123.github.io/patina/docs/ (the plugin documentation stays at its address below it) and stays readable on GitHub and in `/usr/share/doc/patina/docs/`.
+- Test files written by every Patina version since 0.2.0 (`testdata/formats/`): each build checks that they are read without a notice and migrated once with a backup; the files 1.0 writes are pinned.
+- `RELEASING.md`: a checklist for 1.0 (version, tests, migration, documentation, signatures, package sources, announcement text).
+- CI: a conformance job (vttest compared with tmux, answers to queries, character widths against glibc, a checklist of tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf, the terminfo entry with tic, tput and tmux, the kitty keyboard protocol from a program's side, emoji and CJK drawn from a fallback font inside their cells).
+- CI: the perf job checks fixed targets besides the comparison with releases: start to first frame ≤ 150 ms, idle CPU, memory, key press to frame (median ≤ 40 ms, p90 ≤ 80 ms), throughput (`seq` of 2 M lines ≤ 2 s, `cat` of 64 MiB ≤ 8 s, `yes | head -n 5000000` ≤ 6 s) and memory per pane with a full scrollback ≤ 48 MiB, plus the software rendering fallback and the crash leftovers. An opt-in profile job records where the time goes.
+- CI: stress scenarios for a full 100 000-line scrollback in four panes and for the pane limit; a soak test of three hours of simulated use (weekly and on demand) that fails on a steady climb of memory or leaked files, threads or processes; fuzz targets `kitty_keys` and `run_marker`; the documentation job builds the handbook and the plugin book into one site and checks every link and anchor.
+
+### Changed
+
+- Emoji and wide characters fit their cells: a glyph wider than its cells is drawn slightly smaller.
+- During a flood of output (`cat` of a big file, `yes`) a pane's picture is rebuilt at most once per 16 ms frame instead of on every wake-up; the first output after a quiet moment is still drawn at once, and key latency is unchanged.
+- Every TOML file Patina writes gains a `version = 1` line (plugin settings `format_version = 1`). Patina 0.13 and older report it as an unknown setting and keep a `.bak` before they rewrite the file (see "Going back to an older version" in `docs/formats.md`).
+- With "On start: start layout", the session no longer keeps the start layout's tabs, so a restore after a crash does not open them twice.
+- Release candidates (`X.Y.Z-rc.N`) can be built: their packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch), which sort before the release, so the release updates them. A candidate is never published: no GitHub release, no package repositories, no AUR update; it is tested from the CI artifacts.
+- An installed release candidate is offered the release by the update check, and plugins that need that release (`min_patina`) run on it.
+- Links in `docs/` that pointed outside the folder (README, SECURITY.md, CHANGELOG, THIRDPARTY, the repository key) now use their GitHub addresses, so they work in the handbook too.
+
+### Fixed
+
+- A program pushing thousands of keyboard modes could end the pane (a crash in the terminal core); pushes beyond 256 per screen are now undone before the core sees them.
+- Emoji are drawn in colour from an installed colour emoji font (Noto Color Emoji, Twemoji or JoyPixels) also where DejaVu Sans has a plain version of them (😀).
+- A FIFO or a link named `<file>.bak` next to a settings file no longer hangs Patina on the next save; a link there is never read, only replaced.
+- Output logs of Patina 0.6 and 0.7 (times in UTC) show their start and end times again in the log list and in exports.
+- The configuration page documents every setting of `config.toml` (the extras and three meter settings were missing), and the menu entry `New tab: <profile>` is no longer hidden on GitHub in the profiles and known limits pages.
+
+### Security
+
+- A plugin's snippet whose text holds a line break is no longer inserted unseen: it first shows the whole text and asks, in any pane, because a shell without bracketed paste would run each line at once. One-line plugin snippets are inserted at once, as before, and never press Enter.
+- The live host check before dangerous commands also looks through command runners and substitutions. It now sees commands run through `xargs`, `find -exec`/`-execdir`/`-ok`/`-okdir`, `timeout`, `pkexec`, `setsid`, `ionice`, `stdbuf`, `chrt`, `taskset`, `flock`, `unbuffer`, `busybox` and `watch`, and `$(…)` or backquotes inside double quotes (`ls | xargs rm -rf`, `echo "$(reboot)"`).
+- Kitty keyboard protocol: the live host check, paste protection, broadcast and each pane's line buffer keep reading the classic key bytes, whatever a program asked for. A key the classic encoding reads as another one (Ctrl+С or Ctrl+Ь on a Cyrillic layout) never clears or submits the checked line. The key of a Patina shortcut, menu or dialog never reaches a program; one that asked for all keys as escape codes can see the shortcut's modifier keys. Held keys are tracked in memory only, never stored.
+- The keyboard-mode stack is capped at 256 per screen, so a program cannot crash the pane through the terminal core's limit; the added pops are never written into an evidence log.
+- Crash recovery files (`running`, `recovery.json`) have mode 600 and hold no output, commands or credentials. Only the Patina that holds the session lock writes them; they are read bounded and never through a link, and a clean exit removes them only while they are that Patina's own. Restored host panes never connect by themselves.
+- Software rendering sets `ICED_BACKEND` in Patina's own process only; programs in the panes get your original value back, and a value you set is never changed.
+- The pane limit keeps a huge host list, layout or session file from using up the open files; Patina never raises the limit of open files.
+- Format backups (`.format-<N>.bak`, the `.bak` of newer files, `session.json.bak`) have mode 600 and are never written through a link. They are created as new files, never overwritten, never exported and never deleted by Patina. The admin policy is never written or migrated.
+- A release candidate is never signed with the release key, released, put into the package repositories or the AUR. An installed candidate is offered only plain releases, checked exactly as before.
+
 ## [0.13.0] - 2026-12-26
 
 ### Highlights

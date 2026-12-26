@@ -340,12 +340,17 @@ fn write_protected(
 
     let text = writable_text(path, selections)?;
     let loses = |old: &str| !matches!(parse(old), Ok((_, 0)));
-    match crate::config::save_protected(path, backups, MAX_FILE_BYTES, loses, |file| {
+    let kind = crate::formats::Kind::BroadcastSelections;
+    match crate::config::save_protected(path, kind, backups, MAX_FILE_BYTES, loses, |file| {
         std::io::Write::write_all(file, text.as_bytes())
     }) {
         Ok(Saved::Written) => Ok(None),
-        Ok(Saved::BackedUp(backup)) => Ok(Some(backup)),
+        // A migration (none yet: the file is still format 1) keeps the old file the same way.
+        Ok(Saved::BackedUp(backup) | Saved::Migrated(backup)) => Ok(Some(backup)),
         Err(SaveError::Io(err)) => Err(unsaved(&err.to_string())),
+        Err(SaveError::MigrationBackupsFull) => {
+            Err(unsaved(crate::formats::backups_full_reason()))
+        }
         Err(SaveError::BackupInUse(backup)) => Err(unsaved(&fill(
             tr("the file has entries Patina could not read, and {path} already holds an earlier backup; correct the file or move the backup away"),
             &[("path", &backup.display().to_string())],

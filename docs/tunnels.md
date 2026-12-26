@@ -126,6 +126,8 @@ with ssh; Patina never sees or stores them. You can edit the file by hand;
 Patina reads it again after a change.
 
 ```toml
+version = 1                    # the file format, see Files and formats
+
 [[tunnel]]
 name = "Postgres prod"
 kind = "local"                 # local | socks | remote

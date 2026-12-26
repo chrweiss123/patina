@@ -226,3 +226,24 @@ src/settings_editor.rs 83
 src/menu.rs 93
 src/menu_app.rs 98
 src/settings_index.rs 70  # measured 72.2 %: the rest are the table's const fns, run at compile time
+
+# Files new in 1.0.0-rc.1 (kitty keyboard protocol, redraw pacing, software rendering, crash
+# recovery, file formats, conformance helpers): measured in CI run 51896806198 (p16-Z e08b912,
+# version 1.0.0-rc.1) minus 2 points, rounded down. The rest of the conformance module runs
+# only in the conformance job (ignored tests), so only its plain helpers get a floor.
+
+# Kitty keyboard protocol and the keyboard-mode stack guard (1.0)
+src/kitty_keys.rs 81  # measured 83.7 %: the rest are arms of the physical-key and keypad tables
+src/kitty_app.rs 94
+src/kbd_guard.rs 95
+
+# Robustness: redraw pacing, software rendering, crash recovery and the pane limit (1.0)
+src/frame_pace.rs 95
+src/render_mode.rs 89
+src/recovery.rs 90
+src/recovery_app.rs 94
+
+# File formats and the conformance helpers that the normal tests run (1.0)
+src/formats.rs 93
+src/conformance/deviations.rs 93
+src/conformance/terminfo_keys.rs 94

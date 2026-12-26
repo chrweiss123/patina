@@ -8,7 +8,7 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
 * **+** (and Ctrl+Shift+T) opens a tab with the **default profile**. The small
   arrow next to **+**, or a right click on it, opens a menu of all profiles;
   Up/Down, Home/End, Enter or Space, Esc work like in the context menu. The
-  [command palette](command-palette.md) has "New tab: <profile>" for each one.
+  [command palette](command-palette.md) has "New tab: &lt;profile&gt;" for each one.
 * Manage them under **Settings, Profiles**: add, duplicate, delete (asks
   first), edit, and **Use for new tabs**. Changes are saved in the
   [configuration file](configuration.md) after a short pause in typing;

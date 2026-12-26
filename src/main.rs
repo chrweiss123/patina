@@ -26,6 +26,8 @@ mod compare;
 mod compare_app;
 mod compare_card;
 mod config;
+#[cfg(test)]
+mod conformance;
 mod connection;
 mod copyfmt;
 mod crashlog;
@@ -43,6 +45,8 @@ mod extras_app;
 mod failures;
 mod focus;
 mod fonts;
+mod formats;
+mod frame_pace;
 mod graphics;
 mod group;
 mod group_app;
@@ -57,10 +61,13 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod kbd_guard;
 mod keyhelp;
 mod keymap;
 mod keyring;
 mod keys;
+mod kitty_app;
+mod kitty_keys;
 mod layouts;
 mod linkcard;
 mod links;
@@ -97,6 +104,9 @@ mod profiles;
 mod progress;
 mod quit_signal;
 mod recorder;
+mod recovery;
+mod recovery_app;
+mod render_mode;
 mod reopen;
 mod repo_client;
 mod rule_form;
@@ -392,6 +402,23 @@ fn main() -> iced::Result {
     // it on to child processes.
     startup::remember_token();
     session::clear_startup_env();
+    // Software rendering when the setting or the last start asks for it; also before any
+    // thread (see `render_mode`). The run marker counts only for the Patina that will own the
+    // session (its lock is free).
+    let last_drew = state_dir
+        .as_deref()
+        .filter(|_| {
+            session_state::default_file().is_none_or(|file| session_state::lock_is_free(&file))
+        })
+        .and_then(recovery::read_marker)
+        .map(|marker| marker.drawn);
+    render_mode::apply(render_mode::choose(
+        early
+            .as_ref()
+            .is_some_and(|settings| settings.appearance.software_rendering),
+        std::env::var_os(render_mode::ENV).as_deref(),
+        last_drew,
+    ));
     // The interface scale decides the window sizes below, so it is read first.
     if let Some(settings) = &early {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
@@ -434,6 +461,12 @@ fn main() -> iced::Result {
         .run();
     // Later starts run on their own from now on (nothing here would open their windows).
     drop(socket);
+    // A clean end: the next start offers nothing (see `recovery.rs`). Only then may the next
+    // Patina take over the session.
+    if result.is_ok() {
+        recovery::finish_clean();
+    }
+    session_state::release();
     // The window is gone and every recording has been told to finish: a writer that is
     // still busy (a slow disk) gets a little longer, so the last lines are not lost.
     if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
@@ -766,6 +799,9 @@ struct Win {
     hover_focus: Option<(PaneId, Instant)>,
     /// A selection is being dragged with the mouse (from its start to the button's release).
     selecting: bool,
+    /// Keys whose press reached programs using the kitty keyboard protocol, until their
+    /// release (see `kitty_app.rs`).
+    keys_down: Vec<kitty_app::KeyDown>,
 }
 
 impl Win {
@@ -843,8 +879,6 @@ struct App {
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
     state_file: Option<std::path::PathBuf>,
-    /// Held while this window owns `state_file` (see `session_state::claim`).
-    _session_lock: Option<session_state::InstanceLock>,
     /// What was last written to `state_file` successfully (avoids pointless writes).
     last_saved: Option<session_state::Snapshot>,
     /// Last session save error that was logged (logs a repeated error only once).
@@ -879,6 +913,10 @@ struct App {
     config_notices: Vec<String>,
     /// The crash report of the last run that has not been dismissed yet (see `crashlog.rs`).
     crash_hint: Option<PathBuf>,
+    /// The restore offer after a crash and the renderer notice (see `recovery_app.rs`).
+    recovery: recovery_app::State,
+    /// When each pane's picture was last rebuilt during output (see `frame_pace.rs`).
+    frame_pace: frame_pace::Pacer,
     /// Applied terminal settings: font family, cursor blink phase, session options.
     fx: terminal_settings::Effects,
     /// The open settings dialog, otherwise `None`.
@@ -990,6 +1028,9 @@ enum Message {
     UpdateCheckDone(Result<Option<updater::Available>, String>),
     /// Event from a session.
     Term(PaneId, TermEvent),
+    /// The panes whose output came within a frame of their last picture are redrawn
+    /// (see `frame_pace.rs`).
+    FrameTick,
     /// Message from a view.
     View(PaneId, ViewEvent),
     /// Keyboard event of the window.
@@ -1084,6 +1125,8 @@ enum Message {
     CrashHintCopy,
     /// "Close" in the hint about the last crash: remembers that the report was seen.
     CrashHintDismiss,
+    /// A button of the restore offer after an unclean end (see `recovery_app.rs`).
+    Recovery(recovery_app::Msg),
     /// The cursor blink timer fired.
     BlinkTick,
     /// The window gained (`true`) or lost the keyboard focus.
@@ -1252,9 +1295,17 @@ impl App {
             );
         }
         let (state_file, session_lock) = claim_session(session_state::default_file());
+        // Only the Patina that holds the session lock keeps the run marker (see `recovery.rs`).
+        let owner = state_file.is_some() && session_lock.is_some();
         let (mut app, task) =
             Self::build_as(None, config_path, report, state_file, restore, serving);
-        app._session_lock = session_lock;
+        // Held until `main` has recorded the clean end (see `session_state::hold`).
+        if let Some(lock) = session_lock {
+            session_state::hold(lock);
+        }
+        if owner {
+            app.begin_recovery();
+        }
         app.config_notices = config_notices;
         log::info!("{}", policy::log_line());
         for notice in policy::notices() {
@@ -1591,7 +1642,6 @@ impl App {
             plugins: plugin_app::Plugins::none(),
             modifiers: Modifiers::empty(),
             state_file,
-            _session_lock: None,
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
@@ -1607,6 +1657,8 @@ impl App {
             notices,
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
+            recovery: recovery_app::State::default(),
+            frame_pace: frame_pace::Pacer::default(),
             fx: terminal_settings::Effects::default(),
             settings_dialog: None,
             applied_scheme: None,
@@ -1675,6 +1727,10 @@ impl App {
         if let Some(snapshot) = &snapshot {
             let first = app.w.tabs.len();
             let restored = app.restore_tabs(snapshot, size);
+            // A cut restore must not cost the panes that did not fit (see `recovery_app.rs`).
+            if let Some(file) = app.state_file.clone() {
+                app.keep_cut_session(first, snapshot, &file);
+            }
             // The tabs of the other windows go to windows of their own.
             windows = app.restore_windows(first, &restored, snapshot);
             app.boot_window = windows::boot_window(snapshot);
@@ -1741,6 +1797,8 @@ impl App {
             self.next_group_id += 1;
             groups.extend(indices.into_iter().map(|index| (index, tag.clone())));
         }
+        // The panes of a tab count against the pane limit while the tab is built.
+        let unplaced = self.recovery.unplaced;
         for (index, saved) in snapshot.tabs.iter().enumerate() {
             // Per created pane (in leaf order): its leaf index in the snapshot.
             let mut origins = Vec::new();
@@ -1749,9 +1807,12 @@ impl App {
                 let origin = leaf_index;
                 leaf_index += 1;
                 let pane = self.spawn_from_snap(size, leaf, home.clone())?;
+                self.count_unplaced(&pane);
                 origins.push(origin);
                 Some(pane)
             });
+            // Nothing starts until the tab is pushed (or dropped) below.
+            self.recovery.unplaced = unplaced;
             let Some(config) = config else {
                 continue;
             };
@@ -1909,15 +1970,20 @@ impl App {
         let Some(file) = self.state_file.clone() else {
             return;
         };
-        if !self.settings.general.restore_session {
+        // session.json, or recovery.json while restore is off (see `recovery_app.rs`).
+        let Some(file) = self.session_target(file) else {
             return;
-        }
+        };
         let mut snapshot = self.snapshot();
-        // "Both": the tabs of the start layout come from the layout at the next start. Only
+        // "Both": the tabs of the start layout come from the layout at the next start; "Layout":
+        // they come from it anyway, and a restore after a crash must not open them twice. Only
         // while that layout is still the start layout: else they would be lost.
-        let start = (self.settings.general.on_start == config::OnStart::Both)
-            .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
-            .flatten();
+        let start = matches!(
+            self.settings.general.on_start,
+            config::OnStart::Both | config::OnStart::Layout
+        )
+        .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
+        .flatten();
         if let Some(start) = start {
             let keep: Vec<bool> = self
                 .ordered_tabs()
@@ -1949,6 +2015,8 @@ impl App {
     fn quit(&mut self) -> Task<Message> {
         // Text edits of the settings dialog that wait for their pause are applied and saved.
         let _ = self.close_settings();
+        // The current state wins on a clean exit, also over a restore offer nobody answered.
+        self.recovery.offer = None;
         self.save_session();
         self.stop_all_recordings();
         self.stop_all_tunnels();
@@ -2154,6 +2222,9 @@ impl App {
         program: Option<Shell>,
         env: Vec<(String, String)>,
     ) -> Option<Pane> {
+        if self.pane_limit_reached() {
+            return None;
+        }
         let id = self.next_id;
         match Session::start(
             id,
@@ -2173,6 +2244,7 @@ impl App {
             }
             Err(err) => {
                 eprintln!("Could not start new shell: {err}");
+                self.shell_start_failed(&err);
                 None
             }
         }
@@ -2699,6 +2771,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
+        self.render_check();
         task
     }
 
@@ -3035,7 +3108,10 @@ impl App {
                     search.refresh(&pane.session.term.lock());
                 }
             }
-            pane.cache.clear();
+            // During a flood the picture is rebuilt once per frame, not for every wake-up.
+            if self.frame_pace.output(pane.id, Instant::now()) {
+                pane.cache.clear();
+            }
         } else if let Some(search) = &mut pane.search {
             search.output_unseen();
         }
@@ -3065,6 +3141,8 @@ impl App {
 
     /// A key pressed in a window (not taken by a text field).
     fn key_message(&mut self, event: keyboard::Event) -> Task<Message> {
+        // The raw key, for programs using the kitty keyboard protocol (see `kitty_app.rs`).
+        let stroke = kitty_app::pressed(&event);
         let keyboard::Event::KeyPressed {
             key,
             modified_key,
@@ -3103,7 +3181,7 @@ impl App {
             );
         }
         let keypad = keys::keypad_final(physical_key, location, &key);
-        self.key_pressed(&key, modifiers, text.as_deref(), keypad)
+        self.key_pressed(&key, modifiers, text.as_deref(), keypad, stroke)
     }
 
     /// A key a text field (search bar, name field, a card's field) captured: what it means
@@ -3223,6 +3301,20 @@ impl App {
             }
             Message::PromptTick => {
                 self.catch_up_prompts();
+                return Task::none();
+            }
+            Message::FrameTick => {
+                let due = self.frame_pace.take_due(Instant::now());
+                if !due.is_empty() {
+                    for win in self.windows() {
+                        for tab in &win.tabs {
+                            tab.panes
+                                .iter()
+                                .filter(|(_, pane)| due.contains(&pane.id))
+                                .for_each(|(_, pane)| pane.cache.clear());
+                        }
+                    }
+                }
                 return Task::none();
             }
             Message::ToastTick => {
@@ -3410,6 +3502,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Message::Recovery(message) => return self.recovery_message(message),
             message @ (Message::UpdateFound(_)
             | Message::UpdateAccept
             | Message::UpdateDismiss
@@ -3420,8 +3513,10 @@ impl App {
             Message::Key(event @ keyboard::Event::KeyPressed { .. }) => {
                 return self.key_message(event);
             }
-            Message::Key(keyboard::Event::KeyReleased { modifiers, .. })
-            | Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Message::Key(event @ keyboard::Event::KeyReleased { .. }) => {
+                return self.key_released(event);
+            }
+            Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
                 self.modifiers = modifiers
             }
             Message::SearchKey(event @ keyboard::Event::KeyPressed { .. }) => {
@@ -3470,6 +3565,7 @@ impl App {
                 self.auto_record_panes();
                 self.catch_up_prompts();
                 self.save_session();
+                self.recovery_housekeeping();
                 let net = self.net_probe_task();
                 return Task::batch([self.watch_connections(), net]);
             }
@@ -4019,6 +4115,7 @@ impl App {
     fn bars_present(&self) -> bool {
         !self.notices.is_empty()
             || self.crash_hint.is_some()
+            || self.recovery.offer.is_some()
             || !matches!(self.update, UpdateState::Idle | UpdateState::Installing(_))
     }
 
@@ -4300,12 +4397,14 @@ impl App {
     }
 
     /// `keypad`: the application keypad final byte if the key is a keypad key (`keys::keypad_final`).
+    /// `stroke`: the raw key for the kitty keyboard protocol (`None`: classic bytes only).
     fn key_pressed(
         &mut self,
         key: &Key,
         modifiers: Modifiers,
         text: Option<&str>,
         keypad: Option<u8>,
+        stroke: Option<kitty_keys::Stroke>,
     ) -> Task<Message> {
         // Escape drops a pane that is being moved by its name, or a dragged tab (nothing changes).
         if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
@@ -4404,13 +4503,13 @@ impl App {
         let pane = self.focused();
         let mode = pane.session.mode();
         // Application keypad mode (DECKPAM): keypad keys send their own sequences.
-        if let Some(bytes) = keypad.and_then(|last| keys::encode_keypad(last, modifiers, mode)) {
-            return self.write_input(bytes);
+        let legacy = keypad
+            .and_then(|last| keys::encode_keypad(last, modifiers, mode))
+            .or_else(|| keys::encode(key, modifiers, text, mode));
+        match stroke {
+            Some(stroke) => self.write_key(legacy, stroke),
+            None => legacy.map_or_else(Task::none, |bytes| self.write_input(bytes)),
         }
-        if let Some(bytes) = keys::encode(key, modifiers, text, mode) {
-            return self.write_input(bytes);
-        }
-        Task::none()
     }
 
     /// Changes the window's font size and adapts all panes in all tabs to the new cell size.
@@ -5421,14 +5520,25 @@ impl App {
             None => grid,
         };
         // The bars' buttons register for the keyboard focus from the top down.
-        let (notices, crash, update) = focus::scoped(
+        let (notices, crash, recovery, update) = focus::scoped(
             focus::Scope::Bars,
             win.bar_focus.as_ref().and_then(focus::Ring::shown),
-            || (self.notice_bar(), self.crash_banner(), self.update_banner()),
+            || {
+                (
+                    self.notice_bar(),
+                    self.crash_banner(),
+                    self.recovery_banner(),
+                    self.update_banner(),
+                )
+            },
         );
         let body: Element<'_, Message> = match update {
             Some(banner) => column![on_window(banner), grid].into(),
             None => grid,
+        };
+        let body: Element<'_, Message> = match recovery {
+            Some(banner) => column![on_window(banner), body].into(),
+            None => body,
         };
         let body: Element<'_, Message> = match crash {
             Some(banner) => column![on_window(banner), body].into(),
@@ -5535,6 +5645,7 @@ impl App {
             follow_focus: self.settings.extras.focus_follows_mouse,
             pane_zoom: self.settings.extras.pane_zoom,
             selected_block: pane.blocks.selected,
+            ligatures: self.settings.appearance.ligatures,
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -6156,6 +6267,10 @@ impl App {
         if self.housekeeping_wanted() {
             subscriptions.push(Subscription::run(housekeeping_ticks));
         }
+        // Redraws of panes whose output came within a frame of their last picture.
+        if self.frame_pace.wants_ticks(Instant::now()) {
+            subscriptions.push(Subscription::run(frame_pace::ticks));
+        }
         // A pressed tab follows the pointer; the release can happen anywhere in the window.
         if self.windows().any(|win| win.tab_drag.is_some()) {
             subscriptions.push(iced::event::listen_with(|event, _status, window| {
@@ -6295,7 +6410,8 @@ impl App {
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
     fn housekeeping_wanted(&self) -> bool {
-        (self.state_file.is_some() && self.settings.general.restore_session)
+        (self.state_file.is_some()
+            && (self.settings.general.restore_session || self.recovery.enabled))
             || self.settings.hosts.history
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
@@ -7030,13 +7146,18 @@ impl App {
         let size = grid_size_of(&old.session);
         let cwd = old.session.working_directory();
         let (name, profile) = (old.name.clone(), old.profile.clone());
+        let old_live = old.session.has_process();
         let stopped = if old.session.is_recording() {
             let old_id = old.id;
             self.stop_recording(old_id)
         } else {
             Task::none()
         };
-        let Some(mut pane) = self.spawn_profile(size, cwd, profile.as_deref(), false, true) else {
+        // The new shell takes the old one's place: no extra slot under the pane limit.
+        self.recovery.replacing = Some(old_live);
+        let pane = self.spawn_profile(size, cwd, profile.as_deref(), false, true);
+        self.recovery.replacing = None;
+        let Some(mut pane) = pane else {
             return stopped;
         };
         pane.name = name;
@@ -7090,6 +7211,8 @@ impl App {
         let total = members.len();
         let mut started = 0;
         let mut built = Vec::new();
+        // The panes built so far count against the pane limit until their tabs are placed.
+        let unplaced = self.recovery.unplaced;
         for indices in &plan {
             let (rows, columns) = group::grid_dims(indices.len());
             let size = GridSize {
@@ -7099,13 +7222,19 @@ impl App {
             let panes: Vec<Pane> = indices
                 .iter()
                 .filter_map(|&index| members.get_mut(index).and_then(Option::take))
-                .filter_map(|member| self.spawn_member(size, member))
+                .filter_map(|member| {
+                    let pane = self.spawn_member(size, member)?;
+                    self.count_unplaced(&pane);
+                    Some(pane)
+                })
                 .collect();
             started += panes.len();
             if let Some(config) = group::grid_configuration(panes) {
                 built.push(pane_grid::State::with_configuration(config));
             }
         }
+        // Nothing starts until the tabs are pushed below.
+        self.recovery.unplaced = unplaced;
         if started < total {
             self.add_notice(i18n::fill(
                 tr("Could not start {count} of {total} panes."),
@@ -7299,6 +7428,20 @@ impl App {
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
+        self.deliver_with(targets, bytes, origin, None);
+    }
+
+    /// [`App::deliver`]; with `stroke` (a typed key, see `kitty_app.rs`) each pane whose program
+    /// asked for the kitty keyboard protocol gets that encoding instead of `bytes`, while its
+    /// line buffer is fed `bytes` (the classic encoding). The panes the key was written to.
+    fn deliver_with(
+        &mut self,
+        targets: &[PaneId],
+        bytes: &[u8],
+        origin: Origin,
+        stroke: Option<&kitty_keys::Stroke>,
+    ) -> Vec<PaneId> {
+        let mut typed = Vec::new();
         let input_line = matches!(origin, Origin::InputLine(_));
         let editor = matches!(origin, Origin::Editor(_));
         // Enter at a prompt without marks starts watching for the command's end.
@@ -7312,6 +7455,8 @@ impl App {
             self.start_compare(targets, bytes, origin);
         }
         let mut reached = Vec::new();
+        // A key the classic bytes read as another (see `kitty_app::remapped`).
+        let remapped = stroke.is_some_and(kitty_app::remapped);
         for id in targets {
             let Some(pane) = self
                 .any_pane_mut(*id)
@@ -7319,6 +7464,24 @@ impl App {
             else {
                 continue;
             };
+            let kitty = match (origin, stroke) {
+                (Origin::Typed(_), Some(stroke)) => {
+                    match kitty_keys::encode(stroke, pane.session.mode()) {
+                        kitty_keys::Encoded::Legacy if bytes.is_empty() => continue,
+                        kitty_keys::Encoded::Legacy => None,
+                        kitty_keys::Encoded::Bytes(kitty) => Some(kitty),
+                        kitty_keys::Encoded::Nothing => continue,
+                    }
+                }
+                _ => None,
+            };
+            typed.push(*id);
+            if let (true, Some(kitty)) = (bytes.is_empty(), &kitty) {
+                // A key that means nothing on a command line (Shift alone, a lock key): only
+                // the program that asked for it gets it; the selection and the view stay.
+                pane.session.write(kitty.clone());
+                continue;
+            }
             if input_line || editor {
                 reached.push(*id);
             }
@@ -7354,6 +7517,11 @@ impl App {
                 .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             {
                 pane.line.reset();
+            } else if remapped && kitty.is_some() {
+                // The program got the layout's own key and may not take it as the classic
+                // bytes say (Ctrl+С is not Ctrl+C to it, Ctrl+Ь not Enter): the line is no
+                // longer known, but its text stays for the check of the next Enter.
+                pane.line.mark_uncertain();
             } else {
                 let uncertain = pane.line.uncertain();
                 let submitted = pane.line.feed(&data);
@@ -7362,7 +7530,7 @@ impl App {
                 }
             }
             pane.session.scroll_to_bottom();
-            pane.session.write(data);
+            pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
         }
         // The input line's commands go into the broadcast history once they really went out.
@@ -7375,6 +7543,7 @@ impl App {
                 self.editor_remember(source, &String::from_utf8_lossy(bytes));
             }
         }
+        typed
     }
 
     /// How a question names a pane: its host, else its name, else `#id`.
@@ -8054,6 +8223,11 @@ impl App {
             return Task::none();
         };
         let size = grid_size_of(&pane.session);
+        let old_live = pane.session.has_process();
+        // A process (a PTY) for an idle pane needs a free slot; an ended one gives its own.
+        if self.connect_limit_reached(old_live) {
+            return Task::none();
+        }
         let started = launch.command().and_then(|(program, args)| {
             let program = self.launch_shell(program, args);
             Session::new(
@@ -8135,6 +8309,10 @@ impl App {
         launch: connection::Launch,
         name: Option<String>,
     ) -> Option<Pane> {
+        // No process, no PTY: only the most panes in all count (see `recovery_app.rs`).
+        if self.idle_pane_limit_reached() {
+            return None;
+        }
         let id = self.next_id;
         self.next_id += 1;
         let session = Session::idle(
@@ -8940,14 +9118,18 @@ impl App {
                 return Task::none();
             }
         }
-        self.insert_snippet_now(snippet)
+        self.insert_snippet_now(snippet, plugin)
     }
 
     /// Inserts a snippet whose scope was checked (or that the user wants anyway): the card asks
-    /// for the placeholder values first, if it has any.
-    fn insert_snippet_now(&mut self, snippet: snippets::Snippet) -> Task<Message> {
+    /// for the placeholder values first, if it has any. `plugin`: the plugin it comes from.
+    fn insert_snippet_now(
+        &mut self,
+        snippet: snippets::Snippet,
+        plugin: Option<&str>,
+    ) -> Task<Message> {
         if snippets::placeholders(&snippet.text).is_empty() {
-            return self.snippet_send(snippet.text, snippet.enter);
+            return self.snippet_send(snippet.text, snippet.enter, plugin);
         }
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -8956,6 +9138,7 @@ impl App {
         let values = self.snippet_values.get(&snippet.name);
         let mut card = snippet_card::State::new(snippet, values);
         card.pane = Some(self.focused().id);
+        card.plugin = plugin.map(str::to_owned);
         let focus = card.focus_first().map(Message::SnippetCard);
         self.w.snippet_card = Some(card);
         focus
@@ -8964,8 +9147,10 @@ impl App {
     /// Sends the final text of a snippet, with Enter after it if `enter`. This is the path of a
     /// paste into the focused pane, and nothing shorter: with broadcast on it reaches every
     /// participating pane, a multi-line text into several panes asks first, and a dangerous
-    /// command that a live pane would run asks too (see `paste_with`, `live_warning`).
-    fn snippet_send(&mut self, text: String, enter: bool) -> Task<Message> {
+    /// command that a live pane would run asks too (see `paste_with`, `live_warning`). A
+    /// plugin's snippet (`plugin`) with a line break always asks first, showing all of it
+    /// (`hold_plugin_snippet`).
+    fn snippet_send(&mut self, text: String, enter: bool, plugin: Option<&str>) -> Task<Message> {
         // Whatever the text is made of, control characters other than line breaks and tabs never get through.
         let text = snippets::clean_text(&text);
         if text.is_empty() && !enter {
@@ -8977,6 +9162,10 @@ impl App {
             Err(text) => text,
         };
         let source = self.focused().id;
+        if let Some(plugin) = plugin.filter(|_| text.contains('\n')) {
+            self.hold_plugin_snippet(plugin, source, &text, enter);
+            return Task::none();
+        }
         self.paste_with(source, text, Some(enter))
     }
 
@@ -9047,7 +9236,7 @@ impl App {
             Some(mut snippet) => {
                 // Picked from the input editor's list: still only into the field.
                 snippet.enter &= pending.enter;
-                self.insert_snippet_now(snippet)
+                self.insert_snippet_now(snippet, pending.plugin.as_deref())
             }
             None => Task::none(),
         }
@@ -9088,6 +9277,7 @@ impl App {
             snippet_card::Outcome::Insert { insertion, values } => {
                 let name = card.snippet.name.clone();
                 let pane = card.pane;
+                let plugin = card.plugin.take();
                 self.w.snippet_card = None;
                 self.snippet_values.insert(name, values);
                 // The pane the snippet was checked for closed meanwhile (its shell ended, a
@@ -9099,7 +9289,7 @@ impl App {
                     );
                     return Task::none();
                 }
-                self.snippet_send(insertion.text, insertion.enter)
+                self.snippet_send(insertion.text, insertion.enter, plugin.as_deref())
             }
         }
     }
@@ -10855,6 +11045,39 @@ mod tests {
     }
 
     #[test]
+    fn at_the_pane_limit_a_protected_tab_still_gets_its_new_shell() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let first_pane = |app: &App| {
+            app.w.tabs[1]
+                .panes
+                .iter()
+                .next()
+                .map(|(_, pane)| pane.id)
+                .unwrap()
+        };
+        let old = first_pane(&app);
+        recovery_app::PANE_LIMIT.with(|limit| limit.set(Some(2)));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(None)));
+        let _ = app.view();
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
+        // The new shell takes the ended one's place: no extra slot needed.
+        assert_ne!(first_pane(&app), old, "a new shell runs in the tab");
+        assert_eq!(app.pane_count(), 2);
+        assert!(
+            !app.notices
+                .iter()
+                .any(|notice| notice.starts_with("There are already")),
+            "{:?}",
+            app.notices
+        );
+    }
+
+    #[test]
     fn a_tab_is_duplicated_beside_it() {
         let mut app = app();
         chord(&mut app, "E");
@@ -12415,6 +12638,24 @@ mod tests {
         assert!(app.housekeeping_wanted(), "remembered layout");
         app.settings.general.restore_session = false;
         assert!(!app.housekeeping_wanted());
+    }
+
+    #[test]
+    fn output_within_a_frame_waits_for_the_frame_tick() {
+        let mut app = app();
+        let id = app.focused().id;
+        assert!(!app.frame_pace.wants_ticks(Instant::now()), "no output yet");
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        assert!(
+            app.frame_pace.wants_ticks(Instant::now()),
+            "ticks while output comes"
+        );
+        let _ = app.update(Message::FrameTick);
+        assert!(
+            app.frame_pace.take_due(Instant::now()).is_empty(),
+            "the tick redrew the due pane"
+        );
     }
 
     #[test]
@@ -19480,6 +19721,7 @@ mod tests {
         let _ = app.snippet_send(
             app.settings.snippets.get("Sneaky").unwrap().text.clone(),
             false,
+            None,
         );
         assert!(wait_for(&app, "^[[200~a[201~b^[[201~"), "{}", screen(&app));
         assert!(!screen(&app).contains("^[[201~b"), "{}", screen(&app));
@@ -20166,6 +20408,16 @@ mod tests {
         assert_eq!(mode_of(&file), 0o600);
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(written.contains("name = \"Disk\"") && !written.contains("Odd"));
+        // The file had no format version yet: the old one is kept next to it, with a notice.
+        assert!(folder.join("rules.toml.format-0.bak").exists());
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("rules.toml now uses")),
+            "{:?}",
+            app.notices
+        );
+        let _ = app.update(Message::NoticesDismiss);
         // Our own write is not reloaded as an outside change.
         let before = app.settings.clone();
         app.reload_rules();
@@ -20598,9 +20850,18 @@ mod tests {
         );
         assert_eq!(tab_titles(&app), [Some("mail"), Some("logs")]);
         assert_eq!(app.w.active, 1, "the layout's active tab");
-        // The session is still remembered (all tabs: it is not restored in this mode).
+        // The session is still remembered, without the start layout's tabs: they come from the
+        // layout, and a restore after a crash must not open them a second time.
+        app.new_tab();
         app.save_session();
-        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
+        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 1);
+        app.recovery.offer = recovery::offer(true, &file, true, false, session_state::load);
+        let _ = app.update(Message::Recovery(recovery_app::Msg::Restore));
+        assert_eq!(
+            app.w.tabs.len(),
+            4,
+            "mail, logs, the new tab and its restored copy"
+        );
 
         reset();
         let (mut app, _) =

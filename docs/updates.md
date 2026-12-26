@@ -13,12 +13,16 @@ after a restart.
 | AppImage     | The file is replaced                                          |
 | .pkg.tar.zst (Arch, CachyOS) | `pacman -U` as root (system password prompt)  |
 | Arch (AUR)   | Notice only, update with your AUR helper                      |
-| From the [Patina repository](../README.md#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
+| From the [Patina repository](install.md#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
 
 For the .deb, .rpm and Arch package the password prompt asks to run
 `/usr/bin/patina`: as root it reads the downloaded package once, checks its
 signature, release and format again and installs exactly that copy from a fresh
 folder owned by root.
+
+A release candidate (such as `1.0.0-rc.1`, tested from the CI artifacts; never
+published) is offered its release (`1.0.0`) and later ones; only plain
+releases are ever offered.
 
 Disable with the setting "Check for updates automatically" (Settings, General)
 or with `PATINA_NO_UPDATE=1`.
@@ -36,7 +40,7 @@ After an update Patina shows a card once with the changes since the version you
 used before (Esc or Enter closes it, the arrow keys, Page Up/Down, Home and End
 scroll). Open it again any time from the command palette ("What's new"); it then
 shows the current and the previous release. The notes are the built-in
-[`CHANGELOG.md`](../CHANGELOG.md) (English only; nothing is fetched from the
+[`CHANGELOG.md`](https://github.com/chrweiss123/patina/blob/main/CHANGELOG.md) (English only; nothing is fetched from the
 network). The version it was last shown for is kept in `last-seen-version` in the
 state folder (`$XDG_STATE_HOME/patina`, mode 600). A first start shows nothing,
 since nothing is new.

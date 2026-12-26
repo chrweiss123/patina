@@ -31,6 +31,13 @@ install -Dm644 "$root/CHANGELOG.md" "$dest/usr/share/doc/patina/CHANGELOG.md"
 install -Dm644 "$root/SECURITY.md" "$dest/usr/share/doc/patina/SECURITY.md"
 # The commented example of /etc/patina/policy.toml (no package installs a policy).
 install -Dm644 "$root/packaging/policy.example.toml" "$dest/usr/share/doc/patina/policy.example.toml"
+# The optional terminfo entry "patina" (TERM stays xterm-256color unless the user sets it),
+# compiled, and its source for other systems (tic is part of ncurses on every build system).
+mkdir -p "$dest/usr/share/terminfo"
+tic -x -o "$dest/usr/share/terminfo" "$root/packaging/terminfo/patina.terminfo"
+test -f "$dest/usr/share/terminfo/p/patina"
+chmod 644 "$dest/usr/share/terminfo/p/patina"
+install -Dm644 "$root/packaging/terminfo/patina.terminfo" "$dest/usr/share/doc/patina/patina.terminfo"
 install -Dm644 "$root/assets/fonts/LICENSE-DejaVu.txt" "$dest/usr/share/doc/patina/LICENSE-DejaVu.txt"
 install -Dm644 "$root/assets/fonts/LICENSE-Inter.txt" "$dest/usr/share/doc/patina/LICENSE-Inter.txt"
 install -Dm644 "$root/assets/fonts/LICENSE-JetBrainsMono.txt" "$dest/usr/share/doc/patina/LICENSE-JetBrainsMono.txt"

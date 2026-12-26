@@ -95,6 +95,14 @@ pub(crate) struct Live {
 }
 
 impl Tunnels {
+    /// Hidden consoles whose ssh holds a PTY (they count against the pane limit).
+    pub(crate) fn parked_live(&self) -> usize {
+        self.parked
+            .iter()
+            .filter(|pane| pane.session.has_process())
+            .count()
+    }
+
     /// Whether the hidden console `id` belongs here.
     pub(crate) fn owns(&self, id: PaneId) -> bool {
         self.parked.iter().any(|pane| pane.id == id)
@@ -703,6 +711,14 @@ impl App {
                 return self.tunnel_not_started(key, tunnel, reason);
             }
         };
+        // Its ssh holds a PTY like a pane: the same limit (see `recovery_app.rs`).
+        if self.pane_limit_reached() {
+            let reason = Reason::NotStarted(fill(
+                tr("There are already {count} panes, the most possible here."),
+                &[("count", &self.live_pane_count().to_string())],
+            ));
+            return self.tunnel_not_started(key, tunnel, reason);
+        }
         let size = crate::half_grid(&self.focused().session, Axis::Horizontal);
         let id = self.next_id;
         let session = match Session::start(
@@ -1889,6 +1905,34 @@ esac
         assert!(app.tunnels.owns(id));
         assert_eq!(phase(&app, "db"), Some(Phase::Active));
         assert!(app.tab().panes.iter().all(|(_, pane)| !pane.is_tunnel()));
+    }
+
+    #[test]
+    fn a_tunnel_counts_against_the_pane_limit_also_while_its_console_is_hidden() {
+        let dir = TempDir::new();
+        let mut app = app_with(
+            &dir,
+            vec![
+                tunnel("db", Kind::Remote, "db", 8080),
+                tunnel("web", Kind::Remote, "web", 8081),
+            ],
+        );
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(Some(2)));
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        // Its console hides once it is active; its ssh still holds a PTY.
+        assert_eq!(app.tab().panes.len(), 1);
+        assert_eq!(app.live_pane_count(), 2);
+        start(&mut app, "web");
+        assert!(matches!(
+            phase(&app, "web"),
+            Some(Phase::Failed(Reason::NotStarted(_)))
+        ));
+        // Nor does a pane start.
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
+        assert_eq!(app.w.tabs.len(), 1);
+        app.stop_all_tunnels();
     }
 
     #[test]

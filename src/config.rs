@@ -527,6 +527,8 @@ pub struct Appearance {
     pub font_family: Option<String>,
     /// Also the zoom level; clamped to `MIN_FONT_SIZE..=MAX_FONT_SIZE`.
     pub font_size: f32,
+    /// Draw letter combinations (`=>`, `==`) as one symbol where the font has them.
+    pub ligatures: bool,
     /// Size of the interface (bars, buttons, dialogs) in percent; the terminal text
     /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.
     pub ui_scale: u32,
@@ -537,6 +539,9 @@ pub struct Appearance {
     /// Ask the desktop to blur what is behind a see-through window (only KDE Plasma on
     /// Wayland offers it).
     pub blur: bool,
+    /// Draw without the graphics card (tiny-skia instead of wgpu); applies after a restart
+    /// (see `render_mode`).
+    pub software_rendering: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -554,6 +559,9 @@ pub struct Terminal {
     pub images: bool,
     /// ... and in panes of a host or with ssh/tsh in the foreground (only with `images`).
     pub images_ssh: bool,
+    /// Programs may ask for the kitty keyboard protocol (see `kitty_keys.rs`); off: every
+    /// program gets the classic keys.
+    pub kitty_keyboard: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -747,9 +755,11 @@ impl Default for Appearance {
             scheme: SchemeSetting::PatinaDark,
             font_family: None,
             font_size: DEFAULT_FONT_SIZE,
+            ligatures: false,
             ui_scale: UI_SCALE_DEFAULT,
             background_opacity: MAX_OPACITY,
             blur: false,
+            software_rendering: false,
         }
     }
 }
@@ -764,6 +774,7 @@ impl Default for Terminal {
             highlight_user_host: true,
             images: true,
             images_ssh: false,
+            kitty_keyboard: true,
         }
     }
 }
@@ -1629,6 +1640,11 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("appearance", "ligatures") => {
+                self.out.appearance.ligatures =
+                    self.boolean(&name, &value, base.appearance.ligatures);
+                true
+            }
             ("appearance", "ui_scale") => {
                 self.out.appearance.ui_scale = self.int_in(
                     &name,
@@ -1649,6 +1665,11 @@ impl Reader<'_> {
             }
             ("appearance", "blur") => {
                 self.out.appearance.blur = self.boolean(&name, &value, base.appearance.blur);
+                true
+            }
+            ("appearance", "software_rendering") => {
+                self.out.appearance.software_rendering =
+                    self.boolean(&name, &value, base.appearance.software_rendering);
                 true
             }
             ("terminal", "cursor_shape") => {
@@ -1686,6 +1707,11 @@ impl Reader<'_> {
             ("terminal", "images_ssh") => {
                 self.out.terminal.images_ssh =
                     self.boolean(&name, &value, base.terminal.images_ssh);
+                true
+            }
+            ("terminal", "kitty_keyboard") => {
+                self.out.terminal.kitty_keyboard =
+                    self.boolean(&name, &value, base.terminal.kitty_keyboard);
                 true
             }
             ("terminal", "highlight_user_host") => {
@@ -2590,6 +2616,7 @@ pub fn serialize(settings: &Settings) -> String {
         "font_size = {}\n",
         float(clamp_font_size(settings.appearance.font_size))
     ));
+    out.push_str(&format!("ligatures = {}\n", settings.appearance.ligatures));
     out.push_str(&format!(
         "ui_scale = {}\n",
         crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)
@@ -2598,7 +2625,11 @@ pub fn serialize(settings: &Settings) -> String {
         "background_opacity = {}\n",
         clamp_opacity(settings.appearance.background_opacity)
     ));
-    out.push_str(&format!("blur = {}\n\n", settings.appearance.blur));
+    out.push_str(&format!("blur = {}\n", settings.appearance.blur));
+    out.push_str(&format!(
+        "software_rendering = {}\n\n",
+        settings.appearance.software_rendering
+    ));
 
     out.push_str("[terminal]\n");
     out.push_str(&format!(
@@ -2622,9 +2653,10 @@ pub fn serialize(settings: &Settings) -> String {
         settings.terminal.highlight_user_host
     ));
     out.push_str(&format!("images = {}\n", settings.terminal.images));
+    out.push_str(&format!("images_ssh = {}\n", settings.terminal.images_ssh));
     out.push_str(&format!(
-        "images_ssh = {}\n\n",
-        settings.terminal.images_ssh
+        "kitty_keyboard = {}\n\n",
+        settings.terminal.kitty_keyboard
     ));
 
     out.push_str("[shell]\n");
@@ -2919,6 +2951,9 @@ pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
     ("appearance.blur", |to, from| {
         to.appearance.blur = from.appearance.blur;
     }),
+    ("appearance.software_rendering", |to, from| {
+        to.appearance.software_rendering = from.appearance.software_rendering;
+    }),
     ("recording.folder", |to, from| {
         to.recording.folder.clone_from(&from.recording.folder);
     }),
@@ -3119,6 +3154,8 @@ pub enum Saved {
     Written,
     /// The replaced file had content Patina could not keep; it is preserved at this path.
     BackedUp(PathBuf),
+    /// The replaced file had an older format; it is kept at this path (see `formats.rs`).
+    Migrated(PathBuf),
 }
 
 #[derive(Debug)]
@@ -3126,6 +3163,9 @@ pub enum SaveError {
     Io(io::Error),
     /// The file needs a backup, but this path already holds a different backup from this run.
     BackupInUse(PathBuf),
+    /// The file has an older format, and all names of its migration backup are taken (see
+    /// `formats::migration_backup`).
+    MigrationBackupsFull,
 }
 
 impl From<io::Error> for SaveError {
@@ -3144,11 +3184,25 @@ pub enum SavedFile {
     Tunnels,
 }
 
+impl SavedFile {
+    /// The format kind of the file.
+    pub fn kind(self) -> crate::formats::Kind {
+        match self {
+            Self::Config => crate::formats::Kind::Config,
+            Self::Snippets => crate::formats::Kind::Snippets,
+            Self::Layouts => crate::formats::Kind::Layouts,
+            Self::Rules => crate::formats::Kind::Rules,
+            Self::Tunnels => crate::formats::Kind::Tunnels,
+        }
+    }
+}
+
 impl Saved {
     /// The notice to show, if any (already translated).
     pub fn notice(&self, file: SavedFile) -> Option<String> {
         match self {
             Self::Written => None,
+            Self::Migrated(backup) => Some(crate::formats::migrated_notice(file.kind(), backup)),
             Self::BackedUp(backup) => Some(fill(
                 match file {
                     SavedFile::Config => tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
@@ -3192,6 +3246,10 @@ impl SaveError {
                 tr("Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
+            (Self::MigrationBackupsFull, file) => Self::Io(io::Error::other(
+                crate::formats::backups_full_reason(),
+            ))
+            .notice(file),
         }
     }
 
@@ -3200,6 +3258,7 @@ impl SaveError {
         match self {
             Self::Io(err) => format!("{:?}", err.kind()),
             Self::BackupInUse(_) => "an earlier backup is in the way".to_owned(),
+            Self::MigrationBackupsFull => "the migration backups are all taken".to_owned(),
         }
     }
 }
@@ -3224,6 +3283,7 @@ const HEADER: [&str; 2] = [
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
     save_protected(
         path,
+        crate::formats::Kind::Config,
         backups,
         MAX_FILE_BYTES,
         |text| {
@@ -3236,25 +3296,46 @@ pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<S
 }
 
 /// The protected save of every file Patina rewrites (see above): `loses` says whether a file's
-/// text has content that the rewrite `write` would drop.
+/// text has content that the rewrite `write` would drop. A file of an older format of `kind` is
+/// first copied to its migration backup (see `formats::migration_backup`); a file that cannot be
+/// read as text within `limit` is never migrated, only backed up as above.
 pub(crate) fn save_protected(
     path: &Path,
+    kind: crate::formats::Kind,
     backups: &mut Backups,
     limit: u64,
     loses: impl Fn(&str) -> bool,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> Result<Saved, SaveError> {
+    let old = match read_capped_to(path, limit) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        other => Some(other?),
+    };
+    let text = old
+        .as_deref()
+        .filter(|bytes| bytes.len() as u64 <= limit)
+        .and_then(|bytes| std::str::from_utf8(bytes).ok());
     let mut saved = Saved::Written;
-    if would_lose_content(path, limit, loses)? {
+    if let (Some(text), Some(bytes)) = (text, old.as_deref()) {
+        if let Some(version) = crate::formats::needs_migration(kind, text) {
+            saved = Saved::Migrated(crate::formats::migration_backup(path, version, bytes)?);
+        }
+    }
+    let lossy = match (&old, text) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(_), Some(text)) => loses(text),
+    };
+    if lossy {
         let backup = backup_path(path);
         let identical = same_content(path, &backup)?;
         if !identical {
             if backups.written.contains(&backup) && fs::symlink_metadata(&backup).is_ok() {
                 return Err(SaveError::BackupInUse(backup));
             }
-            write_atomic(&backup, |out| {
-                io::copy(&mut fs::File::open(path)?, out).map(drop)
-            })?;
+            let mut source =
+                open_regular(path, 0)?.ok_or_else(|| io::Error::other(tr("not a regular file")))?;
+            write_atomic(&backup, |out| io::copy(&mut source, out).map(drop))?;
         }
         if !backups.written.contains(&backup) {
             backups.written.push(backup.clone());
@@ -3263,21 +3344,6 @@ pub(crate) fn save_protected(
     }
     write_atomic(path, write)?;
     Ok(saved)
-}
-
-/// True if rewriting the file at `path` would drop content (a missing file has none).
-fn would_lose_content(path: &Path, limit: u64, loses: impl Fn(&str) -> bool) -> io::Result<bool> {
-    let bytes = match read_capped_to(path, limit) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
-        other => other?,
-    };
-    if bytes.len() as u64 > limit {
-        return Ok(true);
-    }
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(true);
-    };
-    Ok(loses(&text))
 }
 
 /// What reading a list file (snippets, layouts) could not use, counted. Never a name or a text.
@@ -3293,6 +3359,10 @@ pub(crate) struct FileReport<F> {
     pub unknown: usize,
     /// Entries seen, usable or not.
     pub entries: usize,
+    /// The format version of a file from a newer Patina (see `formats.rs`).
+    pub newer: Option<i64>,
+    /// Whether the top-level version line was read (a second one is unknown).
+    pub version_seen: bool,
 }
 
 impl<F> Default for FileReport<F> {
@@ -3303,6 +3373,28 @@ impl<F> Default for FileReport<F> {
             over_limit: 0,
             unknown: 0,
             entries: 0,
+            newer: None,
+            version_seen: false,
+        }
+    }
+}
+
+impl<F> FileReport<F> {
+    /// The top-level version `value` of a `kind` file: a newer one is noted, one that is no
+    /// version (or a second version line) counts as an unknown key.
+    pub fn version(&mut self, kind: crate::formats::Kind, value: &Value) {
+        if self.version_seen {
+            self.unknown += 1;
+            return;
+        }
+        self.version_seen = true;
+        match value {
+            Value::Int(number) => match crate::formats::check(kind, *number) {
+                crate::formats::Check::Ok(_) => {}
+                crate::formats::Check::Newer(number) => self.newer = Some(number),
+                crate::formats::Check::Invalid => self.unknown += 1,
+            },
+            _ => self.unknown += 1,
         }
     }
 }
@@ -3319,12 +3411,18 @@ pub(crate) struct ReportTexts {
     pub over_limit: &'static str,
     /// How many entries the list holds.
     pub max: usize,
+    /// The file (named in the notice about a newer format).
+    pub kind: crate::formats::Kind,
 }
 
 impl<F: Ord + Copy> FileReport<F> {
     /// Whether rewriting the file would drop anything it holds.
     pub fn lossy(&self) -> bool {
-        self.syntax_errors > 0 || self.unknown > 0 || self.over_limit > 0 || !self.faults.is_empty()
+        self.syntax_errors > 0
+            || self.unknown > 0
+            || self.over_limit > 0
+            || !self.faults.is_empty()
+            || self.newer.is_some()
     }
 
     /// How many entries were left out.
@@ -3335,6 +3433,9 @@ impl<F: Ord + Copy> FileReport<F> {
     /// The hints for the user (translated through `texts`); empty for a clean file.
     pub fn notices(&self, texts: &ReportTexts, reason: fn(F) -> &'static str) -> Vec<String> {
         let mut notices = Vec::new();
+        if let Some(version) = self.newer {
+            notices.push(crate::formats::newer_notice(texts.kind, version));
+        }
         if self.syntax_errors > 0 {
             notices.push(fill(
                 texts.syntax,
@@ -3409,13 +3510,29 @@ pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
         .map_err(|_| io::Error::other(tr("the file is not valid UTF-8")))
 }
 
-/// True if both files exist and have the same bytes.
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
-    let open = |path: &Path| match fs::File::open(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        other => other.map(Some),
+/// Opens `path` for reading without waiting for a FIFO; `extra` adds open flags (such as
+/// `O_NOFOLLOW`). `None` when it is missing, a link that `extra` refuses, or no regular file.
+fn open_regular(path: &Path, extra: libc::c_int) -> io::Result<Option<fs::File>> {
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | extra)
+        .open(path)
+    {
+        Err(err)
+            if err.kind() == io::ErrorKind::NotFound || err.raw_os_error() == Some(libc::ELOOP) =>
+        {
+            return Ok(None)
+        }
+        other => other?,
     };
-    let (Some(a), Some(b)) = (open(a)?, open(b)?) else {
+    Ok(file.metadata()?.is_file().then_some(file))
+}
+
+/// True if both files are regular files with the same bytes. The backup `b` is never read
+/// through a link (the file `a` may be one, as a config file in a dotfiles folder), and
+/// neither open waits for a FIFO: anything but a regular file is not the same.
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (Some(a), Some(b)) = (open_regular(a, 0)?, open_regular(b, libc::O_NOFOLLOW)?) else {
         return Ok(false);
     };
     if a.metadata()?.len() != b.metadata()?.len() {
@@ -3561,6 +3678,7 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     use crate::test_dir::TempDir;
 
@@ -3589,6 +3707,8 @@ mod tests {
         settings.terminal.highlight_user_host = false;
         settings.terminal.images = false;
         settings.terminal.images_ssh = true;
+        settings.terminal.kitty_keyboard = false;
+        settings.appearance.ligatures = true;
         settings.notifications = Notifications {
             enabled: false,
             desktop: true,
@@ -3651,9 +3771,11 @@ mod tests {
                 scheme: SchemeSetting::PatinaDark,
                 font_family: None,
                 font_size: 14.0,
+                ligatures: false,
                 ui_scale: 100,
                 background_opacity: 100,
-                blur: false
+                blur: false,
+                software_rendering: false
             }
         );
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
@@ -3662,6 +3784,8 @@ mod tests {
         assert!(settings.terminal.highlight_user_host);
         // Images locally, not in ssh panes.
         assert!(settings.terminal.images && !settings.terminal.images_ssh);
+        // The kitty keyboard protocol for programs that ask for it.
+        assert!(settings.terminal.kitty_keyboard);
         assert!(settings.keys.is_empty());
         let hosts = &settings.hosts;
         assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);
@@ -4734,6 +4858,23 @@ mod tests {
         }
         let report = parse("[appearance]\nblur = \"yes\"\n");
         assert!(!report.settings.appearance.blur && !report.notices.is_empty());
+        // Software rendering: off by default, read and written like blur.
+        assert!(!parse("").settings.appearance.software_rendering);
+        let report = parse("[appearance]\nsoftware_rendering = true\n");
+        assert!(report.settings.appearance.software_rendering && report.notices.is_empty());
+        let report = parse("[appearance]\nsoftware_rendering = 1\n");
+        assert!(!report.settings.appearance.software_rendering && !report.notices.is_empty());
+        assert!(
+            serialize(&Settings::default()).contains("blur = false\nsoftware_rendering = false\n")
+        );
+        let mut on = Settings::default();
+        on.appearance.software_rendering = true;
+        assert!(
+            parse(&serialize(&on))
+                .settings
+                .appearance
+                .software_rendering
+        );
         let text = serialize(&Settings::default());
         assert!(text.contains("background_opacity = 100\n") && text.contains("blur = false\n"));
         let mut settings = Settings::default();
@@ -5284,6 +5425,42 @@ mod tests {
             Saved::BackedUp(backup.clone())
         );
         assert_eq!(load_from(&path).settings, custom());
+    }
+
+    #[test]
+    fn a_fifo_or_a_link_at_the_backup_is_replaced_without_waiting_or_following() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        let backup = backup_path(&path);
+        let original = "[general]\n# my note\ncheck_updates = false\n";
+        fs::write(&path, original).unwrap();
+        // A FIFO at the backup: the save neither waits for a writer nor reads it.
+        make_fifo(&backup);
+        let (done, finished) = std::sync::mpsc::channel();
+        let (file, fifo) = (path.clone(), backup.clone());
+        std::thread::spawn(move || {
+            let _ = done.send(save(&file, &custom(), &mut Backups::default()));
+        });
+        let saved = finished
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the save did not wait for the FIFO");
+        assert_eq!(saved.unwrap(), Saved::BackedUp(fifo));
+        assert!(fs::symlink_metadata(&backup).unwrap().file_type().is_file());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+        // A link at the backup to a file with the same bytes: not taken as the backup, and
+        // the file it points to stays as it was.
+        fs::write(&path, original).unwrap();
+        fs::remove_file(&backup).unwrap();
+        let outside = temp.0.join("outside.txt");
+        fs::write(&outside, original).unwrap();
+        std::os::unix::fs::symlink(&outside, &backup).unwrap();
+        assert_eq!(
+            save(&path, &custom(), &mut Backups::default()).unwrap(),
+            Saved::BackedUp(backup.clone())
+        );
+        assert!(fs::symlink_metadata(&backup).unwrap().file_type().is_file());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+        assert_eq!(fs::read_to_string(&outside).unwrap(), original);
     }
 
     #[test]
@@ -6320,6 +6497,63 @@ env = [
                 ("profile.name".to_owned(), Value::Str("W".into())),
                 ("profile.args".to_owned(), Value::Array(vec!["-l".into()])),
             ]
+        );
+    }
+
+    /// The `section.key` names in a config file text (`[keys]` and `[[profile]]` left out: their
+    /// keys are action ids and documented elsewhere); `#` before a key counts too.
+    fn key_names(text: &str) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim_start_matches('#').trim();
+            if let Some(name) = line.strip_prefix('[') {
+                let name = name.trim_start_matches('[');
+                section = name[..name.find(']').unwrap_or(name.len())].to_owned();
+                continue;
+            }
+            let Some((key, _)) = line.split_once(" =") else {
+                continue;
+            };
+            let bare = !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if bare && section != "keys" && section != "profile" {
+                names.insert(if section.is_empty() {
+                    key.to_owned()
+                } else {
+                    format!("{section}.{key}")
+                });
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn configuration_md_documents_every_key() {
+        let mut settings = custom();
+        settings.layouts.start = "Ops".to_owned();
+        settings.profiles.default = "Work".to_owned();
+        let written = key_names(&serialize(&settings));
+        assert!(written.contains("general.start_layout"), "{written:?}");
+        assert!(written.contains("meter.gpu_card"), "{written:?}");
+        let docs = include_str!("../docs/configuration.md");
+        // The example file (in the code blocks) and the `section.key` names in the text.
+        let mut documented = BTreeSet::new();
+        for (index, block) in docs.split("```").enumerate() {
+            if index % 2 == 1 {
+                documented.extend(key_names(block));
+            } else {
+                for name in block.split('`').skip(1).step_by(2) {
+                    documented.insert(name.to_owned());
+                }
+            }
+        }
+        let missing: Vec<&String> = written.difference(&documented).collect();
+        assert!(
+            missing.is_empty(),
+            "docs/configuration.md does not mention {missing:?}"
         );
     }
 }

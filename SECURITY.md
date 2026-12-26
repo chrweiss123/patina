@@ -12,12 +12,15 @@ or built.
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 0.13.x  | yes       |
-| < 0.13  | no        |
+| Version    | Supported |
+|------------|-----------|
+| 1.0.0-rc.1 | release candidate for testing (never published; reports welcome, fixes go into the next candidate or 1.0.0) |
+| 0.13.x     | yes       |
+| < 0.13     | no        |
 
-Only the latest release gets fixes. Please update before reporting.
+Only the latest release gets fixes. Please update before reporting. A release
+candidate is not a release: it is built and checked by CI but never signed with
+the release key or published (see "Signed releases" below).
 
 ## Reporting a vulnerability
 
@@ -68,7 +71,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
   live pane or several panes (broadcast) always goes through a confirmation
   that shows the whole text, control characters made visible, and says
   whether Enter is pressed after it. Snippets from plugins never press Enter
-  by themselves.
+  by themselves. A plugin snippet whose text holds a line break always goes
+  through the same confirmation first, whatever the panes are, because without
+  bracketed paste each line runs as it arrives; one-line plugin snippets are
+  inserted at once.
 - **Archive.** A `.patina-plugin` file is a strict tar subset: fixed member
   names, no paths, links or extensions, checked sizes and checksums (at most
   8 MiB, the module 4 MiB, the manifest 64 KiB). It is installed into
@@ -368,6 +374,78 @@ password input, and neither uses the network.
   Patina's own texts (never hosts, snippets, profiles or tunnels) and keeps the
   query in memory only.
 
+## Keyboard, crash recovery and file formats (1.0)
+
+The kitty keyboard protocol, the crash recovery, software rendering and the
+format versions of 1.0 (see [Compatibility](docs/compatibility.md),
+[Session](docs/session.md) and [Files and formats](docs/formats.md)) add no
+network access and record no keystrokes.
+
+- **Kitty keyboard protocol.** Only a program that asks for it gets the new
+  encoding; without flags every key sends exactly the bytes it sent before.
+  The live host check, paste protection, broadcast and each pane's line buffer
+  keep reading the classic key bytes, whatever a program asked for, so a
+  dangerous command is held back exactly as before. A key that the classic
+  encoding reads as another one (Ctrl+С or Ctrl+Ь on a Cyrillic layout, read
+  as Ctrl+C or Ctrl+M) never clears, shortens or submits the checked line in a
+  pane whose program gets the protocol's code for it: the line keeps its text
+  and is marked uncertain, so the next Enter on a live host is still checked.
+  The text field of a key report never carries a control character.
+- **Shortcuts and held keys.** The key of a Patina shortcut, menu or dialog
+  never reaches a program, neither as press nor as release; a program that
+  asked for all keys as escape codes (flag 8) can see the modifier keys of the
+  chord (Ctrl, Shift) go down and up. Releases go only to the panes that got
+  the press. The list of held keys lives in memory only: when the window loses
+  the focus, those panes get the releases and the list is cleared.
+- **Keyboard-mode stack.** Patina undoes any keyboard-mode push past 256 per
+  screen before the terminal core sees it, so a program cannot crash the pane
+  through the core's own limit (alacritty_terminal 0.26 panics at 4096). The
+  added pops are never written into an evidence log. The conformance job
+  checks this end to end with 5000 pushes.
+- **No screen read-back.** DECRQCRA, DECRQSS and similar reports are not
+  answered, so a program cannot read what other commands printed. OSC 52 stays
+  off, and the terminfo entry `patina` has no `Ms`. The entry is local
+  packaging only: Patina never installs or copies it on other hosts, and host
+  panes keep `TERM=xterm-256color`.
+- **Crash recovery files.** The run marker `running` (process id, start time,
+  whether the first picture was drawn) and, while "Restore session" is off,
+  `recovery.json` (what `session.json` holds: layout, folders, host, user and
+  ssh or tsh, tab names and colours; never output, commands or credentials).
+  Only the Patina that holds the session lock writes them, and it keeps the
+  lock until its clean end is recorded. State folder 700, files 600, written
+  atomically, read bounded (256 bytes, 1 MiB) with `O_NOFOLLOW | O_NONBLOCK`
+  and regular files only: a link counts as no file and is never followed or
+  removed. A clean exit removes both only while the marker is still its own.
+  No `recovery.json` is kept when the marker could not be written. Restoring
+  opens host panes disconnected; nothing connects by itself. The session lock
+  probe at start never blocks on a FIFO.
+- **Software rendering.** When software rendering is asked for,
+  `ICED_BACKEND=tiny-skia` is set in Patina's own process only, before any
+  thread starts; programs in the panes get your original value back (or none).
+  A value you set is never changed. The log names the renderer only, no
+  adapter names or paths.
+- **Pane limit.** At most 256 panes, and the panes holding a terminal (with
+  the consoles of running tunnels and the panes of a group or restored tab
+  still being built) stay within the open-file limit; it is checked wherever a
+  terminal starts. So a huge host list, layout or session file cannot use up
+  the file descriptors. Patina never raises the limit of open files.
+- **Format backups.** Every file Patina writes carries a format version.
+  Before Patina saves a file of an older format for the first time, it copies
+  it to `<file>.format-<N>.bak`; a file from a newer Patina, or a plugin file
+  whose format version cannot be read, is copied to `<file>.bak` first; a
+  restored session that could not start every pane is copied to
+  `session.json.bak`. These backups have mode 600 and are created next to
+  their file with `write_new` (`O_CREAT | O_EXCL | O_NOFOLLOW`): never through
+  a link, never over an existing file. They are never overwritten, never
+  exported and never deleted by Patina (backups inside a plugin's folder go
+  with the plugin). A link, folder or other entry at a backup name counts as
+  taken; when no name is free, or a `.bak` holds other content, the save is
+  refused (or `session.json` is left alone for the run). The old file is read
+  with `O_NOFOLLOW | O_NONBLOCK`, a size limit and regular files only, and the
+  comparison with an existing `.bak` never follows a link or waits for a FIFO.
+  Log lines name only the kind of file. The admin policy is never written or
+  migrated by Patina.
+
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
@@ -556,7 +634,10 @@ See also the [Security](docs/security.md) page of the documentation.
   Installed from the package repository, Patina only shows a notice; finding
   that out reads only file names and configuration files of apt, dnf and
   pacman and starts nothing. "Check for updates now" makes the same single
-  request as the automatic check and downloads nothing.
+  request as the automatic check and downloads nothing. An installed release
+  candidate (`X.Y.Z-rc.N`) is offered the release `X.Y.Z` and later ones; the
+  offered version is still a plain release, checked exactly as above, and
+  nothing older than the installed version is ever offered.
 - **Network.** Patina connects only for the update check, for plugin
   repositories (on Fetch/Check, install/update, or the opt-in daily check; see
   "Plugin repositories" above), for requests of plugins to servers you
@@ -631,16 +712,26 @@ CI runs on every push to `main`, every pull request and every release tag:
   blocks, the rules file and the placeholder quoting, the tunnels file and
   the ssh command of each tunnel, the system policy, evidence log files and
   their export, the redaction, the input editor's text, history file, colours
-  and suggestions):
+  and suggestions, the kitty keyboard encoder, the keyboard-mode stack guard
+  and the run marker):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
   official plugin repository is built from them in a dry run with a throwaway
-  key and checked with `patina --plugin-tool verify`. The plugin
-  documentation is built and its links are checked.
+  key and checked with `patina --plugin-tool verify`. The handbook and the
+  plugin documentation are built into one site and every link and anchor is
+  checked.
+- Conformance tests: vttest compared with tmux, the answers to queries
+  (deliberately none for screen read-back and OSC 52), character widths, a
+  checklist of tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf,
+  the terminfo entry and the kitty keyboard protocol, offline in temporary
+  HOME/XDG folders with private tmux and screen sockets.
 - A performance comparison with earlier releases (their downloads are checked
-  against their signatures first) and a coverage report. Both are
-  informational and do not block a release.
+  against their signatures first) with fixed targets for start time, key
+  latency, output throughput and memory per pane, a check of the software
+  rendering fallback and the crash leftovers, and a coverage report. They do
+  not block a release. A weekly three-hour soak test of simulated use fails
+  on memory growth or leaked files, threads or child processes.
 - The actions used in CI are pinned by commit hash and the build containers by
   digest. Downloaded helper tools (cargo-deny, cargo-audit, cargo-llvm-cov,
   rustup-init, appimagetool) are pinned by version and checked against a
@@ -650,9 +741,10 @@ CI runs on every push to `main`, every pull request and every release tag:
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
   its signature.
-- A release is only published when the tests, stress tests, lint, dependency
-  checks, fuzzing, packages, smoke tests, plugin examples and the repository
-  build and smoke tests pass, and only after a manual approval.
+- A release is only published when the tests, stress tests, conformance
+  tests, lint, dependency checks, fuzzing, packages, smoke tests, plugin
+  examples, the documentation and the repository build and smoke tests pass,
+  and only after a manual approval.
 
 ## Signed releases
 
@@ -674,6 +766,12 @@ The built-in updater installs only packages that carry a valid signature from
 this key. The same job signs the example plugins and the list of the official
 plugin repository (<https://chrweiss123.github.io/patina/plugins/>) with this
 key and checks them against `assets/minisign.pub` before they are published.
+
+Only plain versions `vX.Y.Z` are published. A release candidate
+(`X.Y.Z-rc.N`) is built and checked by CI but never signed with the release
+key, released, put into the package repositories or the AUR; the job "Sign and
+publish" skips `v*-*` tags. Its packages sort before the release
+(`X.Y.Z~rc.N`, Arch `X.Y.Zrc.N`), so the release replaces them.
 
 ## Package repositories
 

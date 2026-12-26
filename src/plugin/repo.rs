@@ -63,7 +63,14 @@ pub fn official_key() -> &'static str {
 /// counts as at least [`MIN_PATINA`] (also while the version number of a development build still
 /// names the release before).
 pub fn running_version() -> (u64, u64, u64) {
-    crate::updater::parse_version(env!("CARGO_PKG_VERSION"))
+    version_for_min_patina(env!("CARGO_PKG_VERSION"))
+}
+
+/// `version` (this Patina's) as `min_patina` compares it: a release candidate `X.Y.Z-rc.N`
+/// counts as its release `X.Y.Z` (plugins for 1.0.0 run on 1.0.0-rc.1), never below
+/// [`MIN_PATINA`].
+fn version_for_min_patina(version: &str) -> (u64, u64, u64) {
+    crate::changelog::core_version(version)
         .unwrap_or_default()
         .max(MIN_PATINA)
 }
@@ -348,7 +355,10 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
 }
 
 pub fn serialize_repo_file(file: &RepoFile) -> String {
-    let mut out = String::from("# Plugin repositories (Patina, Settings → Plugins).\n");
+    let mut out = crate::formats::header_with_version(
+        "# Plugin repositories (Patina, Settings → Plugins).\n",
+        crate::formats::Kind::PluginRepos,
+    );
     out += &format!(
         "check_daily = {}\n\n[official]\nenabled = {}\n",
         file.check_daily, file.official_enabled
@@ -1363,6 +1373,24 @@ mod tests {
         assert!(RepoUrl::parse(OFFICIAL_URL).is_ok());
         assert_eq!(RepoUrl::parse(OFFICIAL_URL).unwrap().as_str(), OFFICIAL_URL);
         assert!(running_version() >= MIN_PATINA);
+    }
+
+    #[test]
+    fn a_release_candidate_counts_as_its_release_for_min_patina() {
+        assert_eq!(version_for_min_patina("1.0.0-rc.1"), (1, 0, 0));
+        assert_eq!(version_for_min_patina("1.0.0"), (1, 0, 0));
+        assert_eq!(version_for_min_patina("0.13.0"), (0, 13, 0));
+        // Never below the first version with repositories, also when unreadable.
+        assert_eq!(version_for_min_patina("0.11.0"), MIN_PATINA);
+        assert_eq!(version_for_min_patina("garbage"), MIN_PATINA);
+        // A plugin that needs 1.0.0 (or less) runs on 1.0.0-rc.1; one for 1.0.1 does not.
+        let running = version_for_min_patina("1.0.0-rc.1");
+        assert!((1, 0, 0) <= running);
+        assert!((1, 0, 1) > running);
+        assert_eq!(
+            running_version(),
+            version_for_min_patina(env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]

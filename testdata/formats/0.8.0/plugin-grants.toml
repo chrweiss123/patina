@@ -1,0 +1,11 @@
+# What this plugin may do (Patina, Settings → Plugins).
+enabled = true
+rights = [
+    "palette",
+    "status",
+    "hosts",
+    "snippets",
+    "screen.read",
+    "pane.send",
+]
+installed = 1754000000
