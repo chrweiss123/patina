@@ -955,7 +955,9 @@ def main():
         lines += ["", f"#### Targets ({args.branch}, best round)", "",
                   "| metric | value | target | result |", "|---|---|---|---|"]
         lines += target_rows(branch)
-        problems += check_targets(branch)
+        # Under `perf record` (one round, a cold profiling build) the numbers are no verdict.
+        problems += [("warn" if args.profile else level, text)
+                     for level, text in check_targets(branch)]
     notes = sorted({run["note"] for run in runs.get(args.branch, []) if run.get("note")})
     for note in notes:
         problems.append(("warn", note))
