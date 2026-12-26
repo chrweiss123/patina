@@ -2522,6 +2522,8 @@ impl App {
     }
 
     /// Switches plugin `name` on or off (saved in its folder); the plugins are loaded again.
+    /// When the switch cannot be saved, nothing changes: the plugin keeps its state (it is not
+    /// stopped by a switch that only looks off) and a notice says why.
     pub(crate) fn plugin_set_enabled(&mut self, name: &str, enabled: bool) -> Task<Message> {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
@@ -2532,10 +2534,17 @@ impl App {
         {
             return Task::none();
         }
+        let was = plugin.installed.grants.enabled;
         plugin.installed.grants.enabled = enabled;
         if let Err(error) = install::save_grants(&plugin.installed) {
+            plugin.installed.grants.enabled = was;
+            let text = if enabled {
+                tr("Plugin “{plugin}” could not be switched on: {error}")
+            } else {
+                tr("Plugin “{plugin}” could not be switched off: {error}")
+            };
             self.add_notice(fill(
-                tr("Plugin “{plugin}”: {error}"),
+                text,
                 &[("plugin", name), ("error", &error.to_string())],
             ));
             return Task::none();
@@ -5683,6 +5692,37 @@ mod tests {
         app.plugins.list[0].installed.grants.enabled = false;
         let _ = app.plugin_set_enabled("demo", true);
         assert!(!app.plugins.list[0].installed.grants.enabled);
+    }
+
+    #[test]
+    fn a_switch_that_cannot_be_saved_shows_the_truth() {
+        use crate::policy::{self, Policy};
+        policy::set_policy_for_test(Policy::unrestricted());
+        // The fixture's folder does not exist: its grants.toml cannot be written.
+        let mut app = app_with(&["palette"]);
+        let _ = app.plugin_set_enabled("demo", false);
+        let plugin = &app.plugins.list[0];
+        assert!(plugin.installed.grants.enabled, "the switch stays on");
+        assert_eq!(plugin.state, State::Running, "and so does the plugin");
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("“demo” could not be switched off")),
+            "{:?}",
+            app.notices
+        );
+        // The other way round: a plugin that is off stays off.
+        app.notices.clear();
+        app.plugins.list[0].installed.grants.enabled = false;
+        let _ = app.plugin_set_enabled("demo", true);
+        assert!(!app.plugins.list[0].installed.grants.enabled);
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("“demo” could not be switched on")),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]

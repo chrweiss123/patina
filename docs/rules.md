@@ -46,7 +46,9 @@ arguments of `let`, `declare`, `read`, `unset` and the like, not after
 `test -v`, `printf -v` or `case`, and not after `$( )`, backticks or `${ }`
 inside double quotes; such a rule is refused with the reason. A value with a
 backslash or a single quote builds no command at all (fish reads those
-differently): nothing is suggested or asked, a notice says why.
+differently), and neither does a value that starts with a dash (the command
+would take it as an option, quotes or not): nothing is suggested or asked, a
+notice says why.
 
 **Automatic runs.** A rule runs its command without asking only if all of
 these hold:

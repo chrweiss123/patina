@@ -100,8 +100,8 @@ rule Patina would not accept, drops that suggestion.
 
 A `command` may use placeholders such as `{{host}}` or `{{g1}}`. They must stand outside quotes,
 arithmetic, `[[ ]]`, `${ }` and the arguments of `let`, `declare`, `read` and the like. Patina
-quotes each value as one shell word; a value with a backslash or a single quote is not put into a
-command at all.
+quotes each value as one shell word; a value with a backslash or a single quote, or one that starts
+with a dash (it would be an option of the command), is not put into a command at all.
 
 ### What the user sees
 
