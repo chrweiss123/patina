@@ -68,3 +68,8 @@ Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
 (`hosts = ["web01", "admin@web02"]`). An older Patina still reads the lists
 of such a file (it skips `user@host` entries and treats an "Own user" list as
 one without a user) and backs it up to `hosts.toml.bak` before it rewrites it.
+
+## tmux on a host
+
+"Connect with tmux" in the command palette shows the tmux session `patina` of
+the focused host pane's host as tabs and panes. See [tmux](tmux.md).

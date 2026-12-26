@@ -7,10 +7,11 @@ screen reading), limit the servers plugins may reach, forbid running rule
 commands without asking, forbid rules from plugins, limit plugin repositories
 (the official one, the user's own, only certain keys, repositories every user
 gets), limit SSH tunnels (all, by kind, loopback listen addresses only), keep
-the input editor's history off the disk or switch it off, and
-let Patina only announce updates (or not check at all). The policy wins over the user's
-settings; what it holds is greyed out with "Set by the system policy", and
-Settings → Policy shows what applies.
+the input editor's history off the disk or switch it off, switch off
+evidence logs or the tmux integration, and let Patina only announce updates
+(or not check at all). The policy wins over the user's settings; what it
+holds is greyed out with "Set by the system policy", and Settings → Policy
+shows what applies.
 
 - Start from the commented example: `packaging/policy.example.toml`
   (installed as `/usr/share/doc/patina/policy.example.toml`). As it stands it
@@ -101,3 +102,17 @@ enabled = true        # false: no evidence logs can be started (by hand or autom
   evidence logs off, never force them on.
 
 More in [Evidence log](evidence-log.md).
+
+## tmux
+
+```toml
+[tmux]
+enabled = true        # false: no "Connect with tmux"
+```
+
+- With `enabled = false` the command palette offers none of the tmux commands
+  and no tmux connection starts.
+- A value that is not understood counts as `false`. The policy can only switch
+  the integration off, never force it on.
+
+More in [tmux](tmux.md).

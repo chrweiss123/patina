@@ -77,6 +77,11 @@ history = "file"
 # where they are, and users can still read them.
 enabled = true
 
+# ---- tmux (Patina 2.0) ----
+[tmux]
+# false: no "Connect with tmux": Patina starts no tmux connection to any host.
+enabled = true
+
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
 #   key   the plugin's signing key: the line Patina shows under Settings → Plugins
