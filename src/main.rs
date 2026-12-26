@@ -43,6 +43,7 @@ mod extras_app;
 mod failures;
 mod focus;
 mod fonts;
+mod formats;
 mod graphics;
 mod group;
 mod group_app;

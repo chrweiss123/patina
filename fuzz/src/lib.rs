@@ -51,6 +51,7 @@ mod patina {
     pub mod extras;
     pub mod focus;
     pub mod fonts;
+    pub mod formats;
     pub mod graphics;
     pub mod group;
     pub mod guard;
