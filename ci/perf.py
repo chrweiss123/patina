@@ -133,7 +133,9 @@ while read cmd arg < "$PERF_DIR/go"; do
          while [ "$i" -lt "$arg" ]; do
            dd bs=1 count=1 of=/dev/null 2>/dev/null; i=$((i+1)); printf '\\033]2;LAT-%d-\\007' "$i"
          done
-         stty sane ;;
+         # Patina shows the latest title of a frame only: without the pause the last LAT title
+         # and the end title below would reach sway as one.
+         sleep 0.5; stty sane ;;
   esac
   printf '\\033]2;{marker}-%s\\007' "$cmd"
 done
@@ -834,11 +836,16 @@ def report_profile(profile, summary):
     for name in sorted(os.listdir(profile)):
         if not name.endswith(".data"):
             continue
-        out = subprocess.run(
-            ["perf", "report", "--stdio", "--no-children", "--sort", "symbol",
-             "-i", os.path.join(profile, name)],
-            capture_output=True, text=True, timeout=600, check=False)
-        top = [line for line in out.stdout.splitlines() if line.strip()][:60]
+        top = []
+        # Who used the time (threads, libraries), then the hottest symbols without call chains.
+        for sort, limit in (("comm,dso", "2"), ("comm,symbol", "0.7")):
+            out = subprocess.run(
+                ["perf", "report", "--stdio", "--no-children", "-g", "none", "--sort", sort,
+                 "--percent-limit", limit, "-i", os.path.join(profile, name)],
+                capture_output=True, text=True, timeout=600, check=False)
+            top += [line for line in out.stdout.splitlines()
+                    if line.strip() and not line.startswith("#")][:40]
+            top.append("")
         lines += [f"<details><summary>{name[:-5]}</summary>", "", "```"] + top + ["```", "",
                                                                                   "</details>"]
     text = "\n".join(lines) + "\n"

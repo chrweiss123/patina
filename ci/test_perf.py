@@ -108,6 +108,10 @@ class Phases(unittest.TestCase):
         self.assertIn('cat "$PERF_BIG"', shell)
         self.assertIn("\\033]2;PATINA-PERF-DONE-%s\\007", shell)
         self.assertIn("LAT-0-", shell)
+        # The last answer gets a frame of its own before the end title.
+        lat = shell[shell.index("lat)"):]
+        self.assertLess(lat.index("LAT-%d-"), lat.index("sleep 0.5"))
+        self.assertLess(lat.index("sleep 0.5"), lat.index("PATINA-PERF-DONE"))
 
 
 class BigText(unittest.TestCase):
