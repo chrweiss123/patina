@@ -25,7 +25,6 @@ creates it if it does not exist yet. A toast says when the connection is up.
 - Every tmux window opens as a tab named "window (tmux)", next to the tab you
   were in; the active tmux window becomes the visible tab.
 - The host pane you started from stays as it is.
-- Choosing "Connect with tmux" again for the same host selects its tmux tab.
 - At most 50 windows are shown; a notice says when the session has more.
 
 ## Working in tmux tabs
