@@ -1673,12 +1673,10 @@ fn notes_section<'a>(state: &'a State) -> Element<'a, Message> {
         )));
     }
     if parsed.invalid.len() > SHOWN_NOTE_PROBLEMS {
-        rows.push(error_hint(fill(
-            tr("{count} more invalid lines"),
-            &[(
-                "count",
-                &(parsed.invalid.len() - SHOWN_NOTE_PROBLEMS).to_string(),
-            )],
+        rows.push(error_hint(count_text(
+            parsed.invalid.len() - SHOWN_NOTE_PROBLEMS,
+            "1 more invalid line",
+            "{count} more invalid lines",
         )));
     }
     if parsed.too_long > 0 {
