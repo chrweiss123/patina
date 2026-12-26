@@ -618,8 +618,13 @@ fn redacted_text(rendered: &Rendered) -> String {
         .filter(|(_, count)| **count > 0)
         .map(|(category, _)| tr(category.label()))
         .collect();
+    let template = if rendered.redacted() == 1 {
+        tr("1 place redacted: {list}")
+    } else {
+        tr("{count} places redacted: {list}")
+    };
     fill(
-        tr("{count} places redacted: {list}"),
+        template,
         &[
             ("count", &rendered.redacted().to_string()),
             ("list", &labels.join(", ")),
@@ -691,6 +696,11 @@ fn parts_view(view: &ExportView, kind: LogKind) -> Element<'_, Msg> {
     .into()
 }
 
+/// Height of the "Format" row of the export: a compact button (30 px) in its focus ring.
+fn format_row_height() -> f32 {
+    dim::scaled(30.0) + 2.0 * dim::focus_ring_room()
+}
+
 fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
     let t = theme::tokens();
     let title = fill(
@@ -740,7 +750,10 @@ fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
             body = body.push(
                 row![
                     column![
-                        text(tr("What")).size(dim::font_ui()).color(t.text_weak),
+                        // As high as the format buttons at the right, so both headings
+                        // stand on one line.
+                        container(text(tr("What")).size(dim::font_ui()).color(t.text_weak))
+                            .center_y(Length::Fixed(format_row_height())),
                         container(parts_view(view, log.kind)).max_height(parts_height),
                     ]
                     .spacing(dim::space_xs())
@@ -883,6 +896,22 @@ mod tests {
     const DAY: Millis = 86_400_000;
     /// 2026-12-25T00:00:00Z
     const NOW: Millis = 1_798_156_800_000;
+
+    #[test]
+    fn the_redaction_status_names_one_place_in_the_singular() {
+        let mut rendered = Rendered::default();
+        assert_eq!(redacted_text(&rendered), "Nothing is redacted.");
+        rendered.counts.insert(Category::Secret, 1);
+        assert_eq!(
+            redacted_text(&rendered),
+            "1 place redacted: Tokens and passwords"
+        );
+        rendered.counts.insert(Category::Ip, 2);
+        assert_eq!(
+            redacted_text(&rendered),
+            "3 places redacted: IP addresses, Tokens and passwords"
+        );
+    }
 
     #[test]
     fn the_period_and_the_search_choose_the_logs_shown() {

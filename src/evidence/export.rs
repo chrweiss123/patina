@@ -129,8 +129,13 @@ fn redacted_line(counts: &BTreeMap<Category, usize>, lang: Lang) -> String {
         .filter(|(_, count)| **count > 0)
         .map(|(category, _)| tr_in(lang, category.label()))
         .collect();
+    let template = if total == 1 {
+        tr_in(lang, "Redacted: {list} (1 place)")
+    } else {
+        tr_in(lang, "Redacted: {list} ({count} places)")
+    };
     fill(
-        tr_in(lang, "Redacted: {list} ({count} places)"),
+        template,
         &[("list", &labels.join(", ")), ("count", &total.to_string())],
     )
 }
@@ -722,6 +727,24 @@ mod tests {
     }
 
     #[test]
+    fn one_redacted_place_is_named_in_the_singular() {
+        let one = BTreeMap::from([(Category::Secret, 1)]);
+        assert_eq!(
+            redacted_line(&one, Lang::En),
+            "Redacted: Tokens and passwords (1 place)"
+        );
+        assert_eq!(
+            redacted_line(&one, Lang::De),
+            "Geschwärzt: Tokens und Passwörter (1 Stelle)"
+        );
+        let three = BTreeMap::from([(Category::Ip, 2), (Category::Secret, 1)]);
+        assert_eq!(
+            redacted_line(&three, Lang::En),
+            "Redacted: IP addresses, Tokens and passwords (3 places)"
+        );
+    }
+
+    #[test]
     fn the_export_speaks_the_chosen_language_and_names_both_versions() {
         let mut old = log();
         old.header.patina = Some("0.9.1".into());
@@ -749,6 +772,7 @@ mod tests {
         for key in [
             "Redacted: nothing",
             "Redacted: {list} ({count} places)",
+            "Redacted: {list} (1 place)",
             "Host from here: {host}",
             "User from here: {user}",
             "exit {code}",

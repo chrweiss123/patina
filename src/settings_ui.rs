@@ -1174,13 +1174,12 @@ impl State {
         let group = focus::new_group();
         let rows = self.hits.iter().filter_map(|&index| {
             let entry = settings_index::ENTRIES.get(index)?;
-            Some(settings_pages::list_row(
+            Some(settings_pages::search_row(
                 group,
                 Message::SearchOpen(index),
                 tr(entry.label).to_owned(),
                 entry.advanced.then(|| tr("Advanced")),
                 entry.location(),
-                false,
             ))
         });
         column(rows)

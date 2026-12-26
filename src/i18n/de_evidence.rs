@@ -76,6 +76,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Choose at least one block.", "Mindestens einen Block auswählen."),
     ("Command block: copy as evidence", "Befehlsblock: als Nachweis kopieren"),
     ("Copied as evidence ({count} places redacted).", "Als Nachweis kopiert ({count} Stellen geschwärzt)."),
+    ("Copied as evidence (1 place redacted).", "Als Nachweis kopiert (1 Stelle geschwärzt)."),
     ("Copied as evidence.", "Als Nachweis kopiert."),
     ("Copy block as evidence", "Block als Nachweis kopieren"),
     ("Copy to clipboard", "In die Zwischenablage kopieren"),
@@ -106,6 +107,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Redact", "Schwärzen"),
     ("Redacted: nothing", "Geschwärzt: nichts"),
     ("Redacted: {list} ({count} places)", "Geschwärzt: {list} ({count} Stellen)"),
+    ("Redacted: {list} (1 place)", "Geschwärzt: {list} (1 Stelle)"),
     ("Rendering…", "Wird erstellt …"),
     ("Save to file", "In Datei speichern"),
     ("Saved evidence logs", "Gespeicherte Nachweis-Protokolle"),
@@ -133,6 +135,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Whole log", "Ganzes Protokoll"),
     ("back", "zurück"),
     ("{count} places redacted: {list}", "{count} Stellen geschwärzt: {list}"),
+    ("1 place redacted: {list}", "1 Stelle geschwärzt: {list}"),
     (
         "{count} lines of the log could not be read.",
         "{count} Zeilen des Protokolls konnten nicht gelesen werden.",

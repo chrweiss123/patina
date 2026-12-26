@@ -210,7 +210,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Accept", "Annehmen"),
     ("Dismiss", "Verwerfen"),
-    ("Review…", "Prüfen…"),
+    ("Review…", "Prüfen …"),
     ("Suggested rule", "Vorgeschlagene Regel"),
     (
         "Change the rule as you like; “Accept” adds it to your rules.",

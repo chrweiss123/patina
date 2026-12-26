@@ -331,14 +331,19 @@ fn boundary_rows<'a>(
 /// (ticked: shown), with the other way to it at the right, and "Show all again".
 fn context_menu<'a>(settings: &Settings, keymap: &Keymap) -> Vec<Element<'a, Message>> {
     let hidden = &settings.menu.hidden;
-    let mut rows = vec![muted(
+    let mut rows = vec![container(muted(
         tr("Untick an entry to hide it from the context menu. Hidden entries stay in the command palette and keep their shortcuts. Entries for things that are not set up (SSH tunnels, rules, snippets, plugin commands) are left out automatically.").to_owned(),
-    )];
+    ))
+    .padding(iced::Padding {
+        bottom: dim::space_s(),
+        ..iced::Padding::ZERO
+    })
+    .into()];
     for (place, title) in [
         (Place::Pane, tr("Pane menu")),
         (Place::Block, tr("Command block menu")),
     ] {
-        rows.push(heading(title));
+        rows.push(menu_list_heading(title));
         for entry in menu::ENTRIES.iter().filter(|entry| entry.place == place) {
             let shown = !hidden.iter().any(|id| id == entry.id);
             rows.push(menu_entry_row(entry, shown, keymap));
@@ -355,9 +360,25 @@ fn context_menu<'a>(settings: &Settings, keymap: &Keymap) -> Vec<Element<'a, Mes
             button_of(tr("Show all again"), ButtonKind::Secondary, show_all)
         ]
         .align_y(Alignment::Center)
+        .padding(iced::Padding {
+            top: dim::space_s(),
+            ..iced::Padding::ZERO
+        })
         .into(),
     );
     rows
+}
+
+/// A heading inside the list of "Context menu" (pane menu, command block menu): room above
+/// it, so it does not stick to the row before, and a little below.
+fn menu_list_heading<'a>(title: &str) -> Element<'a, Message> {
+    container(heading(title))
+        .padding(iced::Padding {
+            top: dim::space_l(),
+            bottom: dim::space_xs(),
+            ..iced::Padding::ZERO
+        })
+        .into()
 }
 
 /// One entry of the list: its tick (locked for "Settings"), when it is left out by itself
@@ -379,7 +400,9 @@ fn menu_entry_row<'a>(entry: &EntryDef, shown: bool, keymap: &Keymap) -> Element
     let mut left = column![mark].spacing(dim::space_xxs());
     if let Some(hint) = hint {
         left = left.push(container(muted(hint.to_owned())).padding(iced::Padding {
-            left: dim::scaled(18.0) + dim::space_m() + dim::space_xs(),
+            // As far in as the label of the tick: its padding, the box, the gap and the room
+            // of the focus ring around the tick.
+            left: dim::scaled(18.0) + dim::space_m() + dim::space_xs() + dim::focus_ring_room(),
             ..iced::Padding::ZERO
         }));
     }
