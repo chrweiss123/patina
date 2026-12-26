@@ -61,11 +61,17 @@ thread_local! {
 /// The most panes of all windows together (from the open file limit, read each time: it can
 /// change, and the stress scenario `pane_limit` lowers it).
 fn pane_limit() -> usize {
-    #[cfg(test)]
-    let forced = PANE_LIMIT.with(std::cell::Cell::get);
-    #[cfg(not(test))]
-    let forced: Option<usize> = None;
-    forced.unwrap_or_else(|| session::pane_limit(session::soft_fd_limit()))
+    forced_pane_limit().unwrap_or_else(|| session::pane_limit(session::soft_fd_limit()))
+}
+
+#[cfg(test)]
+fn forced_pane_limit() -> Option<usize> {
+    PANE_LIMIT.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn forced_pane_limit() -> Option<usize> {
+    None
 }
 
 impl App {
