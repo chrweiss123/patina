@@ -8,6 +8,35 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.0.0-alpha.1] - 2026-12-27
+
+### Highlights
+
+- Persistent sessions (off by default): a background service keeps your shells and ssh connections running when Patina closes or crashes, and the next start brings back the windows, tabs and splits with what the shells printed meanwhile.
+- Shared ssh connections: a second pane to the same host reuses the connection that is already open, so it needs no second login. Your own ControlMaster settings in `~/.ssh/config` always win.
+- tmux integration: "Connect with tmux" on an ssh host pane shows the host's tmux windows as tabs and its tmux panes as panes (tmux control mode); after a lost connection, Reconnect attaches again.
+- The system policy can forbid each of the three.
+- This is an alpha version for testing: not signed with the release key and not in the package repositories. The update check offers 2.0.0 once it is released.
+
+### Added
+
+- Persistent sessions (off by default; Settings → General → Keep shells running in the background, `[general] persistent_sessions`): a background service keeps your shells and ssh connections running when Patina closes or crashes. The next start brings back the windows, tabs and splits, with the output the shells printed in the meantime (up to 4 MiB per shell); host panes come back connected. Closing the last window asks "Keep running / End all"; SIGTERM and SIGHUP keep the shells. The service ends with your login, when no shells are left, or when the runtime folder goes away. See `docs/persistent-sessions.md`.
+- Shared ssh connections: a second pane to the same host and user reuses the ssh connection that is already open (OpenSSH ControlMaster, sockets in the private folder `$XDG_RUNTIME_DIR/patina/ssh`), so it needs no second login. On by default; an unused connection stays open 5 minutes after the last pane (30 s to 1 h, Settings → Hosts & Broadcast), and host patterns can be excluded. Your own `ControlMaster`/`ControlPath`/`ControlPersist` settings in `~/.ssh/config`, `/etc/ssh/ssh_config` or an included file always win: Patina then adds nothing. Teleport panes and tunnels never share. See `docs/ssh-sharing.md`.
+- A "shared connection" pill in the pane header; "Disconnect shared connection" in the context menu and the command palette ends the connection and every pane over it (it asks first while other panes still use it). Reconnect after a network warning stops the shared connection first.
+- tmux integration: "Connect with tmux" (command palette) on an ssh host pane attaches to the tmux session `patina` on that host in tmux control mode: tmux windows become tabs, tmux panes become panes, and splitting a pane (shortcut, context menu or palette) makes tmux panes; "New tmux window" opens a tmux window. The layout follows tmux, also after `tmux` commands typed in a pane. Closing a tmux pane or tab, "Detach from tmux" and quitting detach; Reconnect (R, or "Reconnect tmux") attaches again and fills the same panes, and the session keeps running on the host. Live hosts, paste confirmation, broadcast and evidence logs work in tmux panes as in any host pane. Needs tmux 3.2 or newer on the host and a key, an agent or a shared ssh connection (no password prompts); without tmux Patina shows a notice. tmux tabs are not saved with the session or in layouts. See `docs/tmux.md`.
+
+### Changed
+
+- Pre-releases: besides release candidates (`X.Y.Z-rc.N`) there are now alpha (`X.Y.Z-alpha.N`) and beta (`X.Y.Z-beta.N`) versions, in the order alpha < beta < rc < release. Their packages carry `X.Y.Z~alpha.N` (deb, rpm) and `X.Y.Zalpha.N` (Arch), so the release replaces them; an installed alpha or beta is offered its release by the update check.
+
+### Security
+
+- Persistent sessions: the service runs as you and opens no network connection. Its socket `$XDG_RUNTIME_DIR/patina/sessions.sock` (folder 700, socket 600, never in `/tmp`) serves only your own user, checked on every connection. The kept output and the layout stay in the service's memory, never on disk, and replayed output never answers terminal queries or triggers rules. Like tmux or screen, any program running as you can attach to kept shells: that is why the feature is off by default.
+- Shared ssh connections: Patina only adds its options when no ssh configuration file mentions `ControlMaster`, `ControlPath` or `ControlPersist`, so your own setup wins; it only reads these files and never writes them. The sockets live in a folder only you can open. While a shared connection is open, programs running as you can use it without logging in (as with ssh-agent); it ends after the keep time (at most 1 hour), at "Disconnect shared connection" and at logout.
+- tmux integration: nothing is installed or changed on the host. The remote command is fixed text that only runs a tmux already installed there and creates or attaches only the session `patina`; typed and pasted text reaches tmux hex-encoded, never as tmux commands. Everything read from tmux is bounded and its parsers are fuzzed.
+- System policy: `[sessions] persistent = false`, `[ssh] connection_sharing = false` and `[tmux] enabled = false` forbid the three new features. User settings cannot override them, and a policy file Patina cannot read forbids all three. With persistent sessions forbidden the setting is shown off and locked, and a running service ends with its shells.
+- An alpha or beta, like a release candidate, is never signed with the release key or put into the package repositories or the AUR; an installed one is offered only plain releases, checked exactly as before.
+
 ## [1.0.0] - 2026-12-26
 
 ### Highlights
@@ -766,3 +795,5 @@ First public release.
 - Clipboard access by programs (OSC 52) is disabled.
 - Window titles set by programs are taken as plain text and shortened.
 - Pasted text is stripped of escape characters in bracketed paste mode.
+
+[2.0.0-alpha.1]: https://github.com/chrweiss123/patina/compare/v1.0.0...v2.0.0-alpha.1

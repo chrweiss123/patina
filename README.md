@@ -171,6 +171,12 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Live hosts](docs/live-hosts.md)
 - **SSH tunnels:** local, SOCKS and remote forwards with jump hosts, started
   with one click and never by themselves – [SSH tunnels](docs/tunnels.md)
+- **Persistent sessions** (2.0 alpha): shells keep running when Patina closes
+  – [Persistent sessions](docs/persistent-sessions.md)
+- **Shared ssh connections** (2.0 alpha): one login per host for all its panes
+  – [Shared ssh connections](docs/ssh-sharing.md)
+- **tmux integration** (2.0 alpha): tmux windows on an SSH host as tabs, its
+  panes as panes – [tmux](docs/tmux.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
   `user@host` highlighted – [Command blocks](docs/command-blocks.md),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)
