@@ -184,6 +184,91 @@ pub fn verdict(base: &Mem, last: &Mem, cap_mib: u64, noise_mib: u64) -> Result<(
     }
 }
 
+/// How the heap and stacks moved over a long run (the soak test): the least squares slope and
+/// the medians of the first and the last quarter of the samples.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trend {
+    pub slope_mib_per_hour: f64,
+    pub first_quarter_mib: f64,
+    pub last_quarter_mib: f64,
+}
+
+/// The trend of `samples` (minute, heap and stacks in KiB); `None` with fewer than two.
+pub fn trend(samples: &[(f64, u64)]) -> Option<Trend> {
+    if samples.len() < 2 {
+        return None;
+    }
+    let n = samples.len() as f64;
+    let points: Vec<(f64, f64)> = samples
+        .iter()
+        .map(|&(minute, kib)| (minute / 60.0, kib as f64 / MIB as f64))
+        .collect();
+    let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
+    let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
+    let spread: f64 = points.iter().map(|p| (p.0 - mean_x).powi(2)).sum();
+    let slope = if spread > 0.0 {
+        points
+            .iter()
+            .map(|p| (p.0 - mean_x) * (p.1 - mean_y))
+            .sum::<f64>()
+            / spread
+    } else {
+        0.0
+    };
+    let quarter = samples.len().div_ceil(4);
+    let values: Vec<f64> = points.iter().map(|p| p.1).collect();
+    Some(Trend {
+        slope_mib_per_hour: slope,
+        first_quarter_mib: median(&values[..quarter]),
+        last_quarter_mib: median(&values[values.len() - quarter..]),
+    })
+}
+
+fn median(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 0 {
+        (sorted[mid - 1] + sorted[mid]) / 2.0
+    } else {
+        sorted[mid]
+    }
+}
+
+/// The soak rule on top of `verdict`: a steady climb fails (a slope above 3 MiB per hour AND
+/// the last quarter more than 8 MiB above the first: a step that settles is no leak), and so
+/// do files, threads or child processes at the end (second of each pair) more than two above
+/// the first measured.
+pub fn soak_verdict(
+    trend: &Trend,
+    fds: (u64, u64),
+    threads: (u64, u64),
+    children: (u64, u64),
+) -> Result<(), String> {
+    let mut problems = Vec::new();
+    let climb = trend.last_quarter_mib - trend.first_quarter_mib;
+    if trend.slope_mib_per_hour > 3.0 && climb > 8.0 {
+        problems.push(format!(
+            "heap and stacks climb by {:.1} MiB per hour ({:.0} -> {:.0} MiB from the first to the last quarter)",
+            trend.slope_mib_per_hour, trend.first_quarter_mib, trend.last_quarter_mib
+        ));
+    }
+    for (what, (first, last)) in [
+        ("open files", fds),
+        ("threads", threads),
+        ("child processes", children),
+    ] {
+        if last > first + 2 {
+            problems.push(format!("{what}: {first} -> {last} over the soak"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +425,68 @@ mod tests {
         assert!(verdict(&base, &last, 1200, 0)
             .unwrap_err()
             .contains("above the cap"));
+    }
+
+    #[test]
+    fn a_flat_series_has_no_trend() {
+        let samples: Vec<(f64, u64)> = (0..60).map(|minute| (minute as f64, 300 * MIB)).collect();
+        let trend = trend(&samples).unwrap();
+        assert!(trend.slope_mib_per_hour.abs() < 1e-9);
+        assert_eq!(trend.first_quarter_mib, 300.0);
+        assert_eq!(trend.last_quarter_mib, 300.0);
+        assert!(soak_verdict(&trend, (20, 20), (10, 10), (1, 1)).is_ok());
+        assert_eq!(super::trend(&samples[..1]), None);
+    }
+
+    #[test]
+    fn a_steady_climb_fails_and_a_settled_step_does_not() {
+        // 6 MiB per hour over three hours: 18 MiB more at the end.
+        let climb: Vec<(f64, u64)> = (0..180)
+            .map(|minute| (minute as f64, 300 * MIB + minute * MIB / 10))
+            .collect();
+        let trend = trend(&climb).unwrap();
+        assert!((trend.slope_mib_per_hour - 6.0).abs() < 0.01, "{trend:?}");
+        let error = soak_verdict(&trend, (20, 20), (10, 10), (1, 1)).unwrap_err();
+        assert!(error.contains("per hour"), "{error}");
+        // One step of 30 MiB early on (minute 20), flat afterwards: the slope is above 3 MiB
+        // per hour, but the last quarter is no higher than the first (a step that settles).
+        let step: Vec<(f64, u64)> = (0..180)
+            .map(|minute| (minute as f64, if minute < 20 { 300 } else { 330 } * MIB))
+            .collect();
+        let trend = super::trend(&step).unwrap();
+        assert!(trend.slope_mib_per_hour > 3.0, "{trend:?}");
+        assert_eq!(trend.first_quarter_mib, trend.last_quarter_mib);
+        assert!(
+            soak_verdict(&trend, (20, 20), (10, 10), (1, 1)).is_ok(),
+            "{trend:?}"
+        );
+        // A late step of 30 MiB (minute 150) is above 8 MiB between the quarters, but its slope
+        // over three hours stays above 3 MiB per hour too: it fails (it did not settle in time).
+        let late: Vec<(f64, u64)> = (0..180)
+            .map(|minute| (minute as f64, if minute < 150 { 300 } else { 330 } * MIB))
+            .collect();
+        let trend = super::trend(&late).unwrap();
+        assert!(
+            soak_verdict(&trend, (20, 20), (10, 10), (1, 1)).is_err(),
+            "{trend:?}"
+        );
+    }
+
+    #[test]
+    fn leaked_files_threads_or_children_fail_the_soak() {
+        let flat = Trend {
+            slope_mib_per_hour: 0.0,
+            first_quarter_mib: 300.0,
+            last_quarter_mib: 300.0,
+        };
+        assert!(soak_verdict(&flat, (20, 22), (10, 12), (1, 3)).is_ok());
+        for (fds, threads, children, what) in [
+            ((20, 23), (10, 10), (1, 1), "open files"),
+            ((20, 20), (10, 13), (1, 1), "threads"),
+            ((20, 20), (10, 10), (1, 4), "child processes"),
+        ] {
+            let error = soak_verdict(&flat, fds, threads, children).unwrap_err();
+            assert!(error.contains(what), "{error}");
+        }
     }
 }
