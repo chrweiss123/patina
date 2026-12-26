@@ -63,7 +63,9 @@ are listed in the overview as fixed keys.
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
-their normal terminal encoding. Shift+F10 never reaches programs; if one needs
+their normal terminal encoding. Programs that use the kitty keyboard protocol
+(Neovim, Helix, fish 4 and others ask for it) get their keys in that encoding;
+Patina's shortcuts still go to Patina, as everywhere. Shift+F10 never reaches programs; if one needs
 it (mc), move the context menu to another key or remove its shortcut in the
 settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
 `context_menu = ""` in `[keys]`. The same works for every shortcut.

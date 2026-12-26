@@ -767,4 +767,35 @@ mod tests {
         assert_eq!(before.len(), after.len());
         assert_ne!(before, after, "the text left no pixels");
     }
+
+    /// With ligatures on, `=>` and `==` of the bundled font are drawn as one symbol; text
+    /// without such pairs looks the same either way. (A pair with a line break opportunity
+    /// inside, such as `->` or `!=`, is shaped as two words by the text engine and stays two
+    /// characters.)
+    #[test]
+    fn ligatures_change_only_letter_pairs_the_font_joins() {
+        let shell = crate::test_env::shell();
+        let (mut app, _events) = App::with_events(Some(shell), settings());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !app.focused().session.visible_text().contains('$') && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let mut painter = draw::Painter::new(WINDOW);
+        let mut both = |app: &mut App, text: &str| {
+            crate::blocks::tests::feed_session(&app.focused().session, text);
+            let mut frames = Vec::new();
+            for ligatures in [false, true] {
+                app.settings.appearance.ligatures = ligatures;
+                app.focused().cache.clear();
+                frames.push(painter.raster(app));
+            }
+            frames
+        };
+        let plain = both(&mut app, "\x1b[12;4Ha b c");
+        assert_eq!(plain[0], plain[1], "no pair to join: the same pixels");
+        let joined = both(&mut app, "\x1b[14;4Ha => b == c");
+        assert_eq!(joined[0].len(), joined[1].len());
+        assert_ne!(joined[0], joined[1], "=> and == are drawn as ligatures");
+    }
 }

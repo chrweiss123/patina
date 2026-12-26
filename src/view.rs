@@ -164,6 +164,69 @@ fn measure_font(font: Font, font_size: f32) -> Option<CellMetrics> {
     })
 }
 
+/// Most glyph widths remembered for [`fit_scale`]; the store starts again when it is full.
+const MAX_FITTED: usize = 4096;
+
+/// Widths of characters drawn on their own, per font (with weight and style) and size.
+#[derive(Default)]
+struct Fitted {
+    widths: std::collections::HashMap<(Font, u32), std::collections::HashMap<String, f32>>,
+    count: usize,
+}
+
+/// How much a character drawn on its own (a wide character, a glyph of a fallback font) is
+/// shrunk so that it stays inside its cells, `span` pixels wide: `span / width`, never above 1
+/// (nothing is drawn larger). Color emoji are wider than two cells of most fonts.
+fn fit_scale(text: &str, font: Font, size: f32, span: f32) -> f32 {
+    static FITTED: std::sync::Mutex<Option<Fitted>> = std::sync::Mutex::new(None);
+    let key = (font, size.to_bits());
+    let known = FITTED.lock().ok().and_then(|fitted| {
+        fitted
+            .as_ref()?
+            .widths
+            .get(&key)
+            .and_then(|widths| widths.get(text).copied())
+    });
+    let width = known.unwrap_or_else(|| {
+        let width = text_width(text, font, size);
+        if let Ok(mut fitted) = FITTED.lock() {
+            let fitted = fitted.get_or_insert_with(Fitted::default);
+            if fitted.count >= MAX_FITTED {
+                *fitted = Fitted::default();
+            }
+            fitted
+                .widths
+                .entry(key)
+                .or_default()
+                .insert(text.to_owned(), width);
+            fitted.count += 1;
+        }
+        width
+    });
+    if width.is_finite() && width > span && span > 0.0 {
+        span / width
+    } else {
+        1.0
+    }
+}
+
+/// The width of `text` shaped with fallback fonts (as `RowPainter::draw_cell_text` draws it).
+fn text_width(text: &str, font: Font, size: f32) -> f32 {
+    load_bundled_fonts();
+    let paragraph = Paragraph::with_text(CoreText {
+        content: text,
+        bounds: Size::new(TEXT_MAX_WIDTH, f32::INFINITY),
+        size: Pixels(size),
+        line_height: LineHeight::default(),
+        font,
+        align_x: Alignment::Left,
+        align_y: Vertical::Top,
+        shaping: Shaping::Advanced,
+        wrapping: Wrapping::None,
+    });
+    paragraph.min_bounds().width
+}
+
 /// Messages from the view to the application.
 #[derive(Debug, Clone)]
 pub enum ViewEvent {
@@ -280,6 +343,8 @@ pub struct TerminalView<'a> {
     pub pane_zoom: bool,
     /// The selected command block (drawn with a verdigris bar).
     pub selected_block: Option<BlockId>,
+    /// Letter combinations are drawn as the font's ligatures (`=>`, `==`).
+    pub ligatures: bool,
 }
 
 #[derive(Default)]
@@ -649,6 +714,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.palette,
                 self.images,
                 self.dim,
+                self.ligatures,
             );
             if let Some(Ok(mut marks)) = self.bookmarks.map(std::cell::RefCell::try_borrow_mut) {
                 let rows = marks.rows_in_view(&term);
@@ -1527,6 +1593,7 @@ fn paint(
     palette: &colors::Palette,
     images: &graphics::Shared,
     dim: f32,
+    ligatures: bool,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -1568,7 +1635,7 @@ fn paint(
     );
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
-    let mut painter = RowPainter::new(metrics, default_bg);
+    let mut painter = RowPainter::new(metrics, default_bg, ligatures);
     let mut link_runs = LinkRuns::default();
     let mut image_runs = graphics::paint::Runs::default();
     for indexed in content.display_iter {
@@ -1642,7 +1709,12 @@ fn paint(
             c => {
                 let mut text = String::from(c);
                 text.extend(extra.into_iter().flatten());
-                painter.draw_text(frame, col, text, style, Shaping::Advanced);
+                let cells = if flags.contains(Flags::WIDE_CHAR) {
+                    2
+                } else {
+                    1
+                };
+                painter.draw_cell_text(frame, col, text, style, cells);
             }
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
@@ -1781,16 +1853,19 @@ struct RowPainter {
     /// (first column, count, color) of the open background run.
     background: Option<(usize, usize, Rgb)>,
     run: Option<TextRun>,
+    /// Text runs are shaped with the font's ligatures (see `flush_run`).
+    ligatures: bool,
 }
 
 impl RowPainter {
-    fn new(metrics: CellMetrics, default_bg: Rgb) -> Self {
+    fn new(metrics: CellMetrics, default_bg: Rgb, ligatures: bool) -> Self {
         Self {
             metrics,
             default_bg,
             row: -1,
             background: None,
             run: None,
+            ligatures,
         }
     }
 
@@ -1847,22 +1922,21 @@ impl RowPainter {
             let mut text = run.text;
             text.truncate(text.trim_end().len());
             if !text.is_empty() {
-                self.draw_text(frame, run.start_col, text, run.style, Shaping::Basic);
+                // Advanced shaping applies the font's ligatures (`calt`, `liga`); a run ends
+                // at every change of style, so the cursor's cell is drawn on its own.
+                let shaping = if self.ligatures {
+                    Shaping::Advanced
+                } else {
+                    Shaping::Basic
+                };
+                self.draw_text(frame, run.start_col, text, run.style, shaping);
             }
         }
     }
 
-    /// Draws text starting at a column; an open run is flushed first.
-    fn draw_text(
-        &mut self,
-        frame: &mut Frame,
-        col: usize,
-        content: String,
-        style: TextStyle,
-        shaping: Shaping,
-    ) {
-        self.flush_run(frame);
-        let font = Font {
+    /// The terminal font in the weight and style of `style`.
+    fn font(&self, style: TextStyle) -> Font {
+        Font {
             weight: if style.bold {
                 Weight::Bold
             } else {
@@ -1874,13 +1948,57 @@ impl RowPainter {
                 Style::Normal
             },
             ..self.metrics.font
-        };
+        }
+    }
+
+    /// Draws one character (with its combining marks) of `cells` cells on its own, with
+    /// fallback fonts: smaller if its glyph is wider than its cells (see [`fit_scale`]), and
+    /// then vertically centred in the line.
+    fn draw_cell_text(
+        &mut self,
+        frame: &mut Frame,
+        col: usize,
+        content: String,
+        style: TextStyle,
+        cells: u8,
+    ) {
+        let span = f32::from(cells) * self.metrics.width;
+        let scale = fit_scale(&content, self.font(style), self.metrics.font_size, span);
+        let size = self.metrics.font_size * scale;
+        self.draw_sized(frame, col, content, style, Shaping::Advanced, size);
+    }
+
+    /// Draws text starting at a column; an open run is flushed first.
+    fn draw_text(
+        &mut self,
+        frame: &mut Frame,
+        col: usize,
+        content: String,
+        style: TextStyle,
+        shaping: Shaping,
+    ) {
+        self.draw_sized(frame, col, content, style, shaping, self.metrics.font_size);
+    }
+
+    /// [`RowPainter::draw_text`] in the font size `size` (the line keeps its height, so a
+    /// smaller glyph stays centred in it).
+    fn draw_sized(
+        &mut self,
+        frame: &mut Frame,
+        col: usize,
+        content: String,
+        style: TextStyle,
+        shaping: Shaping,
+        size: f32,
+    ) {
+        self.flush_run(frame);
+        let font = self.font(style);
         frame.fill_text(Text {
             content,
             position: Point::new(col as f32 * self.metrics.width, self.y()),
             max_width: TEXT_MAX_WIDTH,
             color: to_iced(style.fg),
-            size: Pixels(self.metrics.font_size),
+            size: Pixels(size),
             line_height: LineHeight::Absolute(Pixels(self.metrics.height)),
             font,
             align_x: Alignment::Left,
@@ -2009,6 +2127,25 @@ mod tests {
         // Cursor placed on the spacer half: alacritty moves it onto the character.
         let term = crate::search::tests::term_with(3, 10, "a\u{4e2d}\x1b[1;3H");
         assert_eq!(term.renderable_content().cursor.point.column.0, 1);
+    }
+
+    #[test]
+    fn glyphs_wider_than_their_cells_are_drawn_smaller() {
+        let metrics = measure_cell(14.0);
+        let font = metrics.font;
+        // A character of the terminal font fits its cell as it is.
+        assert!(fit_scale("M", font, 14.0, metrics.width) > 0.99);
+        assert_eq!(
+            fit_scale("M", font, 14.0, 10.0 * metrics.width),
+            1.0,
+            "never larger"
+        );
+        // Three of them in one cell: a third of the size.
+        let third = fit_scale("MMM", font, 14.0, metrics.width);
+        assert!((third - 1.0 / 3.0).abs() < 0.02, "{third}");
+        // Remembered: the same answer again.
+        assert_eq!(fit_scale("MMM", font, 14.0, metrics.width), third);
+        assert_eq!(fit_scale("", font, 14.0, metrics.width), 1.0);
     }
 
     #[test]
@@ -2160,6 +2297,7 @@ mod tests {
             follow_focus: false,
             pane_zoom: false,
             selected_block: None,
+            ligatures: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2394,6 +2532,7 @@ mod tests {
             follow_focus: false,
             pane_zoom: false,
             selected_block: None,
+            ligatures: false,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2485,6 +2624,7 @@ mod tests {
             follow_focus: false,
             pane_zoom: false,
             selected_block: None,
+            ligatures: false,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

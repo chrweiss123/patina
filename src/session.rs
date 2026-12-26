@@ -49,6 +49,10 @@ pub struct TermOptions {
     pub images: graphics::PolicySetting,
     /// The characters that end a word for a double click (see `extras::Extras::separators`).
     pub word_separators: String,
+    /// Programs may switch on the kitty keyboard protocol (see `kitty_keys.rs`). Turning it
+    /// off empties the keyboard-mode stacks of running sessions: their programs get the
+    /// classic keys at once.
+    pub kitty_keyboard: bool,
 }
 
 impl Default for TermOptions {
@@ -58,6 +62,7 @@ impl Default for TermOptions {
             default_cursor_shape: CursorShape::Block,
             images: graphics::PolicySetting::default(),
             word_separators: alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS.to_owned(),
+            kitty_keyboard: true,
         }
     }
 }
@@ -75,6 +80,7 @@ impl TermOptions {
             },
             // Security: OSC 52 (clipboard access by programs) is disabled.
             osc52: Osc52::Disabled,
+            kitty_keyboard: self.kitty_keyboard,
             ..Config::default()
         }
     }
@@ -330,6 +336,9 @@ pub struct Session {
     recording: Option<recorder::Recording>,
     /// Set when the event loop has ended (`None` for an idle session, see `tap::LoopEnd`).
     loop_ended: Option<Arc<AtomicBool>>,
+    /// Tests: every byte given to `write`, also for an idle session (see `take_sent`).
+    #[cfg(test)]
+    sent: Mutex<Vec<u8>>,
 }
 
 /// The process side of a session.
@@ -453,6 +462,8 @@ impl Session {
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
         })
     }
 
@@ -480,7 +491,20 @@ impl Session {
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
             loop_ended: None,
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Tests: the bytes given to `write` since the last call.
+    #[cfg(test)]
+    pub fn take_sent(&self) -> Vec<u8> {
+        std::mem::take(
+            &mut *self
+                .sent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// Whether a process runs (or ran) in this session; `false` for an idle one.
@@ -824,8 +848,13 @@ impl Session {
     /// Sends bytes (keyboard input, paste) to the shell.
     /// Does nothing for an idle session.
     pub fn write(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
+        let bytes = bytes.into();
+        #[cfg(test)]
+        self.sent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(&bytes);
         if let Some(io) = &self.io {
-            let bytes = bytes.into();
             self.signals
                 .backlog
                 .fetch_add(bytes.len(), Ordering::AcqRel);
