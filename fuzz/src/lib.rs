@@ -85,6 +85,8 @@ mod patina {
     pub mod panedrag;
     pub mod panelayout;
     pub mod panename;
+    pub mod persist_proto;
+    pub mod persist_ring;
     pub mod picker;
     pub mod plugin;
     pub mod policy;
@@ -161,6 +163,7 @@ mod keyboard;
 mod plugin_files;
 mod readings;
 mod rule_files;
+mod sessions;
 mod stream;
 mod tunnel_files;
 
@@ -181,5 +184,6 @@ pub use plugin_files::{
 };
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
+pub use sessions::session_protocol;
 pub use stream::terminal;
 pub use tunnel_files::tunnels_toml;

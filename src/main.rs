@@ -91,6 +91,16 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
+#[allow(
+    dead_code,
+    reason = "the session service and its window side use it (steps of persistent sessions)"
+)]
+mod persist_proto;
+#[allow(
+    dead_code,
+    reason = "the session service uses it (steps of persistent sessions)"
+)]
+mod persist_ring;
 mod picker;
 mod plugin;
 mod plugin_app;
