@@ -509,6 +509,16 @@ pub fn value_allowed(value: &str) -> bool {
     !value.starts_with('-') && !value.contains(['\\', '\''])
 }
 
+/// Why `template` gives no command with `values`, in words, after [`render`] failed otherwise
+/// than with [`RenderError::Value`]: the check's problem with the placeholders that have a value
+/// (a snippet is not checked when the rule is saved), else a general reason.
+pub fn failure_reason(template: &str, values: &Values) -> String {
+    match check(template, &|name| values.0.contains_key(name)) {
+        Err(problem) => problem.message(),
+        Ok(()) => crate::i18n::tr("The command cannot be built from these values.").to_owned(),
+    }
+}
+
 /// The command for `template` with `values`: each placeholder becomes the quoted, cleaned value.
 /// The quoting context is checked again (a template from an old file, a snippet or a plugin is
 /// not trusted), and so is the length of the result.
