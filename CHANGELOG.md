@@ -12,6 +12,7 @@ nothing is fetched from the network.
 
 ### Highlights
 
+- The evidence log export view shows exactly what is exported: a ticked category is already redacted and marked in the list and the preview, never plain text; "Show original briefly" reveals the original only while it is held.
 - Polish from a visual pass in both colour schemes and both languages: the input editor, the evidence log export, the settings search and the context menu page.
 - "What's new" now also works between release candidates and from a candidate to the release.
 
@@ -21,6 +22,8 @@ nothing is fetched from the network.
 
 ### Fixed
 
+- Export & import: Import does exactly what its preview showed; if settings, snippets, layouts or host lists changed since the file was loaded so that the result would differ, nothing is imported, the preview is made again and you import once more.
+- "Copy block as evidence" of a very long output: the output is cut so the whole block fits the clipboard; before, it said "only the first 10 MB were copied" and at the same time that nothing was copied.
 - Input editor: the bracket or quote that pairs with the one at the cursor is marked in the accent colour only; before, the bold mark could spread over the rest of the word (`"ok`) and miss the closing quote.
 - Input editor: the note beside the field while it waits (password prompt, normal input) is no longer cut in half at the bottom of a one-line bar: it uses two tighter lines when they fit, otherwise one line, with the whole text in its tooltip.
 - Settings search: each hit shows the option on one line and where it is below it, so long options (German above all) no longer run into the page name.
@@ -29,6 +32,13 @@ nothing is fetched from the network.
 - Settings → Extras → Context menu: the "Pane menu" and "Command block menu" headings have room above them, and the notes under an entry line up with its label.
 - German: menu entries with "…" all have the space before it ("Hostliste öffnen …", "Snippets …", "Tab als Layout speichern …"); the settings search field says "Einstellungen suchen".
 - "What's new" after an update from one release candidate to the next shows the new candidate's entries (it showed nothing); an update from 0.13 shows those of every candidate, and the update from a candidate to 1.0.0 will show the release.
+
+### Security
+
+- Evidence log export: the list of commands to choose from showed them unredacted (e.g. `export API_TOKEN=ghp_…`) even with "Tokens and passwords" ticked; the exported file was redacted. Every text of the export view (preview, commands to choose, the log's name in the title) now comes from the export's own redaction with the categories ticked, placeholders such as `[SECRET]` or `[HOST-1]` are marked in the redaction colour, and while a newly ticked category is applied the list shows "…", never the less redacted text. A log named after its host shows `log-<time>.log` in the title when host names are ticked, as the saved file is named.
+- Evidence log export: "Show original briefly" ("Original kurz anzeigen") shows the original only while it is held (mouse until let go or left; Space/Enter until the key is let go or another key); off whenever the export opens, never saved, and it never changes what is copied or saved.
+- Paste confirmation in a broadcast: "Paste" sends only to the panes the question named; if one of them left the broadcast while the question was open, nothing is sent (as for the live host confirmation). Before, it went to whatever panes were targets at the click.
+- Snippet preview: invisible characters that are sent (zero-width spaces, direction marks) show as "�" instead of being left out, so the preview never looks cleaner than what is sent.
 
 ## [1.0.0-rc.1] - 2026-12-26
 
