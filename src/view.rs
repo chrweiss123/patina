@@ -1245,17 +1245,14 @@ impl TerminalView<'_> {
         let t = theme::tokens();
         let size = theme::dim::font_small();
         let (hint, tone) = match span.verdict() {
-            hyperlinks::Verdict::Ask(hyperlinks::Why::TextDiffers) => {
-                (Some(tr("Link text differs")), t.live_text)
-            }
-            hyperlinks::Verdict::Ask(hyperlinks::Why::IdnHost) => {
-                (Some(tr("Non-ASCII host")), t.live_text)
-            }
-            hyperlinks::Verdict::Ask(hyperlinks::Why::UserInfo) => {
-                (Some(tr("Has a user name")), t.live_text)
-            }
-            hyperlinks::Verdict::Ask(hyperlinks::Why::LongText) => {
-                (Some(tr("Link text too long")), t.live_text)
+            hyperlinks::Verdict::Ask(why) => {
+                let hint = match why {
+                    hyperlinks::Why::TextDiffers => tr("Link text differs"),
+                    hyperlinks::Why::IdnHost => tr("Non-ASCII host"),
+                    hyperlinks::Why::UserInfo => tr("Has a user name"),
+                    hyperlinks::Why::LongText => tr("Link text too long"),
+                };
+                (Some(hint), t.live_text)
             }
             _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
         };
