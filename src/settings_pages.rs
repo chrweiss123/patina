@@ -1716,7 +1716,7 @@ pub fn appearance<'a>(
     }
     font_rows.push(setting(
         tr("Ligatures").to_owned(),
-        Some(tr("Draws combinations such as -> and != as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character.").to_owned()),
+        Some(tr("Draws combinations such as => and == as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character.").to_owned()),
         switch(settings.appearance.ligatures, Change::Ligatures),
     ));
     page(vec![

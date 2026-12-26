@@ -89,7 +89,7 @@ Patina bundles no emoji or CJK font. Install them from your distribution (for
 example `fonts-noto-color-emoji` and `fonts-noto-cjk` on Debian and Ubuntu)
 and restart Patina. See [Font](fonts.md#characters-the-font-lacks).
 
-## How do I get ligatures (`->` as an arrow)?
+## How do I get ligatures (`=>` as an arrow)?
 
 Settings → Appearance → **Ligatures** (off by default). JetBrains Mono, the
 bundled font, has them; the cursor and selections still work per character.

@@ -343,7 +343,7 @@ pub struct TerminalView<'a> {
     pub pane_zoom: bool,
     /// The selected command block (drawn with a verdigris bar).
     pub selected_block: Option<BlockId>,
-    /// Letter combinations are drawn as the font's ligatures (`->`, `!=`).
+    /// Letter combinations are drawn as the font's ligatures (`=>`, `==`).
     pub ligatures: bool,
 }
 

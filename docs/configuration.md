@@ -25,7 +25,7 @@ log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_L
 scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:<file name>"
 # font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
 font_size = 14.0           # 8 to 32; also the zoom level
-ligatures = false          # true: -> != => as one symbol where the font has them (see Font)
+ligatures = false          # true: => == <= as one symbol where the font has them (see Font)
 ui_scale = 100             # interface size in percent, 70 to 200
 background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
 blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)

@@ -761,8 +761,10 @@ mod tests {
         assert_ne!(before, after, "the text left no pixels");
     }
 
-    /// With ligatures on, `->` and `!=` of the bundled font are drawn as one symbol; text
-    /// without such pairs looks the same either way.
+    /// With ligatures on, `=>` and `==` of the bundled font are drawn as one symbol; text
+    /// without such pairs looks the same either way. (A pair with a line break opportunity
+    /// inside, such as `->` or `!=`, is shaped as two words by the text engine and stays two
+    /// characters.)
     #[test]
     fn ligatures_change_only_letter_pairs_the_font_joins() {
         let shell = crate::test_env::shell();
@@ -785,8 +787,8 @@ mod tests {
         };
         let plain = both(&mut app, "\x1b[12;4Ha b c");
         assert_eq!(plain[0], plain[1], "no pair to join: the same pixels");
-        let joined = both(&mut app, "\x1b[14;4Ha -> b != c");
+        let joined = both(&mut app, "\x1b[14;4Ha => b == c");
         assert_eq!(joined[0].len(), joined[1].len());
-        assert_ne!(joined[0], joined[1], "-> and != are drawn as ligatures");
+        assert_ne!(joined[0], joined[1], "=> and == are drawn as ligatures");
     }
 }

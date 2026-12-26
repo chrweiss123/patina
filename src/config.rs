@@ -527,7 +527,7 @@ pub struct Appearance {
     pub font_family: Option<String>,
     /// Also the zoom level; clamped to `MIN_FONT_SIZE..=MAX_FONT_SIZE`.
     pub font_size: f32,
-    /// Draw letter combinations (`->`, `!=`) as one symbol where the font has them.
+    /// Draw letter combinations (`=>`, `==`) as one symbol where the font has them.
     pub ligatures: bool,
     /// Size of the interface (bars, buttons, dialogs) in percent; the terminal text
     /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.

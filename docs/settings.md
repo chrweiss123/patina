@@ -19,7 +19,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
 | Appearance         | Font size              | 14 (8 to 32)                                        |
-| Appearance         | Ligatures              | off / on (`->`, `!=` as one symbol where the font has them; see [Font](fonts.md#ligatures)) |
+| Appearance         | Ligatures              | off / on (`=>`, `==`, `<=` as one symbol where the font has them; see [Font](fonts.md#ligatures)) |
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
 | Appearance         | Background opacity     | 100 % (30 to 100 %): below 100 the terminal area is see-through, see [Transparency](colour-schemes.md#transparency) |
 | Appearance         | Blur behind the terminal | off / on (KDE Plasma on Wayland only)             |

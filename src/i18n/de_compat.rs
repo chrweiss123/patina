@@ -5,8 +5,8 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Ligatures", "Ligaturen"),
     (
-        "Draws combinations such as -> and != as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character.",
-        "Stellt Folgen wie -> und != als ein Zeichen dar, wenn die Schrift sie enthält (JetBrains Mono tut das). Cursor und Auswahl arbeiten weiterhin zeichenweise.",
+        "Draws combinations such as => and == as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character.",
+        "Stellt Folgen wie => und == als ein Zeichen dar, wenn die Schrift sie enthält (JetBrains Mono tut das). Cursor und Auswahl arbeiten weiterhin zeichenweise.",
     ),
     ("Keyboard", "Tastatur"),
     ("Kitty keyboard protocol", "Kitty-Tastaturprotokoll"),
