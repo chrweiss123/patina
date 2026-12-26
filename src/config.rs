@@ -1484,6 +1484,16 @@ impl Reader<'_> {
         }
     }
 
+    /// The notice for `count` entries of the list `name` that cannot be used (none for 0).
+    fn left_out(&mut self, name: &str, count: usize) {
+        if count > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &count.to_string())],
+            ));
+        }
+    }
+
     fn limited(&mut self, name: &str, limit: &str) {
         self.notice(
             tr("Setting '{name}' is out of range and was limited to {value}.")
@@ -2117,12 +2127,7 @@ impl Reader<'_> {
                 _ => unusable += 1,
             }
         }
-        if unusable > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unusable.to_string())],
-            ));
-        }
+        self.left_out(name, unusable);
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
     }
@@ -2167,12 +2172,7 @@ impl Reader<'_> {
             .iter()
             .filter(|id| Category::from_id(id).is_none())
             .count();
-        if unknown > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unknown.to_string())],
-            ));
-        }
+        self.left_out(name, unknown);
         Category::ALL
             .into_iter()
             .filter(|category| ids.contains(&category.id()))
@@ -2196,12 +2196,7 @@ impl Reader<'_> {
                 unusable += 1;
             }
         }
-        if unusable > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unusable.to_string())],
-            ));
-        }
+        self.left_out(name, unusable);
         self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
         patterns
     }
