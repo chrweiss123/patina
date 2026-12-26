@@ -303,7 +303,13 @@ fn the_entry_has_patinas_extensions_and_leaves_out_what_patina_lacks() {
         .find(|line| !line.starts_with('#') && !line.trim().is_empty())
         .unwrap_or_default();
     assert!(first.starts_with("patina|"), "{first}");
-    assert!(!SOURCE.contains("use="), "self-contained");
+    assert!(
+        !SOURCE
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .any(|line| line.contains("use=")),
+        "self-contained"
+    );
     for name in ["Tc", "am", "bce", "xenl", "ccc"] {
         assert!(has(name), "{name} is missing");
     }

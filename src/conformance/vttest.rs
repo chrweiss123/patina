@@ -51,6 +51,9 @@ const MENUS: &[&[&str]] = &[
 /// The most screens one menu path may show before it returns to a menu.
 const MAX_STEPS: usize = 80;
 
+/// How long a blank screen may stay before it counts as a screen of its own.
+const BLANK_WAIT: Duration = Duration::from_secs(8);
+
 /// The size of both terminals, and vttest's geometry argument for it.
 const COLUMNS: usize = 80;
 const LINES: usize = 24;
@@ -283,7 +286,13 @@ fn drive(screen: &mut impl Screen, path: &[&str]) -> Result<Vec<Vec<String>>, St
     }
     let mut steps = Vec::new();
     loop {
-        let now = normalise(&screen.settled()?);
+        let mut now = normalise(&screen.settled()?);
+        // A blank screen is vttest pausing (after RIS it sleeps before it asks for Return):
+        // a Return now would be taken early on one side and late on the other.
+        let paused = Instant::now();
+        while now.iter().all(String::is_empty) && paused.elapsed() < BLANK_WAIT {
+            now = normalise(&screen.settled()?);
+        }
         let back = at_menu(&now);
         steps.push(now);
         if back {
