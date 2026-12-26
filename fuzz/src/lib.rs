@@ -134,6 +134,8 @@ mod patina {
     pub mod ticker;
     pub mod tip;
     pub mod titlebar;
+    pub mod tmux_cm;
+    pub mod tmux_layout;
     pub mod toast;
     pub mod transfer;
     pub mod tunnel_list;
@@ -162,6 +164,7 @@ mod plugin_files;
 mod readings;
 mod rule_files;
 mod stream;
+mod tmux;
 mod tunnel_files;
 
 pub use blocks_marks::blocks;
@@ -182,4 +185,5 @@ pub use plugin_files::{
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use stream::terminal;
+pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
