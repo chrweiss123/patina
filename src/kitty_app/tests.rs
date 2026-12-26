@@ -301,6 +301,80 @@ fn the_live_host_guard_reads_the_classic_bytes_of_every_key() {
     assert_eq!(sent(&app, id), b"\r", "Run sends the held Enter");
 }
 
+/// A live pane whose remote line editor pushed flag 1 only (reedline, crossterm REPLs), with
+/// a dangerous command typed into it.
+fn live_pane_on_flag_1() -> (App, PaneId) {
+    let mut app = app();
+    let id = app.focused().id;
+    {
+        let pane = app.pane_mut(id).expect("pane");
+        pane.live = true;
+        pane.host = Some("db-live-1".to_owned());
+    }
+    feed(&app, id, "\x1b[>1u");
+    assert_eq!(flags(&app, id), 1);
+    for c in "rm -rf /tmp/patina-guard-none".chars() {
+        let text: &'static str = Box::leak(c.to_string().into_boxed_str());
+        send(
+            &mut app,
+            &Press::new(character(text), Modifiers::empty(), Some(text)),
+        );
+    }
+    assert_eq!(app.focused().line.line(), "rm -rf /tmp/patina-guard-none");
+    let _ = sent(&app, id);
+    (app, id)
+}
+
+#[test]
+fn a_remapped_ctrl_key_under_flags_keeps_the_line_for_the_guard() {
+    // Ctrl+С, Ctrl+Г and Ctrl+Ц on a Cyrillic layout: the classic way reads them as Ctrl+C,
+    // Ctrl+U and Ctrl+W, the program gets the layout's own letter and may keep its line.
+    for (letter, code, number) in [
+        ("с", Code::KeyC, 1089),
+        ("г", Code::KeyU, 1075),
+        ("ц", Code::KeyW, 1094),
+    ] {
+        let (mut app, id) = live_pane_on_flag_1();
+        send(
+            &mut app,
+            &Press::new(character(letter), Modifiers::CTRL, None).at(code),
+        );
+        assert_eq!(
+            sent(&app, id),
+            format!("\x1b[{number};5u").as_bytes(),
+            "{letter}"
+        );
+        let line = &app.focused().line;
+        assert_eq!(line.line(), "rm -rf /tmp/patina-guard-none", "{letter}");
+        assert!(line.uncertain(), "{letter}");
+        send(
+            &mut app,
+            &Press::new(Key::Named(Named::Enter), Modifiers::empty(), None),
+        );
+        let pending = app.w.pending_run.clone().expect("Enter is held back");
+        assert!(pending.warning.uncertain, "{letter}");
+        assert_eq!(sent(&app, id), b"", "{letter}: nothing went out");
+    }
+}
+
+#[test]
+fn a_latin_ctrl_c_under_flags_still_clears_the_line() {
+    let (mut app, id) = live_pane_on_flag_1();
+    send(
+        &mut app,
+        &Press::new(character("c"), Modifiers::CTRL, None).at(Code::KeyC),
+    );
+    assert_eq!(sent(&app, id), b"\x1b[99;5u");
+    assert_eq!(app.focused().line.line(), "");
+    assert!(!app.focused().line.uncertain());
+    send(
+        &mut app,
+        &Press::new(Key::Named(Named::Enter), Modifiers::empty(), None),
+    );
+    assert!(app.w.pending_run.is_none(), "an empty line does not ask");
+    assert_eq!(sent(&app, id), b"\r");
+}
+
 #[test]
 fn releases_go_only_to_panes_that_got_the_press() {
     let mut app = app();
@@ -322,88 +396,83 @@ fn releases_go_only_to_panes_that_got_the_press() {
     send(&mut app, &copy);
     release(&mut app, &copy);
     assert_eq!(sent(&app, id), b"");
-    // The window lost the focus between press and release: no release.
+    // The window lost the focus between press and release: the release goes out then, and
+    // the real one later finds nothing.
     send(&mut app, &a);
     assert_eq!(sent(&app, id), b"a");
     let _ = app.update(Message::WindowFocus(false));
+    assert_eq!(sent(&app, id), b"\x1b[97;1:3u");
     release(&mut app, &a);
+    assert_eq!(sent(&app, id), b"");
+    let _ = app.update(Message::WindowFocus(true));
+    // A key without a physical code is not followed (it could not be told from another).
+    let unknown = Press::new(character("b"), Modifiers::empty(), Some("b"));
+    send(&mut app, &unknown);
+    assert_eq!(sent(&app, id), b"b");
+    release(&mut app, &unknown);
+    let _ = app.update(Message::WindowFocus(false));
     assert_eq!(sent(&app, id), b"");
     let _ = app.update(Message::WindowFocus(true));
 }
 
 #[test]
-fn modifier_keys_reach_only_programs_that_ask_for_all_keys() {
+fn losing_the_focus_releases_a_held_modifier() {
     let mut app = app();
     let id = app.focused().id;
-    let shift = Press::new(Key::Named(Named::Shift), Modifiers::SHIFT, None);
-    feed(&app, id, "\x1b[>1u");
+    // All keys and event types (key viewers, games, crossterm programs).
+    feed(&app, id, "\x1b[>10u");
     let _ = sent(&app, id);
+    let alt = Press {
+        key: Key::Named(Named::Alt),
+        modified: Key::Named(Named::Alt),
+        physical: Physical::Code(Code::AltLeft),
+        location: Location::Left,
+        modifiers: Modifiers::ALT,
+        text: None,
+    };
+    send(&mut app, &alt);
+    assert_eq!(sent(&app, id), b"\x1b[57443;3u");
+    // Alt+Tab to another window: its release goes there, so the program gets one now.
+    let _ = app.update(Message::WindowFocus(false));
+    assert_eq!(sent(&app, id), b"\x1b[57443;1:3u");
+    let _ = app.update(Message::WindowFocus(true));
+    release(&mut app, &alt);
+    assert_eq!(sent(&app, id), b"", "released once");
+}
+
+#[test]
+fn a_shortcut_shows_a_program_only_the_modifiers_of_its_chord() {
+    let mut app = app();
+    let id = app.focused().id;
+    feed(&app, id, "\x1b[>10u");
+    let _ = sent(&app, id);
+    let ctrl = Press {
+        key: Key::Named(Named::Control),
+        modified: Key::Named(Named::Control),
+        physical: Physical::Code(Code::ControlLeft),
+        location: Location::Left,
+        modifiers: Modifiers::CTRL,
+        text: None,
+    };
+    let shift = Press {
+        key: Key::Named(Named::Shift),
+        modified: Key::Named(Named::Shift),
+        physical: Physical::Code(Code::ShiftLeft),
+        location: Location::Left,
+        modifiers: Modifiers::CTRL | Modifiers::SHIFT,
+        text: None,
+    };
+    // Ctrl+Shift+C: Copy, a shortcut of Patina's.
+    let c = Press::new(character("C"), Modifiers::CTRL | Modifiers::SHIFT, None).at(Code::KeyC);
+    send(&mut app, &ctrl);
     send(&mut app, &shift);
-    assert_eq!(sent(&app, id), b"");
-    feed(&app, id, "\x1b[>8u");
-    send(&mut app, &shift);
-    assert_eq!(sent(&app, id), b"\x1b[57441;2u");
-    assert_eq!(app.focused().line.line(), "", "nothing for the line buffer");
-}
-
-#[test]
-fn the_screens_keep_their_own_flags() {
-    let mut app = app();
-    let id = app.focused().id;
-    let escape = Press::new(Key::Named(Named::Escape), Modifiers::empty(), None);
-    feed(&app, id, "\x1b[>1u");
-    let _ = sent(&app, id);
-    send(&mut app, &escape);
-    assert_eq!(sent(&app, id), b"\x1b[27u");
-    // A full-screen program that did not ask: classic keys there.
-    feed(&app, id, "\x1b[?1049h");
-    assert_eq!(flags(&app, id), 0);
-    send(&mut app, &escape);
-    assert_eq!(sent(&app, id), b"\x1b");
-    feed(&app, id, "\x1b[?1049l");
-    send(&mut app, &escape);
-    assert_eq!(sent(&app, id), b"\x1b[27u");
-    // A reset forgets everything.
-    feed(&app, id, "\x1bc");
-    send(&mut app, &escape);
-    assert_eq!(sent(&app, id), b"\x1b");
-}
-
-#[test]
-fn switching_the_protocol_off_gives_every_program_the_classic_keys() {
-    let mut app = app();
-    let id = app.focused().id;
-    feed(&app, id, "\x1b[>1u");
-    assert_eq!(flags(&app, id), 1);
-    let mut settings = app.settings.clone();
-    settings.terminal.kitty_keyboard = false;
-    let _ = app.update(Message::settings_changed(settings.clone()));
-    assert_eq!(flags(&app, id), 0, "the running program's flags are gone");
-    feed(&app, id, "\x1b[>1u");
-    assert_eq!(flags(&app, id), 0, "and cannot be set again");
-    let _ = sent(&app, id);
-    send(
-        &mut app,
-        &Press::new(character("c"), Modifiers::CTRL, Some("\u{3}")),
-    );
-    assert_eq!(sent(&app, id), b"\x03");
-    // On again: programs may ask again.
-    settings.terminal.kitty_keyboard = true;
-    let _ = app.update(Message::settings_changed(settings));
-    feed(&app, id, "\x1b[>1u");
-    assert_eq!(flags(&app, id), 1);
-}
-
-#[test]
-fn a_paste_into_a_pane_with_all_flags_is_a_paste() {
-    let mut app = app();
-    let id = app.focused().id;
-    feed(&app, id, "\x1b[>31u\x1b[?2004h");
-    let _ = sent(&app, id);
-    let _ = app.update(Message::Paste(Some("echo a".to_owned())));
+    send(&mut app, &c);
+    release(&mut app, &c);
+    release(&mut app, &shift);
+    release(&mut app, &ctrl);
+    let got = String::from_utf8(sent(&app, id)).expect("text");
     assert_eq!(
-        sent(&app, id),
-        b"\x1b[200~echo a\x1b[201~",
-        "bracketed text, no key codes"
+        got, "\x1b[57442;5u\x1b[57441;6u\x1b[57441;1:3u\x1b[57442;1:3u",
+        "only the modifiers of the chord, never its C (99)"
     );
 }

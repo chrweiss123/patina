@@ -547,6 +547,12 @@ impl LineBuffer {
         self.uncertain
     }
 
+    /// The shell may have changed the line in a way the buffer cannot follow: the line becomes
+    /// uncertain and keeps the known text (so a check still sees it).
+    pub fn mark_uncertain(&mut self) {
+        self.uncertain = true;
+    }
+
     /// Forgets the line, e.g. when a new prompt is known to start.
     pub fn reset(&mut self) {
         let paste = self.paste;

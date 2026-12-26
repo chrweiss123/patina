@@ -13,15 +13,17 @@ Settings → Appearance → Ligatures (off by default; `ligatures = true` under
 one symbol where the font has them (JetBrains Mono does, DejaVu Sans Mono does
 not). Pairs that contain a place where a line may break, such as `->`, `!=` and
 `||`, stay two characters: the text engine shapes them as two words. Each character keeps its cell: the cursor, selections and search still
-work per character, and a pair under the block cursor is drawn as two
-characters.
+work per character, and a pair the cursor stands on is always drawn as two
+characters, whatever the cursor's shape and while it blinks.
 
 ## Characters the font lacks
 
 A character the terminal font does not have (emoji, Chinese, Japanese, Korean,
 many symbols) is taken from another installed font. Patina bundles no emoji or
 CJK font (they are large); install them from your distribution if such
-characters show as empty boxes:
+characters show as empty boxes. Emoji come from a colour emoji font where one
+is installed (Noto Color Emoji, Twemoji or JoyPixels, in this order), also when
+another font has a plain version of them:
 
 | Distribution          | Packages                                                |
 |-----------------------|---------------------------------------------------------|

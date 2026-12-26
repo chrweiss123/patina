@@ -164,8 +164,13 @@ fn measure_font(font: Font, font_size: f32) -> Option<CellMetrics> {
     })
 }
 
-/// Most glyph widths remembered for [`fit_scale`]; the store starts again when it is full.
-const MAX_FITTED: usize = 4096;
+/// Most glyph widths remembered for [`fit_scale`]. A full store starts again only between
+/// frames (see [`fitted_frame_start`]), never in the middle of one.
+const MAX_FITTED: usize = 16384;
+
+/// Longest cell text (in bytes) whose glyph is fitted: a character with a long tail of
+/// combining marks is drawn as it is, and not remembered.
+const MAX_FITTED_TEXT: usize = 32;
 
 /// Widths of characters drawn on their own, per font (with weight and style) and size.
 #[derive(Default)]
@@ -174,32 +179,65 @@ struct Fitted {
     count: usize,
 }
 
+impl Fitted {
+    fn get(&self, key: (Font, u32), text: &str) -> Option<f32> {
+        self.widths
+            .get(&key)
+            .and_then(|widths| widths.get(text).copied())
+    }
+
+    /// Keeps a width, unless the store is full: then it is measured again until the next
+    /// frame starts (and empties the store).
+    fn insert(&mut self, key: (Font, u32), text: &str, width: f32) {
+        if self.count >= MAX_FITTED {
+            return;
+        }
+        self.widths
+            .entry(key)
+            .or_default()
+            .insert(text.to_owned(), width);
+        self.count += 1;
+    }
+
+    /// A frame starts: a full store starts again.
+    fn frame_start(&mut self) {
+        if self.count >= MAX_FITTED {
+            *self = Self::default();
+        }
+    }
+}
+
+/// The glyph widths of [`fit_scale`], shared by all panes.
+static FITTED: std::sync::Mutex<Option<Fitted>> = std::sync::Mutex::new(None);
+
+/// A pane's frame starts to be painted: a full store of glyph widths starts again here, so
+/// a screen with more distinct glyphs than it holds is not measured anew in every frame.
+fn fitted_frame_start() {
+    if let Ok(mut fitted) = FITTED.lock() {
+        if let Some(fitted) = fitted.as_mut() {
+            fitted.frame_start();
+        }
+    }
+}
+
 /// How much a character drawn on its own (a wide character, a glyph of a fallback font) is
 /// shrunk so that it stays inside its cells, `span` pixels wide: `span / width`, never above 1
 /// (nothing is drawn larger). Color emoji are wider than two cells of most fonts.
 fn fit_scale(text: &str, font: Font, size: f32, span: f32) -> f32 {
-    static FITTED: std::sync::Mutex<Option<Fitted>> = std::sync::Mutex::new(None);
+    if text.len() > MAX_FITTED_TEXT {
+        return 1.0;
+    }
     let key = (font, size.to_bits());
-    let known = FITTED.lock().ok().and_then(|fitted| {
-        fitted
-            .as_ref()?
-            .widths
-            .get(&key)
-            .and_then(|widths| widths.get(text).copied())
-    });
+    let known = FITTED
+        .lock()
+        .ok()
+        .and_then(|fitted| fitted.as_ref()?.get(key, text));
     let width = known.unwrap_or_else(|| {
         let width = text_width(text, font, size);
         if let Ok(mut fitted) = FITTED.lock() {
-            let fitted = fitted.get_or_insert_with(Fitted::default);
-            if fitted.count >= MAX_FITTED {
-                *fitted = Fitted::default();
-            }
             fitted
-                .widths
-                .entry(key)
-                .or_default()
-                .insert(text.to_owned(), width);
-            fitted.count += 1;
+                .get_or_insert_with(Fitted::default)
+                .insert(key, text, width);
         }
         width
     });
@@ -225,6 +263,46 @@ fn text_width(text: &str, font: Font, size: f32) -> f32 {
         wrapping: Wrapping::None,
     });
     paragraph.min_bounds().width
+}
+
+/// Colour emoji fonts, the most wanted first.
+const COLOUR_EMOJI_FAMILIES: [&str; 3] = ["Noto Color Emoji", "Twemoji", "JoyPixels"];
+
+/// The first installed colour emoji font (looked up once).
+fn colour_emoji_font() -> Option<Font> {
+    static FONT: std::sync::OnceLock<Option<Font>> = std::sync::OnceLock::new();
+    *FONT.get_or_init(|| {
+        COLOUR_EMOJI_FAMILIES
+            .into_iter()
+            .find(|name| family_installed(name))
+            .map(Font::with_name)
+    })
+}
+
+/// Whether the text of a cell `cells` wide is an emoji in its colourful form: a wide character
+/// of the emoji blocks (wide there means emoji presentation), or anything with the emoji
+/// variation selector (U+FE0F).
+fn emoji_presentation(text: &str, cells: u8) -> bool {
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    text.contains('\u{fe0f}')
+        || (cells == 2
+            && matches!(
+                u32::from(first),
+                0x231A..=0x23FF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x1F000..=0x1FAFF
+            ))
+}
+
+/// The font for an emoji drawn on its own: an installed colour emoji font, so the text
+/// engine does not take a monochrome face that has the character too (it tries DejaVu Sans
+/// before Noto Color Emoji). `None`: the terminal font with its fallbacks, as for any text.
+pub(crate) fn emoji_font(text: &str, cells: u8) -> Option<Font> {
+    if emoji_presentation(text, cells) {
+        colour_emoji_font()
+    } else {
+        None
+    }
 }
 
 /// Messages from the view to the application.
@@ -1611,6 +1689,11 @@ fn paint(
     // In the "off" phase of blinking the focused pane shows no cursor at all.
     let blink_hidden = focused && !cursor_visible;
     let block_cursor = focused && !blink_hidden && cursor.shape == CursorShape::Block;
+    // With ligatures, the cursor's cell is always drawn on its own: a pair it stands on is two
+    // characters whatever the cursor's shape, focus or blink phase (it does not flip).
+    let split_at_cursor =
+        ligatures && cursor_on_screen(cursor_row, cursor_col, term.screen_lines(), term.columns());
+    fitted_frame_start();
 
     let base = if excluded {
         theme::tokens().pane_excluded
@@ -1703,6 +1786,11 @@ fn paint(
             italic: flags.contains(Flags::ITALIC),
         };
         let extra = cell.zerowidth();
+        let at_cursor =
+            split_at_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col);
+        if at_cursor {
+            painter.flush_run(frame);
+        }
         match cell.c {
             ' ' | '\0' => painter.push_space(),
             c if c.is_ascii_graphic() && extra.is_none() => painter.push_char(frame, col, c, style),
@@ -1717,6 +1805,9 @@ fn paint(
                 };
                 painter.draw_cell_text(frame, col, text, style, cells);
             }
+        }
+        if at_cursor {
+            painter.flush_run(frame);
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
             painter.line(frame, col, metrics.height - LINE_THICKNESS - 1.0, fg);
@@ -1924,7 +2015,7 @@ impl RowPainter {
             text.truncate(text.trim_end().len());
             if !text.is_empty() {
                 // Advanced shaping applies the font's ligatures (`calt`, `liga`); a run ends
-                // at every change of style, so the cursor's cell is drawn on its own.
+                // at every change of style, and `paint` ends one around the cursor's cell.
                 let shaping = if self.ligatures {
                     Shaping::Advanced
                 } else {
@@ -1964,9 +2055,10 @@ impl RowPainter {
         cells: u8,
     ) {
         let span = f32::from(cells) * self.metrics.width;
-        let scale = fit_scale(&content, self.font(style), self.metrics.font_size, span);
+        let font = emoji_font(&content, cells).unwrap_or_else(|| self.font(style));
+        let scale = fit_scale(&content, font, self.metrics.font_size, span);
         let size = self.metrics.font_size * scale;
-        self.draw_sized(frame, col, content, style, Shaping::Advanced, size);
+        self.draw_sized(frame, col, content, style, Shaping::Advanced, (font, size));
     }
 
     /// Draws text starting at a column; an open run is flushed first.
@@ -1978,11 +2070,12 @@ impl RowPainter {
         style: TextStyle,
         shaping: Shaping,
     ) {
-        self.draw_sized(frame, col, content, style, shaping, self.metrics.font_size);
+        let face = (self.font(style), self.metrics.font_size);
+        self.draw_sized(frame, col, content, style, shaping, face);
     }
 
-    /// [`RowPainter::draw_text`] in the font size `size` (the line keeps its height, so a
-    /// smaller glyph stays centred in it).
+    /// [`RowPainter::draw_text`] in the font and font size of `face` (the line keeps its
+    /// height, so a smaller glyph stays centred in it).
     fn draw_sized(
         &mut self,
         frame: &mut Frame,
@@ -1990,10 +2083,11 @@ impl RowPainter {
         content: String,
         style: TextStyle,
         shaping: Shaping,
-        size: f32,
+        (font, size): (Font, f32),
     ) {
         self.flush_run(frame);
-        let font = self.font(style);
+        #[cfg(test)]
+        tests::note_drawn(self.row, col, &content);
         frame.fill_text(Text {
             content,
             position: Point::new(col as f32 * self.metrics.width, self.y()),
@@ -2046,6 +2140,21 @@ impl RowPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The texts drawn in this thread while a test records them: (row, column, text).
+        static DRAWN: std::cell::RefCell<Option<Vec<(i32, usize, String)>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// `RowPainter` drew `text` at `row`, `col` (kept while a test records).
+    pub(super) fn note_drawn(row: i32, col: usize, text: &str) {
+        DRAWN.with(|drawn| {
+            if let Some(drawn) = drawn.borrow_mut().as_mut() {
+                drawn.push((row, col, text.to_owned()));
+            }
+        });
+    }
 
     fn metrics() -> CellMetrics {
         CellMetrics {
@@ -2147,6 +2256,63 @@ mod tests {
         // Remembered: the same answer again.
         assert_eq!(fit_scale("MMM", font, 14.0, metrics.width), third);
         assert_eq!(fit_scale("", font, 14.0, metrics.width), 1.0);
+        // A cell text longer than the cap (a character with many combining marks) is drawn
+        // as it is.
+        let long = format!("e{}", "\u{301}".repeat(20));
+        assert!(long.len() > MAX_FITTED_TEXT);
+        assert_eq!(fit_scale(&long, font, 14.0, 1.0), 1.0);
+    }
+
+    #[test]
+    fn a_full_store_of_glyph_widths_starts_again_only_between_frames() {
+        let key = (DEFAULT_FONT, 14.0_f32.to_bits());
+        let mut fitted = Fitted::default();
+        for index in 0..MAX_FITTED + 10 {
+            fitted.insert(key, &index.to_string(), 1.0);
+        }
+        // Full in the middle of a frame: what it holds stays, the rest is not kept.
+        assert_eq!(fitted.count, MAX_FITTED);
+        assert_eq!(fitted.get(key, "0"), Some(1.0));
+        assert_eq!(fitted.get(key, &(MAX_FITTED - 1).to_string()), Some(1.0));
+        assert_eq!(fitted.get(key, &MAX_FITTED.to_string()), None);
+        // The next frame starts afresh.
+        fitted.frame_start();
+        assert_eq!(fitted.count, 0);
+        assert_eq!(fitted.get(key, "0"), None);
+        // A store that is not full is kept from frame to frame.
+        fitted.insert(key, "a", 2.0);
+        fitted.frame_start();
+        assert_eq!(fitted.get(key, "a"), Some(2.0));
+    }
+
+    #[test]
+    fn emoji_in_their_colourful_form_are_told_apart() {
+        for (text, cells) in [
+            ("\u{1f600}", 2),
+            ("\u{1f389}", 2),
+            ("\u{2615}", 2),
+            ("\u{2b50}", 2),
+            ("\u{231a}", 2),
+            ("\u{2764}\u{fe0f}", 1),
+            ("#\u{fe0f}\u{20e3}", 1),
+            ("\u{1f469}\u{200d}\u{1f4bb}", 2),
+        ] {
+            assert!(emoji_presentation(text, cells), "{text:?}");
+        }
+        for (text, cells) in [
+            ("\u{65e5}", 2),
+            ("\u{d55c}", 2),
+            ("\u{263a}", 1),
+            ("\u{2764}", 1),
+            ("\u{e9}", 1),
+            ("", 2),
+        ] {
+            assert!(!emoji_presentation(text, cells), "{text:?}");
+        }
+        // Other characters keep the terminal font with its fallbacks; emoji take the colour
+        // font where one is installed.
+        assert_eq!(emoji_font("\u{65e5}", 2), None);
+        assert_eq!(emoji_font("\u{1f600}", 2), colour_emoji_font());
     }
 
     #[test]
@@ -2500,6 +2666,121 @@ mod tests {
         ));
         assert!(report.is_some_and(|bytes| bytes.starts_with(b"\x1b[<35;")));
         assert_eq!(locks(), before, "motion never waits for the terminal");
+    }
+
+    /// The software renderer, ready at once.
+    fn software_renderer() -> Renderer {
+        use iced::advanced::renderer::Headless;
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let mut future = std::pin::pin!(<Renderer as Headless>::new(
+            crate::fonts::UI_FONT,
+            Pixels(14.0),
+            Some("tiny-skia"),
+        ));
+        let Poll::Ready(Some(renderer)) = future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("the software renderer did not start at once");
+        };
+        renderer
+    }
+
+    /// The texts drawn in the first row of a pane that processed `output`: (column, text).
+    fn first_row_drawn(
+        output: &str,
+        focused: bool,
+        cursor_visible: bool,
+        ligatures: bool,
+    ) -> Vec<(usize, String)> {
+        let session = pane_with(output);
+        let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused,
+            cursor_visible,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running: true,
+            blocks: session.blocks(),
+            images: session.images(),
+            bookmarks: None,
+            palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
+            live: false,
+            origin: &origin,
+            putty: false,
+            host_links: false,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
+            selected_block: None,
+            ligatures,
+        };
+        let renderer = software_renderer();
+        DRAWN.with(|drawn| *drawn.borrow_mut() = Some(Vec::new()));
+        let _ = view.draw(
+            &ViewState::default(),
+            &renderer,
+            &Theme::Dark,
+            BOUNDS,
+            mouse::Cursor::Unavailable,
+        );
+        DRAWN
+            .with(|drawn| drawn.borrow_mut().take())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(row, _, _)| *row == 0)
+            .map(|(_, col, text)| (col, text))
+            .collect()
+    }
+
+    /// Runs as `first_row_drawn` gives them.
+    fn runs(items: &[(usize, &str)]) -> Vec<(usize, String)> {
+        items
+            .iter()
+            .map(|(col, text)| (*col, (*text).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn with_ligatures_the_cursor_s_cell_is_always_drawn_on_its_own() {
+        let split = runs(&[(0, "a"), (1, "="), (2, ">b")]);
+        // The cursor on `=` of `a=>b`: as a visible block, in the blink's off phase, in a
+        // pane without the focus (hollow), as a beam and hidden by the program.
+        for (output, focused, visible) in [
+            ("a=>b\x1b[1;2H", true, true),
+            ("a=>b\x1b[1;2H", true, false),
+            ("a=>b\x1b[1;2H", false, true),
+            ("a=>b\x1b[1;2H\x1b[6 q", true, true),
+            ("a=>b\x1b[1;2H\x1b[?25l", true, true),
+        ] {
+            assert_eq!(
+                first_row_drawn(output, focused, visible, true),
+                split,
+                "{output:?} focused {focused} visible {visible}"
+            );
+        }
+        // A cursor elsewhere leaves the run whole.
+        assert_eq!(
+            first_row_drawn("a=>b\x1b[2;1H", true, true, true),
+            runs(&[(0, "a=>b")])
+        );
+        // Without ligatures nothing changes: only the block's colours end the run.
+        assert_eq!(
+            first_row_drawn("a=>b\x1b[1;2H", true, false, false),
+            runs(&[(0, "a=>b")])
+        );
+        assert_eq!(first_row_drawn("a=>b\x1b[1;2H", true, true, false), split);
     }
 
     #[test]

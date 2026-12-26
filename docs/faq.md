@@ -13,12 +13,12 @@ terminals are in [Compatibility](compatibility.md).
 
 ## Should I use `TERM=patina`?
 
-Only if you need what it adds: true colour inside tmux, underline styles,
-synchronized output. The packages bring the terminfo entry `patina` (not the
-AppImage); set `TERM=patina` in the environment variables of a profile of your
-own (Settings → Profiles → Advanced) and use it for new tabs. Hosts you
-reach with ssh from such a shell usually lack the entry ("unknown terminal
-type"): there use `TERM=xterm-256color ssh host`, or open the host from
+Only if you need what it adds: true colour inside tmux, underline styles
+(accepted; drawn as one plain underline), synchronized output. The packages
+bring the terminfo entry `patina` (not the AppImage); set `TERM=patina` in the
+environment variables of a profile of your own (Settings → Profiles → Advanced)
+and use it for new tabs. Hosts you reach with ssh from such a shell usually
+lack the entry ("unknown terminal type"): there use `TERM=xterm-256color ssh host`, or open the host from
 Patina's host list, whose panes always keep `xterm-256color`. See
 [TERM and terminfo](compatibility.md#term-and-terminfo).
 

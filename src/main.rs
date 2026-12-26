@@ -7427,6 +7427,8 @@ impl App {
             self.start_compare(targets, bytes, origin);
         }
         let mut reached = Vec::new();
+        // A key the classic bytes read as another (see `kitty_app::remapped`).
+        let remapped = stroke.is_some_and(kitty_app::remapped);
         for id in targets {
             let Some(pane) = self
                 .any_pane_mut(*id)
@@ -7487,6 +7489,14 @@ impl App {
                 .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             {
                 pane.line.reset();
+            } else if remapped
+                && kitty.is_some()
+                && !data.iter().any(|byte| matches!(byte, b'\r' | b'\n'))
+            {
+                // The program got the layout's own key and may not take it as the classic
+                // bytes say (Ctrl+С is not Ctrl+C to it): the line is no longer known, but its
+                // text stays for the check of the next Enter.
+                pane.line.mark_uncertain();
             } else {
                 let uncertain = pane.line.uncertain();
                 let submitted = pane.line.feed(&data);
