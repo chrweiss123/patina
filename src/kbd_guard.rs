@@ -80,6 +80,14 @@ struct Csi {
 }
 
 impl Csi {
+    /// A CSI that just began: one (empty) parameter so far.
+    fn new() -> Self {
+        Self {
+            params: 1,
+            ..Self::default()
+        }
+    }
+
     /// A run of digits ended.
     fn end_run(&mut self) {
         if self.digits {
@@ -146,10 +154,7 @@ impl KeyboardStackGuard {
             alt: false,
             uncertain: false,
             state: State::Ground,
-            csi: Csi {
-                params: 1,
-                ..Csi::default()
-            },
+            csi: Csi::new(),
         }
     }
 
@@ -223,10 +228,7 @@ impl KeyboardStackGuard {
             State::Escape => match byte {
                 0x20..=0x2F => self.state = State::EscIntermediate,
                 b'[' => {
-                    self.csi = Csi {
-                        params: 1,
-                        ..Csi::default()
-                    };
+                    self.csi = Csi::new();
                     self.state = State::Csi;
                 }
                 b'c' => {
