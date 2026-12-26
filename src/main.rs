@@ -171,6 +171,11 @@ mod tmux_cm;
     reason = "the tmux integration (tmux_app.rs) uses it; wired up in its last step"
 )]
 mod tmux_layout;
+#[allow(
+    dead_code,
+    reason = "the tmux integration (tmux_app.rs) uses it; wired up in its last step"
+)]
+mod tmux_link;
 mod toast;
 mod transfer;
 mod transfer_app;

@@ -59,13 +59,14 @@ mod de_snippets;
 mod de_tabs;
 mod de_terminal;
 mod de_tips;
+mod de_tmux;
 mod de_transfer;
 mod de_tunnels;
 mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 54] = [
+const TABLES: [&[(&str, &str)]; 55] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -120,6 +121,7 @@ const TABLES: [&[(&str, &str)]; 54] = [
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
     de_compat::ENTRIES,
+    de_tmux::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -558,6 +560,7 @@ pub(crate) mod tests {
             include_str!("editor/history.rs"),
             include_str!("evidence_app.rs"),
             include_str!("evidence_list.rs"),
+            include_str!("tmux_link.rs"),
             include_str!("recovery_app.rs"),
             include_str!("render_mode.rs"),
         ] {
