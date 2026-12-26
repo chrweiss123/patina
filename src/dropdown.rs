@@ -638,6 +638,33 @@ mod tests {
     }
 
     #[test]
+    fn a_dropdown_only_session_at_the_pane_limit_still_opens_a_window() {
+        let dir = crate::test_dir::TempDir::sub("dropdown-alone-limit");
+        let file = dir.join("session.json");
+        let shell = || Some(crate::test_env::shell());
+        let (mut app, _) = App::with_state(shell(), Some(file.clone()), true);
+        app.w.window = Some(iced::window::Id::unique());
+        let first = app.w.key;
+        toggle(&mut app);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        toggle(&mut app);
+        let id = app.win(first).unwrap().window.unwrap();
+        let _ = app.update(in_window(id, Message::CloseRequested));
+        app.save_session();
+        drop(app);
+        // The restore fills the limit with the hidden dropdown's tabs: the visible window
+        // still gets its pane (before, the start ended with exit(1), every time).
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(Some(2)));
+        let (app, _) = App::with_state(shell(), Some(file), true);
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
+        assert_eq!(app.w.tabs.len(), 1);
+        assert!(!app.w.dropdown);
+        let win = dropdown(&app);
+        assert!(win.hidden());
+        assert_eq!(win.tabs.len(), 2);
+    }
+
+    #[test]
     fn a_session_of_the_dropdown_alone_gives_every_tab_its_own_id() {
         let dir = crate::test_dir::TempDir::sub("dropdown-alone");
         let file = dir.join("session.json");

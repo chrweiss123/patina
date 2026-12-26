@@ -813,6 +813,55 @@ mod tests {
     }
 
     #[test]
+    fn confirming_the_pane_question_still_asks_for_a_protected_tab_whose_other_pane_ended() {
+        use crate::tabmenu::{CloseMsg, CloseWhy, RunScope};
+        use crate::TermEvent;
+        let dir = crate::test_dir::TempDir::sub("close-pane-protected");
+        let mut app = shell_app(&dir);
+        app.new_tab();
+        let tab = app.tab().id;
+        app.tab_mut().protected = true;
+        app.settings.extras.confirm_close_running = true;
+        let other = app.focused().id;
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let id = app.focused().id;
+        run_sleep(&app, id);
+        let handle = app.tab().focus;
+        let _ = app.close_pane(handle);
+        assert_eq!(
+            app.w.pending_close.as_ref().map(|p| &p.why),
+            Some(&CloseWhy::Running(RunScope::Pane("sleep".to_owned())))
+        );
+        // The other pane's shell ends while the question is open.
+        let _ = app.update(Message::Term(other, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(other, TermEvent::Exit(None)));
+        assert_eq!(pane_count(&app), 1);
+        // "Close pane" would close the protected tab now: that asks first.
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Confirm));
+        assert!(app.tab_index(tab).is_some());
+        assert!(app.pane_by_id(id).is_some());
+        let pending = app.w.pending_close.clone().expect("asked");
+        assert!(matches!(pending.why, CloseWhy::Tab(_)));
+        assert_eq!(pending.running, ["sleep"]);
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Confirm));
+        assert!(app.tab_index(tab).is_none());
+        // Not protected: Confirm closes the last pane, and with it the tab, at once.
+        app.new_tab();
+        let tab = app.tab().id;
+        let other = app.focused().id;
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let id = app.focused().id;
+        run_sleep(&app, id);
+        let _ = app.close_pane(app.tab().focus);
+        assert!(app.w.pending_close.is_some());
+        let _ = app.update(Message::Term(other, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(other, TermEvent::Exit(None)));
+        let _ = app.update(Message::CloseConfirm(CloseMsg::Confirm));
+        assert!(app.w.pending_close.is_none());
+        assert!(app.tab_index(tab).is_none());
+    }
+
+    #[test]
     fn the_bell_flashes_at_most_once_a_second_and_marks_a_tab_in_the_background() {
         let mut app = quiet_app();
         let first = (0, app.tab().focus);

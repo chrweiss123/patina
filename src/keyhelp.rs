@@ -126,6 +126,16 @@ fn fixed_key_text(key: &str) -> String {
     }
 }
 
+/// The hidden search text of a row: the label in the other language and, when the shown key
+/// is translated, the English key text, so "ctrl+shift+k" (as the handbook writes it) finds
+/// its row in every language.
+fn with_english_key(label: &str, english_key: Option<&str>) -> String {
+    match english_key {
+        Some(key) if tr_chord(key) != key => format!("{label} {key}"),
+        _ => label.to_owned(),
+    }
+}
+
 /// What Enter does on an action's row: the action itself, except for keys that only make
 /// sense as keys (word editing types into the shell) and for opening the palette, this
 /// overview or the context menu (they would only replace what is open).
@@ -161,7 +171,10 @@ pub fn entries(keymap: &Keymap) -> Vec<PaletteEntry> {
                 id: format!("shortcut:{}", action.id()),
                 kind: Kind::Shortcut,
                 title: action.label().to_owned(),
-                alt_title: Some(tr_in(other, action.english_label()).to_owned()),
+                alt_title: Some(with_english_key(
+                    tr_in(other, action.english_label()),
+                    chord.map(|chord| chord.to_string()).as_deref(),
+                )),
                 hint,
                 shortcut: chord.map(|chord| chord.display_localized()),
                 command: command_of(action),
@@ -174,7 +187,10 @@ pub fn entries(keymap: &Keymap) -> Vec<PaletteEntry> {
             id: format!("shortcut:fixed:{index}"),
             kind: Kind::Shortcut,
             title: tr(fixed.label).to_owned(),
-            alt_title: Some(tr_in(other, fixed.label).to_owned()),
+            alt_title: Some(with_english_key(
+                tr_in(other, fixed.label),
+                (fixed.key != "Menu").then_some(fixed.key),
+            )),
             hint: fixed.context.map(|context| tr(context).to_owned()),
             shortcut: Some(fixed_key_text(fixed.key)),
             command: Command::Noop,
@@ -324,6 +340,21 @@ mod tests {
         assert_eq!(first(&state), "shortcut:toggle_bookmark");
         state.set_query("toggle bookmark".into());
         assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        // The English key text, as the handbook writes it, finds the row in German too.
+        state.set_query("ctrl+shift+k".into());
+        assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        state.set_query("ctrl+r".into());
+        assert!(
+            (0..)
+                .map_while(|index| state.entry_at(index))
+                .any(|entry| entry.id == "shortcut:fixed:13"),
+            "a fixed key's English text finds its row"
+        );
+        assert_eq!(
+            row(&entries_de, "shortcut:fixed:13").shortcut.as_deref(),
+            Some("Strg+R"),
+            "the shown key stays German"
+        );
         set_language(Lang::En);
     }
 

@@ -1290,7 +1290,8 @@ struct Parsed {
     /// Known settings that were read from the file (valid or not).
     recognized: usize,
     /// Content a rewrite would silently drop: syntax errors, unknown sections and
-    /// settings, duplicates, shortcuts over the limit, a newer schema version.
+    /// settings, duplicates, shortcuts over the limit, a newer schema version, ids of a later
+    /// version (meter items and thresholds, redaction categories).
     /// (Invalid values of known settings do not count: the effective value is kept.)
     dropped: usize,
 }
@@ -1406,7 +1407,10 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
 /// Goes through the logical lines of a config text (after a BOM): `visit` gets the number of the
 /// first line (from 1), the parsed line and the lines it took. An array over several lines comes
 /// as one `Pair` with the whole array; a line that is not understood (or a broken array) as `None`.
-fn each_line<'a>(text: &'a str, mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str])) {
+pub(crate) fn each_line<'a>(
+    text: &'a str,
+    mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str]),
+) {
     let lines: Vec<&str> = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -1481,6 +1485,16 @@ impl Reader<'_> {
     fn placeholder_notice(&mut self, setting: SchemeSetting) {
         if setting.scheme().is_some_and(schemes::is_placeholder) {
             self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
+        }
+    }
+
+    /// The notice for `count` entries of the list `name` that cannot be used (none for 0).
+    fn left_out(&mut self, name: &str, count: usize) {
+        if count > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &count.to_string())],
+            ));
         }
     }
 
@@ -1983,15 +1997,24 @@ impl Reader<'_> {
                 self.out.meter.items = match self.meter_list(name, value, crate::meter::MAX_ITEMS) {
                     Some(list) => {
                         let mut items: Vec<String> = Vec::new();
+                        let mut unknown = false;
                         for id in list {
                             match crate::meter::Item::from_id(&id) {
                                 Some(item) if !items.contains(&item.id()) => items.push(item.id()),
                                 Some(_) => {}
-                                None => self.notice(fill(
-                                    tr("Setting '{name}': '{value}' is not known and was left out."),
-                                    &[("name", name), ("value", &shown_name(&id))],
-                                )),
+                                None => {
+                                    unknown = true;
+                                    self.notice(fill(
+                                        tr("Setting '{name}': '{value}' is not known and was left out."),
+                                        &[("name", name), ("value", &shown_name(&id))],
+                                    ));
+                                }
                             }
+                        }
+                        // An item of a later version would be lost on the next save, so that
+                        // save makes a backup first.
+                        if unknown {
+                            self.dropped += 1;
                         }
                         items
                     }
@@ -2068,15 +2091,19 @@ impl Reader<'_> {
                 ) {
                     Some(list) => {
                         let mut thresholds: Vec<(String, f32, f32)> = Vec::new();
+                        let mut unknown = false;
                         for entry in list {
-                            let parsed = crate::meter::sample::parse_threshold(&entry)
-                                .filter(|(id, _, _)| {
-                                    crate::meter::Item::from_id(id)
-                                        .is_some_and(|item| item.default_thresholds().is_some())
-                                })
-                                .filter(|(id, _, _)| {
-                                    !thresholds.iter().any(|(seen, _, _)| seen == id)
-                                });
+                            let well_formed = crate::meter::sample::parse_threshold(&entry);
+                            let parsed = well_formed.clone().filter(|(id, _, _)| {
+                                crate::meter::Item::from_id(id)
+                                    .is_some_and(|item| item.default_thresholds().is_some())
+                            });
+                            // Well formed, but for an item this version has no threshold for:
+                            // a later version's entry (a malformed one is not counted).
+                            unknown |= well_formed.is_some() && parsed.is_none();
+                            let parsed = parsed.filter(|(id, _, _)| {
+                                !thresholds.iter().any(|(seen, _, _)| seen == id)
+                            });
                             match parsed {
                                     Some(threshold) => thresholds.push(threshold),
                                     None => self.notice(fill(
@@ -2084,6 +2111,9 @@ impl Reader<'_> {
                                         &[("name", name), ("value", &shown_name(&entry))],
                                     )),
                                 }
+                        }
+                        if unknown {
+                            self.dropped += 1;
                         }
                         thresholds
                     }
@@ -2117,12 +2147,7 @@ impl Reader<'_> {
                 _ => unusable += 1,
             }
         }
-        if unusable > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unusable.to_string())],
-            ));
-        }
+        self.left_out(name, unusable);
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
     }
@@ -2168,11 +2193,10 @@ impl Reader<'_> {
             .filter(|id| Category::from_id(id).is_none())
             .count();
         if unknown > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unknown.to_string())],
-            ));
+            // A category of a later version would be lost on the next save: back up first.
+            self.dropped += 1;
         }
+        self.left_out(name, unknown);
         Category::ALL
             .into_iter()
             .filter(|category| ids.contains(&category.id()))
@@ -2196,13 +2220,21 @@ impl Reader<'_> {
                 unusable += 1;
             }
         }
-        if unusable > 0 {
+        self.left_out(name, unusable);
+        self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
+        // Patterns the redaction cannot compile (look-around, backreferences) are kept, as
+        // the Settings editor keeps them, and skipped by the redaction: said here too, since
+        // an import or a hand edit never shows the editor's report.
+        let skipped = patterns
+            .iter()
+            .filter(|item| crate::rules::pattern::compile(item, true, false).is_err())
+            .count();
+        if skipped > 0 {
             self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unusable.to_string())],
+                tr("Setting '{name}': own patterns that cannot be used are skipped ({count}); see Settings → Terminal → Evidence log."),
+                &[("name", name), ("count", &skipped.to_string())],
             ));
         }
-        self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
         patterns
     }
 
@@ -2500,7 +2532,7 @@ impl Reader<'_> {
         if !default.is_empty() && self.out.profiles.get(default).is_none() {
             let text = fill(
                 tr("The default profile “{name}” does not exist; the built-in profile is used."),
-                &[("name", &default.clone())],
+                &[("name", default.as_str())],
             );
             self.dropped += 1;
             self.notice(text);
@@ -4294,6 +4326,49 @@ mod tests {
     }
 
     #[test]
+    fn unknown_meter_items_and_redact_categories_count_as_dropped() {
+        let base = Settings::default();
+        // Ids of a later version: the next save would lose them, so it backs up first.
+        for text in [
+            "[meter]\nitems = [\"cpu\", \"nope\"]\n",
+            "[recording]\nredact = [\"secret\", \"nope\"]\n",
+            "[meter]\nthresholds = [\"cpu=60,85\", \"nope=50,80\"]\n",
+        ] {
+            assert_eq!(parse_onto(text, &base).dropped, 1, "{text}");
+        }
+        // Known ids, and a malformed threshold, lose nothing a later version wrote.
+        for text in [
+            "[meter]\nitems = [\"cpu\", \"ram\"]\n",
+            "[recording]\nredact = [\"secret\"]\n",
+            "[meter]\nthresholds = [\"cpu=x\"]\n",
+        ] {
+            assert_eq!(parse_onto(text, &base).dropped, 0, "{text}");
+        }
+        for text in [
+            "[meter]\nitems = [\"cpu\", \"nope\"]\n",
+            "[recording]\nredact = [\"secret\", \"nope\"]\n",
+        ] {
+            let temp = TempDir::new();
+            let path = temp.0.join("patina").join("config.toml");
+            fs::create_dir(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            let settings = parse(text).settings;
+            let mut backups = Backups::default();
+            let saved = save(&path, &settings, &mut backups).unwrap();
+            let backup = temp.0.join("patina").join("config.toml.bak");
+            assert_eq!(saved, Saved::BackedUp(backup.clone()), "{text}");
+            assert!(
+                fs::read_to_string(&backup).unwrap().contains("nope"),
+                "{text}"
+            );
+            assert!(
+                !fs::read_to_string(&path).unwrap().contains("nope"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn extras_are_off_by_default_read_checked_and_written() {
         use crate::extras::{Extras, WordBoundaries};
         assert_eq!(parse("").settings.extras, Extras::default());
@@ -4597,6 +4672,26 @@ mod tests {
         );
         assert_eq!(report.settings.recording.redact, [Category::Secret]);
         assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
+    }
+
+    #[test]
+    fn own_redaction_patterns_that_do_not_compile_are_kept_with_a_notice() {
+        // A backreference (TOML literal string) and an open group.
+        let report = parse("[recording]\nredact_patterns = ['(a)\\1', \"ok\", \"(\"]\n");
+        assert_eq!(
+            report.settings.recording.redact_patterns,
+            ["(a)\\1", "ok", "("]
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(
+            report.notices[0].contains("recording.redact_patterns")
+                && report.notices[0].contains("(2)"),
+            "{:?}",
+            report.notices
+        );
+        // Usable patterns only: no notice.
+        let report = parse("[recording]\nredact_patterns = [\"ticket-[0-9]+\"]\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
     }
 
     #[test]

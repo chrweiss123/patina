@@ -497,14 +497,16 @@ pub enum RenderError {
     Unclosed,
     /// The command is longer than a pane takes at once.
     TooLong,
-    /// A value holds a backslash or a single quote (fish reads those inside single quotes).
+    /// A value holds a backslash or a single quote (fish reads those inside single quotes), or
+    /// starts with a dash (the command would read it as an option).
     Value,
 }
 
 /// Whether a value may go into a command: fish reads `\` and `\'` inside single quotes, and
-/// the shell of a pane is not known for sure.
+/// the shell of a pane is not known for sure. A value from the output that starts with `-` would
+/// become an option of the command (`ssh {{g1}}` with `-oProxyCommand=…`), quoted or not.
 pub fn value_allowed(value: &str) -> bool {
-    !value.contains(['\\', '\''])
+    !value.starts_with('-') && !value.contains(['\\', '\''])
 }
 
 /// The command for `template` with `values`: each placeholder becomes the quoted, cleaned value.
@@ -717,6 +719,24 @@ mod tests {
     }
 
     #[test]
+    fn values_starting_with_a_dash_are_refused() {
+        // Quoted or not, `ssh '-oProxyCommand=…'` is an option to ssh, and it runs a command.
+        let proxy = values(&[("g1", "-oProxyCommand=touch${IFS}/tmp/pwn")]);
+        assert_eq!(render("ssh {{g1}}", &proxy), Err(RenderError::Value));
+        let help = values(&[("g1", "--help")]);
+        assert_eq!(render("ls {{g1}}", &help), Err(RenderError::Value));
+        // Cleaning comes first: an invisible character does not hide the dash.
+        let hidden = values(&[("g1", "\u{200B}-x")]);
+        assert_eq!(render("ls {{g1}}", &hidden), Err(RenderError::Value));
+        assert!(!value_allowed("-") && !value_allowed("-5"));
+        // A dash elsewhere in the value is fine.
+        let inner = render("ls {{g1}}", &values(&[("g1", "a-b")])).unwrap();
+        assert_eq!(inner.command, "ls 'a-b'");
+        let spaced = render("ls {{g1}}", &values(&[("g1", "x -y")])).unwrap();
+        assert_eq!(spaced.command, "ls 'x -y'");
+    }
+
+    #[test]
     fn open_quotes_are_found() {
         assert_eq!(contexts("echo \"x"), Err(()));
         assert_eq!(contexts("echo 'x"), Err(()));
@@ -788,6 +808,7 @@ mod tests {
             "",
             "''",
             "\\n",
+            // Quoting keeps a leading dash; `render` refuses such a value.
             "-rf",
         ] {
             assert_eq!(

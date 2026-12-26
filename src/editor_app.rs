@@ -660,9 +660,13 @@ impl App {
     /// shell's line, the end of Esc's normal input. When the field becomes able to take the
     /// keys (or `focus` asks for it) in the focused pane, the task gives it the keyboard focus.
     pub(crate) fn editor_refresh(&mut self, pane: PaneId, focus: bool) -> Task<Message> {
-        // Never under something that has the keys (a palette, a dialog, a card).
-        let focused_pane =
-            self.focused().id == pane && self.open_field().is_none() && self.editor_free(&self.w);
+        // Never under something that has the keys (a palette, a dialog, a card), and never
+        // from a window in the background: a focus operation reaches the fields of every
+        // window (see `takes_text_focus`).
+        let focused_pane = self.focused().id == pane
+            && self.open_field().is_none()
+            && self.editor_free(&self.w)
+            && self.takes_text_focus();
         let Some(found) = self.any_pane_mut(pane) else {
             return Task::none();
         };
@@ -771,8 +775,7 @@ impl App {
     /// The commands of the input history for `pane`'s host, newest first.
     fn editor_commands(&self, pane: PaneId) -> Vec<&str> {
         let key = self
-            .any_pane(pane)
-            .and_then(|found| found.editor.as_ref())
+            .editor_ref(pane)
             .and_then(|ed| ed.history_key.as_deref());
         match key {
             Some(key) => self
@@ -789,7 +792,7 @@ impl App {
     /// text typed now, and whether Enter would bring the live host question.
     fn editor_suggest(&mut self, pane: PaneId) {
         let suggestions = self.settings.editor.suggestions;
-        let Some(ed) = self.any_pane(pane).and_then(|found| found.editor.as_ref()) else {
+        let Some(ed) = self.editor_ref(pane) else {
             return;
         };
         if ed.gate != Gate::Active {
@@ -914,6 +917,11 @@ impl App {
         self.any_pane_mut(pane)?.editor.as_mut()
     }
 
+    /// The editor of `pane`, if it has one (read only).
+    fn editor_ref(&self, pane: PaneId) -> Option<&PaneEditor> {
+        self.any_pane(pane)?.editor.as_ref()
+    }
+
     /// Carries out one of the editor's own keys.
     fn editor_command(&mut self, pane: PaneId, command: Command) -> Task<Message> {
         match command {
@@ -947,7 +955,7 @@ impl App {
             Command::HistoryNext => self.editor_browse(pane, false),
             Command::OpenList => {
                 let commands = self.editor_commands(pane);
-                let found = self.any_pane(pane).and_then(|found| found.editor.as_ref());
+                let found = self.editor_ref(pane);
                 let list = found.map(|ed| {
                     let query = ed.text();
                     List {
@@ -974,8 +982,7 @@ impl App {
             }
             Command::ListPick => {
                 let selected = self
-                    .any_pane(pane)
-                    .and_then(|found| found.editor.as_ref())
+                    .editor_ref(pane)
                     .and_then(|ed| ed.list.as_ref())
                     .map(|list| list.selected);
                 if let Some(index) = selected {
@@ -997,7 +1004,7 @@ impl App {
     /// again).
     fn editor_browse(&mut self, pane: PaneId, older: bool) {
         let commands = self.editor_commands(pane);
-        let Some(ed) = self.any_pane(pane).and_then(|found| found.editor.as_ref()) else {
+        let Some(ed) = self.editor_ref(pane) else {
             return;
         };
         let (draft, from) = match &ed.browse {
@@ -1021,7 +1028,7 @@ impl App {
     /// Keeps the selected entry of `pane`'s list in view (it is the last row shown when the
     /// list is scrolled).
     fn editor_list_scroll(&self, pane: PaneId) -> Task<Message> {
-        let Some(ed) = self.any_pane(pane).and_then(|found| found.editor.as_ref()) else {
+        let Some(ed) = self.editor_ref(pane) else {
             return Task::none();
         };
         let Some(list) = &ed.list else {
@@ -1078,10 +1085,7 @@ impl App {
     /// Keeps a command the editor of `pane` sent in the input history of its host (see
     /// `deliver`: only once it went out, never at a password prompt).
     pub(crate) fn editor_remember(&mut self, pane: PaneId, command: &str) {
-        let key = self
-            .any_pane(pane)
-            .and_then(|found| found.editor.as_ref())
-            .and_then(|ed| ed.history_key.clone());
+        let key = self.editor_ref(pane).and_then(|ed| ed.history_key.clone());
         let Some(key) = key else {
             return;
         };
@@ -1282,8 +1286,7 @@ impl App {
     /// keys (`false`: it does not).
     pub(crate) fn editor_takes_rerun(&mut self, pane: PaneId, command: &str) -> bool {
         let active = self
-            .any_pane(pane)
-            .and_then(|found| found.editor.as_ref())
+            .editor_ref(pane)
             .is_some_and(|ed| ed.gate == Gate::Active);
         if active {
             self.editor_insert(pane, command, true);

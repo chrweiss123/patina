@@ -8,50 +8,18 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
-## [1.0.0-rc.2] - 2026-12-26
+## [1.0.0] - 2026-12-26
 
 ### Highlights
 
-- The evidence log export view shows exactly what is exported: a ticked category is already redacted and marked in the list and the preview, never plain text; "Show original briefly" reveals the original only while it is held.
-- Polish from a visual pass in both colour schemes and both languages: the input editor, the evidence log export, the settings search and the context menu page.
-- "What's new" now also works between release candidates and from a candidate to the release.
-
-### Changed
-
-- A release candidate can be tagged and shown on GitHub as a pre-release with notes only (as 1.0.0-rc.1 was); it is still never signed with the release key and never in the package repositories or the AUR, and "Latest" stays on the last plain release.
-
-### Fixed
-
-- Export & import: Import does exactly what its preview showed; if settings, snippets, layouts or host lists changed since the file was loaded so that the result would differ, nothing is imported, the preview is made again and you import once more.
-- "Copy block as evidence" of a very long output: the output is cut so the whole block fits the clipboard; before, it said "only the first 10 MB were copied" and at the same time that nothing was copied.
-- Input editor: the bracket or quote that pairs with the one at the cursor is marked in the accent colour only; before, the bold mark could spread over the rest of the word (`"ok`) and miss the closing quote.
-- Input editor: the note beside the field while it waits (password prompt, normal input) is no longer cut in half at the bottom of a one-line bar: it uses two tighter lines when they fit, otherwise one line, with the whole text in its tooltip.
-- Settings search: each hit shows the option on one line and where it is below it, so long options (German above all) no longer run into the page name.
-- Input editor: no frozen text cursor in the dimmed field while a program asks for a password or the field otherwise does not take the keys; the field's text keeps the same distance from its left edge as the terminal's text from the pane's edge; the Ctrl+R list no longer shows "Enter or Tab takes it, Esc closes." under "No matching suggestion.".
-- Evidence log export: one redacted place is "1 place" ("1 Stelle") in the export header, the status line below the preview and the "Copy block as evidence" message; the headings "What" and "Format" stand on one line.
-- Settings → Extras → Context menu: the "Pane menu" and "Command block menu" headings have room above them, and the notes under an entry line up with its label.
-- German: menu entries with "…" all have the space before it ("Hostliste öffnen …", "Snippets …", "Tab als Layout speichern …"); the settings search field says "Einstellungen suchen".
-- "What's new" after an update from one release candidate to the next shows the new candidate's entries (it showed nothing); an update from 0.13 shows those of every candidate, and the update from a candidate to 1.0.0 will show the release.
-
-### Security
-
-- Evidence log export: the list of commands to choose from showed them unredacted (e.g. `export API_TOKEN=ghp_…`) even with "Tokens and passwords" ticked; the exported file was redacted. Every text of the export view (preview, commands to choose, the log's name in the title) now comes from the export's own redaction with the categories ticked, placeholders such as `[SECRET]` or `[HOST-1]` are marked in the redaction colour, and while a newly ticked category is applied the list shows "…", never the less redacted text. A log named after its host shows `log-<time>.log` in the title when host names are ticked, as the saved file is named.
-- Evidence log export: "Show original briefly" ("Original kurz anzeigen") shows the original only while it is held (mouse until let go or left; Space/Enter until the key is let go or another key); off whenever the export opens, never saved, and it never changes what is copied or saved.
-- Paste confirmation in a broadcast: "Paste" sends only to the panes the question named; if one of them left the broadcast while the question was open, nothing is sent (as for the live host confirmation). Before, it went to whatever panes were targets at the click.
-- Snippet preview: invisible characters that are sent (zero-width spaces, direction marks) show as "�" instead of being left out, so the preview never looks cleaner than what is sent.
-
-## [1.0.0-rc.1] - 2026-12-26
-
-### Highlights
-
+- Stable file formats: what 1.0 writes (settings, host lists, snippets, layouts, rules, tunnels, exports, evidence logs) stays readable by every 1.x; files since 0.2.0 are read, with a copy kept before a file moves to the new format.
 - Checked against real programs: vttest, tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf run against Patina in CI, and every deliberate deviation is documented.
 - Kitty keyboard protocol for programs that ask for it (Neovim, Helix, fish 4 …): Tab and Ctrl+I, Enter and Shift+Enter are told apart. Programs that do not ask get exactly the keys they got before.
 - Emoji and wide characters fit their cells and come in colour from your emoji font; ligatures can be switched on; the packages bring an optional terminfo entry `patina`.
-- Patina starts without a usable graphics driver: it draws in software by itself and says so.
-- After a crash, a bar offers to bring back the tabs and panes of the last session (layout, folders, hosts; never output).
+- Patina starts without a usable graphics driver (it draws in software by itself and says so), and after a crash a bar offers to bring back the tabs and panes of the last session (layout, folders, hosts; never output).
 - A pane limit keeps a huge host list, layout or session from using up the system's open files; a refused pane gets a notice instead of failing later.
-- Stable file formats: every file Patina writes has a format version, files of every version since 0.2.0 are read, and a copy is kept before a file moves to the new format.
-- The documentation is a handbook with first steps, panes and tabs, an FAQ and a search, online with the next release.
+- Hardened for 1.0: the evidence log export shows only redacted text, output values never become options of a rule's command, multi-line plugin snippets ask first, and the live host check sees through `xargs` and `find -exec`.
+- The documentation is a handbook with first steps, panes and tabs, an FAQ and a search, online at https://chrweiss123.github.io/patina/docs/.
 
 ### Added
 
@@ -65,7 +33,7 @@ nothing is fetched from the network.
 - Format versions: `version = 1` at the top of `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`, `plugin-repos.toml`, plugin rights, trusted plugin keys and plugin origins, `format_version = 1` in plugin settings. Colour scheme files may have one.
 - Before Patina saves a file of an older format for the first time, it keeps the old file as `<file>.format-<N>.bak` next to it (mode 600, never overwritten, never deleted by Patina) and says so in the notice bar. When all nine backup names of a file are taken, the save is refused and the notice says so.
 - A file from a newer Patina is reported ("… is from a newer Patina (format N); what this version does not know is ignored"; for `hosts.toml` on Settings → Hosts) and copied to `<file>.bak` before it is rewritten. Plugin files of a newer or unreadable format get the same `.bak`; an earlier `.bak` with other content is never replaced, the save is refused until it is moved away.
-- The documentation is a handbook: the pages of `docs/` as one book with a table of contents, search and new pages – First steps, Panes and tabs, FAQ, Compatibility (TERM and terminfo, tested programs, the conformance tests and every deliberate deviation) and Files and formats (every file Patina keeps, its format version, what is stable from 1.0, how formats change and how to go back). It is published with the next release at https://chrweiss123.github.io/patina/docs/ (the plugin documentation stays at its address below it) and stays readable on GitHub and in `/usr/share/doc/patina/docs/`.
+- The documentation is a handbook: the pages of `docs/` as one book with a table of contents, search and new pages – First steps, Panes and tabs, FAQ, Compatibility (TERM and terminfo, tested programs, the conformance tests and every deliberate deviation) and Files and formats (every file Patina keeps, its format version, what is stable from 1.0, how formats change and how to go back). It is published with this release at https://chrweiss123.github.io/patina/docs/ (the plugin documentation stays at its address below it) and stays readable on GitHub and in `/usr/share/doc/patina/docs/`.
 - Test files written by every Patina version since 0.2.0 (`testdata/formats/`): each build checks that they are read without a notice and migrated once with a backup; the files 1.0 writes are pinned.
 - `RELEASING.md`: a checklist for 1.0 (version, tests, migration, documentation, signatures, package sources, announcement text).
 - CI: a conformance job (vttest compared with tmux, answers to queries, character widths against glibc, a checklist of tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf, the terminfo entry with tic, tput and tmux, the kitty keyboard protocol from a program's side, emoji and CJK drawn from a fallback font inside their cells).
@@ -78,7 +46,7 @@ nothing is fetched from the network.
 - During a flood of output (`cat` of a big file, `yes`) a pane's picture is rebuilt at most once per 16 ms frame instead of on every wake-up; the first output after a quiet moment is still drawn at once, and key latency is unchanged.
 - Every TOML file Patina writes gains a `version = 1` line (plugin settings `format_version = 1`). Patina 0.13 and older report it as an unknown setting and keep a `.bak` before they rewrite the file (see "Going back to an older version" in `docs/formats.md`).
 - With "On start: start layout", the session no longer keeps the start layout's tabs, so a restore after a crash does not open them twice.
-- Release candidates (`X.Y.Z-rc.N`) can be built: their packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch), which sort before the release, so the release updates them. A candidate is never published: no GitHub release, no package repositories, no AUR update; it is tested from the CI artifacts.
+- Release candidates (`X.Y.Z-rc.N`) can be built and tagged: their packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch), which sort before the release, so the release updates them. A candidate may be shown on GitHub as a pre-release with notes only; it is never signed with the release key, never in the package repositories or the AUR, and "Latest" stays on the last plain release.
 - An installed release candidate is offered the release by the update check, and plugins that need that release (`min_patina`) run on it.
 - Links in `docs/` that pointed outside the folder (README, SECURITY.md, CHANGELOG, THIRDPARTY, the repository key) now use their GitHub addresses, so they work in the handbook too.
 
@@ -89,18 +57,55 @@ nothing is fetched from the network.
 - A FIFO or a link named `<file>.bak` next to a settings file no longer hangs Patina on the next save; a link there is never read, only replaced.
 - Output logs of Patina 0.6 and 0.7 (times in UTC) show their start and end times again in the log list and in exports.
 - The configuration page documents every setting of `config.toml` (the extras and three meter settings were missing), and the menu entry `New tab: <profile>` is no longer hidden on GitHub in the profiles and known limits pages.
+- Export & import: Import does exactly what its preview showed; if settings, snippets, layouts or host lists changed since the file was loaded so that the result would differ, nothing is imported, the preview is made again and you import once more.
+- "Copy block as evidence" of a very long output: the output is cut so the whole block fits the clipboard; before, it said "only the first 10 MB were copied" and at the same time that nothing was copied.
+- Input editor: the bracket or quote that pairs with the one at the cursor is marked in the accent colour only; before, the bold mark could spread over the rest of the word (`"ok`) and miss the closing quote.
+- Input editor: the note beside the field while it waits (password prompt, normal input) is no longer cut in half at the bottom of a one-line bar: it uses two tighter lines when they fit, otherwise one line, with the whole text in its tooltip.
+- Settings search: each hit shows the option on one line and where it is below it, so long options (German above all) no longer run into the page name.
+- Input editor: no frozen text cursor in the dimmed field while a program asks for a password or the field otherwise does not take the keys; the field's text keeps the same distance from its left edge as the terminal's text from the pane's edge; the Ctrl+R list no longer shows "Enter or Tab takes it, Esc closes." under "No matching suggestion.".
+- Settings → Extras → Context menu: the "Pane menu" and "Command block menu" headings have room above them, and the notes under an entry line up with its label.
+- German: menu entries with "…" all have the space before it ("Hostliste öffnen …", "Snippets …", "Tab als Layout speichern …"); the settings search field says "Einstellungen suchen".
+- "What's new" also works after an update from a release candidate: from one candidate to the next (it showed nothing) and from a candidate to 1.0.0.
+- Evidence log export: the headings "What" and "Format" stand on one line.
+- Texts for exactly one entry use the singular, in English and German: "1 place redacted" in the evidence log export header, the status line below its preview and the "Copy block as evidence" message, "1 list marked “Only on this device” is left out.", "Fetched …, 1 plugin", the export and import notices about snippets, rules, layouts, tunnels, saved broadcast selections, profiles and colour scheme files, "1 host was skipped …", "1 line of the log could not be read.", "1 window" in the layout list, and the plugin repository output of `patina --plugin-tool`.
+- Changing, removing or resetting a shortcut on the Keyboard shortcuts page no longer deletes `[keys]` entries of actions a later version added; "Reset all" keeps them too.
+- Meter items, meter thresholds and redaction categories this version does not know (written by a later version) are no longer lost silently: the next save backs `config.toml` up to `config.toml.bak` first.
+- The shortcut overview (F1) in German also finds a row by its English key text, as the handbook writes it ("ctrl+shift+k").
+- Import: "Import" now also stops when an entry was added or deleted on this device after the preview was shown and the preview would have listed it differently (especially in "Replace" mode), so an import never removes or brings back what the preview did not show.
+- Host lists: a name that differs from another list's name only in case counts as taken ("A list named … already exists"), and an imported shared list "prod" no longer slips in next to a list "Prod" marked "Only on this device" here.
+- Renaming a host list carries the new name into the snippets offered for that list (as renaming a profile does).
+- Own redaction patterns that cannot be used (look-around, backreferences) are no longer skipped silently: a notice says so when the settings are loaded, in the export view and when evidence is copied.
+- Plugins: switching one plugin off or on while its `grants.toml` cannot be written no longer shows "off" while the plugin keeps running; the switch keeps its state and a notice says "could not be switched off/on" with the reason.
+- With two windows, a command that ends or starts in a pane with the input editor no longer takes the keyboard focus from the text field being typed in in the other window.
+- Text that shows again after an image over it was deleted or evicted is copied, found by search and detected as a link again (it read as blanks before).
+- "Cancel" in the quit question with running SSH tunnels no longer replaces an ended host pane or a starting tunnel console with a local shell; only an ended local shell gets a new one.
+- A shell restarted in a protected tab stays in the broadcast it took part in (and keeps its exclusion); the tab's input line keeps reaching it.
+- Confirming "close this pane" in a protected tab asks the protected question when the tab's other panes ended while the question was open, instead of closing the tab.
+- A session whose only window was the hidden dropdown no longer makes every start fail ("Could not start shell") when its tabs fill the pane limit.
+- Export page: "Never exported" now names software rendering.
+- Handbook: the "Advanced" table lists the evidence log folder and the delete-after setting, middle click does not close pinned tabs, and Tab and the arrow keys while capturing a shortcut are described correctly; the plugin settings pages say that an update signed with another key, or an unsigned update of a signed plugin, starts the saved settings from the defaults.
 
 ### Security
 
-- A plugin's snippet whose text holds a line break is no longer inserted unseen: it first shows the whole text and asks, in any pane, because a shell without bracketed paste would run each line at once. One-line plugin snippets are inserted at once, as before, and never press Enter.
+- Evidence log export: the list of commands to choose from showed them unredacted (e.g. `export API_TOKEN=ghp_…`) even with "Tokens and passwords" ticked; the exported file was redacted. Every text of the export view (preview, commands to choose, the log's name in the title) now comes from the export's own redaction with the categories ticked, placeholders such as `[SECRET]` or `[HOST-1]` are marked in the redaction colour, and while a newly ticked category is applied the list shows "…", never the less redacted text. A log named after its host shows `log-<time>.log` in the title when host names are ticked, as the saved file is named.
+- Rules: a value from the output that starts with a dash (for example `-oProxyCommand=…` for `ssh {{g1}}`) no longer builds a command; quoting alone kept it an option of the command. A notice says why, and so does the dry run in the rule form.
+- A plugin's snippet whose text holds a line break is no longer inserted unseen: it first shows the whole text and asks, in any pane, because a shell without bracketed paste would run each line at once. One-line plugin snippets are inserted at once, as before, and never press Enter. With the input editor on, it asks the same way; one-line plugin snippets go into the field.
 - The live host check before dangerous commands also looks through command runners and substitutions. It now sees commands run through `xargs`, `find -exec`/`-execdir`/`-ok`/`-okdir`, `timeout`, `pkexec`, `setsid`, `ionice`, `stdbuf`, `chrt`, `taskset`, `flock`, `unbuffer`, `busybox` and `watch`, and `$(…)` or backquotes inside double quotes (`ls | xargs rm -rf`, `echo "$(reboot)"`).
+- Paste confirmation in a broadcast: "Paste" sends only to the panes the question named; if one of them left the broadcast while the question was open, nothing is sent (as for the live host confirmation). Before, it went to whatever panes were targets at the click.
 - Kitty keyboard protocol: the live host check, paste protection, broadcast and each pane's line buffer keep reading the classic key bytes, whatever a program asked for. A key the classic encoding reads as another one (Ctrl+С or Ctrl+Ь on a Cyrillic layout) never clears or submits the checked line. The key of a Patina shortcut, menu or dialog never reaches a program; one that asked for all keys as escape codes can see the shortcut's modifier keys. Held keys are tracked in memory only, never stored.
+- Evidence redaction: the body of a private key is now redacted also when a tool put a prefix before each line (`cat -n`, `bat`, `grep -n`, `docker compose logs`, a diff).
+- Markdown evidence exports and copied blocks escape the header and context values (pane, hosts, users), so a pane title set by a remote program cannot add links or images.
 - The keyboard-mode stack is capped at 256 per screen, so a program cannot crash the pane through the terminal core's limit; the added pops are never written into an evidence log.
 - Crash recovery files (`running`, `recovery.json`) have mode 600 and hold no output, commands or credentials. Only the Patina that holds the session lock writes them; they are read bounded and never through a link, and a clean exit removes them only while they are that Patina's own. Restored host panes never connect by themselves.
 - Software rendering sets `ICED_BACKEND` in Patina's own process only; programs in the panes get your original value back, and a value you set is never changed.
 - The pane limit keeps a huge host list, layout or session file from using up the open files; Patina never raises the limit of open files.
 - Format backups (`.format-<N>.bak`, the `.bak` of newer files, `session.json.bak`) have mode 600 and are never written through a link. They are created as new files, never overwritten, never exported and never deleted by Patina. The admin policy is never written or migrated.
 - A release candidate is never signed with the release key, released, put into the package repositories or the AUR. An installed candidate is offered only plain releases, checked exactly as before.
+- Evidence log export: "Show original briefly" ("Original kurz anzeigen") shows the original only while it is held (mouse until let go or left; Space/Enter until the key is let go or another key); off whenever the export opens, never saved, and it never changes what is copied or saved.
+- Snippet preview: invisible characters that are sent (zero-width spaces, direction marks) show as "�" instead of being left out, so the preview never looks cleaner than what is sent.
+- Evidence redaction: an IPv6 address next to a colon (`64 bytes from 2001:db8::1: icmp_seq=1`) is now redacted.
+- The clean-up of old evidence logs deletes only files that start with an evidence log's first line (or are empty), never another file that merely has a log's name.
+- The import preview marks "Delete evidence logs after" (`recording.keep_days`) as "Check".
 
 ## [0.13.0] - 2026-12-26
 

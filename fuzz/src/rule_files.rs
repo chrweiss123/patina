@@ -114,7 +114,7 @@ pub fn rule_placeholders(data: &[u8]) {
             assert_eq!(joined, rendered.command);
         }
         // What the check accepts renders (unless the values make it too long, or one holds a
-        // backslash or a single quote).
+        // backslash or a single quote, or starts with a dash).
         Err(error) => {
             let refused = error == template::RenderError::Value;
             assert!(

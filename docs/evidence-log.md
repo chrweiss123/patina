@@ -93,7 +93,8 @@ terminal; if the disk fills up, the log stops with a notice.
 **Delete evidence logs after** (Settings → Terminal, "Advanced";
 `[recording] keep_days`, off by default): at start and then once a
 day, logs in the folder that were last written longer ago are deleted. Only
-files with a log's name, never links, other files or running logs.
+files with a log's name that start with an evidence log's first line (or are
+empty), never links, other files or running logs.
 
 Files of "Record output" (Patina 0.12 and older) stay readable: they are listed
 as "Older format" and exported without times.
@@ -156,9 +157,9 @@ Redaction applies to the export only; the log file stays unchanged.
 | IP addresses | IPv4 and IPv6 addresses (not times like `10:30:00`) | `[IP-1]`, `[IP-2]`, ... |
 | Host names | the hosts the log names, names like `db.example.com` | `[HOST-1]`, ... |
 | User names | the users the log names, `user@host`, `/home/user`, `~user` (never `root`) | `[USER-1]`, ... |
-| Tokens and passwords | `password=…`, `token: …` (also `DB_PASSWORD=…`, `AWS_SECRET_ACCESS_KEY=…`, JSON `"password": "…"`), `--password …`, `--token …`, `mysql -p…`, `sshpass -p …`, `curl -u user:…`, an echoed `password for user: …`, `Authorization:` and `Bearer` values, passwords in URLs, typical API tokens (GitHub, GitLab, AWS, Slack, Google, Stripe, npm, JWT), password hashes, private keys (also inside one line of JSON) | `[SECRET]` |
+| Tokens and passwords | `password=…`, `token: …` (also `DB_PASSWORD=…`, `AWS_SECRET_ACCESS_KEY=…`, JSON `"password": "…"`), `--password …`, `--token …`, `mysql -p…`, `sshpass -p …`, `curl -u user:…`, an echoed `password for user: …`, `Authorization:` and `Bearer` values, passwords in URLs, typical API tokens (GitHub, GitLab, AWS, Slack, Google, Stripe, npm, JWT), password hashes, private keys (also inside one line of JSON, or behind the line numbers or file names of `cat -n`, `grep -n` and the like) | `[SECRET]` |
 | E-mail addresses | `name@example.com` | `[EMAIL-1]`, ... |
-| Own patterns | your regular expressions (Settings → Terminal → Evidence log, one per line, at most 16; no look-around, no backreferences) | `[REDACTED]` |
+| Own patterns | your regular expressions (Settings → Terminal → Evidence log, one per line, at most 16; no look-around, no backreferences: a pattern that cannot be used is skipped, and a notice says so) | `[REDACTED]` |
 
 The same value gets the same number in one export, so a reader can still follow
 "the same host". Overlapping finds are merged, so nothing of a find is left.

@@ -9,7 +9,7 @@ use super::merge::{merge, Current, Merged};
 use super::{Area, Mode};
 use crate::config::{self, Settings, Value};
 use crate::hosts::lists::{self, HostList};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
 use crate::snippets::Snippet;
 
@@ -21,7 +21,7 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 10] = [
+const SENSITIVE: [&str; 11] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
@@ -33,6 +33,8 @@ const SENSITIVE: [&str; 10] = [
     "recording.auto_hosts",
     "recording.redact",
     "recording.redact_patterns",
+    // How long evidence logs are kept: the clean-up deletes older ones.
+    "recording.keep_days",
     // The input editor's commands kept on the disk.
     "editor.history",
 ];
@@ -186,9 +188,10 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
             let lost =
                 settings.map_or(0, |settings| lost_environments(&current.settings, settings));
             preview.notices.push(if lost > 0 {
-                fill(
-                    tr("{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml."),
-                    &[("count", &lost.to_string())],
+                count_text(
+                    lost,
+                    "1 profile with environment variables is removed, and its variables with it; the backup keeps a full copy of config.toml.",
+                    "{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml.",
                 )
             } else {
                 tr("Profile environment variables are not exported; local ones are kept.")
@@ -253,7 +256,8 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 .filter(|list| list.device_only)
                 .count();
             preview.notices.extend(super::merge::count_notice(
-                tr("{count} lists marked “Only on this device” stay as they are."),
+                "1 list marked “Only on this device” stays as it is.",
+                "{count} lists marked “Only on this device” stay as they are.",
                 local_only,
             ));
             if let Some(hosts) = &merged.hosts {
@@ -540,7 +544,7 @@ fn layout_detail(old: &SavedLayout, new: &SavedLayout) -> Option<String> {
 }
 
 fn list_detail(old: &HostList, new: &HostList) -> Option<String> {
-    let hosts = |count: usize| fill(tr("{count} hosts"), &[("count", &count.to_string())]);
+    let hosts = |count: usize| count_text(count, "1 host", "{count} hosts");
     if old.hosts != new.hosts && old.hosts.len() == new.hosts.len() {
         Some(tr("Hosts").to_owned())
     } else if old.hosts != new.hosts {
@@ -655,10 +659,7 @@ mod tests {
         let settings = area(&previews, Area::Settings);
         assert!(labels(settings, ChangeKind::Removed).contains(&"keys.close_tab"));
         // ... and "Work" (the file has "work"): its environment variables go with it.
-        let lost = fill(
-            tr("{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml."),
-            &[("count", "1")],
-        );
+        let lost = tr("1 profile with environment variables is removed, and its variables with it; the backup keeps a full copy of config.toml.").to_owned();
         assert!(settings.notices.contains(&lost), "{:?}", settings.notices);
         assert!(!settings.notices.iter().any(|notice| notice == kept));
     }
@@ -931,11 +932,13 @@ mod tests {
         current.settings.recording.redact = vec![crate::evidence::redact::Category::Secret];
         current.settings.recording.redact_patterns = Vec::new();
         current.settings.editor.history = config::HistoryMode::Off;
+        current.settings.recording.keep_days = 0;
         let mut other = current.settings.clone();
         other.recording.auto_hosts = "*".into();
         other.recording.redact = Vec::new();
         other.recording.redact_patterns = vec!["ticket-[0-9]+".into()];
         other.editor.history = config::HistoryMode::File;
+        other.recording.keep_days = 1;
         other.editor.suggestions = !current.settings.editor.suggestions;
         let mut imported = imported();
         imported.settings = Some(config::serialize_portable(&other));
@@ -949,6 +952,7 @@ mod tests {
             "recording.auto_hosts",
             "recording.redact",
             "recording.redact_patterns",
+            "recording.keep_days",
             "editor.history",
         ] {
             assert!(marked.contains(&key), "{key}: {marked:?}");

@@ -193,20 +193,29 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Name des Repositorys muss eine Zeile mit höchstens {max} Zeichen sein.",
     ),
     (
-        "{file}: {count} plugins, generated {generated}",
-        "{file}: {count} Plugins, erstellt {generated}",
+        "{file}: {plugins}, generated {generated}",
+        "{file}: {plugins}, erstellt {generated}",
     ),
     (
         "Key: {key}",
         "Schlüssel: {key}",
     ),
     (
-        "{name}: {count} plugins, generated {generated}",
-        "{name}: {count} Plugins, erstellt {generated}",
+        "{name}: {plugins}, generated {generated}",
+        "{name}: {plugins}, erstellt {generated}",
+    ),
+    ("1 plugin", "1 Plugin"),
+    (
+        "{count} plugins",
+        "{count} Plugins",
     ),
     (
         "{count} entries of the list are not valid.",
         "{count} Einträge der Liste sind ungültig.",
+    ),
+    (
+        "1 entry of the list is not valid.",
+        "1 Eintrag der Liste ist ungültig.",
     ),
     (
         "Problem",

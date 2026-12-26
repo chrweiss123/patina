@@ -349,34 +349,11 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
     let mut problems: Vec<Kind> = Vec::new();
     let mut raw = Raw::default();
     let mut section = Section::Top;
-    let lines: Vec<&str> = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
-        .collect();
-    let mut index = 0;
     let mut syntax = false;
     let mut seen: HashSet<(u8, String)> = HashSet::new();
     let mut unknown_section = false;
-    while index < lines.len() {
-        let header_like = config::is_header_line(lines[index]);
-        let line = config::parse_line(lines[index]);
-        index += 1;
-        let line = match line {
-            Some(Line::ArrayStart(key, first)) => {
-                match config::scan_array(first, &lines[index..]) {
-                    Ok((items, used)) => {
-                        index += used;
-                        Some(Line::Pair(key, Value::Array(items)))
-                    }
-                    Err(skip) => {
-                        index += skip;
-                        None
-                    }
-                }
-            }
-            other => other,
-        };
+    config::each_line(text, |_, line, taken| {
+        let header_like = config::is_header_line(taken[0]);
         match line {
             None => {
                 syntax = true;
@@ -403,11 +380,11 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
             Some(Line::Pair(key, value)) => {
                 let tag = section as u8;
                 if section == Section::Unknown {
-                    continue;
+                    return;
                 }
                 if !seen.insert((tag, key.clone())) {
                     problems.push(Kind::DuplicateKey(shown(&key)));
-                    continue;
+                    return;
                 }
                 match section {
                     Section::Top => match key.as_str() {
@@ -437,7 +414,7 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
                 }
             }
         }
-    }
+    });
     if syntax {
         problems.push(Kind::Syntax);
     }

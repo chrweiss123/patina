@@ -517,7 +517,7 @@ impl App {
             Err(template::RenderError::Value) => {
                 // No command is built: nothing is put in, no question opens.
                 let text = fill(
-                    tr("Rule “{rule}”: a value holds a backslash or a single quote, so no command was built."),
+                    tr("Rule “{rule}”: a value holds a backslash or a single quote, or starts with a dash, so no command was built."),
                     &[("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS))],
                 );
                 self.rule_toast(text, Some(pane));
@@ -1125,6 +1125,24 @@ mod tests {
         assert_eq!(app.focused().line.line(), "abc");
         assert_eq!(outcomes(&app), [("open".to_owned(), Outcome::Busy)]);
         assert!(toast(&app).contains("busy"));
+    }
+
+    #[test]
+    fn suggest_puts_in_nothing_for_a_value_that_starts_with_a_dash() {
+        let mut app = app();
+        let pane = app.focused().id;
+        suggest(&mut app);
+        // `ls '-oX'` would still be an option to ls: no command is built.
+        finish(&mut app, pane, "cat", "cannot open -oX\r\n", 1);
+        assert_eq!(app.focused().line.line(), "");
+        assert!(app.w.pending_run.is_none());
+        assert_eq!(outcomes(&app), [("open".to_owned(), Outcome::Refused)]);
+        assert!(
+            toast(&app).contains("starts with a dash"),
+            "{}",
+            toast(&app)
+        );
+        assert_eq!(app.w.toast.as_ref().unwrap().action, Some(pane));
     }
 
     #[test]

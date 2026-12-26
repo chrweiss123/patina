@@ -17,7 +17,7 @@ use iced::widget::{column, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::hosts::lists;
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::overlay;
 use crate::settings_pages::{
     button_of, error_hint, field_button, muted, page, path_row, section, setting, switch_with,
@@ -362,16 +362,21 @@ pub fn view(state: &State) -> Element<'_, Message> {
     page(vec![export_section(state), import_section(state)])
 }
 
+/// The Export page's hint below "Host lists & notes".
+fn device_only_hint(count: usize) -> String {
+    count_text(
+        count,
+        "1 list marked “Only on this device” is left out.",
+        "{count} lists marked “Only on this device” are left out.",
+    )
+}
+
 fn export_section(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = Area::ALL
         .into_iter()
         .map(|area| {
-            let hint = (area == Area::Hosts && state.device_only > 0).then(|| {
-                fill(
-                    tr("{count} lists marked “Only on this device” are left out."),
-                    &[("count", &state.device_only.to_string())],
-                )
-            });
+            let hint = (area == Area::Hosts && state.device_only > 0)
+                .then(|| device_only_hint(state.device_only));
             setting(
                 area.label().to_owned(),
                 hint,
@@ -382,7 +387,7 @@ fn export_section(state: &State) -> Element<'_, Message> {
         })
         .collect();
     let mut file: Vec<Element<'_, Message>> = vec![muted(
-        tr("Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, VPN names, profile environment variables).")
+        tr("Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, software rendering, log level, recording folder, dropdown screen, meter hardware, VPN names, profile environment variables).")
             .to_owned(),
     )];
     let (label, submit) = if state.data.exporting {
@@ -601,6 +606,25 @@ mod tests {
     use super::*;
     use crate::test_dir::TempDir;
     use crate::transfer::merge::tests::{current, imported};
+
+    #[test]
+    fn singular_texts_for_one() {
+        assert_eq!(
+            device_only_hint(1),
+            "1 list marked “Only on this device” is left out."
+        );
+        assert_eq!(
+            device_only_hint(2),
+            "2 lists marked “Only on this device” are left out."
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = device_only_hint(1);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(
+            german,
+            "1 als „Nur auf diesem Gerät“ markierte Liste wird ausgelassen."
+        );
+    }
 
     fn loaded() -> Arc<Loaded> {
         Arc::new(Loaded {

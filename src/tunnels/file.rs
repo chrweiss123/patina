@@ -64,12 +64,7 @@ impl Parsed {
             kind: Format::Tunnels,
         };
         let mut notices = self.report.notices(&texts, |()| "");
-        let blocked = self
-            .set
-            .list
-            .iter()
-            .filter(|tunnel| tunnel.problem.is_some())
-            .count();
+        let blocked = self.blocked();
         if blocked > 0 {
             notices.push(fill(
                 tr("Tunnels that cannot start because of problems: {count}. See Settings → Tunnels."),
@@ -81,21 +76,20 @@ impl Parsed {
 
     /// A line for the log: counts only, never a name or a host.
     pub fn log_line(&self) -> String {
-        let blocked = self
-            .set
-            .list
-            .iter()
-            .filter(|tunnel| tunnel.problem.is_some())
-            .count();
         format!(
-            "{}, {blocked} tunnels with problems",
-            self.report.log_line("tunnels")
+            "{}, {} tunnels with problems",
+            self.report.log_line("tunnels"),
+            self.blocked()
         )
     }
 
-    /// Whether any tunnel has a problem.
-    fn has_problems(&self) -> bool {
-        self.set.list.iter().any(|tunnel| tunnel.problem.is_some())
+    /// How many tunnels cannot start because of a problem.
+    fn blocked(&self) -> usize {
+        self.set
+            .list
+            .iter()
+            .filter(|tunnel| tunnel.problem.is_some())
+            .count()
     }
 }
 
@@ -394,7 +388,7 @@ pub fn reload_from(path: &Path) -> Reload {
                 .to_owned(),
         );
     }
-    let log = (parsed.lossy() || parsed.has_problems()).then(|| parsed.log_line());
+    let log = (parsed.lossy() || parsed.blocked() > 0).then(|| parsed.log_line());
     Reload::Loaded(Loaded {
         notices: parsed.notices(),
         log,

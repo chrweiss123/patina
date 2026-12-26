@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use crate::config::{parse_line, scan_array, Line, Value as Toml};
 use crate::i18n::{fill, tr, Lang};
-use crate::plugin::manifest::SecretSpec;
+use crate::plugin::manifest::{localized, SecretSpec};
 
 /// The most `[[setting]]` tables of a manifest, and the most of them of type secret.
 pub const MAX_SETTINGS: usize = 16;
@@ -105,10 +105,7 @@ pub struct ChoiceOption {
 
 impl ChoiceOption {
     pub fn label_in(&self, lang: Lang) -> &str {
-        match (lang, &self.label_de) {
-            (Lang::De, Some(de)) => de,
-            _ => &self.label,
-        }
+        localized(&self.label, self.label_de.as_deref(), lang)
     }
 }
 
@@ -249,10 +246,7 @@ impl Invalid {
 
 impl SettingDef {
     pub fn label_in(&self, lang: Lang) -> &str {
-        match (lang, &self.label_de) {
-            (Lang::De, Some(de)) => de,
-            _ => &self.label,
-        }
+        localized(&self.label, self.label_de.as_deref(), lang)
     }
 
     pub fn description_in(&self, lang: Lang) -> Option<&str> {

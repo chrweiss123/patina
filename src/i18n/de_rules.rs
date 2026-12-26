@@ -267,8 +267,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Regeln nennen Hosts oder Gruppen von Listen mit „Nur auf diesem Gerät“ und werden weggelassen.",
     ),
     (
+        "1 rule names hosts or groups of lists marked “Only on this device” and is left out.",
+        "1 Regel nennt Hosts oder Gruppen von Listen mit „Nur auf diesem Gerät“ und wird weggelassen.",
+    ),
+    (
         "{count} rules do not fit and are left out.",
         "{count} Regeln passen nicht mehr hinein und werden weggelassen.",
+    ),
+    (
+        "1 rule does not fit and is left out.",
+        "1 Regel passt nicht mehr hinein und wird weggelassen.",
     ),
     (
         "Imported rules may run commands without asking only when automatic is switched on on this device.",
@@ -383,18 +391,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Click Run or press Ctrl+Enter to run.",
         "Zum Ausführen auf „Ausführen“ klicken oder Strg+Enter drücken.",
     ),
-    // A value fish could read differently
+    // A value fish could read differently, or one a command would take as an option
     (
-        "Rule “{rule}”: a value holds a backslash or a single quote, so no command was built.",
-        "Regel „{rule}“: Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen, darum wurde kein Befehl gebaut.",
+        "Rule “{rule}”: a value holds a backslash or a single quote, or starts with a dash, so no command was built.",
+        "Regel „{rule}“: Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich, darum wurde kein Befehl gebaut.",
     ),
     (
         "The pattern took too long on this output and was stopped.",
         "Das Muster hat für diese Ausgabe zu lange gebraucht und wurde abgebrochen.",
     ),
     (
-        "A value holds a backslash or a single quote: no command would be built.",
-        "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen: Es würde kein Befehl gebaut.",
+        "A value holds a backslash or a single quote, or starts with a dash: no command would be built.",
+        "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich: Es würde kein Befehl gebaut.",
     ),
 ];
 

@@ -14,7 +14,7 @@ use super::{
 };
 use crate::focus::{self, Spec};
 use crate::fonts;
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::overlay;
 use crate::plugin::repo::{self, Offer, RepoOrigin, RepoState, RepoUrl};
 use crate::policy::{self, Locked};
@@ -272,8 +272,12 @@ fn state_text(state: &RepoState) -> String {
     match state {
         RepoState::NotFetched => tr("Not fetched yet").to_owned(),
         RepoState::Fetched { at, plugins, .. } => fill(
-            tr("Fetched {time}, {count} plugins"),
-            &[("time", &utc_minutes(*at)), ("count", &plugins.to_string())],
+            &count_text(
+                *plugins,
+                "Fetched {time}, 1 plugin",
+                "Fetched {time}, {count} plugins",
+            ),
+            &[("time", &utc_minutes(*at))],
         ),
         // The danger box below the row says why.
         RepoState::Failed(error) if error.blocks() => tr("Blocked, see below").to_owned(),
@@ -520,8 +524,12 @@ fn add_form<'a>(state: &'a State, form: &'a AddForm) -> Element<'a, Message> {
         rows.push(muted(tr("Key:").to_owned()));
         rows.push(key_text(&probe.key));
         rows.push(muted(fill(
-            tr("List: {name}, {count} plugins"),
-            &[("name", &probe.name), ("count", &probe.plugins.to_string())],
+            &count_text(
+                probe.plugins,
+                "List: {name}, 1 plugin",
+                "List: {name}, {count} plugins",
+            ),
+            &[("name", &probe.name)],
         )));
         rows.push(
             text(tr("Compare this key with the one the owner publishes.").to_owned())
@@ -559,6 +567,27 @@ fn add_form<'a>(state: &'a State, form: &'a AddForm) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_plugin_is_counted_in_the_singular() {
+        let fetched = |plugins: usize| RepoState::Fetched {
+            at: 0,
+            plugins,
+            skipped: 0,
+        };
+        assert_eq!(
+            state_text(&fetched(1)),
+            "Fetched 1970-01-01 00:00 UTC, 1 plugin"
+        );
+        assert_eq!(
+            state_text(&fetched(3)),
+            "Fetched 1970-01-01 00:00 UTC, 3 plugins"
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = state_text(&fetched(1));
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, "Abgerufen 1970-01-01 00:00 UTC, 1 Plugin");
+    }
 
     #[test]
     fn the_form_checks_address_name_and_key_before_it_asks() {

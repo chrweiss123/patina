@@ -1030,6 +1030,44 @@ fn under_a_palette_dialog_or_card_the_field_takes_neither_focus_nor_keys() {
 }
 
 #[test]
+fn a_background_windows_editor_moves_no_focus() {
+    // Output as the program prints it; the test handles the wake-up itself, so it sees
+    // the task the editor's refresh returns.
+    fn quietly(app: &App, pane: PaneId, text: &str) {
+        settle(app, pane);
+        crate::blocks::tests::feed_session(&app.any_pane(pane).expect("pane").session, text);
+    }
+    let mut app = app();
+    app.w.window = Some(iced::window::Id::unique());
+    let first = app.w.key;
+    let pane = app.focused().id;
+    let second = app.open_window_for_test();
+    assert_eq!(app.current, second);
+    // The command in the first window ends while the user types in the second one: the
+    // gate follows, but no focus operation reaches the second window's fields.
+    app.make_acting(first);
+    let wakeup = |app: &mut App| {
+        let (index, handle) = app.locate(pane).expect("in the first window");
+        app.pane_wakeup(index, handle).units()
+    };
+    quietly(&app, pane, PROMPT);
+    assert_eq!(wakeup(&mut app), 0);
+    assert_eq!(gate(&app, pane), Gate::Active);
+    assert_eq!(app.editor_refresh(pane, true).units(), 0);
+    // A full-screen program starts there: no unfocus operation either.
+    quietly(&app, pane, "\x1b[?1049h");
+    assert_eq!(wakeup(&mut app), 0);
+    assert_eq!(gate(&app, pane), Gate::FullScreen);
+    // The same in the current window moves the focus.
+    app.make_current(first);
+    quietly(&app, pane, &format!("\x1b[?1049l\r\n{PROMPT}"));
+    assert!(wakeup(&mut app) > 0);
+    assert_eq!(gate(&app, pane), Gate::Active);
+    quietly(&app, pane, "\x1b[?1049h");
+    assert!(wakeup(&mut app) > 0);
+}
+
+#[test]
 fn a_snippet_picked_from_the_list_only_fills_the_field_even_with_send_enter() {
     let mut settings = config::Settings::default();
     settings.editor.enabled = true;

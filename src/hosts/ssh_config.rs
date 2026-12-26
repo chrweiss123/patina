@@ -166,14 +166,17 @@ impl Reader<'_> {
                 }
                 "match" => block = Block::Match,
                 "user" => {
-                    if let Block::Host { names, user_seen } = &mut block {
-                        if !*user_seen {
-                            *user_seen = true;
-                            let user = args.first().filter(|user| validate_user(user));
-                            for &name in names.iter() {
-                                if self.hosts[name].user.is_none() {
-                                    self.hosts[name].user = user.cloned();
-                                }
+                    // Only the first `User` of a block counts.
+                    if let Block::Host {
+                        names,
+                        user_seen: user_seen @ false,
+                    } = &mut block
+                    {
+                        *user_seen = true;
+                        let user = args.first().filter(|user| validate_user(user));
+                        for &name in names.iter() {
+                            if self.hosts[name].user.is_none() {
+                                self.hosts[name].user = user.cloned();
                             }
                         }
                     }

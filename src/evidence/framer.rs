@@ -191,6 +191,12 @@ impl Framer {
         out.push(record);
     }
 
+    /// The end of the command that started at `started`: at `at`, with `exit`.
+    fn push_end(&mut self, at: Millis, exit: Option<i32>, started: Millis, out: &mut Vec<Record>) {
+        let millis = Some(at.saturating_sub(started));
+        self.push(Record::End { at, exit, millis }, out);
+    }
+
     /// Kept lines written as output now; a stamp before the last one written is held at it.
     fn release(&mut self, records: Vec<Record>, out: &mut Vec<Record>) {
         for mut record in records {
@@ -454,14 +460,7 @@ impl Framer {
                 self.flush_pending(at, out);
                 self.release_kept(out);
                 if let Phase::Running { at: started } = self.phase {
-                    self.push(
-                        Record::End {
-                            at,
-                            exit: None,
-                            millis: Some(at.saturating_sub(started)),
-                        },
-                        out,
-                    );
+                    self.push_end(at, None, started, out);
                 }
                 self.phase = Phase::Prompt;
                 self.typed_secret = false;
@@ -497,14 +496,7 @@ impl Framer {
                     return;
                 };
                 self.flush_pending(at, out);
-                self.push(
-                    Record::End {
-                        at,
-                        exit,
-                        millis: Some(at.saturating_sub(started)),
-                    },
-                    out,
-                );
+                self.push_end(at, exit, started, out);
                 self.phase = Phase::Output;
             }
         }
@@ -566,14 +558,7 @@ impl Framer {
         self.take_pieces(at, out);
         self.release_kept(out);
         if let Phase::Running { at: started } = self.phase {
-            self.push(
-                Record::End {
-                    at,
-                    exit: None,
-                    millis: Some(at.saturating_sub(started)),
-                },
-                out,
-            );
+            self.push_end(at, None, started, out);
             self.phase = Phase::Output;
         }
         if let Some(reason) = failure {

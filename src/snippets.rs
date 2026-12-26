@@ -160,6 +160,15 @@ impl Snippets {
         }
         changed
     }
+
+    /// A host list was renamed: the scopes that name it follow.
+    pub fn rename_host_list(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        for snippet in &mut self.list {
+            changed |= snippet.scope.rename_host_list(old, new);
+        }
+        changed
+    }
 }
 
 // ---------------------------------------------------------------------------

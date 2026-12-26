@@ -90,6 +90,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Ungültige Notizzeile {line}: {problem}",
     ),
     ("{count} more invalid lines", "{count} weitere ungültige Zeilen"),
+    ("1 more invalid line", "1 weitere ungültige Zeile"),
     (
         "1 note is cut to 120 characters.",
         "1 Notiz wird auf 120 Zeichen gekürzt.",

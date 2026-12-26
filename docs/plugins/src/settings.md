@@ -121,8 +121,9 @@ defaults.
 - Each field is checked while the user types; **Save** stays off until all are valid.
   **Reset to defaults** fills in your defaults.
 - Values are saved in `~/.config/patina/plugin-settings/<plugin>.toml` (mode 600), outside the
-  plugin's folder: an update keeps them. A saved value the new version does not accept falls
-  back to the default, with a note on the page.
+  plugin's folder: an update keeps them, unless it is signed with another key or is unsigned
+  where a signed version was installed; then the values start with the defaults. A saved value
+  the new version does not accept falls back to the default, with a note on the page.
 - Removing the plugin deletes its settings, unless the user unticks that.
 
 ## Changing fields in an update

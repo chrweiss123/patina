@@ -258,9 +258,9 @@ fn pinned_first(mut tabs: &mut [SavedTab], counts: &[usize]) {
     session_state::unpin_after_unpinned(tabs.iter_mut().map(|tab| &mut tab.options));
 }
 
-/// "2 windows".
+/// "1 window" or "2 windows".
 pub fn windows_text(count: usize) -> String {
-    fill(tr("{count} windows"), &[("count", &count.to_string())])
+    count_text(count, "1 window", "{count} windows")
 }
 
 /// "1 tab" or "3 tabs".
@@ -2183,6 +2183,11 @@ mod tests {
         let layout = &parsed.layouts.list[0];
         assert_eq!(layout.windows, [2, 2, 1]);
         assert_eq!(layout.summary(), "3 windows, 5 tabs, 5 panes");
+        assert_eq!(windows_text(1), "1 window");
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = (windows_text(1), windows_text(3));
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, ("1 Fenster".to_owned(), "3 Fenster".to_owned()));
         let text = serialize(&parsed.layouts);
         assert_eq!(text.matches("window = 2").count(), 2, "{text}");
         assert_eq!(parse(&text).layouts, parsed.layouts);

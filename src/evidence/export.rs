@@ -105,6 +105,9 @@ pub struct Rendered {
     /// command) on one line of at most [`COMMAND_CHARS`] characters, redacted by the same
     /// redaction as the text: an exported command reads exactly as in the export.
     pub commands: Vec<Marked>,
+    /// Own patterns that cannot be used (they do not compile) and were skipped, when own
+    /// patterns are ticked; set by the caller, which knows the settings.
+    pub skipped_patterns: usize,
 }
 
 impl Rendered {
@@ -249,7 +252,7 @@ fn part_body(
                 body_line(&mut body, at, &format!("[{text}]"), options);
             }
             Record::Context { key, value, .. } => {
-                let value = redaction.line(value);
+                let value = shown_value(options.format, redaction.line(value));
                 let line = match key {
                     ContextKey::Host => {
                         fill(tr_in(lang, "Host from here: {host}"), &[("host", &value)])
@@ -445,6 +448,7 @@ pub fn render_until(
         preview,
         more,
         commands,
+        skipped_patterns: 0,
     })
 }
 
@@ -533,8 +537,14 @@ fn export_header(
     } else {
         chosen_hosts_and_users(log, parts)
     };
-    let hosts: Vec<String> = hosts.iter().map(|host| redaction.line(host)).collect();
-    let users: Vec<String> = users.iter().map(|user| redaction.line(user)).collect();
+    let hosts: Vec<String> = hosts
+        .iter()
+        .map(|host| shown_value(format, redaction.line(host)))
+        .collect();
+    let users: Vec<String> = users
+        .iter()
+        .map(|user| shown_value(format, redaction.line(user)))
+        .collect();
     match hosts.len() {
         0 => {}
         1 => line(fill(tr_in(lang, "Host: {host}"), &[("host", &hosts[0])])),
@@ -552,7 +562,7 @@ fn export_header(
         )),
     }
     if let Some(pane) = &log.header.pane {
-        let pane = redaction.line(pane);
+        let pane = shown_value(format, redaction.line(pane));
         line(fill(tr_in(lang, "Pane: {name}"), &[("name", &pane)]));
     }
     if let Some((from, to)) = period(log, parts) {
@@ -564,9 +574,10 @@ fn export_header(
     }
     match log.header.patina.as_deref() {
         Some(recorded) if recorded != meta.version => {
+            let recorded = shown_value(format, recorded.to_owned());
             line(fill(
                 tr_in(lang, "Recorded with Patina {version}"),
-                &[("version", recorded)],
+                &[("version", &recorded)],
             ));
             line(fill(
                 tr_in(lang, "Exported with Patina {version}"),
@@ -575,6 +586,28 @@ fn export_header(
         }
         _ => line(format!("Patina: {}", meta.version)),
     }
+    out
+}
+
+/// A header or context value (already redacted) as the export shows it. In Markdown its
+/// special characters get a backslash, so a name from a host (a pane title can be set by any
+/// program) cannot add a link, an image or emphasis outside the fenced blocks. Placeholders
+/// stay as they are (a view marks them); a `(` right after one is escaped, so no link follows.
+fn shown_value(format: Format, text: String) -> String {
+    if format != Format::Markdown {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for token in redact::placeholders(&text) {
+        out += &crate::copyfmt::escape_markdown(&text[at..token.start]);
+        out += &text[token.clone()];
+        at = token.end;
+        if text[at..].starts_with('(') {
+            out.push('\\');
+        }
+    }
+    out += &crate::copyfmt::escape_markdown(&text[at..]);
     out
 }
 
@@ -851,6 +884,81 @@ mod tests {
         ] {
             assert!(crate::i18n::tests::has_german(key), "{key}");
         }
+    }
+
+    #[test]
+    fn markdown_header_values_cannot_inject_links_or_images() {
+        let title = "![x](https://t.example/p.png)";
+        let link = "[a](https://e.example)";
+        let mut log = log();
+        log.header.pane = Some(title.into());
+        log.records.push(Record::Context {
+            at: AT + 9_500,
+            key: ContextKey::User,
+            value: link.into(),
+        });
+        log.records.push(Record::Output {
+            at: AT + 9_600,
+            text: "ok".into(),
+        });
+        let markdown = render(&log, &[], &options(Format::Markdown, false, &[]), &meta()).text;
+        assert!(!markdown.contains("![x]("), "{markdown}");
+        assert!(!markdown.contains("[a]("), "{markdown}");
+        assert!(
+            markdown.contains("- Pane: !\\[x\\](https://t.example/p.png)\n"),
+            "{markdown}"
+        );
+        assert!(
+            markdown.contains("- User from here: \\[a\\](https://e.example)\n"),
+            "{markdown}"
+        );
+        // Plain text stays as it was recorded.
+        let text = render(&log, &[], &options(Format::Text, false, &[]), &meta()).text;
+        assert!(text.contains(&format!("Pane: {title}\n")), "{text}");
+        assert!(
+            text.contains(&format!("User from here: {link}\n")),
+            "{text}"
+        );
+        // A placeholder stays as it is (the preview marks it), and no link can follow it.
+        let mut hosts = log.clone();
+        hosts.header.pane = Some("db-live-9.example.com(https://e.example)".into());
+        let redacted = render(
+            &hosts,
+            &[],
+            &options(Format::Markdown, false, &[Category::Host]),
+            &meta(),
+        );
+        let pane = redacted
+            .text
+            .lines()
+            .find_map(|line| line.strip_prefix("- Pane: "))
+            .expect("a pane line");
+        assert!(
+            pane.starts_with("[HOST-") && pane.ends_with("]\\(https://e.example)"),
+            "{pane}"
+        );
+        assert!(redacted.preview.text.contains(pane));
+        assert!(redacted
+            .preview
+            .marks
+            .iter()
+            .any(|mark| pane.starts_with(&redacted.preview.text[mark.clone()])));
+        // A copied block has the same header.
+        let block = BlockEvidence {
+            context: Context {
+                pane: Some(title.into()),
+                host: Some(link.into()),
+                user: None,
+            },
+            started: Some(AT),
+            millis: Some(1),
+            exit: Some(0),
+            command: "true".into(),
+            output: String::new(),
+        };
+        let copied = block_evidence(&block, &options(Format::Text, false, &[]), &meta()).text;
+        assert!(!copied.contains("![x]("), "{copied}");
+        assert!(!copied.contains("[a]("), "{copied}");
     }
 
     #[test]

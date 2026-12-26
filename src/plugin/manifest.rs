@@ -212,7 +212,8 @@ impl Manifest {
     }
 }
 
-fn localized<'a>(en: &'a str, de: Option<&'a str>, lang: Lang) -> &'a str {
+/// The German text when the language is German and there is one, else the English text.
+pub(super) fn localized<'a>(en: &'a str, de: Option<&'a str>, lang: Lang) -> &'a str {
     match (lang, de) {
         (Lang::De, Some(de)) => de,
         _ => en,

@@ -102,12 +102,16 @@ pub fn hint_space(hint: Option<&str>, window_width: f32, meter_space: f32) -> f3
     let Some(text) = hint else {
         return 0.0;
     };
+    pill_space(&hint_label(text), window_width, meter_space)
+}
+
+/// The width a header pill showing `label` takes (with the gap before it) beside the `taken`
+/// room; 0 when it would take the room of the last two tabs.
+fn pill_space(label: &str, window_width: f32, taken: f32) -> f32 {
     let padding = theme::pill_padding();
-    let width = text_width(&hint_label(text), dim::font_caption())
-        + padding.left
-        + padding.right
-        + dim::bar_gap();
-    if meter_room(window_width) - meter_space >= width {
+    let width =
+        text_width(label, dim::font_caption()) + padding.left + padding.right + dim::bar_gap();
+    if meter_room(window_width) - taken >= width {
         width
     } else {
         0.0
@@ -357,16 +361,7 @@ pub fn tunnel_space(pill: Option<&TunnelPill>, window_width: f32, taken: f32) ->
     let Some(pill) = pill else {
         return 0.0;
     };
-    let padding = theme::pill_padding();
-    let width = text_width(&tunnel_label(pill), dim::font_caption())
-        + padding.left
-        + padding.right
-        + dim::bar_gap();
-    if meter_room(window_width) - taken >= width {
-        width
-    } else {
-        0.0
-    }
+    pill_space(&tunnel_label(pill), window_width, taken)
 }
 
 /// The tunnels pill: red while one failed, verdigris while one is active, copper while one is
@@ -431,16 +426,7 @@ pub fn automatic_space(automatic: Option<bool>, window_width: f32, taken: f32) -
     let Some(paused) = automatic else {
         return 0.0;
     };
-    let padding = theme::pill_padding();
-    let width = text_width(automatic_label(paused), dim::font_caption())
-        + padding.left
-        + padding.right
-        + dim::bar_gap();
-    if meter_room(window_width) - taken >= width {
-        width
-    } else {
-        0.0
-    }
+    pill_space(automatic_label(paused), window_width, taken)
 }
 
 /// The automatic pill: copper while automatic rules are active, neutral while paused; a click

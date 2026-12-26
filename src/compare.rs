@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 
+use crate::copyfmt::escape_markdown;
 use crate::i18n::{fill, tr};
 use crate::recorder::{Stripper, ALT_SCREEN_MARKER};
 use crate::session::PaneId;
@@ -1178,21 +1179,6 @@ fn counts(outcome: &Outcome, markdown: bool) -> String {
         part(tr("Panes: {panes}"), outcome.pane_count()),
         part(tr("Groups: {groups}"), outcome.groups.len())
     )
-}
-
-/// Markdown's special characters in a label get a backslash.
-fn escape_markdown(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if matches!(
-            c,
-            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '|' | '#'
-        ) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// A Markdown line that starts with an (escaped) label: a marker at its start would make it

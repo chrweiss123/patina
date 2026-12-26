@@ -251,6 +251,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Plugin „{plugin}“ wurde nach wiederholten Fehlern angehalten: {error}",
     ),
     ("Plugin “{plugin}”: {error}", "Plugin „{plugin}“: {error}"),
+    // The switch of one plugin could not be saved: nothing changed
+    (
+        "Plugin “{plugin}” could not be switched on: {error}",
+        "Plugin „{plugin}“ konnte nicht eingeschaltet werden: {error}",
+    ),
+    (
+        "Plugin “{plugin}” could not be switched off: {error}",
+        "Plugin „{plugin}“ konnte nicht ausgeschaltet werden: {error}",
+    ),
     (
         "The plugin runtime could not start: {error}",
         "Die Plugin-Laufzeit konnte nicht starten: {error}",

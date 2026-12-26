@@ -69,6 +69,16 @@ fn redact_options(categories: &[Category], patterns: &[String]) -> redact::Optio
     }
 }
 
+/// How many own patterns the redaction skips because they do not compile (0 when own patterns
+/// are not ticked), for the export view and the copy to say so.
+fn skipped_patterns(categories: &[Category], patterns: &[String]) -> usize {
+    if categories.contains(&Category::Custom) {
+        redact::compile_custom(patterns).1.len()
+    } else {
+        0
+    }
+}
+
 /// The label of an export's file name: the log's pane, else its host, else "log".
 fn export_label(log: &format::Log) -> String {
     log.header
@@ -979,8 +989,9 @@ impl App {
                 line_times,
                 redact: redact_options(&categories, &patterns),
             };
-            let (rendered, shown) =
+            let (mut rendered, shown) =
                 export_rendering(&log, chosen.as_deref(), &name, &options, lang, &cancel);
+            rendered.skipped_patterns = skipped_patterns(&categories, &patterns);
             Event::Rendered(generation, Arc::new(rendered), shown)
         })
     }
@@ -1032,6 +1043,11 @@ impl App {
                     .to_owned(),
             );
             return Task::none();
+        }
+        if rendered.skipped_patterns > 0 {
+            self.add_notice(evidence_list::skipped_patterns_text(
+                rendered.skipped_patterns,
+            ));
         }
         let count = rendered.redacted();
         self.show_toast(if count == 0 {
@@ -1130,7 +1146,8 @@ impl App {
                 line_times: false,
                 redact: redact_options(&categories, &patterns),
             };
-            let rendered = export::block_evidence(&block, &options, &Meta::now(lang));
+            let mut rendered = export::block_evidence(&block, &options, &Meta::now(lang));
+            rendered.skipped_patterns = skipped_patterns(&categories, &patterns);
             Event::BlockReady(Arc::new(rendered), cut)
         })
     }
@@ -1933,6 +1950,37 @@ mod tests {
         assert_eq!(
             super::redacted_label(&plain, options(&[Category::Host, Category::User])),
             "build"
+        );
+    }
+
+    #[test]
+    fn unusable_own_patterns_are_counted_for_the_export_notice() {
+        let patterns = ["(".to_owned(), "x".to_owned()];
+        assert_eq!(super::skipped_patterns(&[Category::Custom], &patterns), 1);
+        // Own patterns not ticked: nothing is skipped.
+        assert_eq!(super::skipped_patterns(&[Category::Secret], &patterns), 0);
+        assert_eq!(
+            super::skipped_patterns(&[Category::Custom], &patterns[1..]),
+            0
+        );
+        // A copy with skipped patterns says so in a notice.
+        let dir = crate::test_dir::TempDir::sub("evidence-skipped-patterns");
+        let mut app = app_in(&dir);
+        let rendered = export::Rendered {
+            text: "x".into(),
+            skipped_patterns: 1,
+            ..export::Rendered::default()
+        };
+        let _ = app.update(Message::Evidence(Event::BlockReady(
+            Arc::new(rendered),
+            false,
+        )));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice == "Own patterns that cannot be used were skipped: 1."),
+            "{:?}",
+            app.notices
         );
     }
 

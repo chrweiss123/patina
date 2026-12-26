@@ -26,7 +26,7 @@ use crate::broadcast_saved::{self, Selection};
 use crate::cleantext::same_name;
 use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
 use crate::session_state::{LaunchSnap, Layout as Tree};
 use crate::snippets::Snippet;
@@ -92,10 +92,10 @@ pub struct Merged {
 }
 
 impl Merged {
-    /// The hint that `count` entries of `area` did not fit (`template`: translated, with
-    /// `{count}`); nothing for 0.
-    fn left_out(&mut self, area: Area, template: &str, count: usize) {
-        if let Some(notice) = count_notice(template, count) {
+    /// The hint that `count` entries of `area` did not fit (see [`count_notice`]); nothing
+    /// for 0.
+    fn left_out(&mut self, area: Area, one: &'static str, many: &'static str, count: usize) {
+        if let Some(notice) = count_notice(one, many, count) {
             self.notices.insert(area, vec![notice]);
         }
     }
@@ -164,9 +164,10 @@ fn upsert_by<T>(
     base
 }
 
-/// `template` (translated, with `{count}`) filled in, or nothing for a count of 0.
-pub(crate) fn count_notice(template: &str, count: usize) -> Option<String> {
-    (count > 0).then(|| fill(template, &[("count", &count.to_string())]))
+/// The notice for `count` entries (`one` for exactly one, else `many` with `{count}`, both
+/// untranslated; see `count_text`), or nothing for a count of 0.
+pub(crate) fn count_notice(one: &'static str, many: &'static str, count: usize) -> Option<String> {
+    (count > 0).then(|| count_text(count, one, many))
 }
 
 /// The hosts (by `lists::note_key`) that only lists marked "Only on this device" hold.
@@ -347,7 +348,8 @@ fn merge_rules(
     );
     target.list = list;
     notices.extend(count_notice(
-        tr("{count} rules do not fit and are left out."),
+        "1 rule does not fit and is left out.",
+        "{count} rules do not fit and are left out.",
         left_out,
     ));
     target.automatic.allow = match mode {
@@ -501,7 +503,8 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         target.snippets.list = list;
         merged.left_out(
             Area::Snippets,
-            tr("{count} snippets do not fit and are left out."),
+            "1 snippet does not fit and is left out.",
+            "{count} snippets do not fit and are left out.",
             left_out,
         );
     }
@@ -524,7 +527,8 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         target.layouts.list = list;
         merged.left_out(
             Area::Layouts,
-            tr("{count} layouts do not fit and are left out."),
+            "1 layout does not fit and is left out.",
+            "{count} layouts do not fit and are left out.",
             left_out,
         );
     }
@@ -541,7 +545,8 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         crate::tunnels::check_set(&mut target.tunnels);
         merged.left_out(
             Area::Tunnels,
-            tr("{count} tunnels do not fit and are left out."),
+            "1 tunnel does not fit and is left out.",
+            "{count} tunnels do not fit and are left out.",
             left_out,
         );
     }
@@ -562,7 +567,8 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
         merged.selections = Some(list);
         merged.left_out(
             Area::Selections,
-            tr("{count} saved broadcast selections do not fit and are left out."),
+            "1 saved broadcast selection does not fit and is left out.",
+            "{count} saved broadcast selections do not fit and are left out.",
             left_out,
         );
     }
@@ -622,7 +628,8 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
                 }
             }
             notices.extend(count_notice(
-                tr("{count} profiles do not fit and are left out."),
+                "1 profile does not fit and is left out.",
+                "{count} profiles do not fit and are left out.",
                 left_out,
             ));
             // The file's default profile (as named here) if there is one, else the local one.
@@ -658,15 +665,16 @@ fn merge_hosts(
     mode: Mode,
     notices: &mut Vec<String>,
 ) -> HostsFile {
-    let local_only: HashSet<&str> = current
+    // List names compare ignoring case, as everything that looks a list up does (`same_name`).
+    let local_only: HashSet<String> = current
         .lists
         .iter()
         .filter(|list| list.device_only)
-        .map(|list| list.name.as_str())
+        .map(|list| list.name.to_lowercase())
         .collect();
     let mut incoming: Vec<HostList> = Vec::new();
     for list in file.lists.iter().filter(|list| !list.device_only) {
-        if local_only.contains(list.name.as_str()) {
+        if local_only.contains(&list.name.to_lowercase()) {
             notices.push(fill(
                 tr("“{name}” is marked “Only on this device” here; the list of that name in the file is left out."),
                 &[("name", &crate::hosts::printable(&list.name))],
@@ -682,7 +690,9 @@ fn merge_hosts(
         .filter(|note| !private.contains(&lists::note_key(&note.host)));
     match mode {
         Mode::Merge => HostsFile {
-            lists: upsert_by(current.lists.clone(), incoming, |list| list.name.clone()),
+            lists: upsert_by(current.lists.clone(), incoming, |list| {
+                list.name.to_lowercase()
+            }),
             notes: lists::clean_notes(upsert_by(
                 current.notes.clone(),
                 file_notes.cloned(),
@@ -756,6 +766,25 @@ fn merge_themes(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn count_notices_use_the_singular_for_one() {
+        let one = "1 snippet does not fit and is left out.";
+        let many = "{count} snippets do not fit and are left out.";
+        assert_eq!(count_notice(one, many, 0), None);
+        assert_eq!(count_notice(one, many, 1).as_deref(), Some(one));
+        assert_eq!(
+            count_notice(one, many, 2).as_deref(),
+            Some("2 snippets do not fit and are left out.")
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = count_notice(one, many, 1);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(
+            german.as_deref(),
+            Some("1 Snippet passt nicht mehr hinein und wird ausgelassen.")
+        );
+    }
     use crate::layouts::SavedTab;
     use crate::profiles::Profile;
     use crate::session_state::{SplitAxis, TabOptions};
@@ -1216,6 +1245,37 @@ pub(crate) mod tests {
             crate::snippets::MAX_SNIPPETS
         );
         assert_eq!(merged.notices[&Area::Snippets].len(), 1);
+    }
+
+    #[test]
+    fn a_shared_list_differing_only_in_case_from_a_device_only_list_is_left_out() {
+        let current = HostsFile {
+            lists: vec![list("Prod", &["p1"], true), list("Web", &["w1"], false)],
+            ..HostsFile::default()
+        };
+        let file = HostsFile {
+            lists: vec![list("prod", &["x1"], false), list("WEB", &["w2"], false)],
+            ..HostsFile::default()
+        };
+        for mode in [Mode::Merge, Mode::Replace] {
+            let mut notices = Vec::new();
+            let hosts = merge_hosts(&file, &current, mode, &mut notices);
+            assert_eq!(notices.len(), 1, "{mode:?}: {notices:?}");
+            assert!(notices[0].contains("prod"), "{notices:?}");
+            let prod: Vec<&HostList> = hosts
+                .lists
+                .iter()
+                .filter(|list| same_name(&list.name, "prod"))
+                .collect();
+            assert_eq!(prod, [&current.lists[0]], "{mode:?}");
+            // A shared list of another case replaces the local one in place.
+            let web: Vec<&HostList> = hosts
+                .lists
+                .iter()
+                .filter(|list| same_name(&list.name, "web"))
+                .collect();
+            assert_eq!(web, [&file.lists[1]], "{mode:?}");
+        }
     }
 
     #[test]

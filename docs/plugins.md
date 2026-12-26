@@ -162,9 +162,10 @@ and descriptions.
   never in a file, never seen by the plugin.
 * The other values are saved in
   `~/.config/patina/plugin-settings/<plugin>.toml` (mode 600) on this device
-  only; they are not part of an export. An update keeps them; a saved value
-  the new version does not accept falls back to its default, with a note on
-  the page.
+  only; they are not part of an export. An update keeps them, unless it is
+  signed with another key or is unsigned where a signed version was
+  installed: then the values start with the defaults. A saved value the new
+  version does not accept falls back to its default, with a note on the page.
 
 ## Plugin repositories
 
