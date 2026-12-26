@@ -259,15 +259,20 @@ fn valid_login_id(id: &str) -> bool {
 }
 
 /// What to watch under logind's folder `run` (`/run/systemd`; tests use their own): the session
-/// `session` (`XDG_SESSION_ID`), else the user `uid` while it is logged in. `None` without
-/// logind.
+/// `session` (`XDG_SESSION_ID`) while it is open, else the user `uid` while it is logged in.
+/// `None` without logind.
 fn login_watch(run: &Path, session: Option<String>, uid: u32) -> Option<Login> {
     let sessions = run.join("sessions");
     if !sessions.is_dir() {
         return None;
     }
     if let Some(id) = session.filter(|id| valid_login_id(id)) {
-        return Some(Login::Session(sessions.join(id)));
+        let file = sessions.join(id);
+        // A session id left over from an earlier login (a shell in a tmux server that outlived
+        // it) names a session that is gone or closing: the user's login is watched instead.
+        if !session_closed(&file) {
+            return Some(Login::Session(file));
+        }
     }
     let file = run.join("users").join(uid.to_string());
     // Only a login that is there now is watched (else the service would end at once).
@@ -1832,7 +1837,8 @@ mod tests {
         let users = run.join("users");
         std::fs::create_dir_all(&sessions).unwrap();
         std::fs::create_dir_all(&users).unwrap();
-        // A session id wins.
+        // A session id of an open session wins.
+        std::fs::write(sessions.join("c2"), "STATE=active\nCLASS=user\n").unwrap();
         assert_eq!(
             login_watch(&run, Some("c2".to_owned()), 1000),
             Some(Login::Session(sessions.join("c2")))
@@ -1844,6 +1850,20 @@ mod tests {
         std::fs::write(sessions.join("4"), "STATE=online\nCLASS=user\nTYPE=tty\n").unwrap();
         std::fs::write(sessions.join("5"), "STATE=active\nCLASS=background\n").unwrap();
         std::fs::write(sessions.join("6"), "STATE=closing\nCLASS=user\n").unwrap();
+        // A session id left over from an earlier login (gone, or closing): the same as none.
+        assert_eq!(login_watch(&run, Some("7".to_owned()), 1000), None);
+        assert_eq!(login_watch(&run, Some("6".to_owned()), 1000), None);
+        std::fs::write(&user, "STATE=active\nSESSIONS=4 6\n").unwrap();
+        let watched = Some(Login::User {
+            file: user.clone(),
+            sessions: sessions.clone(),
+        });
+        assert_eq!(login_watch(&run, Some("7".to_owned()), 1000), watched);
+        assert_eq!(login_watch(&run, Some("6".to_owned()), 1000), watched);
+        assert_eq!(
+            login_watch(&run, Some("4".to_owned()), 1000),
+            Some(Login::Session(sessions.join("4")))
+        );
         let out = |text: &str| {
             std::fs::write(&user, text).unwrap();
             user_logged_out(&user, &sessions)
