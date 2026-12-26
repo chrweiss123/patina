@@ -403,6 +403,26 @@ def setup(work, binary, meter_ms, extra_config=""):
     return dirs, shell
 
 
+def patina_env(sway, dirs, work, shell):
+    """The environment of a Patina run: the folders of `setup`, the sway display, the phase
+    shell and its folder."""
+    return {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": dirs["home"],
+        "XDG_CONFIG_HOME": dirs["config"],
+        "XDG_STATE_HOME": dirs["state"],
+        "XDG_DATA_HOME": dirs["data"],
+        "XDG_CACHE_HOME": dirs["cache"],
+        # A runtime folder of its own (single instance sockets); sway by absolute path.
+        "XDG_RUNTIME_DIR": dirs["run"],
+        "WAYLAND_DISPLAY": sway.display,
+        "PATINA_NO_UPDATE": "1",
+        "LANG": "C.UTF-8",
+        "SHELL": shell,
+        "PERF_DIR": work,
+    }
+
+
 def run_once(sway, binary, meter_ms=None, big=None, profile=None):
     """One run of `binary`; the measurements, or an "error". `big`: the file the cat phase
     shows; `profile`: a folder for `perf record` data of the output phases."""
@@ -412,23 +432,8 @@ def run_once(sway, binary, meter_ms=None, big=None, profile=None):
     dirs = None
     try:
         dirs, shell = setup(work, binary, meter_ms)
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": dirs["home"],
-            "XDG_CONFIG_HOME": dirs["config"],
-            "XDG_STATE_HOME": dirs["state"],
-            "XDG_DATA_HOME": dirs["data"],
-            "XDG_CACHE_HOME": dirs["cache"],
-            # A runtime folder of its own (single instance sockets); sway by absolute path.
-            "XDG_RUNTIME_DIR": dirs["run"],
-            "WAYLAND_DISPLAY": sway.display,
-            "ICED_BACKEND": "tiny-skia",
-            "PATINA_NO_UPDATE": "1",
-            "LANG": "C.UTF-8",
-            "SHELL": shell,
-            "PERF_DIR": work,
-            "PERF_BIG": big or os.devnull,
-        }
+        env = patina_env(sway, dirs, work, shell)
+        env.update({"ICED_BACKEND": "tiny-skia", "PERF_BIG": big or os.devnull})
         sway.drain()
         started = time.time_ns()
         with open(os.path.join(work, "patina.log"), "w") as log:
@@ -668,21 +673,8 @@ def render_case(sway, binary, case):
             with open(marker_path, "w") as f:
                 f.write(case["marker"])
             os.chmod(marker_path, 0o600)
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": dirs["home"],
-            "XDG_CONFIG_HOME": dirs["config"],
-            "XDG_STATE_HOME": dirs["state"],
-            "XDG_DATA_HOME": dirs["data"],
-            "XDG_CACHE_HOME": dirs["cache"],
-            "XDG_RUNTIME_DIR": dirs["run"],
-            "WAYLAND_DISPLAY": sway.display,
-            "PATINA_NO_UPDATE": "1",
-            "PATINA_LOG": "info",
-            "LANG": "C.UTF-8",
-            "SHELL": shell,
-            "PERF_DIR": work,
-        }
+        env = patina_env(sway, dirs, work, shell)
+        env["PATINA_LOG"] = "info"
         env.update(case.get("env", {}))
         sway.drain()
         with open(os.path.join(work, "out.log"), "w") as out:
@@ -747,6 +739,14 @@ def render_check(sway, binary):
     return rows, problems
 
 
+def publish(text, summary):
+    """Prints `text` and appends it to the markdown summary file `summary`, if there is one."""
+    print(text)
+    if summary:
+        with open(summary, "a") as f:
+            f.write(text)
+
+
 def render_main(args, binaries):
     binary = binaries.get(args.branch)
     if binary is None:
@@ -757,10 +757,7 @@ def render_main(args, binaries):
     finally:
         sway.stop()
     summary = "\n".join(["#### Render fallback", "", "| case | result |", "|---|---|"] + rows) + "\n"
-    print(summary)
-    if args.summary:
-        with open(args.summary, "a") as f:
-            f.write(summary)
+    publish(summary, args.summary)
     for _, text in problems:
         print(f"::error title=Render check::{text}")
     return 1 if problems else 0
@@ -771,12 +768,17 @@ def best(runs, metric):
     ever makes a run slower, never faster, and it does so in bursts: all binaries swung between
     about 0.6 s and 1.2-1.9 s in one run, so the median of three rounds failed the gate at random.
     The best round is what the binary can do."""
-    values = [run[metric] for run in runs if run.get(metric) is not None]
+    values = values_of(runs, metric)
     return min(values) if values else None
 
 
+def values_of(runs, metric):
+    """The values of `metric` in the runs that have one."""
+    return [run[metric] for run in runs if run.get(metric) is not None]
+
+
 def spread(runs, metric):
-    values = [run[metric] for run in runs if run.get(metric) is not None]
+    values = values_of(runs, metric)
     if not values:
         return "–"
     mid = statistics.median(values)
@@ -848,11 +850,7 @@ def report_profile(profile, summary):
             top.append("")
         lines += [f"<details><summary>{name[:-5]}</summary>", "", "```"] + top + ["```", "",
                                                                                   "</details>"]
-    text = "\n".join(lines) + "\n"
-    print(text)
-    if summary:
-        with open(summary, "a") as f:
-            f.write(text)
+    publish("\n".join(lines) + "\n", summary)
 
 
 def error_problems(runs, branch, gate):
@@ -963,11 +961,7 @@ def main():
         problems.append(("warn", note))
     if problems:
         lines += ["", "#### Findings", ""] + [f"- **{lvl}**: {text}" for lvl, text in problems]
-    summary = "\n".join(lines) + "\n"
-    print(summary)
-    if args.summary:
-        with open(args.summary, "a") as f:
-            f.write(summary)
+    publish("\n".join(lines) + "\n", args.summary)
     if args.profile:
         report_profile(args.profile, args.summary)
     for level, text in problems:

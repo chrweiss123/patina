@@ -12,7 +12,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, Rgb};
 
 use super::vttest::Tmux;
-use super::{have, repo_file, Checks, Conf, QUIET, SETTLE};
+use super::{have, repo_file, show, Checks, Conf, QUIET, SETTLE};
 
 /// `text` as octal escapes for `printf`, so the command line typed does not show it.
 fn hidden(text: &str) -> String {
@@ -138,11 +138,7 @@ fn terminfo_entry_works_in_a_pane() {
             if got == want {
                 Ok(())
             } else {
-                Err(format!(
-                    "{:?}, expected {:?}",
-                    got.escape_ascii().to_string(),
-                    want.escape_ascii().to_string()
-                ))
+                Err(format!("{:?}, expected {:?}", show(&got), show(&want)))
             }
         });
         checks.record(&format!("bytes/{case}"), got);

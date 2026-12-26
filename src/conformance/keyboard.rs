@@ -17,7 +17,7 @@ use std::time::Duration;
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key, Location, Modifiers};
 
-use super::{have, repo_file, Checks, Conf, START};
+use super::{have, repo_file, show, Checks, Conf, START};
 use crate::Message;
 
 /// The steps of `keyprobe.py stack` and the flags the protocol reports after each.
@@ -330,11 +330,6 @@ fn groups() -> Vec<Group> {
             ],
         },
     ]
-}
-
-/// Bytes as readable text (`\x1b[97u`).
-fn show(bytes: &[u8]) -> String {
-    bytes.escape_ascii().to_string()
 }
 
 /// Hex digits, two per byte.

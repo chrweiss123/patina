@@ -122,11 +122,7 @@ pub fn encode(stroke: &Stroke, mode: TermMode) -> Encoded {
     }
     let Some(class) = classify(stroke) else {
         // A key the protocol has no number for (a dead key, an unknown key): its text as before.
-        return if kind == Kind::Release {
-            Encoded::Nothing
-        } else {
-            Encoded::Legacy
-        };
+        return classic(kind);
     };
     let mods = modifier_value(stroke.modifiers);
     // Modifiers that change what a text key means (Shift only gives the other character).
@@ -134,7 +130,9 @@ pub fn encode(stroke: &Stroke, mode: TermMode) -> Encoded {
     // The event type has to be told (a repeat or a release): only escape codes can.
     let typed_event = events && kind != Kind::Press;
     let escape = match class {
-        Class::Text(_) => all || (disambiguate && chorded) || kind == Kind::Release,
+        Class::Text(_) | Class::Keypad(_, true) => {
+            all || (disambiguate && chorded) || kind == Kind::Release
+        }
         Class::Basic(_) | Class::KeypadEnter => {
             if kind == Kind::Release {
                 // So that `reset` can still be typed after a program left its flags behind.
@@ -143,18 +141,13 @@ pub fn encode(stroke: &Stroke, mode: TermMode) -> Encoded {
                 all || (disambiguate && mods > 1)
             }
         }
-        Class::Escape => all || disambiguate || typed_event,
-        Class::Function(..) => all || disambiguate || typed_event,
-        Class::Keypad(_, true) => all || (disambiguate && chorded) || kind == Kind::Release,
-        Class::Keypad(_, false) => all || disambiguate || typed_event,
+        Class::Escape | Class::Function(..) | Class::Keypad(_, false) => {
+            all || disambiguate || typed_event
+        }
         Class::Modifier(_) => all,
     };
     if !escape {
-        return if kind == Kind::Release {
-            Encoded::Nothing
-        } else {
-            Encoded::Legacy
-        };
+        return classic(kind);
     }
     let (number, trailer) = match class {
         Class::Text(code) | Class::Basic(code) | Class::Modifier(code) | Class::Keypad(code, _) => {
@@ -195,6 +188,16 @@ pub fn encode(stroke: &Stroke, mode: TermMode) -> Encoded {
         &text,
         trailer,
     ))
+}
+
+/// A key the protocol leaves in its classic encoding: the classic bytes of a press or repeat,
+/// nothing for a release.
+fn classic(kind: Kind) -> Encoded {
+    if kind == Kind::Release {
+        Encoded::Nothing
+    } else {
+        Encoded::Legacy
+    }
 }
 
 /// `CSI number[:shifted[:base]] [; mods[:event]] [; text] trailer`, leaving out what the

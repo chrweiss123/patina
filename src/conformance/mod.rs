@@ -44,8 +44,9 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use alacritty_terminal::grid::Grid;
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use iced::keyboard::Modifiers;
@@ -85,6 +86,17 @@ pub(crate) struct CellSnap {
 }
 
 impl CellSnap {
+    /// The cell at `row`, `column` of `grid` (counted from 0).
+    fn of(grid: &Grid<Cell>, row: usize, column: usize) -> Self {
+        let cell = &grid[Line(row as i32)][Column(column)];
+        Self {
+            c: cell.c,
+            fg: cell.fg,
+            bg: cell.bg,
+            flags: cell.flags,
+        }
+    }
+
     /// Drawn in a colour other than the default text colour.
     pub fn coloured_fg(&self) -> bool {
         !matches!(self.fg, Color::Named(NamedColor::Foreground))
@@ -225,24 +237,19 @@ impl Conf {
     /// The cell at `row`, `column` of the screen (counted from 0).
     pub fn cell(&self, row: usize, column: usize) -> CellSnap {
         let term = self.session().term.lock();
-        let grid = term.grid();
-        let cell = &grid[Line(row as i32)][Column(column)];
-        CellSnap {
-            c: cell.c,
-            fg: cell.fg,
-            bg: cell.bg,
-            flags: cell.flags,
-        }
+        CellSnap::of(term.grid(), row, column)
     }
 
-    /// Every cell of the screen with its position.
+    /// Every cell of the screen with its position (one lock of the terminal for all of them).
     pub fn cells(&self) -> Vec<(usize, usize, CellSnap)> {
         let have = self.session().window_size();
         let (columns, lines) = (usize::from(have.num_cols), usize::from(have.num_lines));
         let mut cells = Vec::with_capacity(columns * lines);
+        let term = self.session().term.lock();
+        let grid = term.grid();
         for row in 0..lines {
             for column in 0..columns {
-                cells.push((row, column, self.cell(row, column)));
+                cells.push((row, column, CellSnap::of(grid, row, column)));
             }
         }
         cells
@@ -507,6 +514,11 @@ pub(crate) fn have(suite: &str, case: &str, programs: &[&str]) -> bool {
     eprintln!("conformance {suite} {case}: skipped, {detail}");
     report(suite, case, "skipped", &detail);
     false
+}
+
+/// Bytes as readable text (`\x1b[0n`).
+pub(crate) fn show(bytes: &[u8]) -> String {
+    bytes.escape_ascii().to_string()
 }
 
 /// A file of the repository (the probes in `ci/conformance`).

@@ -5,7 +5,7 @@
 //! checksum of a rectangle of the screen), and Patina gives programs no way to read the screen
 //! back (see the deviation `decrqcra`).
 
-use super::{have, repo_file, Checks, Conf};
+use super::{have, repo_file, show, Checks, Conf};
 
 /// What a query should get back.
 enum Expect {
@@ -96,11 +96,6 @@ const CASES: &[(&str, Expect)] = &[
     ("xtwinops-maximise", Expect::Exact("\x1b[8;24;80t")),
     ("xtwinops-fullscreen", Expect::Exact("\x1b[8;24;80t")),
 ];
-
-/// Bytes as readable text (`\x1b[0n`).
-fn show(bytes: &[u8]) -> String {
-    bytes.escape_ascii().to_string()
-}
 
 /// `text` (hex digits, two per byte) as bytes.
 fn unhex(text: &str) -> Option<Vec<u8>> {
