@@ -2592,10 +2592,13 @@ impl App {
             let tab = &self.w.tabs[index];
             let id = tab.id;
             // Its shell ended already (only consoles may be left): Cancel gives it a new one.
+            // Only a local shell is replaced: an ended host pane keeps its output and its
+            // Reconnect, a console its tunnel.
             let ended = tab
                 .panes
                 .iter()
-                .all(|(_, pane)| pane.is_tunnel() || pane.session.exit().is_some());
+                .all(|(_, pane)| pane.is_tunnel() || pane.session.exit().is_some())
+                && tab.panes.iter().any(|(_, pane)| pane.is_local_shell());
             let ended = if ended { vec![id] } else { Vec::new() };
             if let Some(task) = self.tunnel_quit_guard(vec![id], ended) {
                 return task;
@@ -7104,8 +7107,20 @@ impl App {
         // A pane of a tab with others (it may have ended meanwhile: then it is gone already).
         if let (tabmenu::CloseMsg::Confirm, Some(id)) = (answer, pending.pane) {
             if let Some((index, handle)) = self.locate(id) {
-                tasks.push(self.close_pane_now(index, handle));
+                let tab = &self.w.tabs[index];
+                if tab.protected && tab.panes.len() <= 1 {
+                    // The other panes ended meanwhile: closing this one closes the protected
+                    // tab, which asks (the question only said "this pane").
+                    let tab_id = tab.id;
+                    tasks.push(self.close_tabs_checked(vec![tab_id]));
+                } else {
+                    tasks.push(self.close_pane_now(index, handle));
+                }
             }
+        }
+        // A new question keeps the keys from the fields under it.
+        if self.w.pending_close.is_some() {
+            return Task::batch(tasks);
         }
         // What had the keys before the question gets them back: the control of the "Open
         // hosts" dialog its focus ring is on, or an open name field, search bar or input line.
@@ -7138,22 +7153,27 @@ impl App {
     }
 
     /// The shell of the last pane of a protected tab ended and the tab is kept: a new shell
-    /// starts in its place (same directory, profile and name). A recording of the old one
-    /// ends first, as when a pane closes.
+    /// starts in its place (same directory, profile and name, and the broadcast it took part
+    /// in). A recording of the old one ends first, as when a pane closes. Only a local shell
+    /// is replaced (the focused one, else the tab's first): never a host pane or a console.
     fn restart_shell(&mut self, id: TabId) -> Task<Message> {
         let Some(index) = self.tab_index(id) else {
             return Task::none();
         };
-        let handle = self.w.tabs[index].focus;
-        let Some(old) = self.w.tabs[index].panes.get(handle) else {
+        let tab = &self.w.tabs[index];
+        let handle = std::iter::once(tab.focus)
+            .chain(tab.panes.iter().map(|(handle, _)| *handle))
+            .find(|handle| tab.panes.get(*handle).is_some_and(Pane::is_local_shell));
+        let Some((handle, old)) = handle.and_then(|handle| Some((handle, tab.panes.get(handle)?)))
+        else {
             return Task::none();
         };
         let size = grid_size_of(&old.session);
         let cwd = old.session.working_directory();
         let (name, profile) = (old.name.clone(), old.profile.clone());
+        let (old_id, ring, excluded) = (old.id, old.ring, old.broadcast_excluded);
         let old_live = old.session.has_process();
         let stopped = if old.session.is_recording() {
-            let old_id = old.id;
             self.stop_recording(old_id)
         } else {
             Task::none()
@@ -7166,8 +7186,14 @@ impl App {
             return stopped;
         };
         pane.name = name;
+        pane.broadcast_excluded = excluded;
+        let new_id = pane.id;
         if let Some(slot) = self.w.tabs[index].panes.get_mut(handle) {
             *slot = pane;
+        }
+        self.rules.runtime.pane_closed(old_id);
+        if ring.is_some() {
+            self.set_ring(&[new_id], ring);
         }
         stopped
     }
@@ -9780,6 +9806,11 @@ impl Pane {
         self.tunnel.is_some()
     }
 
+    /// Whether the pane runs a local shell: neither a host pane nor a tunnel's console.
+    fn is_local_shell(&self) -> bool {
+        self.launch.is_none() && !self.is_tunnel()
+    }
+
     /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
     /// window's `global` one.
     fn metrics(&self, global: CellMetrics) -> CellMetrics {
@@ -11072,6 +11103,56 @@ mod tests {
         let _ = app.update(Message::Term(new, TermEvent::Exit(Some(0))));
         let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
         assert_eq!(tab_ids(&app), vec![ids[0]]);
+    }
+
+    #[test]
+    fn a_restarted_shell_keeps_its_broadcast() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let only = |app: &App, index: usize| {
+            app.w.tabs[index]
+                .panes
+                .iter()
+                .next()
+                .map(|(_, pane)| pane.id)
+                .unwrap()
+        };
+        let (a, old) = (only(&app, 0), only(&app, 1));
+        let ring = app.start_ring(&[a, old], false);
+        let _ = app.toggle_input_line();
+        assert!(app.w.tabs[1].input_line.is_some());
+        // The shell ends; Cancel keeps the tab with a new shell, in the same broadcast.
+        let end_and_keep = |app: &mut App, pane: PaneId| {
+            let _ = app.update(Message::Term(pane, TermEvent::Exit(Some(0))));
+            let _ = app.update(Message::Term(pane, TermEvent::Exit(None)));
+            assert!(app.w.pending_close.is_some());
+            let _ = app.view();
+            named_key(app, Named::Escape, Modifiers::empty());
+            assert!(app.w.pending_close.is_none());
+        };
+        end_and_keep(&mut app, old);
+        let new = only(&app, 1);
+        assert_ne!(new, old);
+        let pane = app.pane_by_id(new).unwrap();
+        assert_eq!(pane.ring.map(|ring| ring.id), Some(ring));
+        assert!(!pane.broadcast_excluded);
+        assert!(app.w.tabs[1].broadcasting());
+        assert!(app.w.tabs[1].input_line.is_some(), "the input line stays");
+        let targets = app.input_targets(Origin::InputLine(ids[1]));
+        assert!(
+            targets.contains(&new) && targets.contains(&a),
+            "{targets:?}"
+        );
+        // An exclusion stays too.
+        app.toggle_excluded(new);
+        end_and_keep(&mut app, new);
+        let newest = only(&app, 1);
+        assert_ne!(newest, new);
+        let pane = app.pane_by_id(newest).unwrap();
+        assert_eq!(pane.ring.map(|ring| ring.id), Some(ring));
+        assert!(pane.broadcast_excluded);
     }
 
     #[test]

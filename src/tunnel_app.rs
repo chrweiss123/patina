@@ -1727,6 +1727,113 @@ esac
         assert_eq!(app.tunnels.running(), 1);
     }
 
+    /// Leaves one tab holding a single host pane (a stand-in program instead of ssh) whose
+    /// connection ended and is kept as "Ended" (the default); its id.
+    fn ended_host_tab(app: &mut App) -> PaneId {
+        app.launch_program = Some(Shell::new(
+            test_env::sh(),
+            vec!["-c".to_owned(), "exec sleep 600".to_owned()],
+        ));
+        let host = crate::hosts::Host {
+            name: "web1".to_owned(),
+            user: None,
+            source: crate::hosts::SourceId::History,
+            connect: crate::hosts::Connect::Ssh,
+        };
+        // One host splits the focused pane; the local shell beside it closes.
+        let shell = app.focused().id;
+        let _ = app.open_hosts("g".to_owned(), vec![host], None);
+        let id = app.focused().id;
+        assert_ne!(id, shell);
+        assert!(app.focused().launch.is_some());
+        let (_, handle) = app.locate(shell).unwrap();
+        let _ = app.close_pane(handle);
+        assert_eq!((app.w.tabs.len(), app.tab().panes.len()), (1, 1));
+        let session = &app.pane_by_id(id).unwrap().session;
+        assert!(session.signal_group(libc::SIGKILL));
+        assert!(wait_until(|| app
+            .pane_by_id(id)
+            .is_some_and(|pane| pane.session.exit().is_some())));
+        let code = app
+            .pane_by_id(id)
+            .and_then(|pane| pane.session.exit())
+            .flatten();
+        let _ = app.update(Message::Term(id, TermEvent::Exit(code)));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        assert!(matches!(
+            app.pane_by_id(id).unwrap().status,
+            connection::Status::Ended { .. }
+        ));
+        id
+    }
+
+    #[test]
+    fn cancel_in_the_quit_question_keeps_an_ended_host_pane() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        let host = ended_host_tab(&mut app);
+        let _ = app.close_tab(0);
+        let pending = app.w.pending_close.as_ref().expect("the question");
+        assert!(matches!(pending.why, tabmenu::CloseWhy::Tunnels(1)));
+        assert!(pending.ended.is_empty(), "no local shell to replace");
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert!(app.w.pending_close.is_none());
+        // The host pane stays as it was: its output and its Reconnect.
+        let pane = app.pane_by_id(host).expect("the same pane");
+        assert!(pane.launch.is_some());
+        assert!(matches!(pane.status, connection::Status::Ended { .. }));
+        assert_eq!(app.tunnels.running(), 1);
+    }
+
+    #[test]
+    fn cancel_in_the_quit_question_never_replaces_a_starting_console() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "quiet", 8080)]);
+        let host = ended_host_tab(&mut app);
+        // The console of a tunnel that waits at its login comes beside it, with the focus.
+        start(&mut app, "db");
+        let id = console(&app, "db");
+        assert_eq!(app.focused().id, id);
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+        let _ = app.close_tab(0);
+        assert!(app.w.pending_close.is_some());
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        assert!(app.locate(id).is_some(), "the console stays");
+        assert_eq!(console(&app, "db"), id);
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+        assert!(app
+            .pane_by_id(host)
+            .is_some_and(|pane| pane.launch.is_some()));
+    }
+
+    #[test]
+    fn a_protected_tab_with_a_console_still_offers_a_new_shell() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "quiet", 8080)]);
+        app.tab_mut().protected = true;
+        let shell = app.focused().id;
+        start(&mut app, "db");
+        let id = console(&app, "db");
+        assert_eq!(app.tab().panes.len(), 2);
+        // Both ends of the shell, as alacritty reports them: the second one turns the plain
+        // protected question into the one that offers a new shell.
+        let _ = app.update(Message::Term(shell, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(shell, TermEvent::Exit(None)));
+        assert!(matches!(
+            app.w.pending_close.as_ref().map(|pending| &pending.why),
+            Some(tabmenu::CloseWhy::Ended(_))
+        ));
+        let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Cancel));
+        let new = app.focused().id;
+        assert_ne!(new, shell);
+        assert!(app.focused().is_local_shell(), "never the console");
+        assert!(app.locate(id).is_none(), "the console is parked");
+        assert_eq!(console(&app, "db"), id);
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+    }
+
     #[test]
     fn a_refused_login_and_an_unknown_host_are_named() {
         let dir = TempDir::new();
