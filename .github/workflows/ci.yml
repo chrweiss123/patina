@@ -344,8 +344,10 @@ jobs:
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py)
+      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py, ci/conformance)
         run: python3 -I -B -m unittest discover -s ci -v
+      - name: Check the terminfo entry (packaging/terminfo/patina.terminfo)
+        run: tic -x -c packaging/terminfo/patina.terminfo
       # The README is short and links into docs/: every relative link and anchor must resolve.
       - name: Relative links of the README and the documentation
         run: |
@@ -825,12 +827,18 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
       - name: Install and run (rpm)
         if: matrix.kind == 'rpm'
         run: |
           dnf install -y -q ./out/patina-*.x86_64.rpm
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
       - name: Install and run (Arch tarball)
         if: matrix.kind == 'tar'
         run: |
@@ -840,6 +848,10 @@ jobs:
           # The README's documentation comes along (the other images leave docs out).
           test -f /usr/share/doc/patina/README.md
           test -f /usr/share/doc/patina/docs/install.md
+          test -f /usr/share/doc/patina/patina.terminfo
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
       - name: Install and run (Arch package)
         if: matrix.kind == 'pkg'
         run: |
@@ -849,6 +861,9 @@ jobs:
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
           test "$(stat -c %u:%g /usr/bin/patina)" = 0:0
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
           # What the updater reads to recognise this installation (src/updater.rs, pacman_owner).
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files

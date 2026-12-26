@@ -10,6 +10,8 @@
 //!   (`ci/conformance/widths.py`).
 //! * `apps`: a checklist of full-screen programs (tmux, screen, vim, neovim, htop, btop, less,
 //!   mc, nano, fzf): display, colours, mouse and resizing, each where it applies.
+//! * `terminfo`: the entry `patina` compiled with tic and used through tput and tmux
+//!   (`terminfo_keys` checks its keys in the normal test run, without programs).
 //!
 //! Every difference is either fixed or listed in `deviations.rs` (and so in
 //! `docs/compatibility.md`); an unlisted one fails. The tests are ignored in the normal test
@@ -25,6 +27,8 @@
 mod answers;
 mod apps;
 pub(crate) mod deviations;
+mod terminfo;
+mod terminfo_keys;
 mod vttest;
 mod widths;
 

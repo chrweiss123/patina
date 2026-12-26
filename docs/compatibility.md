@@ -3,11 +3,29 @@
 What programs see when they run in Patina, which programs are tested, and
 where Patina deliberately differs from other terminals.
 
-## TERM
+## TERM and terminfo
 
 Patina sets `TERM=xterm-256color` and `COLORTERM=truecolor` in every pane, and
 `TERM_PROGRAM=patina`. Keep it that way unless you need more: every system
 and every remote host knows `xterm-256color`.
+
+The packages also bring a terminfo entry `patina` (deb, rpm, Arch and the
+tarball; not the AppImage, whose files other programs do not see). It is
+optional. With it, programs know what Patina has beyond xterm: true colour
+inside tmux, underline styles, synchronized output, Backspace as DEL on every
+system. It leaves out what Patina does not do (clipboard access by programs,
+left and right margins, the visual bell).
+
+* **Use it locally:** in a profile (Settings → Profiles → Environment variables), add
+  `TERM=patina`.
+* **Panes Patina opens for hosts** never get profile variables: they keep
+  `xterm-256color`.
+* **ssh from a `TERM=patina` shell** to a host without the entry gives
+  "unknown terminal type". Use `TERM=xterm-256color ssh host`, or open the
+  host from Patina's host list. Patina never copies the entry to other hosts.
+* The source is in `/usr/share/doc/patina/patina.terminfo` (and
+  `packaging/terminfo/` in the repository). `tic -x patina.terminfo` installs
+  it for your user (in `~/.terminfo`).
 
 ## Unicode and emoji
 
