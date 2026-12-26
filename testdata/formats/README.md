@@ -28,5 +28,9 @@ Notes:
   is a log of "Record output" (before 0.13).
 - Export files (`.patina-export`) are covered by the tests of `src/transfer/bundle.rs`.
 
+`1.0.0/` holds what this version writes for the newest old file of each stable side file and
+plugin file: the 1.0 format, which later versions keep reading. A deliberate format change
+updates it with `PATINA_BLESS=1 cargo test formats` (the failing test also shows the new text).
+
 Do not edit these files: they stand for what users have on disk. A new format version adds
 a new folder.

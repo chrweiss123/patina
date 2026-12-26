@@ -10,10 +10,11 @@ use super::tests::{mode, save_side_file};
 use super::*;
 use crate::test_dir::TempDir;
 
-/// Every released version since 0.2.0, in order (0.3.0 and 0.5.0 have no tag).
-const VERSIONS: [&str; 17] = [
+/// Every released version since 0.2.0, in order (0.3.0 and 0.5.0 have no tag), and 1.0.0: what
+/// this version writes (see `the_files_this_version_writes_are_pinned`).
+const VERSIONS: [&str; 18] = [
     "0.2.0", "0.2.1", "0.3.0", "0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.6.1", "0.7.0", "0.7.1",
-    "0.8.0", "0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0",
+    "0.8.0", "0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0", "1.0.0",
 ];
 
 /// A file Patina writes (or, for the policy, reads), the kind in [`SPECS`] (`None`: a one-line
@@ -46,13 +47,13 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
         "hosts.toml",
         Some(Kind::Hosts),
         "0.5.0",
-        &["0.5.0", "0.9.0"],
+        &["0.5.0", "0.9.0", "1.0.0"],
     ),
     (
         "snippets.toml",
         Some(Kind::Snippets),
         "0.6.0",
-        &["0.6.0", "0.8.0"],
+        &["0.6.0", "0.8.0", "1.0.0"],
     ),
     ("last-seen-version", None, "0.6.0", &["0.6.0"]),
     ("crash-acknowledged", None, "0.6.0", &["0.6.0"]),
@@ -68,7 +69,7 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
         "layouts.toml",
         Some(Kind::Layouts),
         "0.7.0",
-        &["0.7.0", "0.8.0"],
+        &["0.7.0", "0.8.0", "1.0.0"],
     ),
     (
         "plugin-grants.toml",
@@ -80,7 +81,7 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
         "plugin-keys.toml",
         Some(Kind::PluginKeys),
         "0.8.0",
-        &["0.8.0"],
+        &["0.8.0", "1.0.0"],
     ),
     (
         "broadcast-history.json",
@@ -94,7 +95,12 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
         "0.9.0",
         &["0.9.0"],
     ),
-    ("rules.toml", Some(Kind::Rules), "0.11.0", &["0.11.0"]),
+    (
+        "rules.toml",
+        Some(Kind::Rules),
+        "0.11.0",
+        &["0.11.0", "1.0.0"],
+    ),
     ("rule-suggestions", None, "0.11.0", &["0.11.0"]),
     ("rules.log", None, "0.11.0", &["0.11.0"]),
     (
@@ -103,18 +109,23 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
         "0.11.0",
         &["0.11.0", "0.12.0", "0.13.0"],
     ),
-    ("tunnels.toml", Some(Kind::Tunnels), "0.12.0", &["0.12.0"]),
+    (
+        "tunnels.toml",
+        Some(Kind::Tunnels),
+        "0.12.0",
+        &["0.12.0", "1.0.0"],
+    ),
     (
         "plugin-origin.toml",
         Some(Kind::Origin),
         "0.12.0",
-        &["0.12.0"],
+        &["0.12.0", "1.0.0"],
     ),
     (
         "plugin-repos.toml",
         Some(Kind::PluginRepos),
         "0.12.0",
-        &["0.12.0"],
+        &["0.12.0", "1.0.0"],
     ),
     (
         "plugin-settings-demo.toml",
@@ -599,4 +610,65 @@ fn old_logs_read_cleanly() {
     assert_eq!(evidence.header.patina.as_deref(), Some("0.13.0"));
     assert_eq!(evidence.header.started, Some(1_798_192_798_000));
     assert_eq!(evidence.ended, Some(1_798_192_860_000));
+}
+
+/// The newest old file of each kind whose 1.0 format is pinned, and its name in
+/// testdata/formats/1.0.0/ (what this version writes for it). `config.toml` is left out: new
+/// settings are added to it in minor versions (configuration.md lists every key, see
+/// `config::tests::configuration_md_documents_every_key`).
+const PINNED: [(Kind, &str, &str); 8] = [
+    (Kind::Hosts, "0.9.0", "hosts.toml"),
+    (Kind::Snippets, "0.8.0", "snippets.toml"),
+    (Kind::Layouts, "0.8.0", "layouts.toml"),
+    (Kind::Rules, "0.11.0", "rules.toml"),
+    (Kind::Tunnels, "0.12.0", "tunnels.toml"),
+    (Kind::PluginKeys, "0.8.0", "plugin-keys.toml"),
+    (Kind::PluginRepos, "0.12.0", "plugin-repos.toml"),
+    (Kind::Origin, "0.12.0", "plugin-origin.toml"),
+];
+
+/// What this version writes for `old` (a file of `kind`).
+fn written(kind: Kind, old: &str) -> String {
+    use crate::plugin::{install, repo, trust};
+    match kind {
+        Kind::PluginKeys => trust::serialize(&trust::parse(old)),
+        Kind::PluginRepos => repo::serialize_repo_file(&repo::parse_repo_file(old)),
+        Kind::Origin => install::Origin::parse(old).serialize(),
+        _ => {
+            let temp = TempDir::new();
+            let path = temp.0.join(spec(kind).file);
+            fs::write(&path, old).unwrap();
+            save_side_file(kind, &path, old).1
+        }
+    }
+}
+
+/// A change of what Patina writes for a stable file shows up here: testdata/formats/1.0.0/ holds
+/// the 1.0 format. `PATINA_BLESS=1 cargo test formats` rewrites the files after a deliberate
+/// change (see docs/formats.md, "How a format changes"); the failure shows the new text.
+#[test]
+fn the_files_this_version_writes_are_pinned() {
+    let bless = std::env::var_os("PATINA_BLESS").is_some_and(|value| value.to_str() == Some("1"));
+    let mut changed = Vec::new();
+    for (kind, version, name) in PINNED {
+        let text = written(kind, &fixture(version, name));
+        assert_eq!(toml_version(kind, &text), Some(1), "{name}");
+        assert_eq!(needs_migration(kind, &text), None, "{name}");
+        // What 1.0 writes is read back to the same text.
+        assert_eq!(written(kind, &text), text, "{name}");
+        let path = dir().join("1.0.0").join(name);
+        if fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            if bless {
+                fs::write(&path, &text).unwrap();
+            } else {
+                changed.push(format!("----- testdata/formats/1.0.0/{name}\n{text}"));
+            }
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "what this version writes differs from testdata/formats/1.0.0/ (PATINA_BLESS=1 \
+         rewrites it):\n{}",
+        changed.join("\n")
+    );
 }
