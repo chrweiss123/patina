@@ -7,6 +7,14 @@ also described where the feature is.
 * Terminal emulation: no VT52 mode, no screen read-back (DECRQCRA), widths per
   code point, and a few more differences from other terminals; each is listed
   under [Deliberate deviations](compatibility.md#deliberate-deviations).
+* **Keyboard protocol**: programs using the kitty keyboard protocol never get
+  Caps Lock or Num Lock reported (the toolkit does not tell them), and a
+  program can push at most 256 keyboard modes per screen. The protocol is
+  switched off in Settings → Terminal → Advanced → Kitty keyboard protocol, see
+  [Keyboard](compatibility.md#keyboard).
+* **Ligatures**: `->`, `!=` and `||` stay two characters even with ligatures on
+  (the text engine shapes them as two words); `=>`, `==`, `<=` and `>=` are
+  joined where the font has them, see [Font](fonts.md#ligatures).
 * Live hosts: the warning while typing directly into a pane is best effort; the
   broadcast input line is checked reliably, see [Live hosts](live-hosts.md).
 * Without shell integration, old output and a bare `$ ` arriving at once can look

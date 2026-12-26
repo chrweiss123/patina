@@ -22,6 +22,25 @@ You set `TERM=patina` (see [TERM and terminfo](compatibility.md#term-and-terminf
 and the other host does not know that entry. Start ssh as
 `TERM=xterm-256color ssh host`, or remove `TERM=patina` from the profile.
 
+## A program misreads keys, or ignores Caps Lock and Num Lock
+
+Programs that ask for the kitty keyboard protocol (Neovim, Helix, fish 4 and
+others) get every key in that encoding. If one misreads keys, switch the
+protocol off in **Settings → Terminal → Advanced → Kitty keyboard protocol**
+(`kitty_keyboard = false` under `[terminal]`): every program gets the classic
+keys at once. Caps Lock and Num Lock are never reported to such programs (the
+toolkit does not tell them), so a program cannot learn their state from
+Patina. `PATINA_DEBUG_KEYS=1` (above) shows what the keyboard sends. See
+[Keyboard](compatibility.md#keyboard).
+
+## Ligatures: `->` or `!=` stay two characters
+
+That is expected. With ligatures on (Settings → Appearance → Ligatures), pairs
+like `=>`, `==`, `<=` and `>=` are joined where the font has them (JetBrains
+Mono does, DejaVu Sans Mono does not); pairs with a place where a line may
+break, such as `->`, `!=` and `||`, stay two characters. See
+[Font](fonts.md#ligatures).
+
 ## Drawing is slow or the window stays empty
 
 Patina draws with the graphics card (wgpu) when it finds a usable one and falls

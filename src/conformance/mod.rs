@@ -12,6 +12,11 @@
 //!   mc, nano, fzf): display, colours, mouse and resizing, each where it applies.
 //! * `terminfo`: the entry `patina` compiled with tic and used through tput and tmux
 //!   (`terminfo_keys` checks its keys in the normal test run, without programs).
+//! * `keyboard`: the kitty keyboard protocol from a program's side: the flags reported after
+//!   pushes, pops and sets, the limit of the stack, and the bytes of typed keys
+//!   (`ci/conformance/keyprobe.py`).
+//! * `render`: emoji, CJK and Hangul characters drawn by the software renderer: from a
+//!   fallback font, inside their two cells.
 //!
 //! Every difference is either fixed or listed in `deviations.rs` (and so in
 //! `docs/compatibility.md`); an unlisted one fails. The tests are ignored in the normal test
@@ -27,6 +32,8 @@
 mod answers;
 mod apps;
 pub(crate) mod deviations;
+mod keyboard;
+mod render;
 mod terminfo;
 mod terminfo_keys;
 mod vttest;
@@ -529,7 +536,8 @@ mod tests {
                 deviation.id
             );
             assert!(
-                ["vttest", "answers", "widths", "apps", "terminfo"].contains(&deviation.suite),
+                ["vttest", "answers", "widths", "apps", "terminfo", "keyboard", "render"]
+                    .contains(&deviation.suite),
                 "{}: unknown suite {}",
                 deviation.id,
                 deviation.suite
