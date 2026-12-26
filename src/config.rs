@@ -1406,7 +1406,10 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
 /// Goes through the logical lines of a config text (after a BOM): `visit` gets the number of the
 /// first line (from 1), the parsed line and the lines it took. An array over several lines comes
 /// as one `Pair` with the whole array; a line that is not understood (or a broken array) as `None`.
-fn each_line<'a>(text: &'a str, mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str])) {
+pub(crate) fn each_line<'a>(
+    text: &'a str,
+    mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str]),
+) {
     let lines: Vec<&str> = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
