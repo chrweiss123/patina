@@ -177,12 +177,14 @@ hidden = []                # ids of context menu entries to leave out; see below
   or duplicate shortcuts. Files larger than 1 MiB are ignored.
 - When Patina saves (zoom, settings dialog) over a file it could not fully take
   in (not UTF-8, larger than 1 MiB, lines it cannot parse, unknown settings or
-  sections, duplicates, a newer `version`, or comments of your own: Patina
+  sections, duplicates, a newer `version`, a choice it does not know such as
+  `cursor_shape = "hollow"` from a later version, or comments of your own: Patina
   writes the file anew and keeps only its own header), it first copies that file to
   `config.toml.bak` (mode 600) and says so in the notice bar. A backup made
   during the current run is never overwritten: if the file needs another one,
   the save is refused with a notice until you fix the file or move the backup
-  away. Invalid values of known settings need no backup.
+  away. Other invalid values of known settings (a wrong type, a number out of
+  range, a malformed text) need no backup.
 - Without `confirm_commands` the built-in list applies: `rm -rf`, `reboot`,
   `shutdown`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl`
   `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`

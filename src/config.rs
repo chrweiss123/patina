@@ -141,6 +141,18 @@ pub const MAX_MENU_HIDDEN: usize = 64;
 /// The longest id of a context menu entry.
 const MAX_MENU_ID_CHARS: usize = 48;
 
+/// The longest value of a choice setting that is taken for an id of a later version.
+const MAX_CHOICE_ID_CHARS: usize = 32;
+
+/// Whether `text` looks like the id of a choice setting (`"block"`, `"on-start"`): 1 to 32 of
+/// `a-z`, `0-9`, `_` and `-`.
+fn choice_id_like(text: &str) -> bool {
+    (1..=MAX_CHOICE_ID_CHARS).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
 /// Whether `id` is a well-formed id of a context menu entry: 1 to 48 of `a-z`, `0-9`, `_` and
 /// `.`, starting with a letter.
 pub fn menu_id_ok(id: &str) -> bool {
@@ -1481,6 +1493,16 @@ impl Reader<'_> {
         );
     }
 
+    /// A choice setting whose value is not one of this version's: ignored with a notice. A
+    /// well-formed id is likely one of a later version, which the next save would lose, so that
+    /// save makes a backup first; a wrong type or a malformed text loses nothing.
+    fn unknown_choice(&mut self, name: &str, value: &Value) {
+        self.invalid(name);
+        if matches!(value, Value::Str(text) if choice_id_like(text.trim())) {
+            self.dropped += 1;
+        }
+    }
+
     /// The notice for a custom scheme that is missing now (Patina Dark is shown meanwhile).
     fn placeholder_notice(&mut self, setting: SchemeSetting) {
         if setting.scheme().is_some_and(schemes::is_placeholder) {
@@ -1761,14 +1783,8 @@ impl Reader<'_> {
                 true
             }
             ("editor", "history") => {
-                self.out.editor.history = match &value {
-                    Value::Str(id) => HistoryMode::from_id(id.trim()),
-                    _ => None,
-                }
-                .unwrap_or_else(|| {
-                    self.invalid(&name);
-                    base.editor.history
-                });
+                self.out.editor.history =
+                    self.choice(&name, &value, HistoryMode::from_id, base.editor.history);
                 true
             }
             ("editor", "history_max") => {
@@ -1799,7 +1815,7 @@ impl Reader<'_> {
                     _ => None,
                 }
                 .unwrap_or_else(|| {
-                    self.invalid(&name);
+                    self.unknown_choice(&name, &value);
                     base.dropdown.screen
                 });
                 true
@@ -2317,15 +2333,13 @@ impl Reader<'_> {
         fallback: T,
     ) -> T {
         match value {
-            Value::Str(text) => parse(text.trim()).unwrap_or_else(|| {
-                self.invalid(name);
-                fallback
-            }),
-            _ => {
-                self.invalid(name);
-                fallback
-            }
+            Value::Str(text) => parse(text.trim()),
+            _ => None,
         }
+        .unwrap_or_else(|| {
+            self.unknown_choice(name, value);
+            fallback
+        })
     }
 
     /// A key of the `[[profile]]` entry being read. Values are checked in `finish_profile`.
@@ -4326,6 +4340,52 @@ mod tests {
     }
 
     #[test]
+    fn unknown_choices_of_a_later_version_count_as_dropped() {
+        let base = Settings::default();
+        // Well-formed ids this version does not know: the next save would lose them.
+        for text in [
+            "[terminal]\ncursor_shape = \"hollow\"\n",
+            "[general]\nlanguage = \"fr\"\n",
+            "[general]\non_start = \"last-window\"\n",
+            "[hosts]\nlayout = \"spiral\"\n",
+            "[editor]\nhistory = \"encrypted\"\n",
+            "[dropdown]\nscreen = \"largest\"\n",
+        ] {
+            let parsed = parse_onto(text, &base);
+            assert_eq!(parsed.dropped, 1, "{text}");
+            assert_eq!(parsed.report.notices.len(), 1, "{text}");
+            assert_eq!(parsed.report.settings, base, "{text}");
+        }
+        // A wrong type or a malformed text is no id of another version: nothing to keep.
+        for text in [
+            "[terminal]\ncursor_shape = 3\n",
+            "[terminal]\ncursor_shape = \"not an id!\"\n",
+            "[terminal]\ncursor_shape = \"\"\n",
+            "[general]\nlanguage = \"FR\"\n",
+            "[editor]\nhistory = true\n",
+            "[dropdown]\nscreen = 999\n",
+        ] {
+            assert_eq!(parse_onto(text, &base).dropped, 0, "{text}");
+        }
+        // Known ids lose nothing.
+        assert_eq!(
+            parse_onto("[terminal]\ncursor_shape = \"beam\"\n", &base).dropped,
+            0
+        );
+        let temp = TempDir::new();
+        let path = temp.0.join("patina").join("config.toml");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let text = "[terminal]\ncursor_shape = \"hollow\"\n";
+        fs::write(&path, text).unwrap();
+        let mut backups = Backups::default();
+        let saved = save(&path, &parse(text).settings, &mut backups).unwrap();
+        let backup = temp.0.join("patina").join("config.toml.bak");
+        assert_eq!(saved, Saved::BackedUp(backup.clone()));
+        assert!(fs::read_to_string(&backup).unwrap().contains("hollow"));
+        assert!(!fs::read_to_string(&path).unwrap().contains("hollow"));
+    }
+
+    #[test]
     fn unknown_meter_items_and_redact_categories_count_as_dropped() {
         let base = Settings::default();
         // Ids of a later version: the next save would lose them, so it backs up first.
@@ -5457,9 +5517,12 @@ mod tests {
             Saved::Written,
             "missing"
         );
+        // A well-formed but unknown choice (`language = "klingon"`) may be a later version's id:
+        // see `unknown_choices_of_a_later_version_count_as_dropped`.
         for text in [
             "",
-            "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = \"klingon\"\n",
+            "[appearance]\nfont_size = \"big\"\n[general]\nlanguage = 5\n",
+            "[terminal]\ncursor_shape = \"Not an id!\"\n",
             "version = 0\n",
         ] {
             fs::write(&path, text).unwrap();
