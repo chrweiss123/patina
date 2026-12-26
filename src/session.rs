@@ -393,6 +393,8 @@ impl Session {
             ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
         ]);
         // Tests: a fixed shell and environment, never the machine's (see `test_env.rs`).
+        // Programs never inherit an ICED_BACKEND Patina set for itself (see `render_mode`).
+        env.extend(crate::render_mode::child_env());
         #[cfg(test)]
         let shell = shell.or_else(|| Some(crate::test_env::shell()));
         #[cfg(test)]
@@ -1308,6 +1310,44 @@ pub fn clear_startup_env() {
     for name in STARTUP_ENV.iter().chain(&APPIMAGE_ENV) {
         std::env::remove_var(name);
     }
+}
+
+/// Most panes of all windows together.
+pub const MAX_PANES: usize = 256;
+/// File descriptors one pane holds (the PTY and its second handle, the event loop's poller and
+/// wake-up, the child's pipe), checked in the stress scenario `pane_limit`, plus one.
+pub const FDS_PER_PANE: u64 = 7;
+/// File descriptors kept free for everything else (fonts, the log, plugins, recordings,
+/// sockets, scrollback views).
+pub const FD_RESERVE: u64 = 256;
+/// Never fewer panes than this, whatever the limit of open files says.
+const MIN_PANES: usize = 16;
+
+/// The most panes for a soft limit of open files `soft` (pure): what fits beside the reserve,
+/// at most [`MAX_PANES`] and at least 16.
+pub fn pane_limit(soft: u64) -> usize {
+    let fit = soft.saturating_sub(FD_RESERVE) / FDS_PER_PANE;
+    usize::try_from(fit)
+        .unwrap_or(usize::MAX)
+        .clamp(MIN_PANES, MAX_PANES)
+}
+
+/// The soft limit of open files of this process (`u64::MAX` when it cannot be read). Patina
+/// never raises it: the shells would inherit a higher one, and programs that use `select()`
+/// break above 1024.
+pub fn soft_fd_limit() -> u64 {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit` only writes the `rlimit` it is given, which lives for the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return u64::MAX;
+    }
+    if limit.rlim_cur == libc::RLIM_INFINITY {
+        return u64::MAX;
+    }
+    limit.rlim_cur
 }
 
 /// Upper bound for a foreground command line read from `/proc`.
@@ -2675,5 +2715,16 @@ mod foreground_tests {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let idle = Session::idle(2, size, (8, 16), tx, TermOptions::default());
         assert_eq!(idle.foreground_job(), None);
+    }
+
+    #[test]
+    fn the_pane_limit_follows_the_open_file_limit() {
+        // The usual desktop limit of 1024: (1024 - 256) / 7 panes.
+        assert_eq!(pane_limit(1024), 109);
+        assert_eq!(pane_limit(65_536), MAX_PANES);
+        assert_eq!(pane_limit(u64::MAX), MAX_PANES);
+        assert_eq!(pane_limit(0), 16);
+        assert_eq!(pane_limit(300), 16);
+        assert!(soft_fd_limit() > 0);
     }
 }

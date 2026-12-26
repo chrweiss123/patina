@@ -167,6 +167,9 @@ pub const ENTRIES: &[Entry] = &[
     row(Appearance, Some("Transparency"), "Blur behind the terminal")
         .advanced()
         .keywords(&["kde", "wayland"]),
+    row(Appearance, None, "Software rendering")
+        .advanced()
+        .keywords(&["gpu", "graphics", "driver", "wgpu", "grafik", "treiber"]),
     // Terminal
     whole(Terminal),
     part(Terminal, "Cursor"),
@@ -614,6 +617,16 @@ mod tests {
         }
         assert!(labels(&search("allow list")).contains(&"Allow list"));
         assert!(labels(&search("freigabe")).contains(&"Allow list"));
+    }
+
+    #[test]
+    fn software_rendering_is_found_by_the_graphics_words() {
+        for query in ["gpu", "graphics", "driver", "treiber", "software"] {
+            assert!(
+                labels(&search(query)).contains(&"Software rendering"),
+                "{query}"
+            );
+        }
     }
 
     #[test]

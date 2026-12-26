@@ -187,6 +187,8 @@ pub enum Change {
     Opacity(u32),
     /// Blur behind a see-through window.
     Blur(bool),
+    /// Draw without the graphics card (after a restart).
+    SoftwareRendering(bool),
     CursorShape(CursorShapeSetting),
     CursorBlink(bool),
     ScrollbackLines(u32),
@@ -288,6 +290,7 @@ impl Change {
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
             Change::Opacity(value) => settings.appearance.background_opacity = value,
             Change::Blur(value) => settings.appearance.blur = value,
+            Change::SoftwareRendering(value) => settings.appearance.software_rendering = value,
             Change::Images(value) => settings.terminal.images = value,
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
@@ -1562,6 +1565,10 @@ mod tests {
                 Box::new(|s| s.appearance.background_opacity = 85),
             ),
             (Change::Blur(true), Box::new(|s| s.appearance.blur = true)),
+            (
+                Change::SoftwareRendering(true),
+                Box::new(|s| s.appearance.software_rendering = true),
+            ),
             (
                 Change::Images(false),
                 Box::new(|s| s.terminal.images = false),

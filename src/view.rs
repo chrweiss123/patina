@@ -619,6 +619,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        crate::render_mode::observe(renderer);
         self.origin.set(Some(bounds.position()));
         // The frame reaches into the gutters left and right of the grid (exit markers,
         // bookmarks); the cells and backgrounds stay inside the canvas.

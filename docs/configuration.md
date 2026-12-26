@@ -28,6 +28,7 @@ font_size = 14.0           # 8 to 32; also the zoom level
 ui_scale = 100             # interface size in percent, 70 to 200
 background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
 blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
+software_rendering = false # draw without the graphics card (after a restart; see Troubleshooting)
 
 [terminal]
 cursor_shape = "block"     # "block", "beam", "underline"

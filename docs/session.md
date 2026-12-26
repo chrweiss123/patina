@@ -36,3 +36,18 @@ Closing windows one after another removes them from the session one after
 another, as in a browser: the next start brings back the windows that were
 open when the last one closed. Versions before 0.8 open all saved tabs in one
 window.
+
+## After a crash
+
+If Patina did not end cleanly last time (a crash, a kill, a power cut), a bar
+offers to bring back the tabs and panes of that session: **Restore** opens them
+after the tabs there are (host panes disconnected, as always), **Dismiss** drops
+the offer. Nothing else comes back: no output, no commands. The offer appears
+only when the session did not come back by itself: with "Restore session" off,
+or when a start layout opened instead of the session.
+
+For this, the Patina that owns the session keeps two small files in the state
+folder (mode 600, never followed when they are links): `running` (process id,
+start time and whether the first picture was drawn) and, while "Restore
+session" is off, `recovery.json` (the same content as `session.json`). Both
+are deleted when Patina ends cleanly.

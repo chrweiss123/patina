@@ -131,6 +131,48 @@ class BigText(unittest.TestCase):
             self.assertIn("\t", text)
 
 
+class RenderCheck(unittest.TestCase):
+    def test_the_run_marker_is_read_like_patina_does(self):
+        text = "patina-running 1\npid 12\nstarted 34\ndrawn 1\n"
+        self.assertEqual(perf.parse_marker(text), {"pid": 12, "started": 34, "drawn": 1})
+        self.assertEqual(perf.parse_marker("patina-running 1\nx y\npid 1\nstarted 2\ndrawn 0\n"),
+                         {"pid": 1, "started": 2, "drawn": 0})
+        for bad in ("", "patina-running 2\npid 1\nstarted 2\ndrawn 0\n",
+                    "patina-running 1\npid 1\nstarted 2\n",
+                    "patina-running 1\npid 1\nstarted 2\ndrawn 2\n"):
+            self.assertIsNone(perf.parse_marker(bad), bad)
+
+    def test_every_case_names_the_log_line_it_expects(self):
+        logs = [case["log"] for case in perf.RENDER_CASES]
+        self.assertIn("renderer: software (tiny-skia): no usable graphics adapter", logs)
+        self.assertIn("renderer: software (tiny-skia): setting", logs)
+        self.assertIn("renderer: software (tiny-skia): the last start drew nothing", logs)
+        self.assertEqual(sum(1 for case in perf.RENDER_CASES if case.get("kill")), 1)
+
+    def run_render(self, failing):
+        def render_case(_sway, _binary, case):
+            return ["no window"] if case["name"] == failing else []
+
+        argv = ["perf.py", "--render-check", "--binary", "branch=b"]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(perf, "Sway"), \
+                mock.patch.object(perf, "render_case", render_case), \
+                mock.patch.object(perf.os, "access", return_value=True), \
+                contextlib.redirect_stdout(out):
+            code = perf.main()
+        return code, out.getvalue()
+
+    def test_a_failed_case_fails_the_step(self):
+        code, out = self.run_render(None)
+        self.assertEqual(code, 0, out)
+        self.assertIn("#### Render fallback", out)
+        name = perf.RENDER_CASES[1]["name"]
+        code, out = self.run_render(name)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"::error title=Render check::render check, {name}: no window", out)
+
+
 class Errors(unittest.TestCase):
     def run_main(self, failing, values=None):
         """main() with every run of `failing` erroring; (exit code, output). `values`

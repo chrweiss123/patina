@@ -1085,10 +1085,49 @@ pub fn claim(file: &Path) -> Claim {
     Claim::Owner(None)
 }
 
+/// Whether no other Patina holds the session lock of `file` (see [`claim`]) right now: the lock
+/// is tried and let go at once. Also true without a lock file or when it cannot be opened (the
+/// start then behaves as without a lock). Never creates anything, never follows a link.
+pub fn lock_is_free(file: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut name = file
+        .file_name()
+        .map_or_else(|| FILE_NAME.into(), std::ffi::OsStr::to_os_string);
+    name.push(".lock");
+    let Ok(lock) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(file.with_file_name(name))
+    else {
+        return true;
+    };
+    // SAFETY: `flock` on a file descriptor that `lock` owns and keeps open for the call.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        // Closing the file lets the lock go.
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::EWOULDBLOCK)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_lock_probe_sees_a_running_owner() {
+        let dir = crate::test_dir::TempDir::new();
+        let file = dir.join("session.json");
+        // No lock file yet: free, and the probe creates none.
+        assert!(lock_is_free(&file));
+        assert!(!dir.join("session.json.lock").exists());
+        let Claim::Owner(Some(lock)) = claim(&file) else {
+            panic!("the lock was not taken");
+        };
+        assert!(!lock_is_free(&file));
+        drop(lock);
+        assert!(lock_is_free(&file));
+    }
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
         Layout::Pane {

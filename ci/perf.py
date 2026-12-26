@@ -38,6 +38,12 @@ The branch is checked against the --gate binary (warnings and failures) and the 
 ones (warnings only), with the thresholds in THRESHOLDS.
 --profile DIR records each output phase with `perf record` (job perf-profile).
 
+--render-check (step "Render check" of the job): the --branch binary only, without ICED_BACKEND
+and with PATINA_LOG=info, must fall back to software rendering when wgpu finds no adapter
+(WGPU_BACKEND=metal), draw in software when the setting asks for it, draw in software once after
+a start that drew nothing (a run marker with "drawn 0") and mark its own first picture, end
+cleanly on SIGTERM (no marker left), and leave the marker and recovery.json behind when killed.
+
 Locally (any binary, also a debug build): python3 -I ci/perf.py --binary dbg=target/debug/patina
 --rounds 1. Only temporary folders are used; nothing outside them is read or written.
 Python standard library only.
@@ -356,7 +362,7 @@ def version_of(binary):
     return out.stdout.split()[-1] if out.stdout.split() else "0.0.0"
 
 
-def setup(work, binary, meter_ms):
+def setup(work, binary, meter_ms, extra_config=""):
     dirs = {}
     for name in ("home", "config", "state", "data", "cache"):
         dirs[name] = private_dir(work, name + "-")
@@ -365,6 +371,7 @@ def setup(work, binary, meter_ms):
     config = 'version = 1\n\n[general]\nlanguage = "en"\ncheck_updates = false\nrestore_session = false\n'
     if meter_ms:
         config += f"\n[meter]\nenabled = true\ninterval_ms = {meter_ms}\n"
+    config += extra_config
     with open(os.path.join(dirs["config"], "patina", "config.toml"), "w") as f:
         f.write(config)
     state = os.path.join(dirs["state"], "patina")
@@ -583,6 +590,157 @@ def stop(proc):
             pass
 
 
+RENDER_WAIT_S = 30
+# How long a render-check run stays up before it is ended: the run marker says "drawn 1" after
+# the first picture and 3 s, at the next housekeeping tick (every 3 s).
+RENDER_UP_S = 8
+SOFTWARE_LOG = "renderer: software (tiny-skia): "
+
+
+def parse_marker(text):
+    """{"pid", "started", "drawn"} of a run marker text (see src/recovery.rs), or None."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "patina-running 1":
+        return None
+    values = {}
+    for line in lines[1:]:
+        key, _, value = line.strip().partition(" ")
+        if key in ("pid", "started", "drawn") and value.isdigit():
+            values[key] = int(value)
+    if len(values) != 3 or values["drawn"] not in (0, 1):
+        return None
+    return values
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def wait_for_text(path, text, timeout):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if text in (read_text(path) or ""):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def render_case(sway, binary, case):
+    """One render-check run of `binary` (see RENDER_CASES); a list of problems (empty: ok)."""
+    work = private_dir(prefix="patina-render-")
+    proc = None
+    dirs = None
+    problems = []
+    try:
+        dirs, shell = setup(work, binary, None, case.get("config", ""))
+        state = os.path.join(dirs["state"], "patina")
+        marker_path = os.path.join(state, "running")
+        if case.get("marker") is not None:
+            with open(marker_path, "w") as f:
+                f.write(case["marker"])
+            os.chmod(marker_path, 0o600)
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": dirs["home"],
+            "XDG_CONFIG_HOME": dirs["config"],
+            "XDG_STATE_HOME": dirs["state"],
+            "XDG_DATA_HOME": dirs["data"],
+            "XDG_CACHE_HOME": dirs["cache"],
+            "XDG_RUNTIME_DIR": dirs["run"],
+            "WAYLAND_DISPLAY": sway.display,
+            "PATINA_NO_UPDATE": "1",
+            "PATINA_LOG": "info",
+            "LANG": "C.UTF-8",
+            "SHELL": shell,
+            "PERF_DIR": work,
+        }
+        env.update(case.get("env", {}))
+        sway.drain()
+        with open(os.path.join(work, "out.log"), "w") as out:
+            proc = subprocess.Popen([os.path.abspath(binary)], env=env, cwd=dirs["home"],
+                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        if sway.wait(proc.pid, lambda change, _: change == "new", RENDER_WAIT_S) is None:
+            return [f"no window within {RENDER_WAIT_S} s"]
+        log = os.path.join(state, "patina.log")
+        if not wait_for_text(log, case["log"], RENDER_WAIT_S):
+            lines = [line for line in (read_text(log) or "").splitlines() if "render" in line]
+            problems.append(f"the log has no line with {case['log']!r} (render lines: {lines[-4:]})")
+        time.sleep(RENDER_UP_S)
+        marker = parse_marker(read_text(marker_path) or "")
+        if marker is None or marker["pid"] != proc.pid or marker["drawn"] != 1:
+            problems.append(f"the run marker is {marker} after {RENDER_UP_S} s, drawn 1 of pid {proc.pid} expected")
+        if case.get("kill"):
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(10)
+            if parse_marker(read_text(marker_path) or "") is None:
+                problems.append("no run marker after SIGKILL")
+            recovery = read_text(os.path.join(state, "recovery.json")) or ""
+            if '"tabs"' not in recovery:
+                problems.append("no recovery.json with tabs after SIGKILL")
+        else:
+            stop(proc)
+            if proc.returncode not in (0, None) and proc.returncode != -signal.SIGTERM:
+                problems.append(f"exit code {proc.returncode} after SIGTERM")
+            if os.path.lexists(marker_path):
+                problems.append("the run marker is still there after a clean end (SIGTERM)")
+            if os.path.lexists(os.path.join(state, "recovery.json")):
+                problems.append("recovery.json is still there after a clean end (SIGTERM)")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        problems.append(str(error))
+    finally:
+        if proc is not None:
+            stop(proc)
+        if dirs:
+            shutil.rmtree(dirs["run"], ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
+    return problems
+
+
+RENDER_CASES = [
+    {"name": "no graphics adapter (WGPU_BACKEND=metal)", "env": {"WGPU_BACKEND": "metal"},
+     "log": SOFTWARE_LOG + "no usable graphics adapter"},
+    {"name": "setting software_rendering = true",
+     "config": "\n[appearance]\nsoftware_rendering = true\n", "log": SOFTWARE_LOG + "setting"},
+    {"name": "the last start drew nothing",
+     "marker": "patina-running 1\npid 1\nstarted 1\ndrawn 0\n",
+     "log": SOFTWARE_LOG + "the last start drew nothing"},
+    {"name": "automatic, then killed (crash leftovers)", "log": "renderer: ", "kill": True},
+]
+
+
+def render_check(sway, binary):
+    """The summary rows and problems of all RENDER_CASES."""
+    rows, problems = [], []
+    for case in RENDER_CASES:
+        found = render_case(sway, binary, case)
+        rows.append(f"| {case['name']} | {'ok' if not found else 'fail: ' + '; '.join(found)} |")
+        problems += [("fail", f"render check, {case['name']}: {text}") for text in found]
+    return rows, problems
+
+
+def render_main(args, binaries):
+    binary = binaries.get(args.branch)
+    if binary is None:
+        sys.exit(f"--render-check needs the binary {args.branch}")
+    sway = Sway()
+    try:
+        rows, problems = render_check(sway, binary)
+    finally:
+        sway.stop()
+    summary = "\n".join(["#### Render fallback", "", "| case | result |", "|---|---|"] + rows) + "\n"
+    print(summary)
+    if args.summary:
+        with open(args.summary, "a") as f:
+            f.write(summary)
+    for _, text in problems:
+        print(f"::error title=Render check::{text}")
+    return 1 if problems else 0
+
+
 def best(runs, metric):
     """The lowest value of `metric` (every metric is better when lower). A shared CI runner only
     ever makes a run slower, never faster, and it does so in bursts: all binaries swung between
@@ -688,11 +846,15 @@ def main():
     parser.add_argument("--summary", help="markdown summary (appended)")
     parser.add_argument("--profile", metavar="DIR",
                         help="record the output phases with `perf record` into DIR")
+    parser.add_argument("--render-check", action="store_true",
+                        help="check the software rendering fallback of the --branch binary")
     args = parser.parse_args()
     binaries = dict(item.split("=", 1) for item in args.binary)
     for label, path in binaries.items():
         if not os.access(path, os.X_OK):
             sys.exit(f"{label}: {path} is not an executable file")
+    if args.render_check:
+        return render_main(args, binaries)
 
     sway = Sway()
     big = big_file(sway.dir)
