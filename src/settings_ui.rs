@@ -170,6 +170,7 @@ pub enum Change {
     LogLevel(crate::config::LogLevelSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
+    PersistentSessions(bool),
     SingleInstance(bool),
     /// The dropdown window's height and width, in percent of the screen.
     DropdownHeight(u32),
@@ -283,6 +284,7 @@ impl Change {
             Change::LogLevel(value) => settings.general.log_level = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
+            Change::PersistentSessions(value) => settings.general.persistent_sessions = value,
             Change::SingleInstance(value) => settings.general.single_instance = value,
             Change::DropdownHeight(value) => settings.dropdown.height = value,
             Change::DropdownWidth(value) => settings.dropdown.width = value,
@@ -1519,6 +1521,10 @@ mod tests {
                 Box::new(|s| s.general.restore_session = false),
             ),
             (
+                Change::PersistentSessions(true),
+                Box::new(|s| s.general.persistent_sessions = true),
+            ),
+            (
                 Change::SingleInstance(false),
                 Box::new(|s| s.general.single_instance = false),
             ),
@@ -2221,7 +2227,8 @@ mod tests {
         let free = disabled(crate::policy::Policy::unrestricted());
         let held = disabled(crate::policy::Policy::strictest());
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
-        assert_eq!(held, free + 1);
+        // The update check and persistent sessions.
+        assert_eq!(held, free + 2);
     }
 
     #[test]
@@ -2451,7 +2458,7 @@ mod tests {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3) and dropdown screen (5) segments, five switches; the log level and one
+        // Language (3) and dropdown screen (5) segments, six switches; the log level and one
         // switch are in the closed "Advanced" block.
         assert_eq!(
             count(&general, focus::Kind::Radio) - Category::ALL.len(),
@@ -2459,8 +2466,8 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            5 + 1 + 1 + 1,
-            "five switches, \"Check for updates now\", the \"Advanced\" header and the close button"
+            6 + 1 + 1 + 1,
+            "six switches, \"Check for updates now\", the \"Advanced\" header and the close button"
         );
         state.advanced.insert(Category::General);
         let general = slots_of(&mut state, Category::General, &settings);
@@ -2469,7 +2476,7 @@ mod tests {
             3 + 5 + 5,
             "with the log level"
         );
-        assert_eq!(count(&general, focus::Kind::Press), 6 + 1 + 1 + 1);
+        assert_eq!(count(&general, focus::Kind::Press), 7 + 1 + 1 + 1);
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
             count(&appearance, focus::Kind::Radio) - Category::ALL.len(),

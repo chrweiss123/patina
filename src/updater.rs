@@ -436,6 +436,18 @@ fn appimage_path(appimage: Option<&OsStr>, appdir: Option<&OsStr>, exe: &Path) -
     inside.then(|| appimage.to_path_buf())
 }
 
+/// The AppImage file when this very program runs from one (the session service is started
+/// from it: the AppImage's mount goes away with the window).
+#[cfg_attr(
+    any(test, fuzzing),
+    allow(dead_code, reason = "tests never start the session service")
+)]
+pub(crate) fn running_appimage() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let env = launch_env();
+    appimage_path(env.appimage.as_deref(), env.appdir.as_deref(), &exe)
+}
+
 /// Detects how Patina is updated: by the package manager from the Patina repository, or as
 /// the package (or file) it was installed as.
 fn detect_kind() -> InstallKind {

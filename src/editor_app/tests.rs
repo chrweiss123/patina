@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::widget::pane_grid::Axis;
 
 use super::*;

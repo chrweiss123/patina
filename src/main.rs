@@ -91,6 +91,12 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
+mod persist_app;
+mod persist_client;
+mod persist_daemon;
+mod persist_proto;
+mod persist_ring;
+mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
@@ -187,8 +193,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::session::Shell;
 use alacritty_terminal::event::{Event, WindowSize};
-use alacritty_terminal::tty::Shell;
 use alacritty_terminal::vte::ansi::Rgb;
 use iced::futures::channel::mpsc::{self, UnboundedSender};
 use iced::futures::StreamExt;
@@ -332,6 +338,10 @@ mod debug_panic {
 }
 
 fn main() -> iced::Result {
+    // The session service (persistent sessions): nothing else of the program runs.
+    if let Some(code) = persist_daemon::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     // The root step of a self-update (run by pkexec): nothing else of the program runs.
     if let Some(code) = updater::root_install_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);
@@ -995,6 +1005,8 @@ struct App {
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
     tunnels: tunnel_app::Tunnels,
+    /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
+    persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
     mux: sshmux_app::State,
     /// The tmux connections (see `tmux_app.rs`).
@@ -1717,18 +1729,24 @@ impl App {
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
+            // Tests never reach the real runtime folder: they set a socket of their own.
+            persist: persist_app::State::at(persist_app::socket_at_start()),
             mux: sshmux_app::State::new(),
             tmux: tmux_app::Tmux::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
         let size = grid_size(scaled_size(INITIAL_SIZE), app.metrics);
+        // Shells kept in the session service come back first, in their windows and tabs: then
+        // neither the start layout nor the session file opens (they would open them twice).
+        let kept_windows = app.persist_reattach(size);
+        let reattached = kept_windows.is_some();
         // Only the window that owns the session uses the start layout (a second one starts fresh).
         let start = layouts::start(
             app.settings.general.on_start,
             &app.settings.layouts,
-            app.state_file.is_some(),
-            restore,
+            app.state_file.is_some() && !reattached,
+            restore && !reattached,
         );
         let (start_layout, restore, start_notice) =
             (start.layout.cloned(), start.session, start.notice);
@@ -1798,7 +1816,8 @@ impl App {
         // Programs are told about focus changes from now on, not about the start.
         app.focus_reported = app.focus_holder();
         app.booted = true;
-        (app, rx, Task::batch([start_windows, windows]))
+        let kept_windows = kept_windows.unwrap_or_else(Task::none);
+        (app, rx, Task::batch([kept_windows, start_windows, windows]))
     }
 
     /// Rebuilds the remembered tabs, split layouts and panes. A plain pane gets a
@@ -1837,6 +1856,7 @@ impl App {
             let config = saved.layout.to_configuration(&mut |leaf| {
                 let origin = leaf_index;
                 leaf_index += 1;
+                self.persist.next = self.persist.held_at(index, origin);
                 let pane = self.spawn_from_snap(size, leaf, home.clone())?;
                 self.count_unplaced(&pane);
                 origins.push(origin);
@@ -1877,6 +1897,10 @@ impl App {
         leaf: session_state::PaneSnap,
         home: Option<std::path::PathBuf>,
     ) -> Option<Pane> {
+        // A shell the session service kept (only while its layout comes back at the start).
+        if let Some(pane) = self.attach_next(size, &leaf) {
+            return Some(pane);
+        }
         let mut pane = match leaf.valid_launch() {
             Some(launch) => {
                 let launch = connection::Launch {
@@ -2016,6 +2040,8 @@ impl App {
 
     /// Writes the remembered layout if it changed since the last write.
     fn save_session(&mut self) {
+        // The session service keeps the layout of its shells for the next start.
+        self.persist_push_layout();
         let Some(file) = self.state_file.clone() else {
             return;
         };
@@ -2069,6 +2095,8 @@ impl App {
         // The current state wins on a clean exit, also over a restore offer nobody answered.
         self.recovery.offer = None;
         self.save_session();
+        // Held shells keep running ("Keep running") or end with Patina.
+        self.persist_release_all();
         self.stop_all_recordings();
         self.stop_all_tunnels();
         self.tmux_kill_all();
@@ -2278,16 +2306,32 @@ impl App {
             return None;
         }
         let id = self.next_id;
-        match Session::start(
-            id,
-            program,
-            cwd,
-            size,
+        let (cell, tx, options) = (
             cell_pixels(self.metrics),
             self.tx.clone(),
             self.fx.options.clone(),
-            &env,
-        ) {
+        );
+        // With persistent sessions the shell runs in the session service; a local one if not.
+        let held = self.persist_link().and_then(|link| {
+            Session::start_held(
+                id,
+                program.clone(),
+                cwd.clone(),
+                size,
+                cell,
+                tx.clone(),
+                options.clone(),
+                &env,
+                &link,
+            )
+            .map_err(|err| self.persist_start_failed(&err))
+            .ok()
+        });
+        let started = match held {
+            Some(session) => Ok(session),
+            None => Session::start(id, program, cwd, size, cell, tx, options, &env),
+        };
+        match started {
             Ok(session) => {
                 self.next_id += 1;
                 let mut pane = Pane::new(id, session);
@@ -3641,6 +3685,8 @@ impl App {
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
+                // Nobody can be asked: kept shells keep running (the service ends with the login).
+                self.persist_keep_on_signal();
                 return self.quit();
             }
             Message::Housekeeping => {
@@ -7200,6 +7246,25 @@ impl App {
         let Some(pending) = self.w.pending_close.take() else {
             return Task::none();
         };
+        // "Keep your shells running?" (persistent sessions): "Keep running" quits at once, "End
+        // all" goes on with the usual questions; Cancel below forgets the answer.
+        if matches!(pending.why, tabmenu::CloseWhy::KeepShells) {
+            match answer {
+                tabmenu::CloseMsg::Keep => {
+                    self.persist.answer = Some(persist_app::Answer::Keep);
+                    return self.close_window();
+                }
+                tabmenu::CloseMsg::Confirm => {
+                    self.persist.answer = Some(persist_app::Answer::End);
+                    return self.request_close_window();
+                }
+                tabmenu::CloseMsg::Cancel => {}
+            }
+        }
+        if answer != tabmenu::CloseMsg::Confirm {
+            // A question on the way to the end was cancelled: the next close asks again.
+            self.persist.answer = None;
+        }
         // "Quit" with running SSH tunnels: they stop with Patina, nothing asks again.
         if answer == tabmenu::CloseMsg::Confirm
             && (pending.tunnels > 0 || matches!(pending.why, tabmenu::CloseWhy::Tunnels(_)))
@@ -7218,7 +7283,7 @@ impl App {
                 return self.close_window()
             }
             (tabmenu::CloseMsg::Confirm, _) => &pending.tabs,
-            (tabmenu::CloseMsg::Cancel, _) => &[],
+            (tabmenu::CloseMsg::Cancel | tabmenu::CloseMsg::Keep, _) => &[],
         };
         // Tabs whose shell ended and that stay get a new shell.
         let mut tasks: Vec<Task<Message>> = pending
@@ -8424,15 +8489,31 @@ impl App {
         let started = launch.command().and_then(|(program, args)| {
             let (program, sharing) = self.host_shell(&launch, program, args);
             shared = sharing;
-            Session::new(
-                id,
-                Some(program),
-                None,
-                size,
+            let (cell, tx, options) = (
                 cell_pixels(self.metrics),
                 self.tx.clone(),
                 self.fx.options.clone(),
-            )
+            );
+            // With persistent sessions the connection runs in the session service too.
+            let held = self.persist_link().and_then(|link| {
+                Session::start_held(
+                    id,
+                    Some(program.clone()),
+                    None,
+                    size,
+                    cell,
+                    tx.clone(),
+                    options.clone(),
+                    &[],
+                    &link,
+                )
+                .map_err(|err| self.persist_start_failed(&err))
+                .ok()
+            });
+            match held {
+                Some(session) => Ok(session),
+                None => Session::new(id, Some(program), None, size, cell, tx, options),
+            }
             .map_err(|err| hosts::printable(&err.to_string()))
         });
         let session = match started {
@@ -16878,6 +16959,7 @@ mod tests {
                     change,
                     Change::CheckUpdates(_)
                         | Change::RestoreSession(_)
+                        | Change::PersistentSessions(_)
                         | Change::Animations(_)
                         | Change::CopyOnSelect(_)
                         | Change::HighlightUserHost(_)
@@ -16913,7 +16995,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            3 + 6 + 6,
+            4 + 6 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }

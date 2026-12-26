@@ -70,6 +70,7 @@ use crate::blocks;
 use crate::graphics;
 use crate::kbd_guard::{self, KeyboardStackGuard};
 use crate::osc133::{Found, Mark, Scanner};
+use crate::persist_client::{HeldPty, HeldReader, HeldWriter};
 use crate::recorder;
 use crate::session::Listener;
 
@@ -543,6 +544,43 @@ impl Registration {
     }
 }
 
+/// Where the output comes from.
+pub enum Source {
+    Local(File),
+    Held(HeldReader),
+}
+
+impl Read for Source {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Local(file) => file.read(buf),
+            Self::Held(reader) => reader.read(buf),
+        }
+    }
+}
+
+/// Where the input goes.
+pub enum Out {
+    Local(File),
+    Held(HeldWriter),
+}
+
+impl Write for Out {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Local(file) => file.write(buf),
+            Self::Held(writer) => writer.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Local(file) => file.flush(),
+            Self::Held(writer) => writer.flush(),
+        }
+    }
+}
+
 /// The real sink: records the mark in the pane's blocks (or carries out the image command)
 /// and wakes the event loop through a socket.
 pub struct PtySink {
@@ -576,6 +614,15 @@ impl PtySink {
         self.recorder.mark(mark, typed);
     }
 
+    /// Commands that finished in replayed output (a held shell's kept output, see
+    /// `persist_client.rs`) are history: their blocks stay, but they never count as just
+    /// finished (no rules, no notices).
+    fn forget_replayed(&self) {
+        if self.listener.replaying() {
+            let _ = blocks::lock(&self.blocks).take_finished();
+        }
+    }
+
     fn set_reading(&self, on: bool) {
         // SAFETY: the descriptor belongs to the `Pty` of the `TapPty` that owns this sink (as
         // its reader's sink); it is open as long as that `TapPty` exists, and this is only
@@ -595,6 +642,7 @@ impl Sink for PtySink {
                 // Lock order: terminal, then blocks.
                 let term = self.term.lock_unfair();
                 blocks::record_guarded(&self.blocks, &term, mark, at);
+                self.forget_replayed();
                 self.forward_mark(mark);
             }
             // Images go through `start_decode`.
@@ -649,6 +697,7 @@ impl Sink for PtySink {
                     return false;
                 };
                 blocks::record_guarded(&self.blocks, &term, mark, at);
+                self.forget_replayed();
                 self.forward_mark(mark);
             }
             // After the child has ended there is no pass to place an image in.
@@ -703,10 +752,12 @@ impl Drop for LoopEnd {
     }
 }
 
-/// What the event loop reads and writes: a PTY with its child, or one end of a socket pair
+/// What the event loop reads and writes: a PTY with its child, a pane connection to the session
+/// service whose shell is held there (see `persist_client.rs`), or one end of a socket pair
 /// without any process (a tmux pane, see `Session::virtual_pane`).
 pub enum PtyBackend {
     Local(Pty),
+    Held(HeldPty),
     Virtual(VirtualEnd),
 }
 
@@ -730,13 +781,6 @@ impl VirtualEnd {
 }
 
 impl PtyBackend {
-    fn file(&self) -> &File {
-        match self {
-            PtyBackend::Local(pty) => pty.file(),
-            PtyBackend::Virtual(end) => &end.file,
-        }
-    }
-
     /// # Safety
     /// As `EventedReadWrite::register`: the sources outlive their registration.
     unsafe fn register(
@@ -749,6 +793,10 @@ impl PtyBackend {
             PtyBackend::Local(pty) => {
                 // SAFETY: what the caller promised for `self` holds for the PTY in it.
                 unsafe { pty.register(poll, interest, mode) }
+            }
+            PtyBackend::Held(held) => {
+                // SAFETY: what the caller promised for `self` holds for the connection in it.
+                unsafe { held.register(poll, interest, mode) }
             }
             PtyBackend::Virtual(end) => {
                 interest.key = READ_KEY;
@@ -769,6 +817,7 @@ impl PtyBackend {
     ) -> io::Result<()> {
         match self {
             PtyBackend::Local(pty) => pty.reregister(poll, interest, mode),
+            PtyBackend::Held(held) => held.reregister(poll, interest, mode),
             PtyBackend::Virtual(end) => {
                 interest.key = READ_KEY;
                 poll.modify_with_mode(&end.file, interest, mode)
@@ -779,6 +828,7 @@ impl PtyBackend {
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
         match self {
             PtyBackend::Local(pty) => pty.deregister(poll),
+            PtyBackend::Held(held) => held.deregister(poll),
             PtyBackend::Virtual(end) => {
                 let _ = poll.delete(&end.end);
                 poll.delete(&end.file)
@@ -789,6 +839,7 @@ impl PtyBackend {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         match self {
             PtyBackend::Local(pty) => pty.next_child_event(),
+            PtyBackend::Held(held) => held.next_child_event(),
             // A byte or EOF on `end`: the far side is done (no exit status: no process).
             PtyBackend::Virtual(end) => match (&end.end).read(&mut [0u8; 1]) {
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => None,
@@ -799,9 +850,11 @@ impl PtyBackend {
     }
 
     fn on_resize(&mut self, window_size: WindowSize) {
-        // No PTY to tell for a virtual pane (its size is decided on the far side).
-        if let PtyBackend::Local(pty) = self {
-            pty.on_resize(window_size);
+        match self {
+            PtyBackend::Local(pty) => pty.on_resize(window_size),
+            PtyBackend::Held(held) => held.resize(window_size),
+            // No PTY to tell for a virtual pane (its size is decided on the far side).
+            PtyBackend::Virtual(_) => {}
         }
     }
 }
@@ -809,7 +862,7 @@ impl PtyBackend {
 /// The PTY of a session with the tap in its reader; used by the terminal core's event loop.
 pub struct TapPty {
     pty: PtyBackend,
-    reader: TapReader<File, PtySink>,
+    reader: TapReader<Source, PtySink>,
     writer: TapWriter,
     /// The read end of the wake-up socket, for the poller (a copy of the sink's).
     wake: UnixStream,
@@ -819,7 +872,7 @@ pub struct TapPty {
 
 impl TapPty {
     pub fn new(
-        pty: PtyBackend,
+        mut pty: PtyBackend,
         term: Arc<FairMutex<Term<Listener>>>,
         blocks: blocks::Shared,
         images: graphics::Shared,
@@ -831,9 +884,28 @@ impl TapPty {
         wake_tx.set_nonblocking(true)?;
         wake_rx.set_nonblocking(true)?;
         let wake = wake_rx.try_clone()?;
-        let file = pty.file().try_clone()?;
+        let (source, out, pty_fd) = match &mut pty {
+            PtyBackend::Local(local) => (
+                Source::Local(local.file().try_clone()?),
+                Out::Local(local.file().try_clone()?),
+                local.file().as_raw_fd(),
+            ),
+            PtyBackend::Held(held) => (
+                Source::Held(
+                    held.take_reader()
+                        .ok_or_else(|| io::Error::other("no reader"))?,
+                ),
+                Out::Held(held.writer()),
+                held.read_fd().as_raw_fd(),
+            ),
+            PtyBackend::Virtual(end) => (
+                Source::Local(end.file.try_clone()?),
+                Out::Local(end.file.try_clone()?),
+                end.file.as_raw_fd(),
+            ),
+        };
         let writer = TapWriter {
-            file: pty.file().try_clone()?,
+            file: out,
             listener: listener.clone(),
         };
         let scanner = Scanner::with_images(images.clone());
@@ -852,12 +924,12 @@ impl TapPty {
             wake_tx,
             wake_rx,
             registration: registration.clone(),
-            pty_fd: pty.file().as_raw_fd(),
+            pty_fd,
             recorder: recorder.clone(),
         };
         Ok(Self {
             pty,
-            reader: TapReader::new(file, sink)
+            reader: TapReader::new(source, sink)
                 .with_scanner(scanner)
                 .with_recorder(recorder),
             writer,
@@ -880,7 +952,7 @@ impl TapPty {
 /// pastes, the terminal's answers) went out, so answers stop queueing while a program does not
 /// read (see `session::MAX_BACKLOG`).
 pub struct TapWriter {
-    file: File,
+    file: Out,
     listener: Listener,
 }
 
@@ -897,7 +969,7 @@ impl Write for TapWriter {
 }
 
 impl EventedReadWrite for TapPty {
-    type Reader = TapReader<File, PtySink>;
+    type Reader = TapReader<Source, PtySink>;
     type Writer = TapWriter;
 
     unsafe fn register(

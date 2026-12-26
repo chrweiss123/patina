@@ -813,8 +813,8 @@ mod tests {
     // --- End to end: real shells in a pseudo terminal, with the generated files ---
 
     use crate::blocks::{self, State};
+    use crate::session::Shell;
     use crate::session::{GridSize, Session, TermOptions};
-    use alacritty_terminal::tty::Shell;
     use std::time::{Duration, Instant};
 
     /// Waits until `check` holds (at most 15 seconds).

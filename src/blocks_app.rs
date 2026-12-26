@@ -452,7 +452,7 @@ pub(crate) fn write_output(
 mod tests {
     use super::*;
     use crate::blocks::State;
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
     use std::time::Duration;
 
     /// An app whose panes run `sleep` (the terminal itself echoes what is typed).

@@ -140,6 +140,15 @@ pub const ENTRIES: &[Entry] = &[
         .at(Anchor::Row("Check for updates automatically"))
         .keywords(&["update", "version"]),
     row(General, None, "Restore session at startup").keywords(&["session", "sitzung"]),
+    row(General, None, "Keep shells running in the background").keywords(&[
+        "persistent",
+        "session",
+        "background",
+        "detach",
+        "tmux",
+        "hintergrund",
+        "sitzung",
+    ]),
     row(General, None, "Animations").keywords(&["motion", "bewegung"]),
     part(General, "Dropdown window").keywords(&["quake", "toggle"]),
     row(General, Some("Dropdown window"), "Height"),

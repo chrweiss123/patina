@@ -54,6 +54,7 @@ mod de_recording;
 mod de_rule_editor;
 mod de_rules;
 mod de_schemes;
+mod de_sessions;
 mod de_settings;
 mod de_sharing;
 mod de_snippets;
@@ -67,7 +68,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 56] = [
+const TABLES: [&[(&str, &str)]; 57] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -122,6 +123,7 @@ const TABLES: [&[(&str, &str)]; 56] = [
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
     de_compat::ENTRIES,
+    de_sessions::ENTRIES,
     de_sharing::ENTRIES,
     de_tmux::ENTRIES,
 ];

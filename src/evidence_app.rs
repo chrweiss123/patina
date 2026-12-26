@@ -1883,8 +1883,7 @@ mod tests {
 
     #[test]
     fn a_copied_block_names_the_host_and_user_of_its_own_prompt() {
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let app = App::with_shell(Some(shell)).0;
         let pane = app.focused();
         let session = &pane.session;

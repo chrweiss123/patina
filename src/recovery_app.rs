@@ -126,6 +126,10 @@ impl App {
             self.last_saved.is_some(),
             session_state::load,
         );
+        // The kept shells came back from the session service: nothing to offer.
+        if self.persist.reattached {
+            self.recovery.offer = None;
+        }
         if previous.is_some() {
             log::info!(
                 "start: the last run did not end cleanly{}",
@@ -550,7 +554,7 @@ mod tests {
 
     /// Host launches start `sh -c "read line"` instead of ssh.
     fn no_ssh(app: &mut App) {
-        app.launch_program = Some(alacritty_terminal::tty::Shell::new(
+        app.launch_program = Some(crate::session::Shell::new(
             crate::test_env::sh(),
             vec!["-c".to_owned(), "read line".to_owned()],
         ));

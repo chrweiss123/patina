@@ -1153,6 +1153,7 @@ pub fn general<'a>(
                     Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
                     switch(settings.general.restore_session, Change::RestoreSession),
                 ),
+                persistent_sessions_row(settings),
                 setting(
                     tr("Animations").to_owned(),
                     animations_hint(env.no_animations),
@@ -1182,6 +1183,26 @@ pub fn general<'a>(
         )]
         }),
     ])
+}
+
+/// "Keep shells running in the background" (persistent sessions); off and locked when the
+/// policy forbids it.
+fn persistent_sessions_row(settings: &Settings) -> Element<'_, Message> {
+    let label = tr("Keep shells running in the background").to_owned();
+    if crate::policy::current().locked(crate::policy::Locked::PersistentSessions) {
+        return setting(label, Some(policy_hint()), locked_switch(false));
+    }
+    setting(
+        label,
+        Some(
+            tr("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on.")
+                .to_owned(),
+        ),
+        switch(
+            settings.general.persistent_sessions,
+            Change::PersistentSessions,
+        ),
+    )
 }
 
 /// How many options of the General page's "Advanced" block differ from the default.

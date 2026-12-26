@@ -25,7 +25,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
     use iced::keyboard::{Key, Modifiers};
 
     use crate::blocks::{self, BlockId};

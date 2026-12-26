@@ -155,7 +155,7 @@ impl App {
                     None => action,
                 }
             }
-            CloseMsg::Cancel => Task::none(),
+            CloseMsg::Cancel | CloseMsg::Keep => Task::none(),
         };
         let refocus = if let Some(dialog) = &self.w.host_dialog {
             dialog.refocus().map(Message::HostDialog)
@@ -331,7 +331,7 @@ impl App {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
     use iced::widget::pane_grid;
 
     use super::*;

@@ -104,5 +104,14 @@
   only reads that configuration. While a connection is open, programs of your
   own user can use it without logging in; it ends after the keep time (at most
   1 hour). Administrators can forbid it.
+- Persistent sessions (see [Persistent sessions](persistent-sessions.md), off
+  by default): the background service runs as you, only while you are logged
+  in, and opens no network connection. Its socket is in a private folder in
+  `$XDG_RUNTIME_DIR` (folder 700, socket 600), and both sides check that the
+  other one is your own user. Kept output (at most 4 MiB per shell) and the
+  layout stay in its memory, never on disk. Like with tmux or screen, programs
+  of your own user can attach to the kept shells. Replayed output never
+  answers terminal queries and never triggers rules or notifications. Evidence
+  logs do not cover the time no window was open. Administrators can forbid it.
 
 To report a vulnerability, see [`SECURITY.md`](https://github.com/chrweiss123/patina/blob/main/SECURITY.md).

@@ -197,6 +197,11 @@ fn instance() {
 }
 
 #[test]
+fn session_protocol() {
+    run("session_protocol", patina_fuzz::session_protocol);
+}
+
+#[test]
 fn kitty_keys() {
     run("kitty_keys", patina_fuzz::kitty_keys);
 }

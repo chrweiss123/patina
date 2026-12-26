@@ -36,6 +36,10 @@ levels is left out. If not every pane of the saved session can start (the
 `session.json.bak` with other content is never replaced, and a link is never
 read or copied: then `session.json` stays unchanged while this Patina runs.
 
+With [persistent sessions](persistent-sessions.md) on, the shells themselves
+keep running in the background when Patina closes, and come back with their
+output at the next start.
+
 Closing windows one after another removes them from the session one after
 another, as in a browser: the next start brings back the windows that were
 open when the last one closed. Versions before 0.8 open all saved tabs in one

@@ -416,22 +416,8 @@ pub fn claim(dir: &Path, name: &str, request: &Request) -> Role {
         }
     }
     // Nobody listens: a socket left behind (a crash) is ours to remove; anything else is not.
-    match fs::symlink_metadata(&socket) {
-        Ok(meta)
-            if meta.file_type().is_socket() && meta.uid() == crate::shellint::effective_uid() =>
-        {
-            if let Err(err) = fs::remove_file(&socket) {
-                return Role::Standalone(format!(
-                    "the old socket cannot be removed ({:?})",
-                    err.kind()
-                ));
-            }
-        }
-        Ok(_) => return Role::Standalone("something else is at the socket path".to_owned()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => {
-            return Role::Standalone(format!("the socket path cannot be read ({:?})", err.kind()))
-        }
+    if let Err(reason) = clear_stale_socket(&socket) {
+        return Role::Standalone(reason);
     }
     match listen(&socket) {
         Ok(server) => Role::Primary(server),
@@ -439,9 +425,31 @@ pub fn claim(dir: &Path, name: &str, request: &Request) -> Role {
     }
 }
 
+/// Removes a socket left behind at `socket` (by a crash) if it is a socket of this user; nothing
+/// there is fine too. Anything else at the path is refused and left alone. Call it only while
+/// holding the lock and after a connection attempt found nobody listening.
+pub(crate) fn clear_stale_socket(socket: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(socket) {
+        Ok(meta)
+            if meta.file_type().is_socket() && meta.uid() == crate::shellint::effective_uid() =>
+        {
+            if let Err(err) = fs::remove_file(socket) {
+                return Err(format!(
+                    "the old socket cannot be removed ({:?})",
+                    err.kind()
+                ));
+            }
+        }
+        Ok(_) => return Err("something else is at the socket path".to_owned()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("the socket path cannot be read ({:?})", err.kind())),
+    }
+    Ok(())
+}
+
 /// An exclusive lock on `path` (a file of ours, never through a link), waiting a little for
 /// another start that holds it.
-fn lock(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn lock(path: &Path) -> Result<fs::File, String> {
     use std::os::fd::AsRawFd;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -469,13 +477,9 @@ fn lock(path: &Path) -> Result<fs::File, String> {
 fn listen(socket: &Path) -> io::Result<Server> {
     let listener = UnixListener::bind(socket)?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
-    let meta = fs::symlink_metadata(socket)?;
     Ok(Server {
         listener,
-        guard: SocketGuard {
-            path: socket.to_owned(),
-            id: (meta.dev(), meta.ino()),
-        },
+        guard: SocketGuard::new(socket)?,
     })
 }
 
@@ -540,11 +544,25 @@ pub struct SocketGuard {
     id: (u64, u64),
 }
 
+impl SocketGuard {
+    /// A guard for the socket that is at `path` now.
+    pub(crate) fn new(path: &Path) -> io::Result<Self> {
+        let meta = fs::symlink_metadata(path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            id: (meta.dev(), meta.ino()),
+        })
+    }
+
+    /// The socket at the path is still the one this guard was made for.
+    pub(crate) fn still_ours(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|meta| (meta.dev(), meta.ino()) == self.id)
+    }
+}
+
 impl Drop for SocketGuard {
     fn drop(&mut self) {
-        let ours =
-            fs::symlink_metadata(&self.path).is_ok_and(|meta| (meta.dev(), meta.ino()) == self.id);
-        if ours {
+        if self.still_ours() {
             let _ = fs::remove_file(&self.path);
         }
     }

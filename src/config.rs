@@ -514,6 +514,9 @@ pub struct General {
     pub language: LanguageSetting,
     pub check_updates: bool,
     pub restore_session: bool,
+    /// Kept shells: a background service keeps the shells running when Patina closes (see
+    /// `persist_app.rs`); off by default.
+    pub persistent_sessions: bool,
     /// A second start opens a window in the running Patina (see `instance.rs`); off: every
     /// start is a Patina of its own.
     pub single_instance: bool,
@@ -756,6 +759,7 @@ impl Default for General {
             language: LanguageSetting::Auto,
             check_updates: true,
             restore_session: true,
+            persistent_sessions: false,
             single_instance: true,
             on_start: OnStart::Session,
             animations: true,
@@ -1594,6 +1598,11 @@ impl Reader<'_> {
             }
             ("general", "animations") => {
                 self.out.general.animations = self.boolean(&name, &value, base.general.animations);
+                true
+            }
+            ("general", "persistent_sessions") => {
+                self.out.general.persistent_sessions =
+                    self.boolean(&name, &value, base.general.persistent_sessions);
                 true
             }
             ("general", "default_profile") => {
@@ -2662,6 +2671,10 @@ pub fn serialize(settings: &Settings) -> String {
         ));
     }
     out.push_str(&format!("animations = {}\n", settings.general.animations));
+    out.push_str(&format!(
+        "persistent_sessions = {}\n",
+        settings.general.persistent_sessions
+    ));
     out.push_str(&format!(
         "log_level = {}\n",
         quote(settings.general.log_level.id())
@@ -3841,6 +3854,7 @@ mod tests {
                 language: LanguageSetting::Auto,
                 check_updates: true,
                 restore_session: true,
+                persistent_sessions: false,
                 single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
@@ -4631,6 +4645,25 @@ mod tests {
         let clamped = settings.clamped().dropdown;
         assert_eq!(clamped.height, 10);
         assert_eq!(clamped.screen, DropdownScreen::Number(MAX_DROPDOWN_SCREEN));
+    }
+
+    #[test]
+    fn persistent_sessions_are_off_by_default_and_round_trip() {
+        assert!(!Settings::default().general.persistent_sessions);
+        let report = parse("[general]\npersistent_sessions = true\n");
+        assert!(report.settings.general.persistent_sessions);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let mut settings = Settings::default();
+        settings.general.persistent_sessions = true;
+        assert!(
+            parse(&serialize(&settings))
+                .settings
+                .general
+                .persistent_sessions
+        );
+        let report = parse("[general]\npersistent_sessions = \"yes\"\n");
+        assert!(!report.settings.general.persistent_sessions);
+        assert_eq!(report.notices.len(), 1);
     }
 
     #[test]

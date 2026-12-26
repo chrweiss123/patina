@@ -458,9 +458,9 @@ fn replaced_hint(count: usize) -> String {
 mod tests {
     use std::time::Duration;
 
+    use crate::session::Shell;
     use crate::toast::SHOW_FOR;
     use crate::{App, Message};
-    use alacritty_terminal::tty::Shell;
 
     #[test]
     fn a_hint_shows_and_goes_by_itself_or_by_a_click() {

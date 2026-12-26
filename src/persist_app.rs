@@ -1,0 +1,756 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Persistent sessions in the window: new shells run in the session service
+//! (`persist_daemon.rs`) when the setting is on; closing Patina asks whether they keep
+//! running; the next start brings them back with their windows, tabs and splits.
+//!
+//! The service keeps the layout for the window: a session snapshot (`session_state.rs`) plus,
+//! per tab and leaf, the id of the shell it holds. The ids never reach `session.json`, the
+//! layouts or copies of tabs: they exist only in the service's memory and here.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use iced::widget::pane_grid;
+use iced::Task;
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::{count_text, tr};
+use crate::persist_client::{Link, LinkError, Release};
+use crate::persist_proto::Refusal;
+use crate::session::{GridSize, Session};
+use crate::session_state::{self, PaneSnap, Snapshot};
+use crate::{
+    cell_pixels, connection, editor_app, guard, panename, policy, windows, App, Message, Pane, Tab,
+};
+
+/// The answer to "Keep your shells running?".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Keep,
+    End,
+}
+
+/// Errors in a row after which the link to the service is given up (made again on demand).
+const PUSH_ERRORS: u32 = 3;
+
+/// What the window knows of the session service.
+#[derive(Default)]
+pub(crate) struct State {
+    /// The control connection, once a shell is held or kept shells came back.
+    pub(crate) link: Option<Arc<Link>>,
+    /// The socket of the service (`None`: no runtime folder; tests set their own).
+    pub(crate) path: Option<PathBuf>,
+    /// The answer of the close question, for the `quit` that follows it.
+    pub(crate) answer: Option<Answer>,
+    /// The layout last given to the service.
+    pushed: Option<Vec<u8>>,
+    /// While the kept shells come back at the start: those not attached yet.
+    live: HashSet<u64>,
+    /// While the kept shells come back: the shell of each leaf of each tab of the layout.
+    held_map: Option<HeldMap>,
+    /// While the kept shells come back: those that use a shared ssh connection.
+    shared: HashSet<u64>,
+    /// The shell the next restored leaf attaches to (set by `restore_tabs`).
+    pub(crate) next: Option<u64>,
+    /// The kept shells came back at this start (no restore offer then).
+    pub(crate) reattached: bool,
+    /// The service could not be reached: new shells are local for the rest of the run.
+    gave_up: bool,
+    failed_notice: bool,
+    version_notice: bool,
+    push_errors: u32,
+}
+
+impl State {
+    pub(crate) fn at(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            ..Self::default()
+        }
+    }
+
+    /// The shell of leaf `leaf` of tab `tab` of the layout that comes back now.
+    pub(crate) fn held_at(&self, tab: usize, leaf: usize) -> Option<u64> {
+        *self.held_map.as_ref()?.get(tab)?.get(leaf)?
+    }
+}
+
+/// Per tab, per leaf (depth first): the id of the held shell.
+type HeldMap = Vec<Vec<Option<u64>>>;
+
+/// What the window gives the service to keep: the layout, and the shell of every leaf.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    snapshot: Snapshot,
+    /// Per tab of `snapshot`.
+    held: HeldMap,
+    /// The held shells that are ssh connections started with Patina's shared connection
+    /// options (see `sshmux.rs`).
+    #[serde(default)]
+    shared: Vec<u64>,
+}
+
+impl Kept {
+    /// The layout as the session file would give it, and the ids only if they fit it.
+    fn checked(self) -> Option<(Snapshot, Option<HeldMap>, Vec<u64>)> {
+        let Kept {
+            snapshot,
+            held,
+            shared,
+        } = self;
+        let clean = session_state::sanitize(snapshot.clone())?;
+        // Anything cut or changed: the leaves no longer match their ids (the shells then come
+        // back as tabs of their own).
+        let fits = clean == snapshot
+            && held.len() == clean.tabs.len()
+            && clean
+                .tabs
+                .iter()
+                .zip(&held)
+                .all(|(tab, ids)| tab.layout.leaf_count() == ids.len());
+        Some((clean, fits.then_some(held), shared))
+    }
+}
+
+/// The socket at the start: the one in the runtime folder; in tests the one a test chose.
+pub(crate) fn socket_at_start() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        tests::SOCKET.with(|socket| socket.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        crate::persist_client::socket_path()
+    }
+}
+
+impl App {
+    /// Whether this Patina may keep shells: it owns the session, the policy allows it and
+    /// there is a runtime folder.
+    pub(crate) fn persist_allowed(&self) -> bool {
+        self.state_file.is_some()
+            && policy::current().persistent_sessions_allowed()
+            && self.persist.path.is_some()
+    }
+
+    /// Whether new shells are held (the setting is on too).
+    pub(crate) fn persist_wanted(&self) -> bool {
+        self.persist_allowed() && self.settings.general.persistent_sessions
+    }
+
+    /// The link to the service for a new shell, made (and the service started) if needed.
+    /// `None`: the shell runs in this window only.
+    pub(crate) fn persist_link(&mut self) -> Option<Arc<Link>> {
+        if !self.persist_wanted() || self.persist.gave_up {
+            return None;
+        }
+        if let Some(link) = &self.persist.link {
+            return Some(Arc::clone(link));
+        }
+        let path = self.persist.path.clone()?;
+        match Link::connect_or_start(&path) {
+            Ok(link) => {
+                let link = Arc::new(link);
+                self.persist.link = Some(Arc::clone(&link));
+                Some(link)
+            }
+            Err(err) => {
+                log::warn!(
+                    "session service: not reachable ({}); shells run in the window",
+                    err.kind()
+                );
+                self.persist.gave_up = true;
+                self.persist_link_failed(&err);
+                None
+            }
+        }
+    }
+
+    /// A held shell could not start: the pane gets a local one. The link is made again for
+    /// the next shell (the service may have ended).
+    pub(crate) fn persist_start_failed(&mut self, err: &io::Error) {
+        log::warn!(
+            "session service: a shell could not start there ({:?}); a local shell is used",
+            err.kind()
+        );
+        self.persist.link = None;
+        self.persist.pushed = None;
+        if !self.persist.failed_notice {
+            self.persist.failed_notice = true;
+            self.add_notice(tr("The background service for kept shells could not be started; new shells run in this window only.").to_owned());
+        }
+    }
+
+    fn persist_link_failed(&mut self, err: &LinkError) {
+        if matches!(
+            err,
+            LinkError::Version | LinkError::Refused(Refusal::Version)
+        ) {
+            if !self.persist.version_notice {
+                self.persist.version_notice = true;
+                self.add_notice(tr("Shells kept by another Patina version are still running in the background; they end when you log out.").to_owned());
+            }
+        } else if !self.persist.failed_notice {
+            self.persist.failed_notice = true;
+            self.add_notice(tr("The background service for kept shells could not be started; new shells run in this window only.").to_owned());
+        }
+    }
+
+    /// Every pane of every window (hidden ones too).
+    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.windows()
+            .flat_map(|win| &win.tabs)
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+    }
+
+    /// Whether closing Patina asks "Keep your shells running?" first.
+    pub(crate) fn persist_asks(&self) -> bool {
+        self.persist_wanted()
+            && self.persist.answer.is_none()
+            && self
+                .all_panes()
+                .any(|pane| pane.session.held_id().is_some())
+    }
+
+    /// Ended on a signal: nobody can be asked, kept shells keep running when the setting is
+    /// on (the service ends with the login).
+    pub(crate) fn persist_keep_on_signal(&mut self) {
+        if self.persist_wanted() {
+            self.persist.answer = Some(Answer::Keep);
+        }
+    }
+
+    /// At `quit`: every held shell keeps running ("Keep running") or ends.
+    pub(crate) fn persist_release_all(&mut self) {
+        let how = match self.persist.answer.take() {
+            Some(Answer::Keep) => Release::Detach,
+            _ => Release::Kill,
+        };
+        for pane in self.all_panes() {
+            pane.session.release(how);
+        }
+    }
+
+    /// The held shell of each leaf of `tab`, in the order of the session snapshot (tunnel
+    /// consoles are not kept there either).
+    fn held_ids(tab: &Tab) -> Vec<Option<u64>> {
+        session_state::leaf_handles(tab.panes.layout())
+            .into_iter()
+            .filter_map(|handle| tab.panes.get(handle))
+            .filter(|pane| !pane.is_tunnel())
+            .map(|pane| pane.session.held_id())
+            .collect()
+    }
+
+    /// Gives the service the current layout with the ids of its shells (when it changed).
+    pub(crate) fn persist_push_layout(&mut self) {
+        let Some(link) = self.persist.link.clone() else {
+            return;
+        };
+        if !self
+            .all_panes()
+            .any(|pane| pane.session.held_id().is_some())
+        {
+            return;
+        }
+        let held = self
+            .window_keys()
+            .into_iter()
+            .filter_map(|key| self.win(key))
+            // As in the snapshot: tmux tabs are tmux's to keep (they never hold a shell here).
+            .flat_map(|win| win.tabs.iter().filter(|tab| tab.tmux.is_none()))
+            .map(Self::held_ids)
+            .collect();
+        let mut shared: Vec<u64> = self
+            .all_panes()
+            .filter(|pane| pane.shared)
+            .filter_map(|pane| pane.session.held_id())
+            .collect();
+        shared.sort_unstable();
+        let kept = Kept {
+            snapshot: self.snapshot(),
+            held,
+            shared,
+        };
+        let Ok(json) = serde_json::to_vec(&kept) else {
+            return;
+        };
+        if self.persist.pushed.as_ref() == Some(&json) {
+            return;
+        }
+        match link.set_layout(&json) {
+            Ok(()) => {
+                self.persist.pushed = Some(json);
+                self.persist.push_errors = 0;
+            }
+            Err(err) => {
+                self.persist.push_errors += 1;
+                if self.persist.push_errors == 1 {
+                    log::warn!(
+                        "session service: the layout could not be kept ({:?})",
+                        err.kind()
+                    );
+                }
+                if self.persist.push_errors >= PUSH_ERRORS {
+                    self.persist.link = None;
+                    self.persist.push_errors = 0;
+                }
+            }
+        }
+    }
+
+    /// At the start: the shells the service kept come back in their windows, tabs and splits;
+    /// shells the layout does not know get a tab each. `Some` with the task that opens the
+    /// other windows when anything came back (then nothing else is restored).
+    pub(crate) fn persist_reattach(&mut self, size: GridSize) -> Option<Task<Message>> {
+        // Not the setting: kept shells must never stay out of sight.
+        if !self.persist_allowed() {
+            return None;
+        }
+        let path = self.persist.path.clone()?;
+        let link = match Link::connect(&path) {
+            Ok(link) => Arc::new(link),
+            Err(err @ (LinkError::Version | LinkError::Refused(Refusal::Version))) => {
+                log::info!("session service: another version runs; its shells stay there");
+                self.persist.gave_up = true;
+                self.persist_link_failed(&err);
+                return None;
+            }
+            // No service: nothing was kept.
+            Err(_) => return None,
+        };
+        let shells = match link.list() {
+            Ok(shells) => shells,
+            Err(err) => {
+                log::warn!("session service: no list of shells ({:?})", err.kind());
+                return None;
+            }
+        };
+        if shells.is_empty() {
+            if self.persist_wanted() {
+                self.persist.link = Some(link);
+            }
+            return None;
+        }
+        self.persist.link = Some(Arc::clone(&link));
+        self.persist.live = shells.iter().map(|shell| shell.id).collect();
+        let kept = link
+            .layout()
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_slice::<Kept>(&json).ok())
+            .and_then(Kept::checked);
+        let mut windows = Task::none();
+        if let Some((snapshot, held, shared)) = kept {
+            self.persist.held_map = held;
+            self.persist.shared = shared.into_iter().collect();
+            let first = self.w.tabs.len();
+            let restored = self.restore_tabs(&snapshot, size);
+            self.persist.held_map = None;
+            self.persist.shared.clear();
+            self.persist.next = None;
+            windows = self.restore_windows(first, &restored, &snapshot);
+            self.boot_window = windows::boot_window(&snapshot);
+        }
+        // Shells the layout does not know (it was given before they started).
+        let mut orphans: Vec<u64> = self.persist.live.drain().collect();
+        orphans.sort_unstable();
+        for id in orphans {
+            if let Some(pane) = self.attach_pane(size, id, &PaneSnap::default()) {
+                let (panes, focus) = pane_grid::State::new(pane);
+                let tab = self.new_tab_of(panes, focus);
+                self.w.tabs.push(tab);
+            }
+        }
+        let back = self
+            .all_panes()
+            .filter(|pane| pane.session.held_id().is_some())
+            .count();
+        let opened = !self.w.tabs.is_empty() || self.window_count() > 1;
+        log::info!(
+            "session service: {back} of {} kept shell(s) came back",
+            shells.len()
+        );
+        if !opened {
+            return None;
+        }
+        self.persist.reattached = true;
+        if back > 0 {
+            self.add_notice(count_text(
+                back,
+                "A shell kept in the background is back.",
+                "Shells kept in the background are back ({count}).",
+            ));
+        }
+        Some(windows)
+    }
+
+    /// The pane for leaf `leaf` while the kept layout comes back: its held shell, if it has
+    /// one that is still there. `None`: the leaf starts as from the session file.
+    pub(crate) fn attach_next(&mut self, size: GridSize, leaf: &PaneSnap) -> Option<Pane> {
+        let id = self.persist.next.take()?;
+        if !self.persist.live.remove(&id) {
+            return None;
+        }
+        let pane = self.attach_pane(size, id, leaf);
+        if pane.is_none() {
+            // It may still come back as a tab of its own.
+            self.persist.live.insert(id);
+        }
+        pane
+    }
+
+    /// A pane showing the held shell `held`, with name, profile and host of `leaf`: a host
+    /// pane runs (its connection never ended) like a freshly connected one.
+    pub(crate) fn attach_pane(
+        &mut self,
+        size: GridSize,
+        held: u64,
+        leaf: &PaneSnap,
+    ) -> Option<Pane> {
+        if self.pane_limit_reached() {
+            return None;
+        }
+        let link = self.persist.link.clone()?;
+        let id = self.next_id;
+        let session = match Session::attach(
+            id,
+            held,
+            size,
+            cell_pixels(self.metrics),
+            self.tx.clone(),
+            self.fx.options.clone(),
+            &link,
+        ) {
+            Ok(session) => session,
+            Err(err) => {
+                log::info!("session service: a kept shell is gone ({:?})", err.kind());
+                return None;
+            }
+        };
+        self.next_id += 1;
+        let mut pane = Pane::new(id, session);
+        pane.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
+        pane.broadcast_excluded = leaf.excluded;
+        match leaf.valid_launch() {
+            Some(launch) => {
+                let launch = connection::Launch {
+                    host: launch.host().to_owned(),
+                    user: launch.user().map(str::to_owned),
+                    connect: launch.connect(),
+                };
+                pane.name = leaf
+                    .name
+                    .as_deref()
+                    .and_then(panename::sanitize_name)
+                    .or_else(|| panename::sanitize_name(&launch.title()));
+                pane.launched = true;
+                pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+                pane.note = self.note_for(Some(launch.host.as_str()));
+                pane.host = Some(launch.host.clone());
+                pane.status = connection::Status::Running;
+                pane.launch = Some(launch);
+                // Its ssh still runs with the options it was started with.
+                pane.shared = self.persist.shared.contains(&held);
+            }
+            None => {
+                pane.name = leaf.name.clone();
+                pane.profile = leaf.profile.clone();
+            }
+        }
+        Some(pane)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::persist_client::Link;
+    use crate::persist_daemon::{self, Handle};
+    use crate::persist_proto::{SpawnRequest, Winsize};
+    use crate::tabmenu::{CloseMsg, CloseWhy};
+    use crate::test_dir::TempDir;
+    use crate::{config, hosts, policy};
+
+    thread_local! {
+        /// The socket an `App` of this thread finds at its start.
+        pub(crate) static SOCKET: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// An in-process service, and a folder for the session file.
+    struct Setup {
+        _service: (TempDir, Handle),
+        socket: PathBuf,
+        state: TempDir,
+    }
+
+    impl Setup {
+        fn new() -> Self {
+            let (tmp, handle, socket) = persist_daemon::serve_for_test();
+            Self {
+                _service: (tmp, handle),
+                socket,
+                state: TempDir::new(),
+            }
+        }
+
+        /// A Patina that owns the session, with the setting `on`.
+        fn app(&self, on: bool) -> App {
+            SOCKET.with(|socket| *socket.borrow_mut() = Some(self.socket.clone()));
+            let mut settings = config::Settings::default();
+            settings.general.persistent_sessions = on;
+            let (app, _) = App::with_settings(
+                Some(crate::test_env::shell()),
+                Some(self.state.join("session.json")),
+                settings,
+            );
+            SOCKET.with(|socket| *socket.borrow_mut() = None);
+            app
+        }
+
+        fn link(&self) -> Link {
+            Link::connect(&self.socket).expect("the service")
+        }
+
+        /// The ids of the shells the service holds.
+        fn held(&self) -> Vec<u64> {
+            let mut ids: Vec<u64> = self.link().list().unwrap().iter().map(|s| s.id).collect();
+            ids.sort_unstable();
+            ids
+        }
+    }
+
+    fn held_ids(app: &App) -> Vec<u64> {
+        let mut ids: Vec<u64> = app
+            .all_panes()
+            .filter_map(|pane| pane.session.held_id())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn close_question(app: &App) -> Option<&CloseWhy> {
+        app.w.pending_close.as_ref().map(|pending| &pending.why)
+    }
+
+    #[test]
+    fn closing_asks_keep_or_end_when_on() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        assert_eq!(held_ids(&app).len(), 1, "the first shell is held");
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        let (keep, end) = crate::tabmenu::buttons(&CloseWhy::KeepShells);
+        assert_eq!((keep, end), ("Cancel", "End all"));
+    }
+
+    #[test]
+    fn keep_detaches_and_the_shells_stay() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let ids = held_ids(&app);
+        assert_eq!(ids.len(), 2);
+        let _ = app.request_close_window();
+        let _ = app.close_confirm_message(CloseMsg::Keep);
+        drop(app);
+        assert_eq!(setup.held(), ids);
+        let shells = setup.link().list().unwrap();
+        assert!(shells.iter().all(|shell| !shell.attached));
+    }
+
+    #[test]
+    fn end_kills_the_shells() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        let _ = app.request_close_window();
+        let _ = app.close_confirm_message(CloseMsg::Confirm);
+        // Nothing else asks: Patina ends, and so do its shells.
+        assert!(app.w.pending_close.is_none());
+        eventually("the shells end", || setup.held().is_empty());
+        drop(app);
+    }
+
+    #[test]
+    fn closing_does_not_ask_when_off() {
+        // Off by default: shells run in the window, closing asks nothing new.
+        assert!(!config::Settings::default().general.persistent_sessions);
+        let setup = Setup::new();
+        let mut app = setup.app(false);
+        assert!(held_ids(&app).is_empty());
+        assert!(!app.persist_asks());
+        let _ = app.request_close_window();
+        assert!(app.w.pending_close.is_none());
+        assert!(setup.held().is_empty());
+    }
+
+    #[test]
+    fn cancel_forgets_the_answer() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        app.tab_mut().protected = true;
+        let _ = app.request_close_window();
+        let _ = app.close_confirm_message(CloseMsg::Confirm);
+        // "End all" goes on to the question about the protected tab; cancelling it forgets it.
+        assert!(matches!(
+            close_question(&app),
+            Some(CloseWhy::Window { .. })
+        ));
+        assert_eq!(app.persist.answer, Some(Answer::End));
+        let _ = app.close_confirm_message(CloseMsg::Cancel);
+        assert_eq!(app.persist.answer, None);
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        let _ = app.close_confirm_message(CloseMsg::Cancel);
+        assert_eq!(app.persist.answer, None);
+        assert_eq!(setup.held().len(), 1, "nothing ended");
+    }
+
+    /// Changes the second leaf of the first tab of the kept layout to a host pane.
+    fn make_second_leaf_a_host(link: &Link) {
+        let json = link.layout().unwrap().expect("a kept layout");
+        let mut kept: Kept = serde_json::from_slice(&json).unwrap();
+        let session_state::Layout::Split { b, .. } = &mut kept.snapshot.tabs[0].layout else {
+            panic!("a split");
+        };
+        **b = session_state::Layout::from(PaneSnap {
+            launch: session_state::LaunchSnap::new("example.org", Some("me"), hosts::Connect::Ssh),
+            ..PaneSnap::default()
+        });
+        // Its ssh was started with the shared connection options.
+        kept.shared = vec![kept.held[0][1].expect("a held shell")];
+        link.set_layout(&serde_json::to_vec(&kept).unwrap())
+            .unwrap();
+    }
+
+    #[test]
+    fn reattach_restores_layout_and_host_panes() {
+        let setup = Setup::new();
+        let mut first = setup.app(true);
+        first.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        first.persist_push_layout();
+        let ids = held_ids(&first);
+        first.persist.answer = Some(Answer::Keep);
+        first.persist_release_all();
+        drop(first);
+        make_second_leaf_a_host(&setup.link());
+        let app = setup.app(true);
+        assert!(app.persist.reattached);
+        assert_eq!(app.w.tabs.len(), 1, "no extra tab, no session file restore");
+        let tab = &app.w.tabs[0];
+        assert_eq!(tab.panes.len(), 2, "the split came back");
+        assert_eq!(held_ids(&app), ids);
+        let host = tab
+            .panes
+            .iter()
+            .map(|(_, pane)| pane)
+            .find(|pane| pane.launch.is_some())
+            .expect("the host pane");
+        assert_eq!(host.status, connection::Status::Running);
+        assert_eq!(host.host.as_deref(), Some("example.org"));
+        assert!(host.shared, "the pane still uses the shared connection");
+        assert!(tab
+            .panes
+            .iter()
+            .all(|(_, pane)| pane.shared == pane.launch.is_some()));
+        assert!(app.notices.iter().any(|n| n.contains("(2)")));
+        drop(app);
+    }
+
+    #[test]
+    fn unknown_held_shells_open_as_tabs() {
+        let setup = Setup::new();
+        let request = SpawnRequest {
+            program: Some(crate::test_env::sh()),
+            args: Vec::new(),
+            cwd: Some("/".to_owned()),
+            env: Vec::new(),
+            size: Winsize {
+                cols: 80,
+                rows: 24,
+                cell_w: 8,
+                cell_h: 16,
+            },
+        };
+        let link = setup.link();
+        drop(link.spawn(&request).unwrap());
+        drop(link.spawn(&request).unwrap());
+        drop(link);
+        let app = setup.app(true);
+        assert_eq!(app.w.tabs.len(), 2);
+        assert_eq!(held_ids(&app).len(), 2);
+        assert!(app.notices.iter().any(|n| n.contains("(2)")));
+    }
+
+    #[test]
+    fn held_ids_never_reach_session_json() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.save_session();
+        let file = setup.state.join("session.json");
+        let saved = std::fs::read_to_string(&file)
+            .or_else(|_| std::fs::read_to_string(crate::recovery::recovery_file(&file)))
+            .unwrap_or_default();
+        assert!(!saved.contains("held"), "{saved}");
+        // The service got them.
+        let kept = setup.link().layout().unwrap().expect("a kept layout");
+        assert!(String::from_utf8_lossy(&kept).contains("\"held\""));
+        let copy = serde_json::to_string(&app.window_snapshot()).unwrap();
+        assert!(!copy.contains("held"));
+    }
+
+    #[test]
+    fn policy_disables_holding() {
+        let setup = Setup::new();
+        let mut forbidden = policy::Policy::unrestricted();
+        forbidden.persistent_sessions = false;
+        policy::set_policy_for_test(forbidden);
+        let mut app = setup.app(true);
+        assert!(!app.persist_wanted());
+        assert!(held_ids(&app).is_empty(), "a local shell, setting or not");
+        let _ = app.request_close_window();
+        assert!(app.w.pending_close.is_none());
+        assert!(setup.held().is_empty());
+        assert!(policy::current().locked(policy::Locked::PersistentSessions));
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+    }
+
+    #[test]
+    fn a_failed_service_gives_a_local_shell_and_one_notice() {
+        let dir = TempDir::new();
+        let missing: &Path = &dir.join("nothing").join("sessions.sock");
+        SOCKET.with(|socket| *socket.borrow_mut() = Some(missing.to_path_buf()));
+        let mut settings = config::Settings::default();
+        settings.general.persistent_sessions = true;
+        let (mut app, _) = App::with_settings(
+            Some(crate::test_env::shell()),
+            Some(dir.join("session.json")),
+            settings,
+        );
+        SOCKET.with(|socket| *socket.borrow_mut() = None);
+        assert!(held_ids(&app).is_empty());
+        assert_eq!(app.w.tabs.len(), 1);
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        let notices = app
+            .notices
+            .iter()
+            .filter(|n| n.contains("background service"))
+            .count();
+        assert_eq!(notices, 1);
+    }
+}

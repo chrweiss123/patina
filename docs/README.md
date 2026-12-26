@@ -20,6 +20,7 @@ for writing plugins.
 - [Windows](windows.md), the dropdown window
 - [Saved layouts](layouts.md)
 - [Session](session.md)
+- [Persistent sessions](persistent-sessions.md): shells that keep running when Patina closes
 - [Mouse](mouse.md): selection, panes, tabs, links
 
 ## SSH and hosts

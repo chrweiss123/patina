@@ -18,6 +18,7 @@ single_instance = true     # a second start opens a window in the running Patina
 on_start = "session"       # "session", "layout", "both"; see Saved layouts
 start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
+persistent_sessions = false # keep shells running in the background; see Persistent sessions
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
 

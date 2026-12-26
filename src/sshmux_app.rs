@@ -15,14 +15,13 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::tty::Shell;
 use iced::Task;
 
 use crate::connection::Launch;
 use crate::group::{GroupAction, PendingGroup};
 use crate::hosts::{self, ssh_config};
 use crate::i18n::{fill, tr};
-use crate::session::PaneId;
+use crate::session::{PaneId, Shell};
 use crate::sshmux::{self, ControlOp, Decision, Reason};
 use crate::{focus, App, Message};
 
