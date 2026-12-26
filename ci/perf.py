@@ -73,11 +73,13 @@ SETTLE_S = 5
 IDLE_S = 20
 MAP_TIMEOUT_S = 15
 PHASE_TIMEOUT_S = 180
-# Input latency: presses measured, warm-up presses dropped before them, the pause between two.
+# Input latency: presses measured, warm-up presses dropped before them, the pause between two;
+# a press without an answer is repeated (at most LAT_TRIES times) and not measured.
 PRESSES = 30
 WARM_PRESSES = 3
 PRESS_GAP_S = 0.05
-LAT_TIMEOUT_S = 5
+LAT_TIMEOUT_S = 2
+LAT_TRIES = 3
 
 # metric: (warn if worse by %, fail if worse by %, and at least this much worse)
 THRESHOLDS = {
@@ -265,6 +267,17 @@ class Sway:
             ["swaymsg", "-s", self.socket, "-r", "-m", "-t", "subscribe", '["window"]'],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=self._read, daemon=True).start()
+        # A virtual keyboard that stays for the whole run (wtype only sleeping): without it the
+        # seat has no keyboard between two key presses, and a press can reach a window before
+        # it has taken the keyboard that just appeared (the press is lost).
+        self.keyboard = None
+        wtype = shutil.which("wtype")
+        if wtype is not None:
+            self.keyboard = subprocess.Popen(
+                [wtype, "-s", "86400000"],
+                env={"PATH": env["PATH"], "WAYLAND_DISPLAY": self.display,
+                     "XDG_RUNTIME_DIR": self.run},
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
 
     def _read(self):
@@ -302,7 +315,7 @@ class Sway:
                 return at
 
     def stop(self):
-        for proc in (getattr(self, "watch", None), self.proc):
+        for proc in (getattr(self, "keyboard", None), getattr(self, "watch", None), self.proc):
             if proc and proc.poll() is None:
                 proc.terminate()
                 try:
@@ -545,8 +558,9 @@ def percentiles(values):
 
 def latency(sway, proc, work, presses=PRESSES, warm=WARM_PRESSES):
     """Key presses into the window (wtype) until the shell's answer reaches sway as a title:
-    {key_ms_median, key_ms_p90}, or a "note" when that cannot be measured (no wtype, a press
-    without an answer); a missing tool must never fail an old release's run."""
+    {key_ms_median, key_ms_p90, key_lost}, or a "note" when that cannot be measured (no wtype,
+    presses without an answer); a missing tool must never fail an old release's run. A press
+    that got no answer is typed again and not measured (`key_lost` counts them)."""
     wtype = shutil.which("wtype")
     if wtype is None:
         return {"note": "latency: wtype is not installed"}
@@ -554,26 +568,35 @@ def latency(sway, proc, work, presses=PRESSES, warm=WARM_PRESSES):
            "XDG_RUNTIME_DIR": sway.run}
     total = presses + warm
     send(work, f"lat {total}")
-    if sway.wait(proc.pid, title_is("LAT-0-"), LAT_TIMEOUT_S) is None:
+    if sway.wait(proc.pid, title_is("LAT-0-"), LAT_TIMEOUT_S * 3) is None:
         return {"note": "latency: the shell did not get ready for key presses"}
     times = []
+    lost = 0
+    retried = False
     for i in range(1, total + 1):
-        start = time.time_ns()
-        try:
-            subprocess.run([wtype, "a"], env=env, timeout=LAT_TIMEOUT_S, check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            return {"note": f"latency: wtype hung at press {i}"}
-        seen = sway.wait(proc.pid, title_is(f"LAT-{i}-"), LAT_TIMEOUT_S)
-        if seen is None:
-            return {"note": f"latency: press {i} got no answer within {LAT_TIMEOUT_S} s"}
-        if i > warm:
+        for attempt in range(LAT_TRIES):
+            start = time.time_ns()
+            try:
+                subprocess.run([wtype, "a"], env=env, timeout=LAT_TIMEOUT_S * 2, check=False,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                return {"note": f"latency: wtype hung at press {i}"}
+            seen = sway.wait(proc.pid, title_is(f"LAT-{i}-"), LAT_TIMEOUT_S)
+            if seen is not None:
+                break
+            lost += 1
+        else:
+            return {"note": f"latency: press {i} got no answer in {LAT_TRIES} tries"}
+        # After a repeated press the shell may have an extra key: the next answer is no
+        # measurement either.
+        if i > warm and attempt == 0 and not retried:
             times.append((seen - start) / 1e6)
+        retried = attempt > 0
         time.sleep(PRESS_GAP_S)
-    if sway.wait(proc.pid, title_is(f"{MARKER}-lat"), LAT_TIMEOUT_S) is None:
+    if sway.wait(proc.pid, title_is(f"{MARKER}-lat"), LAT_TIMEOUT_S * 3) is None:
         return {"note": "latency: the shell did not leave raw mode"}
     median, p90 = percentiles(times)
-    return {"key_ms_median": median, "key_ms_p90": p90}
+    return {"key_ms_median": median, "key_ms_p90": p90, "key_lost": lost}
 
 
 def stop(proc):
