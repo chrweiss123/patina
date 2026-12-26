@@ -22,7 +22,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -136,12 +136,9 @@ fn run() -> i32 {
     });
     crate::logging::init(log_dir.as_deref());
     crate::crashlog::install(log_dir.clone());
-    // The end signals are taken by the main thread only (`sigtimedwait` below): blocked before
-    // any thread starts, so every thread inherits the mask. Programs started in a PTY get an
-    // empty mask again (the standard library resets it in the child).
-    let signals = end_signals();
-    // SAFETY: `signals` is a valid, initialised set for the call.
-    unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &signals, std::ptr::null_mut()) };
+    // The end signals only note that they came (the loop below acts on them). Not blocked and
+    // not ignored: the shells would inherit that (a handler goes back to the default at exec).
+    catch_end_signals();
     let dir = match crate::instance::socket_dir(std::env::var_os("XDG_RUNTIME_DIR")) {
         Ok(dir) => dir,
         Err(reason) => {
@@ -163,33 +160,40 @@ fn run() -> i32 {
         }
     };
     log::info!("session service started");
-    let timeout = libc::timespec {
-        tv_sec: 1,
-        tv_nsec: 0,
-    };
+    let mut ending = false;
     loop {
-        // SAFETY: `signals` and `timeout` are valid for the call; no siginfo is asked for.
-        let signal = unsafe { libc::sigtimedwait(&signals, std::ptr::null_mut(), &timeout) };
-        if signal > 0 {
+        let signal = END_SIGNAL.load(Ordering::Acquire);
+        if signal != 0 && !ending {
             log::info!("session service: end signal {signal}");
+            ending = true;
             handle.shutdown();
         }
-        if handle.wait(Duration::ZERO) {
+        if handle.wait(Duration::from_millis(200)) {
             log::info!("session service ended");
             return 0;
         }
     }
 }
 
-fn end_signals() -> libc::sigset_t {
-    let mut set = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-    // SAFETY: `sigemptyset` initialises the set; `sigaddset` adds valid signal numbers to it.
-    unsafe {
-        libc::sigemptyset(set.as_mut_ptr());
-        for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-            libc::sigaddset(set.as_mut_ptr(), signal);
+/// The end signal that came, 0 for none.
+static END_SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn note_end_signal(signal: libc::c_int) {
+    // An atomic store is async-signal-safe.
+    END_SIGNAL.store(signal, Ordering::Release);
+}
+
+fn catch_end_signals() {
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+        // SAFETY: the handler only stores into an atomic, which is async-signal-safe; the
+        // action is fully initialised (empty mask, no flags but SA_RESTART).
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = note_end_signal as extern "C" fn(libc::c_int) as usize;
+            action.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
         }
-        set.assume_init()
     }
 }
 
