@@ -12,6 +12,10 @@ off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
 asked at startup and at most once a minute when an animation would start).
 Nothing ticks while no animation runs.
 
+A notice "… is from a newer Patina" or a `.format-<n>.bak` file next to one of
+your files: see [Files and formats](formats.md) (what changed, and how to go
+back to an older version).
+
 ## Crash reports and log
 
 Both live in Patina's state folder: `$XDG_STATE_HOME/patina/` (default

@@ -36,7 +36,7 @@ changes anything on remote hosts.
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
 | `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |
-| `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.10.0 |
+| `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.6.0 |
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
 | `<name>.patina-export` | where you save it | an export | `format = 1` to `3` | yes | – | 0.9.0 |
 | `<label>-<time>.log` | recording folder | an evidence log (never rewritten) | first line `# Patina evidence log 1` | yes | no | 0.13.0 |
@@ -104,11 +104,10 @@ exported.
 | 0.2.0, 0.3.0 | no lasting files (only the update download) |
 | 0.4.0 | `config.toml` (`version = 1`), `session.json` |
 | 0.5.0 | `hosts.toml`, `host-history.json` |
-| 0.6.0 | `snippets.toml`, `last-seen-version`, `crash-acknowledged`, the log, crash reports, plain output logs |
+| 0.6.0 | `snippets.toml`, colour scheme files `themes/<name>.toml`, `last-seen-version`, `crash-acknowledged`, the log, crash reports, plain output logs (times in UTC) |
 | 0.7.0 | `layouts.toml` |
-| 0.8.0 | plugins: `grants.toml`, `plugin-keys.toml`, `session.json.lock`; the VPN interface list of the performance meter gets `vpn*` (an unchanged 0.8.0 default list is read as today's default) |
+| 0.8.0 | plugins: `grants.toml`, `plugin-keys.toml`, `session.json.lock`; plain output logs with local times; the VPN interface list of the performance meter gets `vpn*` (an unchanged 0.8.0 default list is read as today's default) |
 | 0.9.0 | `broadcast-selections.json`, `broadcast-history.json`, export format 1 |
-| 0.10.0 | colour scheme files `themes/<name>.toml` |
 | 0.11.0 | `rules.toml`, `rule-suggestions`, `/etc/patina/policy.toml`, export format 2 |
 | 0.12.0 | `tunnels.toml`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`, `origin.toml`, `repos/<id>/state.toml`, export format 3 |
 | 0.13.0 | `input-history.json`; evidence logs (`# Patina evidence log 1`) replace the plain output logs, which are still read, never rewritten |

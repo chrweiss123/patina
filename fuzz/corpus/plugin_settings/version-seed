@@ -1,0 +1,57 @@
+[[setting]]
+key = "path"
+type = "text"
+label = "Path"
+label_de = "Pfad"
+description = "Where the list is."
+default = "/api/v1/alarms"
+required = true
+max_length = 100
+pattern = "/[A-Za-z0-9/_.-]*"
+
+[[setting]]
+key = "min-count"
+type = "number"
+label = "At least"
+min = 0
+max = 1000
+default = 1
+
+[[setting]]
+key = "show-zero"
+type = "switch"
+label = "Show zero"
+default = true
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Severity"
+options = ["minor", "major", "critical"]
+option_labels = ["Minor", "Major", "Critical"]
+option_labels_de = ["Gering", "Hoch", "Kritisch"]
+default = "major"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Hosts"
+default = ["db-1", "web"]
+max_items = 8
+max_length = 60
+pattern = "[A-Za-z0-9._-]+"
+
+[[setting]]
+key = "token"
+type = "secret"
+label = "Token"
+header = "X-Api-Key"
+hosts = ["a.example.com"]
+ÿ# Settings of the plugin "settings-test" (Patina, Settings â†’ Plugins).
+format_version = 1
+hosts = ["cam-7", "db-1"]
+min-count = 3
+path = "/alarms/open"
+severity = "critical"
+show-zero = false
+unknown = "dropped"

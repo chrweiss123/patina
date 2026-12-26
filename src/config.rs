@@ -3619,6 +3619,7 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     use crate::test_dir::TempDir;
 
@@ -6378,6 +6379,63 @@ env = [
                 ("profile.name".to_owned(), Value::Str("W".into())),
                 ("profile.args".to_owned(), Value::Array(vec!["-l".into()])),
             ]
+        );
+    }
+
+    /// The `section.key` names in a config file text (`[keys]` and `[[profile]]` left out: their
+    /// keys are action ids and documented elsewhere); `#` before a key counts too.
+    fn key_names(text: &str) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim_start_matches('#').trim();
+            if let Some(name) = line.strip_prefix('[') {
+                let name = name.trim_start_matches('[');
+                section = name[..name.find(']').unwrap_or(name.len())].to_owned();
+                continue;
+            }
+            let Some((key, _)) = line.split_once(" =") else {
+                continue;
+            };
+            let bare = !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if bare && section != "keys" && section != "profile" {
+                names.insert(if section.is_empty() {
+                    key.to_owned()
+                } else {
+                    format!("{section}.{key}")
+                });
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn configuration_md_documents_every_key() {
+        let mut settings = custom();
+        settings.layouts.start = "Ops".to_owned();
+        settings.profiles.default = "Work".to_owned();
+        let written = key_names(&serialize(&settings));
+        assert!(written.contains("general.start_layout"), "{written:?}");
+        assert!(written.contains("meter.gpu_card"), "{written:?}");
+        let docs = include_str!("../docs/configuration.md");
+        // The example file (in the code blocks) and the `section.key` names in the text.
+        let mut documented = BTreeSet::new();
+        for (index, block) in docs.split("```").enumerate() {
+            if index % 2 == 1 {
+                documented.extend(key_names(block));
+            } else {
+                for name in block.split('`').skip(1).step_by(2) {
+                    documented.insert(name.to_owned());
+                }
+            }
+        }
+        let missing: Vec<&String> = written.difference(&documented).collect();
+        assert!(
+            missing.is_empty(),
+            "docs/configuration.md does not mention {missing:?}"
         );
     }
 }
