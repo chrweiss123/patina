@@ -375,6 +375,27 @@ fn shown_token(token: &str) -> String {
     crate::hosts::printable_max(token, MAX_TOKEN_CHARS)
 }
 
+/// A field of the form that is inert (greyed) unless `enabled`; Enter opens the hosts.
+fn gated_input<'a>(
+    placeholder: &str,
+    value: &str,
+    id: &iced::widget::Id,
+    enabled: bool,
+    on_input: fn(String) -> Msg,
+) -> Element<'a, Msg> {
+    let input = text_input(placeholder, value)
+        .id(id.clone())
+        .on_input_maybe(enabled.then_some(on_input))
+        .on_submit(Msg::Open)
+        .size(dim::font_ui())
+        .padding(dim::scaled(10.0))
+        .width(Length::Fill)
+        .style(overlay::input_style(dim::radius_button()));
+    let mut slot = Spec::text(id.clone());
+    slot.slot.enabled = enabled;
+    focus::control(input, slot, dim::radius_button())
+}
+
 /// Ctrl+Enter opens the hosts (plain Enter is a new line in the list).
 pub fn is_open_chord(key: &Key, modifiers: Modifiers) -> bool {
     matches!(key, Key::Named(Named::Enter)) && modifiers.control() && !modifiers.alt()
@@ -848,17 +869,13 @@ impl State {
         // The user for the hosts without their own: none, the own login name, or the field.
         let other = form.mode == UserMode::Other;
         let modes = segmented_of(UserMode::options(), form.mode, Msg::UserMode);
-        let user = text_input(&form.mode.placeholder(form.own()), &form.user)
-            .id(self.user_id.clone())
-            .on_input_maybe(other.then_some(Msg::User))
-            .on_submit(Msg::Open)
-            .size(dim::font_ui())
-            .padding(dim::scaled(10.0))
-            .width(Length::Fill)
-            .style(overlay::input_style(dim::radius_button()));
-        let mut user_slot = Spec::text(self.user_id.clone());
-        user_slot.slot.enabled = other;
-        let user = focus::control(user, user_slot, dim::radius_button());
+        let user = gated_input(
+            &form.mode.placeholder(form.own()),
+            &form.user,
+            &self.user_id,
+            other,
+            Msg::User,
+        );
         let mut user_notes: Vec<Element<'_, Msg>> = vec![overlay::hint(form.mode.hint(form.own()))];
         if !form.user_valid() {
             user_notes.push(overlay::hint_colored(
@@ -875,17 +892,13 @@ impl State {
         .spacing(dim::space_xs());
 
         // The name only applies with "Save as host list": inert (greyed) without it.
-        let name = text_input(tr("List name"), &form.name)
-            .id(self.name_id.clone())
-            .on_input_maybe(form.save.then_some(Msg::Name))
-            .on_submit(Msg::Open)
-            .size(dim::font_ui())
-            .padding(dim::scaled(10.0))
-            .width(Length::Fill)
-            .style(overlay::input_style(dim::radius_button()));
-        let mut name_slot = Spec::text(self.name_id.clone());
-        name_slot.slot.enabled = form.save;
-        let name = focus::control(name, name_slot, dim::radius_button());
+        let name = gated_input(
+            tr("List name"),
+            &form.name,
+            &self.name_id,
+            form.save,
+            Msg::Name,
+        );
 
         let mut notes: Vec<Element<'_, Msg>> = Vec::new();
         if form.save {

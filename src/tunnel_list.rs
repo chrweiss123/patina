@@ -180,20 +180,22 @@ fn button<'a>(label: &'static str, kind: ButtonKind, message: Option<Msg>) -> El
 /// The buttons of a row, by what the tunnel does now.
 fn buttons<'a>(entry: &Row) -> Vec<Element<'a, Msg>> {
     let name = || entry.name.clone();
+    let stop = || button(tr("Stop"), ButtonKind::Secondary, Some(Msg::Stop(name())));
+    let dismiss = || button(tr("Dismiss"), ButtonKind::Ghost, Some(Msg::Dismiss(name())));
+    let console = || button(tr("Console"), ButtonKind::Ghost, Some(Msg::Console(name())));
+    let reconnect = || {
+        button(
+            tr("Reconnect"),
+            ButtonKind::Primary,
+            entry.startable.then(|| Msg::Reconnect(name())),
+        )
+    };
     let mut out = Vec::new();
     if entry.orphan {
         if entry.shown.is_running() && entry.shown != Shown::Stopping {
-            out.push(button(
-                tr("Stop"),
-                ButtonKind::Secondary,
-                Some(Msg::Stop(name())),
-            ));
+            out.push(stop());
         } else if entry.shown == Shown::Failed {
-            out.push(button(
-                tr("Dismiss"),
-                ButtonKind::Ghost,
-                Some(Msg::Dismiss(name())),
-            ));
+            out.push(dismiss());
         }
         return out;
     }
@@ -205,44 +207,20 @@ fn buttons<'a>(entry: &Row) -> Vec<Element<'a, Msg>> {
         )),
         Shown::Starting | Shown::Active => {
             if entry.console {
-                out.push(button(
-                    tr("Console"),
-                    ButtonKind::Ghost,
-                    Some(Msg::Console(name())),
-                ));
+                out.push(console());
             }
-            out.push(button(
-                tr("Stop"),
-                ButtonKind::Secondary,
-                Some(Msg::Stop(name())),
-            ));
+            out.push(stop());
             if entry.at_risk {
-                out.push(button(
-                    tr("Reconnect"),
-                    ButtonKind::Primary,
-                    entry.startable.then(|| Msg::Reconnect(name())),
-                ));
+                out.push(reconnect());
             }
         }
         Shown::Stopping => {}
         Shown::Failed => {
             if entry.console {
-                out.push(button(
-                    tr("Console"),
-                    ButtonKind::Ghost,
-                    Some(Msg::Console(name())),
-                ));
+                out.push(console());
             }
-            out.push(button(
-                tr("Dismiss"),
-                ButtonKind::Ghost,
-                Some(Msg::Dismiss(name())),
-            ));
-            out.push(button(
-                tr("Reconnect"),
-                ButtonKind::Primary,
-                entry.startable.then(|| Msg::Reconnect(name())),
-            ));
+            out.push(dismiss());
+            out.push(reconnect());
         }
     }
     out

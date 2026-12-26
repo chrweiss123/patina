@@ -1407,7 +1407,10 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
 /// Goes through the logical lines of a config text (after a BOM): `visit` gets the number of the
 /// first line (from 1), the parsed line and the lines it took. An array over several lines comes
 /// as one `Pair` with the whole array; a line that is not understood (or a broken array) as `None`.
-fn each_line<'a>(text: &'a str, mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str])) {
+pub(crate) fn each_line<'a>(
+    text: &'a str,
+    mut visit: impl FnMut(usize, Option<Line<'a>>, &[&'a str]),
+) {
     let lines: Vec<&str> = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -1482,6 +1485,16 @@ impl Reader<'_> {
     fn placeholder_notice(&mut self, setting: SchemeSetting) {
         if setting.scheme().is_some_and(schemes::is_placeholder) {
             self.notice(tr("The color scheme '{name}' was not found; Patina Dark is shown until it is back.").replace("{name}", setting.id()));
+        }
+    }
+
+    /// The notice for `count` entries of the list `name` that cannot be used (none for 0).
+    fn left_out(&mut self, name: &str, count: usize) {
+        if count > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &count.to_string())],
+            ));
         }
     }
 
@@ -2134,12 +2147,7 @@ impl Reader<'_> {
                 _ => unusable += 1,
             }
         }
-        if unusable > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unusable.to_string())],
-            ));
-        }
+        self.left_out(name, unusable);
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
     }
@@ -2187,11 +2195,8 @@ impl Reader<'_> {
         if unknown > 0 {
             // A category of a later version would be lost on the next save: back up first.
             self.dropped += 1;
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unknown.to_string())],
-            ));
         }
+        self.left_out(name, unknown);
         Category::ALL
             .into_iter()
             .filter(|category| ids.contains(&category.id()))
@@ -2215,12 +2220,7 @@ impl Reader<'_> {
                 unusable += 1;
             }
         }
-        if unusable > 0 {
-            self.notice(fill(
-                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
-                &[("name", name), ("count", &unusable.to_string())],
-            ));
-        }
+        self.left_out(name, unusable);
         self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
         patterns
     }
@@ -2519,7 +2519,7 @@ impl Reader<'_> {
         if !default.is_empty() && self.out.profiles.get(default).is_none() {
             let text = fill(
                 tr("The default profile “{name}” does not exist; the built-in profile is used."),
-                &[("name", &default.clone())],
+                &[("name", default.as_str())],
             );
             self.dropped += 1;
             self.notice(text);
