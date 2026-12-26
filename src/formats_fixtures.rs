@@ -22,7 +22,7 @@ const VERSIONS: [&str; 18] = [
 /// versions whose writer wrote it differently from the version before: the fixtures. A
 /// version between two fixtures wrote the bytes of the older one. Patina 0.2.0 to 0.3.0
 /// wrote no data files.
-const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
+const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 26] = [
     (
         "config.toml",
         Some(Kind::Config),
@@ -151,6 +151,8 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 25] = [
         "0.13.0",
         &["0.13.0"],
     ),
+    // The ids the stable files use (see `the_ids_of_the_stable_files_stay`).
+    ("ids.txt", None, "1.0.0", &["1.0.0"]),
 ];
 
 fn dir() -> PathBuf {
@@ -670,5 +672,163 @@ fn the_files_this_version_writes_are_pinned() {
         "what this version writes differs from testdata/formats/1.0.0/ (PATINA_BLESS=1 \
          rewrites it):\n{}",
         changed.join("\n")
+    );
+}
+
+/// `<group> <id>` for every id a stable file holds: shortcut actions and context menu entries
+/// (`[keys]`, `[menu] hidden`), colour schemes, the choices of the config file, meter items,
+/// redaction categories, plugin rights, tunnel kinds, export areas, tab colours and the kinds of
+/// rules.
+fn ids() -> Vec<String> {
+    fn add(ids: &mut Vec<String>, group: &str, list: Vec<String>) {
+        ids.extend(list.into_iter().map(|id| format!("{group} {id}")));
+    }
+    fn names<T: Copy>(all: &[T], id: fn(T) -> &'static str) -> Vec<String> {
+        all.iter().map(|value| id(*value).to_owned()).collect()
+    }
+    use crate::config::{
+        CursorShapeSetting, GroupLayout, HistoryMode, LanguageSetting, LogLevelSetting, OnStart,
+    };
+    use crate::rules::{ActionKind, ConnEvent, MarkTarget, PaneKind, TriggerKind};
+    let mut ids = Vec::new();
+    let ids_ = &mut ids;
+    add(
+        ids_,
+        "action",
+        names(&crate::keymap::Action::ALL, crate::keymap::Action::id),
+    );
+    add(
+        ids_,
+        "menu",
+        crate::menu::ENTRIES
+            .iter()
+            .map(|entry| entry.id.to_owned())
+            .collect(),
+    );
+    add(
+        ids_,
+        "scheme",
+        crate::schemes::BUILT_IN
+            .iter()
+            .map(|scheme| scheme.id().to_owned())
+            .collect(),
+    );
+    add(
+        ids_,
+        "language",
+        names(LanguageSetting::ALL, LanguageSetting::id),
+    );
+    add(
+        ids_,
+        "log_level",
+        names(LogLevelSetting::ALL, LogLevelSetting::id),
+    );
+    add(
+        ids_,
+        "cursor_shape",
+        names(CursorShapeSetting::ALL, CursorShapeSetting::id),
+    );
+    add(
+        ids_,
+        "host_layout",
+        names(GroupLayout::ALL, GroupLayout::id),
+    );
+    add(ids_, "on_start", names(OnStart::ALL, OnStart::id));
+    add(
+        ids_,
+        "editor_history",
+        names(&HistoryMode::ALL, HistoryMode::id),
+    );
+    add(
+        ids_,
+        "word_boundaries",
+        names(
+            &crate::extras::WordBoundaries::ALL,
+            crate::extras::WordBoundaries::id,
+        ),
+    );
+    add(
+        ids_,
+        "meter",
+        crate::meter::Item::ALL
+            .iter()
+            .map(|item| item.id())
+            .collect(),
+    );
+    add(
+        ids_,
+        "redact",
+        names(
+            &crate::evidence::redact::Category::ALL,
+            crate::evidence::redact::Category::id,
+        ),
+    );
+    add(
+        ids_,
+        "right",
+        names(&crate::plugin::Right::ALL, crate::plugin::Right::id),
+    );
+    add(
+        ids_,
+        "tunnel",
+        names(&crate::tunnels::Kind::ALL, crate::tunnels::Kind::id),
+    );
+    add(
+        ids_,
+        "area",
+        names(&crate::transfer::Area::ALL, crate::transfer::Area::id),
+    );
+    add(
+        ids_,
+        "tab_color",
+        names(
+            &crate::session_state::TabColor::ALL,
+            crate::session_state::TabColor::id,
+        ),
+    );
+    add(
+        ids_,
+        "rule_trigger",
+        names(TriggerKind::ALL, TriggerKind::id),
+    );
+    add(ids_, "rule_action", names(ActionKind::ALL, ActionKind::id));
+    add(ids_, "rule_panes", names(PaneKind::ALL, PaneKind::id));
+    add(
+        ids_,
+        "rule_connection",
+        names(ConnEvent::ALL, ConnEvent::id),
+    );
+    add(ids_, "rule_mark", names(MarkTarget::ALL, MarkTarget::id));
+    ids.sort_unstable();
+    ids
+}
+
+/// The ids of testdata/formats/1.0.0/ids.txt stay: a file of 1.0 that uses one still means the
+/// same to every 1.x version. New ids may come; `PATINA_BLESS=1 cargo test formats` adds them.
+#[test]
+fn the_ids_of_the_stable_files_stay() {
+    let current = ids();
+    let mut seen = std::collections::HashSet::new();
+    for id in &current {
+        assert!(seen.insert(id), "{id} twice");
+    }
+    let path = dir().join("1.0.0/ids.txt");
+    if std::env::var_os("PATINA_BLESS").is_some_and(|value| value.to_str() == Some("1")) {
+        fs::write(&path, current.join("\n") + "\n").unwrap();
+    }
+    let pinned = fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        pinned.lines().count() > 100,
+        "testdata/formats/1.0.0/ids.txt should hold:\n{}",
+        current.join("\n")
+    );
+    let gone: Vec<&str> = pinned
+        .lines()
+        .filter(|id| !current.iter().any(|known| known == id))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "ids of the 1.0 files that this version no longer knows (see docs/formats.md, \
+         \"How a format changes\"): {gone:?}"
     );
 }

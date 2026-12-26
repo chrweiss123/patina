@@ -31,6 +31,9 @@ Notes:
 `1.0.0/` holds what this version writes for the newest old file of each stable side file and
 plugin file: the 1.0 format, which later versions keep reading. A deliberate format change
 updates it with `PATINA_BLESS=1 cargo test formats` (the failing test also shows the new text).
+`1.0.0/ids.txt` lists the ids these files use (shortcut actions, menu entries, colour schemes,
+choices, meter items, rights, …): none of them may go away in 1.x; new ones are added with
+`PATINA_BLESS=1`.
 
 Do not edit these files: they stand for what users have on disk. A new format version adds
 a new folder.
