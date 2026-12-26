@@ -418,14 +418,19 @@ pub(crate) mod tests {
 
     /// Asserts that every text `source` passes to `tr()` as a literal has a German entry, and
     /// so has every English title passed as a literal to the palette's `bilingual_entry` (its
-    /// third argument), which hands it to `tr_in` for both languages.
+    /// third argument), which hands it to `tr_in` for both languages, and both forms passed as
+    /// literals to `count_text`.
     pub(crate) fn assert_translated(source: &str) {
         let source = join_call_lines(source);
         let literals = source
             .split("tr(\"")
             .skip(1)
             .map(|part| &part[..part.find('"').expect("closing quote")]);
-        for key in literals.chain(literal_arguments(&source, "bilingual_entry(", 2)) {
+        let counts = [1, 2].map(|index| literal_arguments(&source, "count_text(", index));
+        for key in literals
+            .chain(literal_arguments(&source, "bilingual_entry(", 2))
+            .chain(counts.into_iter().flatten())
+        {
             assert!(has_german(key), "missing German text: {key}");
         }
     }

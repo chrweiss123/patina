@@ -7,6 +7,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} hosts were skipped because their names are not valid.",
         "{count} Hosts wurden übersprungen, weil ihre Namen ungültig sind.",
     ),
+    (
+        "1 host was skipped because its name is not valid.",
+        "1 Host wurde übersprungen, weil sein Name ungültig ist.",
+    ),
     ("History", "Verlauf"),
     ("Host lists", "Hostlisten"),
     (

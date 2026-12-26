@@ -215,7 +215,7 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Help:** [FAQ](docs/faq.md), [Troubleshooting](docs/troubleshooting.md), [Known limits](docs/known-limits.md)
 
 All pages: the handbook in [docs/](docs/README.md), online at
-<https://chrweiss123.github.io/patina/docs/> from the next release on.
+<https://chrweiss123.github.io/patina/docs/>.
 
 ## Security & privacy
 
