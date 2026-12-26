@@ -461,10 +461,12 @@ fn main() -> iced::Result {
         .run();
     // Later starts run on their own from now on (nothing here would open their windows).
     drop(socket);
-    // A clean end: the next start offers nothing (see `recovery.rs`).
+    // A clean end: the next start offers nothing (see `recovery.rs`). Only then may the next
+    // Patina take over the session.
     if result.is_ok() {
         recovery::finish_clean();
     }
+    session_state::release();
     // The window is gone and every recording has been told to finish: a writer that is
     // still busy (a slow disk) gets a little longer, so the last lines are not lost.
     if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
@@ -877,8 +879,6 @@ struct App {
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
     state_file: Option<std::path::PathBuf>,
-    /// Held while this window owns `state_file` (see `session_state::claim`).
-    _session_lock: Option<session_state::InstanceLock>,
     /// What was last written to `state_file` successfully (avoids pointless writes).
     last_saved: Option<session_state::Snapshot>,
     /// Last session save error that was logged (logs a repeated error only once).
@@ -1299,7 +1299,10 @@ impl App {
         let owner = state_file.is_some() && session_lock.is_some();
         let (mut app, task) =
             Self::build_as(None, config_path, report, state_file, restore, serving);
-        app._session_lock = session_lock;
+        // Held until `main` has recorded the clean end (see `session_state::hold`).
+        if let Some(lock) = session_lock {
+            session_state::hold(lock);
+        }
         if owner {
             app.begin_recovery();
         }
@@ -1639,7 +1642,6 @@ impl App {
             plugins: plugin_app::Plugins::none(),
             modifiers: Modifiers::empty(),
             state_file,
-            _session_lock: None,
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
@@ -1725,6 +1727,10 @@ impl App {
         if let Some(snapshot) = &snapshot {
             let first = app.w.tabs.len();
             let restored = app.restore_tabs(snapshot, size);
+            // A cut restore must not cost the panes that did not fit (see `recovery_app.rs`).
+            if let Some(file) = app.state_file.clone() {
+                app.keep_cut_session(first, snapshot, &file);
+            }
             // The tabs of the other windows go to windows of their own.
             windows = app.restore_windows(first, &restored, snapshot);
             app.boot_window = windows::boot_window(snapshot);
@@ -1791,6 +1797,8 @@ impl App {
             self.next_group_id += 1;
             groups.extend(indices.into_iter().map(|index| (index, tag.clone())));
         }
+        // The panes of a tab count against the pane limit while the tab is built.
+        let unplaced = self.recovery.unplaced;
         for (index, saved) in snapshot.tabs.iter().enumerate() {
             // Per created pane (in leaf order): its leaf index in the snapshot.
             let mut origins = Vec::new();
@@ -1799,9 +1807,12 @@ impl App {
                 let origin = leaf_index;
                 leaf_index += 1;
                 let pane = self.spawn_from_snap(size, leaf, home.clone())?;
+                self.count_unplaced(&pane);
                 origins.push(origin);
                 Some(pane)
             });
+            // Nothing starts until the tab is pushed (or dropped) below.
+            self.recovery.unplaced = unplaced;
             let Some(config) = config else {
                 continue;
             };
@@ -1964,11 +1975,15 @@ impl App {
             return;
         };
         let mut snapshot = self.snapshot();
-        // "Both": the tabs of the start layout come from the layout at the next start. Only
+        // "Both": the tabs of the start layout come from the layout at the next start; "Layout":
+        // they come from it anyway, and a restore after a crash must not open them twice. Only
         // while that layout is still the start layout: else they would be lost.
-        let start = (self.settings.general.on_start == config::OnStart::Both)
-            .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
-            .flatten();
+        let start = matches!(
+            self.settings.general.on_start,
+            config::OnStart::Both | config::OnStart::Layout
+        )
+        .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
+        .flatten();
         if let Some(start) = start {
             let keep: Vec<bool> = self
                 .ordered_tabs()
@@ -7131,13 +7146,18 @@ impl App {
         let size = grid_size_of(&old.session);
         let cwd = old.session.working_directory();
         let (name, profile) = (old.name.clone(), old.profile.clone());
+        let old_live = old.session.has_process();
         let stopped = if old.session.is_recording() {
             let old_id = old.id;
             self.stop_recording(old_id)
         } else {
             Task::none()
         };
-        let Some(mut pane) = self.spawn_profile(size, cwd, profile.as_deref(), false, true) else {
+        // The new shell takes the old one's place: no extra slot under the pane limit.
+        self.recovery.replacing = Some(old_live);
+        let pane = self.spawn_profile(size, cwd, profile.as_deref(), false, true);
+        self.recovery.replacing = None;
+        let Some(mut pane) = pane else {
             return stopped;
         };
         pane.name = name;
@@ -7191,6 +7211,8 @@ impl App {
         let total = members.len();
         let mut started = 0;
         let mut built = Vec::new();
+        // The panes built so far count against the pane limit until their tabs are placed.
+        let unplaced = self.recovery.unplaced;
         for indices in &plan {
             let (rows, columns) = group::grid_dims(indices.len());
             let size = GridSize {
@@ -7200,13 +7222,19 @@ impl App {
             let panes: Vec<Pane> = indices
                 .iter()
                 .filter_map(|&index| members.get_mut(index).and_then(Option::take))
-                .filter_map(|member| self.spawn_member(size, member))
+                .filter_map(|member| {
+                    let pane = self.spawn_member(size, member)?;
+                    self.count_unplaced(&pane);
+                    Some(pane)
+                })
                 .collect();
             started += panes.len();
             if let Some(config) = group::grid_configuration(panes) {
                 built.push(pane_grid::State::with_configuration(config));
             }
         }
+        // Nothing starts until the tabs are pushed below.
+        self.recovery.unplaced = unplaced;
         if started < total {
             self.add_notice(i18n::fill(
                 tr("Could not start {count} of {total} panes."),
@@ -8198,6 +8226,11 @@ impl App {
             return Task::none();
         };
         let size = grid_size_of(&pane.session);
+        let old_live = pane.session.has_process();
+        // A process (a PTY) for an idle pane needs a free slot; an ended one gives its own.
+        if self.connect_limit_reached(old_live) {
+            return Task::none();
+        }
         let started = launch.command().and_then(|(program, args)| {
             let program = self.launch_shell(program, args);
             Session::new(
@@ -8279,7 +8312,8 @@ impl App {
         launch: connection::Launch,
         name: Option<String>,
     ) -> Option<Pane> {
-        if self.pane_limit_reached() {
+        // No process, no PTY: only the most panes in all count (see `recovery_app.rs`).
+        if self.idle_pane_limit_reached() {
             return None;
         }
         let id = self.next_id;
@@ -10999,6 +11033,39 @@ mod tests {
         let _ = app.update(Message::Term(new, TermEvent::Exit(Some(0))));
         let _ = app.update(Message::CloseConfirm(tabmenu::CloseMsg::Confirm));
         assert_eq!(tab_ids(&app), vec![ids[0]]);
+    }
+
+    #[test]
+    fn at_the_pane_limit_a_protected_tab_still_gets_its_new_shell() {
+        let mut app = app();
+        chord(&mut app, "T");
+        let ids = tab_ids(&app);
+        tab_choice(&mut app, ids[1], tabmenu::Choice::ToggleProtect);
+        let first_pane = |app: &App| {
+            app.w.tabs[1]
+                .panes
+                .iter()
+                .next()
+                .map(|(_, pane)| pane.id)
+                .unwrap()
+        };
+        let old = first_pane(&app);
+        recovery_app::PANE_LIMIT.with(|limit| limit.set(Some(2)));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(Some(0))));
+        let _ = app.update(Message::Term(old, TermEvent::Exit(None)));
+        let _ = app.view();
+        named_key(&mut app, Named::Escape, Modifiers::empty());
+        recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
+        // The new shell takes the ended one's place: no extra slot needed.
+        assert_ne!(first_pane(&app), old, "a new shell runs in the tab");
+        assert_eq!(app.pane_count(), 2);
+        assert!(
+            !app.notices
+                .iter()
+                .any(|notice| notice.starts_with("There are already")),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]
@@ -20773,9 +20840,18 @@ mod tests {
         );
         assert_eq!(tab_titles(&app), [Some("mail"), Some("logs")]);
         assert_eq!(app.w.active, 1, "the layout's active tab");
-        // The session is still remembered (all tabs: it is not restored in this mode).
+        // The session is still remembered, without the start layout's tabs: they come from the
+        // layout, and a restore after a crash must not open them a second time.
+        app.new_tab();
         app.save_session();
-        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
+        assert_eq!(session_state::load(&file).unwrap().tabs.len(), 1);
+        app.recovery.offer = recovery::offer(true, &file, true, false, session_state::load);
+        let _ = app.update(Message::Recovery(recovery_app::Msg::Restore));
+        assert_eq!(
+            app.w.tabs.len(),
+            4,
+            "mail, logs, the new tab and its restored copy"
+        );
 
         reset();
         let (mut app, _) =

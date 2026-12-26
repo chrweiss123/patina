@@ -101,16 +101,21 @@ fn write_marker(dir: &Path, marker: &Marker) -> std::io::Result<()> {
 static RUN: OnceLock<(PathBuf, Marker)> = OnceLock::new();
 
 /// The session owner at its start: returns the marker an unclean last run left in `dir`, and
-/// writes a fresh one for this run (`drawn 0`). `mark_drawn` and `finish_clean` act on it.
-pub fn begin(dir: &Path, now: u64) -> Option<Marker> {
+/// whether a fresh one for this run (`drawn 0`) was written. `mark_drawn` and `finish_clean` act
+/// on it; without it crash recovery stays off (nothing would remove `recovery.json`).
+pub fn begin(dir: &Path, now: u64) -> (Option<Marker>, bool) {
     let (previous, written) = start_marker(dir, now);
-    match written {
+    let written = match written {
         Ok(marker) => {
             let _ = RUN.set((dir.to_path_buf(), marker));
+            true
         }
-        Err(err) => log::warn!("the run marker cannot be written ({:?})", err.kind()),
-    }
-    previous
+        Err(err) => {
+            log::warn!("the run marker cannot be written ({:?})", err.kind());
+            false
+        }
+    };
+    (previous, written)
 }
 
 /// The marker in `dir` before, and the fresh one written for this run (`drawn 0`).
@@ -137,11 +142,22 @@ pub fn mark_drawn() {
     }
 }
 
-/// The app ended cleanly (`main` after the event loop returned): the marker and the recovery
-/// snapshot go (nothing without `begin`).
+/// The app ended cleanly (`main` after the event loop returned, while it still holds the
+/// session lock): the marker and the recovery snapshot go (nothing without `begin`).
 pub fn finish_clean() {
-    if let Some((dir, _)) = RUN.get() {
-        remove_run_files(dir);
+    if let Some((dir, own)) = RUN.get() {
+        finish_clean_in(dir, own);
+    }
+}
+
+/// `finish_clean` for the run that wrote `own` into `dir`: removes the run files only while the
+/// marker there is still this run's (or gone), never the files of another Patina.
+fn finish_clean_in(dir: &Path, own: &Marker) {
+    match read_marker(dir) {
+        Some(found) if (found.pid, found.started) != (own.pid, own.started) => {
+            log::warn!("the run marker belongs to another Patina; its files stay");
+        }
+        _ => remove_run_files(dir),
     }
 }
 
@@ -340,6 +356,37 @@ mod tests {
         assert!(std::fs::symlink_metadata(dir.join(MARKER)).is_ok());
         assert!(std::fs::symlink_metadata(dir.join(RECOVERY)).is_ok());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[test]
+    fn a_clean_end_leaves_the_files_of_another_patina_alone() {
+        let dir = TempDir::sub("recovery-other");
+        let (_, written) = start_marker(dir.path(), 7);
+        let own = written.unwrap();
+        std::fs::write(dir.join(RECOVERY), "{}").unwrap();
+        // Another Patina took over and wrote its own marker.
+        let other = Marker {
+            pid: own.pid.wrapping_add(1),
+            ..own
+        };
+        std::fs::write(dir.join(MARKER), marker_text(&other)).unwrap();
+        finish_clean_in(dir.path(), &own);
+        assert_eq!(read_marker(dir.path()), Some(other));
+        assert!(dir.join(RECOVERY).exists());
+        // Our own marker (drawn or not) goes, with the snapshot.
+        let drawn = Marker { drawn: true, ..own };
+        std::fs::write(dir.join(MARKER), marker_text(&drawn)).unwrap();
+        finish_clean_in(dir.path(), &own);
+        assert!(!dir.join(MARKER).exists() && !dir.join(RECOVERY).exists());
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_written_is_reported() {
+        let dir = TempDir::sub("recovery-unwritable");
+        std::fs::create_dir(dir.join(MARKER)).unwrap();
+        let (previous, written) = start_marker(dir.path(), 7);
+        assert_eq!(previous, None);
+        assert!(written.is_err());
     }
 
     #[test]
