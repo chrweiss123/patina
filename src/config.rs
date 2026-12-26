@@ -3119,6 +3119,8 @@ pub enum Saved {
     Written,
     /// The replaced file had content Patina could not keep; it is preserved at this path.
     BackedUp(PathBuf),
+    /// The replaced file had an older format; it is kept at this path (see `formats.rs`).
+    Migrated(PathBuf),
 }
 
 #[derive(Debug)]
@@ -3144,11 +3146,25 @@ pub enum SavedFile {
     Tunnels,
 }
 
+impl SavedFile {
+    /// The format kind of the file.
+    pub fn kind(self) -> crate::formats::Kind {
+        match self {
+            Self::Config => crate::formats::Kind::Config,
+            Self::Snippets => crate::formats::Kind::Snippets,
+            Self::Layouts => crate::formats::Kind::Layouts,
+            Self::Rules => crate::formats::Kind::Rules,
+            Self::Tunnels => crate::formats::Kind::Tunnels,
+        }
+    }
+}
+
 impl Saved {
     /// The notice to show, if any (already translated).
     pub fn notice(&self, file: SavedFile) -> Option<String> {
         match self {
             Self::Written => None,
+            Self::Migrated(backup) => Some(crate::formats::migrated_notice(file.kind(), backup)),
             Self::BackedUp(backup) => Some(fill(
                 match file {
                     SavedFile::Config => tr("The config file had content Patina could not keep; the previous version was saved as {path}."),
@@ -3224,6 +3240,7 @@ const HEADER: [&str; 2] = [
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
     save_protected(
         path,
+        crate::formats::Kind::Config,
         backups,
         MAX_FILE_BYTES,
         |text| {
@@ -3236,16 +3253,37 @@ pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<S
 }
 
 /// The protected save of every file Patina rewrites (see above): `loses` says whether a file's
-/// text has content that the rewrite `write` would drop.
+/// text has content that the rewrite `write` would drop. A file of an older format of `kind` is
+/// first copied to its migration backup (see `formats::migration_backup`); a file that cannot be
+/// read as text within `limit` is never migrated, only backed up as above.
 pub(crate) fn save_protected(
     path: &Path,
+    kind: crate::formats::Kind,
     backups: &mut Backups,
     limit: u64,
     loses: impl Fn(&str) -> bool,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> Result<Saved, SaveError> {
+    let old = match read_capped_to(path, limit) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        other => Some(other?),
+    };
+    let text = old
+        .as_deref()
+        .filter(|bytes| bytes.len() as u64 <= limit)
+        .and_then(|bytes| std::str::from_utf8(bytes).ok());
     let mut saved = Saved::Written;
-    if would_lose_content(path, limit, loses)? {
+    if let (Some(text), Some(bytes)) = (text, old.as_deref()) {
+        if let Some(version) = crate::formats::needs_migration(kind, text) {
+            saved = Saved::Migrated(crate::formats::migration_backup(path, version, bytes)?);
+        }
+    }
+    let lossy = match (&old, text) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(_), Some(text)) => loses(text),
+    };
+    if lossy {
         let backup = backup_path(path);
         let identical = same_content(path, &backup)?;
         if !identical {
@@ -3265,21 +3303,6 @@ pub(crate) fn save_protected(
     Ok(saved)
 }
 
-/// True if rewriting the file at `path` would drop content (a missing file has none).
-fn would_lose_content(path: &Path, limit: u64, loses: impl Fn(&str) -> bool) -> io::Result<bool> {
-    let bytes = match read_capped_to(path, limit) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
-        other => other?,
-    };
-    if bytes.len() as u64 > limit {
-        return Ok(true);
-    }
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(true);
-    };
-    Ok(loses(&text))
-}
-
 /// What reading a list file (snippets, layouts) could not use, counted. Never a name or a text.
 #[derive(Debug, PartialEq)]
 pub(crate) struct FileReport<F> {
@@ -3293,6 +3316,10 @@ pub(crate) struct FileReport<F> {
     pub unknown: usize,
     /// Entries seen, usable or not.
     pub entries: usize,
+    /// The format version of a file from a newer Patina (see `formats.rs`).
+    pub newer: Option<i64>,
+    /// Whether the top-level version line was read (a second one is unknown).
+    pub version_seen: bool,
 }
 
 impl<F> Default for FileReport<F> {
@@ -3303,6 +3330,28 @@ impl<F> Default for FileReport<F> {
             over_limit: 0,
             unknown: 0,
             entries: 0,
+            newer: None,
+            version_seen: false,
+        }
+    }
+}
+
+impl<F> FileReport<F> {
+    /// The top-level version `value` of a `kind` file: a newer one is noted, one that is no
+    /// version (or a second version line) counts as an unknown key.
+    pub fn version(&mut self, kind: crate::formats::Kind, value: &Value) {
+        if self.version_seen {
+            self.unknown += 1;
+            return;
+        }
+        self.version_seen = true;
+        match value {
+            Value::Int(number) => match crate::formats::check(kind, *number) {
+                crate::formats::Check::Ok(_) => {}
+                crate::formats::Check::Newer(number) => self.newer = Some(number),
+                crate::formats::Check::Invalid => self.unknown += 1,
+            },
+            _ => self.unknown += 1,
         }
     }
 }
@@ -3319,12 +3368,18 @@ pub(crate) struct ReportTexts {
     pub over_limit: &'static str,
     /// How many entries the list holds.
     pub max: usize,
+    /// The file (named in the notice about a newer format).
+    pub kind: crate::formats::Kind,
 }
 
 impl<F: Ord + Copy> FileReport<F> {
     /// Whether rewriting the file would drop anything it holds.
     pub fn lossy(&self) -> bool {
-        self.syntax_errors > 0 || self.unknown > 0 || self.over_limit > 0 || !self.faults.is_empty()
+        self.syntax_errors > 0
+            || self.unknown > 0
+            || self.over_limit > 0
+            || !self.faults.is_empty()
+            || self.newer.is_some()
     }
 
     /// How many entries were left out.
@@ -3335,6 +3390,9 @@ impl<F: Ord + Copy> FileReport<F> {
     /// The hints for the user (translated through `texts`); empty for a clean file.
     pub fn notices(&self, texts: &ReportTexts, reason: fn(F) -> &'static str) -> Vec<String> {
         let mut notices = Vec::new();
+        if let Some(version) = self.newer {
+            notices.push(crate::formats::newer_notice(texts.kind, version));
+        }
         if self.syntax_errors > 0 {
             notices.push(fill(
                 texts.syntax,
@@ -3561,6 +3619,7 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     use crate::test_dir::TempDir;
 
@@ -6320,6 +6379,63 @@ env = [
                 ("profile.name".to_owned(), Value::Str("W".into())),
                 ("profile.args".to_owned(), Value::Array(vec!["-l".into()])),
             ]
+        );
+    }
+
+    /// The `section.key` names in a config file text (`[keys]` and `[[profile]]` left out: their
+    /// keys are action ids and documented elsewhere); `#` before a key counts too.
+    fn key_names(text: &str) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim_start_matches('#').trim();
+            if let Some(name) = line.strip_prefix('[') {
+                let name = name.trim_start_matches('[');
+                section = name[..name.find(']').unwrap_or(name.len())].to_owned();
+                continue;
+            }
+            let Some((key, _)) = line.split_once(" =") else {
+                continue;
+            };
+            let bare = !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if bare && section != "keys" && section != "profile" {
+                names.insert(if section.is_empty() {
+                    key.to_owned()
+                } else {
+                    format!("{section}.{key}")
+                });
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn configuration_md_documents_every_key() {
+        let mut settings = custom();
+        settings.layouts.start = "Ops".to_owned();
+        settings.profiles.default = "Work".to_owned();
+        let written = key_names(&serialize(&settings));
+        assert!(written.contains("general.start_layout"), "{written:?}");
+        assert!(written.contains("meter.gpu_card"), "{written:?}");
+        let docs = include_str!("../docs/configuration.md");
+        // The example file (in the code blocks) and the `section.key` names in the text.
+        let mut documented = BTreeSet::new();
+        for (index, block) in docs.split("```").enumerate() {
+            if index % 2 == 1 {
+                documented.extend(key_names(block));
+            } else {
+                for name in block.split('`').skip(1).step_by(2) {
+                    documented.insert(name.to_owned());
+                }
+            }
+        }
+        let missing: Vec<&String> = written.difference(&documented).collect();
+        assert!(
+            missing.is_empty(),
+            "docs/configuration.md does not mention {missing:?}"
         );
     }
 }

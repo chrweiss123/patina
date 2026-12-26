@@ -1,0 +1,13 @@
+version = 1
+# Patina snippets
+[[snippet]]
+name = "Restart service"
+description = "systemctl restart"
+text = "sudo systemctl restart {{service}}"
+
+[[snippet]]
+name = "Multi line"
+text = """
+cd /tmp
+ls -la\t{{dir}}
+"""

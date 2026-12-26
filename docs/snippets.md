@@ -54,6 +54,8 @@ pane.
 Example (`\n` is a line break; write the text on one line, in quotes):
 
 ```toml
+version = 1                                # the file format, see Files and formats
+
 [[snippet]]
 name = "Disk usage"
 description = "Largest folders here"       # optional

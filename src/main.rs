@@ -20170,6 +20170,16 @@ mod tests {
         assert_eq!(mode_of(&file), 0o600);
         let written = std::fs::read_to_string(&file).unwrap();
         assert!(written.contains("name = \"Disk\"") && !written.contains("Odd"));
+        // The file had no format version yet: the old one is kept next to it, with a notice.
+        assert!(folder.join("rules.toml.format-0.bak").exists());
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("rules.toml now uses")),
+            "{:?}",
+            app.notices
+        );
+        let _ = app.update(Message::NoticesDismiss);
         // Our own write is not reloaded as an outside change.
         let before = app.settings.clone();
         app.reload_rules();

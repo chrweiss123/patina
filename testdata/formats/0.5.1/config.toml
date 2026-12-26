@@ -1,0 +1,42 @@
+# Patina settings. Changes made here take effect while Patina is running.
+# Invalid values are ignored and replaced by their defaults.
+
+version = 1
+
+[general]
+language = "de"
+check_updates = false
+restore_session = false
+
+[appearance]
+scheme = "patina-light"
+font_family = "Fira Code"
+font_size = 15.0
+
+[terminal]
+cursor_shape = "beam"
+cursor_blink = true
+scrollback_lines = 5000
+copy_on_select = true
+
+[hosts]
+ssh_config = false
+lists = false
+history = false
+teleport = false
+per_tab = 8
+layout = "single_tab"
+keep_ended_connections = false
+
+[broadcast]
+groups_default = false
+live_pattern = "-prod-"
+confirm_commands = [
+    "rm -rf",
+    "reboot",
+    "systemctl stop",
+]
+
+[keys]
+new_tab = "ctrl+alt+t"
+split_below = "ctrl+alt+o"
