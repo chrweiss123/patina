@@ -14,8 +14,8 @@ terminal.
   rows of the shortcut list. Typing in a text field works as usual.
 - **Esc** closes the dialog. With a text field being edited or a shortcut being
   captured, the first Esc only ends that. In the shortcut list, Enter or Space on
-  a row starts capturing; while capturing, Tab and the arrow keys are captured
-  as the new shortcut, Backspace or Delete removes the shortcut and Esc cancels. The host dialog is the exception: Esc
+  a row starts capturing; while capturing, Tab and the arrow keys do not move
+  the focus (with Ctrl or Alt they can be the new shortcut), Backspace or Delete removes the shortcut and Esc cancels. The host dialog is the exception: Esc
   cancels it directly.
 - **Settings search**: Ctrl+F in the settings dialog puts the focus on the
   search field at the top of the sidebar (Shift+Tab from the category list

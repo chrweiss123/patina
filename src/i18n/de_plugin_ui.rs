@@ -127,6 +127,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Update", "Aktualisieren"),
     ("Not fetched yet", "Noch nicht abgerufen"),
     ("Fetched {time}, {count} plugins", "Abgerufen {time}, {count} Plugins"),
+    ("Fetched {time}, 1 plugin", "Abgerufen {time}, 1 Plugin"),
     ("Repositories", "Repositorys"),
     ("No repositories.", "Keine Repositorys."),
     ("Fetching…", "Wird abgerufen …"),
@@ -154,6 +155,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Optional: from the repository's owner", "Optional: vom Betreiber des Repositorys"),
     ("Key:", "Schlüssel:"),
     ("List: {name}, {count} plugins", "Liste: {name}, {count} Plugins"),
+    ("List: {name}, 1 plugin", "Liste: {name}, 1 Plugin"),
     (
         "Compare this key with the one the owner publishes.",
         "Vergleiche diesen Schlüssel mit dem, den der Betreiber veröffentlicht.",

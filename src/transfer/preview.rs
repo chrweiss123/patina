@@ -9,7 +9,7 @@ use super::merge::{merge, Current, Merged};
 use super::{Area, Mode};
 use crate::config::{self, Settings, Value};
 use crate::hosts::lists::{self, HostList};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
 use crate::snippets::Snippet;
 
@@ -186,9 +186,10 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
             let lost =
                 settings.map_or(0, |settings| lost_environments(&current.settings, settings));
             preview.notices.push(if lost > 0 {
-                fill(
-                    tr("{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml."),
-                    &[("count", &lost.to_string())],
+                count_text(
+                    lost,
+                    "1 profile with environment variables is removed, and its variables with it; the backup keeps a full copy of config.toml.",
+                    "{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml.",
                 )
             } else {
                 tr("Profile environment variables are not exported; local ones are kept.")
@@ -253,7 +254,8 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 .filter(|list| list.device_only)
                 .count();
             preview.notices.extend(super::merge::count_notice(
-                tr("{count} lists marked “Only on this device” stay as they are."),
+                "1 list marked “Only on this device” stays as it is.",
+                "{count} lists marked “Only on this device” stay as they are.",
                 local_only,
             ));
             if let Some(hosts) = &merged.hosts {
@@ -540,7 +542,7 @@ fn layout_detail(old: &SavedLayout, new: &SavedLayout) -> Option<String> {
 }
 
 fn list_detail(old: &HostList, new: &HostList) -> Option<String> {
-    let hosts = |count: usize| fill(tr("{count} hosts"), &[("count", &count.to_string())]);
+    let hosts = |count: usize| count_text(count, "1 host", "{count} hosts");
     if old.hosts != new.hosts && old.hosts.len() == new.hosts.len() {
         Some(tr("Hosts").to_owned())
     } else if old.hosts != new.hosts {
@@ -655,10 +657,7 @@ mod tests {
         let settings = area(&previews, Area::Settings);
         assert!(labels(settings, ChangeKind::Removed).contains(&"keys.close_tab"));
         // ... and "Work" (the file has "work"): its environment variables go with it.
-        let lost = fill(
-            tr("{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml."),
-            &[("count", "1")],
-        );
+        let lost = tr("1 profile with environment variables is removed, and its variables with it; the backup keeps a full copy of config.toml.").to_owned();
         assert!(settings.notices.contains(&lost), "{:?}", settings.notices);
         assert!(!settings.notices.iter().any(|notice| notice == kept));
     }

@@ -67,12 +67,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Snippets passen nicht mehr hinein und werden ausgelassen.",
     ),
     (
+        "1 snippet does not fit and is left out.",
+        "1 Snippet passt nicht mehr hinein und wird ausgelassen.",
+    ),
+    (
         "{count} layouts do not fit and are left out.",
         "{count} Layouts passen nicht mehr hinein und werden ausgelassen.",
     ),
     (
+        "1 layout does not fit and is left out.",
+        "1 Layout passt nicht mehr hinein und wird ausgelassen.",
+    ),
+    (
         "{count} profiles do not fit and are left out.",
         "{count} Profile passen nicht mehr hinein und werden ausgelassen.",
+    ),
+    (
+        "1 profile does not fit and is left out.",
+        "1 Profil passt nicht mehr hinein und wird ausgelassen.",
     ),
     (
         "“{name}” is marked “Only on this device” here; the list of that name in the file is left out.",
@@ -83,17 +95,33 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Snippets werden nur für als „Nur auf diesem Gerät“ markierte Hostlisten oder deren Hosts angeboten und werden ausgelassen.",
     ),
     (
+        "1 snippet is offered only for host lists marked “Only on this device” or their hosts and is left out.",
+        "1 Snippet wird nur für als „Nur auf diesem Gerät“ markierte Hostlisten oder deren Hosts angeboten und wird ausgelassen.",
+    ),
+    (
         "{count} snippets name host lists marked “Only on this device” or their hosts; the export leaves those names out.",
         "{count} Snippets nennen als „Nur auf diesem Gerät“ markierte Hostlisten oder deren Hosts; der Export lässt diese Namen weg.",
+    ),
+    (
+        "1 snippet names host lists marked “Only on this device” or their hosts; the export leaves those names out.",
+        "1 Snippet nennt als „Nur auf diesem Gerät“ markierte Hostlisten oder deren Hosts; der Export lässt diese Namen weg.",
     ),
     (
         "{count} layouts hold hosts of lists marked “Only on this device” and are left out.",
         "{count} Layouts enthalten Hosts von als „Nur auf diesem Gerät“ markierten Listen und werden ausgelassen.",
     ),
+    (
+        "1 layout holds hosts of lists marked “Only on this device” and is left out.",
+        "1 Layout enthält Hosts von als „Nur auf diesem Gerät“ markierten Listen und wird ausgelassen.",
+    ),
     // The preview.
     (
         "{count} profiles with environment variables are removed, and their variables with them; the backup keeps a full copy of config.toml.",
         "{count} Profile mit Umgebungsvariablen werden entfernt, ihre Variablen mit ihnen; die Sicherung behält eine vollständige Kopie der config.toml.",
+    ),
+    (
+        "1 profile with environment variables is removed, and its variables with it; the backup keeps a full copy of config.toml.",
+        "1 Profil mit Umgebungsvariablen wird entfernt, seine Variablen mit ihm; die Sicherung behält eine vollständige Kopie der config.toml.",
     ),
     ("{count} to check", "{count} zu prüfen"),
     (
@@ -107,6 +135,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "{count} lists marked “Only on this device” stay as they are.",
         "{count} als „Nur auf diesem Gerät“ markierte Listen bleiben, wie sie sind.",
+    ),
+    (
+        "1 list marked “Only on this device” stays as it is.",
+        "1 als „Nur auf diesem Gerät“ markierte Liste bleibt, wie sie ist.",
     ),
     (
         "Each plugin opens the install review; you decide about its rights again.",
@@ -130,13 +162,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} als „Nur auf diesem Gerät“ markierte Listen werden ausgelassen.",
     ),
     (
-        "Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, log level, recording folder, dropdown screen, meter hardware, VPN names, profile environment variables).",
-        "Nie exportiert: die Sitzung, Verläufe, Geheimnisse, als „Nur auf diesem Gerät“ markierte Hostlisten und Einstellungen dieses Geräts (Schriftgröße, Größe der Oberfläche, Unschärfe, Log-Stufe, Ordner für Aufzeichnungen, Bildschirm des Dropdowns, Hardware der Leistungsanzeige, VPN-Namen, Umgebungsvariablen der Profile).",
+        "1 list marked “Only on this device” is left out.",
+        "1 als „Nur auf diesem Gerät“ markierte Liste wird ausgelassen.",
+    ),
+    (
+        "Never exported: the session, histories, secrets, host lists marked “Only on this device” and settings of this device (font size, interface size, blur, software rendering, log level, recording folder, dropdown screen, meter hardware, VPN names, profile environment variables).",
+        "Nie exportiert: die Sitzung, Verläufe, Geheimnisse, als „Nur auf diesem Gerät“ markierte Hostlisten und Einstellungen dieses Geräts (Schriftgröße, Größe der Oberfläche, Unschärfe, Software-Rendering, Log-Stufe, Ordner für Aufzeichnungen, Bildschirm des Dropdowns, Hardware der Leistungsanzeige, VPN-Namen, Umgebungsvariablen der Profile).",
     ),
     // Writing the export file.
     (
         "{count} color scheme files cannot be used and are left out.",
         "{count} Farbschema-Dateien sind nicht brauchbar und werden ausgelassen.",
+    ),
+    (
+        "1 color scheme file cannot be used and is left out.",
+        "1 Farbschema-Datei ist nicht brauchbar und wird ausgelassen.",
     ),
     (
         "The plugin {name} cannot be exported: {error}",
@@ -256,12 +296,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} gespeicherte Broadcast-Auswahlen passen nicht mehr hinein und werden ausgelassen.",
     ),
     (
+        "1 saved broadcast selection does not fit and is left out.",
+        "1 gespeicherte Broadcast-Auswahl passt nicht mehr hinein und wird ausgelassen.",
+    ),
+    (
         "{count} saved broadcast selections hold only hosts of lists marked “Only on this device” and are left out.",
         "{count} gespeicherte Broadcast-Auswahlen enthalten nur Hosts von als „Nur auf diesem Gerät“ markierten Listen und werden ausgelassen.",
     ),
     (
+        "1 saved broadcast selection holds only hosts of lists marked “Only on this device” and is left out.",
+        "1 gespeicherte Broadcast-Auswahl enthält nur Hosts von als „Nur auf diesem Gerät“ markierten Listen und wird ausgelassen.",
+    ),
+    (
         "{count} saved broadcast selections name hosts of lists marked “Only on this device”; the export leaves those hosts out.",
         "{count} gespeicherte Broadcast-Auswahlen nennen Hosts von als „Nur auf diesem Gerät“ markierten Listen; der Export lässt diese Hosts weg.",
+    ),
+    (
+        "1 saved broadcast selection names hosts of lists marked “Only on this device”; the export leaves those hosts out.",
+        "1 gespeicherte Broadcast-Auswahl nennt Hosts von als „Nur auf diesem Gerät“ markierten Listen; der Export lässt diese Hosts weg.",
     ),
     (
         "There is no file for saved broadcast selections here.",

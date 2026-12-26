@@ -11,7 +11,7 @@ use super::bundle::{Bundle, Meta};
 use super::Area;
 use crate::broadcast_saved::{self, Selection};
 use crate::hosts::lists::{self, HostsFile};
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
 use crate::plugin::Right;
 use crate::snippets::Snippets;
@@ -189,9 +189,10 @@ impl Imported {
                     if dropped > 0 {
                         self.notice(
                             area,
-                            fill(
-                                tr("{count} saved broadcast selections could not be read."),
-                                &[("count", &dropped.to_string())],
+                            count_text(
+                                dropped,
+                                "1 saved broadcast selection could not be read.",
+                                "{count} saved broadcast selections could not be read.",
                             ),
                         );
                     }
