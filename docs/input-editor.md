@@ -103,7 +103,7 @@ typed into the shell behind it.
 
 The text is coloured like a shell line: commands, options, strings, variables,
 operators and comments. The bracket or quote that pairs with the one at the
-cursor is shown in bold; a quote or bracket left open is marked, with a pill
+cursor is shown in the accent colour; a quote or bracket left open is marked, with a pill
 "Unclosed quote" or "Unclosed bracket". Patina never inserts closing brackets
 or quotes.
 

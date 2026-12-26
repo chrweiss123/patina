@@ -9,10 +9,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Exclude from or include in broadcast",
         "Vom Broadcast ausnehmen oder wieder aufnehmen",
     ),
-    (
-        "Start or stop recording",
-        "Aufzeichnung starten oder beenden",
-    ),
     ("Only with snippets", "Nur wenn Snippets vorhanden sind"),
     (
         "Only when “Copy as Markdown” is on (Extras)",
