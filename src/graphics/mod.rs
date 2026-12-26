@@ -383,6 +383,9 @@ pub struct Store {
     /// the bytes stored since then.
     last_collect: Option<Instant>,
     stored_since_collect: usize,
+    /// Placements a delete or an eviction removed since the last command: `apply` gives the
+    /// text under their cells back (see `clear_stamps`).
+    removed: Vec<u64>,
     /// Scans so far (for tests).
     #[cfg(test)]
     collects: usize,
@@ -411,6 +414,7 @@ impl Store {
             global,
             last_collect: None,
             stored_since_collect: 0,
+            removed: Vec::new(),
             #[cfg(test)]
             collects: 0,
         }
@@ -439,6 +443,7 @@ impl Store {
     /// Drops everything.
     pub fn clear(&mut self) {
         self.placements.clear();
+        self.removed.clear();
         self.by_client.clear();
         self.by_number.clear();
         self.images.clear();
@@ -539,14 +544,25 @@ impl Store {
                 self.by_number.retain(|_, id| *id != image.client_id);
             }
         }
-        self.placements
-            .retain(|_, placement| placement.image != key);
+        self.drop_placements(|placement| placement.image != key);
+    }
+
+    /// Removes the placements `keep` refuses, and remembers them for `clear_stamps`.
+    fn drop_placements(&mut self, mut keep: impl FnMut(&Placement) -> bool) {
+        let removed = &mut self.removed;
+        self.placements.retain(|key, placement| {
+            let kept = keep(placement);
+            if !kept {
+                removed.push(*key);
+            }
+            kept
+        });
     }
 
     fn add_placement(&mut self, placement: Placement) -> u64 {
         if placement.client_id != 0 {
             // A placement with the same ids replaces the old one.
-            self.placements.retain(|_, old| {
+            self.drop_placements(|old| {
                 !(old.image == placement.image && old.client_id == placement.client_id)
             });
         }
@@ -555,6 +571,7 @@ impl Store {
                 break;
             };
             self.placements.remove(&oldest);
+            self.removed.push(oldest);
         }
         let key = self.next_key;
         self.next_key += 1;
@@ -578,7 +595,7 @@ impl Store {
         let free = what.is_ascii_uppercase();
         match what.to_ascii_lowercase() {
             b'a' => {
-                self.placements.retain(|_, p| p.alt != alt);
+                self.drop_placements(|p| p.alt != alt);
                 if free {
                     self.drop_unplaced(|_| true);
                 }
@@ -592,7 +609,7 @@ impl Store {
                 let Some(key) = key else {
                     return;
                 };
-                self.placements.retain(|_, p| {
+                self.drop_placements(|p| {
                     !(p.image == key && (placement == 0 || p.client_id == placement))
                 });
                 if free && !self.placements.values().any(|p| p.image == key) {
@@ -841,13 +858,52 @@ pub fn apply<T: EventListener>(
 ) -> Option<String> {
     let cell = shared.cell();
     let mut store = shared.store();
+    let reply = carry_out(&mut store, term, prepared, place, cell);
+    if !store.removed.is_empty() {
+        let removed: HashSet<u64> = store.removed.drain(..).collect();
+        clear_stamps(term, &removed);
+    }
+    reply
+}
+
+/// Gives the text under removed placements back: their stamps go from the cells, so copy,
+/// search and links read the text that is shown again. Only the screen lines are looked at
+/// (a delete or an eviction may come with every frame of an animation; a whole history scan
+/// each time would hold the terminal too long). Stamps left in the history keep their text
+/// out of copies, which is the safe side.
+fn clear_stamps<T>(term: &mut Term<T>, removed: &HashSet<u64>) {
+    let columns = term.columns();
+    let grid = term.grid_mut();
+    for line in 0..grid.screen_lines() {
+        let row = &mut grid[Line(line as i32)];
+        for column in 0..columns {
+            let cell = &mut row[Column(column)];
+            let gone = cell
+                .hyperlink()
+                .and_then(|link| parse_uri(link.uri()))
+                .is_some_and(|(placement, _, _)| removed.contains(&placement));
+            if gone {
+                cell.set_hyperlink(None);
+            }
+        }
+    }
+}
+
+/// `apply` without the clean-up of removed placements.
+fn carry_out<T: EventListener>(
+    store: &mut Store,
+    term: &mut Term<T>,
+    prepared: Prepared,
+    place: bool,
+    cell: (u32, u32),
+) -> Option<String> {
     let Some(control) = prepared.control else {
         // Sixel: shown, never answered.
         if let Ok(Some(rgba)) = prepared.image {
-            make_room(&mut store, term, rgba.pixels.len());
+            make_room(store, term, rgba.pixels.len());
             if let Ok(key) = store.insert(rgba, 0) {
                 if place {
-                    place_image(term, &mut store, key, 0, (0, 0), After::Start, cell);
+                    place_image(term, store, key, 0, (0, 0), After::Start, cell);
                 }
             }
         }
@@ -877,10 +933,10 @@ pub fn apply<T: EventListener>(
                 if control.number != 0 {
                     id = store.id_for_number(control.number);
                 }
-                make_room(&mut store, term, rgba.pixels.len());
+                make_room(store, term, rgba.pixels.len());
                 let key = store.insert(rgba, id)?;
                 if control.action == Action::TransmitDisplay && place {
-                    put(term, &mut store, key, &control, cell);
+                    put(term, store, key, &control, cell);
                 }
                 Ok(())
             }
@@ -890,7 +946,7 @@ pub fn apply<T: EventListener>(
                     .ok_or(Refusal::NotFound)?;
                 id = store.images.get(&key).map_or(id, |image| image.client_id);
                 if place {
-                    put(term, &mut store, key, &control, cell);
+                    put(term, store, key, &control, cell);
                 }
                 Ok(())
             }
@@ -1415,6 +1471,50 @@ pub(crate) mod tests {
         // An erase of the screen clears every stamp.
         crate::search::tests::feed(&mut term, "\x1b[2J");
         assert_eq!(stamp(&term, 1, 3), None);
+    }
+
+    #[test]
+    fn deleting_an_image_gives_its_cells_text_back() {
+        use alacritty_terminal::index::Point;
+        let row_text = |term: &Term<Quiet>| {
+            crate::selection_text::range_text(
+                term,
+                Point::new(Line(0), Column(0)),
+                Point::new(Line(0), Column(5)),
+            )
+        };
+        // Deleted by id.
+        let shared = shared();
+        let mut term = term_with_history(10, 20, 100, "secret\r");
+        run(&shared, &mut term, image_command("c=6,r=1,C=1,i=5"));
+        assert!(stamp(&term, 0, 0).is_some() && stamp(&term, 0, 5).is_some());
+        assert_eq!(row_text(&term).trim(), "", "the image hides the text");
+        run(&shared, &mut term, kitty(b"a=d,d=i,i=5"));
+        assert_eq!(stamp(&term, 0, 0), None);
+        assert_eq!(stamp(&term, 0, 5), None);
+        assert_eq!(row_text(&term), "secret");
+        // Deleted with all of the screen's placements.
+        let shared = self::shared();
+        let mut term = term_with_history(10, 20, 100, "secret\r");
+        run(&shared, &mut term, image_command("c=6,r=1,C=1,i=5"));
+        run(&shared, &mut term, kitty(b"a=d,d=a"));
+        assert_eq!(stamp(&term, 0, 0), None);
+        assert_eq!(row_text(&term), "secret");
+        // Evicted by a newer image: the older one's cells get their text back, the newer
+        // one keeps its stamps.
+        let limits = Limits {
+            pane_budget: 3000,
+            ..Limits::DEFAULT
+        };
+        let shared = Shared::with_limits(PolicySetting::default(), limits, counter());
+        let mut term = term_with_history(10, 20, 100, "secret\r");
+        run(&shared, &mut term, image_command("c=6,r=1,C=1,i=5"));
+        crate::search::tests::feed(&mut term, "\x1b[4;1H");
+        run(&shared, &mut term, image_command("c=2,r=1,C=1,i=6"));
+        assert_eq!(shared.store().image_count(), 1);
+        assert_eq!(stamp(&term, 0, 0), None);
+        assert_eq!(row_text(&term), "secret");
+        assert!(stamp(&term, 3, 0).is_some());
     }
 
     #[test]
