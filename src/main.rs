@@ -32,7 +32,12 @@ mod crashlog;
 mod divider;
 mod done_notice;
 mod dropdown;
+mod editor;
+mod editor_app;
 mod envpath;
+mod evidence;
+mod evidence_app;
+mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
@@ -62,6 +67,7 @@ mod links;
 mod listwindow;
 mod logging;
 mod menu;
+mod menu_app;
 mod meter;
 mod meter_app;
 mod modal;
@@ -105,8 +111,10 @@ mod search;
 mod selection_text;
 mod session;
 mod session_state;
+mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
+mod settings_index;
 mod settings_keys;
 mod settings_layouts;
 mod settings_meter;
@@ -506,6 +514,8 @@ struct Pane {
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
+    /// Whether its evidence log was started automatically in this session (see `evidence_app.rs`).
+    auto_record: evidence_app::AutoRecord,
     /// The temporary file a scrollback viewer shows (deleted with the pane).
     view_file: Option<scrollback_io::TempFile>,
     /// Lines marked in the scrollback (see `bookmarks.rs`). A `RefCell` because the canvas,
@@ -542,6 +552,8 @@ struct Pane {
     /// The network or a VPN went away while the pane's connection ran: it may be broken (a bar
     /// offers Reconnect; see `netwatch.rs`).
     net_warning: Option<netwatch::Cause>,
+    /// The input editor below the terminal while it is switched on (see `editor_app.rs`).
+    editor: Option<editor_app::PaneEditor>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -727,6 +739,8 @@ struct Win {
     failures: Option<failures::State>,
     /// The open list of SSH tunnels, otherwise `None`.
     tunnel_list: Option<tunnel_list::State>,
+    /// The open card "Evidence logs", otherwise `None`.
+    evidence_logs: Option<evidence_list::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -897,6 +911,8 @@ struct App {
     ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
     /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
     broadcast_history: broadcast_history::History,
+    /// The commands sent with the input editor, per host (see `editor/history.rs`).
+    editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
@@ -1035,6 +1051,8 @@ enum Message {
     PaneRestore,
     /// The "REC" pill of a pane was clicked: stop recording its output.
     RecordingStop(PaneId),
+    /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
+    Evidence(evidence_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -1047,6 +1065,8 @@ enum Message {
     SearchKey(keyboard::Event),
     /// Input in the rename field of a pane.
     Rename(PaneId, RenameMsg),
+    /// The input editor of a pane: its field, its own keys (see `editor_app.rs`).
+    Editor(PaneId, editor_app::Msg),
     /// The window manager asked to close the window.
     CloseRequested,
     /// SIGTERM or SIGHUP: save the session, finish the recordings and end (`quit_signal.rs`).
@@ -1520,6 +1540,11 @@ impl App {
             config_clean,
         );
         notices.extend(history_notices);
+        // The input history: from its file only in the mode "file" (and not when the system
+        // policy keeps it off the disk).
+        let (editor_history, editor_notices) =
+            editor_app::open_history(&settings.editor, config_clean);
+        notices.extend(editor_notices);
         notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
@@ -1598,6 +1623,7 @@ impl App {
             selections,
             ring_patterns: HashMap::new(),
             broadcast_history,
+            editor_history,
             compare: compare_app::Compare::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
@@ -1991,6 +2017,10 @@ impl App {
         if panelayout::settle_maximise(&mut tab.panes, handle) {
             tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
         }
+        // Its input editor looks at the prompt again (it may have come while it was not looked at).
+        if let Some(id) = tab.panes.get(handle).map(|pane| pane.id) {
+            let _ = self.editor_refresh(id, false);
+        }
     }
 
     /// The pane whose program has the keyboard focus: the focused pane of the shown tab of the
@@ -2137,7 +2167,9 @@ impl App {
         ) {
             Ok(session) => {
                 self.next_id += 1;
-                Some(Pane::new(id, session))
+                let mut pane = Pane::new(id, session);
+                pane.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
+                Some(pane)
             }
             Err(err) => {
                 eprintln!("Could not start new shell: {err}");
@@ -3023,10 +3055,12 @@ impl App {
         if let Some(duration) = prompt_back {
             self.prompt_ended(pane_id, duration);
         }
+        // The input editor follows the prompt, the terminal's modes and the shell's line.
+        let editor = self.editor_refresh(pane_id, false);
         if !finished.is_empty() {
-            return Task::batch(finished);
+            return Task::batch(finished.into_iter().chain([editor]));
         }
-        Task::none()
+        editor
     }
 
     /// A key pressed in a window (not taken by a text field).
@@ -3171,6 +3205,7 @@ impl App {
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
                     self.apply_extras(&old.extras, old.meter.clock);
+                    self.sync_editor_settings(&old.editor, true);
                     return self.sync_plugins_setting();
                 }
                 return Task::none();
@@ -3432,6 +3467,7 @@ impl App {
             Message::Housekeeping => {
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
+                self.auto_record_panes();
                 self.catch_up_prompts();
                 self.save_session();
                 let net = self.net_probe_task();
@@ -3439,6 +3475,7 @@ impl App {
             }
             Message::Search(id, msg) => return self.update_search(id, msg),
             Message::Rename(id, msg) => return self.update_rename(id, msg),
+            Message::Editor(id, msg) => return self.editor_message(id, msg),
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
@@ -3449,6 +3486,11 @@ impl App {
                 {
                     return Task::none();
                 }
+                // The input editor that takes the keys takes the paste into its field.
+                let text = match self.editor_takes_paste(text) {
+                    Ok(task) => return task,
+                    Err(text) => text,
+                };
                 let source = self.focused().id;
                 return self.paste(source, text);
             }
@@ -3496,7 +3538,8 @@ impl App {
                 }
             }
             Message::PaneRestore => self.toggle_maximise(),
-            Message::RecordingStop(id) => return self.stop_recording(id),
+            Message::RecordingStop(id) => return self.stop_recording_by_user(id),
+            Message::Evidence(event) => return self.evidence_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.w.window_width = size.width;
@@ -3569,9 +3612,11 @@ impl App {
                 Task::none()
             }
             menu::Message::ToggleRecording(id) => self.toggle_recording(id),
+            menu::Message::ToggleEditor(id) => self.toggle_editor(id),
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
+            menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -3606,6 +3651,7 @@ impl App {
             menu::BlockOp::CopyBlock | menu::BlockOp::CopyMarkdown => {
                 self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
             }
+            menu::BlockOp::CopyEvidence => self.copy_block_evidence(target),
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
@@ -3664,6 +3710,7 @@ impl App {
             Action::OpenSnippets => return self.open_snippets(),
             Action::ToggleBroadcast => return self.open_broadcast_menu(),
             Action::ToggleBroadcastInput => return self.toggle_input_line(),
+            Action::ToggleEditor => return self.toggle_editor(self.focused().id),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
             Action::ShowShortcuts
@@ -3671,6 +3718,7 @@ impl App {
             | Action::ToggleBookmark
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
+            Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
@@ -3711,7 +3759,7 @@ impl App {
             self.menu_copy_extras(),
             scrollback,
         );
-        state.tunnels = self.tunnel_menu_entry(state_pane);
+        self.finish_menu(state_pane, &mut state);
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
         self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
         self.w.menu = Some(state);
@@ -3732,17 +3780,15 @@ impl App {
     ) -> menu::State {
         let id = pane.id;
         menu::State {
-            position,
             can_copy: pane.session.has_copyable_selection(),
             broadcast: pane.ring.is_some().then_some((id, pane.broadcast_excluded)),
             recording: Self::can_record(pane).then_some((id, pane.session.is_recording())),
             block,
-            block_only: false,
             copy_extras: copy.map(|copy| (id, copy)),
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
-            tunnels: None,
             scrollback,
+            ..menu::State::at(position)
         }
     }
 
@@ -3845,6 +3891,7 @@ impl App {
             Action::PrevFailedPrompt | Action::NextFailedPrompt => {
                 self.focused().session.has_failed_blocks()
             }
+            Action::ToggleEvidenceLog => self.evidence_shortcut_applies(),
             // Otherwise the key reaches the program.
             Action::PauseAutomatic => self.automatic_active(),
             _ => {
@@ -3988,6 +4035,8 @@ impl App {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
             dialog.selections.open(&self.selections.list);
+            dialog.editor.file_left = self.editor_history.file_left();
+            dialog.editor.show(self.editor_history.hosts());
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
@@ -4076,6 +4125,16 @@ impl App {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y },
             )
         });
+        // An "Advanced" block that opened (and later a search target) is scrolled into view.
+        let scroll = dialog
+            .take_scroll_to()
+            .into_iter()
+            .fold(Task::none(), |task, id| {
+                task.chain(focus::scroll_into_view(
+                    settings_ui::PAGE_SCROLL.into(),
+                    id.into(),
+                ))
+            });
         let saved_notes = dialog.hosts.take_saved_notes();
         // The Plugins page shows the application's plugins (after it was chosen, too), the
         // Export & Import page what the application did.
@@ -4100,14 +4159,19 @@ impl App {
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
+            settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
+            settings_ui::Outcome::EvidenceLogs => {
+                let close = self.close_settings();
+                Task::batch([close, self.open_evidence_logs()])
+            }
         };
         // The Plugins page asks the keyring where the tokens stand when it shows up.
         let tokens = self.plugin_token_check();
         // The Tunnels page offers the hosts of the host sources.
         let hosts = self.tunnel_hosts_task();
-        Task::batch([task, reveal, tokens, hosts])
+        Task::batch([task, reveal, scroll, tokens, hosts])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -4186,7 +4250,20 @@ impl App {
             }
             _ => {}
         }
+        // Ctrl+F, only here: the search field of the dialog.
+        if settings_ui::State::is_search_chord(key, modifiers) {
+            return self.focus_settings_search();
+        }
         Task::none()
+    }
+
+    /// Ctrl+F in the settings dialog: the keyboard focus moves to its search field.
+    pub(crate) fn focus_settings_search(&mut self) -> Task<Message> {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
+        dialog.focus_search();
+        iced::widget::operation::focus(iced::widget::Id::from(settings_ui::SEARCH_FIELD))
     }
 
     /// Keys of the open context menu: the arrow keys move the highlight (wrapping, skipping
@@ -4300,6 +4377,10 @@ impl App {
             if let Some(task) = self.search_key(key, modifiers) {
                 return task;
             }
+        }
+        // The input editor's field takes the keys even when it lost the keyboard focus.
+        if let Some(task) = self.editor_key(key, modifiers, text) {
+            return task;
         }
         // A paste while an input field is open is dropped in `Message::Paste`.
         if let Some(action) = self
@@ -4684,6 +4765,10 @@ impl App {
                 }
                 self.apply_settings();
                 self.apply_extras(&old.extras, old.meter.clock);
+                // As for the broadcast history: a value the file lost to a problem never
+                // deletes the input history's file.
+                let tidy = self.config_notices.is_empty();
+                self.sync_editor_settings(&old.editor, tidy);
                 self.dialog_reload();
             }
         }
@@ -4881,6 +4966,7 @@ impl App {
                 win.snippet_card = None;
             }
         }
+        self.editor_snippets_changed();
     }
 
     fn add_notice(&mut self, text: String) {
@@ -5024,6 +5110,10 @@ impl App {
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
+            pane.session.recording_context(evidence::Context {
+                pane: pane.name.clone(),
+                ..evidence::Context::default()
+            });
         }
         pane.strip_changed(had_strip, maximised, metrics);
     }
@@ -5169,17 +5259,9 @@ impl App {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let click = Some((position, pane.metrics(metrics).height));
                 let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
-                self.w.menu = Some(Self::pane_menu(
-                    pane,
-                    position,
-                    block,
-                    copy_extras,
-                    scrollback,
-                ));
-                let tunnels = self.tunnel_menu_entry(id);
-                if let Some(menu) = self.w.menu.as_mut() {
-                    menu.tunnels = tunnels;
-                }
+                let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
+                self.finish_menu(id, &mut state);
+                self.w.menu = Some(state);
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -5193,19 +5275,17 @@ impl App {
                 let rerun = pane.rerun_command(block).is_ok();
                 let block_output = pane.session.block_has_output(block);
                 let block = Some(menu::BlockRef { pane: id, block });
-                self.w.menu = Some(menu::State {
-                    position,
-                    can_copy: false,
-                    broadcast: None,
-                    recording: None,
+                let mut state = menu::State {
                     block,
                     block_only: true,
                     copy_extras: copy_extras.map(|copy| (id, copy)),
                     rerun,
                     block_output,
-                    tunnels: None,
-                    scrollback: None,
-                });
+                    ..menu::State::at(position)
+                };
+                self.finish_menu(id, &mut state);
+                // Nothing left in it (all hidden or left out): no menu, the block stays selected.
+                self.w.menu = (!menu::choices(&state, &self.keymap).is_empty()).then_some(state);
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
             }
@@ -5509,6 +5589,24 @@ impl App {
         } else {
             canvas
         };
+        // The input editor's list of suggestions over the terminal, right above its bar.
+        let canvas: Element<'_, Message> = match editor_app::list_overlay(pane, metrics) {
+            Some(list) => iced::widget::stack![
+                canvas,
+                container(list)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_y(iced::alignment::Vertical::Bottom)
+            ]
+            .into(),
+            None => canvas,
+        };
+        // The input editor below the terminal (the terminal gives it the room).
+        let canvas: Element<'_, Message> =
+            match editor_app::bar(pane, metrics, &self.keymap, focused, self.editor_free(win)) {
+                Some(bar) => column![canvas, bar].spacing(theme::dim::space_s()).into(),
+                None => canvas,
+            };
         // An ended or disconnected connection: its bar below the terminal.
         // The bar sits in the canvas's padded container: as wide as the grid.
         let size = pane.session.window_size();
@@ -5831,6 +5929,12 @@ impl App {
                     card.focus.shown(),
                 )
                 .map(Message::Tunnel),
+            );
+        }
+        if let Some(card) = &win.evidence_logs {
+            layers.push(
+                evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
+                    .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -6196,6 +6300,7 @@ impl App {
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
             || self.recording_sweep.waiting()
+            || self.auto_record_wanted()
             || self.net_watch_wanted()
     }
 
@@ -6317,6 +6422,7 @@ impl App {
     /// arrived meanwhile, so they are drawn afresh and searched now.
     fn tab_shown(&mut self) {
         self.catch_up_prompts();
+        self.editor_refresh_all();
         let Some(tab) = self.w.tabs.get_mut(self.w.active) else {
             return;
         };
@@ -7194,12 +7300,13 @@ impl App {
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
         let input_line = matches!(origin, Origin::InputLine(_));
+        let editor = matches!(origin, Origin::Editor(_));
         // Enter at a prompt without marks starts watching for the command's end.
         let watch_prompts =
             self.settings.notifications.enabled && self.settings.terminal.highlight_user_host;
         let now = Instant::now();
         // A line for a password prompt is the password: it is neither compared nor kept.
-        let secret = input_line && self.waits_for_secret(targets);
+        let secret = (input_line || editor) && self.waits_for_secret(targets);
         // The comparison of the outputs starts before anything is written.
         if input_line && !secret {
             self.start_compare(targets, bytes, origin);
@@ -7212,7 +7319,7 @@ impl App {
             else {
                 continue;
             };
-            if input_line {
+            if input_line || editor {
                 reached.push(*id);
             }
             pane.clear_block_selection();
@@ -7234,6 +7341,10 @@ impl App {
                     bytes.to_vec()
                 }
                 Origin::InputLine(_) => bytes.to_vec(),
+                // The editor's text as a paste, then Enter (as a snippet with "Send Enter").
+                Origin::Editor(_) => {
+                    editor::submit_bytes(&String::from_utf8_lossy(bytes), pane.session.mode())
+                }
             };
             // A full-screen program (vim, less) is not a shell prompt: its keys
             // say nothing about the next command line.
@@ -7257,6 +7368,12 @@ impl App {
         // The input line's commands go into the broadcast history once they really went out.
         if input_line && !secret {
             self.remember_command(&reached, bytes);
+        }
+        // The editor's commands go into the input history of the pane they were typed in.
+        if let Origin::Editor(source) = origin {
+            if !secret && !reached.is_empty() {
+                self.editor_remember(source, &String::from_utf8_lossy(bytes));
+            }
         }
     }
 
@@ -7323,6 +7440,12 @@ impl App {
                     if !complete.is_empty() {
                         candidates.push(format!("{}{complete}", pane.line.line()));
                     }
+                }
+                // The input editor's text runs with its Enter, like a snippet that sends Enter.
+                Origin::Editor(_) => {
+                    let full = format!("{text}\n");
+                    let complete = guard::pasted_complete_lines(&full);
+                    candidates.push(format!("{}{complete}", pane.line.line()));
                 }
                 // A snippet counts like a paste that ends with a line break when it sends Enter.
                 // (Plugin text is always confirmed for live panes before it gets here.)
@@ -7494,6 +7617,13 @@ impl App {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
         self.plugin_answered(&pending, run);
+        // The input editor keeps its text when the command was not sent.
+        if let Origin::Editor(pane) = pending.origin {
+            if run {
+                self.editor_sent(pane);
+            }
+            return self.editor_refocus(pane);
+        }
         let Origin::InputLine(tab) = pending.origin else {
             return Task::none();
         };
@@ -7614,6 +7744,7 @@ impl App {
             text,
             panes: targets.len(),
             snippet,
+            editor: false,
         };
         if broadcast::needs_confirmation(&pending.effective_text(), pending.panes) {
             self.w.menu = None;
@@ -7708,6 +7839,14 @@ impl App {
             }
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
+                    // The input editor's text: sent with its checks, the field cleared once it went out.
+                    if pending.editor {
+                        let source = pending.source;
+                        if self.send_input(pending.text.as_bytes(), Origin::Editor(source)) {
+                            self.editor_sent(source);
+                        }
+                        return self.editor_refocus(source);
+                    }
                     let origin = match pending.snippet {
                         Some(enter) => Origin::Snippet(pending.source, enter),
                         None => Origin::Paste(pending.source),
@@ -7964,6 +8103,7 @@ impl App {
             return Task::none();
         };
         pane.session = session;
+        pane.auto_record = evidence_app::AutoRecord::Idle;
         pane.status = connection::Status::Running;
         pane.net_warning = None;
         pane.line = guard::LineBuffer::new();
@@ -7983,7 +8123,7 @@ impl App {
             event: rules::ConnEvent::Opened,
             facts: None,
         });
-        Task::none()
+        self.auto_record_if_due(id)
     }
 
     /// A pane for `launch` that is not connected yet: an idle terminal (no
@@ -8015,6 +8155,7 @@ impl App {
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
+        pane.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
         Some(pane)
     }
 
@@ -8297,6 +8438,7 @@ impl App {
             plugin_commands: self.plugin_palette_commands(),
             show_hidden_snippets: self.w.snippets_show_hidden,
             copy_markdown: self.settings.extras.copy_markdown,
+            copy_whole_block: self.settings.extras.copy_without_prompt,
             can_jump_failed: self.focused().session.has_failed_blocks(),
             automatic: self.automatic_active(),
             block: self
@@ -8320,6 +8462,11 @@ impl App {
                 on: ring.is_some(),
                 grouped: self.tab().group.is_some(),
                 result: self.compare.has_result_for(ring),
+                focused_excluded: self
+                    .focused()
+                    .ring
+                    .is_some()
+                    .then_some(self.focused().broadcast_excluded),
             },
             saved_selections: self
                 .selections
@@ -8332,6 +8479,7 @@ impl App {
                 .collect(),
             broadcast_history: self.palette_history(),
             tunnels: self.palette_tunnels(),
+            editor_history: self.palette_editor_history(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -8526,6 +8674,7 @@ impl App {
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
+            Command::ClearEditorHistory => self.clear_editor_history(),
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
                 self.insert_snippet_checked(snippet, Some(&plugin))
@@ -8556,7 +8705,13 @@ impl App {
                 let id = self.focused().id;
                 self.toggle_recording(id)
             }
+            Command::EvidenceLogs => self.open_evidence_logs(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
+            Command::ToggleBroadcastPane => {
+                let id = self.focused().id;
+                self.toggle_excluded(id);
+                Task::none()
+            }
             Command::BroadcastSelection(name) => {
                 self.apply_selection(&name);
                 Task::none()
@@ -8777,6 +8932,7 @@ impl App {
                     misses,
                     total: reached.len(),
                     plugin: plugin.map(str::to_owned),
+                    enter: snippet.enter,
                 });
                 // Cancel (the first button) has the focus; Enter keeps cancelling.
                 self.w.confirm_focus = focus::Ring::starting_at(0);
@@ -8815,6 +8971,11 @@ impl App {
         if text.is_empty() && !enter {
             return Task::none();
         }
+        // Into the input editor that takes the keys; with Enter it is sent from there.
+        let text = match self.editor_takes_snippet(text, enter) {
+            Ok(task) => return task,
+            Err(text) => text,
+        };
         let source = self.focused().id;
         self.paste_with(source, text, Some(enter))
     }
@@ -8883,7 +9044,11 @@ impl App {
             None => self.settings.snippets.get(&pending.name).cloned(),
         };
         match snippet {
-            Some(snippet) => self.insert_snippet_now(snippet),
+            Some(mut snippet) => {
+                // Picked from the input editor's list: still only into the field.
+                snippet.enter &= pending.enter;
+                self.insert_snippet_now(snippet)
+            }
             None => Task::none(),
         }
     }
@@ -8957,231 +9122,6 @@ impl App {
             Some(message) => Task::batch([task, self.snippet_card_message(message)]),
             None => task,
         }
-    }
-}
-
-/// Recording the output of panes (see `recorder.rs`).
-impl App {
-    /// Whether the pane's output can be recorded: its process runs.
-    fn can_record(pane: &Pane) -> bool {
-        // Never the console of an SSH tunnel (it is hidden and dropped without a stop).
-        pane.session.can_record() && pane.status.is_running() && !pane.is_tunnel()
-    }
-
-    /// Changes something about a pane that may add or remove its header row (the REC pill),
-    /// and adapts the terminal's size to it.
-    fn with_strip_update<R>(
-        &mut self,
-        id: PaneId,
-        change: impl FnOnce(&mut Pane) -> R,
-    ) -> Option<R> {
-        let metrics = self.metrics;
-        let (index, handle) = self.locate(id)?;
-        let panes = &mut self.w.tabs[index].panes;
-        let maximised = panes.maximized() == Some(handle);
-        Some(
-            panes
-                .get_mut(handle)?
-                .change_strip(maximised, metrics, change),
-        )
-    }
-
-    fn toggle_recording(&mut self, id: PaneId) -> Task<Message> {
-        if self
-            .pane_by_id(id)
-            .is_some_and(|pane| pane.session.is_recording())
-        {
-            self.stop_recording(id)
-        } else {
-            self.start_recording(id)
-        }
-    }
-
-    /// Starts recording the output of pane `id` into a new file (never overwriting one).
-    /// Problems become notices; the pane is never affected by them.
-    fn start_recording(&mut self, id: PaneId) -> Task<Message> {
-        let Some(pane) = self
-            .pane_by_id(id)
-            .filter(|pane| Self::can_record(pane) && !pane.session.is_recording())
-        else {
-            return Task::none();
-        };
-        let label = pane
-            .name
-            .clone()
-            .or_else(|| pane.host.clone())
-            .unwrap_or_default();
-        let folder = match self.recording_folder_checked() {
-            Ok(folder) => folder,
-            Err(err) => {
-                if let Some(err) = err {
-                    self.recording_start_failed(&err);
-                }
-                return Task::none();
-            }
-        };
-        self.sweep_recordings_if_due(Instant::now());
-        let now = clock::now_secs();
-        let (file, path) = match recorder::create_file(&folder, &recorder::file_name(&label, now)) {
-            Ok(created) => created,
-            Err(err) => {
-                self.recording_start_failed(&err);
-                return Task::none();
-            }
-        };
-        let shown = printable(&recorder::display_path(
-            &path,
-            self.recording_env.home.as_deref(),
-        ));
-        let started_notice = i18n::fill(
-            tr("Recording to {path} — the log may contain sensitive data (e.g. typed commands, secrets shown on screen)."),
-            &[("path", &shown)],
-        );
-        let started = self.with_strip_update(id, |pane| {
-            let header = recorder::header(
-                pane.name.as_deref(),
-                pane.host.as_deref(),
-                now,
-                clock::local_offset(now),
-            );
-            let result = pane.session.start_recording(Box::new(file), header);
-            if result.is_ok() {
-                pane.recording = Some(RecordingInfo {
-                    path: path.clone(),
-                    started_notice: started_notice.clone(),
-                });
-            }
-            result
-        });
-        match started {
-            Some(Ok(())) => {
-                self.add_notice(started_notice);
-                // No file name: it contains the pane's label, which can be `user@host`.
-                log::info!("recording started");
-            }
-            Some(Err(err)) => {
-                // The empty file is of no use.
-                let _ = std::fs::remove_file(&path);
-                self.recording_start_failed(&err);
-            }
-            None => {}
-        }
-        Task::none()
-    }
-
-    fn recording_start_failed(&mut self, err: &std::io::Error) {
-        log::warn!("could not start a recording: {}", err.kind());
-        let reason = reason_text(&recorder::reason_of(err));
-        self.add_notice(i18n::fill(
-            tr("Could not start the recording: {reason}."),
-            &[("reason", &reason)],
-        ));
-    }
-
-    /// Stops recording pane `id` (also called when the recording ended by itself): the file is
-    /// finished and a notice says where it is.
-    fn stop_recording(&mut self, id: PaneId) -> Task<Message> {
-        let ended = self
-            .with_strip_update(id, |pane| {
-                let reason = pane.session.stop_recording()?;
-                Some((reason, pane.recording.take()))
-            })
-            .flatten();
-        let Some((reason, info)) = ended else {
-            return Task::none();
-        };
-        let Some(info) = info else {
-            return Task::none();
-        };
-        self.notices.retain(|notice| *notice != info.started_notice);
-        let shown = printable(&recorder::display_path(
-            &info.path,
-            self.recording_env.home.as_deref(),
-        ));
-        // The log never gets the file name: it contains the pane's label, which can be `user@host`.
-        match reason {
-            None => {
-                log::info!("recording saved");
-                self.add_notice(i18n::fill(
-                    tr("Recording saved: {path}"),
-                    &[("path", &shown)],
-                ));
-            }
-            Some(reason) => {
-                log::warn!("recording stopped early: {reason}");
-                self.add_notice(i18n::fill(
-                    tr("Recording stopped: {reason}. Saved so far: {path}"),
-                    &[("reason", &reason_text(&reason)), ("path", &shown)],
-                ));
-            }
-        }
-        Task::none()
-    }
-
-    /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: at start,
-    /// then at most once a day, and after a change once the new value has settled (see
-    /// `recorder::SweepPlan`); checked when the settings are applied, on the housekeeping tick
-    /// and when a recording starts. Running recordings are never deleted.
-    fn sweep_recordings_if_due(&mut self, now: Instant) {
-        let days = self.settings.recording.keep_days;
-        let editing = self.settings_dialog.is_some();
-        if !self.recording_sweep.due(days, now, editing) || days == 0 {
-            return;
-        }
-        let (Some(folder), _) =
-            recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env)
-        else {
-            return;
-        };
-        let running: Vec<PathBuf> = self
-            .windows()
-            .flat_map(|win| &win.tabs)
-            .flat_map(|tab| tab.panes.iter())
-            .filter_map(|(_, pane)| pane.recording.as_ref().map(|info| info.path.clone()))
-            .collect();
-        let spawned = std::thread::Builder::new()
-            .name("patina-sweep".into())
-            .spawn(move || {
-                match recorder::sweep(&folder, days, std::time::SystemTime::now(), &running) {
-                    Ok(0) => {}
-                    Ok(count) => log::info!("{count} old recording(s) deleted"),
-                    Err(err) => log::warn!(
-                        "old recordings were not cleaned up: {}",
-                        recorder::reason_of(&err)
-                    ),
-                }
-            });
-        if spawned.is_err() {
-            log::warn!("old recordings were not cleaned up: no thread");
-        }
-    }
-
-    /// Finishes the recordings of the panes of tab `index` (the tab closes).
-    fn stop_recordings_in_tab(&mut self, index: usize) {
-        let ids: Vec<PaneId> = self.w.tabs[index]
-            .panes
-            .iter()
-            .filter(|(_, pane)| pane.session.is_recording())
-            .map(|(_, pane)| pane.id)
-            .collect();
-        for id in ids {
-            let _ = self.stop_recording(id);
-        }
-    }
-
-    /// Finishes every recording (the window closes).
-    fn stop_all_recordings(&mut self) {
-        // All writers are told first, so the waiting for them overlaps.
-        for tab in self.windows().flat_map(|win| &win.tabs) {
-            tab.panes
-                .iter()
-                .for_each(|(_, pane)| pane.session.signal_stop_recording());
-        }
-        self.for_each_window(|app| {
-            for index in 0..app.w.tabs.len() {
-                app.stop_recordings_in_tab(index);
-            }
-        });
     }
 }
 
@@ -9595,6 +9535,7 @@ impl Pane {
             broadcast_excluded: false,
             connection: None,
             recording: None,
+            auto_record: evidence_app::AutoRecord::Idle,
             view_file: None,
             bookmarks: Default::default(),
             profile: None,
@@ -9609,6 +9550,7 @@ impl Pane {
             own_metrics: None,
             tunnel: None,
             net_warning: None,
+            editor: None,
         }
     }
 
@@ -11088,19 +11030,7 @@ mod tests {
                 _ => app.anim_env_off = true,
             }
             app.w.picker = Some(picker::Picker::new());
-            app.w.menu = Some(menu::State {
-                position: iced::Point::new(1.0, 1.0),
-                can_copy: false,
-                broadcast: None,
-                recording: None,
-                block: None,
-                block_only: false,
-                copy_extras: None,
-                rerun: false,
-                block_output: false,
-                tunnels: None,
-                scrollback: None,
-            });
+            app.w.menu = Some(menu::State::at(iced::Point::new(1.0, 1.0)));
             let _ = app.update(Message::AnimTick);
             assert!(!app.w.anims.is_active(), "case {case}");
             assert_eq!(
@@ -11191,23 +11121,16 @@ mod tests {
             theme::dim::set_ui_scale(percent);
             let id = app.focused().id;
             app.w.menu = Some(menu::State {
-                position: iced::Point::new(10.0, 20.0),
                 can_copy: true,
                 broadcast: Some((id, false)),
-                recording: None,
-                block: None,
-                block_only: false,
-                copy_extras: None,
-                rerun: false,
-                block_output: false,
-                tunnels: None,
-                scrollback: None,
+                ..menu::State::at(iced::Point::new(10.0, 20.0))
             });
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
                 text: "a\nb".into(),
                 panes: 3,
                 snippet: None,
+                editor: false,
             });
             app.w.pending_run = Some(guard::PendingRun {
                 origin: Origin::InputLine(app.tab().id),
@@ -11333,17 +11256,16 @@ mod tests {
         assert_eq!(
             app.w.menu,
             Some(menu::State {
-                position,
-                can_copy: false,
-                broadcast: None,
-                recording: None,
                 block: Some(target),
                 block_only: true,
-                copy_extras: None,
                 rerun: app.focused().rerun_command(block).is_ok(),
                 block_output: true,
-                tunnels: None,
-                scrollback: None,
+                setup: menu::Setup {
+                    no_snippets: true,
+                    no_rules: true,
+                    plugin_commands: false,
+                },
+                ..menu::State::at(position)
             })
         );
         let _ = app.view();
@@ -11431,21 +11353,19 @@ mod tests {
         assert_eq!(
             app.w.menu,
             Some(menu::State {
-                position,
-                can_copy: false,
-                broadcast: None,
                 recording: Some((first_id, false)),
-                block: None,
-                block_only: false,
-                copy_extras: None,
-                rerun: false,
-                block_output: false,
-                tunnels: None,
+                editor: Some((first_id, false)),
                 scrollback: Some(menu::Scrollback {
                     pane: first_id,
                     viewer: app.view_env.viewer_name().is_some(),
                     line: None,
                 }),
+                setup: menu::Setup {
+                    no_snippets: true,
+                    no_rules: true,
+                    plugin_commands: false,
+                },
+                ..menu::State::at(position)
             })
         );
 
@@ -15271,8 +15191,11 @@ mod tests {
         assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
         assert!(recorder::wait_for_writers(Duration::from_secs(10)));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.lines().any(|line| line == "signal-42"), "{text}");
-        assert!(text.contains("# Recording ended "), "{text}");
+        assert!(
+            text.lines().any(|line| line.ends_with(" | signal-42")),
+            "{text}"
+        );
+        assert!(text.contains("# Ended: "), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -16395,6 +16318,8 @@ mod tests {
         let mut flipped = 0;
         for category in [Category::General, Category::Terminal, Category::Hosts] {
             let mut app = settings_app();
+            // With the "Advanced" blocks open: their switches too.
+            app.settings_dialog.as_mut().unwrap().advanced = Category::ALL.into_iter().collect();
             select_page(&mut app, category);
             let count = focus::slots(focus::Scope::Settings).len();
             for index in Category::ALL.len()..count {
@@ -16447,11 +16372,12 @@ mod tests {
         );
     }
 
-    /// The id of the first text field of the page that is shown.
+    /// The id of the first text field of the page that is shown (after the search field).
     fn first_text_field() -> iced::widget::Id {
         let slots = focus::slots(focus::Scope::Settings);
         slots
             .iter()
+            .skip(settings_ui::SIDEBAR_STOPS)
             .find_map(|slot| slot.text.clone())
             .expect("the page has a text field")
     }
@@ -16836,13 +16762,14 @@ mod tests {
     fn tab_and_arrows_operate_the_pages_of_the_open_dialog() {
         use settings_ui::Category;
         let mut app = settings_app();
-        // Down in the category list shows the next page and keeps the ring there.
+        // Down in the category list shows the next page and keeps the ring there (the search
+        // field comes before the list).
         dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(
             app.settings_dialog.as_ref().map(|d| d.category),
             Some(Category::Appearance)
         );
-        assert_eq!(ring_index(&app), Some(1));
+        assert_eq!(ring_index(&app), Some(2));
         dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());
         assert_eq!(
             app.settings_dialog.as_ref().map(|d| d.category),
@@ -16851,7 +16778,7 @@ mod tests {
         // Tab leaves the list for the first control of the page: the language segment that is chosen.
         dialog_key(&mut app, Named::Tab, Modifiers::empty());
         let first = ring_index(&app).unwrap();
-        assert!(first >= Category::ALL.len());
+        assert!(first >= settings_ui::SIDEBAR_STOPS);
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         // Right chooses the next segment and applies it at once; Left chooses back.
         dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
@@ -16865,7 +16792,7 @@ mod tests {
         i18n::set_language(i18n::Lang::En);
         // Shift+Tab goes back to the category list.
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
-        assert_eq!(ring_index(&app), Some(0));
+        assert_eq!(ring_index(&app), Some(1));
         // A stepper: Right and Up make more, Left and Down less.
         select_page(&mut app, Category::Terminal);
         let slots = focus::slots(focus::Scope::Settings);
@@ -16909,11 +16836,48 @@ mod tests {
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
         assert_eq!(
             ring_index(&app),
+            Some(settings_ui::SEARCH_STOP),
+            "Shift+Tab from the start reaches the search field"
+        );
+        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
+        assert_eq!(
+            ring_index(&app),
             Some(focus::slots(focus::Scope::Settings).len() - 1),
-            "Shift+Tab from the start reaches the close button"
+            "then the close button"
         );
         named_key(&mut app, Named::Enter, Modifiers::empty());
         assert!(app.settings_dialog.is_none());
+    }
+
+    #[test]
+    fn ctrl_f_focuses_the_settings_search_and_escape_empties_it_first() {
+        let mut app = settings_app();
+        ctrl(&mut app, "f", false);
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert_eq!(dialog.focus.current(), Some(settings_ui::SEARCH_STOP));
+        assert!(dialog.focus.in_text());
+        let _ = app.update(Message::Settings(settings_ui::Message::SearchInput(
+            "log".into(),
+        )));
+        rebuild_settings(&app);
+        // The first Escape empties the field, the next leaves it, the last closes the dialog.
+        escape(&mut app);
+        let dialog = app.settings_dialog.as_ref().expect("still open");
+        assert!(dialog.search.is_empty());
+        assert!(dialog.focus.in_text(), "still in the field");
+        escape(&mut app);
+        assert!(!app.settings_dialog.as_ref().unwrap().focus.in_text());
+        escape(&mut app);
+        assert!(app.settings_dialog.is_none());
+        // The field took the Escape itself (a captured key): the same order.
+        let mut app = settings_app();
+        ctrl(&mut app, "f", false);
+        let _ = app.update(Message::Settings(settings_ui::Message::SearchInput(
+            "log".into(),
+        )));
+        let _ = app.update(Message::SearchKey(escape_event()));
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert!(dialog.search.is_empty() && dialog.focus.in_text());
     }
 
     #[test]
@@ -17131,6 +17095,7 @@ mod tests {
                 text: "echo pasted-$((6*7))\n".into(),
                 panes: 2,
                 snippet: None,
+                editor: false,
             };
             let _ = broadcast::confirm_dialog(&pending, 1.0, None);
             app.w.pending_paste = Some(pending);
@@ -17417,6 +17382,7 @@ mod tests {
                     text: "a\nb".into(),
                     panes: 3,
                     snippet: None,
+                    editor: false,
                 };
                 let _ = broadcast::confirm_dialog(&paste, 1.0, shown);
             }
@@ -17997,7 +17963,9 @@ mod tests {
             .iter()
             .map(|extra| extra.label)
             .collect();
-        let record = labels.iter().position(|label| *label == "Record output");
+        let record = labels
+            .iter()
+            .position(|label| *label == "Start evidence log");
         assert_eq!(
             record.map(|at| labels[at + 1]),
             Some("Save scrollback to a file"),
@@ -18037,12 +18005,12 @@ mod tests {
         let hint = app
             .notices
             .iter()
-            .find(|notice| notice.starts_with("Recording to "))
+            .find(|notice| notice.starts_with("Evidence log: "))
             .expect("start hint")
             .clone();
         assert!(
             hint.contains(&path.display().to_string())
-                && hint.contains("may contain sensitive data"),
+                && hint.contains("may contain secrets shown on screen"),
             "{hint}"
         );
         // The header row cost the shell one row of its size.
@@ -18061,7 +18029,7 @@ mod tests {
         ));
         assert!(menu::extras(&app.w.menu.unwrap())
             .iter()
-            .any(|extra| extra.label == "Stop recording"));
+            .any(|extra| extra.label == "Stop evidence log"));
         app.w.menu = None;
 
         type_text(&mut app, "echo recorded-$((6*7))");
@@ -18075,25 +18043,30 @@ mod tests {
         assert!(
             !app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Recording to ")),
+                .any(|notice| notice.starts_with("Evidence log: ")),
             "{:?}",
             app.notices
         );
         assert!(
             app.notices
                 .iter()
-                .any(|notice| *notice == format!("Recording saved: {}", path.display())),
+                .any(|notice| *notice == format!("Evidence log saved: {}", path.display())),
             "{:?}",
             app.notices
         );
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.starts_with("# Patina output log\n# Pane: (unnamed)\n# Started: 20"),
+            text.starts_with("# Patina evidence log 1\n# Started: 20"),
             "{text}"
         );
-        assert!(text.contains(&format!("# Patina {}\n\n", env!("CARGO_PKG_VERSION"))));
-        assert!(text.lines().any(|line| line == "recorded-42"), "{text}");
+        assert!(text.contains(&format!("\n# Patina: {}\n", env!("CARGO_PKG_VERSION"))));
+        // The header names this computer's user (the prompt shows no other).
+        assert!(text.contains("\n# User: "), "{text}");
+        assert!(
+            text.lines().any(|line| line.ends_with(" | recorded-42")),
+            "{text}"
+        );
         assert!(
             text.contains("echo recorded-$((6*7))"),
             "the shell's echo of the typed command is in it"
@@ -18103,7 +18076,7 @@ mod tests {
                 .lines()
                 .last()
                 .unwrap()
-                .starts_with("# Recording ended 20"),
+                .starts_with("# Ended: 20"),
             "{text}"
         );
         assert!(
@@ -18127,13 +18100,13 @@ mod tests {
                 .map(|entry| entry.title)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(find(&app), ["Record output"]);
+        assert_eq!(find(&app), ["Start evidence log"]);
         let _ = app.run_command(palette_entries::Command::ToggleRecording);
         assert!(app.focused().session.is_recording());
-        assert_eq!(find(&app), ["Stop recording"]);
+        assert_eq!(find(&app), ["Stop evidence log"]);
         let _ = app.run_command(palette_entries::Command::ToggleRecording);
         assert!(!app.focused().session.is_recording());
-        assert_eq!(find(&app), ["Record output"]);
+        assert_eq!(find(&app), ["Start evidence log"]);
         // Through the palette's own list, in German too.
         i18n::set_language(i18n::Lang::De);
         let entries = palette_entries::build(&app.palette_snapshot());
@@ -18141,7 +18114,7 @@ mod tests {
             .iter()
             .find(|entry| entry.command == palette_entries::Command::ToggleRecording)
             .unwrap();
-        assert_eq!(entry.title, "Ausgabe aufzeichnen");
+        assert_eq!(entry.title, "Nachweis-Protokoll starten");
         i18n::set_language(i18n::Lang::En);
         // An ended pane cannot be recorded.
         let id = app.focused().id;
@@ -18231,13 +18204,13 @@ mod tests {
         assert!(
             app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Recording saved: ")),
+                .any(|notice| notice.starts_with("Evidence log saved: ")),
             "{:?}",
             app.notices
         );
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
         assert_eq!(lines_of(&app, id), lines);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -18259,13 +18232,13 @@ mod tests {
                 .lines()
                 .last()
                 .unwrap()
-                .starts_with("# Recording ended "),
+                .starts_with("# Ended: "),
             "{text}"
         );
         assert!(
             app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Recording saved: ")),
+                .any(|notice| notice.starts_with("Evidence log saved: ")),
             "{:?}",
             app.notices
         );
@@ -18279,7 +18252,7 @@ mod tests {
         assert!(app.pane_by_id(third).is_none());
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
 
         // A whole tab.
         app.new_tab();
@@ -18289,7 +18262,7 @@ mod tests {
         let _ = app.close_tab(1);
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
         assert!(app.pane_by_id(first).is_some());
         // Quitting finishes what still runs.
         let _ = app.start_recording(first);
@@ -18297,7 +18270,7 @@ mod tests {
         let _ = app.update(Message::CloseRequested);
         assert!(std::fs::read_to_string(&path)
             .unwrap()
-            .contains("# Recording ended "));
+            .contains("# Ended: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18341,16 +18314,20 @@ mod tests {
         );
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.starts_with("# Patina output log\n# Pane: admin@web01\n"),
+            text.starts_with("# Patina evidence log 1\n# Started: ")
+                && text.contains("\n# Pane: admin@web01\n"),
             "{text}"
         );
-        assert!(text.lines().any(|line| line == "got-x"), "{text}");
+        assert!(
+            text.lines().any(|line| line.ends_with(" | got-x")),
+            "{text}"
+        );
         assert!(text
             .trim_end()
             .lines()
             .last()
             .unwrap()
-            .starts_with("# Recording ended "));
+            .starts_with("# Ended: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18380,7 +18357,7 @@ mod tests {
                 started_notice: String::new(),
             });
             pane.session
-                .start_recording(Box::new(FullDisk), "header\n".into())
+                .start_recording(Box::new(FullDisk), evidence::format::Header::default())
         });
         assert!(matches!(started, Some(Ok(()))));
         type_text(&mut app, "echo still-works-$((6*7))");
@@ -18397,7 +18374,7 @@ mod tests {
         let notice = app
             .notices
             .iter()
-            .find(|notice| notice.starts_with("Recording stopped:"))
+            .find(|notice| notice.starts_with("Evidence log stopped:"))
             .expect("notice")
             .clone();
         assert!(
@@ -18446,7 +18423,7 @@ mod tests {
         assert!(
             app.notices
                 .iter()
-                .any(|notice| notice.starts_with("Could not start the recording:")),
+                .any(|notice| notice.starts_with("Could not start the evidence log:")),
             "{:?}",
             app.notices
         );
@@ -18495,13 +18472,17 @@ mod tests {
             (kept_path, "window-last-42"),
         ] {
             let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.lines().any(|line| line == needle), "{text}");
+            assert!(
+                text.lines()
+                    .any(|line| line.ends_with(&format!(" | {needle}"))),
+                "{text}"
+            );
             assert!(
                 text.trim_end()
                     .lines()
                     .last()
                     .unwrap()
-                    .starts_with("# Recording ended "),
+                    .starts_with("# Ended: "),
                 "{text}"
             );
         }
@@ -18524,7 +18505,7 @@ mod tests {
         assert!(!app.focused().session.is_recording());
         assert!(
             app.notices.iter().any(|notice| notice
-                == "Could not start the recording: the recording folder is a symbolic link."),
+                == "Could not start the evidence log: the recording folder is a symbolic link."),
             "{:?}",
             app.notices
         );
@@ -20976,7 +20957,7 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice.starts_with("Recording saved: ")));
+            .any(|notice| notice.starts_with("Evidence log saved: ")));
         assert!(!app.notices.contains(&started), "{:?}", app.notices);
     }
 

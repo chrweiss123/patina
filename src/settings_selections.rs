@@ -218,12 +218,28 @@ fn msg(msg: Msg) -> Message {
     Message::Selections(msg)
 }
 
-/// The sections "Saved broadcast selections" and "Broadcast input line".
+/// Both sections, "Saved broadcast selections" and "Broadcast input line" (tests).
+#[cfg(test)]
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     column![selections_view(state), history_view(state, settings)]
         .spacing(dim::space_xxl())
         .width(Length::Fill)
         .into()
+}
+
+/// The section "Saved broadcast selections" (the hosts page shows it before its "Advanced"
+/// block).
+pub fn view_main(state: &State) -> Element<'_, Message> {
+    selections_view(state)
+}
+
+/// The section "Broadcast input line", in the "Advanced" block of the hosts page: comparing
+/// outputs is on by default, keeping the history is an off-by-default privacy option.
+pub fn advanced_sections<'a>(
+    state: &'a State,
+    settings: &'a Settings,
+) -> Vec<Element<'a, Message>> {
+    vec![history_view(state, settings)]
 }
 
 /// The section "Broadcast input line": compare the outputs, keep the history after a

@@ -29,9 +29,9 @@ use crate::i18n::{count_text, fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, card_row, confirm_row, error_hint, field, muted, page, range_hint, section,
-    segmented, segmented_of, setting, step_targets, stepper, stepper_value, switch, switch_with,
-    text_area, value_input, SaveTimer,
+    button_of, card_row, confirm_row, error_hint, field, muted, page, range_hint, row_label,
+    section, segmented, segmented_of, setting, step_targets, stepper, stepper_value, switch,
+    switch_with, text_area, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
@@ -42,6 +42,8 @@ const LIST_USER_WIDTH: f32 = 150.0;
 /// Room for "→ not live" / "→ nicht live" after the pattern tester.
 const VERDICT_WIDTH: f32 = 100.0;
 const COMMANDS_HEIGHT: f32 = 140.0;
+/// The editor of the own redaction patterns (evidence log).
+const REDACT_PATTERNS_HEIGHT: f32 = 90.0;
 const LIST_HOSTS_HEIGHT: f32 = 110.0;
 /// The editor of the host notes.
 const NOTES_HEIGHT: f32 = 110.0;
@@ -56,6 +58,10 @@ pub enum Msg {
     PatternInput(String),
     /// Text typed into the folder field of the recording section (Terminal page).
     FolderInput(String),
+    /// Text typed into the field of the host patterns that start the evidence log by themselves.
+    AutoHostsInput(String),
+    /// An edit in the own redaction patterns of the evidence log.
+    RedactPatterns(text_editor::Action),
     SampleInput(String),
     Commands(text_editor::Action),
     ResetCommands,
@@ -203,6 +209,53 @@ fn commands_text(commands: &[String]) -> String {
     commands.join("\n")
 }
 
+/// The own redaction patterns of the editor text, one per line (blank lines skipped), and
+/// the lines (numbered from 1) with what is wrong with them. Patterns the config file would
+/// refuse are left out; those that do not compile are kept (the redaction skips them) and
+/// reported too.
+pub fn redact_patterns_from_text(text: &str) -> (Vec<String>, Vec<(usize, String)>) {
+    let mut patterns = Vec::new();
+    let mut problems = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let number = index + 1;
+        if !config::redact_pattern_ok(line) {
+            let problem = if line.chars().count() > crate::rules::MAX_PATTERN_CHARS {
+                tr("The pattern is too long (at most 512 characters).")
+            } else {
+                tr("The pattern contains invisible characters.")
+            };
+            problems.push((number, problem.to_owned()));
+            continue;
+        }
+        if let Err(err) = crate::rules::pattern::compile(line, true, false) {
+            problems.push((number, pattern_problem(&err)));
+        }
+        patterns.push(line.to_owned());
+    }
+    (patterns, problems)
+}
+
+/// What is wrong with a pattern, as the rules editor says it.
+fn pattern_problem(err: &crate::rules::pattern::PatternError) -> String {
+    use crate::rules::pattern::PatternError;
+    let invalid = |detail: &str| {
+        fill(
+            tr("The regular expression is not valid: {error}"),
+            &[("error", detail)],
+        )
+    };
+    match err {
+        PatternError::Invalid(detail) => invalid(detail),
+        // Blank lines are skipped before.
+        PatternError::Empty => invalid(""),
+        PatternError::TooLong => tr("The pattern is too long (at most 512 characters).").to_owned(),
+        PatternError::TooComplex => tr("The regular expression is too complex.").to_owned(),
+    }
+}
+
 /// Hosts per tab typed by the user: a whole number within the allowed range.
 pub fn parse_per_tab(text: &str) -> Option<u32> {
     let count: u32 = text.trim().parse().ok()?;
@@ -231,6 +284,15 @@ pub struct State {
     pub folder: Option<String>,
     /// The folder recordings go to when the setting is empty, as shown (`~` for the home folder).
     pub default_folder: String,
+    /// Typed host patterns for the automatic evidence log, not applied yet (`None`: the
+    /// setting is shown); applied like the folder.
+    pub auto_hosts: Option<String>,
+    auto_hosts_edited: bool,
+    /// The editor of the own redaction patterns, parsed after every change of its text (see
+    /// `redact_patterns_from_text`); applied like the commands.
+    pub redact_patterns: text_editor::Content,
+    redact_parsed: (Vec<String>, Vec<(usize, String)>),
+    redact_patterns_edited: bool,
     /// Which of the pending texts were edited (the others are not read: their fields may never have been shown).
     pattern_edited: bool,
     commands_edited: bool,
@@ -287,6 +349,11 @@ impl State {
             pattern: String::new(),
             folder: None,
             default_folder: String::new(),
+            auto_hosts: None,
+            auto_hosts_edited: false,
+            redact_patterns: text_editor::Content::new(),
+            redact_parsed: (Vec::new(), Vec::new()),
+            redact_patterns_edited: false,
             pattern_edited: false,
             commands_edited: false,
             folder_edited: false,
@@ -319,6 +386,12 @@ impl State {
         self.commands_default = self.commands_parsed.0 == config::default_confirm_commands();
     }
 
+    /// Shows `patterns` in the editor of the own redaction patterns.
+    fn show_redact_patterns(&mut self, patterns: &[String]) {
+        self.redact_patterns = text_editor::Content::with_text(&patterns.join("\n"));
+        self.redact_parsed = redact_patterns_from_text(&self.redact_patterns.text());
+    }
+
     /// `hosts.toml` (`None` in tests).
     pub fn lists_path(&self) -> Option<&Path> {
         self.lists_path.as_deref()
@@ -334,6 +407,10 @@ impl State {
         // shows the setting again.
         self.folder_edited = false;
         self.folder = None;
+        self.auto_hosts_edited = false;
+        self.auto_hosts = None;
+        self.redact_patterns_edited = false;
+        self.show_redact_patterns(&settings.recording.redact_patterns);
         self.pattern = settings.broadcast.live_pattern.clone();
         self.commands =
             text_editor::Content::with_text(&commands_text(&settings.broadcast.confirm_commands));
@@ -378,6 +455,12 @@ impl State {
             return;
         }
         self.folder = None;
+        self.auto_hosts = None;
+        if redact_patterns_from_text(&self.redact_patterns.text()).0
+            != settings.recording.redact_patterns
+        {
+            self.show_redact_patterns(&settings.recording.redact_patterns);
+        }
         self.pattern = settings.broadcast.live_pattern.clone();
         if commands_from_text(&self.commands.text()).0 != settings.broadcast.confirm_commands {
             self.commands = text_editor::Content::with_text(&commands_text(
@@ -416,9 +499,30 @@ impl State {
         {
             settings = Change::RecordingFolder(folder.to_owned()).applied_to(&settings);
         }
+        if let Some(hosts) = self
+            .auto_hosts
+            .as_deref()
+            .filter(|_| self.auto_hosts_edited)
+            .map(str::trim)
+            .filter(|hosts| config::usable_text(hosts))
+        {
+            settings = Change::RecordingAutoHosts(hosts.to_owned()).applied_to(&settings);
+        }
+        if self.redact_patterns_edited {
+            let (patterns, _) = redact_patterns_from_text(&self.redact_patterns.text());
+            settings = Change::RecordingRedactPatterns(
+                patterns
+                    .into_iter()
+                    .take(crate::evidence::redact::MAX_REDACT_PATTERNS)
+                    .collect(),
+            )
+            .applied_to(&settings);
+        }
         self.pattern_edited = false;
         self.commands_edited = false;
         self.folder_edited = false;
+        self.auto_hosts_edited = false;
+        self.redact_patterns_edited = false;
         (settings != *current).then_some(settings)
     }
 
@@ -447,8 +551,24 @@ impl State {
                 self.save.touch();
                 None
             }
+            Msg::AutoHostsInput(text) => {
+                self.auto_hosts = Some(text);
+                self.auto_hosts_edited = true;
+                self.save.touch();
+                None
+            }
             Msg::SampleInput(text) => {
                 self.sample = text;
+                None
+            }
+            Msg::RedactPatterns(action) => {
+                let edit = action.is_edit();
+                self.redact_patterns.perform(action);
+                if edit {
+                    self.redact_parsed = redact_patterns_from_text(&self.redact_patterns.text());
+                    self.redact_patterns_edited = true;
+                    self.save.touch();
+                }
                 None
             }
             Msg::Commands(action) => {
@@ -779,10 +899,31 @@ fn action_button<'a>(
     button_of(tr(label), kind, on_press.map(msg))
 }
 
-pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+/// The page without its "Advanced" block (the dialog adds that once, after the broadcast
+/// sections, so it is at the end of the whole page).
+pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     page(vec![
-        sources(settings),
         groups(state, settings),
+        live_hosts(state),
+        history_section(state),
+        lists_section(state),
+        notes_section(state),
+    ])
+}
+
+/// The sections of the page's "Advanced" block: the host sources, keeping ended connections
+/// and broadcast for opened groups (all on by default).
+pub fn advanced_sections(settings: &Settings) -> Vec<Element<'_, Message>> {
+    vec![
+        sources(settings),
+        section(
+            Some(tr("Groups")),
+            vec![setting(
+                tr("Keep panes open when a connection ends").to_owned(),
+                Some(tr("The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.").to_owned()),
+                switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
+            )],
+        ),
         section(
             Some(tr("Broadcast")),
             vec![setting(
@@ -794,11 +935,36 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
                 ),
             )],
         ),
-        live_hosts(state),
-        history_section(state),
-        lists_section(state),
-        notes_section(state),
-    ])
+    ]
+}
+
+/// How many options of the "Advanced" block of the hosts page differ from the default
+/// (with the broadcast input line of `settings_selections`).
+pub(crate) fn changed(settings: &Settings) -> usize {
+    let hosts = &settings.hosts;
+    let broadcast = &settings.broadcast;
+    let default = Settings::default();
+    [
+        hosts.ssh_config != default.hosts.ssh_config,
+        hosts.lists != default.hosts.lists,
+        hosts.history != default.hosts.history,
+        hosts.teleport != default.hosts.teleport,
+        hosts.keep_ended_connections != default.hosts.keep_ended_connections,
+        broadcast.groups_default != default.broadcast.groups_default,
+        broadcast.compare_outputs != default.broadcast.compare_outputs,
+        broadcast.history_file != default.broadcast.history_file,
+    ]
+    .into_iter()
+    .filter(|differs| *differs)
+    .count()
+}
+
+/// The whole page with every part shown (tests).
+#[cfg(test)]
+pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let mut sections = vec![view_main(state, settings)];
+    sections.extend(advanced_sections(settings));
+    page(sections)
 }
 
 fn sources<'a>(settings: &'a Settings) -> Element<'a, Message> {
@@ -872,17 +1038,37 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
         None,
         segmented(layouts, settings.hosts.layout, Change::HostsLayout),
     ));
-    rows.push(setting(
-        tr("Keep panes open when a connection ends").to_owned(),
-        Some(tr("The output stays visible, with Reconnect (R) and Close (Enter). Off: the pane closes like a shell.").to_owned()),
-        switch(settings.hosts.keep_ended_connections, Change::HostsKeepEnded),
-    ));
     section(Some(tr("Groups")), rows)
 }
 
-/// The rows of the recording section on the Terminal page: the folder field with the
-/// default as its placeholder, and what to know about the files.
+/// The rows of the evidence log section on the Terminal page: the way to the saved logs, the
+/// automatic start (held off by the system policy's `[recording] enabled = false`) and what
+/// exports redact. The folder and the retention are in the page's "Advanced" block
+/// ([`recording_advanced_rows`]).
 pub(crate) fn recording_rows<'a>(
+    state: &'a State,
+    settings: &'a Settings,
+) -> Vec<Element<'a, Message>> {
+    let mut rows = vec![setting(
+        tr("Saved evidence logs").to_owned(),
+        Some(
+            tr("Search, read and export the logs in the folder. The files are never changed.")
+                .to_owned(),
+        ),
+        button_of(
+            tr("Show evidence logs…"),
+            ButtonKind::Secondary,
+            Some(Message::ShowEvidenceLogs),
+        ),
+    )];
+    rows.extend(auto_hosts_rows(state, settings));
+    rows.push(redaction_rows(state, settings));
+    rows
+}
+
+/// The rarely changed rows of the evidence log ("Advanced" block of the Terminal page): the
+/// folder field with the default as its placeholder, and the retention.
+pub(crate) fn recording_advanced_rows<'a>(
     state: &'a State,
     settings: &'a Settings,
 ) -> Vec<Element<'a, Message>> {
@@ -891,14 +1077,14 @@ pub(crate) fn recording_rows<'a>(
         .as_deref()
         .unwrap_or(&settings.recording.folder);
     let placeholder = if state.default_folder.is_empty() {
-        tr("Folder for recordings")
+        tr("Folder for evidence logs")
     } else {
         state.default_folder.as_str()
     };
     let mut rows = vec![setting(
-        tr("Recording folder").to_owned(),
+        tr("Folder for evidence logs").to_owned(),
         Some(
-            tr("Where Record output saves its text files (plain text, readable only by you). Empty: the default shown in grey. The recordings can contain sensitive data.")
+            tr("Where evidence logs are saved (readable only by you). Empty: the default shown in grey. The logs can contain sensitive data.")
                 .to_owned(),
         ),
         field("recording-folder", placeholder, shown, |text| msg(Msg::FolderInput(text)), Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH))),
@@ -919,9 +1105,9 @@ pub(crate) fn recording_rows<'a>(
         days.to_string()
     };
     rows.push(setting(
-        tr("Delete recordings after").to_owned(),
+        tr("Delete evidence logs after").to_owned(),
         Some(
-            tr("Recordings in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running recordings. Off: kept forever.")
+            tr("Logs in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running logs. Off: kept forever.")
                 .to_owned(),
         ),
         stepper(
@@ -935,13 +1121,102 @@ pub(crate) fn recording_rows<'a>(
     rows
 }
 
-/// Width of the value of the "Delete recordings after" stepper (before scaling).
+/// How many options of the evidence log's "Advanced" rows differ from the default (counted
+/// on the Terminal page's "Advanced" header).
+pub(crate) fn recording_changed(settings: &Settings) -> usize {
+    usize::from(!settings.recording.folder.trim().is_empty())
+        + usize::from(settings.recording.keep_days != 0)
+}
+
+/// What exports and "Copy block as evidence" redact by default, and the own patterns.
+fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
+    let mut list = column![
+        row_label(tr("Redact by default")),
+        muted(tr("Ticked in the export and used by “Copy block as evidence”.").to_owned()),
+    ]
+    .spacing(dim::space_s());
+    for category in Category::ALL {
+        let on = settings.recording.redact.contains(&category);
+        list = list.push(
+            row![
+                switch(on, move |on| Change::RecordingRedact(category, on)),
+                text(tr(category.label())).size(dim::font_ui()),
+            ]
+            .spacing(dim::space_m())
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    list = list.push(row_label(tr("Own patterns")));
+    list = list.push(muted(
+        tr("One regular expression per line (no look-around, no backreferences).").to_owned(),
+    ));
+    list = list.push(text_area(
+        "recording-redact-patterns",
+        &state.redact_patterns,
+        None,
+        REDACT_PATTERNS_HEIGHT,
+        |action| msg(Msg::RedactPatterns(action)),
+    ));
+    let (patterns, problems) = &state.redact_parsed;
+    for (line, problem) in problems {
+        list = list.push(error_hint(fill(
+            tr("Line {line}: {error}"),
+            &[("line", &line.to_string()), ("error", problem)],
+        )));
+    }
+    if patterns.len() > MAX_REDACT_PATTERNS {
+        list = list.push(error_hint(
+            tr("Only the first 16 patterns are used.").to_owned(),
+        ));
+    }
+    container(list).padding([dim::space_l(), 0.0]).into()
+}
+
+/// The host patterns for which the evidence log starts by itself; the system policy can hold
+/// it off (then the field only shows the setting).
+fn auto_hosts_rows<'a>(state: &'a State, settings: &'a Settings) -> Vec<Element<'a, Message>> {
+    let shown = state
+        .auto_hosts
+        .as_deref()
+        .unwrap_or(&settings.recording.auto_hosts);
+    let label = tr("Start automatically for hosts").to_owned();
+    if crate::policy::current().locked(crate::policy::Locked::Recording) {
+        return vec![setting(
+            label,
+            Some(crate::settings_pages::policy_hint()),
+            muted(shown.to_owned()),
+        )];
+    }
+    let mut rows = vec![setting(
+        label,
+        Some(
+            tr("Host patterns separated by commas, as for live hosts. Empty: never starts by itself.")
+                .to_owned(),
+        ),
+        field(
+            "recording-auto-hosts",
+            tr("e.g. *-live-*"),
+            shown,
+            |text| msg(Msg::AutoHostsInput(text)),
+            Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH)),
+        ),
+    )];
+    if !config::usable_text(shown.trim()) {
+        rows.push(error_hint(
+            tr("The patterns are too long (at most 200 characters).").to_owned(),
+        ));
+    }
+    rows
+}
+
+/// Width of the value of the "Delete evidence logs after" stepper (before scaling).
 const KEEP_DAYS_VALUE_WIDTH: f32 = 44.0;
 
-/// The rungs of the "Delete recordings after" stepper; 0 is off.
+/// The rungs of the "Delete evidence logs after" stepper; 0 is off.
 const KEEP_DAYS_STEPS: [u32; 11] = [0, 1, 2, 3, 7, 14, 30, 60, 90, 180, 365];
 
-/// The values the "−" and "+" buttons of "Delete recordings after" lead to: the next lower
+/// The values the "−" and "+" buttons of "Delete evidence logs after" lead to: the next lower
 /// and higher rung (`None` at the ends; a value from the file between rungs moves to them).
 pub(crate) fn keep_days_steps(days: u32) -> (Option<u32>, Option<u32>) {
     let down = KEEP_DAYS_STEPS
@@ -1003,7 +1278,7 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
         count_text(commands.len(), "1 command", "{count} commands")
     };
     let mut list = column![
-        text(tr("Commands that need confirmation on live hosts")).size(dim::font_ui()),
+        row_label(tr("Commands that need confirmation on live hosts")),
         muted(
             tr("One per line. Options may come in any order; sudo and the like are ignored.")
                 .to_owned()
@@ -1654,6 +1929,80 @@ mod tests {
     }
 
     #[test]
+    fn typed_auto_hosts_are_applied_once_and_reset_on_opening() {
+        let settings = Settings::default();
+        let mut state = State::with_paths(None, None);
+        state.open(&settings);
+        assert_eq!(state.flush(&settings), None);
+        let _ = state.update(Msg::AutoHostsInput("  *-live-* ".into()), &settings);
+        let applied = state.flush(&settings).expect("the patterns are applied");
+        assert_eq!(applied.recording.auto_hosts, "*-live-*");
+        assert_eq!(state.flush(&applied), None, "once");
+        // Too long: not applied.
+        let _ = state.update(Msg::AutoHostsInput("x".repeat(300)), &applied);
+        assert_eq!(state.flush(&applied), None);
+        // Opening the page again shows the setting.
+        state.open(&applied);
+        assert_eq!(state.auto_hosts, None);
+    }
+
+    #[test]
+    fn own_redaction_patterns_are_checked_and_applied_once() {
+        let long = "x".repeat(crate::rules::MAX_PATTERN_CHARS + 1);
+        let (patterns, problems) =
+            redact_patterns_from_text(&format!("ticket-[0-9]+\n\n(\n{long}\na\u{200B}b\n"));
+        assert_eq!(patterns, ["ticket-[0-9]+", "("]);
+        let lines: Vec<usize> = problems.iter().map(|(line, _)| *line).collect();
+        assert_eq!(lines, [3, 4, 5]);
+        assert!(problems[0]
+            .1
+            .starts_with("The regular expression is not valid: "));
+        assert_eq!(
+            problems[1].1,
+            "The pattern is too long (at most 512 characters)."
+        );
+        assert_eq!(problems[2].1, "The pattern contains invisible characters.");
+
+        let settings = Settings::default();
+        let mut state = State::with_paths(None, None);
+        state.open(&settings);
+        let edit = |edit| Msg::RedactPatterns(text_editor::Action::Edit(edit));
+        let _ = state.update(
+            Msg::RedactPatterns(text_editor::Action::SelectAll),
+            &settings,
+        );
+        let _ = state.update(
+            edit(text_editor::Edit::Paste(std::sync::Arc::new(
+                "ticket-[0-9]+\ncustomer [0-9]{6}".to_owned(),
+            ))),
+            &settings,
+        );
+        let applied = state.flush(&settings).expect("the patterns are applied");
+        assert_eq!(
+            applied.recording.redact_patterns,
+            ["ticket-[0-9]+", "customer [0-9]{6}"]
+        );
+        assert_eq!(state.flush(&applied), None, "once");
+        // The page shows a change from outside, and the stored patterns when it opens.
+        let mut outside = applied.clone();
+        outside.recording.redact_patterns = vec!["x".into()];
+        state.settings_reloaded(&outside);
+        assert_eq!(state.redact_patterns.text().trim_end(), "x");
+        state.open(&applied);
+        assert!(state
+            .redact_patterns
+            .text()
+            .starts_with("ticket-[0-9]+\ncustomer"));
+        // Every category has its German label.
+        for category in crate::evidence::redact::Category::ALL {
+            assert!(
+                crate::i18n::tests::has_german(category.label()),
+                "{category:?}"
+            );
+        }
+    }
+
+    #[test]
     fn list_hosts_are_parsed_with_their_own_users() {
         let parsed = parse_hosts("web01, web02\tweb01\nroot@db1 root@DB1 db1 -bad #comment");
         assert_eq!(parsed.valid, ["web01", "web02", "root@db1", "db1"]);
@@ -2076,7 +2425,7 @@ mod tests {
     fn indirect_texts_have_german_translations() {
         // Texts that reach `tr()` through a parameter (headings, buttons, counts).
         let source = include_str!("settings_hosts.rs");
-        let view_part = &source[..source.find("#[cfg(test)]").expect("tests")];
+        let view_part = &source[..source.find("#[cfg(test)]\nmod tests").expect("tests")];
         let joined = crate::i18n::tests::join_call_lines(view_part);
         let view_part = joined.as_str();
         let mut keys = Vec::new();

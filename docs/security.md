@@ -23,9 +23,17 @@
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
-- Recording output is started only by you, per pane, and writes private files
-  (mode 600) that never overwrite or follow links; the log can contain
-  sensitive data (see [Recording output](recording.md)).
+- An [evidence log](evidence-log.md) is started only by you, per pane (or for
+  host patterns you set), and writes private files (mode 600) that never
+  overwrite or follow links. It takes the commands from the screen, never from
+  keystrokes, and leaves out password input; the log can still contain
+  sensitive data. Redaction changes only an export or a copy, never the log,
+  and finds typical patterns only.
+- The [input editor](input-editor.md) sends through the same checks as typed
+  keys and steps aside at password prompts and in full-screen programs. Its
+  history (mode 600, per host) never keeps input at password prompts or
+  commands starting with a space, and can be kept in memory only or switched
+  off.
 - Desktop notifications are off by default. When switched on, they send the
   program name, exit code and duration of a finished command (never arguments or
   output) to `notify-send`, started without a shell, and only for local panes

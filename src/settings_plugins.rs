@@ -17,7 +17,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::widget::{column, container, row, space, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::config::Settings;
@@ -33,10 +33,10 @@ use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::policy::{self, Locked, PluginAccess};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint, page,
-    path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with,
+    advanced, button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint,
+    page, path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with, tick,
 };
-use crate::settings_ui::{Change, Message};
+use crate::settings_ui::{Category, Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
 mod form;
@@ -1078,23 +1078,6 @@ fn danger_box<'a>(content: Vec<Element<'a, Message>>) -> Element<'a, Message> {
         .into()
 }
 
-/// A tick box with its label; pressing it (or Space/Enter on it) flips it.
-fn tick<'a>(label: &str, on: bool, message: impl Fn(bool) -> Message) -> Element<'a, Message> {
-    let flipped = message(!on);
-    let content = row![
-        overlay::checkbox_mark(on),
-        text(label.to_owned()).size(dim::font_ui())
-    ]
-    .spacing(dim::space_m())
-    .align_y(Alignment::Center);
-    let radius = dim::radius_button();
-    let item = button(content)
-        .on_press(flipped.clone())
-        .padding([dim::space_xs(), dim::space_xs()])
-        .style(overlay::row_style(false, radius));
-    focus::control(item, Spec::press(Some(flipped)), radius)
-}
-
 /// The rights of `rights` the system policy does not deny.
 fn allowed_rights(rights: &BTreeSet<Right>) -> BTreeSet<Right> {
     let policy = policy::current();
@@ -1340,8 +1323,15 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     sections.push(tiles::tiles_section(state));
     sections.extend(repos::available_section(state));
     sections.push(repos::repos_section(state));
-    sections.push(install_section(state));
+    // A file that could not be loaded (also one dropped on the window) says so here, also
+    // while "Install from file" is folded away.
+    if let Some(error) = install_error(state) {
+        sections.push(error_hint(error.clone()));
+    }
     sections.push(log_section(state));
+    sections.push(advanced(Category::Plugins, 0, || {
+        vec![install_section(state)]
+    }));
     page(sections)
 }
 
@@ -1388,6 +1378,19 @@ fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
     section(None, rows)
 }
 
+/// Why the file to install could not be used, if it could not.
+fn install_error(state: &State) -> Option<&String> {
+    if policy::current().locked(Locked::Plugins) || !state.data.available {
+        return None;
+    }
+    state
+        .path_error
+        .as_ref()
+        .or(state.data.review_error.as_ref())
+}
+
+/// "Install from file" (in the page's "Advanced" block: plugins normally come from the
+/// repositories; a file is for authors and offline use).
 fn install_section(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
     if policy::current().locked(Locked::Plugins) {
@@ -1419,13 +1422,6 @@ fn install_section(state: &State) -> Element<'_, Message> {
         tr("Or drop the file on the window (X11 only). Nothing is installed before you confirm.")
             .to_owned(),
     ));
-    if let Some(error) = state
-        .path_error
-        .as_ref()
-        .or(state.data.review_error.as_ref())
-    {
-        rows.push(error_hint(error.clone()));
-    }
     section(
         Some(tr("Install from file")),
         vec![column(rows).spacing(dim::space_m()).into()],
@@ -2268,7 +2264,7 @@ mod tests {
             ..Snapshot::default()
         });
         state.review_opened();
-        let _ = view(&state, &Settings::default());
+        crate::settings_pages::with_all_open(|| drop(view(&state, &Settings::default())));
         assert_eq!(*state.review_rights(), [Right::Palette].into());
     }
 
@@ -2505,7 +2501,7 @@ mod tests {
         let _ = crate::view::measure_cell(14.0);
         let settings = Settings::default();
         let mut state = State::default();
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         let mut failed = row("b");
         failed.state = RowState::Failed("broken".into());
         failed.key = Some("RWQ".into());
@@ -2550,10 +2546,10 @@ mod tests {
             // The list with a question on one tile, and the page of each plugin.
             for name in ["a", "b", "c"] {
                 let _ = state.update(Msg::Remove(name.into()));
-                let _ = view(&state, &settings);
+                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 let _ = state.update(Msg::OpenSettings(name.into()));
                 assert!(state.form.is_some());
-                let _ = view(&state, &settings);
+                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 let _ = state.update(Msg::CloseSettings);
             }
         }
@@ -2571,7 +2567,7 @@ mod tests {
             review,
             ..Snapshot::default()
         });
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         // The token row in each state, with its field and questions.
         for status in [
             TokenStatus::Checking,
@@ -2591,16 +2587,16 @@ mod tests {
                 (None, true),
             ] {
                 state.confirm_remove = confirm.then(|| "feed".to_owned());
-                let _ = view(&state, &settings);
+                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 let _ = state.update(Msg::OpenSettings("feed".into()));
                 state.token_form = form;
                 state.confirm_token_remove = confirm;
-                let _ = view(&state, &settings);
+                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 let _ = state.update(Msg::CloseSettings);
             }
         }
         state.set_data(Snapshot::default());
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
     }
 
     #[test]
@@ -2639,17 +2635,17 @@ mod tests {
                     review: network_review(&["x.test:8443"]).data.review,
                     ..Snapshot::default()
                 });
-                let _ = view(&state, &settings);
+                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 for name in ["a", "b", "c"] {
                     let _ = state.update(Msg::Remove(name.into()));
-                    let _ = view(&state, &settings);
+                    crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                     let _ = state.update(Msg::OpenSettings(name.into()));
                     assert_eq!(
                         state.form.is_some(),
                         name != "b",
                         "{name}: blocked, no page"
                     );
-                    let _ = view(&state, &settings);
+                    crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                     let _ = state.update(Msg::CloseSettings);
                 }
             }
@@ -2909,7 +2905,7 @@ hosts = ["tickets.example.com"]
         );
         // The page shows, and goes when the plugin does.
         let settings = Settings::default();
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         state.set_data(Snapshot::default());
         assert!(state.form.is_none());
     }
@@ -3133,7 +3129,10 @@ hosts = ["tickets.example.com"]
                     .iter()
                     .filter(|&&i| slots[i].kind == focus::Kind::Text)
                     .count();
-                assert_eq!(texts, 3, "the text, number and list fields");
+                assert_eq!(
+                    texts, 4,
+                    "the settings search, the text, number and list fields"
+                );
             }
             ui.focus.reset();
             let mut seen = Vec::new();
@@ -3320,7 +3319,7 @@ hosts = ["tickets.example.com"]
         };
         state.data.probe = Some(Ok(probe.clone()));
         let settings = Settings::default();
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         assert_eq!(
             state.update(Msg::AddConfirm),
             Some(Request::AddRepo {
@@ -3451,7 +3450,7 @@ hosts = ["tickets.example.com"]
                         form
                     });
                     state.confirm_repo_remove = Some("team".into());
-                    let _ = view(&state, &settings);
+                    crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 }
             }
             // More plugins than are shown; none fits the search; no list yet.
@@ -3460,12 +3459,12 @@ hosts = ["tickets.example.com"]
                 .collect();
             let mut big = state.clone();
             big.data.plugins = many;
-            let _ = view(&big, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&big, &settings)));
             big.search = "nothing like it".into();
-            let _ = view(&big, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&big, &settings)));
             big.data.plugins.clear();
             big.data.fetching = true;
-            let _ = view(&big, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&big, &settings)));
         }
         policy::set_policy_for_test(policy::Policy::unrestricted());
     }
@@ -3503,6 +3502,8 @@ hosts = ["tickets.example.com"]
         let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
         ui.category = Category::Plugins;
         ui.plugins = repos_page();
+        // The "Advanced" block open: "Install from file" has the path field.
+        ui.advanced.insert(Category::Plugins);
         ui.rebuild(&settings, &keymap);
         // Something sends it, and every control that does is a Tab stop.
         let reachable = |wanted: &dyn Fn(&Msg) -> bool| {
@@ -3531,7 +3532,11 @@ hosts = ["tickets.example.com"]
             .iter()
             .filter(|&&i| slots[i].kind == focus::Kind::Text)
             .collect();
-        assert_eq!(texts.len(), 2, "the search field and the path field");
+        assert_eq!(
+            texts.len(),
+            3,
+            "the settings search, the search field and the path field"
+        );
         // The form: its three fields, Cancel and Check.
         let _ = ui.plugins.update(Msg::AddOpen);
         ui.rebuild(&settings, &keymap);
@@ -3541,7 +3546,10 @@ hosts = ["tickets.example.com"]
             .iter()
             .filter(|&&i| slots[i].kind == focus::Kind::Text)
             .count();
-        assert_eq!(texts, 5, "search, name, address, key, path");
+        assert_eq!(
+            texts, 6,
+            "settings search, search, name, address, key, path"
+        );
         assert!(reachable(&|msg| *msg == Msg::AddCheck));
         assert!(reachable(&|msg| *msg == Msg::AddCancel));
     }

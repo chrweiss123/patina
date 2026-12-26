@@ -30,6 +30,7 @@ use iced::Subscription;
 
 use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
+use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
 use crate::i18n::{fill, tr};
 use crate::layouts::Layouts;
 use crate::profiles::{self, Profile, Profiles};
@@ -82,6 +83,8 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// The input editor under the terminal (see `editor/`).
+    pub editor: EditorSettings,
     /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
     pub dropdown: Dropdown,
     /// The performance meter in the header bar (see `meter/`).
@@ -90,6 +93,8 @@ pub struct Settings {
     pub extras: crate::extras::Extras,
     /// Plugins (see `plugin/`).
     pub plugins: PluginSettings,
+    /// The context menu: the entries the user hid (see `menu.rs`).
+    pub menu: MenuSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -123,8 +128,31 @@ impl Default for PluginSettings {
     }
 }
 
+/// The context menu (Settings → Extras → Context menu).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MenuSettings {
+    /// Ids of `menu::ENTRIES` the user hid, in the order they were hidden. Unknown but
+    /// well-formed ids are kept (entries of other versions).
+    pub hidden: Vec<String>,
+}
+
+/// The most ids `[menu] hidden` keeps.
+pub const MAX_MENU_HIDDEN: usize = 64;
+/// The longest id of a context menu entry.
+const MAX_MENU_ID_CHARS: usize = 48;
+
+/// Whether `id` is a well-formed id of a context menu entry: 1 to 48 of `a-z`, `0-9`, `_` and
+/// `.`, starting with a letter.
+pub fn menu_id_ok(id: &str) -> bool {
+    id.len() <= MAX_MENU_ID_CHARS
+        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+}
+
 /// Recording the output of a pane to a file (see `recorder.rs`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RecordingSettings {
     /// Where the files go; empty: `<documents folder>/patina-protokolle`. An absolute path
     /// (or one starting with `~/`); anything else is refused when a recording starts.
@@ -132,6 +160,86 @@ pub struct RecordingSettings {
     /// Recordings older than this many days are deleted (at start and once a day);
     /// 0: never (the default). At most `MAX_RECORDING_KEEP_DAYS`.
     pub keep_days: u32,
+    /// Host patterns (as `broadcast.live_pattern`) for which the evidence log starts by
+    /// itself; empty (the default): never.
+    pub auto_hosts: String,
+    /// What is redacted by default: ticked in the export, used by "Copy block as evidence"
+    /// (in the order of `Category::ALL`, no repeats; default: tokens and passwords).
+    pub redact: Vec<Category>,
+    /// The user's own redaction patterns (regular expressions), at most
+    /// `MAX_REDACT_PATTERNS`; compiled where they are used.
+    pub redact_patterns: Vec<String>,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            keep_days: 0,
+            auto_hosts: String::new(),
+            redact: vec![Category::Secret],
+            redact_patterns: Vec::new(),
+        }
+    }
+}
+
+/// Where the input editor's history is kept. Ordered: a stricter mode is greater (the system
+/// policy can demand at least one, see `policy::Policy::editor_history`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum HistoryMode {
+    /// In memory and in `input-history.json` in the state folder.
+    #[default]
+    File,
+    /// In memory only, for this session.
+    Memory,
+    /// Not kept at all.
+    Off,
+}
+
+impl HistoryMode {
+    pub const ALL: [HistoryMode; 3] = [HistoryMode::File, HistoryMode::Memory, HistoryMode::Off];
+
+    /// The identifier used in the config file and the policy.
+    pub fn id(self) -> &'static str {
+        match self {
+            HistoryMode::File => "file",
+            HistoryMode::Memory => "memory",
+            HistoryMode::Off => "off",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.id().eq_ignore_ascii_case(id))
+    }
+}
+
+/// The fewest and the most commands the input history keeps per host.
+pub const EDITOR_HISTORY_RANGE: (u32, u32) = (10, 10_000);
+
+/// The input editor (see `editor/`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorSettings {
+    /// New panes start with the editor (Ctrl+Shift+J switches it per pane).
+    pub enabled: bool,
+    /// Where the commands sent with it are kept.
+    pub history: HistoryMode,
+    /// Commands kept per host (`EDITOR_HISTORY_RANGE`).
+    pub history_max: u32,
+    /// The newest matching command shows grey after the cursor.
+    pub suggestions: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            history: HistoryMode::File,
+            history_max: 1000,
+            suggestions: true,
+        }
+    }
 }
 
 /// Smallest and largest height of the dropdown window, in percent of the screen.
@@ -746,6 +854,10 @@ impl Settings {
             .dim_strength
             .clamp(crate::extras::DIM_MIN, crate::extras::DIM_MAX);
         self.dropdown = self.dropdown.clamped();
+        self.editor.history_max = self
+            .editor
+            .history_max
+            .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1);
         self.meter = self.meter.clamped();
         self.broadcast
             .confirm_commands
@@ -755,6 +867,7 @@ impl Settings {
         self.layouts.limited();
         self.rules.limited();
         self.tunnels.list.truncate(crate::tunnels::MAX_TUNNELS);
+        self.menu.hidden.truncate(MAX_MENU_HIDDEN);
         self
     }
 }
@@ -1242,10 +1355,12 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "shell"
                         | "notifications"
                         | "recording"
+                        | "editor"
                         | "dropdown"
                         | "meter"
                         | "extras"
                         | "plugins"
+                        | "menu"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1601,6 +1716,30 @@ impl Reader<'_> {
                 );
                 true
             }
+            ("editor", "enabled") => {
+                self.out.editor.enabled = self.boolean(&name, &value, base.editor.enabled);
+                true
+            }
+            ("editor", "history") => {
+                self.out.editor.history = match &value {
+                    Value::Str(id) => HistoryMode::from_id(id.trim()),
+                    _ => None,
+                }
+                .unwrap_or_else(|| {
+                    self.invalid(&name);
+                    base.editor.history
+                });
+                true
+            }
+            ("editor", "history_max") => {
+                self.out.editor.history_max =
+                    self.int_in(&name, &value, EDITOR_HISTORY_RANGE, base.editor.history_max);
+                true
+            }
+            ("editor", "suggestions") => {
+                self.out.editor.suggestions = self.boolean(&name, &value, base.editor.suggestions);
+                true
+            }
             ("dropdown", "height") => {
                 self.out.dropdown.height =
                     self.int_in(&name, &value, DROPDOWN_HEIGHT_RANGE, base.dropdown.height);
@@ -1634,6 +1773,10 @@ impl Reader<'_> {
                 self.out.plugins.enabled = self.boolean(&name, &value, base.plugins.enabled);
                 true
             }
+            ("menu", "hidden") => {
+                self.out.menu.hidden = self.menu_hidden(&name, value, &base.menu.hidden);
+                true
+            }
             ("dropdown", "hide_on_unfocus") => {
                 self.out.dropdown.hide_on_unfocus =
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
@@ -1652,6 +1795,21 @@ impl Reader<'_> {
                     (0, MAX_RECORDING_KEEP_DAYS),
                     base.recording.keep_days,
                 );
+                true
+            }
+            ("recording", "auto_hosts") => {
+                self.out.recording.auto_hosts =
+                    self.text(&name, &value, &base.recording.auto_hosts);
+                true
+            }
+            ("recording", "redact") => {
+                self.out.recording.redact =
+                    self.redact_categories(&name, value, &base.recording.redact);
+                true
+            }
+            ("recording", "redact_patterns") => {
+                self.out.recording.redact_patterns =
+                    self.redact_patterns(&name, value, &base.recording.redact_patterns);
                 true
             }
             ("hosts", "ssh_config") => {
@@ -1941,6 +2099,85 @@ impl Reader<'_> {
         }
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
+    }
+
+    /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
+    /// once, at most [`MAX_MENU_HIDDEN`]; a malformed one is left out with a notice; `fallback`
+    /// for a value that is not a list.
+    fn menu_hidden(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for item in items.iter().map(|item| item.trim()) {
+            if !menu_id_ok(item) {
+                self.notice(fill(
+                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                    &[("name", name), ("value", &shown_name(item))],
+                ));
+            } else if !ids.iter().any(|id| id == item) {
+                ids.push(item.to_owned());
+            }
+        }
+        self.cut_list(name, &mut ids, MAX_MENU_HIDDEN);
+        ids
+    }
+
+    /// The redaction categories by id: unknown ids are left out with one notice, repeats
+    /// dropped, the order is that of `Category::ALL`; `fallback` for a value that is not a list.
+    fn redact_categories(
+        &mut self,
+        name: &str,
+        value: Value,
+        fallback: &[Category],
+    ) -> Vec<Category> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let ids: Vec<&str> = items.iter().map(|item| item.trim()).collect();
+        let unknown = ids
+            .iter()
+            .filter(|id| Category::from_id(id).is_none())
+            .count();
+        if unknown > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &unknown.to_string())],
+            ));
+        }
+        Category::ALL
+            .into_iter()
+            .filter(|category| ids.contains(&category.id()))
+            .collect()
+    }
+
+    /// The own redaction patterns: one line each, at most `rules::MAX_PATTERN_CHARS`
+    /// characters, no hidden characters (others are left out with one notice), at most
+    /// [`MAX_REDACT_PATTERNS`]; `fallback` for a value that is not a list.
+    fn redact_patterns(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut patterns: Vec<String> = Vec::new();
+        let mut unusable = 0usize;
+        for item in items.iter().filter(|item| !item.trim().is_empty()) {
+            if redact_pattern_ok(item) {
+                patterns.push(item.clone());
+            } else {
+                unusable += 1;
+            }
+        }
+        if unusable > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': entries that cannot be used were left out ({count})."),
+                &[("name", name), ("count", &unusable.to_string())],
+            ));
+        }
+        self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
+        patterns
     }
 
     /// Cuts `list` to `max` entries, with a notice (the cut entries are lost on the next save).
@@ -2407,9 +2644,40 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str("[recording]\n");
     out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
     out.push_str(&format!(
-        "keep_days = {}\n\n",
+        "keep_days = {}\n",
         settings.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS)
     ));
+    out.push_str(&format!(
+        "auto_hosts = {}\n",
+        quote(&settings.recording.auto_hosts)
+    ));
+    let redact: Vec<String> = Category::ALL
+        .into_iter()
+        .filter(|category| settings.recording.redact.contains(category))
+        .map(|category| category.id().to_owned())
+        .collect();
+    out.push_str(&format!("redact = {}\n", array(&redact)));
+    let patterns: Vec<String> = settings
+        .recording
+        .redact_patterns
+        .iter()
+        .filter(|pattern| redact_pattern_ok(pattern))
+        .take(MAX_REDACT_PATTERNS)
+        .cloned()
+        .collect();
+    out.push_str(&format!("redact_patterns = {}\n\n", array(&patterns)));
+
+    let editor = &settings.editor;
+    out.push_str("[editor]\n");
+    out.push_str(&format!("enabled = {}\n", editor.enabled));
+    out.push_str(&format!("history = {}\n", quote(editor.history.id())));
+    out.push_str(&format!(
+        "history_max = {}\n",
+        editor
+            .history_max
+            .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1)
+    ));
+    out.push_str(&format!("suggestions = {}\n\n", editor.suggestions));
 
     let dropdown = settings.dropdown.clone().clamped();
     out.push_str("[dropdown]\n");
@@ -2424,6 +2692,17 @@ pub fn serialize(settings: &Settings) -> String {
 
     out.push_str("[plugins]\n");
     out.push_str(&format!("enabled = {}\n\n", settings.plugins.enabled));
+
+    let hidden: Vec<String> = settings
+        .menu
+        .hidden
+        .iter()
+        .filter(|id| menu_id_ok(id))
+        .take(MAX_MENU_HIDDEN)
+        .cloned()
+        .collect();
+    out.push_str("[menu]\n");
+    out.push_str(&format!("hidden = {}\n\n", array(&hidden)));
 
     let meter = settings.meter.clone().clamped();
     out.push_str("[meter]\n");
@@ -2562,6 +2841,14 @@ pub fn serialize(settings: &Settings) -> String {
         out.push_str(&format!("env = {}\n", array(&env)));
     }
     out
+}
+
+/// An own redaction pattern that can be kept: one line of at most `rules::MAX_PATTERN_CHARS`
+/// characters without hidden characters (whether it compiles is checked where it is used).
+pub(crate) fn redact_pattern_ok(pattern: &str) -> bool {
+    !pattern.trim().is_empty()
+        && pattern.chars().count() <= crate::rules::MAX_PATTERN_CHARS
+        && !pattern.chars().any(crate::cleantext::is_hidden)
 }
 
 /// A short text without control characters (font names, patterns, commands).
@@ -4005,6 +4292,47 @@ mod tests {
     }
 
     #[test]
+    fn editor_settings_have_defaults_limits_and_round_trip() {
+        let defaults = parse("").settings.editor;
+        assert_eq!(defaults, EditorSettings::default());
+        assert!(!defaults.enabled && defaults.suggestions);
+        assert_eq!(
+            (defaults.history, defaults.history_max),
+            (HistoryMode::File, 1000)
+        );
+        assert!(serialize(&Settings::default()).contains(
+            "[editor]\nenabled = false\nhistory = \"file\"\nhistory_max = 1000\nsuggestions = true\n"
+        ));
+        let report = parse(
+            "[editor]\nenabled = true\nhistory = \"Memory\"\nhistory_max = 5\nsuggestions = false\n",
+        );
+        let editor = &report.settings.editor;
+        assert!(editor.enabled && !editor.suggestions);
+        assert_eq!(editor.history, HistoryMode::Memory);
+        assert_eq!(editor.history_max, EDITOR_HISTORY_RANGE.0, "clamped");
+        let again = parse(&serialize(&report.settings)).settings.editor;
+        assert_eq!(&again, editor);
+        // Invalid values: the defaults, one notice each.
+        let report = parse(
+            "[editor]\nenabled = 1\nhistory = \"disk\"\nhistory_max = \"many\"\nsuggestions = \"yes\"\n",
+        );
+        assert_eq!(report.settings.editor, EditorSettings::default());
+        assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
+        assert_eq!(parse("[editor]\nhistory = 3\n").notices.len(), 1);
+        // The modes are ordered: a stricter one is greater.
+        assert!(HistoryMode::File < HistoryMode::Memory && HistoryMode::Memory < HistoryMode::Off);
+        for mode in HistoryMode::ALL {
+            assert_eq!(HistoryMode::from_id(mode.id()), Some(mode));
+        }
+        let mut settings = Settings::default();
+        settings.editor.history_max = 1_000_000;
+        assert_eq!(
+            settings.clamped().editor.history_max,
+            EDITOR_HISTORY_RANGE.1
+        );
+    }
+
+    #[test]
     fn dropdown_settings_have_defaults_limits_and_round_trip() {
         let defaults = parse("").settings.dropdown;
         assert_eq!(defaults, Dropdown::default());
@@ -4076,6 +4404,75 @@ mod tests {
             "an invalid value keeps the default"
         );
         assert_eq!(report.notices.len(), 1);
+    }
+
+    #[test]
+    fn recording_auto_hosts_is_off_by_default_and_round_trips() {
+        assert_eq!(parse("").settings.recording.auto_hosts, "");
+        assert!(serialize(&Settings::default()).contains("auto_hosts = \"\"\n"));
+        let report = parse("[recording]\nauto_hosts = \"  *-live-*, db-? \"\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.recording.auto_hosts, "*-live-*, db-?");
+        let text = serialize(&report.settings);
+        assert_eq!(parse(&text).settings.recording.auto_hosts, "*-live-*, db-?");
+        // Not text, or too long: the default (off), with a notice.
+        let report = parse("[recording]\nauto_hosts = 3\n");
+        assert_eq!(report.settings.recording.auto_hosts, "");
+        assert!(report.notices[0].contains("recording.auto_hosts"));
+        let long = format!(
+            "[recording]\nauto_hosts = \"{}\"\n",
+            "x".repeat(MAX_TEXT_LEN + 1)
+        );
+        assert_eq!(parse(&long).settings.recording.auto_hosts, "");
+    }
+
+    #[test]
+    fn recording_redaction_defaults_round_trip_and_drop_what_cannot_be_used() {
+        let defaults = parse("").settings.recording;
+        assert_eq!(defaults.redact, [Category::Secret]);
+        assert!(defaults.redact_patterns.is_empty());
+        let text = serialize(&Settings::default());
+        assert!(text.contains("redact = [\n    \"secret\",\n]\n"), "{text}");
+        assert!(text.contains("redact_patterns = []\n"), "{text}");
+        // Order of the categories, repeats and unknown ids.
+        let report = parse(
+            "[recording]\nredact = [\"email\", \"ip\", \"x\", \"ip\"]\nredact_patterns = [\"ticket-[0-9]+\", \"\", \"a\\u0007b\"]\n",
+        );
+        assert_eq!(
+            report.settings.recording.redact,
+            [Category::Ip, Category::Email]
+        );
+        assert_eq!(report.settings.recording.redact_patterns, ["ticket-[0-9]+"]);
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        assert!(report.notices[0].contains("recording.redact"));
+        let again = parse(&serialize(&report.settings)).settings.recording;
+        assert_eq!(again, report.settings.recording);
+        // Nothing ticked is kept as such.
+        let none = parse("[recording]\nredact = []\n").settings.recording;
+        assert!(none.redact.is_empty());
+        assert!(parse(&serialize(&Settings {
+            recording: none,
+            ..Settings::default()
+        }))
+        .settings
+        .recording
+        .redact
+        .is_empty());
+        // Too many or too long patterns, and a value that is no list.
+        let many: Vec<String> = (0..MAX_REDACT_PATTERNS + 1)
+            .map(|i| format!("\"p{i}\""))
+            .collect();
+        let long = "x".repeat(crate::rules::MAX_PATTERN_CHARS + 1);
+        let report = parse(&format!(
+            "[recording]\nredact_patterns = [{}, \"{long}\"]\nredact = \"ip\"\n",
+            many.join(", ")
+        ));
+        assert_eq!(
+            report.settings.recording.redact_patterns.len(),
+            MAX_REDACT_PATTERNS
+        );
+        assert_eq!(report.settings.recording.redact, [Category::Secret]);
+        assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
     }
 
     #[test]
@@ -4398,6 +4795,73 @@ mod tests {
             parse(&text).settings.rules,
             crate::rules::RuleSet::default()
         );
+    }
+
+    #[test]
+    fn the_hidden_menu_entries_round_trip_and_bad_ids_are_left_out() {
+        let report = parse(include_str!("../fuzz/corpus/config/menu-seed"));
+        assert_eq!(
+            report.settings.menu.hidden,
+            ["copy", "block.run_again", "future.thing"],
+            "unknown but well-formed ids stay, duplicates go"
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("Bad Id"), "{:?}", report.notices);
+        let text = serialize(&report.settings);
+        assert!(text.contains("[menu]\nhidden = [\n"), "{text}");
+        assert_eq!(parse(&text).settings, report.settings);
+        assert!(parse(&text).notices.is_empty());
+        // Written also when empty, read back empty.
+        let empty = serialize(&Settings::default());
+        assert!(empty.contains("[menu]\nhidden = []\n"), "{empty}");
+        assert!(parse(&empty).settings.menu.hidden.is_empty());
+        // Not a list: the value of the base, with a notice.
+        let report = parse("[menu]\nhidden = \"copy\"\n");
+        assert!(report.settings.menu.hidden.is_empty());
+        assert_eq!(report.notices.len(), 1);
+        // At most 64.
+        let many: Vec<String> = (0..65).map(|n| format!("\"id{n}\"")).collect();
+        let report = parse(&format!("[menu]\nhidden = [{}]\n", many.join(", ")));
+        assert_eq!(report.settings.menu.hidden.len(), MAX_MENU_HIDDEN);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        let mut long = Settings::default();
+        long.menu.hidden = (0..70).map(|n| format!("id{n}")).collect();
+        assert_eq!(long.clamped().menu.hidden.len(), MAX_MENU_HIDDEN);
+        // Exported with the settings (no device key) and read over another base.
+        let mut settings = Settings::default();
+        settings.menu.hidden = vec!["split_below".into(), "block.copy_command".into()];
+        let portable = serialize_portable(&settings);
+        assert!(portable.contains("\"split_below\""), "{portable}");
+        assert_eq!(
+            parse_over(&portable, &Settings::default()).settings.menu,
+            settings.menu
+        );
+    }
+
+    #[test]
+    fn menu_ids_are_short_lowercase_words() {
+        for good in [
+            "copy",
+            "block.run_again",
+            "a",
+            "x9_.y",
+            "a".repeat(48).as_str(),
+        ] {
+            assert!(menu_id_ok(good), "{good}");
+        }
+        for bad in [
+            "",
+            "Copy",
+            "9copy",
+            "_copy",
+            ".copy",
+            "co py",
+            "copy-x",
+            "kopie\u{e4}",
+            "a".repeat(49).as_str(),
+        ] {
+            assert!(!menu_id_ok(bad), "{bad}");
+        }
     }
 
     #[test]

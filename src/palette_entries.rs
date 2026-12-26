@@ -39,7 +39,7 @@ pub enum Kind {
     Action,
     /// Start or stop a broadcast (the broadcast menu's choices).
     Broadcast,
-    /// Start or stop recording the output of the focused pane.
+    /// Start or stop the evidence log of the focused pane, or open the list of the logs.
     Recording,
     /// Open a new tab with a profile.
     Profile,
@@ -141,6 +141,8 @@ pub enum Command {
     TunnelStop(String),
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
+    /// The card "Evidence logs" (list, search, export).
+    EvidenceLogs,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -175,8 +177,12 @@ pub enum Command {
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
     Broadcast(crate::broadcast_menu::Choice),
+    /// Exclude the focused pane from the broadcast or include it again (as its context menu).
+    ToggleBroadcastPane,
     /// Start a broadcast over the open panes of the saved selection of this name.
     BroadcastSelection(String),
+    /// Forget the input history of the focused pane's host (see `editor/history.rs`).
+    ClearEditorHistory,
 }
 
 /// One line of the palette.
@@ -335,6 +341,8 @@ pub struct Snapshot<'a> {
     pub show_hidden_snippets: bool,
     /// "Copy as Markdown" is switched on (offered with a selection).
     pub copy_markdown: bool,
+    /// "Copy without prompts" is switched on ("Copy command and output" of a block).
+    pub copy_whole_block: bool,
     /// The focused pane has a failed command block to jump to.
     pub can_jump_failed: bool,
     /// Automatic rules are on (pausing them is offered).
@@ -360,6 +368,9 @@ pub struct Snapshot<'a> {
     pub broadcast_history: Vec<HistoryInfo>,
     /// The SSH tunnels (none while the policy allows none).
     pub tunnels: Vec<TunnelInfo>,
+    /// The focused pane's input editor has an input history for its host: how the host is
+    /// named ("This computer" for local panes).
+    pub editor_history: Option<String>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -436,6 +447,8 @@ pub struct BroadcastState {
     pub grouped: bool,
     /// Its broadcast has a comparison of outputs to show.
     pub result: bool,
+    /// The focused pane is a member of the broadcast: `Some(true)` while it is excluded.
+    pub focused_excluded: Option<bool>,
 }
 
 /// The visible tab as its palette entries need it.
@@ -498,6 +511,8 @@ pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
         Action::PrevBookmark | Action::NextBookmark => !snapshot.comfort.bookmarks.is_empty(),
         Action::ToggleBookmark => snapshot.comfort.scrollback,
         Action::PauseAutomatic => snapshot.automatic,
+        // The recording entry is the palette's way (it shows the shortcut).
+        Action::ToggleEvidenceLog => false,
         _ => true,
     }
 }
@@ -513,6 +528,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     scrollback(snapshot, &mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
+    evidence_logs(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
@@ -521,6 +537,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     tabs(snapshot, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
+    editor_history(snapshot, &mut entries);
     settings_pages(&mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
@@ -582,9 +599,21 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             true,
         ),
         (
+            "copy_block",
+            "Command block: copy command and output",
+            BlockOp::CopyBlock,
+            snapshot.copy_whole_block,
+        ),
+        (
             "copy_markdown",
             "Command block: copy as Markdown",
             BlockOp::CopyMarkdown,
+            true,
+        ),
+        (
+            "copy_evidence",
+            "Command block: copy as evidence",
+            BlockOp::CopyEvidence,
             true,
         ),
         (
@@ -754,23 +783,40 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "Record output" or "Stop recording", depending on the focused pane.
+/// "Start evidence log" or "Stop evidence log", depending on the focused pane, with the
+/// shortcut of `Action::ToggleEvidenceLog`.
 fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let Some(active) = snapshot.recording else {
         return;
     };
     let english = if active {
-        "Stop recording"
+        "Stop evidence log"
     } else {
-        "Record output"
+        "Start evidence log"
     };
-    out.push(bilingual_entry(
+    let mut entry = bilingual_entry(
         "recording:toggle".to_owned(),
         Kind::Recording,
         english,
         None,
         None,
         Command::ToggleRecording,
+    );
+    entry.shortcut = Some(snapshot.keymap.shortcut_label(Action::ToggleEvidenceLog))
+        .filter(|key| !key.is_empty());
+    out.push(entry);
+}
+
+/// "Evidence logs…": the list of the logs, always (the files are the user's own, also when the
+/// system policy allows no new ones).
+fn evidence_logs(out: &mut Vec<PaletteEntry>) {
+    out.push(bilingual_entry(
+        "recording:logs".to_owned(),
+        Kind::Recording,
+        "Evidence logs…",
+        None,
+        None,
+        Command::EvidenceLogs,
     ));
 }
 
@@ -821,6 +867,22 @@ fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             None,
             None,
             Command::Broadcast(choice),
+        ));
+    }
+    // The focused pane's entry of its context menu.
+    if let Some(excluded) = state.focused_excluded {
+        let english = if excluded {
+            "Include this pane in broadcast"
+        } else {
+            "Exclude this pane from broadcast"
+        };
+        out.push(bilingual_entry(
+            "broadcast:pane".to_owned(),
+            Kind::Broadcast,
+            english,
+            None,
+            None,
+            Command::ToggleBroadcastPane,
         ));
     }
     for selection in &snapshot.saved_selections {
@@ -1322,6 +1384,21 @@ fn bookmarks(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     ));
 }
 
+/// "Delete the input history of this host" while the focused pane's host has one.
+fn editor_history(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(host) = &snapshot.editor_history else {
+        return;
+    };
+    out.push(bilingual_entry(
+        "editor:clear-history".to_owned(),
+        Kind::Action,
+        "Delete the input history of this host",
+        None,
+        Some(plain(host)),
+        Command::ClearEditorHistory,
+    ));
+}
+
 impl PaletteEntry {
     /// Texts besides the title that find this entry: the title in the other
     /// language, the hint and the kind's tag (in both languages); in the shortcut
@@ -1421,6 +1498,7 @@ mod tests {
             show_hidden_snippets: false,
             plugin_commands: Vec::new(),
             copy_markdown: false,
+            copy_whole_block: false,
             can_jump_failed: true,
             automatic: true,
             block: None,
@@ -1436,6 +1514,7 @@ mod tests {
             saved_selections: Vec::new(),
             broadcast_history: Vec::new(),
             tunnels: Vec::new(),
+            editor_history: None,
         }
     }
 
@@ -1550,6 +1629,7 @@ mod tests {
                 "block:copy_output",
                 "block:copy_command",
                 "block:copy_markdown",
+                "block:copy_evidence",
                 "block:save_output",
                 "block:select_output",
                 "block:create_rule"
@@ -1598,6 +1678,7 @@ mod tests {
                     | Action::CommandPalette
                     | Action::OpenSnippets
                     | Action::ContextMenu
+                    | Action::ToggleEvidenceLog
             );
             assert_eq!(offered, expected, "{action:?}");
         }
@@ -1606,7 +1687,7 @@ mod tests {
             .iter()
             .filter(|entry| matches!(entry.command, Command::Action(_)))
             .count();
-        assert_eq!(actions, Action::ALL.len() - 7);
+        assert_eq!(actions, Action::ALL.len() - 8);
     }
 
     #[test]
@@ -1686,10 +1767,10 @@ mod tests {
             shortcut(&entries, Action::NewTab).as_deref(),
             Some("Ctrl+Alt+N")
         );
-        // Entries of other kinds have no shortcut.
+        // Entries of other kinds have no shortcut (but the evidence log's start and stop).
         assert!(entries
             .iter()
-            .filter(|entry| entry.kind != Kind::Action)
+            .filter(|entry| !matches!(entry.kind, Kind::Action | Kind::Recording))
             .all(|entry| entry.shortcut.is_none()));
     }
 
@@ -1744,6 +1825,26 @@ mod tests {
             ("DNS live (1/2)", Some("DNS live"))
         );
         assert_eq!(tabs[1].command, Command::SwitchTab(9));
+    }
+
+    #[test]
+    fn the_input_history_of_the_host_can_be_deleted_while_it_has_commands() {
+        let keymap = Keymap::default();
+        let find = |entries: &[PaletteEntry]| {
+            entries
+                .iter()
+                .find(|entry| entry.command == Command::ClearEditorHistory)
+                .cloned()
+        };
+        assert_eq!(find(&build(&snapshot(&keymap))), None);
+        let entries = build(&Snapshot {
+            editor_history: Some("web01".to_owned()),
+            ..snapshot(&keymap)
+        });
+        let entry = find(&entries).expect("offered");
+        assert_eq!(entry.title, "Delete the input history of this host");
+        assert_eq!(entry.hint.as_deref(), Some("web01"));
+        assert_eq!(entry.id, "editor:clear-history");
     }
 
     #[test]
@@ -1823,6 +1924,7 @@ mod tests {
                     on,
                     grouped,
                     result: false,
+                    focused_excluded: None,
                 },
                 ..snapshot(&keymap)
             })
@@ -1880,6 +1982,7 @@ mod tests {
                 on: true,
                 grouped: false,
                 result: true,
+                focused_excluded: None,
             },
             ..snapshot(&keymap)
         });
@@ -1947,19 +2050,28 @@ mod tests {
         );
         assert_eq!(
             (start[0].title.as_str(), start[0].alt_title.as_deref()),
-            ("Record output", Some("Ausgabe aufzeichnen"))
+            ("Start evidence log", Some("Nachweis-Protokoll starten"))
         );
         let stop = find(Some(true));
         assert_eq!(stop.len(), 1);
         assert_eq!(
             (stop[0].title.as_str(), stop[0].alt_title.as_deref()),
-            ("Stop recording", Some("Aufzeichnung beenden"))
+            ("Stop evidence log", Some("Nachweis-Protokoll beenden"))
         );
         assert_eq!(start[0].id, stop[0].id, "one id for the recent list");
-        // A pane that cannot be recorded (no process) offers nothing.
+        // A pane that cannot be recorded (no process, or the policy is against it) offers nothing.
         assert!(find(None).is_empty());
-        // It is not an action of the keymap: no shortcut, no duplicate in the action list.
-        assert!(start[0].shortcut.is_none());
+        // It shows the shortcut; the action itself is not listed a second time.
+        let shortcut = keymap.shortcut_label(Action::ToggleEvidenceLog);
+        assert!(
+            shortcut.contains("Alt") && shortcut.ends_with('L'),
+            "{shortcut}"
+        );
+        assert_eq!(start[0].shortcut.as_deref(), Some(shortcut.as_str()));
+        let all = build(&snapshot(&keymap));
+        assert!(!all
+            .iter()
+            .any(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog)));
     }
 
     fn scoped(name: &str, misses: &[&str], panes: usize) -> SnippetInfo {
@@ -2461,5 +2573,108 @@ mod tests {
         assert_eq!(entry.title, "Neuer Tab: Standard");
         assert_eq!(entry.alt_title.as_deref(), Some("New tab: Default"));
         assert_eq!(entry.hint.as_deref(), Some("Standardprofil"));
+    }
+
+    /// A snapshot where everything the context menus can offer is there.
+    fn everything_on(keymap: &Keymap) -> Snapshot<'_> {
+        Snapshot {
+            has_selection: true,
+            copy_markdown: true,
+            copy_whole_block: true,
+            block: Some(true),
+            recording: Some(false),
+            broadcast: BroadcastState {
+                on: true,
+                focused_excluded: Some(false),
+                ..BroadcastState::default()
+            },
+            tunnels: vec![TunnelInfo {
+                name: "db".into(),
+                summary: "Local (-L)".into(),
+                shown: crate::tunnel_list::Shown::Stopped,
+                allowed: true,
+            }],
+            plugin_commands: vec![PluginCommandInfo {
+                plugin: "demo".into(),
+                plugin_title: "Demo".into(),
+                id: "go".into(),
+                title: "Go".into(),
+                powerful: Powerful::No,
+            }],
+            ..snapshot(keymap)
+        }
+    }
+
+    #[test]
+    fn every_context_menu_entry_stays_reachable_when_hidden() {
+        use crate::menu::{Elsewhere, ENTRIES};
+        let keymap = Keymap::default();
+        let snapshot = everything_on(&keymap);
+        assert!(snapshot.comfort.scrollback && snapshot.comfort.viewer.is_some());
+        let ids: Vec<String> = build(&snapshot).into_iter().map(|entry| entry.id).collect();
+        for entry in ENTRIES.iter().filter(|entry| entry.hideable) {
+            match entry.elsewhere {
+                Elsewhere::Shortcut(action) => {
+                    assert!(Action::ALL.contains(&action), "{}", entry.id);
+                    assert!(
+                        !keymap.shortcut_label(action).is_empty(),
+                        "{} has a shortcut",
+                        entry.id
+                    );
+                }
+                Elsewhere::Palette(id) if id.ends_with(':') => {
+                    assert!(
+                        ids.iter().any(|found| found.starts_with(id)),
+                        "{}: {id} in {ids:?}",
+                        entry.id
+                    );
+                }
+                Elsewhere::Palette(id) => {
+                    assert!(
+                        ids.iter().any(|found| found == id),
+                        "{}: {id} in {ids:?}",
+                        entry.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_block_and_broadcast_gaps_of_the_menu_are_in_the_palette() {
+        use crate::menu::BlockOp;
+        let keymap = Keymap::default();
+        let find = |snapshot: &Snapshot<'_>, id: &str| {
+            build(snapshot).into_iter().find(|entry| entry.id == id)
+        };
+        // "Copy command and output" only with "Copy without prompts".
+        let mut state = snapshot(&keymap);
+        state.block = Some(false);
+        assert!(find(&state, "block:copy_block").is_none());
+        state.copy_whole_block = true;
+        let entry = find(&state, "block:copy_block").expect("offered");
+        assert_eq!(entry.command, Command::Block(BlockOp::CopyBlock));
+        assert_eq!(entry.title, "Command block: copy command and output");
+        // The focused pane's broadcast entry flips, and is there only for a member.
+        assert!(find(&state, "broadcast:pane").is_none());
+        state.broadcast = BroadcastState {
+            on: true,
+            focused_excluded: Some(false),
+            ..BroadcastState::default()
+        };
+        let exclude = find(&state, "broadcast:pane").expect("a member");
+        assert_eq!(exclude.title, "Exclude this pane from broadcast");
+        assert_eq!(exclude.command, Command::ToggleBroadcastPane);
+        assert_eq!(exclude.kind, Kind::Broadcast);
+        state.broadcast.focused_excluded = Some(true);
+        let include = find(&state, "broadcast:pane").expect("excluded");
+        assert_eq!(include.title, "Include this pane in broadcast");
+        for text in [
+            "Command block: copy command and output",
+            "Exclude this pane from broadcast",
+            "Include this pane in broadcast",
+        ] {
+            assert_ne!(tr_in(i18n::Lang::De, text), text);
+        }
     }
 }

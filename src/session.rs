@@ -267,6 +267,17 @@ impl EventListener for Listener {
 const DA1: &str = "\x1b[?6c";
 const DA1_SIXEL: &str = "\x1b[?6;4c";
 
+/// One look at the screen for the input editor (see `Session::editor_look`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditorLook {
+    /// A full-screen program has the screen (the alternate screen is on).
+    pub full_screen: bool,
+    /// The marked prompt that waits for a command, if one does (never in full-screen mode).
+    pub marked: Option<BlockId>,
+    /// The text of the cursor's row up to the cursor, without blanks at either end.
+    pub cursor_row: String,
+}
+
 /// Size of the grid in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridSize {
@@ -565,12 +576,12 @@ impl Session {
         self.recording.is_some()
     }
 
-    /// Starts recording the output into `out`, beginning with `header`. Fails for an idle
-    /// session or while a recording exists.
+    /// Starts the evidence log of this session's output into `out`, beginning with `header`
+    /// (see `evidence::format`). Fails for an idle session or while a recording exists.
     pub fn start_recording(
         &mut self,
         out: Box<dyn recorder::Output>,
-        header: String,
+        header: crate::evidence::format::Header,
     ) -> io::Result<()> {
         if self.io.is_none() || self.recording.is_some() {
             return Err(io::Error::other("cannot record"));
@@ -583,6 +594,13 @@ impl Session {
             alt_screen,
         )?);
         Ok(())
+    }
+
+    /// Tells a running recording who and where the pane is now (renamed, connected).
+    pub fn recording_context(&self, context: crate::evidence::Context) {
+        if self.recording.is_some() {
+            self.recorder_slot.context(context);
+        }
     }
 
     /// The output capture of the broadcast comparison (see `capture.rs`).
@@ -723,6 +741,31 @@ impl Session {
         self.with_main_blocks(|term, blocks| blocks.open_prompt(term).is_some())
     }
 
+    /// What the input editor's gate reads from the screen (see `editor_app.rs`), in one look and
+    /// without waiting for the PTY thread: `None` while it holds the terminal.
+    pub fn editor_look(&self) -> Option<EditorLook> {
+        let term = self.term.try_lock_unfair()?;
+        let full_screen = term.mode().contains(TermMode::ALT_SCREEN);
+        let marked = if full_screen {
+            None
+        } else {
+            blocks::lock(&self.blocks)
+                .open_prompt(&term)
+                .map(|open| open.id)
+        };
+        let grid = term.grid();
+        let point = grid.cursor.point;
+        let columns = point.column.0.min(grid.columns());
+        let cursor_row = row_text(&grid[point.line], columns, false)
+            .trim()
+            .to_owned();
+        Some(EditorLook {
+            full_screen,
+            marked,
+            cursor_row,
+        })
+    }
+
     /// The block of the marked prompt that waits for a command, if one does.
     pub fn open_prompt_block(&self) -> Option<BlockId> {
         self.with_main_blocks(|term, blocks| blocks.open_prompt(term).map(|open| open.id))
@@ -738,6 +781,27 @@ impl Session {
     pub fn block_typed(&self, id: BlockId) -> Option<blocks::Typed> {
         let term = self.term.lock();
         blocks::lock(&self.blocks).typed(&term, id)
+    }
+
+    /// The text of a block's own prompt, while it is in the grid (see `Blocks::prompt_text`).
+    pub fn block_prompt(&self, id: BlockId) -> Option<String> {
+        let term = self.term.lock();
+        blocks::lock(&self.blocks).prompt_text(&term, id)
+    }
+
+    /// When a block's command started (wall clock), how long it ran and its exit code, as far
+    /// as they are known.
+    pub fn block_facts(
+        &self,
+        id: BlockId,
+    ) -> Option<(
+        Option<std::time::SystemTime>,
+        Option<std::time::Duration>,
+        Option<i32>,
+    )> {
+        let blocks = blocks::lock(&self.blocks);
+        let block = blocks.get(id)?;
+        Some((block.started_wall, block.duration(), block.exit))
     }
 
     /// Whether a finished block has output that is still in the grid (its output entries).

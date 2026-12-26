@@ -24,10 +24,11 @@ use crate::rules::{
     MAX_ALLOW, MAX_RULES,
 };
 use crate::settings_pages::{
-    button_of, card_row, choice_pick, confirm_row, error_hint, field, locked_switch, muted,
-    note_hint, page, policy_hint, section, segmented_of, setting, switch_with, text_area,
+    advanced, button_of, card_row, choice_pick, confirm_row, error_hint, field, locked_switch,
+    muted, note_hint, page, policy_hint, row_label, section, segmented_of, setting, switch_with,
+    text_area,
 };
-use crate::settings_ui::Message;
+use crate::settings_ui::{Category, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
 const FIELD_WIDTH: f32 = 260.0;
@@ -253,6 +254,26 @@ impl State {
         self.allow_error = None;
         self.allow_saved = false;
         self.note = None;
+    }
+
+    /// A search hit elsewhere on the page: an unchanged rule editor closes so the page shows;
+    /// one with changes stays (they are never dropped), saying why the hit is not shown.
+    pub fn leave_unchanged_editor(&mut self, settings: &Settings) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let unchanged = editor.suggestion.is_none()
+            && match &editor.original {
+                Some((index, name)) => at(&settings.rules.list, *index, name)
+                    .is_some_and(|spec| Form::from_spec(spec) == editor.form),
+                None => editor.form == Form::default(),
+            };
+        if unchanged {
+            self.editor = None;
+        } else if let Some(editor) = &mut self.editor {
+            editor.error =
+                Some(tr("Save or cancel the rule first to see the rest of the page.").to_owned());
+        }
     }
 
     /// The rules file was read again: the allow list box shows the list as it is now.
@@ -656,7 +677,8 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
         sections.push(suggestions_view(state, settings));
     }
     sections.push(rules_view(state, settings));
-    sections.push(log_view(state));
+    // The log is for diagnostics; it is no setting, so nothing counts as changed.
+    sections.push(advanced(Category::Rules, 0, || vec![log_view(state)]));
     page(sections)
 }
 
@@ -750,7 +772,7 @@ fn automatic_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
     }
     let mut allow = column![
         column![
-            text(tr("Allow list")).size(dim::font_ui()),
+            row_label(tr("Allow list")),
             muted(tr("Exact commands, one per line. A rule runs a command without asking only if it is written here word for word. No placeholders.").to_owned()),
         ]
         .spacing(dim::space_xxs()),
@@ -790,7 +812,7 @@ fn rules_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Messa
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
     if list.is_empty() {
         rows.push(muted(
-            tr("No rules yet. “New rule” adds one, or choose “Create rule from this block” in the menu of a command block.").to_owned(),
+            tr("No rules yet. “New rule” adds one, or “Command block: create rule” in the command palette starts one from a command block.").to_owned(),
         ));
     }
     for (index, spec) in list.iter().enumerate() {
@@ -1384,7 +1406,7 @@ fn dry_view<'a>(state: &'a State, editor: &'a Editor) -> Element<'a, Message> {
         }
         _ => {
             content = content.push(muted(
-                tr("No command block to test against. Select a finished command in a pane first, or choose “Create rule from this block” in its menu.").to_owned(),
+                tr("No command block to test against. Select a finished command in a pane first, or use “Command block: create rule” in the command palette.").to_owned(),
             ));
         }
     }
@@ -1776,25 +1798,25 @@ mod tests {
                 "{:?}",
                 dry.notes
             );
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         }
         // An edit after the dry run marks it as old.
         state.update(Msg::Command("systemctl restart nginx".into()), &settings);
         assert!(state.editor.as_ref().unwrap().dry_stale);
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         // The switch "May run without asking" in each of its states.
         state.update(Msg::AllowAutomatic(true), &settings);
         assert!(state.editor.as_ref().unwrap().form.automatic);
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         settings.rules.automatic.enabled = true;
         settings.rules.automatic.allow.clear();
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         state.data.automatic_locked = true;
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         state.data.automatic_locked = false;
         state.update(Msg::Command("echo {{g1}}".into()), &settings);
         assert!(!state.editor.as_ref().unwrap().form.automatic_possible());
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
     }
 
     #[test]
@@ -1836,7 +1858,7 @@ mod tests {
         state.open(&settings);
         assert_eq!(state.update(Msg::New, &settings), None);
         assert!(state.editor.is_none());
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
     }
 
     #[test]
@@ -1886,7 +1908,7 @@ mod tests {
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
             let mut state = State::default();
-            let _ = view(&state, &Settings::default());
+            crate::settings_pages::with_all_open(|| drop(view(&state, &Settings::default())));
             state.open(&settings);
             state.data.paused = true;
             state.data.log = vec!["2026-12-25 08:00:00 · One · #1 · - · Notice · shown".into()];
@@ -1894,21 +1916,21 @@ mod tests {
             state.confirm_automatic = true;
             state.confirm_clear = true;
             state.allow_error = Some("x".into());
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
             state.update(Msg::Delete(0, "One".into()), &settings);
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
             state.update(Msg::Edit(2, "From plugin".into()), &settings);
             for trigger in TriggerKind::ALL {
                 for action in ActionKind::ALL {
                     state.update(Msg::Trigger(*trigger), &settings);
                     state.update(Msg::Action(*action), &settings);
-                    let _ = view(&state, &settings);
+                    crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 }
             }
             state.update(Msg::Command("df -h".into()), &settings);
             state.update(Msg::AllowAutomatic(true), &settings);
             state.update(Msg::DryRun, &settings);
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
             state.set_block(Some(BlockInfo {
                 command: "df".into(),
                 output: Some("error".into()),
@@ -1925,15 +1947,15 @@ mod tests {
             state.update(Msg::Regex(true), &settings);
             state.update(Msg::DryRun, &settings);
             state.update(Msg::Pattern("err".into()), &settings);
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
             // Suggestions of plugins: the list and a review.
             state.update(Msg::Cancel, &settings);
             state.data.plugin_rules_locked = false;
             state.data.suggestions = vec![offered("disk")];
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
             state.update(Msg::Review("tips".into(), "disk".into()), &settings);
             state.update(Msg::Action(ActionKind::Run), &settings);
-            let _ = view(&state, &settings);
+            crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }

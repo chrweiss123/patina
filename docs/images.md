@@ -26,4 +26,4 @@ image's last row at its first column.
 Limits: images up to 4096 × 4096 pixels (16 MP, sides up to 10 000 px), 64 MiB
 of data per transfer, 128 MiB of images per pane and 320 MiB in total (the
 oldest images go first). Images are not kept in the session or in
-recordings.
+evidence logs.

@@ -21,11 +21,13 @@ for writing plugins.
 - [Command palette](command-palette.md)
 - [Profiles](profiles.md)
 - [Snippets](snippets.md)
-- [Recording output](recording.md), bookmarks and the scrollback
+- [Evidence log](evidence-log.md): commands and output with UTC times, search, export with redaction
+- [Bookmarks and the scrollback](recording.md#bookmarks-and-the-scrollback) (and what became of "Record output")
 
 ## Commands and the shell
 
 - [Command blocks](command-blocks.md), shell integration
+- [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
 - [user@host in the prompt](user-host.md)
 - [Rules](rules.md)

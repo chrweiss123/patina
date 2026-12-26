@@ -33,6 +33,8 @@ pub(crate) enum Modal {
     Failures,
     /// The list of SSH tunnels.
     Tunnels,
+    /// The card "Evidence logs".
+    EvidenceLogs,
     /// The "Open hosts" dialog.
     HostDialog,
     /// The snippet card (placeholders).
@@ -55,7 +57,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 18] = [
+    pub(crate) const KEY_ORDER: [Modal; 19] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -65,6 +67,7 @@ impl Modal {
         Modal::WhatsNew,
         Modal::Failures,
         Modal::Tunnels,
+        Modal::EvidenceLogs,
         Modal::HostDialog,
         Modal::SnippetCard,
         Modal::BroadcastCard,
@@ -78,7 +81,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 18] = [
+    pub(crate) const FIELD_ORDER: [Modal; 19] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -88,6 +91,7 @@ impl Modal {
         Modal::WhatsNew,
         Modal::Failures,
         Modal::Tunnels,
+        Modal::EvidenceLogs,
         Modal::HostDialog,
         Modal::SnippetCard,
         Modal::BroadcastCard,
@@ -131,6 +135,7 @@ impl Modal {
             Modal::WhatsNew => anim::Key::WhatsNew,
             Modal::Failures => anim::Key::Failures,
             Modal::Tunnels => anim::Key::Tunnels,
+            Modal::EvidenceLogs => anim::Key::EvidenceLogs,
             Modal::HostDialog => anim::Key::HostDialog,
             Modal::SnippetCard => anim::Key::SnippetCard,
             Modal::BroadcastCard => anim::Key::BroadcastCard,
@@ -158,6 +163,7 @@ impl App {
             Modal::WhatsNew => w.whats_new.is_some(),
             Modal::Failures => w.failures.is_some(),
             Modal::Tunnels => w.tunnel_list.is_some(),
+            Modal::EvidenceLogs => w.evidence_logs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
             Modal::BroadcastCard => w.broadcast_card.is_some(),
@@ -206,8 +212,15 @@ impl App {
             // Input of the dialog's own fields (including the Escape that only leaves a
             // field); nothing for the terminal behind it.
             Modal::Settings if captured => {
+                if crate::settings_ui::State::is_search_chord(key, modifiers) {
+                    return self.focus_settings_search();
+                }
                 if let (true, Some(dialog)) = (escape, &mut self.settings_dialog) {
-                    dialog.leave_field();
+                    if dialog.escape_in_field() {
+                        return iced::widget::operation::focus(iced::widget::Id::from(
+                            crate::settings_ui::SEARCH_FIELD,
+                        ));
+                    }
                 }
                 Task::none()
             }
@@ -220,6 +233,16 @@ impl App {
             Modal::WhatsNew => self.whats_new_key(key, modifiers),
             Modal::Failures => self.failures_key(key, modifiers),
             Modal::Tunnels => self.tunnel_list_key(key, modifiers),
+            // Its fields take the keys; Escape (which a text field captures) still goes back
+            // or closes it.
+            Modal::EvidenceLogs if captured => {
+                if escape {
+                    self.evidence_logs_key(key, modifiers)
+                } else {
+                    Task::none()
+                }
+            }
+            Modal::EvidenceLogs => self.evidence_logs_key(key, modifiers),
             // Its fields take the keys; Escape (which a text field captures) still cancels.
             Modal::HostDialog if captured => {
                 if escape {
@@ -296,5 +319,40 @@ mod tests {
             .filter(|m| m.anim_key().is_none())
             .collect();
         assert_eq!(unanimated, [Modal::ClickMode]);
+    }
+
+    #[test]
+    fn escape_in_the_settings_search_with_text_keeps_the_field() {
+        use iced::keyboard::{key::Named, Key, Modifiers};
+        let shell =
+            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = crate::App::with_shell(Some(shell)).0;
+        app.open_settings();
+        let settings = app.settings.clone();
+        let keymap = app.keymap.clone();
+        if let Some(dialog) = &app.settings_dialog {
+            dialog.rebuild(&settings, &keymap);
+        }
+        let _ = app.focus_settings_search();
+        if let Some(dialog) = &mut app.settings_dialog {
+            let _ = dialog.update(
+                crate::settings_ui::Message::SearchInput("jump".into()),
+                &settings,
+                &keymap,
+            );
+        }
+        let escape = Key::Named(Named::Escape);
+        // The text field took Escape (and dropped its focus): the search empties, and the
+        // field gets its keyboard focus back.
+        let task = app.modal_key(Modal::Settings, &escape, Modifiers::empty(), None, true);
+        assert!(task.units() > 0);
+        let dialog = app.settings_dialog.as_ref().expect("still open");
+        assert!(dialog.search.is_empty());
+        assert!(dialog.focus.in_text());
+        assert!(app.settings_dialog.is_some());
+        // The next Escape leaves the field (the dialog stays open).
+        let task = app.modal_key(Modal::Settings, &escape, Modifiers::empty(), None, true);
+        assert_eq!(task.units(), 0);
+        assert!(app.settings_dialog.is_some());
     }
 }

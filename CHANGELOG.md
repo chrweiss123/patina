@@ -8,6 +8,57 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [0.13.0] - 2026-12-26
+
+### Highlights
+
+- Evidence log per pane (**Ctrl+Shift+Alt+L**): the commands with exit code and duration, their output and the host, every line with its time in UTC – never your keystrokes. It takes the place of "Record output".
+- Search your evidence logs by text, host and period, and export a whole log or chosen commands as Markdown or text, with IP addresses, host and user names, tokens and passwords redacted.
+- Input editor (**Ctrl+Shift+J**, off by default): a text field for the command line with mouse, selection, several lines, shell colours, suggestions and a history per host.
+- The input editor steps aside for full-screen programs and password prompts, and what it sends goes through the same checks as typed keys.
+- A tidier context menu: entries for things you have not set up are left out, and you can hide any entry you never use.
+- Settings: a search field (**Ctrl+F** while the settings are open) finds every option, and rarely needed options wait in a closed "Advanced" block.
+- The system policy can switch evidence logs off and keep the input history off the disk.
+
+### Added
+
+- Evidence log: "Start evidence log" in the pane's context menu, **Ctrl+Shift+Alt+L** (`toggle_evidence_log`) or the command palette; a REC pill on the pane stops it. With the shell integration each command is taken from the screen with its exit code and duration; without it every output line is kept and `user@host` prompts update the host and user. Full-screen programs leave one note; the input after a password prompt that a remote host echoes is left out, with a note.
+- The log format "Patina evidence log 1": plain text, one record per line with a UTC timestamp in milliseconds (`$` command, `|` output, `=` exit code and duration, `@` host, user and pane changes, `!` notes), files of mode 600 in the private log folder. See `docs/evidence-log.md`.
+- Start automatically for hosts (Settings → Terminal → Evidence log, `[recording] auto_hosts`): host patterns as for live hosts; once per session, and not again after you stopped it. Off by default.
+- "Evidence logs…" (command palette, or "Show evidence logs…" in Settings → Terminal): the logs in the folder, newest first, with search by text and host and a period (24 hours, 7 or 30 days, or days in UTC). Open shows a log in a new pane (`$EDITOR` or `less`) from a temporary copy.
+- Export of a log or of chosen commands: Markdown (a header with host, user, pane, UTC period and Patina version; one heading and code block per command) or text, optionally with the time on every line, with a preview; to the clipboard (up to 10 MB) or to a new file (mode 600) in the log folder. The header names only the hosts and users of the chosen commands.
+- Redaction for exports: IP addresses, host names, user names, tokens and passwords (assignments such as `DB_PASSWORD=` or `"password": "…"`, `--token` and `--secret`, `sshpass -p`, `curl -u user:pass`, `Authorization`/`Bearer`, passwords in URLs, typical API tokens, password hashes, private key blocks), e-mail addresses and own regular expressions (at most 16), replaced by numbered placeholders such as `[HOST-1]` or `[SECRET]`. What is ticked by default: Settings → Terminal → Evidence log (`[recording] redact`, `redact_patterns`; tokens and passwords by default).
+- "Copy block as evidence" in the command block menu and the palette: the command and its output as Markdown with a short header naming the host and user of the block's own prompt, redacted with the default choice.
+- Input editor per pane: **Ctrl+Shift+J** (`toggle_editor`), "Turn on the input editor" in the pane's context menu or "Toggle input editor" in the command palette; for new panes Settings → Terminal → Input editor (`[editor] enabled`). Not in the consoles of SSH tunnels.
+- The field takes the keys only at a recognised prompt (shell integration or a `user@host` prompt). It waits, with a note, while a full-screen program runs, at a password prompt, while the shell's line already holds text, and after Esc (normal input until the next prompt).
+- Keys in the field: Enter sends, Shift+Enter adds a line, Tab takes a suggestion (or hands the line to the shell's completion), Up and Down go through the host's history, Ctrl+R lists history and snippets, Esc gives the keys back to the terminal; Ctrl+C clears the field, Ctrl+D on an empty field goes to the shell. The shortcut overview lists them as fixed keys.
+- Suggestions: the newest matching command of the host (or a snippet that fits the pane) grey after the cursor; Ctrl+R opens a list matched loosely as you type. A snippet picked there only fills the field (Settings → Terminal: "Show suggestions while typing", `[editor] suggestions`).
+- Input history per host (`input-history.json` in the state folder, at most 1000 commands per host by default, 10 to 10000): kept on disk, for this session only or off (`[editor] history`, `history_max`). Delete one host's history or all of it in the settings, or the focused host's from the palette.
+- Shell colours in the field (commands, options, strings, variables, operators, comments), the bracket or quote pairing with the one at the cursor in bold, and a mark and pill for an unclosed quote or bracket. On a live host a red pill says before Enter that the text matches a dangerous command; the confirmation itself still comes at Enter.
+- Context menu: any entry but "Settings" can be hidden in Settings → Extras → Context menu (`[menu] hidden`); a hidden action stays in the command palette and on its shortcut. "Show all again" brings every entry back. "Plugin commands…" appears while a plugin offers commands.
+- Command palette: "Exclude from or include in broadcast" for the focused pane and "Copy command and output" for a command block, so every menu action is also in the palette.
+- Settings search: a field at the top of the sidebar (**Ctrl+F** while the settings are open) finds options by their English or German label and a few extra words; a hit opens its page, opens the "Advanced" block if needed and highlights the row. Only Patina's own texts are searched.
+- System policy: `[recording] enabled = false` switches evidence logs off (no start by hand or automatically; logs written before stay readable), and `[input_editor] history = "file" | "memory" | "off"` limits the input history. Settings → Policy and `patina --check-policy` show them.
+- Export and import carry the evidence log and input editor settings; the preview marks the hosts for automatic logs, the redaction choice and patterns and the input history setting "Check".
+- Documentation: `docs/evidence-log.md` and `docs/input-editor.md`, and the pages on settings, the configuration file, the context menu, shortcuts and the system policy cover the new parts.
+- CI: fuzz targets `evidence_log` (log files, the framer, the export), `redact` and `editor_input` (submit text, history file, colours, suggestions, key mapping).
+
+### Changed
+
+- "Record output" is now the evidence log: the files have a timestamp on every line and record commands, exit codes and the host. Logs of earlier versions stay in the folder and can still be listed, read and exported ("Older format"); Export → Text without "Time on every line" gives a plain transcript.
+- Keyboard shortcuts: **Ctrl+Shift+Alt+L** is the default of the new `toggle_evidence_log` and **Ctrl+Shift+J** of the new `toggle_editor`. A configuration that gives either to another action keeps it.
+- Context menu: entries for things not set up are left out: "Snippets…" without snippets, "SSH tunnels…" without tunnels, "Create rule from this block" without rules (as before for broadcast and the copy extras).
+- Settings: rarely needed options moved into a closed "Advanced" block at the end of their page (closed at every opening; its header shows how many differ from the default), among them the evidence log's folder and "Delete evidence logs after". Rows the system policy holds and security-relevant options always stay visible.
+- Settings → Rules: the hints of an empty rule list and of the dry run point to "Command block: create rule" in the command palette, since the block menu leaves that entry out while there is no rule.
+
+### Security
+
+- Evidence logs never hold keystrokes. They are fed only by the pane's output and the shell-integration marks, and the command text comes from the screen, never from typed keys, pastes, snippets, the broadcast input or the input editor. `patina.log` never gets log paths, hosts or content.
+- Logs, exports and the viewer's temporary copy have mode 600, are opened without following links and never overwrite a file; reading is bounded (64 MiB per log, 1 GB per search). Redaction works on the export only, with the rules' linear regular expression engine; the log file is never changed after it was written.
+- The input editor sends nothing without Enter and never takes the keys in full-screen programs or at password prompts; its text takes the path of typed input (live host confirmation checked with the editor's own text, the question before text reaches several panes, paste cleaning into the field), and control characters never reach a pane.
+- The input history is a file of mode 600 in a folder of mode 700 (at most 2 MiB, read without following links) and is not part of an export. Input at password prompts, commands with a line starting with a space and commands with control characters are never kept.
+- The strictest settings of the system policy (a file that cannot be read) now also mean no input history and no evidence logs.
+
 ## [0.12.0] - 2026-12-25
 
 ### Highlights

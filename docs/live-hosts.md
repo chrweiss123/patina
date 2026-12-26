@@ -29,6 +29,8 @@ a line joined with `;`, `&&`, `|` and so on is checked.
 - Typing: the Enter key is held back. Cancel drops just that key, so the
   command stays unsent on the shell's line (edit it, or clear it with Ctrl+C).
 - Input line: Cancel keeps the text in the input line.
+- [Input editor](input-editor.md): the text is checked before it is sent, and
+  a red pill says so while you type. Cancel keeps the text in the field.
 - Paste: a paste with a line break whose lines contain a dangerous command
   asks too. Into several panes, the same dialog also says "Paste 3 lines into
   4 panes?"; there is only one question. Text after the last line break is

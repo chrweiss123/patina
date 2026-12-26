@@ -1,0 +1,10 @@
+# Patina output log
+# Pane: (unnamed)
+# Host: web-01
+# Started: 2026-12-23T05:26:40+01:00
+# Patina 0.12.0
+
+$ ls
+file [31mred[0m
+# Recording stopped early: the disk is full
+# Recording ended 2026-12-23T05:30:00+01:00

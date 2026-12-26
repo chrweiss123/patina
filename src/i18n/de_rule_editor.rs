@@ -9,6 +9,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Regeln reagieren auf das, was in deinen Panes passiert: Ausgabe, das Ende eines Befehls, ssh-Verbindungen und Plugin-Daten. Sie werden in {path} gespeichert.",
     ),
     ("The rule was changed outside the editor.", "Die Regel wurde außerhalb des Editors geändert."),
+    (
+        "Save or cancel the rule first to see the rest of the page.",
+        "Speichere oder verwirf die Regel zuerst, um den Rest der Seite zu sehen.",
+    ),
     ("Automatic runs", "Automatik"),
     ("Run without asking", "Ohne Rückfrage ausführen"),
     (
@@ -32,8 +36,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Line {line}: {problem}", "Zeile {line}: {problem}"),
     ("At most {max} commands.", "Höchstens {max} Befehle."),
     (
-        "No rules yet. “New rule” adds one, or choose “Create rule from this block” in the menu of a command block.",
-        "Noch keine Regeln. „Neue Regel“ legt eine an, oder wähle „Regel aus diesem Block erstellen“ im Menü eines Befehlsblocks.",
+        "No rules yet. “New rule” adds one, or “Command block: create rule” in the command palette starts one from a command block.",
+        "Noch keine Regeln. „Neue Regel“ legt eine an, oder „Befehlsblock: Regel erstellen“ in der Befehlspalette startet eine aus einem Befehlsblock.",
     ),
     ("At most {max} rules.", "Höchstens {max} Regeln."),
     ("New rule", "Neue Regel"),
@@ -190,8 +194,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Changed since the dry run. Run it again.", "Seit dem Probelauf geändert. Starte ihn erneut."),
     (
-        "No command block to test against. Select a finished command in a pane first, or choose “Create rule from this block” in its menu.",
-        "Kein Befehlsblock zum Testen. Wähle zuerst einen beendeten Befehl in einem Pane, oder „Regel aus diesem Block erstellen“ in seinem Menü.",
+        "No command block to test against. Select a finished command in a pane first, or use “Command block: create rule” in the command palette.",
+        "Kein Befehlsblock zum Testen. Wähle zuerst einen beendeten Befehl in einem Pane, oder nutze „Befehlsblock: Regel erstellen“ in der Befehlspalette.",
     ),
     // Rules suggested by plugins.
     ("Suggest rules", "Regeln vorschlagen"),

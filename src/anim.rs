@@ -124,6 +124,8 @@ pub enum Key {
     Failures,
     /// The list of SSH tunnels.
     Tunnels,
+    /// The card "Evidence logs".
+    EvidenceLogs,
     WhatsNew,
     SnippetCard,
     /// The card that chooses the panes of a broadcast.

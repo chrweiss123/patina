@@ -4,6 +4,8 @@
 //! `Message::Set(Change)` or the text of a number field.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -23,7 +25,8 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay;
 use crate::settings_ui::{
-    parse_font_size, parse_scrollback, parse_ui_scale, Change, Edits, Message, UI_SCALE_FIELD,
+    parse_font_size, parse_scrollback, parse_ui_scale, Category, Change, Edits, Message,
+    UI_SCALE_FIELD,
 };
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
@@ -117,6 +120,273 @@ pub(crate) fn clamp_selected(selected: Option<usize>, len: usize) -> Option<usiz
 }
 
 // ---------------------------------------------------------------------------
+// Build context: which "Advanced" blocks are open
+// ---------------------------------------------------------------------------
+
+/// The id of the "Advanced" block of the shown page (scrolled into view when it opens).
+pub const ADVANCED_ID: &str = "settings-advanced";
+/// The id of the header of the "Advanced" block (kept in view after opening).
+pub const ADVANCED_HEADER_ID: &str = "settings-advanced-header";
+/// The id of the row or heading a search hit leads to (highlighted, scrolled into view).
+pub const SEARCH_TARGET_ID: &str = "settings-search-target";
+
+/// What a chosen search hit leads to on its page: a row or a heading, by its text in the
+/// shown language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Row(String),
+    Section(String),
+}
+
+/// What the dialog passes to the page builders while the panel is built (like
+/// `focus::scoped`): the page functions keep their signatures and read it from here.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BuildCtx {
+    /// The pages whose "Advanced" block is open.
+    pub open: BTreeSet<Category>,
+    /// The row or heading to highlight (the first one with this text).
+    pub target: Option<Target>,
+    /// The target was built (only the first match is highlighted).
+    pub found: bool,
+    /// Tests: what the builders saw (labels of rows and headings, locked controls).
+    #[cfg(test)]
+    pub record: Option<Vec<Recorded>>,
+    /// Tests: an "Advanced" block is being built.
+    #[cfg(test)]
+    pub inside: bool,
+}
+
+impl BuildCtx {
+    /// The context of a panel whose pages in `open` show their "Advanced" block.
+    pub(crate) fn opened(open: BTreeSet<Category>) -> Self {
+        Self {
+            open,
+            target: None,
+            found: false,
+            #[cfg(test)]
+            record: None,
+            #[cfg(test)]
+            inside: false,
+        }
+    }
+}
+
+impl BuildCtx {
+    /// The same with `target` to highlight.
+    pub(crate) fn with_target(self, target: Option<Target>) -> Self {
+        Self {
+            target,
+            found: false,
+            ..self
+        }
+    }
+}
+
+/// One thing a page builder made, as a test sees it.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    pub kind: RecordKind,
+    pub label: String,
+    /// Built inside an "Advanced" block.
+    pub advanced: bool,
+}
+
+/// What kind of thing a builder made (only recorded in tests).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordKind {
+    /// A `setting()` row.
+    Row,
+    /// The heading of a `section()` or a `heading()`.
+    Section,
+    /// A control the system policy holds.
+    Locked,
+    /// The row or heading a search hit leads to, highlighted.
+    Target,
+}
+
+thread_local! {
+    static BUILD: RefCell<Option<BuildCtx>> = const { RefCell::new(None) };
+}
+
+/// Runs `build` with `ctx` as the build context and gives the context back (tests read what
+/// was recorded). Outside of it (page functions called directly) nothing is open.
+pub(crate) fn with_build<T>(ctx: BuildCtx, build: impl FnOnce() -> T) -> (T, BuildCtx) {
+    let previous = BUILD.with(|cell| cell.replace(Some(ctx)));
+    let out = build();
+    let ctx = BUILD
+        .with(|cell| cell.replace(previous))
+        .unwrap_or_default();
+    (out, ctx)
+}
+
+/// Builds with every "Advanced" block open (tests that call page functions directly).
+#[cfg(test)]
+pub(crate) fn with_all_open<T>(build: impl FnOnce() -> T) -> T {
+    with_build(BuildCtx::opened(Category::ALL.into_iter().collect()), build).0
+}
+
+/// Whether the row (`kind` Row) or heading (Section) with `label` is the search target and
+/// the first one built: it is then highlighted.
+fn target_hit(kind: RecordKind, label: &str) -> bool {
+    let hit = BUILD.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(ctx) = cell.as_mut() else {
+            return false;
+        };
+        let hit = !ctx.found
+            && match (&ctx.target, kind) {
+                (Some(Target::Row(text)), RecordKind::Row)
+                | (Some(Target::Section(text)), RecordKind::Section) => text == label,
+                _ => false,
+            };
+        ctx.found |= hit;
+        hit
+    });
+    if hit {
+        record(RecordKind::Target, label);
+    }
+    hit
+}
+
+/// The search target, on a soft verdigris ground.
+fn highlighted<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
+    container(content)
+        .id(SEARCH_TARGET_ID)
+        .padding([0.0, dim::space_s()])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(Background::Color(theme::tokens().verdigris_soft)),
+            border: Border {
+                radius: dim::radius_button().into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Whether the "Advanced" block of `page` is open in the panel being built.
+fn advanced_open(page: Category) -> bool {
+    BUILD.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|ctx| ctx.open.contains(&page))
+    })
+}
+
+/// Notes what a builder made, while a test records.
+#[cfg(test)]
+fn record(kind: RecordKind, label: &str) {
+    BUILD.with(|cell| {
+        if let Some(ctx) = cell.borrow_mut().as_mut() {
+            let advanced = ctx.inside;
+            if let Some(record) = ctx.record.as_mut() {
+                record.push(Recorded {
+                    kind,
+                    label: label.to_owned(),
+                    advanced,
+                });
+            }
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn record(_kind: RecordKind, _label: &str) {}
+
+/// Builds the rows of an "Advanced" block.
+#[cfg(not(test))]
+fn inside_advanced<T>(build: impl FnOnce() -> T) -> T {
+    build()
+}
+
+/// Builds the rows of an "Advanced" block and marks what is recorded meanwhile.
+#[cfg(test)]
+fn inside_advanced<T>(build: impl FnOnce() -> T) -> T {
+    let set = |inside: bool| {
+        BUILD.with(|cell| {
+            if let Some(ctx) = cell.borrow_mut().as_mut() {
+                ctx.inside = inside;
+            }
+        });
+    };
+    set(true);
+    let out = build();
+    set(false);
+    out
+}
+
+/// The collapsible "Advanced" block at the end of a page: rarely needed options, closed at
+/// every opening of the dialog. `changed` is how many of them differ from the default (shown
+/// on the header, so a changed value is never invisible). `sections` is only called while the
+/// block is open, so its controls never register for the keyboard focus while it is closed.
+pub(crate) fn advanced<'a>(
+    page: Category,
+    changed: usize,
+    sections: impl FnOnce() -> Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let open = advanced_open(page);
+    let t = theme::tokens();
+    let glyph = if open {
+        Glyph::ChevronUp
+    } else {
+        Glyph::ChevronDown
+    };
+    let mut label = row![
+        icons::icon(glyph, t.text_secondary, dim::scaled(14.0)),
+        text(tr("Advanced"))
+            .size(dim::font_ui())
+            .font(fonts::UI_MEDIUM),
+    ]
+    .spacing(dim::space_s())
+    .align_y(Alignment::Center);
+    if changed > 0 {
+        label = label.push(
+            text(fill(tr("· {n} changed"), &[("n", &changed.to_string())]))
+                .size(dim::font_ui())
+                .color(t.text_tertiary),
+        );
+    }
+    let toggle = Message::ToggleAdvanced(page);
+    let radius = dim::radius_button();
+    let header = button(label)
+        .on_press(toggle.clone())
+        .width(Length::Fill)
+        .padding([dim::space_xs(), dim::space_xs()])
+        .style(overlay::row_style(false, radius));
+    let header = container(focus::control(header, Spec::press(Some(toggle)), radius))
+        .id(ADVANCED_HEADER_ID)
+        .width(Length::Fill);
+    let mut block = column![overlay::divider(), header]
+        .spacing(dim::space_s())
+        .width(Length::Fill);
+    if open {
+        let rows = inside_advanced(sections);
+        block = block.push(
+            container(column(rows).spacing(dim::space_xxl()).width(Length::Fill)).padding(
+                iced::Padding {
+                    top: dim::space_m(),
+                    ..iced::Padding::ZERO
+                },
+            ),
+        );
+    }
+    container(block).id(ADVANCED_ID).width(Length::Fill).into()
+}
+
+/// The heading of a part of a page that is no `section` (Appearance's parts).
+pub(crate) fn heading<'a>(title: &str) -> Element<'a, Message> {
+    record(RecordKind::Section, title);
+    let label = overlay::section_label(title);
+    if target_hit(RecordKind::Section, title) {
+        highlighted(label)
+    } else {
+        label
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Building blocks
 // ---------------------------------------------------------------------------
 
@@ -126,15 +396,36 @@ pub(crate) fn setting<'a>(
     hint: Option<String>,
     control: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    let hit = !label.is_empty() && {
+        record(RecordKind::Row, &label);
+        target_hit(RecordKind::Row, &label)
+    };
     let mut texts = column![text(label).size(dim::font_ui())].spacing(dim::space_xxs());
     if let Some(hint) = hint {
         texts = texts.push(overlay::hint(hint));
     }
-    row![container(texts).width(Length::Fill), control]
+    let line: Element<'a, Message> = row![container(texts).width(Length::Fill), control]
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
         .padding([dim::scaled(10.0), 0.0])
-        .into()
+        .into();
+    if hit {
+        highlighted(line)
+    } else {
+        line
+    }
+}
+
+/// The label of an option that is no [`setting`] row (a list or text field below its label):
+/// the search finds it like a row and highlights it when a hit leads to it.
+pub(crate) fn row_label<'a>(label: &str) -> Element<'a, Message> {
+    record(RecordKind::Row, label);
+    let shown: Element<'a, Message> = text(label.to_owned()).size(dim::font_ui()).into();
+    if target_hit(RecordKind::Row, label) {
+        highlighted(shown)
+    } else {
+        shown
+    }
 }
 
 /// A group of rows below a small upper-case heading, with a hairline between the rows.
@@ -150,7 +441,7 @@ pub(crate) fn section<'a>(
         body = body.push(element);
     }
     match title {
-        Some(title) => column![overlay::section_label(title), body]
+        Some(title) => column![heading(title), body]
             .spacing(dim::space_s())
             .width(Length::Fill)
             .into(),
@@ -192,11 +483,51 @@ pub(crate) fn switch_with<'a>(
 
 /// A switch the system policy holds: greyed out, shows `on`, skipped by the keyboard focus.
 pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
+    record(RecordKind::Locked, "switch");
     focus::control(
         overlay::switch_locked(on),
         Spec::press(None),
         dim::scaled(10.0),
     )
+}
+
+/// A tick box with its label; pressing it (or Space/Enter on it) flips it.
+pub(crate) fn tick<'a>(
+    label: &str,
+    on: bool,
+    message: impl Fn(bool) -> Message,
+) -> Element<'a, Message> {
+    let flipped = message(!on);
+    let content = row![
+        overlay::checkbox_mark(on),
+        text(label.to_owned()).size(dim::font_ui())
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(content)
+        .on_press(flipped.clone())
+        .padding([dim::space_xs(), dim::space_xs()])
+        .style(overlay::row_style(false, radius));
+    focus::control(item, Spec::press(Some(flipped)), radius)
+}
+
+/// A tick that cannot change: checked, greyed out, skipped by the keyboard focus.
+pub(crate) fn locked_tick<'a>(label: &str) -> Element<'a, Message> {
+    record(RecordKind::Locked, label);
+    let content = row![
+        overlay::checkbox_mark(true),
+        text(label.to_owned())
+            .size(dim::font_ui())
+            .color(theme::tokens().text_tertiary)
+    ]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    let radius = dim::radius_button();
+    let item = button(content)
+        .padding([dim::space_xs(), dim::space_xs()])
+        .style(overlay::row_style(false, radius));
+    focus::control(item, Spec::press(None), radius)
 }
 
 /// The hint of a row the system policy holds.
@@ -755,48 +1086,68 @@ pub fn general<'a>(
                 .to_owned()
         })
     };
-    page(vec![section(
-        None,
-        vec![
-            setting(
-                tr("Language").to_owned(),
-                None,
-                segmented(languages, settings.general.language, Change::Language),
-            ),
-            setting(
-                tr("Check for updates automatically").to_owned(),
-                updates_hint,
-                // Built here, in the order of the page: the keyboard focus counts controls as they are built.
-                if updates_locked {
-                    locked_switch(false)
-                } else {
-                    switch(settings.general.check_updates, Change::CheckUpdates)
-                },
-            ),
-            update_check_row(check, env.no_update),
-            setting(
-                tr("Restore session at startup").to_owned(),
-                Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
-                switch(settings.general.restore_session, Change::RestoreSession),
-            ),
-            setting(
-                tr("One Patina for all windows").to_owned(),
-                Some(tr("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.").to_owned()),
-                switch(settings.general.single_instance, Change::SingleInstance),
-            ),
-            setting(
-                tr("Animations").to_owned(),
-                animations_hint(env.no_animations),
-                switch(settings.general.animations, Change::Animations),
-            ),
-            setting(
-                tr("Log level").to_owned(),
-                Some(log_level_hint(env.log_override)),
-                segmented(log_levels(), settings.general.log_level, Change::LogLevel),
-            ),
-        ],
-    ),
-    section(Some(tr("Dropdown window")), dropdown_rows(&settings.dropdown, env.wayland))])
+    let log_override = env.log_override;
+    page(vec![
+        section(
+            None,
+            vec![
+                setting(
+                    tr("Language").to_owned(),
+                    None,
+                    segmented(languages, settings.general.language, Change::Language),
+                ),
+                setting(
+                    tr("Check for updates automatically").to_owned(),
+                    updates_hint,
+                    // Built here, in the order of the page: the keyboard focus counts controls as they are built.
+                    if updates_locked {
+                        locked_switch(false)
+                    } else {
+                        switch(settings.general.check_updates, Change::CheckUpdates)
+                    },
+                ),
+                update_check_row(check, env.no_update),
+                setting(
+                    tr("Restore session at startup").to_owned(),
+                    Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
+                    switch(settings.general.restore_session, Change::RestoreSession),
+                ),
+                setting(
+                    tr("Animations").to_owned(),
+                    animations_hint(env.no_animations),
+                    switch(settings.general.animations, Change::Animations),
+                ),
+            ],
+        ),
+        section(
+            Some(tr("Dropdown window")),
+            dropdown_rows(&settings.dropdown, env.wayland),
+        ),
+        advanced(Category::General, general_changed(settings), || {
+            vec![section(
+            None,
+            vec![
+                setting(
+                    tr("One Patina for all windows").to_owned(),
+                    Some(tr("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.").to_owned()),
+                    switch(settings.general.single_instance, Change::SingleInstance),
+                ),
+                setting(
+                    tr("Log level").to_owned(),
+                    Some(log_level_hint(log_override)),
+                    segmented(log_levels(), settings.general.log_level, Change::LogLevel),
+                ),
+            ],
+        )]
+        }),
+    ])
+}
+
+/// How many options of the General page's "Advanced" block differ from the default.
+pub(crate) fn general_changed(settings: &Settings) -> usize {
+    let general = &settings.general;
+    usize::from(!general.single_instance)
+        + usize::from(general.log_level != LogLevelSetting::default())
 }
 
 /// The steps of the dropdown window's height and width, in percent.
@@ -1309,6 +1660,7 @@ pub fn appearance<'a>(
     env: &Environment,
 ) -> Element<'a, Message> {
     let current = settings.appearance.scheme;
+    let blur = env.blur_offered;
     let group = focus::new_group();
     let cards = scheme_grid(group, current);
 
@@ -1363,11 +1715,11 @@ pub fn appearance<'a>(
         )));
     }
     page(vec![
-        column![overlay::section_label(tr("Color scheme")), cards]
+        column![heading(tr("Color scheme")), cards]
             .spacing(dim::space_m())
             .into(),
         column![
-            overlay::section_label(tr("Font")),
+            heading(tr("Font")),
             column(font_rows).spacing(dim::space_s())
         ]
         .spacing(dim::space_m())
@@ -1378,18 +1730,45 @@ pub fn appearance<'a>(
         ))
         .spacing(dim::space_s())
         .into(),
-        column(transparency_rows(settings, env.blur_offered))
+        column(transparency_rows(settings))
             .spacing(dim::space_s())
             .into(),
+        advanced(Category::Appearance, appearance_changed(settings), || {
+            vec![section(
+                Some(tr("Transparency")),
+                vec![blur_row(settings, blur)],
+            )]
+        }),
     ])
+}
+
+/// How many options of the Appearance page's "Advanced" block differ from the default.
+pub(crate) fn appearance_changed(settings: &Settings) -> usize {
+    usize::from(settings.appearance.blur)
+}
+
+/// Blur behind the terminal: only KDE Plasma on Wayland offers it.
+fn blur_row(settings: &Settings, blur_offered: bool) -> Element<'_, Message> {
+    setting(
+        tr("Blur behind the terminal").to_owned(),
+        Some(
+            if blur_offered {
+                tr("Available on this desktop.")
+            } else {
+                tr("Not offered by this desktop (for example GNOME or X11); only KDE Plasma on Wayland offers it.")
+            }
+            .to_owned(),
+        ),
+        switch(settings.appearance.blur, Change::Blur),
+    )
 }
 
 /// Steps of the opacity stepper, in percent.
 const OPACITY_STEP: u32 = 5;
 
-/// The "Transparency" section: the opacity of the terminal area, blur behind it, what this
-/// desktop offers, and a note while a change waits for a restart (see `theme::surface`).
-fn transparency_rows(settings: &Settings, blur_offered: bool) -> Vec<Element<'_, Message>> {
+/// The "Transparency" section: the opacity of the terminal area and a note while a change
+/// waits for a restart (see `theme::surface`). Blur is in the page's "Advanced" block.
+fn transparency_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
     let percent = settings.appearance.background_opacity;
     let (down, up) = step_targets(
         percent as f32,
@@ -1405,23 +1784,11 @@ fn transparency_rows(settings: &Settings, blur_offered: bool) -> Vec<Element<'_,
         false,
     );
     let mut rows = vec![
-        overlay::section_label(tr("Transparency")),
+        heading(tr("Transparency")),
         setting(
             tr("Background opacity").to_owned(),
             Some(tr("Below 100 % the desktop shows through the terminal area; tabs, bars and menus stay opaque. Light schemes stay more readable with a higher opacity.").to_owned()),
             opacity,
-        ),
-        setting(
-            tr("Blur behind the terminal").to_owned(),
-            Some(
-                if blur_offered {
-                    tr("Available on this desktop.")
-                } else {
-                    tr("Not offered by this desktop (for example GNOME or X11); only KDE Plasma on Wayland offers it.")
-                }
-                .to_owned(),
-            ),
-            switch(settings.appearance.blur, Change::Blur),
         ),
     ];
     if needs_restart(settings) {
@@ -1457,7 +1824,7 @@ fn blur_offered() -> bool {
 fn scale_rows<'a>(percent: u32, typed: Option<&str>) -> Vec<Element<'a, Message>> {
     let invalid = typed.is_some_and(|text| parse_ui_scale(text).is_none());
     let mut rows = vec![
-        overlay::section_label(tr("Interface size")),
+        heading(tr("Interface size")),
         row![ui_scale_stepper(percent, typed, invalid)]
             .align_y(Alignment::Center)
             .into(),
@@ -1580,6 +1947,8 @@ pub fn terminal<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
     hosts: &'a crate::settings_hosts::State,
+    editor: &'a crate::settings_editor::State,
+    keymap: &'a crate::keymap::Keymap,
 ) -> Element<'a, Message> {
     let shapes = vec![
         (CursorShapeSetting::Block, tr("Block").to_owned()),
@@ -1616,39 +1985,71 @@ pub fn terminal<'a>(
         section(
             Some(tr("Cursor")),
             vec![
-                setting(tr("Cursor shape").to_owned(), None, segmented(shapes, settings.terminal.cursor_shape, Change::CursorShape)),
-                setting(tr("Cursor blink").to_owned(), None, switch(settings.terminal.cursor_blink, Change::CursorBlink)),
+                setting(
+                    tr("Cursor shape").to_owned(),
+                    None,
+                    segmented(shapes, settings.terminal.cursor_shape, Change::CursorShape),
+                ),
+                setting(
+                    tr("Cursor blink").to_owned(),
+                    None,
+                    switch(settings.terminal.cursor_blink, Change::CursorBlink),
+                ),
             ],
         ),
         section(Some(tr("Scrollback and selection")), history),
         section(Some(tr("Images")), image_rows(settings)),
-        section(
-            Some(tr("Shell")),
-            vec![
-                setting(
-                    tr("Shell integration").to_owned(),
-                    Some(
-                        tr("Marks prompts and commands in new bash, zsh and fish panes (separators, red mark for failed commands, header with time, duration and exit code; jump with Ctrl+Shift+Up/Down, to failed commands with Shift+Alt+Up/Down). Only plain local shells are set up; applies to new panes.")
-                            .to_owned(),
-                    ),
-                    switch(settings.shell.integration, Change::ShellIntegration),
-                ),
-                setting(
-                    tr("Highlight user@host in the prompt").to_owned(),
-                    Some(
-                        tr("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts. Without the shell integration (ssh, other shells) it also estimates where commands start and end; such blocks are marked as estimated.")
-                            .to_owned(),
-                    ),
-                    switch(
-                        settings.terminal.highlight_user_host,
-                        Change::HighlightUserHost,
-                    ),
-                ),
-            ],
-        ),
         section(Some(tr("Notifications")), notification_rows(settings)),
-        section(Some(tr("Recording")), crate::settings_hosts::recording_rows(hosts, settings)),
+        crate::settings_editor::section(editor, settings, keymap),
+        section(
+            Some(tr("Evidence log")),
+            crate::settings_hosts::recording_rows(hosts, settings),
+        ),
+        advanced(Category::Terminal, terminal_changed(settings), || {
+            vec![
+                section(
+                    Some(tr("Shell")),
+                    vec![
+                        setting(
+                            tr("Shell integration").to_owned(),
+                            Some(
+                                tr("Marks prompts and commands in new bash, zsh and fish panes (separators, red mark for failed commands, header with time, duration and exit code; jump with Ctrl+Shift+Up/Down, to failed commands with Shift+Alt+Up/Down). Only plain local shells are set up; applies to new panes.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.shell.integration, Change::ShellIntegration),
+                        ),
+                        setting(
+                            tr("Highlight user@host in the prompt").to_owned(),
+                            Some(
+                                tr("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts. Without the shell integration (ssh, other shells) it also estimates where commands start and end; such blocks are marked as estimated.")
+                                    .to_owned(),
+                            ),
+                            switch(
+                                settings.terminal.highlight_user_host,
+                                Change::HighlightUserHost,
+                            ),
+                        ),
+                    ],
+                ),
+                section(Some(tr("Notifications")), vec![notify_delay_row(settings)]),
+                section(
+                    Some(tr("Evidence log")),
+                    crate::settings_hosts::recording_advanced_rows(hosts, settings),
+                ),
+            ]
+        }),
     ])
+}
+
+/// How many options of the Terminal page's "Advanced" block differ from the default.
+pub(crate) fn terminal_changed(settings: &Settings) -> usize {
+    usize::from(!settings.shell.integration)
+        + usize::from(!settings.terminal.highlight_user_host)
+        + usize::from(
+            settings.notifications.finished_after_secs
+                != crate::config::DEFAULT_FINISHED_AFTER_SECS,
+        )
+        + crate::settings_hosts::recording_changed(settings)
 }
 
 /// The seconds a command may run before it notifies: a ladder of round values.
@@ -1668,7 +2069,8 @@ pub(crate) fn notify_steps(secs: u32) -> (Option<u32>, Option<u32>) {
     (down, up)
 }
 
-fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
+/// How long a command must run before it notifies (in the Terminal page's "Advanced" block).
+fn notify_delay_row<'a>(settings: &Settings) -> Element<'a, Message> {
     let secs = settings.notifications.finished_after_secs;
     let (down, up) = notify_steps(secs);
     let delay = stepper(
@@ -1678,6 +2080,14 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
         up.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
         false,
     );
+    setting(
+        tr("Only for commands that ran at least").to_owned(),
+        None,
+        delay,
+    )
+}
+
+fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
     let mut rows = vec![setting(
         tr("Notify when long commands finish").to_owned(),
         Some(
@@ -1697,11 +2107,6 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
             switch(settings.notifications.desktop, Change::NotifyDesktop),
         ));
     }
-    rows.push(setting(
-        tr("Only for commands that ran at least").to_owned(),
-        None,
-        delay,
-    ));
     rows
 }
 
@@ -1826,9 +2231,10 @@ mod tests {
     #[test]
     fn the_desktop_switch_is_shown_only_while_notices_are_on() {
         let mut settings = Settings::default();
-        assert_eq!(notification_rows(&settings).len(), 3);
-        settings.notifications.enabled = false;
+        // The delay is in the page's "Advanced" block.
         assert_eq!(notification_rows(&settings).len(), 2);
+        settings.notifications.enabled = false;
+        assert_eq!(notification_rows(&settings).len(), 1);
         let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
         assert!(applied.notifications.desktop);
         assert!(!Settings::default().notifications.desktop);

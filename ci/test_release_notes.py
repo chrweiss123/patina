@@ -12,7 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLE = os.path.join(HERE, "testdata", "CHANGELOG.example.md")
 ROOT = os.path.dirname(HERE)
 PUBLISHED = ["0.2.0", "0.2.1", "0.4.0", "0.5.1", "0.6.0", "0.6.1", "0.7.0", "0.7.1", "0.8.0",
-             "0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.12.0"]
+             "0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0"]
 
 
 def run(version, path=EXAMPLE):

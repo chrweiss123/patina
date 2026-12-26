@@ -21,6 +21,8 @@ mod de_core;
 mod de_crash;
 mod de_display;
 mod de_dropdown;
+mod de_editor;
+mod de_evidence;
 mod de_extras;
 mod de_fixes;
 mod de_groups;
@@ -33,6 +35,7 @@ mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_links;
+mod de_menu_settings;
 mod de_meter;
 mod de_notice;
 mod de_palette;
@@ -60,7 +63,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 49] = [
+const TABLES: [&[(&str, &str)]; 52] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -83,6 +86,7 @@ const TABLES: [&[(&str, &str)]; 49] = [
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
     de_recording::ENTRIES,
+    de_evidence::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_snippets::ENTRIES,
@@ -107,9 +111,11 @@ const TABLES: [&[(&str, &str)]; 49] = [
     de_polish::ENTRIES,
     de_policy::ENTRIES,
     de_rules::ENTRIES,
+    de_menu_settings::ENTRIES,
     de_rule_editor::ENTRIES,
     de_plugin_ui::ENTRIES,
     de_tunnels::ENTRIES,
+    de_editor::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,6 +534,11 @@ pub(crate) mod tests {
             include_str!("rule_form.rs"),
             include_str!("rulelog.rs"),
             include_str!("rules_editor_app.rs"),
+            include_str!("editor_app.rs"),
+            include_str!("settings_editor.rs"),
+            include_str!("editor/history.rs"),
+            include_str!("evidence_app.rs"),
+            include_str!("evidence_list.rs"),
         ] {
             assert_translated(source);
         }

@@ -30,6 +30,7 @@ finished_after_secs = 30
 
 [recording]
 folder = "~/logs"
+auto_hosts = "*-live-*, db-*"
 
 [hosts]
 ssh_config = true

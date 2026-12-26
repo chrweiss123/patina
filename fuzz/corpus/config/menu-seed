@@ -1,0 +1,2 @@
+[menu]
+hidden = ["copy", "block.run_again", "future.thing", "Bad Id", "copy"]

@@ -551,17 +551,11 @@ mod tests {
         let id = app.focused().id;
         let block = crate::menu::BlockRef { pane: id, block: 1 };
         let state = |can_copy, block, copy| crate::menu::State {
-            position: iced::Point::ORIGIN,
             can_copy,
-            broadcast: None,
-            recording: None,
             block,
-            block_only: false,
             copy_extras: copy,
-            rerun: false,
             block_output: true,
-            tunnels: None,
-            scrollback: None,
+            ..crate::menu::State::at(iced::Point::ORIGIN)
         };
         let labels = |state: &crate::menu::State| -> Vec<&'static str> {
             crate::menu::extras(state).iter().map(|e| e.label).collect()
@@ -586,6 +580,7 @@ mod tests {
                 "Copy output",
                 "Copy command and output",
                 "Copy as Markdown",
+                "Copy block as evidence",
                 "Select output",
                 "Save output to file",
                 "Create rule from this block"

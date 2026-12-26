@@ -21,10 +21,11 @@ use crate::i18n::{fill, tr};
 use crate::listwindow;
 use crate::policy::{self, Locked};
 use crate::settings_pages::{
-    after_remove, button_of, choice_pick, clamp_selected, confirm_row, error_hint, field, list_row,
-    list_row_stop, muted, note_hint, page, policy_hint, section, segmented_of, setting, SaveTimer,
+    advanced, after_remove, button_of, choice_pick, clamp_selected, confirm_row, error_hint, field,
+    list_row, list_row_stop, muted, note_hint, page, policy_hint, section, segmented_of, setting,
+    SaveTimer,
 };
-use crate::settings_ui::Message;
+use crate::settings_ui::{Category, Message};
 use crate::theme::{dim, ButtonKind};
 use crate::tunnels::allowed::{PolicyRefusal, TunnelRules};
 use crate::tunnels::{
@@ -416,9 +417,52 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             .and_then(|index| settings.tunnels.list.get(index))
         {
             sections.push(editor_section(state, tunnel, &policy.tunnels));
+            sections.push(advanced(Category::Tunnels, changed(tunnel), || {
+                vec![section(None, advanced_rows(state, tunnel))]
+            }));
         }
     }
     page(sections)
+}
+
+/// How many options of the editor's "Advanced" block are set for `tunnel`.
+pub(crate) fn changed(tunnel: &Tunnel) -> usize {
+    usize::from(tunnel.user.is_some())
+        + usize::from(tunnel.ssh_port.is_some())
+        + usize::from(!tunnel.jump.is_empty())
+        + usize::from(tunnel.bind != DEFAULT_BIND)
+}
+
+/// The fields that are optional or come from `~/.ssh/config`, and the listen address
+/// (127.0.0.1 unless others must connect).
+fn advanced_rows<'a>(state: &'a State, tunnel: &Tunnel) -> Vec<Element<'a, Message>> {
+    let listen_hint = if tunnel.kind == Kind::Remote {
+        tr("On the SSH host. 127.0.0.1 unless others there need it.")
+    } else {
+        tr("On this computer. 127.0.0.1 unless other computers need it.")
+    };
+    vec![
+        setting(
+            tr("User (optional)").to_owned(),
+            None,
+            text_field(state, USER_FIELD, Field::User, "", FIELD_WIDTH),
+        ),
+        setting(
+            tr("SSH port (optional)").to_owned(),
+            None,
+            text_field(state, SSH_PORT_FIELD, Field::SshPort, "22", PORT_WIDTH),
+        ),
+        setting(
+            tr("Jump hosts (optional)").to_owned(),
+            Some(tr("[user@]host[:port], in order, separated by commas.").to_owned()),
+            text_field(state, JUMP_FIELD, Field::Jump, "", FIELD_WIDTH),
+        ),
+        setting(
+            tr("Listen address").to_owned(),
+            Some(listen_hint.to_owned()),
+            text_field(state, BIND_FIELD, Field::Bind, DEFAULT_BIND, FIELD_WIDTH),
+        ),
+    ]
 }
 
 fn intro_section<'a>(locked: bool) -> Element<'a, Message> {
@@ -597,34 +641,6 @@ fn editor_section<'a>(
         ));
     }
     rows.push(setting(
-        tr("User (optional)").to_owned(),
-        None,
-        text_field(state, USER_FIELD, Field::User, "", FIELD_WIDTH),
-    ));
-    rows.push(setting(
-        tr("SSH port (optional)").to_owned(),
-        None,
-        text_field(state, SSH_PORT_FIELD, Field::SshPort, "22", PORT_WIDTH),
-    ));
-    rows.push(setting(
-        tr("Jump hosts (optional)").to_owned(),
-        Some(tr("[user@]host[:port], in order, separated by commas.").to_owned()),
-        text_field(state, JUMP_FIELD, Field::Jump, "", FIELD_WIDTH),
-    ));
-    let listen_hint = if tunnel.kind == Kind::Remote {
-        tr("On the SSH host. 127.0.0.1 unless others there need it.")
-    } else {
-        tr("On this computer. 127.0.0.1 unless other computers need it.")
-    };
-    rows.push(setting(
-        tr("Listen address").to_owned(),
-        Some(listen_hint.to_owned()),
-        text_field(state, BIND_FIELD, Field::Bind, DEFAULT_BIND, FIELD_WIDTH),
-    ));
-    if rules.loopback_only && !is_loopback(&tunnel.bind) {
-        rows.push(error_hint(PolicyRefusal::Bind.message()));
-    }
-    rows.push(setting(
         tr("Listen port").to_owned(),
         None,
         text_field(state, LISTEN_FIELD, Field::Listen, "5432", PORT_WIDTH),
@@ -645,6 +661,10 @@ fn editor_section<'a>(
             None,
             text_field(state, TARGET_PORT_FIELD, Field::TargetPort, "", PORT_WIDTH),
         ));
+    }
+    // The listen address is in the "Advanced" block; what the policy refuses stays in sight.
+    if rules.loopback_only && !is_loopback(&tunnel.bind) {
+        rows.push(error_hint(PolicyRefusal::Bind.message()));
     }
     rows.push(muted(tunnel.summary()));
     if state.running.contains(&tunnel.key()) {
@@ -949,9 +969,11 @@ mod tests {
                     state.open(&settings);
                     state.selected = selected;
                     state.confirm_delete = selected == Some(2);
-                    let _ = view(&state, &settings);
+                    crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 }
-                let _ = view(&State::new(), &Settings::default());
+                crate::settings_pages::with_all_open(|| {
+                    drop(view(&State::new(), &Settings::default()))
+                });
             }
         }
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());

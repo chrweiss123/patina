@@ -21,7 +21,7 @@ Never exported: the session, histories, secrets, host lists marked "Only on
 this device" (and the notes of hosts only those lists hold), the signing keys
 you trusted, the plugins' action log, the rule log, the settings of plugins,
 the plugin repositories you added and the settings that belong to this
-computer: font size, interface size, blur, log level, recording folder,
+computer: font size, interface size, blur, log level, evidence log folder,
 dropdown screen, meter hardware, VPN names, the switch of automatic rule runs
 (always written as off) and the environment variables of profiles.
 The hosts of lists marked "Only on this device" stay out of the other areas
@@ -39,7 +39,9 @@ shows what an import would do (new, changed, removed, unchanged); "Show
 changes" lists the entries, and settings worth a second look (the live host
 pattern, the commands that ask before broadcast, keeping the broadcast
 history after a restart, the plugins switch, the update check, desktop
-notifications, a profile's shell or arguments) are marked "Check": they are
+notifications, the hosts whose evidence log starts by itself, what is
+redacted from evidence by default and the own redaction patterns, where the input
+editor keeps its history, a profile's shell or arguments) are marked "Check": they are
 always listed, first, and the area shows how many there are. If "Replace"
 would remove profiles that have environment variables, the page says so. Each
 area can be switched off, and imported with:

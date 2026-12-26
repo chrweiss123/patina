@@ -25,9 +25,10 @@ use crate::meter::fs::{Fs, RealFs};
 use crate::meter::vpn::{self, Kind, Tunnel};
 use crate::meter::{self, view as meter_view, Item, INTERVAL_MS, MAX_ITEMS};
 use crate::settings_pages::{
-    button_of, muted, page, section, setting, step_targets, stepper, switch_with, SaveTimer,
+    advanced, button_of, muted, page, section, setting, step_targets, stepper, switch_with,
+    SaveTimer,
 };
-use crate::settings_ui::Message;
+use crate::settings_ui::{Category, Message};
 use crate::theme::{self, dim, ButtonKind};
 
 const FIELD_WIDTH: f32 = 260.0;
@@ -449,23 +450,50 @@ fn msg(msg: Msg) -> Message {
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let meter = &settings.meter;
-    let mut sections = vec![general_section(meter), items_section(state, meter)];
-    if meter::items(meter)
-        .iter()
-        .any(|item| item.default_thresholds().is_some())
-    {
-        sections.push(thresholds_section(meter));
-    }
-    sections.push(sources_section(state, meter));
-    sections.push(names_section(state, meter));
-    sections.push(muted(
-        tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
-            .to_owned(),
-    ));
+    let sections = vec![
+        general_section(meter),
+        items_section(state, meter),
+        muted(
+            tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
+                .to_owned(),
+        ),
+        advanced(Category::Meter, changed(meter), || {
+            let mut sections = vec![section(None, vec![interval_row(meter)])];
+            if meter::items(meter)
+                .iter()
+                .any(|item| item.default_thresholds().is_some())
+            {
+                sections.push(thresholds_section(meter));
+            }
+            sections.push(sources_section(state, meter));
+            sections.push(names_section(state, meter));
+            sections
+        }),
+    ];
     page(sections)
 }
 
-fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
+/// How many options of the page's "Advanced" block differ from the default: the interval,
+/// the thresholds, each source and the VPN names.
+pub(crate) fn changed(meter: &MeterSettings) -> usize {
+    let default = MeterSettings::default();
+    let sources = [
+        meter.vpn_interfaces != default.vpn_interfaces,
+        meter.vpn_by_type != default.vpn_by_type,
+        meter.net_interfaces != default.net_interfaces,
+        meter.disk_device != default.disk_device,
+        meter.mount != default.mount,
+        meter.temp_sensor != default.temp_sensor,
+        meter.gpu_card != default.gpu_card,
+    ];
+    usize::from(meter.interval_ms != default.interval_ms)
+        + usize::from(!meter.thresholds.is_empty())
+        + sources.into_iter().filter(|differs| *differs).count()
+        + usize::from(!meter.vpn_names.is_empty())
+}
+
+/// How often the values are read (in the page's "Advanced" block).
+fn interval_row<'a>(meter: &MeterSettings) -> Element<'a, Message> {
     let seconds = meter.interval_ms as f32 / 1000.0;
     let (down, up) = step_targets(
         seconds,
@@ -483,6 +511,14 @@ fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
         up.map(to_msg),
         false,
     );
+    setting(
+        tr("Interval").to_owned(),
+        Some(tr("How often the values are read (0.5 to 60 s).").to_owned()),
+        interval,
+    )
+}
+
+fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
     let zones = vec![
         (ClockZone::Utc, tr("UTC").to_owned()),
         (ClockZone::Local, tr("Local time").to_owned()),
@@ -495,11 +531,6 @@ fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
                 tr("Show the performance meter").to_owned(),
                 Some(tr("Values of this computer in the header bar, between search and broadcast. A click shows the last minutes and the busiest processes.").to_owned()),
                 switch_with(meter.enabled, |on| msg(Msg::Enabled(on))),
-            ),
-            setting(
-                tr("Interval").to_owned(),
-                Some(tr("How often the values are read (0.5 to 60 s).").to_owned()),
-                interval,
             ),
             setting(tr("Clock").to_owned(), None, clock),
         ],
@@ -1021,7 +1052,7 @@ mod tests {
         );
         let _ = state.update(Msg::Name("wg0".into(), String::new()), &settings);
         let _ = state.update(Msg::Name("ppp9".into(), "x".repeat(17)), &settings);
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
         let later = Instant::now() + std::time::Duration::from_secs(60);
         let applied = state.update(Msg::Tick(later), &settings).expect("applied");
         assert_eq!(
@@ -1130,9 +1161,11 @@ mod tests {
                         let mut state = State::new();
                         state.open_with(&settings, &fs);
                         assert_eq!(state.interfaces, ["eth0"]);
-                        let _ = view(&state, &settings);
+                        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                         let _ = state.update(Msg::Text(Field::Mount, "x".into()), &settings);
-                        let _ = view(&state, &Settings::default());
+                        crate::settings_pages::with_all_open(|| {
+                            drop(view(&state, &Settings::default()))
+                        });
                     });
                 }
             }

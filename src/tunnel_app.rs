@@ -1997,6 +1997,36 @@ esac
     }
 
     #[test]
+    fn the_context_menu_offers_tunnels_only_while_some_are_set_up_and_allowed() {
+        let dir = TempDir::new();
+        let open = |app: &mut App| {
+            let id = app.focused().id;
+            let _ = app.update(Message::View(
+                id,
+                crate::view::ViewEvent::ContextMenu {
+                    position: iced::Point::new(10.0, 20.0),
+                    block: None,
+                },
+            ));
+            app.w.menu.take().expect("the menu opens")
+        };
+        let mut app = app_with(&dir, Vec::new());
+        let state = open(&mut app);
+        assert_eq!(state.tunnels, None);
+        assert!(menu::extras(&state)
+            .iter()
+            .all(|extra| !matches!(extra.message, menu::Message::Tunnels(_))));
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
+        let id = app.focused().id;
+        let state = open(&mut app);
+        assert!(menu::extras(&state)
+            .iter()
+            .any(|extra| extra.message == menu::Message::Tunnels(id)));
+        policy::set_policy_for_test(policy::Policy::strictest());
+        assert_eq!(open(&mut app).tunnels, None);
+    }
+
+    #[test]
     fn a_policy_without_tunnels_hides_every_way_to_them() {
         let dir = TempDir::new();
         let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);

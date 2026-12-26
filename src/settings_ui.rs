@@ -14,10 +14,13 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
+use iced::widget::{
+    button, column, container, responsive, row, scrollable, space, text, text_input,
+};
 use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
 
 use crate::config::{
@@ -30,8 +33,10 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::overlay::{self, CardKind, Place};
+use crate::settings_editor;
 use crate::settings_extras;
 use crate::settings_hosts;
+use crate::settings_index;
 use crate::settings_keys;
 use crate::settings_layouts;
 use crate::settings_meter;
@@ -52,6 +57,12 @@ use crate::update_check::ManualCheck;
 pub(crate) const PAGE_SCROLL: &str = "settings-page";
 /// The category list, which scrolls in a low window or at a large interface size.
 const SIDEBAR_SCROLL: &str = "settings-sidebar";
+/// The id of the search field at the top of the sidebar.
+pub const SEARCH_FIELD: &str = "settings-search";
+/// The focus stop of the search field: the first of the dialog.
+pub const SEARCH_STOP: usize = 0;
+/// The focus stops of the sidebar: the search field, then the categories.
+pub const SIDEBAR_STOPS: usize = 1 + Category::ALL.len();
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
@@ -65,7 +76,7 @@ fn preferred_size() -> Size {
 }
 
 /// The pages, in display order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
     General,
     Appearance,
@@ -105,7 +116,7 @@ impl Category {
     ];
 
     /// English name of the page (the translation key).
-    pub fn english_label(self) -> &'static str {
+    pub const fn english_label(self) -> &'static str {
         match self {
             Category::General => "General",
             Category::Appearance => "Appearance",
@@ -187,6 +198,14 @@ pub enum Change {
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
+    /// New panes start with the input editor.
+    EditorEnabled(bool),
+    /// Show the newest matching command grey after the cursor.
+    EditorSuggestions(bool),
+    /// Where the input history is kept.
+    EditorHistory(crate::config::HistoryMode),
+    /// Commands kept per host in the input history.
+    EditorHistoryMax(u32),
     NotifyEnabled(bool),
     /// Also a desktop notification.
     NotifyDesktop(bool),
@@ -196,6 +215,12 @@ pub enum Change {
     RecordingFolder(String),
     /// Days old recordings are kept (0: forever).
     RecordingKeepDays(u32),
+    /// Host patterns that start the evidence log by themselves (empty: never).
+    RecordingAutoHosts(String),
+    /// A redaction category ticked by default (export, "Copy block as evidence") or not.
+    RecordingRedact(crate::evidence::redact::Category, bool),
+    /// The own redaction patterns.
+    RecordingRedactPatterns(Vec<String>),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -228,6 +253,13 @@ pub enum Change {
     DimStrength(u32),
     /// The master switch of the plugins.
     PluginsEnabled(bool),
+    /// Hide the context menu entry `id` (see `menu::ENTRIES`) or show it again.
+    MenuHidden {
+        id: &'static str,
+        hidden: bool,
+    },
+    /// Show every context menu entry again.
+    MenuShowAll,
 }
 
 impl Change {
@@ -260,11 +292,28 @@ impl Change {
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
+            Change::EditorEnabled(value) => settings.editor.enabled = value,
+            Change::EditorSuggestions(value) => settings.editor.suggestions = value,
+            Change::EditorHistory(value) => settings.editor.history = value,
+            Change::EditorHistoryMax(value) => settings.editor.history_max = value,
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
+            Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
+            Change::RecordingRedact(category, on) => {
+                let mut ticked = std::mem::take(&mut settings.recording.redact);
+                ticked.retain(|known| *known != category);
+                if on {
+                    ticked.push(category);
+                }
+                settings.recording.redact = crate::evidence::redact::Category::ALL
+                    .into_iter()
+                    .filter(|known| ticked.contains(known))
+                    .collect();
+            }
+            Change::RecordingRedactPatterns(value) => settings.recording.redact_patterns = value,
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -298,6 +347,20 @@ impl Change {
             Change::WordBoundaries(value) => settings.extras.word_boundaries = value,
             Change::DimStrength(value) => settings.extras.dim_strength = value,
             Change::PluginsEnabled(value) => settings.plugins.enabled = value,
+            Change::MenuHidden { id, hidden } => {
+                let list = &mut settings.menu.hidden;
+                let known = list.iter().any(|entry| entry == id);
+                if hidden && !known {
+                    list.push(id.to_owned());
+                } else if !hidden {
+                    list.retain(|entry| entry != id);
+                }
+            }
+            // Ids of other versions (and "open_settings") stay for the version that knows them.
+            Change::MenuShowAll => settings
+                .menu
+                .hidden
+                .retain(|id| !crate::menu::is_hideable(id)),
         }
         settings.clamped()
     }
@@ -320,6 +383,8 @@ pub enum Message {
     Set(Change),
     /// "Check for updates now" on the General page.
     CheckUpdatesNow,
+    /// "Show evidence logs…" on the Terminal page.
+    ShowEvidenceLogs,
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
@@ -350,8 +415,18 @@ pub enum Message {
     Plugins(settings_plugins::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
     Selections(settings_selections::Msg),
+    /// A message of the "Input editor" section of the "Terminal" page (its history).
+    Editor(settings_editor::Msg),
     /// A message of the "Export & Import" page.
     Transfer(settings_transfer::Msg),
+    /// The header of a page's "Advanced" block: open or close it.
+    ToggleAdvanced(Category),
+    /// Text typed into the search field of the sidebar.
+    SearchInput(String),
+    /// Enter in the search field: the first hit opens.
+    SearchSubmit,
+    /// A search hit (an index into `settings_index::ENTRIES`) was chosen.
+    SearchOpen(usize),
 }
 
 /// What the application has to do after a dialog message.
@@ -367,6 +442,8 @@ pub enum Outcome {
     Apply(Settings),
     /// "Check for updates now": the application runs one check and shows its result here.
     CheckUpdates,
+    /// "Show evidence logs…": the dialog closes and the card "Evidence logs" opens.
+    EvidenceLogs,
     /// Something for the rules only the application can do (resume automatic, clear the log).
     Rules(settings_rules::Request),
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
@@ -375,6 +452,8 @@ pub enum Outcome {
     /// Something for the broadcast (the saved selections changed): its file is the
     /// application's.
     Broadcast(settings_selections::Request),
+    /// Something for the input history (deleting): its file is the application's.
+    Editor(settings_editor::Request),
     /// Something for the export or import (the files are the application's).
     Transfer(settings_transfer::Request),
 }
@@ -423,10 +502,24 @@ pub struct State {
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
     /// application fills in its list).
     pub selections: settings_selections::State,
+    /// State of the "Input editor" section of the "Terminal" page (the history's hosts; the
+    /// application fills them in).
+    pub editor: settings_editor::State,
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
+    /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
+    pub advanced: BTreeSet<Category>,
+    /// Parts of the page to scroll into view, in this order, after the last message.
+    scroll_to: Vec<&'static str>,
+    /// The text in the search field; from `settings_index::MIN_QUERY_CHARS` characters on
+    /// the page area shows the hits instead of the page.
+    pub search: String,
+    /// The hits of `search` (indices into `settings_index::ENTRIES`), best first.
+    hits: Vec<usize>,
+    /// The chosen hit, highlighted on its page until the next change.
+    target: Option<usize>,
 }
 
 impl State {
@@ -438,8 +531,9 @@ impl State {
     pub fn with_hosts(hosts: settings_hosts::State) -> Self {
         Self {
             category: Category::General,
-            // The category list has the focus first; the ring shows after the first key.
-            focus: focus::Ring::starting_at(0),
+            // The category list (after the search field) has the focus first; the ring shows
+            // after the first key.
+            focus: focus::Ring::starting_at(SEARCH_STOP + 1),
             edits: Edits::default(),
             fonts: settings_pages::FontList::new(crate::fonts::installed_monospace()),
             env: settings_pages::Environment::read(),
@@ -454,8 +548,14 @@ impl State {
             rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
             selections: settings_selections::State::default(),
+            editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             reveal: None,
+            advanced: BTreeSet::new(),
+            scroll_to: Vec::new(),
+            search: String::new(),
+            hits: Vec::new(),
+            target: None,
         }
     }
 
@@ -502,10 +602,23 @@ impl State {
     }
 
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
+        // The highlight of a search hit lasts until the next change (focus moves keep it).
+        if !matches!(
+            message,
+            Message::FieldFocused(_)
+                | Message::FieldBlurred
+                | Message::FieldSubmitted
+                | Message::ToggleAdvanced(_)
+                // The tunnel page's hosts arrive on their own after it opened.
+                | Message::Tunnels(settings_tunnels::Msg::Hosts(_))
+        ) {
+            self.target = None;
+        }
         match message {
             Message::Close => Outcome::Close,
             Message::FieldSubmitted => Outcome::Nothing,
             Message::CheckUpdatesNow => Outcome::CheckUpdates,
+            Message::ShowEvidenceLogs => Outcome::EvidenceLogs,
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
                 if let Some(index) = slots
@@ -534,6 +647,8 @@ impl State {
                 Outcome::Nothing
             }
             Message::Select(category) => {
+                // Choosing a page ends a search.
+                self.clear_search();
                 // Leaving a page applies its pending text edits.
                 let flushed = self.flush_pending(current);
                 // The page that is shown already stays as it is (an unsaved editor, the selected entry).
@@ -543,7 +658,7 @@ impl State {
                     && self
                         .focus
                         .current()
-                        .is_none_or(|index| index >= Category::ALL.len())
+                        .is_none_or(|index| index >= SIDEBAR_STOPS)
                 {
                     self.focus.reset();
                 }
@@ -631,6 +746,10 @@ impl State {
                 .selections
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Broadcast),
+            Message::Editor(msg) => self
+                .editor
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Editor),
             Message::Rules(msg) => match self.rules.update(msg, current) {
                 None => Outcome::Nothing,
                 Some(settings_rules::Out::Apply(settings)) => Outcome::Apply(*settings),
@@ -644,6 +763,53 @@ impl State {
                 .transfer
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
+            Message::SearchInput(text) => {
+                self.hits = settings_index::search(&text);
+                self.search = text;
+                Outcome::Nothing
+            }
+            Message::SearchSubmit => match self.hits.first() {
+                Some(&first) => self.update(Message::SearchOpen(first), current, keymap),
+                None => Outcome::Nothing,
+            },
+            Message::SearchOpen(index) => {
+                let Some(entry) = settings_index::ENTRIES.get(index) else {
+                    return Outcome::Nothing;
+                };
+                let outcome = self.update(Message::Select(entry.page), current, keymap);
+                // The hit replaced the page's controls: the ring starts again (Enter must not
+                // press whatever control took the hit's place).
+                self.focus.reset();
+                // A plugin's page or the rule editor would hide the row: back to the list (an
+                // edited rule stays, with a note).
+                if entry.anchor != settings_index::Anchor::Page {
+                    match entry.page {
+                        Category::Plugins => self.plugins.show_list(),
+                        Category::Rules => self.rules.leave_unchanged_editor(current),
+                        _ => {}
+                    }
+                }
+                if entry.advanced {
+                    self.advanced.insert(entry.page);
+                }
+                self.target = Some(index);
+                self.scroll_to = match entry.anchor {
+                    settings_index::Anchor::Page => Vec::new(),
+                    _ => vec![settings_pages::SEARCH_TARGET_ID],
+                };
+                outcome
+            }
+            Message::ToggleAdvanced(page) => {
+                if !self.advanced.remove(&page) {
+                    self.advanced.insert(page);
+                    // The block, then its header: the new rows come into view below the header.
+                    self.scroll_to = vec![
+                        settings_pages::ADVANCED_ID,
+                        settings_pages::ADVANCED_HEADER_ID,
+                    ];
+                }
+                Outcome::Nothing
+            }
             Message::FontSizeInput(text) => {
                 let parsed = parse_font_size(&text);
                 self.edits.font_size = Some(text);
@@ -668,6 +834,35 @@ impl State {
     /// The list box to scroll after the last message (its id and offset), once.
     pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
         self.reveal.take()
+    }
+
+    /// Whether the page area shows the hits of a search instead of the page.
+    fn searching(&self) -> bool {
+        self.search.trim().chars().count() >= settings_index::MIN_QUERY_CHARS
+    }
+
+    /// Empties the search field (and the hits).
+    fn clear_search(&mut self) {
+        self.search.clear();
+        self.hits.clear();
+    }
+
+    /// Whether a key is Ctrl+F, the dialog's own key for its search field.
+    pub fn is_search_chord(key: &Key, modifiers: Modifiers) -> bool {
+        modifiers == Modifiers::CTRL
+            && matches!(key, Key::Character(c) if c.as_str().eq_ignore_ascii_case("f"))
+    }
+
+    /// Ctrl+F: the keyboard focus moves to the search field (the application moves iced's
+    /// focus there).
+    pub fn focus_search(&mut self) {
+        let slots = focus::slots(Scope::Settings);
+        self.focus.set(SEARCH_STOP, &slots);
+    }
+
+    /// The parts of the page to scroll into view after the last message, in order, once.
+    pub fn take_scroll_to(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.scroll_to)
     }
 
     /// Forgets typed text, e.g. after the value changed from outside (config file).
@@ -745,6 +940,27 @@ impl State {
 
     fn sidebar(&self) -> Element<'_, Message> {
         let t = theme::tokens();
+        // The search field first: it is the first focus stop of the dialog (`SEARCH_STOP`).
+        let radius = dim::radius_button_large();
+        let field = text_input(tr("Search settings"), &self.search)
+            .id(SEARCH_FIELD)
+            .on_input(Message::SearchInput)
+            .on_submit(Message::SearchSubmit)
+            .size(dim::font_ui())
+            .padding([dim::scaled(8.0), dim::space_s()])
+            .width(Length::Fill)
+            .style(overlay::input_style(radius));
+        let search = row![
+            icons::icon(Glyph::Search, t.text_tertiary, dim::scaled(14.0)),
+            focus::control(field, Spec::text(SEARCH_FIELD.into()), radius),
+        ]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center)
+        .padding(iced::Padding {
+            bottom: dim::space_m(),
+            left: dim::scaled(10.0),
+            ..iced::Padding::ZERO
+        });
         // Up and Down move between the categories and show their pages; Tab stops at the shown one.
         let group = focus::new_group();
         let items = Category::ALL.map(|category| {
@@ -787,6 +1003,7 @@ impl State {
                 right: dim::scaled(10.0),
                 top: 0.0
             }),
+            search,
             // Scrolls when the window is too low for all categories.
             scrollable(column(items).spacing(dim::space_xxs()))
                 .id(SIDEBAR_SCROLL)
@@ -821,37 +1038,50 @@ impl State {
         size: Size,
         anim: f32,
     ) -> Element<'a, Message> {
+        let build = settings_pages::BuildCtx::opened(self.advanced.clone());
+        self.panel_built(settings, keymap, update_check, size, anim, build)
+            .0
+    }
+
+    /// The panel, with the page built in the build context `build` (given back afterwards).
+    fn panel_built<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
+        size: Size,
+        anim: f32,
+        build: settings_pages::BuildCtx,
+    ) -> (Element<'a, Message>, settings_pages::BuildCtx) {
+        let mut built = settings_pages::BuildCtx::default();
         // The controls register for the keyboard focus in the order they are built:
         // the category list, the page, then the close button.
-        focus::scoped(Scope::Settings, self.focus.shown(), || {
+        let searching = self.searching();
+        let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
-            let page: Element<'a, Message> = match self.category {
-                Category::General => settings_pages::general(settings, update_check, &self.env),
-                Category::Appearance => {
-                    settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
-                }
-                Category::Terminal => settings_pages::terminal(settings, &self.edits, &self.hosts),
-                Category::Meter => settings_meter::view(&self.meter, settings),
-                Category::Profiles => settings_profiles::view(&self.profiles, settings),
-                Category::Snippets => settings_snippets::view(&self.snippets, settings),
-                Category::Layouts => settings_layouts::view(&self.layouts, settings),
-                Category::Hosts => column![
-                    settings_hosts::view(&self.hosts, settings),
-                    settings_selections::view(&self.selections, settings),
-                ]
-                .spacing(dim::space_xxl())
-                .width(Length::Fill)
-                .into(),
-                Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
-                Category::Extras => settings_extras::view(&self.extras, settings),
-                Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
-                Category::Rules => settings_rules::view(&self.rules, settings),
-                Category::Plugins => settings_plugins::view(&self.plugins, settings),
-                Category::Transfer => settings_transfer::view(&self.transfer),
-                Category::Policy => settings_policy::view(),
+            let page = if searching {
+                self.search_results()
+            } else {
+                let target = self.target.and_then(|index| {
+                    let entry = settings_index::ENTRIES.get(index)?;
+                    match entry.anchor {
+                        settings_index::Anchor::Row(label) => {
+                            Some(settings_pages::Target::Row(tr(label).to_owned()))
+                        }
+                        settings_index::Anchor::Section(label) => {
+                            Some(settings_pages::Target::Section(tr(label).to_owned()))
+                        }
+                        settings_index::Anchor::Page => None,
+                    }
+                });
+                let (page, ctx) = settings_pages::with_build(build.with_target(target), || {
+                    self.page(settings, keymap, update_check)
+                });
+                built = ctx;
+                page
             };
             // The shortcut page scrolls its own list and keeps its buttons in view.
-            let body: Element<'a, Message> = if self.category == Category::Keys {
+            let body: Element<'a, Message> = if self.category == Category::Keys && !searching {
                 page
             } else {
                 scrollable(
@@ -894,8 +1124,13 @@ impl State {
                 tip::with_key("Close", "Escape"),
                 tip::Position::Bottom,
             );
+            let heading = if searching {
+                tr("Search results")
+            } else {
+                self.category.label()
+            };
             let title = row![
-                overlay::title_sized(self.category.label(), dim::font_title()),
+                overlay::title_sized(heading, dim::font_title()),
                 space::horizontal(),
                 close
             ]
@@ -914,7 +1149,84 @@ impl State {
                 .width(Length::Fixed(size.width))
                 .height(Length::Fixed(size.height))
                 .into()
-        })
+        });
+        (panel, built)
+    }
+
+    /// The hits of the search, best first, in place of the page: the option, "Advanced" when
+    /// it is in a page's "Advanced" block, and where it is.
+    fn search_results(&self) -> Element<'_, Message> {
+        if self.hits.is_empty() {
+            return settings_pages::muted(fill(
+                tr("No settings match “{query}”."),
+                &[("query", self.search.trim())],
+            ));
+        }
+        let group = focus::new_group();
+        let rows = self.hits.iter().filter_map(|&index| {
+            let entry = settings_index::ENTRIES.get(index)?;
+            Some(settings_pages::list_row(
+                group,
+                Message::SearchOpen(index),
+                tr(entry.label).to_owned(),
+                entry.advanced.then(|| tr("Advanced")),
+                entry.location(),
+                false,
+            ))
+        });
+        column(rows)
+            .spacing(dim::space_xs())
+            .width(Length::Fill)
+            .into()
+    }
+
+    /// The shown page (built inside the panel's build context).
+    fn page<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
+    ) -> Element<'a, Message> {
+        match self.category {
+            Category::General => settings_pages::general(settings, update_check, &self.env),
+            Category::Appearance => {
+                settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
+            }
+            Category::Terminal => {
+                settings_pages::terminal(settings, &self.edits, &self.hosts, &self.editor, keymap)
+            }
+            Category::Meter => settings_meter::view(&self.meter, settings),
+            Category::Profiles => settings_profiles::view(&self.profiles, settings),
+            Category::Snippets => settings_snippets::view(&self.snippets, settings),
+            Category::Layouts => settings_layouts::view(&self.layouts, settings),
+            // One "Advanced" block for the hosts and the broadcast sections, at the end.
+            Category::Hosts => column![
+                settings_hosts::view_main(&self.hosts, settings),
+                settings_selections::view_main(&self.selections),
+                settings_pages::advanced(
+                    Category::Hosts,
+                    settings_hosts::changed(settings),
+                    || {
+                        let mut sections = settings_hosts::advanced_sections(settings);
+                        sections.extend(settings_selections::advanced_sections(
+                            &self.selections,
+                            settings,
+                        ));
+                        sections
+                    }
+                ),
+            ]
+            .spacing(dim::space_xxl())
+            .width(Length::Fill)
+            .into(),
+            Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
+            Category::Extras => settings_extras::view(&self.extras, settings, keymap),
+            Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
+            Category::Rules => settings_rules::view(&self.rules, settings),
+            Category::Plugins => settings_plugins::view(&self.plugins, settings),
+            Category::Transfer => settings_transfer::view(&self.transfer),
+            Category::Policy => settings_policy::view(),
+        }
     }
 
     /// Builds the panel once, so the controls register for the keyboard focus (tests: the
@@ -925,9 +1237,25 @@ impl State {
         let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0);
     }
 
+    /// Builds the panel like `rebuild` and returns what the page builders made.
+    #[cfg(test)]
+    pub fn rebuild_recorded(
+        &self,
+        settings: &Settings,
+        keymap: &Keymap,
+    ) -> Vec<settings_pages::Recorded> {
+        let idle = ManualCheck::Idle;
+        let build = settings_pages::BuildCtx {
+            record: Some(Vec::new()),
+            ..settings_pages::BuildCtx::opened(self.advanced.clone())
+        };
+        let (_, built) = self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, build);
+        built.record.unwrap_or_default()
+    }
+
     /// The id of the scrollable that holds the current page.
     fn scroll_id(&self) -> iced::widget::Id {
-        if self.category == Category::Keys {
+        if self.category == Category::Keys && !self.searching() {
             settings_keys::LIST_ID.into()
         } else {
             PAGE_SCROLL.into()
@@ -936,7 +1264,7 @@ impl State {
 
     /// The scrollable that holds focus stop `index`: the categories are the first stops.
     fn scroll_id_for(&self, index: usize) -> iced::widget::Id {
-        if index < Category::ALL.len() {
+        if index < SIDEBAR_STOPS {
             SIDEBAR_SCROLL.into()
         } else {
             self.scroll_id()
@@ -1004,10 +1332,23 @@ impl State {
             return false;
         }
         if self.focus.in_text() {
-            self.leave_field();
+            let _ = self.escape_in_field();
             return true;
         }
         false
+    }
+
+    /// Escape in a text field: in the search field with text it empties the field first (the
+    /// focus stays there: `true`, the caller gives the field its keyboard focus back, which the
+    /// text field dropped on Escape); otherwise it leaves the field.
+    pub fn escape_in_field(&mut self) -> bool {
+        if self.focus.current() == Some(SEARCH_STOP) && !self.search.is_empty() {
+            self.clear_search();
+            true
+        } else {
+            self.leave_field();
+            false
+        }
     }
 }
 
@@ -1099,14 +1440,17 @@ mod tests {
         let mut state = State::new();
         let sidebar: iced::widget::Id = SIDEBAR_SCROLL.into();
         let page: iced::widget::Id = PAGE_SCROLL.into();
-        for index in 0..Category::ALL.len() {
+        for index in 0..SIDEBAR_STOPS {
             assert_eq!(state.scroll_id_for(index), sidebar, "{index}");
         }
-        assert_eq!(state.scroll_id_for(Category::ALL.len()), page);
+        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS), page);
         state.category = Category::Keys;
         let keys: iced::widget::Id = settings_keys::LIST_ID.into();
         assert_eq!(state.scroll_id_for(0), sidebar);
-        assert_eq!(state.scroll_id_for(Category::ALL.len() + 3), keys);
+        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS + 3), keys);
+        // While a search shows its hits, they are in the page's scrollable.
+        state.search = "keys".into();
+        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS + 3), page);
     }
 
     #[test]
@@ -1255,6 +1599,27 @@ mod tests {
                 Box::new(|s| s.recording.keep_days = 30),
             ),
             (
+                Change::RecordingAutoHosts("*-live-*".into()),
+                Box::new(|s| s.recording.auto_hosts = "*-live-*".into()),
+            ),
+            (
+                Change::RecordingRedact(crate::evidence::redact::Category::Ip, true),
+                Box::new(|s| {
+                    s.recording.redact = vec![
+                        crate::evidence::redact::Category::Ip,
+                        crate::evidence::redact::Category::Secret,
+                    ]
+                }),
+            ),
+            (
+                Change::RecordingRedact(crate::evidence::redact::Category::Secret, false),
+                Box::new(|s| s.recording.redact = Vec::new()),
+            ),
+            (
+                Change::RecordingRedactPatterns(vec!["ticket-[0-9]+".into()]),
+                Box::new(|s| s.recording.redact_patterns = vec!["ticket-[0-9]+".into()]),
+            ),
+            (
                 Change::HostsSshConfig(false),
                 Box::new(|s| s.hosts.ssh_config = false),
             ),
@@ -1311,6 +1676,21 @@ mod tests {
                 Change::DimStrength(70),
                 Box::new(|s| s.extras.dim_strength = 70),
             ),
+            (
+                Change::MenuHidden {
+                    id: "split_below",
+                    hidden: true,
+                },
+                Box::new(|s| s.menu.hidden = vec!["split_below".into()]),
+            ),
+            (
+                Change::MenuHidden {
+                    id: "split_below",
+                    hidden: false,
+                },
+                Box::new(|_| {}),
+            ),
+            (Change::MenuShowAll, Box::new(|_| {})),
         ];
         for (change, expected) in cases {
             let mut want = base.clone();
@@ -1807,14 +2187,17 @@ mod tests {
         for category in Category::ALL {
             let mut state = state();
             let slots = slots_of(&mut state, category, &settings);
-            let n = Category::ALL.len();
+            let n = SIDEBAR_STOPS;
+            // The search field first, then the categories.
+            assert_eq!(slots[SEARCH_STOP].kind, focus::Kind::Text);
+            assert_eq!(slots[SEARCH_STOP].text, Some(SEARCH_FIELD.into()));
             assert!(
-                slots[..n]
+                slots[1..n]
                     .iter()
-                    .all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[0].group),
+                    .all(|slot| slot.kind == focus::Kind::Radio && slot.group == slots[1].group),
                 "{category:?}"
             );
-            let chosen: Vec<_> = slots[..n]
+            let chosen: Vec<_> = slots[1..n]
                 .iter()
                 .enumerate()
                 .filter(|(_, slot)| slot.tab_stop)
@@ -1845,8 +2228,14 @@ mod tests {
     #[test]
     fn tab_visits_every_tab_stop_of_every_page_in_order_and_wraps() {
         let settings = Settings::default();
-        for category in Category::ALL {
+        for (category, open) in Category::ALL
+            .into_iter()
+            .flat_map(|category| [(category, false), (category, true)])
+        {
             let mut state = state();
+            if open {
+                state.advanced.insert(category);
+            }
             let slots = slots_of(&mut state, category, &settings);
             let stops: Vec<usize> = (0..slots.len())
                 .filter(|&i| slots[i].tab_stop && slots[i].enabled)
@@ -1968,16 +2357,25 @@ mod tests {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3), log level (5) and dropdown screen (5) segments, six switches.
+        // Language (3) and dropdown screen (5) segments, five switches; the log level and one
+        // switch are in the closed "Advanced" block.
         assert_eq!(
             count(&general, focus::Kind::Radio) - Category::ALL.len(),
-            3 + 5 + 5
+            3 + 5
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            6 + 1 + 1,
-            "six switches, \"Check for updates now\" and the close button"
+            5 + 1 + 1 + 1,
+            "five switches, \"Check for updates now\", the \"Advanced\" header and the close button"
         );
+        state.advanced.insert(Category::General);
+        let general = slots_of(&mut state, Category::General, &settings);
+        assert_eq!(
+            count(&general, focus::Kind::Radio) - Category::ALL.len(),
+            3 + 5 + 5,
+            "with the log level"
+        );
+        assert_eq!(count(&general, focus::Kind::Press), 6 + 1 + 1 + 1);
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
             count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
@@ -1986,8 +2384,8 @@ mod tests {
         );
         assert_eq!(
             count(&appearance, focus::Kind::Text),
-            2,
-            "the font size and the interface size"
+            1 + 2,
+            "the search field, the font size and the interface size"
         );
         assert_eq!(
             count(&appearance, focus::Kind::Adjust),
@@ -1997,8 +2395,16 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            3,
-            "scrollback, notification delay and the days recordings are kept"
+            2,
+            "scrollback and the commands the input history keeps per host"
+        );
+        state.advanced.insert(Category::Terminal);
+        let terminal = slots_of(&mut state, Category::Terminal, &settings);
+        assert_eq!(
+            count(&terminal, focus::Kind::Adjust),
+            4,
+            "and the notification delay and the days evidence logs are kept in the \"Advanced\" \
+             block"
         );
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(
@@ -2006,6 +2412,502 @@ mod tests {
             crate::keymap::Action::ALL.len(),
             "one chord field per action"
         );
+    }
+
+    #[test]
+    fn the_context_menu_list_hides_and_shows_entries() {
+        let mut state = state();
+        let presses = |slots: &[focus::Slot]| -> Vec<Option<Message>> {
+            (0..slots.len())
+                .map(|index| focus::press::<Message>(Scope::Settings, index))
+                .collect()
+        };
+        let disabled = |slots: &[focus::Slot]| slots.iter().filter(|slot| !slot.enabled).count();
+        let settings = Settings::default();
+        let slots = slots_of(&mut state, Category::Extras, &settings);
+        let messages = presses(&slots);
+        let ticks = messages
+            .iter()
+            .filter(|message| matches!(message, Some(Message::Set(Change::MenuHidden { .. }))))
+            .count();
+        assert_eq!(
+            ticks,
+            crate::menu::ENTRIES
+                .iter()
+                .filter(|entry| entry.hideable)
+                .count(),
+            "a tick per entry, none for Settings"
+        );
+        assert!(!messages.contains(&Some(Message::Set(Change::MenuShowAll))));
+        // Unticking hides.
+        let hide = Some(Message::Set(Change::MenuHidden {
+            id: "split_below",
+            hidden: true,
+        }));
+        let at = messages
+            .iter()
+            .position(|message| *message == hide)
+            .expect("the tick of Split below");
+        assert!(slots[at].enabled);
+        let hidden = apply(&mut state, hide.clone().unwrap(), &settings);
+        assert_eq!(hidden.menu.hidden, ["split_below"]);
+        // Now it shows again, and "Show all again" is offered.
+        let again = slots_of(&mut state, Category::Extras, &hidden);
+        let messages = presses(&again);
+        assert_eq!(
+            messages[at],
+            Some(Message::Set(Change::MenuHidden {
+                id: "split_below",
+                hidden: false,
+            }))
+        );
+        assert!(messages.contains(&Some(Message::Set(Change::MenuShowAll))));
+        assert_eq!(
+            disabled(&slots),
+            disabled(&again) + 1,
+            "the button was the other skipped stop besides Settings"
+        );
+        assert!(disabled(&again) >= 1, "the locked tick of Settings");
+        let all = apply(&mut state, Message::Set(Change::MenuShowAll), &hidden);
+        assert!(all.menu.hidden.is_empty());
+        // Hiding twice keeps one id.
+        let twice = Change::MenuHidden {
+            id: "split_below",
+            hidden: true,
+        }
+        .applied_to(&hidden);
+        assert_eq!(twice.menu.hidden, ["split_below"]);
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn show_all_again_keeps_the_ids_of_other_versions() {
+        let mut state = state();
+        let offered = |state: &mut State, settings: &Settings| {
+            let slots = slots_of(state, Category::Extras, settings);
+            (0..slots.len()).any(|index| {
+                focus::press::<Message>(Scope::Settings, index)
+                    == Some(Message::Set(Change::MenuShowAll))
+            })
+        };
+        // Only ids this version does not know (or cannot hide): every tick is set, nothing to
+        // show again.
+        let mut foreign = Settings::default();
+        foreign.menu.hidden = vec!["future.thing".to_owned(), "open_settings".to_owned()];
+        assert!(!offered(&mut state, &foreign));
+        // With a known one too, the button clears that one and keeps the others.
+        let mut mixed = foreign.clone();
+        mixed.menu.hidden.insert(1, "recording".to_owned());
+        assert!(offered(&mut state, &mixed));
+        let all = apply(&mut state, Message::Set(Change::MenuShowAll), &mixed);
+        assert_eq!(all.menu.hidden, ["future.thing", "open_settings"]);
+        focus::clear(Scope::Settings);
+    }
+
+    /// The pages with an "Advanced" block.
+    const ADVANCED_PAGES: [Category; 11] = [
+        Category::General,
+        Category::Appearance,
+        Category::Terminal,
+        Category::Meter,
+        Category::Profiles,
+        Category::Snippets,
+        Category::Hosts,
+        Category::Tunnels,
+        Category::Extras,
+        Category::Rules,
+        Category::Plugins,
+    ];
+
+    /// Shows `category`, with a new item selected on the list pages whose block belongs to the
+    /// item editor; the settings with that item.
+    fn shown_with_an_item(state: &mut State, category: Category, settings: &Settings) -> Settings {
+        state.category = category;
+        let add = match category {
+            Category::Profiles => Some(Message::Profiles(settings_profiles::Msg::Add)),
+            Category::Snippets => Some(Message::Snippets(settings_snippets::Msg::Add)),
+            Category::Tunnels => Some(Message::Tunnels(settings_tunnels::Msg::Add)),
+            _ => None,
+        };
+        match add.map(|add| state.update(add, settings, &Keymap::default())) {
+            Some(Outcome::Apply(added)) => added,
+            // Nothing to add (a policy that holds the page): the page as it is.
+            _ => settings.clone(),
+        }
+    }
+
+    #[test]
+    fn advanced_blocks_are_closed_until_opened_and_build_their_rows_only_then() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        for category in ADVANCED_PAGES {
+            let mut state = state();
+            let settings = shown_with_an_item(&mut state, category, &Settings::default());
+            let closed = slots_of(&mut state, category, &settings);
+            let header = (0..closed.len())
+                .find(|&i| {
+                    focus::press::<Message>(Scope::Settings, i)
+                        == Some(Message::ToggleAdvanced(category))
+                })
+                .unwrap_or_else(|| panic!("{category:?}: the header"));
+            assert_eq!(closed[header].kind, focus::Kind::Press, "{category:?}");
+            assert!(closed[header].tab_stop && closed[header].enabled);
+            assert!(
+                state
+                    .rebuild_recorded(&settings, &keymap)
+                    .iter()
+                    .all(|seen| !seen.advanced),
+                "{category:?}: nothing inside is built while it is closed"
+            );
+            // Opening scrolls to the block, then keeps its header in view.
+            assert_eq!(
+                state.update(Message::ToggleAdvanced(category), &settings, &keymap),
+                Outcome::Nothing
+            );
+            assert!(state.advanced.contains(&category));
+            assert_eq!(
+                state.take_scroll_to(),
+                [
+                    settings_pages::ADVANCED_ID,
+                    settings_pages::ADVANCED_HEADER_ID
+                ]
+            );
+            assert!(state.take_scroll_to().is_empty(), "once");
+            let open = slots_of(&mut state, category, &settings);
+            assert_eq!(
+                open[..=header],
+                closed[..=header],
+                "{category:?}: the block is at the end of the page"
+            );
+            assert!(
+                state
+                    .rebuild_recorded(&settings, &keymap)
+                    .iter()
+                    .any(|seen| seen.advanced),
+                "{category:?}: rows inside"
+            );
+            // The rule log and "Install from file" may have nothing to press here.
+            if !matches!(category, Category::Rules | Category::Plugins) {
+                assert!(open.len() > closed.len(), "{category:?}: controls inside");
+            }
+            // Closing scrolls nothing and leaves the page as it was.
+            let _ = state.update(Message::ToggleAdvanced(category), &settings, &keymap);
+            assert!(!state.advanced.contains(&category));
+            assert!(state.take_scroll_to().is_empty());
+            assert_eq!(slots_of(&mut state, category, &settings), closed);
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn rows_the_policy_holds_are_never_behind_advanced() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::strictest());
+        let keymap = Keymap::default();
+        let mut locked = 0;
+        for category in Category::ALL {
+            let mut state = state();
+            let settings = shown_with_an_item(&mut state, category, &Settings::default());
+            state.advanced = Category::ALL.into_iter().collect();
+            let recorded = state.rebuild_recorded(&settings, &keymap);
+            for seen in recorded
+                .iter()
+                .filter(|seen| seen.kind == settings_pages::RecordKind::Locked)
+            {
+                locked += 1;
+                assert!(!seen.advanced, "{category:?}: {seen:?}");
+            }
+        }
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        assert!(locked > 0, "the strict policy locks something");
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_evidence_log_folder_and_retention_are_behind_advanced() {
+        let keymap = Keymap::default();
+        let mut state = state();
+        let settings = shown_with_an_item(&mut state, Category::Terminal, &Settings::default());
+        state.advanced.insert(Category::Terminal);
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let advanced = |label: &str| {
+            recorded
+                .iter()
+                .find(|seen| seen.label == label)
+                .map(|seen| seen.advanced)
+        };
+        assert_eq!(advanced("Folder for evidence logs"), Some(true));
+        assert_eq!(advanced("Delete evidence logs after"), Some(true));
+        assert_eq!(advanced("Saved evidence logs"), Some(false));
+        assert_eq!(advanced("Start automatically for hosts"), Some(false));
+        let mut changed = Settings::default();
+        changed.recording.folder = "/data/logs".into();
+        changed.recording.keep_days = 30;
+        assert_eq!(settings_pages::terminal_changed(&changed), 2);
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_advanced_headers_count_the_options_that_differ_from_the_default() {
+        let default = Settings::default();
+        assert_eq!(settings_pages::general_changed(&default), 0);
+        assert_eq!(settings_pages::appearance_changed(&default), 0);
+        assert_eq!(settings_pages::terminal_changed(&default), 0);
+        assert_eq!(settings_meter::changed(&default.meter), 0);
+        assert_eq!(settings_hosts::changed(&default), 0);
+        assert_eq!(settings_extras::changed(&default.extras), 0);
+        assert_eq!(
+            settings_profiles::changed(&crate::profiles::Profile::default()),
+            0
+        );
+        assert_eq!(
+            settings_snippets::changed(&crate::snippets::Snippet::default()),
+            0
+        );
+        assert_eq!(
+            settings_tunnels::changed(&crate::tunnels::Tunnel::default()),
+            0
+        );
+
+        let mut changed = default.clone();
+        changed.general.single_instance = false;
+        changed.general.log_level = crate::config::LogLevelSetting::Debug;
+        changed.appearance.blur = true;
+        changed.shell.integration = false;
+        changed.terminal.highlight_user_host = false;
+        changed.notifications.finished_after_secs = 90;
+        changed.meter.interval_ms = default.meter.interval_ms + 500;
+        changed.meter.mount = "/home".into();
+        changed.meter.vpn_by_type = false;
+        changed.hosts.teleport = false;
+        changed.broadcast.history_file = true;
+        changed.extras.word_boundaries = crate::extras::WordBoundaries::Hosts;
+        assert_eq!(settings_pages::general_changed(&changed), 2);
+        assert_eq!(settings_pages::appearance_changed(&changed), 1);
+        assert_eq!(settings_pages::terminal_changed(&changed), 3);
+        assert_eq!(settings_meter::changed(&changed.meter), 3);
+        assert_eq!(settings_hosts::changed(&changed), 2);
+        assert_eq!(settings_extras::changed(&changed.extras), 1);
+        let profile = crate::profiles::Profile {
+            args: vec!["-l".into()],
+            env: vec![("EDITOR".into(), "vim".into())],
+            ..crate::profiles::Profile::default()
+        };
+        assert_eq!(settings_profiles::changed(&profile), 2);
+        let mut snippet = crate::snippets::Snippet::default();
+        snippet.scope.local = true;
+        assert_eq!(settings_snippets::changed(&snippet), 1);
+        let tunnel = crate::tunnels::Tunnel {
+            user: Some("deploy".into()),
+            ssh_port: Some(2222),
+            jump: vec!["bastion".into()],
+            bind: "0.0.0.0".into(),
+            ..crate::tunnels::Tunnel::default()
+        };
+        assert_eq!(settings_tunnels::changed(&tunnel), 4);
+    }
+
+    /// Rows a page builds that the search leaves out on purpose: the plugin master switch
+    /// (the page hit leads there) and the areas of an export or import file.
+    fn unlisted(page: Category, label: &str) -> bool {
+        match page {
+            Category::Plugins => label == "Plugins",
+            Category::Transfer => crate::transfer::Area::ALL
+                .iter()
+                .any(|area| area.label() == label),
+            _ => false,
+        }
+    }
+
+    /// Anchors of the search that this fixture may not build: the meter offers a single
+    /// network interface only when the computer has one that is not shown yet.
+    const MAY_BE_ABSENT: &[&str] = &["Network of one interface"];
+
+    /// Every page with every "Advanced" block open, each row that depends on another shown
+    /// (images, notifications, dimming, start times, own word boundaries), the host files in a
+    /// temporary folder and an item selected on the list pages: what the builders recorded.
+    fn every_row_of(
+        category: Category,
+        dir: &crate::test_dir::TempDir,
+    ) -> Vec<settings_pages::Recorded> {
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(
+            Some(dir.join("hosts.toml")),
+            Some(dir.join("history.json")),
+        ));
+        let mut base = Settings::default();
+        base.terminal.images = true;
+        base.notifications.enabled = true;
+        base.extras.dim_inactive_panes = true;
+        base.extras.block_timestamps = true;
+        base.extras.word_boundaries = crate::extras::WordBoundaries::Custom;
+        let settings = shown_with_an_item(&mut state, category, &base);
+        state.advanced = Category::ALL.into_iter().collect();
+        state.rebuild_recorded(&settings, &Keymap::default())
+    }
+
+    #[test]
+    fn the_search_list_and_the_rows_of_the_pages_agree() {
+        use settings_index::{Anchor, ENTRIES};
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let dir = crate::test_dir::TempDir::new();
+        for category in Category::ALL {
+            let recorded = every_row_of(category, &dir);
+            let entries: Vec<_> = ENTRIES
+                .iter()
+                .filter(|entry| entry.page == category)
+                .collect();
+            // Each row and heading the search leads to is built, and in the "Advanced" block
+            // exactly when the list says so.
+            for entry in &entries {
+                let (kind, label) = match entry.anchor {
+                    Anchor::Row(label) => (RecordKind::Row, label),
+                    Anchor::Section(label) => (RecordKind::Section, label),
+                    Anchor::Page => continue,
+                };
+                match recorded
+                    .iter()
+                    .find(|seen| seen.kind == kind && seen.label == label)
+                {
+                    Some(seen) => assert_eq!(
+                        seen.advanced, entry.advanced,
+                        "{category:?}: “{}” leads to “{label}”, advanced {}",
+                        entry.label, seen.advanced
+                    ),
+                    None => assert!(
+                        MAY_BE_ABSENT.contains(&label),
+                        "{category:?}: “{label}” ({kind:?}) is not on the page"
+                    ),
+                }
+            }
+            // Each row of the program's own texts has its line in the list.
+            for seen in recorded.iter().filter(|seen| {
+                seen.kind == RecordKind::Row
+                    && crate::i18n::tests::has_german(&seen.label)
+                    && !unlisted(category, &seen.label)
+            }) {
+                assert!(
+                    entries.iter().any(|entry| entry.label == seen.label
+                        || matches!(entry.anchor, Anchor::Row(label) if label == seen.label)),
+                    "{category:?}: the row “{}” has no line in settings_index::ENTRIES",
+                    seen.label
+                );
+            }
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn a_search_hit_opens_its_page_and_block_and_highlights_the_row() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+
+        // One character searches nothing and keeps the page.
+        let _ = state.update(Message::SearchInput("l".into()), &settings, &keymap);
+        assert!(!state.searching() && state.hits.is_empty());
+        let _ = state.update(Message::SearchInput("log level".into()), &settings, &keymap);
+        assert!(state.searching());
+        let index = state
+            .hits
+            .iter()
+            .copied()
+            .find(|&index| settings_index::ENTRIES[index].label == "Log level")
+            .expect("Log level is found");
+        // The panel shows the hits, one press per hit (the field first).
+        state.rebuild(&settings, &keymap);
+        let presses = (0..focus::slots(Scope::Settings).len())
+            .filter_map(|i| focus::press::<Message>(Scope::Settings, i))
+            .filter(|message| matches!(message, Message::SearchOpen(_)))
+            .count();
+        assert_eq!(presses, state.hits.len());
+
+        assert_eq!(
+            state.update(Message::SearchOpen(index), &settings, &keymap),
+            Outcome::Nothing
+        );
+        assert_eq!(state.category, Category::General);
+        assert!(state.advanced.contains(&Category::General));
+        assert_eq!(state.target, Some(index));
+        assert!(state.search.is_empty() && state.hits.is_empty());
+        assert_eq!(state.take_scroll_to(), [settings_pages::SEARCH_TARGET_ID]);
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let targets: Vec<_> = recorded
+            .iter()
+            .filter(|seen| seen.kind == RecordKind::Target)
+            .collect();
+        assert_eq!(targets.len(), 1, "{recorded:?}");
+        assert_eq!(targets[0].label, "Log level");
+        assert!(targets[0].advanced);
+        // The highlight lasts through focus moves, not through the next change.
+        let _ = state.update(Message::FieldBlurred, &settings, &keymap);
+        assert_eq!(state.target, Some(index));
+        let _ = state.update(Message::Select(Category::General), &settings, &keymap);
+        assert_eq!(state.target, None);
+
+        // A page hit scrolls nothing; Enter in the field opens the best hit.
+        let _ = state.update(
+            Message::SearchInput("keyboard shortcuts".into()),
+            &settings,
+            &keymap,
+        );
+        let first = *state.hits.first().expect("a hit");
+        let _ = state.update(Message::SearchSubmit, &settings, &keymap);
+        assert_eq!(state.category, settings_index::ENTRIES[first].page);
+        assert_eq!(state.target, Some(first));
+        if settings_index::ENTRIES[first].anchor == settings_index::Anchor::Page {
+            assert!(state.take_scroll_to().is_empty());
+        }
+        // Nothing found: Enter does nothing, the panel says so.
+        let _ = state.update(
+            Message::SearchInput("qqqqxxxzzz".into()),
+            &settings,
+            &keymap,
+        );
+        assert!(state.searching() && state.hits.is_empty());
+        let shown = state.category;
+        assert_eq!(
+            state.update(Message::SearchSubmit, &settings, &keymap),
+            Outcome::Nothing
+        );
+        assert_eq!(state.category, shown);
+        state.rebuild(&settings, &keymap);
+
+        // Choosing a page ends the search.
+        let _ = state.update(Message::SearchInput("cursor".into()), &settings, &keymap);
+        let _ = state.update(Message::Select(Category::Meter), &settings, &keymap);
+        assert!(state.search.is_empty() && state.hits.is_empty());
+
+        // Ctrl+F puts the ring on the field; Escape there empties it first, then leaves it.
+        assert!(State::is_search_chord(
+            &Key::Character("f".into()),
+            Modifiers::CTRL
+        ));
+        assert!(!State::is_search_chord(
+            &Key::Character("f".into()),
+            Modifiers::CTRL | Modifiers::SHIFT
+        ));
+        assert!(!State::is_search_chord(
+            &Key::Character("g".into()),
+            Modifiers::CTRL
+        ));
+        state.rebuild(&settings, &keymap);
+        state.focus_search();
+        assert_eq!(state.focus.current(), Some(SEARCH_STOP));
+        assert!(state.focus.in_text());
+        let _ = state.update(Message::SearchInput("tab".into()), &settings, &keymap);
+        assert!(state.escape_consumed());
+        assert!(state.search.is_empty());
+        assert_eq!(state.focus.current(), Some(SEARCH_STOP));
+        assert!(state.escape_consumed());
+        assert!(!state.focus.in_text());
+        assert!(
+            !state.escape_consumed(),
+            "the next Escape closes the dialog"
+        );
+        focus::clear(Scope::Settings);
     }
 
     #[test]
@@ -2052,7 +2954,7 @@ mod tests {
         );
 
         // The sidebar: Down shows the next page and keeps the ring in the sidebar.
-        state.focus.set(0, &slots);
+        state.focus.set(1, &slots);
         let (message, _) = state.key(
             &Key::Named(iced::keyboard::key::Named::ArrowDown),
             Modifiers::empty(),
@@ -2068,11 +2970,11 @@ mod tests {
         );
         assert_eq!(
             state.focus.current(),
-            Some(1),
+            Some(2),
             "the ring stays on the category list"
         );
         // A page change by the mouse forgets a ring that was inside the old page.
-        state.focus.set(Category::ALL.len(), &slots);
+        state.focus.set(SIDEBAR_STOPS, &slots);
         let _ = state.update(
             Message::Select(Category::Terminal),
             &settings,
@@ -2275,16 +3177,24 @@ mod tests {
         for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             crate::i18n::set_language(language);
             let mut state = State::new();
-            for category in Category::ALL {
-                state.category = category;
-                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
-                let _ = state.panel(
-                    &settings,
-                    &keymap,
-                    &ManualCheck::Idle,
-                    preferred_size(),
-                    1.0,
-                );
+            // Every "Advanced" block closed, then open.
+            for open in [false, true] {
+                state.advanced = if open {
+                    Category::ALL.into_iter().collect()
+                } else {
+                    BTreeSet::new()
+                };
+                for category in Category::ALL {
+                    state.category = category;
+                    let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                    let _ = state.panel(
+                        &settings,
+                        &keymap,
+                        &ManualCheck::Idle,
+                        preferred_size(),
+                        1.0,
+                    );
+                }
             }
             state.edits = Edits {
                 font_size: Some("x".into()),
@@ -2361,5 +3271,92 @@ mod tests {
         assert_eq!(panel_size(Size::new(1920.0, 1080.0)), preferred_size());
         assert_eq!(panel_size(Size::new(500.0, 300.0)), Size::new(468.0, 268.0));
         assert_eq!(panel_size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
+    }
+
+    /// The index of the search entry with `label` on `page`.
+    fn entry_of(page: Category, label: &str) -> usize {
+        settings_index::ENTRIES
+            .iter()
+            .position(|entry| entry.page == page && entry.label == label)
+            .expect("listed")
+    }
+
+    #[test]
+    fn a_search_hit_on_the_shown_page_leaves_no_control_under_the_ring() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+        let _ = state.update(
+            Message::SearchInput("scrollback".into()),
+            &settings,
+            &keymap,
+        );
+        let index = entry_of(Category::Terminal, "Scrollback lines");
+        assert!(state.hits.contains(&index));
+        state.rebuild(&settings, &keymap);
+        let slots = focus::slots(Scope::Settings);
+        let at = (0..slots.len())
+            .find(|&i| {
+                focus::press::<Message>(Scope::Settings, i) == Some(Message::SearchOpen(index))
+            })
+            .expect("the hit is a control");
+        state.focus.set(at, &slots);
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        assert_eq!(state.category, Category::Terminal);
+        assert_eq!(state.focus.current(), None, "Enter presses nothing now");
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn a_rules_hit_closes_an_unchanged_rule_editor_and_keeps_a_changed_one() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let index = entry_of(Category::Rules, "Run without asking");
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Rules), &settings, &keymap);
+        state.rules.editor = Some(settings_rules::Editor::new(
+            None,
+            crate::rule_form::Form::default(),
+        ));
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        assert!(state.rules.editor.is_none());
+        let recorded = state.rebuild_recorded(&settings, &keymap);
+        let targets: Vec<_> = recorded
+            .iter()
+            .filter(|seen| seen.kind == RecordKind::Target)
+            .collect();
+        assert_eq!(targets.len(), 1, "{recorded:?}");
+        // Changes are never dropped: the editor stays and says why.
+        let form = crate::rule_form::Form {
+            name: "Disk".to_owned(),
+            ..Default::default()
+        };
+        state.rules.editor = Some(settings_rules::Editor::new(None, form));
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        let editor = state.rules.editor.as_ref().expect("kept");
+        assert_eq!(editor.form.name, "Disk");
+        assert!(editor.error.is_some());
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_tunnel_hosts_arriving_keep_the_search_highlight() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let index = entry_of(Category::Tunnels, "Jump hosts (optional)");
+        let mut state = state();
+        let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
+        assert_eq!(state.target, Some(index));
+        let _ = state.update(
+            Message::Tunnels(settings_tunnels::Msg::Hosts(Vec::new())),
+            &settings,
+            &keymap,
+        );
+        assert_eq!(state.target, Some(index));
     }
 }

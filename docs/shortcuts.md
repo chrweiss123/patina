@@ -27,6 +27,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Shift+Alt+Up / Down     | Jump to the previous / next failed command     | `prev_failed_prompt`, `next_failed_prompt` |
 | Ctrl+Shift+K            | Set or remove a [bookmark](recording.md#bookmarks-and-the-scrollback) | `toggle_bookmark` |
 | Alt+PageUp / PageDown   | Jump to the previous / next bookmark           | `prev_bookmark`, `next_bookmark` |
+| Ctrl+Shift+Alt+L        | Start or stop the [evidence log](evidence-log.md) of the pane | `toggle_evidence_log` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
@@ -40,6 +41,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+P            | Command palette                                | `command_palette` |
 | Ctrl+Shift+B            | Open the broadcast menu (Enter: start / stop)  | `toggle_broadcast` |
 | Ctrl+Shift+I            | Toggle the broadcast input line                | `broadcast_input` |
+| Ctrl+Shift+J            | Toggle the [input editor](input-editor.md) of the pane | `toggle_editor` |
 | Ctrl+Shift+N            | Put the keyboard focus on the notice / crash / update bar | `focus_bars` |
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 | Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
@@ -54,6 +56,10 @@ vim) F1 stays with the program; Ctrl+Shift+? always opens the overview.
 **Ctrl+Shift+Alt+T** brings back the last tab or pane you closed (folder or ssh
 host, name, colour; host panes come back disconnected), the palette lists the
 last 10. The list is kept in memory only.
+**Ctrl+Shift+J** opens or closes the [input editor](input-editor.md) of the
+focused pane (for new panes: Settings → Terminal). Its own keys (Enter,
+Shift+Enter, Tab, Up/Down, Esc) only apply while the field has the focus; they
+are listed in the overview as fixed keys.
 
 The word shortcuts send the readline sequences ESC DEL, ESC d, ESC b and
 ESC f to the shell. In full-screen programs (vim, less, ...) the keys keep
@@ -64,7 +70,10 @@ settings (Keyboard shortcuts: Backspace while the new keys are awaited), or set
 
 Search bar: Enter / Shift+Enter jump to the next / previous match, Alt+C
 toggles case sensitivity, Esc closes it. Ctrl+F without Shift stays with the
-shell (cursor forward), like every Ctrl+letter. Zoom changes the font size and
+shell (cursor forward), like every Ctrl+letter; only inside the settings dialog
+it moves to the dialog's search field (see
+[Searching the settings](settings.md#searching-the-settings)). It is a fixed key
+and not in the list above. Zoom changes the font size and
 is saved. In the rename field, Enter applies the name (empty clears it) and Esc
 cancels.
 

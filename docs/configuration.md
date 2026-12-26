@@ -38,6 +38,12 @@ highlight_user_host = true # prompt's user@host in bold colour, label in the pan
 images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 
+[editor]                   # the input editor, see Input editor
+enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
+history = "file"           # "file", "memory" (this session only), "off"
+history_max = 1000         # commands kept per host, 10 to 10000
+suggestions = true         # grey suggestion from history and snippets
+
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 
@@ -46,9 +52,12 @@ enabled = true             # notice in Patina + tab mark when a long command end
 desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600
 
-[recording]
+[recording]                # the evidence log, see evidence-log.md
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
-keep_days = 0              # delete recordings older than this many days; 0 = never (0 to 3650)
+keep_days = 0              # delete logs older than this many days; 0 = never (0 to 3650)
+auto_hosts = ""            # host patterns that start the log by themselves, comma-separated; empty = never
+redact = ["secret"]        # ticked in exports: "ip", "host", "user", "secret", "email", "custom"
+redact_patterns = []       # own redaction patterns (regular expressions), at most 16
 
 [dropdown]                 # the window of `patina --toggle`
 height = 40                # percent of the screen, 10 to 100
@@ -107,6 +116,9 @@ ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled 
 word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
 dim_inactive_panes = false # dim the panes without the focus (dim_strength = 10..70, default 30)
 confirm_close_running = false # closing asks while a program other than the shell runs
+
+[menu]
+hidden = []                # ids of context menu entries to leave out; see below
 ```
 
 | Key                          | Default         | Meaning                                              |
@@ -118,6 +130,10 @@ confirm_close_running = false # closing asks while a program other than the shel
 | `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
 | `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
 | `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
+| `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
+| `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
+| `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
+| `editor.suggestions`         | `true`          | Grey suggestion in the field, Tab takes it           |
 | `broadcast.groups_default`   | `true`          | Broadcast is on for a freshly opened group           |
 | `broadcast.live_pattern`     | `"-live-"`      | Which hosts are live, see [Live hosts](live-hosts.md); `""` = none |
 | `broadcast.confirm_commands` | built-in list   | Commands that ask before they run on a live host; `[]` = none |
@@ -155,3 +171,44 @@ confirm_close_running = false # closing asks while a program other than the shel
   `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`
   `remove`/`erase`, `apt`/`apt-get` `remove`/`purge`, `zypper remove`, `mkfs`,
   `wipefs`, `dd`, `kill -9 1`, `kill -9 -1`.
+
+## Context menu entries
+
+`[menu] hidden` lists the context menu entries you hid (Settings, Extras,
+Context menu), for example `hidden = ["split_below", "block.run_again"]`. A
+hidden entry is only left out of the menu; its action stays in the command
+palette and on its shortcut. At most 64 ids of at most 48 characters (lower-case
+letters, digits, `_` and `.`, starting with a letter); a malformed id is left
+out with a notice. Ids this version does not know are kept for other versions
+and change nothing. `open_settings` cannot be hidden.
+
+| Id                    | Entry                                    | Menu          |
+|-----------------------|------------------------------------------|---------------|
+| `copy`                | Copy                                     | pane          |
+| `paste`               | Paste                                    | pane          |
+| `select_all`          | Select all                               | pane          |
+| `search`              | Search                                   | pane          |
+| `split_below`         | Split below                              | pane          |
+| `split_beside`        | Split beside                             | pane          |
+| `rename_pane`         | Rename pane                              | pane          |
+| `close_pane`          | Close pane                               | pane          |
+| `open_host_list`      | Open host list…                          | pane          |
+| `open_snippets`       | Snippets…                                | pane          |
+| `copy_markdown`       | Copy selection as Markdown               | pane          |
+| `broadcast_pane`      | Exclude from or include in broadcast     | pane          |
+| `input_editor`        | Turn the input editor on or off          | pane          |
+| `recording`           | Start or stop the evidence log           | pane          |
+| `scrollback_save`     | Save scrollback to a file                | pane          |
+| `scrollback_view`     | Open scrollback in a new pane            | pane          |
+| `bookmark`            | Toggle bookmark                          | pane          |
+| `tunnels`             | SSH tunnels…                             | pane          |
+| `plugin_commands`     | Plugin commands…                         | pane          |
+| `block.copy_command`  | Copy command                             | command block |
+| `block.copy_output`   | Copy output                              | command block |
+| `block.copy_block`    | Copy command and output                  | command block |
+| `block.copy_markdown` | Copy as Markdown                         | command block |
+| `block.copy_evidence` | Copy block as evidence                   | command block |
+| `block.select_output` | Select output                            | command block |
+| `block.save_output`   | Save output to file                      | command block |
+| `block.run_again`     | Run again                                | command block |
+| `block.create_rule`   | Create rule from this block              | command block |

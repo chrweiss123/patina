@@ -6,18 +6,21 @@
 
 use std::time::Instant;
 
-use iced::{Element, Length, Subscription};
+use iced::widget::{column, container, row, space, text};
+use iced::{Alignment, Element, Length, Subscription};
 
 use crate::clock::ClockZone;
 use crate::config::Settings;
 use crate::extras::{valid_separators, Extras, WordBoundaries, DIM_MAX, DIM_MIN, MAX_SEPARATORS};
 use crate::i18n::{fill, tr};
+use crate::keymap::Keymap;
+use crate::menu::{self, Elsewhere, EntryDef, Place};
 use crate::settings_pages::{
-    error_hint, field, page, section, segmented, setting, step_targets, stepper, stepper_value,
-    switch, SaveTimer,
+    advanced, button_of, error_hint, field, heading, locked_tick, muted, page, section, segmented,
+    setting, step_targets, stepper, stepper_value, switch, tick, SaveTimer,
 };
-use crate::settings_ui::{Change, Message};
-use crate::theme::dim;
+use crate::settings_ui::{Category, Change, Message};
+use crate::theme::{self, dim, ButtonKind};
 
 /// The id of the field for the user's own word separators.
 pub const SEPARATORS_FIELD: &str = "extras-separators";
@@ -258,7 +261,7 @@ fn boundaries_hint(mode: WordBoundaries) -> &'static str {
     }
 }
 
-pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+pub fn view<'a>(state: &'a State, settings: &'a Settings, keymap: &Keymap) -> Element<'a, Message> {
     let extras = &settings.extras;
     let copy = COPY_SWITCHES.iter().map(|s| s.row(extras)).collect();
     let modes = vec![
@@ -268,11 +271,39 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     ];
     let mut hosts: Vec<Element<'a, Message>> =
         HOST_SWITCHES.iter().map(|s| s.row(extras)).collect();
-    hosts.push(setting(
+    hosts.push(TAB_NAME_SWITCH.row(extras));
+    page(vec![
+        section(Some(tr("Copy and paste")), copy),
+        section(Some(tr("Hosts and groups")), hosts),
+        section(Some(tr("Display and control")), display(settings)),
+        section(Some(tr("Context menu")), context_menu(settings, keymap)),
+        advanced(Category::Extras, changed(extras), || {
+            vec![section(
+                Some(tr("Hosts and groups")),
+                boundary_rows(state, extras, modes),
+            )]
+        }),
+    ])
+}
+
+/// How many options of the page's "Advanced" block differ from the default: the word
+/// boundaries (the characters belong to them).
+pub(crate) fn changed(extras: &Extras) -> usize {
+    usize::from(extras.word_boundaries != Extras::default().word_boundaries)
+}
+
+/// The word boundaries for a double click, and the user's own characters while "Custom" is
+/// chosen (in the page's "Advanced" block).
+fn boundary_rows<'a>(
+    state: &'a State,
+    extras: &'a Extras,
+    modes: Vec<(WordBoundaries, String)>,
+) -> Vec<Element<'a, Message>> {
+    let mut hosts = vec![setting(
         tr("Word boundaries for double click").to_owned(),
         Some(boundaries_hint(extras.word_boundaries).to_owned()),
         segmented(modes, extras.word_boundaries, Change::WordBoundaries),
-    ));
+    )];
     if extras.word_boundaries == WordBoundaries::Custom {
         let typed = state.separators_text(extras);
         hosts.push(setting(
@@ -293,12 +324,84 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             )));
         }
     }
-    hosts.push(TAB_NAME_SWITCH.row(extras));
-    page(vec![
-        section(Some(tr("Copy and paste")), copy),
-        section(Some(tr("Hosts and groups")), hosts),
-        section(Some(tr("Display and control")), display(settings)),
-    ])
+    hosts
+}
+
+/// The rows of "Context menu": a tick per entry of the pane menu and the command block menu
+/// (ticked: shown), with the other way to it at the right, and "Show all again".
+fn context_menu<'a>(settings: &Settings, keymap: &Keymap) -> Vec<Element<'a, Message>> {
+    let hidden = &settings.menu.hidden;
+    let mut rows = vec![muted(
+        tr("Untick an entry to hide it from the context menu. Hidden entries stay in the command palette and keep their shortcuts. Entries for things that are not set up (SSH tunnels, rules, snippets, plugin commands) are left out automatically.").to_owned(),
+    )];
+    for (place, title) in [
+        (Place::Pane, tr("Pane menu")),
+        (Place::Block, tr("Command block menu")),
+    ] {
+        rows.push(heading(title));
+        for entry in menu::ENTRIES.iter().filter(|entry| entry.place == place) {
+            let shown = !hidden.iter().any(|id| id == entry.id);
+            rows.push(menu_entry_row(entry, shown, keymap));
+        }
+    }
+    // Only for an entry of this list: ids of other versions stay and are no reason to offer it.
+    let show_all = hidden
+        .iter()
+        .any(|id| menu::is_hideable(id))
+        .then_some(Message::Set(Change::MenuShowAll));
+    rows.push(
+        row![
+            space::horizontal(),
+            button_of(tr("Show all again"), ButtonKind::Secondary, show_all)
+        ]
+        .align_y(Alignment::Center)
+        .into(),
+    );
+    rows
+}
+
+/// One entry of the list: its tick (locked for "Settings"), when it is left out by itself
+/// below, and the other way to it (its shortcut, else the command palette) at the right.
+fn menu_entry_row<'a>(entry: &EntryDef, shown: bool, keymap: &Keymap) -> Element<'a, Message> {
+    let id = entry.id;
+    let mark = if entry.hideable {
+        tick(tr(entry.label), shown, move |on| {
+            Message::Set(Change::MenuHidden { id, hidden: !on })
+        })
+    } else {
+        locked_tick(tr(entry.label))
+    };
+    let hint = if entry.hideable {
+        entry.only.map(tr)
+    } else {
+        Some(tr("Always shown, so the menu leads back to the settings."))
+    };
+    let mut left = column![mark].spacing(dim::space_xxs());
+    if let Some(hint) = hint {
+        left = left.push(container(muted(hint.to_owned())).padding(iced::Padding {
+            left: dim::scaled(18.0) + dim::space_m() + dim::space_xs(),
+            ..iced::Padding::ZERO
+        }));
+    }
+    let elsewhere = match entry.elsewhere {
+        Elsewhere::Shortcut(action) => keymap.shortcut_label(action),
+        Elsewhere::Palette(_) => String::new(),
+    };
+    let elsewhere = if elsewhere.is_empty() {
+        tr("Command palette").to_owned()
+    } else {
+        elsewhere
+    };
+    row![
+        container(left).width(Length::Fill),
+        text(elsewhere)
+            .size(dim::font_caption())
+            .color(theme::tokens().text_weak)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(dim::space_l())
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The rows of "Display and control".
@@ -396,8 +499,9 @@ mod tests {
     fn the_page_builds_off_and_with_everything_on() {
         let _ = crate::view::measure_cell(14.0);
         let state = State::default();
+        let keymap = Keymap::default();
         let mut settings = Settings::default();
-        let _ = view(&state, &settings);
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &keymap)));
         settings.extras = Extras {
             copy_markdown: true,
             copy_without_prompt: true,
@@ -416,6 +520,27 @@ mod tests {
             pane_zoom: true,
             confirm_close_running: true,
         };
-        let _ = view(&state, &settings);
+        settings.menu.hidden = vec!["copy".into(), "block.run_again".into(), "future.id".into()];
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &keymap)));
+    }
+
+    #[test]
+    fn the_context_menu_list_has_a_row_per_entry_and_names_the_other_way() {
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        assert_eq!(
+            context_menu(&settings, &keymap).len(),
+            1 + 2 + menu::ENTRIES.len() + 1,
+            "the intro, two headings, the entries, the button"
+        );
+        for key in [
+            "Context menu",
+            "Pane menu",
+            "Command block menu",
+            "Always shown, so the menu leads back to the settings.",
+            "Show all again",
+        ] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, key), key);
+        }
     }
 }
