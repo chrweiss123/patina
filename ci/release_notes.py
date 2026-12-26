@@ -19,7 +19,7 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
    the signature check and the package repositories: a candidate is never signed with the
    release key and never in the repositories.
 6. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
-   whose tags hold no CHANGELOG.md, and for release candidates, which are never tagged), with
+   whose tags hold no CHANGELOG.md, and for release candidates, whose tag may not exist), with
    the number of entries.
 
 A long first sentence is cut at a colon or semicolon, else at a comma or word with "…".
@@ -54,6 +54,7 @@ MAX_CHARS = 180
 CANDIDATE = re.compile(r"^(\d+\.\d+\.\d+)-(rc\.\d+)$")
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]*)?$")
 HEADING = re.compile(r"^##\s+\[?v?(\d+\.\d+\.\d+)\]?(.*)$")
+CANDIDATE_HEADING = re.compile(r"^-(rc\.\d+)(?:\]|\s|$)")
 ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.")
 
 
@@ -82,7 +83,8 @@ class Section:
 
 
 def parse(text):
-    """The sections of a Keep a Changelog file, by version ("0.11.0")."""
+    """The sections of a Keep a Changelog file, by version ("0.11.0"; the newest section of
+    that release). A release candidate's section is also listed by its version ("1.0.0-rc.2")."""
     sections = {}
     current = None
     kind = None
@@ -106,6 +108,10 @@ def parse(text):
             if match:
                 current = Section(match.group(1), stripped[3:].strip())
                 sections.setdefault(current.version, current)
+                # A release candidate's section is also found by its whole version.
+                candidate = CANDIDATE_HEADING.match(match.group(2))
+                if candidate:
+                    sections.setdefault(f"{current.version}-{candidate.group(1)}", current)
         elif stripped.startswith("#"):
             flush()
             if stripped.startswith("### ") and current is not None:
@@ -376,7 +382,9 @@ def main(argv, stdout, stderr):
         print(f"release_notes.py: {err}", file=stderr)
         return 2
     release = ".".join(str(number) for number in numbers)
-    section = sections.get(release)
+    # A release candidate takes its own section; any other version that of its release.
+    section = sections.get(version) if CANDIDATE.match(version) else None
+    section = section or sections.get(release)
     if section is None:
         print(f"release_notes.py: {path} has no section for version {release} "
               f"(add \"## [{release}] - <date>\" with its entries before tagging)", file=stderr)

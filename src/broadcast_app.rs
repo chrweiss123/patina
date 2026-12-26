@@ -1770,7 +1770,7 @@ mod tests {
         let (mut app, _, second, [a, b, c], ring) = ring_over_two_windows();
         let _ = app.update(Message::Paste(Some("echo p1\necho p2\n".into())));
         let pending = app.w.pending_paste.clone().expect("asks first");
-        assert_eq!(pending.panes, 2);
+        assert_eq!(pending.panes(), 2);
         let _ = app.update(Message::Broadcast(broadcast::Msg::CancelPaste));
         // The second window closes: its panes leave the broadcast, nothing else changes.
         let id = app.win(second).and_then(|win| win.window).unwrap();
@@ -1780,6 +1780,39 @@ mod tests {
         assert_eq!(app.ring_scope(ring), [(a, false)]);
         assert_eq!(app.input_targets(Origin::Typed(a)), [a]);
         assert_eq!(receiving(app.tab()), Some(1));
+    }
+
+    #[test]
+    fn a_confirmed_paste_goes_only_to_the_panes_the_question_named() {
+        let (mut app, first, second, [a, b, c], ring) = ring_over_two_windows();
+        let _ = app.update(Message::Paste(Some("echo cp-1\necho cq-$((4*7))\n".into())));
+        let pending = app.w.pending_paste.clone().expect("asks first");
+        assert_eq!(pending.panes(), 2);
+        assert!(!pending.targets.contains(&c));
+        // `c` joins the broadcast while the question is open: "Paste" does not reach it.
+        app.pick_apply(&[a, b, c], Some(ring));
+        assert_eq!(app.input_targets(Origin::Paste(a)).len(), 3);
+        let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+        assert!(app.w.pending_paste.is_none());
+        assert!(wait_for(&app, &[a, b], "cq-28"), "{}", screen(&app, b));
+        assert!(silent(&app, &[c], "cq-28"));
+        // A pane the question named leaves the broadcast meanwhile (in the second window):
+        // nothing is sent, with a hint.
+        let _ = app.update(Message::Paste(Some("echo cr-1\necho cs-$((6*7))\n".into())));
+        let pending = app.w.pending_paste.clone().expect("asks again");
+        assert_eq!(pending.panes(), 3);
+        app.make_current(second);
+        assert!(app.make_acting(second));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(c)));
+        app.make_current(first);
+        assert!(app.make_acting(first));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+        assert!(app.w.pending_paste.is_none());
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("The broadcast changed while the question was open; nothing was sent.")
+        );
+        assert!(silent(&app, &[a, b, c], "cs-42"));
     }
 
     #[test]

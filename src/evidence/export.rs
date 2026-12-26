@@ -7,10 +7,11 @@
 //! texts of the log stay as they are. The log file itself is never changed.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::format::{self, ContextKey, Log, LogKind, Millis, Part, Record};
-use super::redact::{Category, Options, Redactor};
+use super::redact::{self, Category, Options, Redactor};
 use super::Context;
 use crate::i18n::{fill, tr_in, Lang};
 
@@ -18,6 +19,8 @@ use crate::i18n::{fill, tr_in, Lang};
 pub const MAX_CLIPBOARD: usize = 10 << 20;
 /// Lines of the preview.
 pub const PREVIEW_LINES: usize = 500;
+/// Characters of a command in the list of parts to choose.
+pub const COMMAND_CHARS: usize = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -61,6 +64,32 @@ impl Meta {
     }
 }
 
+/// A text as shown, and where its placeholders stand in it (byte ranges), so a view can
+/// mark what was redacted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marked {
+    pub text: String,
+    pub marks: Vec<Range<usize>>,
+}
+
+impl Marked {
+    /// `text` with the places of its placeholders.
+    pub fn new(text: String) -> Marked {
+        // Line by line, as the redaction works (and the search stays short).
+        let mut marks = Vec::new();
+        let mut start = 0;
+        for line in text.split('\n') {
+            marks.extend(
+                redact::placeholders(line)
+                    .into_iter()
+                    .map(|mark| start + mark.start..start + mark.end),
+            );
+            start += line.len() + 1;
+        }
+        Marked { text, marks }
+    }
+}
+
 /// An export: the text, and how many places were redacted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rendered {
@@ -68,6 +97,14 @@ pub struct Rendered {
     pub counts: BTreeMap<Category, usize>,
     /// The log was cut (too big to read whole).
     pub cut: bool,
+    /// The preview: the first [`PREVIEW_LINES`] lines of `text`, with its placeholders.
+    pub preview: Marked,
+    /// The preview is shorter than the text.
+    pub more: bool,
+    /// The command of each part (index into `format::parts`; empty for output without a
+    /// command) on one line of at most [`COMMAND_CHARS`] characters, redacted by the same
+    /// redaction as the text: an exported command reads exactly as in the export.
+    pub commands: Vec<Marked>,
 }
 
 impl Rendered {
@@ -129,8 +166,13 @@ fn redacted_line(counts: &BTreeMap<Category, usize>, lang: Lang) -> String {
         .filter(|(_, count)| **count > 0)
         .map(|(category, _)| tr_in(lang, category.label()))
         .collect();
+    let template = if total == 1 {
+        tr_in(lang, "Redacted: {list} (1 place)")
+    } else {
+        tr_in(lang, "Redacted: {list} ({count} places)")
+    };
     fill(
-        tr_in(lang, "Redacted: {list} ({count} places)"),
+        template,
         &[("list", &labels.join(", ")), ("count", &total.to_string())],
     )
 }
@@ -161,9 +203,11 @@ fn part_body(
     options: &ExportOptions,
     redaction: &mut Redaction,
     lang: Lang,
-) -> (Vec<String>, String) {
+) -> (Vec<String>, String, Option<String>) {
     let mut context = Vec::new();
     let mut body = String::new();
+    // The part's command as exported (its lines redacted one by one).
+    let mut command = None;
     let times = log.kind == LogKind::Evidence;
     let records = &log.records[part.records()];
     let mut index = 0;
@@ -172,11 +216,14 @@ fn part_body(
         let at = times.then(|| record.at());
         match record {
             Record::Command { text, .. } => {
+                let mut lines = Vec::new();
                 for (index, line) in text.split('\n').enumerate() {
                     let prefix = if index == 0 { "$ " } else { "> " };
-                    let line = format!("{prefix}{}", redaction.line(line));
-                    body_line(&mut body, at, &line, options);
+                    let redacted = redaction.line(line);
+                    body_line(&mut body, at, &format!("{prefix}{redacted}"), options);
+                    lines.push(redacted);
                 }
+                command.get_or_insert(lines.join("\n"));
             }
             Record::Output { text, .. } => {
                 // A very long line with its rest (`More`) is redacted as one line, so a
@@ -217,7 +264,7 @@ fn part_body(
             Record::End { .. } => {}
         }
     }
-    (context, body)
+    (context, body, command)
 }
 
 /// The heading of a part: `1 · 2026-12-25T10:00:01Z · exit 0 · 0.2 s`, or
@@ -272,29 +319,33 @@ fn period(log: &Log, parts: &[&Part]) -> Option<(Millis, Millis)> {
 
 /// The export of `log`: the parts at `chosen` (indices into `format::parts`; empty: all).
 pub fn render(log: &Log, chosen: &[usize], options: &ExportOptions, meta: &Meta) -> Rendered {
-    render_until(log, chosen, options, meta, &AtomicBool::new(false)).unwrap_or_default()
+    render_until(log, Some(chosen), options, meta, &AtomicBool::new(false)).unwrap_or_default()
 }
 
 /// As [`render`], but it stops (`None`) once `cancel` is set: a newer rendering replaced it.
+/// `chosen` `None`: no part (only the header, and the commands of all parts for the list).
 pub fn render_until(
     log: &Log,
-    chosen: &[usize],
+    chosen: Option<&[usize]>,
     options: &ExportOptions,
     meta: &Meta,
     cancel: &AtomicBool,
 ) -> Option<Rendered> {
     let lang = meta.language;
     let all = format::parts(log);
-    let indices: Vec<usize> = if chosen.is_empty() {
-        (0..all.len()).collect()
-    } else {
-        chosen
+    let whole = chosen.is_some_and(<[usize]>::is_empty);
+    let indices: Vec<usize> = match chosen {
+        None => Vec::new(),
+        Some([]) => (0..all.len()).collect(),
+        Some(chosen) => chosen
             .iter()
             .copied()
             .filter(|index| *index < all.len())
-            .collect()
+            .collect(),
     };
     let parts: Vec<&Part> = indices.iter().map(|index| &all[*index]).collect();
+    // The redacted command of each part: those exported as they stand in the export.
+    let mut exported: Vec<Option<String>> = vec![None; all.len()];
     // Commands are numbered in the whole log (the output between them is not).
     let mut numbers = Vec::with_capacity(all.len());
     let mut commands = 0;
@@ -313,14 +364,7 @@ pub fn render_until(
         redactor: Redactor::new(redact),
     };
     // The header first: its names get the first numbers.
-    let mut text = export_header(
-        log,
-        &parts,
-        chosen.is_empty(),
-        &mut redaction,
-        meta,
-        options.format,
-    );
+    let mut text = export_header(log, &parts, whole, &mut redaction, meta, options.format);
     let mut body = String::new();
     for (index, part) in indices.iter().zip(&parts) {
         if cancel.load(Ordering::Relaxed) {
@@ -328,7 +372,10 @@ pub fn render_until(
         }
         let number = numbers[*index];
         let heading = part_heading(log, part, number, lang);
-        let (context, lines) = part_body(log, part, options, &mut redaction, lang);
+        let (context, lines, command) = part_body(log, part, options, &mut redaction, lang);
+        if let Some(command) = command {
+            exported[*index] = Some(command);
+        }
         match options.format {
             Format::Markdown => {
                 body += "\n## ";
@@ -371,10 +418,33 @@ pub fn render_until(
     text += &redacted_line(&counts, lang);
     text.push('\n');
     text += &body;
+    // The commands not exported, by the same redaction (after the export, so they take no
+    // number from it and its counts stay those of the text).
+    let commands = all
+        .iter()
+        .zip(exported)
+        .map(|(part, command)| {
+            let command = match (part, command) {
+                (_, Some(command)) => command,
+                (Part::Block { command, .. }, None) => command
+                    .split('\n')
+                    .map(|line| redaction.line(line))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                (Part::Loose { .. }, None) => String::new(),
+            };
+            Marked::new(crate::cleantext::one_line_max(&command, COMMAND_CHARS))
+        })
+        .collect();
+    let (shown, more) = preview(&text, PREVIEW_LINES);
+    let preview = Marked::new(shown.to_owned());
     Some(Rendered {
         text,
         counts,
         cut: log.cut,
+        preview,
+        more,
+        commands,
     })
 }
 
@@ -722,6 +792,24 @@ mod tests {
     }
 
     #[test]
+    fn one_redacted_place_is_named_in_the_singular() {
+        let one = BTreeMap::from([(Category::Secret, 1)]);
+        assert_eq!(
+            redacted_line(&one, Lang::En),
+            "Redacted: Tokens and passwords (1 place)"
+        );
+        assert_eq!(
+            redacted_line(&one, Lang::De),
+            "Geschwärzt: Tokens und Passwörter (1 Stelle)"
+        );
+        let three = BTreeMap::from([(Category::Ip, 2), (Category::Secret, 1)]);
+        assert_eq!(
+            redacted_line(&three, Lang::En),
+            "Redacted: IP addresses, Tokens and passwords (3 places)"
+        );
+    }
+
+    #[test]
     fn the_export_speaks_the_chosen_language_and_names_both_versions() {
         let mut old = log();
         old.header.patina = Some("0.9.1".into());
@@ -749,6 +837,7 @@ mod tests {
         for key in [
             "Redacted: nothing",
             "Redacted: {list} ({count} places)",
+            "Redacted: {list} (1 place)",
             "Host from here: {host}",
             "User from here: {user}",
             "exit {code}",
@@ -884,12 +973,173 @@ mod tests {
     fn a_cancelled_rendering_stops() {
         let options = options(Format::Text, false, &[]);
         let cancel = AtomicBool::new(true);
-        assert_eq!(render_until(&log(), &[], &options, &meta(), &cancel), None);
+        assert_eq!(
+            render_until(&log(), Some(&[]), &options, &meta(), &cancel),
+            None
+        );
         cancel.store(false, Ordering::Relaxed);
         assert_eq!(
-            render_until(&log(), &[], &options, &meta(), &cancel),
+            render_until(&log(), Some(&[]), &options, &meta(), &cancel),
             Some(render(&log(), &[], &options, &meta()))
         );
+    }
+
+    /// A log with a token, a password, a user and a host in its commands and output.
+    fn secret_log() -> Log {
+        let mut log = log();
+        log.records = vec![
+            Record::Command {
+                at: AT,
+                text: format!("export API_TOKEN=ghp_{}", "a".repeat(36)),
+            },
+            Record::End {
+                at: AT + 1,
+                exit: Some(0),
+                millis: Some(1),
+            },
+            Record::Command {
+                at: AT + 2,
+                text: "mysql -u bob -phunter2 -h db-live-1.example.com".into(),
+            },
+            Record::Output {
+                at: AT + 3,
+                text: "bob@db-live-1.example.com connected".into(),
+            },
+            Record::End {
+                at: AT + 4,
+                exit: Some(0),
+                millis: Some(2),
+            },
+            Record::Command {
+                at: AT + 5,
+                text: "ssh alice@db-live-1.example.com\necho password=swordfish".into(),
+            },
+            Record::End {
+                at: AT + 6,
+                exit: Some(1),
+                millis: Some(1),
+            },
+        ];
+        log
+    }
+
+    /// The command lines of an export (text format), as the list of parts would show them.
+    fn exported_commands(text: &str) -> Vec<String> {
+        let mut commands: Vec<String> = Vec::new();
+        for line in text.lines() {
+            if let Some(command) = line.strip_prefix("$ ") {
+                commands.push(command.to_owned());
+            } else if let (Some(rest), Some(last)) = (line.strip_prefix("> "), commands.last_mut())
+            {
+                *last += " ";
+                *last += rest;
+            }
+        }
+        commands
+    }
+
+    const ORIGINALS: [&str; 5] = ["ghp_aaaa", "hunter2", "swordfish", "db-live-1", "alice"];
+
+    #[test]
+    fn the_list_of_parts_and_the_preview_show_exactly_what_is_exported() {
+        let log = secret_log();
+        let cases: [(&[Category], &[&str]); 5] = [
+            (&[], &[]),
+            (&[Category::Secret], &["ghp_aaaa", "hunter2", "swordfish"]),
+            (&[Category::Host], &["db-live-1"]),
+            (&[Category::User], &["alice"]),
+            (
+                &[Category::Secret, Category::Host, Category::User],
+                &ORIGINALS,
+            ),
+        ];
+        for (categories, hidden) in cases {
+            let options = options(Format::Text, false, categories);
+            let rendered = render(&log, &[], &options, &meta());
+            // The list shows each command exactly as the export has it.
+            let shown: Vec<String> = rendered
+                .commands
+                .iter()
+                .map(|command| command.text.clone())
+                .collect();
+            assert_eq!(
+                shown,
+                exported_commands(&rendered.text),
+                "{categories:?}\n{}",
+                rendered.text
+            );
+            // The preview is the start of the export, its placeholders marked.
+            assert!(rendered.text.starts_with(&rendered.preview.text));
+            assert!(!rendered.more);
+            for marked in std::iter::once(&rendered.preview).chain(&rendered.commands) {
+                for mark in &marked.marks {
+                    assert!(redact::is_token(&marked.text[mark.clone()]), "{marked:?}");
+                }
+                let placeholders = marked.text.matches("[SECRET]").count()
+                    + marked.text.matches("[HOST-").count()
+                    + marked.text.matches("[USER-").count();
+                assert_eq!(marked.marks.len(), placeholders, "{marked:?}");
+            }
+            // No original of a ticked category anywhere; those not ticked stay.
+            for original in ORIGINALS {
+                let gone = hidden.contains(&original);
+                for (place, text) in std::iter::once(("preview", &rendered.preview.text))
+                    .chain(std::iter::once(("export", &rendered.text)))
+                    .chain(shown.iter().map(|command| ("list", command)))
+                {
+                    if gone {
+                        assert!(!text.contains(original), "{categories:?} {place}: {text}");
+                    }
+                }
+                if !gone {
+                    assert!(rendered.text.contains(original), "{categories:?}");
+                    assert!(shown.iter().any(|command| command.contains(original)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn commands_not_exported_are_redacted_too() {
+        let log = secret_log();
+        let options = options(Format::Markdown, false, &[Category::Secret, Category::Host]);
+        // Only the second command; and no part at all.
+        for chosen in [Some(&[1][..]), None] {
+            let rendered = render_until(&log, chosen, &options, &meta(), &AtomicBool::new(false))
+                .expect("not cancelled");
+            assert_eq!(rendered.commands.len(), 3);
+            for command in &rendered.commands {
+                for original in ["ghp_aaaa", "hunter2", "swordfish", "db-live-1"] {
+                    assert!(!command.text.contains(original), "{command:?}");
+                }
+                assert!(!command.marks.is_empty(), "{command:?}");
+            }
+            if chosen.is_some() {
+                // The exported one reads as in the export.
+                assert!(rendered
+                    .text
+                    .contains(&format!("$ {}\n", rendered.commands[1].text)));
+                // The counts are the export's: the commands not exported add nothing.
+                assert_eq!(
+                    rendered.counts,
+                    render(&log, &[1], &options, &meta()).counts
+                );
+            } else {
+                assert!(!rendered.text.contains("$ "));
+            }
+        }
+    }
+
+    #[test]
+    fn placeholders_are_marked_where_they_stand() {
+        let marked = Marked::new("a [SECRET] b\n[HOST-1] and [USER-12]".into());
+        let marks: Vec<&str> = marked
+            .marks
+            .iter()
+            .map(|mark| &marked.text[mark.clone()])
+            .collect();
+        assert_eq!(marks, ["[SECRET]", "[HOST-1]", "[USER-12]"]);
+        assert!(Marked::new("plain [text]".into()).marks.is_empty());
     }
 
     #[test]

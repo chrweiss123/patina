@@ -8,6 +8,38 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [1.0.0-rc.2] - 2026-12-26
+
+### Highlights
+
+- The evidence log export view shows exactly what is exported: a ticked category is already redacted and marked in the list and the preview, never plain text; "Show original briefly" reveals the original only while it is held.
+- Polish from a visual pass in both colour schemes and both languages: the input editor, the evidence log export, the settings search and the context menu page.
+- "What's new" now also works between release candidates and from a candidate to the release.
+
+### Changed
+
+- A release candidate can be tagged and shown on GitHub as a pre-release with notes only (as 1.0.0-rc.1 was); it is still never signed with the release key and never in the package repositories or the AUR, and "Latest" stays on the last plain release.
+
+### Fixed
+
+- Export & import: Import does exactly what its preview showed; if settings, snippets, layouts or host lists changed since the file was loaded so that the result would differ, nothing is imported, the preview is made again and you import once more.
+- "Copy block as evidence" of a very long output: the output is cut so the whole block fits the clipboard; before, it said "only the first 10 MB were copied" and at the same time that nothing was copied.
+- Input editor: the bracket or quote that pairs with the one at the cursor is marked in the accent colour only; before, the bold mark could spread over the rest of the word (`"ok`) and miss the closing quote.
+- Input editor: the note beside the field while it waits (password prompt, normal input) is no longer cut in half at the bottom of a one-line bar: it uses two tighter lines when they fit, otherwise one line, with the whole text in its tooltip.
+- Settings search: each hit shows the option on one line and where it is below it, so long options (German above all) no longer run into the page name.
+- Input editor: no frozen text cursor in the dimmed field while a program asks for a password or the field otherwise does not take the keys; the field's text keeps the same distance from its left edge as the terminal's text from the pane's edge; the Ctrl+R list no longer shows "Enter or Tab takes it, Esc closes." under "No matching suggestion.".
+- Evidence log export: one redacted place is "1 place" ("1 Stelle") in the export header, the status line below the preview and the "Copy block as evidence" message; the headings "What" and "Format" stand on one line.
+- Settings → Extras → Context menu: the "Pane menu" and "Command block menu" headings have room above them, and the notes under an entry line up with its label.
+- German: menu entries with "…" all have the space before it ("Hostliste öffnen …", "Snippets …", "Tab als Layout speichern …"); the settings search field says "Einstellungen suchen".
+- "What's new" after an update from one release candidate to the next shows the new candidate's entries (it showed nothing); an update from 0.13 shows those of every candidate, and the update from a candidate to 1.0.0 will show the release.
+
+### Security
+
+- Evidence log export: the list of commands to choose from showed them unredacted (e.g. `export API_TOKEN=ghp_…`) even with "Tokens and passwords" ticked; the exported file was redacted. Every text of the export view (preview, commands to choose, the log's name in the title) now comes from the export's own redaction with the categories ticked, placeholders such as `[SECRET]` or `[HOST-1]` are marked in the redaction colour, and while a newly ticked category is applied the list shows "…", never the less redacted text. A log named after its host shows `log-<time>.log` in the title when host names are ticked, as the saved file is named.
+- Evidence log export: "Show original briefly" ("Original kurz anzeigen") shows the original only while it is held (mouse until let go or left; Space/Enter until the key is let go or another key); off whenever the export opens, never saved, and it never changes what is copied or saved.
+- Paste confirmation in a broadcast: "Paste" sends only to the panes the question named; if one of them left the broadcast while the question was open, nothing is sent (as for the live host confirmation). Before, it went to whatever panes were targets at the click.
+- Snippet preview: invisible characters that are sent (zero-width spaces, direction marks) show as "�" instead of being left out, so the preview never looks cleaner than what is sent.
+
 ## [1.0.0-rc.1] - 2026-12-26
 
 ### Highlights

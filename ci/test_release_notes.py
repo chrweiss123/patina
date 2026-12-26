@@ -127,6 +127,20 @@ class Notes(unittest.TestCase):
         self.assertIn("/blob/main/CHANGELOG.md#200---2030-02-01)", notes)
         self.assertEqual(notes.count("```") % 2, 0)
 
+    def test_a_release_candidate_takes_its_own_section(self):
+        # 2.0.0-rc.2 has a section of its own, without highlights: they come from Fixed.
+        code, notes, err = run("v2.0.0-rc.2")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(part(notes, "Highlights"), ["A candidate fix without highlights."])
+        self.assertNotIn("A new engine", notes)
+        self.assertIn("`sudo apt install ./patina_2.0.0~rc.2_amd64.deb`", notes)
+        self.assertIn("/blob/main/CHANGELOG.md#200-rc2---2030-01-25)", notes)
+        self.assertIn("(1 fixed)", notes)
+        # The release itself keeps its own section.
+        code, notes, _ = run("2.0.0")
+        self.assertIn("A new engine", notes)
+        self.assertNotIn("A candidate fix", notes)
+
     def test_a_missing_section_is_an_error(self):
         for version in ("3.0.0", "v1.0.0", "1.2.0-rc1"):
             code, notes, err = run(version)
@@ -191,7 +205,10 @@ class RealChangelog(unittest.TestCase):
                     self.assertTrue(release_notes.balanced(line), line)
                 self.assertEqual(notes.count("```") % 2, 0)
                 numbers = release_notes.parse_version(version)[0]
-                ref = f"v{version}" if numbers >= release_notes.CHANGELOG_SINCE else "main"
+                # Release candidates link to main (RELEASING.md section 3).
+                tagged = (numbers >= release_notes.CHANGELOG_SINCE
+                          and not release_notes.CANDIDATE.match(version))
+                ref = f"v{version}" if tagged else "main"
                 self.assertIn(f"/blob/{ref}/CHANGELOG.md#", notes)
 
     def test_a_release_whose_tag_has_no_changelog_links_to_main(self):

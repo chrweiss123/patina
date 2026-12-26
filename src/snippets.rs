@@ -385,7 +385,10 @@ pub fn insertion(snippet: &Snippet, values: &HashMap<String, String>) -> Inserti
 }
 
 /// One line of plain text that shows `insertion`: line breaks as `↵`, tabs as `⇥`, other control
-/// characters left out, "⏎" at the end if Enter is sent, shortened to `max` characters.
+/// characters left out (a paste never sends them, see `keys::dropped_from_paste`), "⏎" at the
+/// end if Enter is sent, shortened to `max` characters. Bidi controls and invisible format
+/// characters are sent, so they show as "�" (as in the live host confirmation): the preview
+/// never looks cleaner than what is sent.
 pub fn preview_line(insertion: &Insertion, max: usize) -> String {
     let mut line: String = insertion
         .text
@@ -393,7 +396,8 @@ pub fn preview_line(insertion: &Insertion, max: usize) -> String {
         .filter_map(|c| match c {
             '\n' | '\r' => Some('↵'),
             '\t' => Some('⇥'),
-            c if crate::cleantext::is_hidden(c) => None,
+            c if crate::cleantext::is_invisible_format(c) => Some('\u{FFFD}'),
+            c if c.is_control() => None,
             c => Some(c),
         })
         .collect();
@@ -1037,11 +1041,27 @@ mod tests {
         };
         assert_eq!(line("a\nb\tc", false, 50), "a↵b⇥c");
         assert_eq!(line("ls", true, 50), "ls ⏎");
-        assert_eq!(line("a\u{1b}[31mb\u{202e}", false, 50), "a[31mb");
+        // Control characters are never sent; bidi controls and invisible format characters are.
+        assert_eq!(line("a\u{1b}[31mb\u{202e}", false, 50), "a[31mb\u{FFFD}");
         let cut = line(&"x".repeat(200), false, 10);
         assert_eq!(cut.chars().count(), 10);
         assert!(cut.ends_with('…'));
         assert_eq!(line("", false, 10), "");
+    }
+
+    #[test]
+    fn the_preview_shows_the_invisible_characters_that_are_sent() {
+        let s = snippet("x", "ls\u{200B} -l \u{202E}{{dir}}", true);
+        let sent = insertion(&s, &values(&[("dir", "/tmp")]));
+        assert_eq!(sent.text, "ls\u{200B} -l \u{202E}/tmp");
+        assert_eq!(preview_line(&sent, 50), "ls\u{FFFD} -l \u{FFFD}/tmp ⏎");
+        // What a paste sends of it still holds both.
+        let pasted: String = sent
+            .text
+            .chars()
+            .filter(|&c| !crate::keys::dropped_from_paste(c))
+            .collect();
+        assert_eq!(pasted, sent.text);
     }
 
     #[test]

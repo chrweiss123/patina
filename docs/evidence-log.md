@@ -130,6 +130,23 @@ log folder, never overwriting one. When the chosen redaction would change that
 name (a host or user in it), the file is called `log-evidence-...` instead. The preview shows the first 500 lines of
 exactly what is copied or saved.
 
+The export view shows only what the export shows: the preview, the commands in
+the list to choose from and the log's name in the title come from the same
+redaction as the export, with the categories ticked now. Their placeholders
+(`[SECRET]`, `[HOST-1]`, ...) are marked in the redaction colour, so you see
+what was replaced; a command reads in the list exactly as in the export. While
+a newly ticked category is still being applied, the list shows `…` for the
+commands, never the text before. When the log is named after its host and
+host names are ticked, the title shows `log-<time>.log`, as the saved file is
+called.
+
+**Show original briefly** (only when something is ticked) shows the preview,
+the commands and the name without redaction for as long as you hold it: with
+the mouse until you let go or leave the button, with Space or Enter until you
+let go of the key or press another one; also when the window loses the focus
+or the view closes. It is off whenever the export opens, it is never saved,
+and it never changes what is copied or saved: the export stays redacted.
+
 ### Redaction
 
 Redaction applies to the export only; the log file stays unchanged.
@@ -157,7 +174,8 @@ when an export opens.
 
 In the menu of a [command block](command-blocks.md) (or "Command block: copy as
 evidence" in the palette): the command and its output as Markdown with the
-short header, redacted with the default choice, to the clipboard. It works
+short header, redacted with the default choice, to the clipboard (a longer
+output is cut so that the whole block fits the clipboard's 10 MB). It works
 without a running log. Host and user are the ones the block's own prompt shows
 (else, in a pane opened for a host whose prompts show none, that host); without
 either they are left out rather than guessed from a later prompt.

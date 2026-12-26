@@ -2,7 +2,7 @@
 //! German translations (the "Open hosts" dialog). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("Open host list…", "Hostliste öffnen…"),
+    ("Open host list…", "Hostliste öffnen …"),
     ("Open hosts", "Hosts öffnen"),
     (
         "Paste or type host names: one per line or separated by spaces, tabs, commas or semicolons. user@host keeps its own user.",

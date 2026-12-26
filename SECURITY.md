@@ -14,7 +14,7 @@ or built.
 
 | Version    | Supported |
 |------------|-----------|
-| 1.0.0-rc.1 | release candidate for testing (never published; reports welcome, fixes go into the next candidate or 1.0.0) |
+| 1.0.0-rc.2 | release candidate for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next candidate or 1.0.0) |
 | 0.13.x     | yes       |
 | < 0.13     | no        |
 
@@ -70,7 +70,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
   limited to 5 per 10 seconds (status hints to one per second). Text for a
   live pane or several panes (broadcast) always goes through a confirmation
   that shows the whole text, control characters made visible, and says
-  whether Enter is pressed after it. Snippets from plugins never press Enter
+  whether Enter is pressed after it; the confirmed text goes only to the panes
+  the question named, and if one of them left the broadcast meanwhile nothing
+  is sent. Invisible characters show in a snippet's preview as they are sent
+  (as "�"). Snippets from plugins never press Enter
   by themselves. A plugin snippet whose text holds a line break always goes
   through the same confirmation first, whatever the panes are, because without
   bracketed paste each line runs as it arrives; one-line plugin snippets are
@@ -344,8 +347,12 @@ password input, and neither uses the network.
   linear time with size limits; a line whose search takes too long is replaced
   whole by `[REDACTED]` (fail closed), and overlapping finds are merged so no
   byte of a find survives. It is best effort: it finds typical patterns, so
-  check the preview. Copies go to the app's clipboard only on your click (OSC
-  52 stays off).
+  check the preview. The export view shows only texts of the export's own
+  rendering (the preview, the commands to choose and the log's name), redacted
+  by the same pass with the categories ticked and the placeholders marked;
+  "Show original briefly" shows the original only while it is held, is never
+  saved and never changes what is copied or saved. Copies go to the app's
+  clipboard only on your click (OSC 52 stays off).
 - **Input editor.** Off by default. What it sends takes the path of typed
   keys: the live host confirmation (checked with the editor's own text;
   Cancel keeps the text in the field), the question before text with line

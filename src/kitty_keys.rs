@@ -492,6 +492,7 @@ fn keypad(stroke: &Stroke) -> Option<Class> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::keyboard::key::NativeCode;
 
     fn character(c: &str) -> Key {
         Key::Character(c.into())
@@ -1028,6 +1029,424 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The protocol's table of functional keys: every named key with a number, the number and
+    /// the trailer of its `CSI number ; mods trailer` form.
+    const FUNCTIONAL: &[(Named, u32, u8)] = &[
+        (Named::Escape, 27, b'u'),
+        (Named::Insert, 2, b'~'),
+        (Named::Delete, 3, b'~'),
+        (Named::PageUp, 5, b'~'),
+        (Named::PageDown, 6, b'~'),
+        (Named::ArrowUp, 1, b'A'),
+        (Named::ArrowDown, 1, b'B'),
+        (Named::ArrowRight, 1, b'C'),
+        (Named::ArrowLeft, 1, b'D'),
+        (Named::Home, 1, b'H'),
+        (Named::End, 1, b'F'),
+        (Named::F1, 1, b'P'),
+        (Named::F2, 1, b'Q'),
+        (Named::F3, 13, b'~'),
+        (Named::F4, 1, b'S'),
+        (Named::F5, 15, b'~'),
+        (Named::F6, 17, b'~'),
+        (Named::F7, 18, b'~'),
+        (Named::F8, 19, b'~'),
+        (Named::F9, 20, b'~'),
+        (Named::F10, 21, b'~'),
+        (Named::F11, 23, b'~'),
+        (Named::F12, 24, b'~'),
+        (Named::F13, 57376, b'u'),
+        (Named::F14, 57377, b'u'),
+        (Named::F15, 57378, b'u'),
+        (Named::F16, 57379, b'u'),
+        (Named::F17, 57380, b'u'),
+        (Named::F18, 57381, b'u'),
+        (Named::F19, 57382, b'u'),
+        (Named::F20, 57383, b'u'),
+        (Named::F21, 57384, b'u'),
+        (Named::F22, 57385, b'u'),
+        (Named::F23, 57386, b'u'),
+        (Named::F24, 57387, b'u'),
+        (Named::F25, 57388, b'u'),
+        (Named::F26, 57389, b'u'),
+        (Named::F27, 57390, b'u'),
+        (Named::F28, 57391, b'u'),
+        (Named::F29, 57392, b'u'),
+        (Named::F30, 57393, b'u'),
+        (Named::F31, 57394, b'u'),
+        (Named::F32, 57395, b'u'),
+        (Named::F33, 57396, b'u'),
+        (Named::F34, 57397, b'u'),
+        (Named::F35, 57398, b'u'),
+        (Named::PrintScreen, 57361, b'u'),
+        (Named::Pause, 57362, b'u'),
+        (Named::ContextMenu, 57363, b'u'),
+        (Named::MediaPlay, 57428, b'u'),
+        (Named::MediaPause, 57429, b'u'),
+        (Named::MediaPlayPause, 57430, b'u'),
+        (Named::MediaStop, 57432, b'u'),
+        (Named::MediaFastForward, 57433, b'u'),
+        (Named::MediaRewind, 57434, b'u'),
+        (Named::MediaTrackNext, 57435, b'u'),
+        (Named::MediaTrackPrevious, 57436, b'u'),
+        (Named::MediaRecord, 57437, b'u'),
+        (Named::AudioVolumeDown, 57438, b'u'),
+        (Named::AudioVolumeUp, 57439, b'u'),
+        (Named::AudioVolumeMute, 57440, b'u'),
+    ];
+
+    #[test]
+    fn every_functional_key_has_the_number_of_the_protocols_table() {
+        for &(key, number, trailer) in FUNCTIONAL {
+            let t = char::from(trailer);
+            let plain = press(named(key), NONE, None);
+            // Unmodified: the number 1 is left out (`CSI A`, `CSI P`).
+            let unmodified = if number == 1 {
+                csi(&t.to_string())
+            } else {
+                csi(&format!("{number}{t}"))
+            };
+            assert_eq!(bytes(&plain, 0), Encoded::Legacy, "{key:?}");
+            assert_eq!(bytes(&plain, DISAMBIGUATE), unmodified, "{key:?}");
+            assert_eq!(bytes(&plain, ALL_KEYS), unmodified, "{key:?}");
+            assert_eq!(
+                bytes(&press(named(key), CTRL | SHIFT, None), DISAMBIGUATE),
+                csi(&format!("{number};6{t}")),
+                "{key:?}"
+            );
+            assert_eq!(
+                bytes(
+                    &with(plain.clone(), Kind::Repeat),
+                    DISAMBIGUATE | EVENT_TYPES
+                ),
+                csi(&format!("{number};1:2{t}")),
+                "{key:?}"
+            );
+            // A release is told with event types alone, too: only an escape code can.
+            assert_eq!(
+                bytes(&with(plain.clone(), Kind::Release), EVENT_TYPES),
+                csi(&format!("{number};1:3{t}")),
+                "{key:?}"
+            );
+            assert_eq!(
+                bytes(&with(plain, Kind::Release), DISAMBIGUATE),
+                Encoded::Nothing,
+                "{key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_modifier_and_lock_key_has_the_number_of_the_protocols_table() {
+        // The key, where it is, its number (left and right sides have their own).
+        let table = [
+            (Named::Shift, Location::Left, 57441),
+            (Named::Control, Location::Left, 57442),
+            (Named::Alt, Location::Left, 57443),
+            (Named::Super, Location::Left, 57444),
+            (Named::Hyper, Location::Left, 57445),
+            (Named::Meta, Location::Left, 57446),
+            (Named::Shift, Location::Right, 57447),
+            (Named::Control, Location::Right, 57448),
+            (Named::Alt, Location::Right, 57449),
+            (Named::Super, Location::Right, 57450),
+            (Named::Hyper, Location::Right, 57451),
+            (Named::Meta, Location::Right, 57452),
+            // ISO Level 3 Shift, on either side.
+            (Named::AltGraph, Location::Right, 57453),
+            (Named::AltGraph, Location::Standard, 57453),
+            (Named::CapsLock, Location::Standard, 57358),
+            (Named::ScrollLock, Location::Standard, 57359),
+            (Named::NumLock, Location::Standard, 57360),
+        ];
+        for (key, location, number) in table {
+            let stroke = Stroke {
+                location,
+                ..press(named(key), NONE, None)
+            };
+            let release = with(stroke.clone(), Kind::Release);
+            for flags in [0, DISAMBIGUATE, DISAMBIGUATE | ALTERNATES | TEXT] {
+                assert_eq!(bytes(&stroke, flags), Encoded::Legacy, "{key:?} {flags}");
+                assert_eq!(
+                    bytes(&release, flags | EVENT_TYPES),
+                    Encoded::Nothing,
+                    "{key:?} {flags}"
+                );
+            }
+            assert_eq!(bytes(&stroke, ALL_KEYS), csi(&format!("{number}u")));
+            assert_eq!(
+                bytes(&release, ALL_KEYS | EVENT_TYPES),
+                csi(&format!("{number};1:3u"))
+            );
+            assert_eq!(
+                bytes(
+                    &Stroke {
+                        modifiers: ALT,
+                        ..stroke
+                    },
+                    ALL_KEYS
+                ),
+                csi(&format!("{number};3u"))
+            );
+        }
+    }
+
+    fn keypad_stroke(code: Code, modified: Key, modifiers: Modifiers) -> Stroke {
+        Stroke {
+            key: modified.clone(),
+            text: single_char(&modified)
+                .filter(|_| !modifiers.control())
+                .map(String::from),
+            modified_key: modified,
+            physical: Physical::Code(code),
+            location: Location::Numpad,
+            modifiers,
+            kind: Kind::Press,
+        }
+    }
+
+    #[test]
+    fn every_keypad_key_has_the_number_of_the_protocols_table() {
+        // The key, what it types with Num Lock on and its number, its key with Num Lock off
+        // and that number (`None`: the same key either way).
+        let table = [
+            (Code::Numpad0, "0", 57399, Some((Named::Insert, 57425))),
+            (Code::Numpad1, "1", 57400, Some((Named::End, 57424))),
+            (Code::Numpad2, "2", 57401, Some((Named::ArrowDown, 57420))),
+            (Code::Numpad3, "3", 57402, Some((Named::PageDown, 57422))),
+            (Code::Numpad4, "4", 57403, Some((Named::ArrowLeft, 57417))),
+            (Code::Numpad5, "5", 57404, Some((Named::Clear, 57427))),
+            (Code::Numpad6, "6", 57405, Some((Named::ArrowRight, 57418))),
+            (Code::Numpad7, "7", 57406, Some((Named::Home, 57423))),
+            (Code::Numpad8, "8", 57407, Some((Named::ArrowUp, 57419))),
+            (Code::Numpad9, "9", 57408, Some((Named::PageUp, 57421))),
+            (
+                Code::NumpadDecimal,
+                ".",
+                57409,
+                Some((Named::Delete, 57426)),
+            ),
+            (Code::NumpadDivide, "/", 57410, None),
+            (Code::NumpadMultiply, "*", 57411, None),
+            (Code::NumpadSubtract, "-", 57412, None),
+            (Code::NumpadAdd, "+", 57413, None),
+            (Code::NumpadEqual, "=", 57415, None),
+            (Code::NumpadComma, ",", 57416, None),
+        ];
+        for (code, typed, number, off) in table {
+            // Num Lock on: a text key, its text sent as before unless all keys are escape
+            // codes or it is chorded.
+            let on = keypad_stroke(code, character(typed), NONE);
+            let point = u32::from(typed.chars().next().unwrap());
+            assert_eq!(bytes(&on, 0), Encoded::Legacy, "{code:?}");
+            assert_eq!(bytes(&on, DISAMBIGUATE), Encoded::Legacy, "{code:?}");
+            assert_eq!(bytes(&on, ALL_KEYS), csi(&format!("{number}u")));
+            assert_eq!(
+                bytes(&on, ALL_KEYS | TEXT),
+                csi(&format!("{number};;{point}u"))
+            );
+            assert_eq!(
+                bytes(&keypad_stroke(code, character(typed), CTRL), DISAMBIGUATE),
+                csi(&format!("{number};5u"))
+            );
+            assert_eq!(
+                bytes(&with(on, Kind::Release), DISAMBIGUATE | EVENT_TYPES),
+                csi(&format!("{number};1:3u"))
+            );
+            // Num Lock off: the keypad's own functional key, also with disambiguation only.
+            if let Some((moved, number)) = off {
+                let off = keypad_stroke(code, named(moved), NONE);
+                assert_eq!(bytes(&off, 0), Encoded::Legacy, "{code:?}");
+                assert_eq!(bytes(&off, DISAMBIGUATE), csi(&format!("{number}u")));
+                assert_eq!(bytes(&off, ALL_KEYS | TEXT), csi(&format!("{number}u")));
+                assert_eq!(
+                    bytes(&keypad_stroke(code, named(moved), SHIFT), DISAMBIGUATE),
+                    csi(&format!("{number};2u"))
+                );
+                assert_eq!(
+                    bytes(&with(off, Kind::Release), EVENT_TYPES),
+                    csi(&format!("{number};1:3u"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_base_layout_key_of_every_physical_key_is_its_us_key() {
+        let table = [
+            (Code::KeyA, 'a'),
+            (Code::KeyB, 'b'),
+            (Code::KeyC, 'c'),
+            (Code::KeyD, 'd'),
+            (Code::KeyE, 'e'),
+            (Code::KeyF, 'f'),
+            (Code::KeyG, 'g'),
+            (Code::KeyH, 'h'),
+            (Code::KeyI, 'i'),
+            (Code::KeyJ, 'j'),
+            (Code::KeyK, 'k'),
+            (Code::KeyL, 'l'),
+            (Code::KeyM, 'm'),
+            (Code::KeyN, 'n'),
+            (Code::KeyO, 'o'),
+            (Code::KeyP, 'p'),
+            (Code::KeyQ, 'q'),
+            (Code::KeyR, 'r'),
+            (Code::KeyS, 's'),
+            (Code::KeyT, 't'),
+            (Code::KeyU, 'u'),
+            (Code::KeyV, 'v'),
+            (Code::KeyW, 'w'),
+            (Code::KeyX, 'x'),
+            (Code::KeyY, 'y'),
+            (Code::KeyZ, 'z'),
+            (Code::Digit0, '0'),
+            (Code::Digit1, '1'),
+            (Code::Digit2, '2'),
+            (Code::Digit3, '3'),
+            (Code::Digit4, '4'),
+            (Code::Digit5, '5'),
+            (Code::Digit6, '6'),
+            (Code::Digit7, '7'),
+            (Code::Digit8, '8'),
+            (Code::Digit9, '9'),
+            (Code::Backquote, '`'),
+            (Code::Minus, '-'),
+            (Code::Equal, '='),
+            (Code::BracketLeft, '['),
+            (Code::BracketRight, ']'),
+            (Code::Backslash, '\\'),
+            (Code::Semicolon, ';'),
+            (Code::Quote, '\''),
+            (Code::Comma, ','),
+            (Code::Period, '.'),
+            (Code::Slash, '/'),
+            (Code::Space, ' '),
+        ];
+        let f = DISAMBIGUATE | ALTERNATES;
+        for (code, us_key) in table {
+            let base = u32::from(us_key);
+            // A Cyrillic layout ("ж", 1078): the base (US) key as the alternate.
+            let foreign = Stroke {
+                physical: Physical::Code(code),
+                ..press(character("ж"), CTRL, None)
+            };
+            assert_eq!(bytes(&foreign, f), csi(&format!("1078::{base};5u")));
+            assert_eq!(bytes(&foreign, DISAMBIGUATE), csi("1078;5u"));
+            // The US layout itself: no alternate, the key is its base key.
+            let us = Stroke {
+                physical: Physical::Code(code),
+                ..press(character(&us_key.to_string()), CTRL, None)
+            };
+            assert_eq!(bytes(&us, f), csi(&format!("{base};5u")), "{code:?}");
+        }
+        // A key without a US position (and one the toolkit cannot name) has no base key.
+        for physical in [
+            Physical::Code(Code::IntlBackslash),
+            Physical::Unidentified(NativeCode::Unidentified),
+        ] {
+            let stroke = Stroke {
+                physical,
+                ..press(character("ж"), CTRL, None)
+            };
+            assert_eq!(bytes(&stroke, f), csi("1078;5u"), "{physical:?}");
+        }
+    }
+
+    #[test]
+    fn unusual_keys_follow_the_protocols_rules() {
+        let unknown_physical = Physical::Unidentified(NativeCode::Unidentified);
+        // The stroke, the flags, the expected bytes and why.
+        let table = [
+            (
+                press(character("ab"), CTRL, None),
+                DISAMBIGUATE,
+                Encoded::Legacy,
+                "a key of several characters has no number",
+            ),
+            (
+                with(press(character("ab"), NONE, Some("ab")), Kind::Release),
+                31,
+                Encoded::Nothing,
+                "a key of several characters has no release",
+            ),
+            (
+                press(character("\u{3}"), CTRL, None),
+                31,
+                Encoded::Legacy,
+                "a control character is no key",
+            ),
+            (
+                press(character("İ"), CTRL, None),
+                DISAMBIGUATE,
+                csi("304;5u"),
+                "a capital whose lower case is two characters stays itself",
+            ),
+            (
+                press(named(Named::Help), CTRL, None),
+                31,
+                Encoded::Legacy,
+                "a named key the protocol has no number for",
+            ),
+            (
+                with(press(named(Named::Help), NONE, None), Kind::Release),
+                31,
+                Encoded::Nothing,
+                "a named key the protocol has no number for has no release",
+            ),
+            (
+                Stroke {
+                    physical: unknown_physical,
+                    location: Location::Numpad,
+                    ..press(character("1"), CTRL, None)
+                },
+                DISAMBIGUATE,
+                csi("49;5u"),
+                "a keypad key the toolkit cannot name is its character",
+            ),
+            (
+                Stroke {
+                    physical: Physical::Code(Code::NumpadParenLeft),
+                    location: Location::Numpad,
+                    ..press(character("("), CTRL, None)
+                },
+                DISAMBIGUATE,
+                csi("40;5u"),
+                "a keypad key without its own number is its character",
+            ),
+            (
+                Stroke {
+                    modified_key: character("AB"),
+                    ..press(character("a"), SHIFT, None)
+                },
+                ALL_KEYS | ALTERNATES,
+                csi("97;2u"),
+                "a shifted key of several characters is no alternate",
+            ),
+            (
+                Stroke {
+                    modified_key: character("a"),
+                    ..press(character("a"), SHIFT, None)
+                },
+                ALL_KEYS | ALTERNATES,
+                csi("97;2u"),
+                "a shifted key equal to the key is no alternate",
+            ),
+            (
+                Stroke {
+                    modified_key: character("A"),
+                    ..press(character("a"), SHIFT | Modifiers::LOGO, None)
+                },
+                DISAMBIGUATE | ALTERNATES,
+                csi("97:65;10u"),
+                "the shifted key with Super",
+            ),
+        ];
+        for (stroke, flags, expected, why) in table {
+            assert_eq!(bytes(&stroke, flags), expected, "{why}: {stroke:?}");
         }
     }
 }

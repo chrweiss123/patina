@@ -43,6 +43,12 @@ The first release with the new engine.
 - Security eight.
 - Security nine.
 
+## [2.0.0-rc.2] - 2030-01-25
+
+### Fixed
+
+- A candidate fix without highlights.
+
 ## [1.1.0] - 2030-01-15
 
 ### Added

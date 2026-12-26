@@ -360,7 +360,7 @@ pub fn is_newer(offered: &str, than: &str) -> bool {
 }
 
 /// Splits an installed version: `X.Y.Z` (no candidate number) or `X.Y.Z-rc.N` (with `N`).
-fn parse_installed(text: &str) -> Option<((u64, u64, u64), Option<u64>)> {
+pub(crate) fn parse_installed(text: &str) -> Option<((u64, u64, u64), Option<u64>)> {
     let Some((core, candidate)) = text.split_once("-rc.") else {
         return Some((parse_version(text)?, None));
     };
