@@ -127,7 +127,9 @@ pub(crate) struct Harness {
 }
 
 impl Harness {
-    fn new(spec: &Spec) -> Self {
+    /// The app with one pane running the test shell, its HOME and XDG folders in a fresh
+    /// temporary folder (also used by the conformance tests, see `src/conformance`).
+    pub(crate) fn new(spec: &Spec) -> Self {
         let dir = TempDir::sub(spec.name);
         // The tests run one at a time (`--test-threads=1`) and the app does not exist yet:
         // nothing reads the environment while it is changed.
@@ -170,6 +172,11 @@ impl Harness {
             scale: scale(),
             notes: Vec::new(),
         }
+    }
+
+    /// The temporary folder (HOME of the app and its shells).
+    pub fn dir(&self) -> &std::path::Path {
+        self.dir.path()
     }
 
     /// `n` scaled by `PATINA_STRESS_SCALE` (at least 1).

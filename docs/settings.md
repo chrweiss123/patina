@@ -72,7 +72,8 @@ notes (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
 Save, Delete and Clear write them at once. Before a save rewrites a
 `hosts.toml` with content Patina cannot keep (comments, unknown keys or
 tables, lists without a name or with a duplicate name, notes it drops), the file is first
-copied to `hosts.toml.bak`, as for `config.toml`.
+copied to `hosts.toml.bak`, as for `config.toml`. Every file Patina keeps is listed in
+[Files and formats](formats.md).
 
 "Follow system" reads the desktop's `color-scheme` from the XDG desktop
 portal (`org.freedesktop.portal.Settings`, namespace `org.freedesktop.appearance`:

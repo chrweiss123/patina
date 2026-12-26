@@ -165,8 +165,9 @@ pub fn parse(text: &str) -> KeyStore {
 }
 
 pub fn serialize(store: &KeyStore) -> String {
-    let mut out = String::from(
+    let mut out = crate::formats::header_with_version(
         "# Signing keys of plugins, remembered when a plugin was first installed (Patina).\n",
+        crate::formats::Kind::PluginKeys,
     );
     for entry in &store.entries {
         out.push_str(&format!(

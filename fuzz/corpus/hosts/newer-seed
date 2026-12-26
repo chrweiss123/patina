@@ -1,0 +1,13 @@
+version = 99
+# Patina host lists
+[[list]]
+name = "web"
+user = "deploy"
+hosts = [
+    "web01.example.org",
+    "web02.example.org",
+]
+
+[[list]]
+name = "db \"main\""
+hosts = ["10.0.0.5", "[2001:db8::1]"]

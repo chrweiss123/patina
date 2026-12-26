@@ -1,0 +1,10 @@
+# Patina output log
+# Pane: (unnamed)
+# Started: 2026-12-23T05:26:40+01:00
+# Patina 0.8.0
+
+$ make
+cc -o demo demo.c
+	done
+# Recording stopped early: the disk is full
+# Recording ended 2026-12-23T05:30:00+01:00

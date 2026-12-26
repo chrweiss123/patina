@@ -213,6 +213,23 @@ mod tests {
         assert_eq!(recovery.current, crate::session_state::VERSION);
     }
 
+    #[test]
+    fn the_fixtures_of_both_files_are_read() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/formats/1.0.0");
+        let text = std::fs::read_to_string(dir.join(MARKER)).unwrap();
+        assert_eq!(
+            parse_marker(&text),
+            Some(Marker {
+                pid: 48_213,
+                started: 1_782_460_800,
+                drawn: true,
+            })
+        );
+        assert_eq!(marker_text(&parse_marker(&text).unwrap()), text);
+        let snapshot = crate::session_state::load(&dir.join(RECOVERY)).expect("recovery.json");
+        assert_eq!(snapshot.tabs.len(), 2);
+    }
+
     fn marker(drawn: bool) -> Marker {
         Marker {
             pid: 4242,

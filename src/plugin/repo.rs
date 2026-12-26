@@ -355,7 +355,10 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
 }
 
 pub fn serialize_repo_file(file: &RepoFile) -> String {
-    let mut out = String::from("# Plugin repositories (Patina, Settings → Plugins).\n");
+    let mut out = crate::formats::header_with_version(
+        "# Plugin repositories (Patina, Settings → Plugins).\n",
+        crate::formats::Kind::PluginRepos,
+    );
     out += &format!(
         "check_daily = {}\n\n[official]\nenabled = {}\n",
         file.check_daily, file.official_enabled

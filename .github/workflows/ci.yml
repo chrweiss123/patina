@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# On every push: test, measure the test coverage, run the stress tests, check formatting and
+# On every push: test, measure the test coverage, run the stress tests, check conformance
+# (vttest, programs), check formatting and
 # clippy, build, build and check
 # the example plugins, build the handbook and the plugin documentation, compare the performance with earlier
 # releases, create packages and check
@@ -26,7 +27,7 @@ on:
         type: boolean
         default: false
       extra:
-        description: 'With quick: heavy groups to run anyway (plugins packages stress fuzz perf arch-de coverage docs soak profile)'
+        description: 'With quick: heavy groups to run anyway (plugins packages stress fuzz perf arch-de coverage docs conformance soak profile)'
         type: string
         default: ''
   schedule:
@@ -308,6 +309,69 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  conformance:
+    name: Conformance (vttest, programs)
+    # The whole app without a window (src/conformance): vttest compared with tmux, the answers
+    # to queries, character widths against glibc and a checklist of full-screen programs.
+    # Ignored in the normal test run. Pinned runner: the programs' versions shape the screens.
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'conformance'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: conformance-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            conformance-
+            stress-
+      - name: Set up Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - name: Install the programs under test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends vttest tmux screen vim neovim htop btop \
+            less mc nano fzf ncurses-bin python3 fonts-noto-color-emoji fonts-noto-cjk
+      - name: Build the tests (profile stress)
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --profile stress --locked --no-run
+      - name: Run the conformance tests
+        env:
+          RUSTFLAGS: -D warnings
+          PATINA_CONFORMANCE_REQUIRE: '1'
+          PATINA_CONFORMANCE_REPORT: ${{ runner.temp }}/conformance.jsonl
+          PATINA_CONFORMANCE_DIR: ${{ runner.temp }}/conformance
+        run: 'cargo test --profile stress --locked conformance:: -- --ignored --test-threads=1 --nocapture'
+      - name: Summary
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/conformance.jsonl"
+          [ -f "$f" ] || exit 0
+          {
+            echo '### Conformance'
+            echo
+            echo '| suite | pass | deviation | n/a | skipped | fail |'
+            echo '|---|---|---|---|---|---|'
+            jq -rs 'group_by(.suite)[] | [.[0].suite, ([.[] | select(.verdict == "pass")] | length), ([.[] | select(.verdict == "deviation")] | length), ([.[] | select(.verdict == "n/a")] | length), ([.[] | select(.verdict == "skipped")] | length), ([.[] | select(.verdict == "fail")] | length)] | "| \(.[0]) | \(.[1]) | \(.[2]) | \(.[3]) | \(.[4]) | \(.[5]) |"' "$f"
+            echo
+            echo '| suite | case | result | detail |'
+            echo '|---|---|---|---|'
+            jq -r 'select(.verdict != "pass") | "| \(.suite) | \(.case) | \(.verdict) | \(.detail | split("\n")[0] | .[0:160] | gsub("\\|"; "\\\\|")) |"' "$f"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: conformance-report
+          path: |
+            ${{ runner.temp }}/conformance.jsonl
+            ${{ runner.temp }}/conformance
+          if-no-files-found: ignore
+          retention-days: 14
+
   lint:
     name: Formatting and clippy
     # The lint level lives in Cargo.toml ([lints]); here every warning is an error.
@@ -336,8 +400,10 @@ jobs:
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py)
+      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py, ci/conformance)
         run: python3 -I -B -m unittest discover -s ci -v
+      - name: Check the terminfo entry (packaging/terminfo/patina.terminfo)
+        run: tic -x -c packaging/terminfo/patina.terminfo
       # The README is short and links into docs/: every relative link and anchor must resolve.
       - name: Relative links of the README and the documentation
         run: |
@@ -975,12 +1041,18 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
       - name: Install and run (rpm)
         if: matrix.kind == 'rpm'
         run: |
           dnf install -y -q ./out/patina-*.x86_64.rpm
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
       - name: Install and run (Arch tarball)
         if: matrix.kind == 'tar'
         run: |
@@ -990,6 +1062,10 @@ jobs:
           # The README's documentation comes along (the other images leave docs out).
           test -f /usr/share/doc/patina/README.md
           test -f /usr/share/doc/patina/docs/install.md
+          test -f /usr/share/doc/patina/patina.terminfo
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
       - name: Install and run (Arch package)
         if: matrix.kind == 'pkg'
         run: |
@@ -999,6 +1075,9 @@ jobs:
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
           test "$(stat -c %u:%g /usr/bin/patina)" = 0:0
+          # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
+          test -f /usr/share/terminfo/p/patina
+          if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
           # What the updater reads to recognise this installation (src/updater.rs, pacman_owner).
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files
@@ -1352,7 +1431,7 @@ jobs:
     # Only plain versions (vX.Y.Z) are released; a release candidate tag (vX.Y.Z-rc.N) is
     # tested from the artifacts of its run (RELEASING.md, section 3).
     if: github.ref_type == 'tag' && github.event_name != 'schedule' && !contains(github.ref_name, '-')
-    needs: [test, test-arch-de, stress, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
+    needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
     # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:

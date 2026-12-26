@@ -1,0 +1,7 @@
+# Plugin repository state (Patina). Rewritten by every fetch.
+url = "https://plugins.example.org/patina/"
+key = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK"
+fetched = 1766000000
+generated = 1765900000
+blocked = "rollback"
+blocked_got = 1765800000

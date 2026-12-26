@@ -1,0 +1,30 @@
+# Patina host lists. Written by Patina; comments are not kept.
+
+[[list]]
+name = "DNS live"
+user = "root"
+device_only = true
+hosts = [
+    "dns-live-01",
+    "admin@dns-live-02",
+]
+
+[[list]]
+name = "Web \"prod\" ä"
+own_user = true
+hosts = [
+    "web01",
+    "web02.example.org",
+]
+
+[[list]]
+name = "Empty"
+hosts = []
+
+[[note]]
+host = "dns-live-01"
+text = "Primary resolver – reboot only on Sundays"
+
+[[note]]
+host = "web01"
+text = "Behind the load balancer"

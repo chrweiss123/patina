@@ -28,6 +28,8 @@ tab names and tab options. Host panes keep only host, user and ssh or tsh.
   so only use a `layouts.toml` from someone else after reading it.
 
 ```toml
+version = 1                   # the file format, see Files and formats
+
 [[layout]]
 name = "Ops"
 active = 0                    # the tab shown after opening

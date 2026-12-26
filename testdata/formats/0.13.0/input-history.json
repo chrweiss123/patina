@@ -1,0 +1,1 @@
+{"version":1,"hosts":[{"host":"web01.example.org","entries":[{"at":1798189925,"command":"systemctl status nginx"},{"at":1798187862,"command":"cd /srv\nls -la"}]},{"host":"","entries":[{"at":1798000000,"command":"cargo test"}]}]}

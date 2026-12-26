@@ -1,0 +1,17 @@
+# What this plugin may do (Patina, Settings → Plugins).
+enabled = true
+rights = [
+    "palette",
+    "status",
+    "network",
+    "channel.publish",
+    "channel.read",
+]
+hosts = [
+    "api.example.org",
+    "status.example.org:8443",
+]
+reads = [
+    "feed.alarms",
+]
+installed = 1760000000

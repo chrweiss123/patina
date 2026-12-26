@@ -44,6 +44,7 @@ accent colours (soft fill, border, glow) unless you set them too. Colours are
 name = "Plum"               # required, at most 40 characters
 light = false               # light schemes get dark-on-light treatment; default: like `extends`, else false
 extends = "deep-blue"       # optional: patina-dark, patina-light, blue-white, deep-blue, graphite, paper, high-contrast
+version = 1                 # optional: the file format (see "Files and formats")
 
 [colors]                    # the interface; all keys are optional
 window = "#0a101e"          # behind the panes and the title bar

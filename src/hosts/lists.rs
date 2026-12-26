@@ -45,6 +45,7 @@ use std::sync::Mutex;
 use super::launch::{validate_host, validate_user};
 use super::{Connect, Host, HostSource, SourceId, SOURCE_LISTS};
 use crate::config;
+use crate::formats::{self, Kind as Format};
 use crate::i18n::{fill, tr};
 
 const FILE_NAME: &str = "hosts.toml";
@@ -386,10 +387,13 @@ pub fn save(path: &Path, file: &HostsFile) -> Result<Option<String>, String> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // The whole path, as in the settings notice (a cut one could not be found).
     let shown = |backup: &Path| backup.display().to_string();
-    match config::save_protected(path, &mut backups, MAX_FILE_BYTES, loses, |out| {
+    match config::save_protected(path, Format::Hosts, &mut backups, MAX_FILE_BYTES, loses, |out| {
         out.write_all(serialize(file).as_bytes())
     }) {
         Ok(config::Saved::Written) => Ok(None),
+        Ok(config::Saved::Migrated(backup)) => {
+            Ok(Some(formats::migrated_notice(Format::Hosts, &backup)))
+        }
         Ok(config::Saved::BackedUp(backup)) => Ok(Some(fill(
             tr("The host lists file had content Patina could not keep; the previous version was saved as {path}."),
             &[("path", &shown(&backup))],
@@ -513,7 +517,7 @@ impl HostSource for ListsSource {
 /// The file content for `file`. `parse_file` reads it back unchanged.
 pub fn serialize(file: &HostsFile) -> String {
     use crate::config::quote;
-    let mut out = format!("{HEADER}\n");
+    let mut out = formats::header_with_version(&format!("{HEADER}\n"), Format::Hosts);
     for list in &file.lists {
         out.push_str("\n[[list]]\n");
         out.push_str(&format!("name = {}\n", quote(&list.name)));
@@ -555,7 +559,9 @@ enum Value {
     Array(Vec<String>),
     /// `true` or `false`.
     Bool(bool),
-    /// Something else on one line (number, date, …): only allowed for unknown keys.
+    /// A whole number (the version line; elsewhere only allowed for unknown keys).
+    Int(i64),
+    /// Something else on one line (date, float, …): only allowed for unknown keys.
     Other,
 }
 
@@ -577,6 +583,7 @@ fn parse_counting(text: &str) -> Result<(HostsFile, usize), String> {
         pos: 0,
         line: 1,
         ignored: 0,
+        version_seen: false,
     };
     let file = parser.file()?;
     Ok((file, parser.ignored))
@@ -588,6 +595,8 @@ struct Parser {
     line: usize,
     /// Unknown keys and tables seen (a rewrite drops them).
     ignored: usize,
+    /// Whether the version line was read (see `formats.rs`).
+    version_seen: bool,
 }
 
 /// Where the parser is: before any table, in a `[[list]]`, in a `[[note]]`, or in another table.
@@ -740,8 +749,21 @@ impl Parser {
                             _ => self.ignored += 1,
                         }
                     } else if matches!(table, Table::Root) {
-                        // Keys of other tables are counted with their table.
-                        self.ignored += 1;
+                        // The version line of this or an older format; anything else before
+                        // the first table (also a newer format) is dropped by a rewrite. Keys of
+                        // other tables are counted with their table.
+                        match (key.as_str(), value) {
+                            ("version", Value::Int(number))
+                                if !self.version_seen
+                                    && matches!(
+                                        formats::check(Format::Hosts, number),
+                                        formats::Check::Ok(_)
+                                    ) =>
+                            {
+                                self.version_seen = true;
+                            }
+                            _ => self.ignored += 1,
+                        }
                     }
                 }
             }
@@ -807,7 +829,7 @@ impl Parser {
                 Ok(match scalar.trim_end() {
                     "true" => Value::Bool(true),
                     "false" => Value::Bool(false),
-                    _ => Value::Other,
+                    other => other.parse().map_or(Value::Other, Value::Int),
                 })
             }
             _ => Err(self.error(tr("expected a value"))),
@@ -1397,11 +1419,11 @@ hosts = []
         assert_eq!(parse(&written).unwrap(), lists);
         assert!(!loses(&written));
 
-        // An older file is written exactly as before.
+        // A list with a user is written as before, after the version line.
         let old = serialize(&only(vec![list("A", Some("root"), &["a1", "a2"])]));
         assert_eq!(
             old,
-            format!("{HEADER}\n\n[[list]]\nname = \"A\"\nuser = \"root\"\nhosts = [\n    \"a1\",\n    \"a2\",\n]\n")
+            format!("{HEADER}\nversion = 1\n\n[[list]]\nname = \"A\"\nuser = \"root\"\nhosts = [\n    \"a1\",\n    \"a2\",\n]\n")
         );
         assert_eq!(parse(&old).unwrap()[0].user, ListUser::Other("root".into()));
 
