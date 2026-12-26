@@ -7,8 +7,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Saved layout", "Gespeichertes Layout"),
     ("Saved layouts", "Gespeicherte Layouts"),
     ("Open layout: {name}", "Layout öffnen: {name}"),
-    ("Save tab as layout…", "Tab als Layout speichern…"),
-    ("Save window as layout…", "Fenster als Layout speichern…"),
+    ("Save tab as layout…", "Tab als Layout speichern …"),
+    ("Save window as layout…", "Fenster als Layout speichern …"),
     ("Window", "Fenster"),
     ("New layout", "Neues Layout"),
     ("1 tab", "1 Tab"),
@@ -29,7 +29,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "No layouts yet. Save a tab or the whole window from the command palette (Ctrl+Shift+P): “Save tab as layout…” or “Save window as layout…”.",
-        "Noch keine Layouts. Speichere einen Tab oder das ganze Fenster über die Befehlspalette (Strg+Umschalt+P): „Tab als Layout speichern…“ oder „Fenster als Layout speichern…“.",
+        "Noch keine Layouts. Speichere einen Tab oder das ganze Fenster über die Befehlspalette (Strg+Umschalt+P): „Tab als Layout speichern …“ oder „Fenster als Layout speichern …“.",
     ),
     (
         "Open a layout from the command palette or the menu at “+”: its tabs open next to the ones there are. Host panes keep only host and user name and open disconnected; nothing connects by itself.",

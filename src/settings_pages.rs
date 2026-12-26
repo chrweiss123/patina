@@ -916,6 +916,47 @@ pub(crate) fn list_row<'a>(
     focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
+/// A hit of the settings search: the option with an optional `badge` after it, and below it
+/// in the weak colour where it is. Two lines, so that a long option (German above all) never
+/// runs into the place. A keyboard stop of `group`; pressing it sends `message`.
+pub(crate) fn search_row<'a>(
+    group: u32,
+    message: Message,
+    name: String,
+    badge: Option<&str>,
+    place: String,
+) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let mut name = row![text(name)
+        .size(dim::font_ui())
+        .wrapping(text::Wrapping::None)]
+    .spacing(dim::space_m())
+    .align_y(Alignment::Center);
+    if let Some(badge) = badge {
+        name = name.push(
+            text(badge.to_owned())
+                .size(dim::font_caption())
+                .color(t.verdigris_text),
+        );
+    }
+    let content = column![
+        name,
+        text(place)
+            .size(dim::font_caption())
+            .color(t.text_weak)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(dim::space_xxs())
+    .width(Length::Fill);
+    let radius = dim::radius_button();
+    let item = button(content)
+        .on_press(message.clone())
+        .width(Length::Fill)
+        .padding([dim::space_xs(), dim::scaled(10.0)])
+        .style(overlay::row_style(false, radius));
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
+}
+
 /// A row on an inset card (host lists, broadcast selections): the name with its details below
 /// in the weak colour, the controls at the right.
 pub(crate) fn card_row<'a>(

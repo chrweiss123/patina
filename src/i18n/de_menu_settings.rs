@@ -50,7 +50,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Advanced", "Erweitert"),
     ("· {n} changed", "· {n} geändert"),
     // Searching the settings
-    ("Search settings", "Einstellungen durchsuchen"),
+    ("Search settings", "Einstellungen suchen"),
     ("Search results", "Suchergebnisse"),
     (
         "No settings match “{query}”.",
