@@ -225,7 +225,7 @@ impl Reader<'_> {
         let Some(path) = self.resolve(pattern) else {
             return;
         };
-        for file in expand_glob(&path) {
+        for file in expand_glob(&path).0 {
             if self.seen.len() >= MAX_FILES {
                 return;
             }
@@ -314,8 +314,12 @@ fn split_args(text: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Paths matching `path`, where `*` and `?` may appear in any component.
-fn expand_glob(path: &Path) -> Vec<PathBuf> {
+/// Paths matching `path`, where `*` and `?` may appear in any component, and whether that list
+/// is complete: `false` when a folder could not be listed (other than missing or not a folder,
+/// which glob(3) skips as well), a name in it is not UTF-8, or the matches were cut off at
+/// `MAX_GLOB_MATCHES`.
+fn expand_glob(path: &Path) -> (Vec<PathBuf>, bool) {
+    let mut complete = true;
     let mut current = vec![PathBuf::new()];
     for component in path.components() {
         let part = match component {
@@ -340,19 +344,31 @@ fn expand_glob(path: &Path) -> Vec<PathBuf> {
             } else {
                 base.as_path()
             };
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                continue;
+            let entries = match std::fs::read_dir(dir) {
+                Ok(entries) => entries,
+                Err(err) => {
+                    use std::io::ErrorKind::{NotADirectory, NotFound};
+                    complete &= matches!(err.kind(), NotFound | NotADirectory);
+                    continue;
+                }
             };
-            let mut names: Vec<String> = entries
-                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                .filter(|name| {
-                    (pattern.starts_with('.') || !name.starts_with('.'))
-                        && wildcard_match(pattern, name)
-                })
-                .collect();
+            let mut names = Vec::new();
+            for entry in entries {
+                match entry.map(|entry| entry.file_name().into_string()) {
+                    Ok(Ok(name)) => {
+                        if (pattern.starts_with('.') || !name.starts_with('.'))
+                            && wildcard_match(pattern, &name)
+                        {
+                            names.push(name);
+                        }
+                    }
+                    _ => complete = false,
+                }
+            }
             names.sort();
             for name in names {
                 if next.len() >= MAX_GLOB_MATCHES {
+                    complete = false;
                     break;
                 }
                 next.push(base.join(name));
@@ -361,7 +377,7 @@ fn expand_glob(path: &Path) -> Vec<PathBuf> {
         current = next;
     }
     current.retain(|path| !path.as_os_str().is_empty());
-    current
+    (current, complete)
 }
 
 /// Shell-style matching with `*` (any run) and `?` (one character).
@@ -391,12 +407,14 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 // ---------------------------------------------------------------------------
 // Connection sharing set up by the configuration itself
 
-/// A configuration file ssh reads, and the folder its relative `Include`s resolve against
-/// (`~/.ssh` for the user's file, `/etc/ssh` for the system's).
+/// A configuration file ssh reads, and the folders its relative `Include`s resolve against:
+/// `/etc/ssh` for the system's file; for the user's file `~/.ssh`, where ssh takes `~` from
+/// `$HOME` while it reads the file of the user database's home, so `.ssh` of every home is
+/// looked at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Root {
     pub file: PathBuf,
-    pub base: PathBuf,
+    pub bases: Vec<PathBuf>,
 }
 
 /// Whether the ssh configuration sets up connection sharing itself.
@@ -407,8 +425,10 @@ pub enum Sharing {
     /// At least one such line (in any block, `Match` included, whatever its value).
     Set,
     /// Not every file could be read for sure: an unreadable, non-UTF-8 or too large file, an
-    /// `Include` with `%` tokens, `$` variables or `~user`, a line that cannot be split, or
-    /// more files or nesting than the limits. Treated like `Set`.
+    /// `Include` with `%` tokens, `$` variables, `~user`, `[…]` or `\` (glob(3) syntax Patina
+    /// does not expand), a folder of a glob that cannot be listed or holds a name that is not
+    /// UTF-8, more glob matches than the limit, a line that cannot be split, or more files or
+    /// nesting than the limits. Treated like `Set`.
     Unknown,
 }
 
@@ -427,7 +447,8 @@ pub(crate) struct Scan {
 }
 
 /// One file's text: whether it has a sharing keyword, and its `Include` arguments. Keywords
-/// are case-insensitive, `Key Value` and `Key=Value` both count, comments do not.
+/// are read as ssh reads them (`ssh_keyword`): case-insensitive, `Key Value` and `Key=Value`
+/// both count, also `"Key" value` and `= Key value`; comments do not.
 pub(crate) fn scan_text(text: &str) -> Scan {
     let mut scan = Scan::default();
     for line in text.lines() {
@@ -435,21 +456,46 @@ pub(crate) fn scan_text(text: &str) -> Scan {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let keyword = trimmed
-            .split(|c: char| c == '=' || c.is_whitespace())
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let Some((keyword, rest)) = ssh_keyword(trimmed) else {
+            scan.unclear = true;
+            continue;
+        };
         if SHARING_KEYWORDS.contains(&keyword.as_str()) {
             scan.sharing = true;
         } else if keyword == "include" {
-            match split_line(line) {
-                Some((_, args)) => scan.includes.extend(args),
+            match split_args(rest) {
+                Some(args) => scan.includes.extend(args),
                 None => scan.unclear = true,
             }
         }
     }
     scan
+}
+
+/// The keyword of a configuration line as OpenSSH's `strdelim` reads it (lower case), and the
+/// text of its arguments. Whitespace and one `=` before the keyword are skipped (ssh takes the
+/// next word when the first one is empty), a pair of `"` in it is removed (the closing one ends
+/// it), and after it whitespace, or one `=` with whitespace around it, is skipped. `None` for a
+/// quote that does not end.
+fn ssh_keyword(line: &str) -> Option<(String, &str)> {
+    let rest = line.trim_start();
+    let rest = rest.strip_prefix('=').map_or(rest, str::trim_start);
+    let mut keyword = String::new();
+    let mut quoted = false;
+    for (at, c) in rest.char_indices() {
+        match c {
+            '"' if quoted => return Some((keyword, rest[at + 1..].trim_start())),
+            '"' => quoted = true,
+            '=' if !quoted => return Some((keyword, rest[at + 1..].trim_start())),
+            c if !quoted && c.is_whitespace() => {
+                let after = rest[at..].trim_start();
+                let after = after.strip_prefix('=').map_or(after, str::trim_start);
+                return Some((keyword, after));
+            }
+            c => keyword.push(c.to_ascii_lowercase()),
+        }
+    }
+    (!quoted).then_some((keyword, ""))
 }
 
 /// Scans `roots` and everything they include (read only, bounded like the host source). A
@@ -464,7 +510,7 @@ pub fn sharing(roots: &[Root], homes: &[PathBuf]) -> Sharing {
         unclear: false,
     };
     for root in roots {
-        walk.file(&root.file, &root.base, 0);
+        walk.file(&root.file, &root.bases, 0);
     }
     if walk.set {
         Sharing::Set
@@ -485,8 +531,9 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Reads `path` (relative includes resolve against `base`) and follows its includes.
-    fn file(&mut self, path: &Path, base: &Path, depth: usize) {
+    /// Reads `path` (relative includes resolve against each of `bases`) and follows its
+    /// includes.
+    fn file(&mut self, path: &Path, bases: &[PathBuf], depth: usize) {
         if self.set {
             return;
         }
@@ -525,13 +572,15 @@ impl Walk<'_> {
         }
         self.unclear |= scan.unclear;
         for pattern in &scan.includes {
-            let Some(paths) = resolve_in(pattern, base, self.homes) else {
+            let Some(paths) = resolve_in(pattern, bases, self.homes) else {
                 self.unclear = true;
                 continue;
             };
             for path in paths {
-                for file in expand_glob(&path) {
-                    self.file(&file, base, depth + 1);
+                let (files, complete) = expand_glob(&path);
+                self.unclear |= !complete;
+                for file in files {
+                    self.file(&file, bases, depth + 1);
                 }
             }
         }
@@ -539,10 +588,11 @@ impl Walk<'_> {
 }
 
 /// The paths an `Include` argument names: `~` and `~/x` in every home, absolute as it is,
-/// relative below `base`. `None` when Patina cannot know the path: `~user`, `%` tokens, `$`
-/// variables, or `~` without a home.
-fn resolve_in(pattern: &str, base: &Path, homes: &[PathBuf]) -> Option<Vec<PathBuf>> {
-    if pattern.contains(['%', '$']) {
+/// relative below each of `bases`. `None` when Patina cannot know the path: `~user`, `%`
+/// tokens, `$` variables, `~` without a home, or glob(3) syntax that `expand_glob` does not
+/// know (`[…]` and `\` escapes: ssh expands them, Patina would skip the file).
+fn resolve_in(pattern: &str, bases: &[PathBuf], homes: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    if pattern.contains(['%', '$', '[', '\\']) {
         return None;
     }
     if let Some(rest) = pattern
@@ -558,11 +608,11 @@ fn resolve_in(pattern: &str, base: &Path, homes: &[PathBuf]) -> Option<Vec<PathB
         return None;
     }
     let path = Path::new(pattern);
-    Some(vec![if path.is_absolute() {
-        path.to_path_buf()
+    Some(if path.is_absolute() {
+        vec![path.to_path_buf()]
     } else {
-        base.join(path)
-    }])
+        bases.iter().map(|base| base.join(path)).collect()
+    })
 }
 
 #[cfg(test)]
@@ -803,7 +853,7 @@ Host c
         let ssh = home.0.join(".ssh");
         let root = Root {
             file: ssh.join("config"),
-            base: ssh,
+            bases: vec![ssh],
         };
         sharing(&[root], std::slice::from_ref(&home.0))
     }
@@ -864,7 +914,7 @@ Host c
         let ssh = home.0.join(".ssh");
         let root = Root {
             file: ssh.join("config"),
-            base: ssh,
+            bases: vec![ssh],
         };
         assert_eq!(sharing(&[root], &[]), Sharing::Unknown);
         // Not UTF-8, too large.
@@ -928,7 +978,7 @@ Host c
         .unwrap();
         let root = Root {
             file: system.0.join("ssh_config"),
-            base: system.0.clone(),
+            bases: vec![system.0.clone()],
         };
         assert_eq!(sharing(&[root], &[]), Sharing::Set);
         // `~/x` is looked up in each home.
@@ -938,7 +988,7 @@ Host c
         fs::write(&config, "Include ~/.ssh/mux\n").unwrap();
         let root = Root {
             file: config,
-            base: first.0.clone(),
+            bases: vec![first.0.clone()],
         };
         assert_eq!(
             sharing(std::slice::from_ref(&root), std::slice::from_ref(&first.0)),
@@ -946,6 +996,134 @@ Host c
         );
         assert_eq!(
             sharing(&[root], &[first.0.clone(), second.0.clone()]),
+            Sharing::Set
+        );
+    }
+
+    /// Glob syntax ssh expands (glob(3)) but Patina does not: the scan cannot know which files
+    /// ssh reads, so it is `Unknown`, never `Unset` (Patina would override the user's own
+    /// ControlPath otherwise).
+    #[test]
+    fn globs_patina_cannot_expand_are_unknown() {
+        for config in [
+            "Include conf.d/[0-9]*.conf\n",
+            "Include conf.d/[5]0-mux.conf\n",
+            "Include conf.d/\\[5]0-mux.conf\n",
+            "Include conf.d/5\\0-mux.conf\n",
+        ] {
+            let home = ssh_home(&[
+                ("config", config.as_bytes()),
+                ("conf.d/50-mux.conf", b"ControlPath /x/%C\n"),
+            ]);
+            assert_eq!(sharing_of(&home), Sharing::Unknown, "{config}");
+        }
+        // A plain glob still finds the file.
+        let home = ssh_home(&[
+            ("config", b"Include conf.d/*.conf\n"),
+            ("conf.d/50-mux.conf", b"ControlPath /x/%C\n"),
+        ]);
+        assert_eq!(sharing_of(&home), Sharing::Set);
+    }
+
+    #[test]
+    fn a_glob_folder_with_a_name_that_is_not_utf8_is_unknown() {
+        use std::os::unix::ffi::OsStrExt;
+        let home = ssh_home(&[("config", b"Include conf.d/*\n"), ("conf.d/a", b"Host a\n")]);
+        let odd = home
+            .0
+            .join(".ssh")
+            .join("conf.d")
+            .join(std::ffi::OsStr::from_bytes(b"mux-\xff"));
+        // Some file systems refuse such names: nothing to check then.
+        if fs::write(&odd, "ControlMaster auto\n").is_ok() {
+            assert_eq!(sharing_of(&home), Sharing::Unknown);
+        }
+    }
+
+    #[test]
+    fn a_glob_folder_that_cannot_be_listed_is_unknown() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = ssh_home(&[("config", b"Include conf.d/*\n"), ("conf.d/a", b"Host a\n")]);
+        let folder = home.0.join(".ssh").join("conf.d");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        // root lists it anyway: nothing to check then.
+        if fs::read_dir(&folder).is_err() {
+            assert_eq!(sharing_of(&home), Sharing::Unknown);
+        }
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(sharing_of(&home), Sharing::Unset);
+        // A glob below a file (not a folder) matches nothing, as for ssh.
+        let home = ssh_home(&[("config", b"Include config/*\nHost a\n")]);
+        assert_eq!(sharing_of(&home), Sharing::Unset);
+    }
+
+    #[test]
+    fn more_glob_matches_than_the_limit_are_unknown() {
+        // Folders, so the file limit does not end the scan first; only the last one, which the
+        // cut would drop, holds the file.
+        let home = ssh_home(&[("config", b"Include d/*/mux\n")]);
+        for i in 0..=MAX_GLOB_MATCHES {
+            fs::create_dir_all(home.0.join(".ssh").join("d").join(format!("x{i:05}"))).unwrap();
+        }
+        let last = format!("d/x{MAX_GLOB_MATCHES:05}/mux");
+        fs::write(home.0.join(".ssh").join(last), "ControlMaster auto\n").unwrap();
+        assert_eq!(sharing_of(&home), Sharing::Unknown);
+    }
+
+    /// Keyword forms OpenSSH accepts (its `strdelim`): a quoted keyword, and an `=` before it.
+    #[test]
+    fn keywords_are_read_as_ssh_reads_them() {
+        for text in [
+            "\"ControlPath\" /tmp/q1-%C\n",
+            "=ControlPath /tmp/q2-%C\n",
+            "  = ControlMaster auto\n",
+            "Control\"Persist\" 1m\n",
+            "\"ControlMaster\"=auto\n",
+        ] {
+            assert!(scan_text(text).sharing, "{text:?}");
+        }
+        for text in [
+            "\"Include\" x\n",
+            "= Include x\n",
+            "=Include=x\n",
+            "Include = x\n",
+        ] {
+            let scan = scan_text(text);
+            assert_eq!(scan.includes, ["x"], "{text:?}");
+            assert!(!scan.unclear && !scan.sharing, "{text:?}");
+        }
+        // ssh ignores these: an empty keyword (two `=`), a comment.
+        for text in ["= =ControlMaster auto\n", "#\"ControlMaster auto\n"] {
+            assert!(!scan_text(text).sharing, "{text:?}");
+        }
+        // A keyword whose quote does not end is not read for sure.
+        assert!(scan_text("\"ControlMaster auto\n").unclear);
+        // And through a file: a quoted include is followed.
+        let home = ssh_home(&[
+            ("config", b"\"Include\" extra\n"),
+            ("extra", b"=ControlPersist 1m\n"),
+        ]);
+        assert_eq!(sharing_of(&home), Sharing::Set);
+    }
+
+    #[test]
+    fn relative_includes_resolve_below_every_base() {
+        let passwd = ssh_home(&[("config", b"Include extra\n")]);
+        let env = ssh_home(&[("extra", b"ControlPersist 1m\n")]);
+        let root = |bases: Vec<PathBuf>| Root {
+            file: passwd.0.join(".ssh").join("config"),
+            bases,
+        };
+        let homes = [passwd.0.clone(), env.0.clone()];
+        assert_eq!(
+            sharing(&[root(vec![passwd.0.join(".ssh")])], &homes),
+            Sharing::Unset
+        );
+        assert_eq!(
+            sharing(
+                &[root(vec![passwd.0.join(".ssh"), env.0.join(".ssh")])],
+                &homes
+            ),
             Sharing::Set
         );
     }

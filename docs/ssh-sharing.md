@@ -10,8 +10,9 @@ the ssh command line of a host pane:
 ssh -o ControlMaster=auto -o ControlPath=$XDG_RUNTIME_DIR/patina/ssh/%C -o ControlPersist=300 -- web01
 ```
 
-Panes to the same host with the same user share one connection. It is on by
-default.
+Panes to the same host with the same user share one connection. A pane that
+leaves the user to ssh (a host from `~/.ssh/config`, or no user given) shares
+with a pane that names the same user ssh would pick. It is on by default.
 
 ## When Patina leaves it to ssh
 
@@ -22,7 +23,8 @@ Patina adds nothing, for every host, when:
   `ControlPath` or `ControlPersist` anywhere (any value, any `Host` or `Match`
   block). Your own setup always wins and Patina never changes it.
 - Patina cannot read all of that configuration (an unreadable file, an
-  `Include` with `%` tokens, `${…}` or `~user`, too many or too deeply nested
+  `Include` with `%` tokens, `${…}`, `~user`, `[…]` or `\`, a folder of an
+  `Include` pattern that cannot be listed, too many or too deeply nested
   includes).
 - the runtime folder (`$XDG_RUNTIME_DIR`) is missing or not private, or its
   path is too long for ssh's sockets.
@@ -51,9 +53,12 @@ with `[ssh] connection_sharing = false` (see [System policy](policy.md)).
   **shared connection** in its header.
 - **Disconnect shared connection** (context menu and command palette) ends
   the connection and with it every pane that uses it. When other panes still
-  run over it, Patina asks first. The menu entry can be hidden like the
-  others. An alias and the host name it stands for can end up on the same
-  connection; their panes then end together (Reconnect starts them again).
+  run over it, Patina asks first. The question also counts panes to the same
+  host that leave the user to ssh, and a [tmux connection](tmux.md) to the
+  host, which detaches (the tmux session keeps running there). The menu entry
+  can be hidden like the others. An alias and the host name it stands for can
+  end up on the same connection; their panes then end together (Reconnect
+  starts them again).
 - **Reconnect** after a network warning first stops the shared connection, so
   the pane logs in anew instead of waiting on a dead connection.
 

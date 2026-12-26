@@ -235,28 +235,37 @@ fn run_control_within(program: &str, args: &[String], timeout: Duration) -> Resu
     }
 }
 
-/// Panes that share a master: the same host (`hosts::host_key`) and the same login.
+/// The host (`hosts::host_key`) and the login given of a pane's connection.
 pub fn key(launch: &Launch) -> (String, Option<String>) {
     (hosts::host_key(&launch.host), launch.user.clone())
 }
 
-/// The files ssh reads: `~/.ssh/config` of every home (relative includes below `~/.ssh`), then
-/// the system's `/etc/ssh/ssh_config` (relative includes below `/etc/ssh`).
+/// Whether the panes of `a` and `b` may use the same master: the same host, and the same login
+/// or one of them leaves the login to ssh (its configuration's `User` or the local user name
+/// may be the very login the other one names, and `%C` is the same then). Erring towards "may"
+/// is safe: it puts more panes into the question before a shared connection ends, never fewer.
+pub fn may_share(a: &Launch, b: &Launch) -> bool {
+    let ((host_a, user_a), (host_b, user_b)) = (key(a), key(b));
+    host_a == host_b && (user_a.is_none() || user_b.is_none() || user_a == user_b)
+}
+
+/// The files ssh reads: `~/.ssh/config` of every home, then the system's
+/// `/etc/ssh/ssh_config` (relative includes below `/etc/ssh`). Relative includes of a user's
+/// file resolve below `~/.ssh` with `~` from `$HOME` (glob(3) with `GLOB_TILDE`), which may not
+/// be the home the file is in: `.ssh` of every home is looked at.
 pub fn config_roots(homes: &[PathBuf]) -> Vec<Root> {
-    let mut roots: Vec<Root> = homes
+    let user_bases: Vec<PathBuf> = homes.iter().map(|home| home.join(".ssh")).collect();
+    let mut roots: Vec<Root> = user_bases
         .iter()
-        .map(|home| {
-            let ssh = home.join(".ssh");
-            Root {
-                file: ssh.join("config"),
-                base: ssh,
-            }
+        .map(|ssh| Root {
+            file: ssh.join("config"),
+            bases: user_bases.clone(),
         })
         .collect();
     let system = PathBuf::from("/etc/ssh");
     roots.push(Root {
         file: system.join("ssh_config"),
-        base: system,
+        bases: vec![system],
     });
     roots
 }
@@ -660,6 +669,23 @@ mod tests {
     }
 
     #[test]
+    fn a_login_left_to_ssh_may_share_with_any_login() {
+        let web = |user: Option<&str>| launch("web01", user, Connect::Ssh);
+        assert!(may_share(&web(Some("root")), &web(Some("root"))));
+        assert!(may_share(
+            &web(Some("root")),
+            &launch("WEB01", Some("root"), Connect::Ssh)
+        ));
+        // ssh may take `root` from `Host web01 / User root`, or the local user name.
+        assert!(may_share(&web(None), &web(Some("root"))));
+        assert!(may_share(&web(Some("root")), &web(None)));
+        assert!(may_share(&web(None), &web(None)));
+        // Two logins given, or another host: never.
+        assert!(!may_share(&web(Some("root")), &web(Some("admin"))));
+        assert!(!may_share(&web(None), &launch("web02", None, Connect::Ssh)));
+    }
+
+    #[test]
     fn the_files_ssh_reads() {
         let roots = config_roots(&[PathBuf::from("/home/a"), PathBuf::from("/srv/b")]);
         assert_eq!(
@@ -667,15 +693,15 @@ mod tests {
             [
                 Root {
                     file: PathBuf::from("/home/a/.ssh/config"),
-                    base: PathBuf::from("/home/a/.ssh"),
+                    bases: vec![PathBuf::from("/home/a/.ssh"), PathBuf::from("/srv/b/.ssh")],
                 },
                 Root {
                     file: PathBuf::from("/srv/b/.ssh/config"),
-                    base: PathBuf::from("/srv/b/.ssh"),
+                    bases: vec![PathBuf::from("/home/a/.ssh"), PathBuf::from("/srv/b/.ssh")],
                 },
                 Root {
                     file: PathBuf::from("/etc/ssh/ssh_config"),
-                    base: PathBuf::from("/etc/ssh"),
+                    bases: vec![PathBuf::from("/etc/ssh")],
                 },
             ]
         );
@@ -685,5 +711,29 @@ mod tests {
         let mut unique = homes.clone();
         unique.dedup();
         assert_eq!(unique, homes);
+    }
+
+    /// ssh reads the config of the user database's home (A), but resolves its relative
+    /// includes below `$HOME/.ssh` (B): the scan looks there too.
+    #[test]
+    fn relative_includes_of_the_users_file_are_looked_for_in_every_home() {
+        let passwd = TempDir::sub("a");
+        let env = TempDir::sub("b");
+        for (home, name, text) in [
+            (&passwd, "config", "Include extra\n"),
+            (&env, "extra", "ControlPersist 1m\n"),
+        ] {
+            fs::create_dir_all(home.0.join(".ssh")).unwrap();
+            fs::write(home.0.join(".ssh").join(name), text).unwrap();
+        }
+        let homes = [passwd.0.clone(), env.0.clone()];
+        let mut roots = config_roots(&homes);
+        // Only the users' files: the system's is never read by tests.
+        let system = roots.pop().unwrap();
+        assert_eq!(system.file, PathBuf::from("/etc/ssh/ssh_config"));
+        assert_eq!(
+            crate::hosts::ssh_config::sharing(&roots, &homes),
+            Sharing::Set
+        );
     }
 }
