@@ -93,8 +93,8 @@ terminal; if the disk fills up, the log stops with a notice.
 **Delete evidence logs after** (Settings → Terminal, "Advanced";
 `[recording] keep_days`, off by default): at start and then once a
 day, logs in the folder that were last written longer ago are deleted. Only
-files with a log's name that start with an evidence log's first line, never
-links, other files or running logs.
+files with a log's name that start with an evidence log's first line (or are
+empty), never links, other files or running logs.
 
 Files of "Record output" (Patina 0.12 and older) stay readable: they are listed
 as "Older format" and exported without times.
