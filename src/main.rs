@@ -101,6 +101,11 @@ mod persist_proto;
     reason = "the session service uses it (steps of persistent sessions)"
 )]
 mod persist_ring;
+#[allow(
+    dead_code,
+    reason = "the session service and its window side use it (steps of persistent sessions)"
+)]
+mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
