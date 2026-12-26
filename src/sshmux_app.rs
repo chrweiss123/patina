@@ -11,6 +11,7 @@
 use std::cell::Cell;
 #[cfg(test)]
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -60,6 +61,10 @@ pub(crate) struct State {
     scan: Cell<Option<(Instant, ssh_config::Sharing)>>,
     /// The kind of the last decision that was logged (`Some(None)`: shared).
     logged: Cell<Option<Option<Reason>>>,
+    /// Panes whose "Reconnect" waits for `ssh -O stop`: a second click starts no second stop,
+    /// and the pane connects when the stop ends only while it is still marked (a new session or
+    /// Disconnect meanwhile takes the mark away, see `State::settled`).
+    stopping: HashSet<PaneId>,
     /// Tests: the fake ssh started instead of the real one (panes and control commands).
     #[cfg(test)]
     pub(crate) fake_ssh: Option<PathBuf>,
@@ -107,6 +112,12 @@ impl State {
         sshmux::control_dir(env.runtime.clone(), limit)
     }
 
+    /// Pane `id` got a new session or was disconnected: a Reconnect waiting for `ssh -O stop`
+    /// no longer applies to it.
+    pub(crate) fn settled(&mut self, id: PaneId) {
+        self.stopping.remove(&id);
+    }
+
     /// Logs the kind of a decision when it differs from the last one (never a host, a user or
     /// a path).
     fn log(&self, decision: &Decision) {
@@ -135,7 +146,8 @@ pub(crate) enum Msg {
         target: String,
         result: Result<bool, String>,
     },
-    /// `ssh -O stop` ended (its answer does not matter): the pane connects again now.
+    /// `ssh -O stop` ended (its answer does not matter): the pane connects again now, unless it
+    /// got a new session or was disconnected meanwhile.
     Stopped(PaneId),
 }
 
@@ -219,10 +231,16 @@ impl App {
                 Task::none()
             }
             Msg::Stopped(id) => {
+                if !self.mux.stopping.remove(&id) {
+                    return Task::none();
+                }
                 // In whatever window the pane is now.
                 let mut task = Task::none();
                 self.for_each_window(|app| {
-                    if app.w.locate(id).is_some() {
+                    let waiting = app
+                        .pane_by_id(id)
+                        .is_some_and(|pane| pane.status != crate::connection::Status::Disconnected);
+                    if waiting {
                         task = app.connect_pane_as(id, true);
                     }
                 });
@@ -231,9 +249,11 @@ impl App {
         }
     }
 
-    /// "Disconnect shared connection" for pane `id`: every pane over the same shared
-    /// connection (same host and login, any window) is disconnected, then the connection ends.
-    /// While some of them run, the question of "Disconnect all" comes first.
+    /// "Disconnect shared connection" for pane `id`: every pane that may be over the same
+    /// shared connection (same host, a login that may be the same: `sshmux::may_share`, any
+    /// window) is disconnected, then the connection ends. While some of them run, or a tmux
+    /// connection over it, the question of "Disconnect all" comes first; it counts the tmux
+    /// connection and says that it detaches.
     fn ask_disconnect_shared(&mut self, id: PaneId) -> Task<Message> {
         let Some(launch) = self
             .any_pane(id)
@@ -242,29 +262,33 @@ impl App {
         else {
             return Task::none();
         };
-        let panes = self.shared_panes(&sshmux::key(&launch));
+        let panes = self.shared_panes(&launch);
         let counts = self.host_counts(&panes);
-        if counts.running == 0 {
+        let tmux = self.tmux_on_shared_connection(&launch);
+        let running = counts.running + usize::from(tmux.is_some());
+        if running == 0 {
             return self.end_master(launch);
         }
         self.ask_group(PendingGroup {
             action: GroupAction::DisconnectAll,
             panes,
-            running: counts.running,
+            running,
             live: counts.live_running,
             focus: focus::Ring::starting_at(0),
             end_master: Some(launch),
+            tmux,
         })
     }
 
-    /// The panes of all windows that were started with a shared connection under `key`.
-    fn shared_panes(&self, key: &(String, Option<String>)) -> Vec<PaneId> {
+    /// The panes of all windows that were started with a shared connection that may be the one
+    /// of `launch`.
+    fn shared_panes(&self, launch: &Launch) -> Vec<PaneId> {
         self.panes_in_display_order()
             .filter(|(_, _, pane)| pane.shared)
             .filter(|(_, _, pane)| {
                 pane.launch
                     .as_ref()
-                    .is_some_and(|launch| sshmux::key(launch) == *key)
+                    .is_some_and(|other| sshmux::may_share(other, launch))
             })
             .map(|(_, _, pane)| pane.id)
             .collect()
@@ -312,8 +336,12 @@ impl App {
 
     /// "Reconnect" in the network warning of pane `id`: a pane with a shared connection first
     /// stops that connection from taking new panes (`ssh -O stop`, the running ones go on), so
-    /// the new ssh logs in afresh instead of joining a connection that may be dead.
+    /// the new ssh logs in afresh instead of joining a connection that may be dead. The warning
+    /// goes at once; a further click while the stop runs does nothing.
     pub(crate) fn reconnect_running(&mut self, id: PaneId) -> Task<Message> {
+        if self.mux.stopping.contains(&id) {
+            return Task::none();
+        }
         let launch = self
             .pane_by_id(id)
             .filter(|pane| pane.shared && pane.status.is_running())
@@ -321,6 +349,11 @@ impl App {
         if let Some(Ok((program, args))) =
             launch.map(|launch| self.control(ControlOp::Stop, &launch))
         {
+            self.mux.stopping.insert(id);
+            if let Some(pane) = self.any_pane_mut(id) {
+                pane.net_warning = None;
+                pane.cache.clear();
+            }
             return Task::perform(
                 crate::updater::blocking(move || sshmux::run_control(&program, &args)),
                 move |_| Message::Sharing(Msg::Stopped(id)),
@@ -427,7 +460,7 @@ exec sleep 600
                 runtime: Some(self.runtime.0.clone().into()),
                 roots: vec![ssh_config::Root {
                     file: ssh.join("config"),
-                    base: ssh,
+                    bases: vec![ssh],
                 }],
                 homes: vec![self.home.0.clone()],
             });
@@ -737,6 +770,88 @@ exec sleep 600
         // A pane without a shared connection offers nothing.
         let _ = app.update(Message::Sharing(Msg::Disconnect(shell)));
         assert!(app.w.pending_group.is_none());
+    }
+
+    /// A pane whose login ssh takes from the configuration (`Host web01 / User root`) and one
+    /// that names `root` use the same socket (`%C`): Disconnect on either asks about both.
+    #[test]
+    fn disconnect_asks_about_panes_whose_login_ssh_chooses() {
+        let setup = Setup::new(&[("config", "Host web01\n User root\n")]);
+        let mut app = setup.app();
+        let from_config = open_with(
+            &mut app,
+            hosts::Host {
+                name: "web01".to_owned(),
+                user: Some("root".to_owned()),
+                source: hosts::SourceId::SshConfig,
+                connect: Connect::Ssh,
+            },
+            None,
+        );
+        let named = open(&mut app, "web01", Some("root"));
+        let other_host = open(&mut app, "web02", Some("root"));
+        let launch_of = |app: &App, id| app.any_pane(id).unwrap().launch.clone().unwrap();
+        assert_eq!(launch_of(&app, from_config).user, None, "left to ssh");
+        assert_eq!(launch_of(&app, named).user.as_deref(), Some("root"));
+        assert!([from_config, named, other_host]
+            .iter()
+            .all(|id| app.any_pane(*id).unwrap().shared));
+        for clicked in [named, from_config] {
+            let _ = app.update(Message::Sharing(Msg::Disconnect(clicked)));
+            let pending = app.w.pending_group.clone().expect("asks first");
+            let mut panes = pending.panes.clone();
+            panes.sort_unstable();
+            assert_eq!(panes, [from_config, named]);
+            assert_eq!(pending.running, 2);
+            assert_eq!(pending.tmux, None);
+            let _ = app.update(Message::GroupConfirm(CloseMsg::Cancel));
+        }
+        // The pane that names the login no longer runs, the other one does: still a question.
+        let _ = app.disconnect_pane(named);
+        assert_eq!(app.any_pane(named).unwrap().status, Status::Disconnected);
+        let _ = app.update(Message::Sharing(Msg::Disconnect(named)));
+        let pending = app.w.pending_group.clone().expect("asks first");
+        assert_eq!(pending.running, 1);
+        assert!(pending.panes.contains(&from_config));
+        let _ = app.view();
+    }
+
+    /// A second click on Reconnect while `ssh -O stop` runs starts nothing more, and a pane
+    /// disconnected meanwhile stays disconnected.
+    #[test]
+    fn reconnect_while_the_stop_runs_connects_once_and_not_after_disconnect() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        let shared = open(&mut app, "web01", None);
+        let reconnect = |app: &mut App| {
+            let _ = app.update(Message::Connection(
+                crate::connection::Msg::ReconnectRunning(shared),
+            ));
+        };
+        let started = app.mux.started.borrow().len();
+        reconnect(&mut app);
+        reconnect(&mut app);
+        let _ = app.update(Message::Sharing(Msg::Stopped(shared)));
+        let _ = app.update(Message::Sharing(Msg::Stopped(shared)));
+        assert_eq!(app.mux.started.borrow().len(), started + 1);
+        assert_eq!(app.any_pane(shared).unwrap().status, Status::Running);
+        // Disconnected while the stop runs: it stays so.
+        reconnect(&mut app);
+        let _ = app.disconnect_pane(shared);
+        let _ = app.update(Message::Sharing(Msg::Stopped(shared)));
+        assert_eq!(app.mux.started.borrow().len(), started + 1);
+        assert_eq!(app.any_pane(shared).unwrap().status, Status::Disconnected);
+        let _ = app.update(Message::Connection(crate::connection::Msg::Connect(shared)));
+        assert_eq!(app.mux.started.borrow().len(), started + 2);
+        // Its ssh ends by itself while the stop runs and it is connected again by hand: the
+        // late answer of the stop does not restart the new session.
+        reconnect(&mut app);
+        app.any_pane_mut(shared).unwrap().status = Status::Ended { code: Some(255) };
+        let _ = app.update(Message::Connection(crate::connection::Msg::Connect(shared)));
+        assert_eq!(app.mux.started.borrow().len(), started + 3);
+        let _ = app.update(Message::Sharing(Msg::Stopped(shared)));
+        assert_eq!(app.mux.started.borrow().len(), started + 3);
+        assert_eq!(app.any_pane(shared).unwrap().status, Status::Running);
     }
 
     #[test]

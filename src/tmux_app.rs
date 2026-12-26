@@ -95,6 +95,9 @@ struct LinkState {
     listed: bool,
     /// The tab of a window opened from Patina is selected when it comes.
     select_new: bool,
+    /// The link was started with Patina's shared-connection options (it ends with that
+    /// connection).
+    shared: bool,
     /// Tests: the link's events, handed over by `App::tmux_pump`.
     #[cfg(test)]
     events: Option<UnboundedReceiver<LinkEvent>>,
@@ -115,6 +118,7 @@ impl LinkState {
             force_size: true,
             listed: false,
             select_new: false,
+            shared: false,
             #[cfg(test)]
             events: None,
         }
@@ -302,6 +306,21 @@ impl App {
         }
     }
 
+    /// The target of a running tmux link that was started over Patina's shared connection and
+    /// may use the same master as `launch` (`sshmux::may_share`): it detaches when that
+    /// connection ends.
+    pub(crate) fn tmux_on_shared_connection(&self, launch: &Launch) -> Option<String> {
+        self.tmux
+            .links
+            .values()
+            .find(|state| {
+                state.shared
+                    && state.phase != Phase::Detached
+                    && crate::sshmux::may_share(&state.launch, launch)
+            })
+            .map(|state| hosts::printable(&state.launch.title()))
+    }
+
     /// Starts the link `id` (again): its ports are attached to it. A link that cannot start
     /// gives a notice; its tabs stay ended.
     fn tmux_start(&mut self, id: LinkId) -> Task<Message> {
@@ -309,6 +328,7 @@ impl App {
             return Task::none();
         };
         let sharing = self.tmux_sharing_options(&launch);
+        let shared = !sharing.is_empty();
         let started = tmux_link::argv(&launch, &sharing).and_then(|(program, args)| {
             let program = self.tmux_program(program)?;
             Link::start(&program, &args).map_err(|err| hosts::printable(&err.to_string()))
@@ -320,6 +340,7 @@ impl App {
                 };
                 state.generation += 1;
                 state.phase = Phase::Starting;
+                state.shared = shared;
                 state.captured.clear();
                 state.listed = false;
                 state.last_size = None;
@@ -1768,6 +1789,54 @@ touch "$D/stop"
         assert!(app.tmux.links.is_empty());
     }
 
+    /// "Disconnect shared connection" also ends the tmux link that joined that connection: the
+    /// question counts it and says it detaches. A link with a login of its own is not named.
+    #[test]
+    fn disconnect_shared_connection_counts_the_tmux_link_over_it() {
+        use std::os::unix::fs::DirBuilderExt;
+        for share_link in [true, false] {
+            let dir = TempDir::for_programs();
+            two_windows(&dir);
+            let home = TempDir::new();
+            let dot_ssh = home.0.join(".ssh");
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dot_ssh)
+                .unwrap();
+            let runtime = TempDir::sub("rt");
+            let mut app = host_app(fake_tmux(&dir));
+            app.mux.env = Some(crate::sshmux_app::Env {
+                runtime: Some(runtime.0.clone().into()),
+                roots: vec![crate::hosts::ssh_config::Root {
+                    file: dot_ssh.join("config"),
+                    bases: vec![dot_ssh.clone()],
+                }],
+                homes: vec![home.0.clone()],
+            });
+            app.mux.dir_limit = Some(4096);
+            // The host pane runs over the shared connection.
+            let host = app.focused().id;
+            app.focused_mut().shared = true;
+            app.settings.hosts.share_connections = share_link;
+            let _ = app.run_command(Command::TmuxConnect);
+            pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
+            app.settings.hosts.share_connections = true;
+            let _ = app.update(Message::Sharing(crate::sshmux_app::Msg::Disconnect(host)));
+            let pending = app.w.pending_group.clone().expect("asks first");
+            assert_eq!(pending.panes, [host], "{share_link}");
+            if share_link {
+                assert_eq!(pending.running, 2);
+                assert_eq!(pending.tmux.as_deref(), Some("tester@web01"));
+            } else {
+                assert_eq!(pending.running, 1);
+                assert_eq!(pending.tmux, None);
+            }
+            let _ = app.view();
+            let _ = app.update(Message::GroupConfirm(crate::tabmenu::CloseMsg::Cancel));
+            assert!(app.w.pending_group.is_none());
+        }
+    }
+
     #[test]
     fn the_link_joins_the_shared_connection_host_panes_use() {
         use std::os::unix::fs::DirBuilderExt;
@@ -1793,7 +1862,7 @@ touch "$D/stop"
             runtime: Some(runtime.0.clone().into()),
             roots: vec![crate::hosts::ssh_config::Root {
                 file: dot_ssh.join("config"),
-                base: dot_ssh.clone(),
+                bases: vec![dot_ssh.clone()],
             }],
             homes: vec![home.0.clone()],
         });

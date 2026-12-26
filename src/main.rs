@@ -8548,6 +8548,8 @@ impl App {
         // A recording of the ended connection can still run (no `Exit` followed, e.g. a dead
         // event loop): it is finished and reported now, not dropped with the old session.
         let _ = self.stop_recording(id);
+        // A Reconnect still waiting for `ssh -O stop` was for the session replaced now.
+        self.mux.settled(id);
         let Some(pane) = self.pane_mut(id) else {
             return Task::none();
         };
