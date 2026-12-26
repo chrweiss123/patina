@@ -15,7 +15,8 @@ terminals are in [Compatibility](compatibility.md).
 
 Only if you need what it adds: true colour inside tmux, underline styles,
 synchronized output. The packages bring the terminfo entry `patina` (not the
-AppImage); set `TERM=patina` in a profile's environment variables. Hosts you
+AppImage); set `TERM=patina` in the environment variables of a profile of your
+own (Settings → Profiles → Advanced) and use it for new tabs. Hosts you
 reach with ssh from such a shell usually lack the entry ("unknown terminal
 type"): there use `TERM=xterm-256color ssh host`, or open the host from
 Patina's host list, whose panes always keep `xterm-256color`. See
@@ -41,17 +42,21 @@ See [Export and import](export-import.md).
 When Patina rewrites a file it could not fully take in (an unknown setting,
 comments of your own, a value from a newer version), it first copies the file
 to `<file>.bak`, for example `config.toml.bak`, and says so in the notice bar.
-Before Patina moves a file to a newer file format, it keeps the old file as
-`<file>.format-<N>.bak` (`N` is the old format number). Patina never deletes
-these copies; delete them yourself once you no longer need them. See
-[Configuration file](configuration.md).
+`<file>.bak` holds the file as it was before the most recent such rewrite: a
+later run replaces it. Before Patina moves a file to a newer file format, it
+keeps the old file as `<file>.format-<N>.bak` (`N` is the old format number).
+Patina never overwrites or deletes these `.format-<N>.bak` copies (only those
+inside a plugin's folder go with the plugin); delete them yourself once you no
+longer need them. See [Files and formats](formats.md#backups).
 
 ## Can I go back to an older version?
 
 Yes. Install the older package. The older Patina reads what it knows from the
 newer files, tells you once about what it does not know and keeps a `.bak`
-before it rewrites a file. To get a file back exactly as the older version
-wrote it, copy its `.format-<N>.bak` over it while Patina is closed.
+before it rewrites a file (plugin files are an exception). To get a file back
+exactly as the older version wrote it, copy its `.format-<N>.bak` over it while
+Patina is closed. See
+[Files and formats](formats.md#going-back-to-an-older-version).
 
 ## Why can programs not copy to my clipboard (OSC 52)?
 

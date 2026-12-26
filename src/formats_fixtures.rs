@@ -93,7 +93,7 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
         "broadcast-selections.json",
         Some(Kind::BroadcastSelections),
         "0.9.0",
-        &["0.9.0"],
+        &["0.9.0", "1.0.0"],
     ),
     (
         "rules.toml",
@@ -131,7 +131,7 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
         "plugin-settings-demo.toml",
         Some(Kind::PluginSettings),
         "0.12.0",
-        &["0.12.0"],
+        &["0.12.0", "1.0.0"],
     ),
     (
         "repo-state.toml",
@@ -620,22 +620,54 @@ fn old_logs_read_cleanly() {
 /// The newest old file of each kind whose 1.0 format is pinned, and its name in
 /// testdata/formats/1.0.0/ (what this version writes for it). `config.toml` is left out: new
 /// settings are added to it in minor versions (configuration.md lists every key, see
-/// `config::tests::configuration_md_documents_every_key`).
-const PINNED: [(Kind, &str, &str); 8] = [
+/// `config::tests::configuration_md_documents_every_key`). Plugin settings are pinned from
+/// fixed values (see `plugin_settings_written`): reading them needs the plugin's manifest.
+const PINNED: [(Kind, &str, &str); 9] = [
     (Kind::Hosts, "0.9.0", "hosts.toml"),
     (Kind::Snippets, "0.8.0", "snippets.toml"),
     (Kind::Layouts, "0.8.0", "layouts.toml"),
     (Kind::Rules, "0.11.0", "rules.toml"),
     (Kind::Tunnels, "0.12.0", "tunnels.toml"),
+    (
+        Kind::BroadcastSelections,
+        "0.9.0",
+        "broadcast-selections.json",
+    ),
     (Kind::PluginKeys, "0.8.0", "plugin-keys.toml"),
     (Kind::PluginRepos, "0.12.0", "plugin-repos.toml"),
     (Kind::Origin, "0.12.0", "plugin-origin.toml"),
 ];
 
+/// What this version writes for the values of the 0.12.0 fixture `plugin-settings-demo.toml`
+/// and a text that needs quoting: every kind of value a plugin setting has.
+fn plugin_settings_written() -> String {
+    use crate::plugin::settings::{self, Value};
+    let values = settings::Values(
+        [
+            (
+                "channels",
+                Value::List(vec!["alerts".into(), "deploys".into()]),
+            ),
+            ("greeting", Value::Text("say \"hi\" \\ there".into())),
+            ("interval", Value::Number(300)),
+            ("notify", Value::Switch(true)),
+            ("region", Value::Choice("eu-west".into())),
+            ("server", Value::Text("https://status.example.org".into())),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect(),
+    );
+    settings::serialize_values("demo", &values)
+}
+
 /// What this version writes for `old` (a file of `kind`).
 fn written(kind: Kind, old: &str) -> String {
     use crate::plugin::{install, repo, trust};
     match kind {
+        Kind::BroadcastSelections => {
+            crate::broadcast_saved::serialize(&crate::broadcast_saved::parse(old).unwrap().0)
+        }
         Kind::PluginKeys => trust::serialize(&trust::parse(old)),
         Kind::PluginRepos => repo::serialize_repo_file(&repo::parse_repo_file(old)),
         Kind::Origin => install::Origin::parse(old).serialize(),
@@ -655,12 +687,21 @@ fn written(kind: Kind, old: &str) -> String {
 fn the_files_this_version_writes_are_pinned() {
     let bless = std::env::var_os("PATINA_BLESS").is_some_and(|value| value.to_str() == Some("1"));
     let mut changed = Vec::new();
+    let mut pinned = Vec::new();
     for (kind, version, name) in PINNED {
         let text = written(kind, &fixture(version, name));
-        assert_eq!(toml_version(kind, &text), Some(1), "{name}");
-        assert_eq!(needs_migration(kind, &text), None, "{name}");
         // What 1.0 writes is read back to the same text.
         assert_eq!(written(kind, &text), text, "{name}");
+        pinned.push((kind, name, text));
+    }
+    pinned.push((
+        Kind::PluginSettings,
+        "plugin-settings-demo.toml",
+        plugin_settings_written(),
+    ));
+    for (kind, name, text) in pinned {
+        assert_eq!(version_of(kind, &text), Some(1), "{name}");
+        assert_eq!(needs_migration(kind, &text), None, "{name}");
         let path = dir().join("1.0.0").join(name);
         if fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
             if bless {

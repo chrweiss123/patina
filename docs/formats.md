@@ -71,7 +71,9 @@ downloads are written anew each time and are no data formats.
   format 1 without the line.
 - A file from a newer Patina (a higher number) is read as far as this version understands it.
   The notice bar says once: "… is from a newer Patina (format N); what this version does not
-  know is ignored." Before Patina rewrites such a file, it keeps a copy as `<file>.bak`.
+  know is ignored." For `hosts.toml` the page Settings → Hosts says it; for plugin files there
+  is only a line in the log. Before Patina rewrites such a file, or one whose format version it
+  cannot read, it keeps a copy as `<file>.bak`.
 
 Files are moved to the new format only when Patina saves them anyway (you change a host list,
 a snippet, a layout …), never just because Patina starts. A file Patina never rewrites keeps
@@ -79,20 +81,26 @@ its old form, which every version reads.
 
 ## Backups
 
-Patina never throws away what you wrote by hand:
+Patina keeps a copy before a rewrite drops anything:
 
 - `<file>.bak` – written when a rewrite would drop something: lines Patina does not
-  understand, unknown settings, comments of your own, a file from a newer Patina. A backup from
-  the current run is never overwritten; if another one would be needed, the save is refused with
-  a notice until you fix the file or move the backup away.
+  understand, unknown settings, comments of your own, a file from a newer Patina. It holds the
+  file as it was before the most recent such rewrite: a backup from the current run is never
+  overwritten (if another one would be needed, the save is refused with a notice until you fix
+  the file or move the backup away), one from an earlier run is replaced. The `.bak` of a
+  plugin file is never replaced: when it holds something else, the rewrite is refused until you
+  move it away.
 - `<file>.format-<N>.bak` – written before Patina saves a file of an older format `N` in the
   current format for the first time, for example `hosts.toml.format-0.bak`. The notice bar
   says: "hosts.toml now uses the file format of this Patina version; the previous file was kept
   as …". Such a backup is never overwritten and never deleted by Patina: a second one for the
   same format gets `-2` to `-9` (`hosts.toml.format-0-2.bak`); when all nine names are taken the
-  save is refused until you delete old backups. Delete them yourself once you no longer need
-  them. Plugin files get the same backup without a notice (only a line in the log); the
-  repository cache gets none (it is fetched again).
+  save is refused ("the backups of the older file format are all taken") until you delete old
+  backups. Delete them yourself once you no longer need them. Plugin files get the same backup
+  without a notice (only a line in the log); the repository cache gets none (it is fetched
+  again). The backups inside a plugin's folder (of `grants.toml` and `origin.toml`) go with the
+  plugin when it is updated or removed. Removing a plugin with its settings deletes
+  `plugin-settings/<plugin>.toml` but keeps its backups.
 - `backups/before-import-<time>.patina-export` in the state folder – written before an import
   replaces anything (see [Export and import](export-import.md)).
 
@@ -141,6 +149,9 @@ trusted plugin keys) still comes with a migration.
 
 1. **Additive** (a new key, table or field with a default, a new id): the format version stays.
    An older 1.x version reports the unknown key and backs the file up before it rewrites it.
+   Plugin files are the exception: an older 1.x version drops the keys it does not know when it
+   rewrites them, without a notice or a backup (it keeps a `.bak` only of a newer format
+   version).
 2. **Incompatible** (a key renamed or removed, a changed meaning or type): the format version
    goes up by one, and Patina gets a step from the old to the new version that the reader
    applies to older files (steps chain, so every older version stays readable). The migration
@@ -156,6 +167,9 @@ trusted plugin keys) still comes with a migration.
 ## Going back to an older version
 
 A file in the 1.0 format is read by 0.13 and older too: they may report the `version` line as an
-unknown setting and keep a `.bak` copy before they rewrite the file. To get back
+unknown setting and keep a `.bak` copy before they rewrite the file (the same holds for the
+files inside an export of 1.0, see [Export and import](export-import.md)). Plugin files are
+the exception: 0.13 and older rewrite them without a backup, and an older 1.x version backs a
+plugin file up only when its format version is newer (see above). To get back
 exactly the file you had before the format update, copy the migration backup over it, for
 example `cp hosts.toml.format-0.bak hosts.toml`, while Patina is not running.

@@ -347,6 +347,21 @@ pub fn load_file(path: &Path) -> Result<HostsFile, String> {
     Ok(kept(file))
 }
 
+/// The notice for host lists text `text` written by a newer Patina, if it is such a text. The
+/// lists have no notices of their own when they are read, so the page that shows them says it.
+pub fn newer_notice(text: &str) -> Option<String> {
+    match formats::check(Format::Hosts, formats::toml_version(Format::Hosts, text)?) {
+        formats::Check::Newer(version) => Some(formats::newer_notice(Format::Hosts, version)),
+        formats::Check::Ok(_) | formats::Check::Invalid => None,
+    }
+}
+
+/// [`newer_notice`] of the file at `path` (a missing or unreadable file: none).
+pub fn newer_notice_at(path: &Path) -> Option<String> {
+    let text = super::files::read_bounded(path, MAX_FILE_BYTES).ok()??;
+    newer_notice(&text)
+}
+
 /// What Patina keeps of a file as it was read.
 pub fn kept(file: HostsFile) -> HostsFile {
     HostsFile {
@@ -399,6 +414,9 @@ pub fn save(path: &Path, file: &HostsFile) -> Result<Option<String>, String> {
             &[("path", &shown(&backup))],
         ))),
         Err(config::SaveError::Io(err)) => Err(super::write_error(path, err)),
+        Err(config::SaveError::MigrationBackupsFull) => {
+            Err(super::write_error(path, formats::backups_full_reason()))
+        }
         Err(config::SaveError::BackupInUse(backup)) => Err(fill(
             tr("The host lists were not saved: the file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
             &[("path", &shown(&backup))],

@@ -15,7 +15,9 @@ written with mode 600, never over an existing file and never through a link;
 the folder must exist and is left as it is. An export is at most 64 MB.
 An export with SSH tunnels is written in format 3, which Patina 0.12 or newer
 reads; without tunnels the format stays as before (2 with rules, else 1), so
-older versions can still read it. All formats: [Files and formats](formats.md).
+older versions can still read it. The files inside start with the `version`
+line of 1.0; the import preview of 0.9 to 0.13 reports it once per area as an
+unknown setting, which is harmless. All formats: [Files and formats](formats.md).
 
 Never exported: the session, histories, secrets, host lists marked "Only on
 this device" (and the notes of hosts only those lists hold), the signing keys

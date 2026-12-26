@@ -141,7 +141,7 @@ pub fn observed() -> Option<Backend> {
 pub fn notice(choice: &Choice, observed: Option<Backend>) -> Option<String> {
     match (choice.forced, observed) {
         (Some(Reason::LastStartDrewNothing), _) => Some(
-            tr("Patina did not draw its first picture last time and now draws in software. If this keeps happening, turn on Settings › Appearance › Software rendering.")
+            tr("Patina did not draw its first picture last time and now draws in software. If this keeps happening, turn on Settings › Appearance › Advanced › Software rendering.")
                 .to_owned(),
         ),
         (None, Some(Backend::Software)) => Some(
@@ -231,6 +231,10 @@ mod tests {
                 .unwrap()
                 .contains("did not draw its first picture"));
         }
+        // The path to the switch, which sits in the Advanced block of the Appearance page.
+        assert!(notice(&guard, None)
+            .unwrap()
+            .contains("Settings › Appearance › Advanced › Software rendering"));
         assert_eq!(describe(&auto, Backend::Gpu), "graphics card (wgpu)");
         assert_eq!(
             describe(&auto, Backend::Software),

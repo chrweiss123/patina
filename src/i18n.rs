@@ -543,8 +543,17 @@ pub(crate) mod tests {
             include_str!("editor/history.rs"),
             include_str!("evidence_app.rs"),
             include_str!("evidence_list.rs"),
+            include_str!("recovery_app.rs"),
+            include_str!("render_mode.rs"),
         ] {
             assert_translated(source);
+        }
+        // The buttons of the restore offer reach `tr()` through `bar_button`.
+        let recovery = join_call_lines(include_str!("recovery_app.rs"));
+        let buttons = literal_arguments(&recovery, "bar_button(", 0);
+        assert!(buttons.contains(&"Restore") && buttons.contains(&"Dismiss"));
+        for key in buttons {
+            assert!(has_german(key), "missing German text: {key}");
         }
         // Texts that reach `tr()` through variables.
         for entry in crate::menu::items(true, &crate::keymap::Keymap::default()) {
