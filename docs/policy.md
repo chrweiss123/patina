@@ -8,7 +8,8 @@ commands without asking, forbid rules from plugins, limit plugin repositories
 (the official one, the user's own, only certain keys, repositories every user
 gets), limit SSH tunnels (all, by kind, loopback listen addresses only), keep
 the input editor's history off the disk or switch it off, forbid shared ssh
-connections, and let Patina only announce updates (or not check at all). The policy wins over the user's
+connections, switch off evidence logs or the tmux integration, and let Patina
+only announce updates (or not check at all). The policy wins over the user's
 settings; what it holds is greyed out with "Set by the system policy", and
 Settings → Policy shows what applies.
 
@@ -135,3 +136,17 @@ connection_sharing = true   # false: Patina never shares one ssh connection betw
   sharing off, never force it on.
 
 More in [Shared ssh connections](ssh-sharing.md).
+
+## tmux
+
+```toml
+[tmux]
+enabled = true        # false: no "Connect with tmux"
+```
+
+- With `enabled = false` the command palette offers none of the tmux commands
+  and no tmux connection starts.
+- A value that is not understood counts as `false`. The policy can only switch
+  the integration off, never force it on.
+
+More in [tmux](tmux.md).

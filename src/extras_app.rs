@@ -324,6 +324,10 @@ impl App {
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return;
         };
+        // tmux decides the size of a tmux pane.
+        if pane.tmux.is_some() {
+            return;
+        }
         let (zoom, own) = pane_zoom_metrics(fx, global.font_size, i32::from(pane.zoom) + steps);
         if zoom == pane.zoom {
             return;

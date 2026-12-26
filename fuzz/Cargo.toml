@@ -312,3 +312,10 @@ path = "fuzz_targets/session_protocol.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tmux_control"
+path = "fuzz_targets/tmux_control.rs"
+test = false
+doc = false
+bench = false

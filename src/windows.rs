@@ -310,6 +310,10 @@ impl App {
     /// dialog's own messages go to its window; everything else (timers, answers of background
     /// work, tests) goes to the current window. `None`: the window or pane is gone.
     pub(crate) fn route(&self, message: Message) -> Option<(WinKey, Message)> {
+        // A tmux connection's news go to the window with its tabs.
+        if let Message::Tmux(msg) = &message {
+            return Some((self.tmux_window(msg), message));
+        }
         let pane = match &message {
             Message::In(id, _) => {
                 let key = self.key_of(*id)?;
@@ -663,6 +667,7 @@ impl App {
             .map(|(index, _)| index)
         else {
             self.stop_all_tunnels();
+            self.tmux_kill_all();
             self.view_env.pending.delete_all();
             return iced::exit();
         };
@@ -689,6 +694,8 @@ impl App {
         // Its tabs go with it: their shells end (and broadcasts only they took part in).
         drop(closed);
         self.prune_input_lines();
+        // tmux connections without tabs now detach.
+        self.tmux_prune_links();
         Task::batch([settings, close])
     }
 
@@ -767,6 +774,11 @@ impl App {
         let Some(index) = self.tab_index(id) else {
             return Task::none();
         };
+        // tmux keeps a session's windows in one Patina window.
+        if self.w.tabs[index].tmux.is_some() {
+            self.show_toast(tr("Not available in tmux tabs.").to_owned());
+            return Task::none();
+        }
         let alone = self.w.tabs.len() == 1;
         match to {
             // Its window already is "that tab".

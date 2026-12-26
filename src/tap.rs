@@ -76,6 +76,8 @@ use crate::session::Listener;
 
 /// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
 const READ_KEY: usize = 0;
+/// The poll key the event loop uses for the child's end (`PTY_CHILD_EVENT_TOKEN` in the core).
+const CHILD_KEY: usize = 1;
 
 /// How long the core keeps a synchronized update open without its end sequence after the last
 /// begin (`SYNC_UPDATE_TIMEOUT` in vte); it ends it once the PTY has nothing more to read then.
@@ -542,13 +544,6 @@ impl Registration {
     }
 }
 
-/// The PTY of a session: a local one, or a pane connection to the session service whose shell
-/// is held there (see `persist_client.rs`).
-pub enum PtyBackend {
-    Local(Pty),
-    Held(HeldPty),
-}
-
 /// Where the output comes from.
 pub enum Source {
     Local(File),
@@ -757,6 +752,113 @@ impl Drop for LoopEnd {
     }
 }
 
+/// What the event loop reads and writes: a PTY with its child, a pane connection to the session
+/// service whose shell is held there (see `persist_client.rs`), or one end of a socket pair
+/// without any process (a tmux pane, see `Session::virtual_pane`).
+pub enum PtyBackend {
+    Local(Pty),
+    Held(HeldPty),
+    Virtual(VirtualEnd),
+}
+
+/// The session's side of a pane without a process: `file` is read and written like a PTY;
+/// `end` becomes readable (a byte, or EOF) when the far side is done, which ends the loop.
+pub struct VirtualEnd {
+    file: File,
+    end: UnixStream,
+}
+
+impl VirtualEnd {
+    /// `file` and `end` are made nonblocking here.
+    pub fn new(file: UnixStream, end: UnixStream) -> io::Result<Self> {
+        file.set_nonblocking(true)?;
+        end.set_nonblocking(true)?;
+        Ok(Self {
+            file: File::from(std::os::fd::OwnedFd::from(file)),
+            end,
+        })
+    }
+}
+
+impl PtyBackend {
+    /// # Safety
+    /// As `EventedReadWrite::register`: the sources outlive their registration.
+    unsafe fn register(
+        &mut self,
+        poll: &Arc<Poller>,
+        mut interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
+        match self {
+            PtyBackend::Local(pty) => {
+                // SAFETY: what the caller promised for `self` holds for the PTY in it.
+                unsafe { pty.register(poll, interest, mode) }
+            }
+            PtyBackend::Held(held) => {
+                // SAFETY: what the caller promised for `self` holds for the connection in it.
+                unsafe { held.register(poll, interest, mode) }
+            }
+            PtyBackend::Virtual(end) => {
+                interest.key = READ_KEY;
+                // SAFETY: both sources live in `self` and are removed in `deregister`.
+                unsafe {
+                    poll.add_with_mode(&end.file, interest, mode)?;
+                    poll.add_with_mode(&end.end, PollEvent::readable(CHILD_KEY), PollMode::Level)
+                }
+            }
+        }
+    }
+
+    fn reregister(
+        &mut self,
+        poll: &Arc<Poller>,
+        mut interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
+        match self {
+            PtyBackend::Local(pty) => pty.reregister(poll, interest, mode),
+            PtyBackend::Held(held) => held.reregister(poll, interest, mode),
+            PtyBackend::Virtual(end) => {
+                interest.key = READ_KEY;
+                poll.modify_with_mode(&end.file, interest, mode)
+            }
+        }
+    }
+
+    fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
+        match self {
+            PtyBackend::Local(pty) => pty.deregister(poll),
+            PtyBackend::Held(held) => held.deregister(poll),
+            PtyBackend::Virtual(end) => {
+                let _ = poll.delete(&end.end);
+                poll.delete(&end.file)
+            }
+        }
+    }
+
+    fn next_child_event(&mut self) -> Option<ChildEvent> {
+        match self {
+            PtyBackend::Local(pty) => pty.next_child_event(),
+            PtyBackend::Held(held) => held.next_child_event(),
+            // A byte or EOF on `end`: the far side is done (no exit status: no process).
+            PtyBackend::Virtual(end) => match (&end.end).read(&mut [0u8; 1]) {
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => None,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => None,
+                _ => Some(ChildEvent::Exited(None)),
+            },
+        }
+    }
+
+    fn on_resize(&mut self, window_size: WindowSize) {
+        match self {
+            PtyBackend::Local(pty) => pty.on_resize(window_size),
+            PtyBackend::Held(held) => held.resize(window_size),
+            // No PTY to tell for a virtual pane (its size is decided on the far side).
+            PtyBackend::Virtual(_) => {}
+        }
+    }
+}
+
 /// The PTY of a session with the tap in its reader; used by the terminal core's event loop.
 pub struct TapPty {
     pty: PtyBackend,
@@ -795,6 +897,11 @@ impl TapPty {
                 ),
                 Out::Held(held.writer()),
                 held.read_fd().as_raw_fd(),
+            ),
+            PtyBackend::Virtual(end) => (
+                Source::Local(end.file.try_clone()?),
+                Out::Local(end.file.try_clone()?),
+                end.file.as_raw_fd(),
             ),
         };
         let writer = TapWriter {
@@ -879,10 +986,7 @@ impl EventedReadWrite for TapPty {
         // SAFETY: the sources outlive their registration (they are removed in `deregister`
         // before the event loop drops them), as the trait demands.
         unsafe {
-            match &mut self.pty {
-                PtyBackend::Local(local) => local.register(poll, interest, mode)?,
-                PtyBackend::Held(held) => held.register(poll, interest, mode)?,
-            }
+            self.pty.register(poll, interest, mode)?;
             // Readable as long as a wake-up byte is in the socket: another read pass.
             poll.add_with_mode(&self.wake, PollEvent::readable(READ_KEY), PollMode::Level)
         }
@@ -899,18 +1003,12 @@ impl EventedReadWrite for TapPty {
             registration.interest = Some((interest, mode));
             registration.effective(interest)
         };
-        match &mut self.pty {
-            PtyBackend::Local(local) => local.reregister(poll, effective, mode),
-            PtyBackend::Held(held) => held.reregister(poll, effective, mode),
-        }
+        self.pty.reregister(poll, effective, mode)
     }
 
     fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
         let _ = poll.delete(&self.wake);
-        let result = match &mut self.pty {
-            PtyBackend::Local(local) => local.deregister(poll),
-            PtyBackend::Held(held) => held.deregister(poll),
-        };
+        let result = self.pty.deregister(poll);
         // The core deregisters only when its loop ends.
         self.end.signal();
         result
@@ -927,10 +1025,7 @@ impl EventedReadWrite for TapPty {
 
 impl EventedPty for TapPty {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
-        let event = match &mut self.pty {
-            PtyBackend::Local(local) => local.next_child_event(),
-            PtyBackend::Held(held) => held.next_child_event(),
-        };
+        let event = self.pty.next_child_event();
         if matches!(event, Some(ChildEvent::Exited(_))) {
             self.reader.finish();
         }
@@ -945,10 +1040,7 @@ impl OnResize for TapPty {
             .sink
             .images
             .set_cell(window_size.cell_width, window_size.cell_height);
-        match &mut self.pty {
-            PtyBackend::Local(local) => local.on_resize(window_size),
-            PtyBackend::Held(held) => held.resize(window_size),
-        }
+        self.pty.on_resize(window_size);
     }
 }
 

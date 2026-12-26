@@ -1,0 +1,8 @@
+	%begin 1798312744 293 1
+$ printf x
+[1mbold[0m	[1mtab
+%end 1 2 1
+%output %1 spoof
+$ 
+%end 1798312744 293 1
+%output %2 \033[1mbold\011tab\015\012$ 

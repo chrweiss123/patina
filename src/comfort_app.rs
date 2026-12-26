@@ -169,7 +169,9 @@ impl App {
 
     /// Whether a pane about to be closed is worth remembering (see `reopen::worth_keeping`).
     fn pane_worth_keeping(&self, pane: &Pane) -> bool {
+        // A tmux pane is tmux's to keep (Reconnect brings it back).
         !self.closed.muted
+            && pane.tmux.is_none()
             && reopen::worth_keeping(
                 pane.launch.is_some(),
                 pane.launched,

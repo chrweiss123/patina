@@ -259,7 +259,9 @@ impl App {
             .window_keys()
             .into_iter()
             .filter_map(|key| self.win(key))
-            .flat_map(|win| win.tabs.iter().map(Self::held_ids))
+            // As in the snapshot: tmux tabs are tmux's to keep (they never hold a shell here).
+            .flat_map(|win| win.tabs.iter().filter(|tab| tab.tmux.is_none()))
+            .map(Self::held_ids)
             .collect();
         let mut shared: Vec<u64> = self
             .all_panes()
