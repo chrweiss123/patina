@@ -9212,11 +9212,18 @@ impl App {
     /// participating pane, a multi-line text into several panes asks first, and a dangerous
     /// command that a live pane would run asks too (see `paste_with`, `live_warning`). A
     /// plugin's snippet (`plugin`) with a line break always asks first, showing all of it
-    /// (`hold_plugin_snippet`).
+    /// (`hold_plugin_snippet`), also with the input editor on: once confirmed it goes to the
+    /// shell directly, as other plugin text does. Everything else goes into an input editor
+    /// that takes the keys.
     fn snippet_send(&mut self, text: String, enter: bool, plugin: Option<&str>) -> Task<Message> {
         // Whatever the text is made of, control characters other than line breaks and tabs never get through.
         let text = snippets::clean_text(&text);
         if text.is_empty() && !enter {
+            return Task::none();
+        }
+        let source = self.focused().id;
+        if let Some(plugin) = plugin.filter(|_| text.contains('\n')) {
+            self.hold_plugin_snippet(plugin, source, &text, enter);
             return Task::none();
         }
         // Into the input editor that takes the keys; with Enter it is sent from there.
@@ -9224,11 +9231,6 @@ impl App {
             Ok(task) => return task,
             Err(text) => text,
         };
-        let source = self.focused().id;
-        if let Some(plugin) = plugin.filter(|_| text.contains('\n')) {
-            self.hold_plugin_snippet(plugin, source, &text, enter);
-            return Task::none();
-        }
         self.paste_with(source, text, Some(enter))
     }
 
