@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # On every push: test, measure the test coverage, run the stress tests, check formatting and
 # clippy, build, build and check
-# the example plugins, build the plugin documentation, compare the performance with earlier
+# the example plugins, build the handbook and the plugin documentation, compare the performance with earlier
 # releases, create packages and check
 # them on target systems, build the package repositories (dry run) and install from them, and
 # check the dependencies (licences, sources, known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release (its description made from
 # the version's section of CHANGELOG.md by ci/release_notes.py) and update the package
-# repositories, the official plugin repository and the plugin documentation (branch gh-pages).
+# repositories, the official plugin repository and the documentation (branch gh-pages).
 # Every Monday: only the cheap checks, so new advisories show up without a push.
 # By hand with quick=true (work branches): only tests, clippy, dependencies and the fuzz build;
 # extra names heavy groups to run anyway.
@@ -59,7 +59,7 @@ env:
   # Fuzzing only (jobs fuzz-build and fuzz): a dated nightly and a pinned cargo-fuzz.
   FUZZ_TOOLCHAIN: 'nightly-2026-12-15'
   CARGO_FUZZ_VERSION: '0.13.2'
-  # Plugin documentation only (job plugin-docs): a pinned mdBook release binary, verified checksum
+  # Documentation only (job plugin-docs): a pinned mdBook release binary, verified checksum
   # (the same as the asset digest GitHub lists for the release).
   MDBOOK_VERSION: '0.5.4'
   MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
@@ -488,11 +488,15 @@ jobs:
           if-no-files-found: error
 
   plugin-docs:
-    name: Plugin documentation
-    # docs/plugins (mdBook, a pinned release binary with a verified checksum) with the rustdoc of
-    # the plugin SDK in api/, every relative link and #fragment checked (ci/check_links.py), and
-    # the tutorial plugin of the book tested and built against the SDK of this commit. The release
-    # job publishes the artifact at https://chrweiss123.github.io/patina/docs/plugins/.
+    name: Documentation (handbook and plugin book)
+    # Two mdBook books (a pinned release binary with a verified checksum) in one site: the
+    # handbook (docs/, the user documentation) at its root and the plugin documentation
+    # (docs/plugins) below plugins/, with the rustdoc of the plugin SDK in plugins/api/. Every
+    # relative link and #fragment of the site is checked (ci/check_links.py), every page of
+    # docs/ must be in the handbook's SUMMARY.md and README.md (ci/check_book.py), and the
+    # tutorial plugin of the plugin book is tested and built against the SDK of this commit. The
+    # release job publishes the artifact at https://chrweiss123.github.io/patina/docs/. The job
+    # id stays plugin-docs (the release job needs it).
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'docs'))
     runs-on: ubuntu-latest
     steps:
@@ -506,12 +510,26 @@ jobs:
           bash ci/fetch-tool.sh \
             "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
             "$MDBOOK_SHA256" mdbook
-      - name: Build the book
+      - name: Every page is in the handbook (ci/check_book.py)
+        run: python3 -I -B ci/check_book.py docs
+      - name: Build the handbook
         run: |
-          mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/plugin-docs"
+          mdbook build docs --dest-dir "$RUNNER_TEMP/docs"
+          # mdBook copies every file of its source folder that is not Markdown: the plugin
+          # book's sources (built on their own below) and book.toml are no pages.
+          rm -rf "$RUNNER_TEMP/docs/plugins" "$RUNNER_TEMP/docs/book.toml"
+          test -f "$RUNNER_TEMP/docs/index.html"
+          test -f "$RUNNER_TEMP/docs/getting-started.html"
           # An include mdBook could not resolve stays in the page as written.
-          if grep -rl '{{#include' "$RUNNER_TEMP/plugin-docs"; then
-            echo "::error::an {{#include}} of the book was not resolved"
+          if grep -rl '{{#include' "$RUNNER_TEMP/docs"; then
+            echo "::error::an {{#include}} of the handbook was not resolved"
+            exit 1
+          fi
+      - name: Build the plugin book
+        run: |
+          mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/docs/plugins"
+          if grep -rl '{{#include' "$RUNNER_TEMP/docs/plugins"; then
+            echo "::error::an {{#include}} of the plugin book was not resolved"
             exit 1
           fi
       - name: Build the API reference (rustdoc of the plugin SDK)
@@ -520,18 +538,19 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo doc --locked --no-deps -p patina-plugin-sdk
-          cp -R target/doc "$RUNNER_TEMP/plugin-docs/api"
+          cp -R target/doc "$RUNNER_TEMP/docs/plugins/api"
           # rustdoc of one crate has no index.html at its root (its help and settings pages link
           # there): one that leads to the crate.
           printf '%s\n' '<!DOCTYPE html>' '<meta charset="utf-8">' \
             '<meta http-equiv="refresh" content="0; url=patina_plugin_sdk/index.html">' \
             '<title>patina_plugin_sdk</title>' \
             '<a href="patina_plugin_sdk/index.html">patina_plugin_sdk</a>' \
-            > "$RUNNER_TEMP/plugin-docs/api/index.html"
+            > "$RUNNER_TEMP/docs/plugins/api/index.html"
       - name: Check the links
         run: |
-          python3 -I -B ci/check_links.py "$RUNNER_TEMP/plugin-docs" \
-            --site-url /patina/docs/plugins/ --no-fragments 'api/*' --no-fragments print.html
+          python3 -I -B ci/check_links.py "$RUNNER_TEMP/docs" --site-url /patina/docs/ \
+            --no-fragments 'plugins/api/*' --no-fragments print.html \
+            --no-fragments plugins/print.html
       - name: Test and build the tutorial plugin (with the SDK of this commit)
         env:
           RUSTFLAGS: -D warnings
@@ -547,8 +566,8 @@ jobs:
           ls -la target/wasm32-unknown-unknown/release/hello_plugin.wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: plugin-docs
-          path: ${{ runner.temp }}/plugin-docs
+          name: docs
+          path: ${{ runner.temp }}/docs
           if-no-files-found: error
 
   perf:
@@ -1204,14 +1223,14 @@ jobs:
           umask 022
           sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
             "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/minisign.pub "$keys/pass"
-      - name: The plugin documentation
-        # The book and the SDK's API reference of the job plugin-docs, published with the package
-        # repositories below at https://chrweiss123.github.io/patina/docs/plugins/ (plain
-        # versions only).
+      - name: The documentation
+        # The handbook, the plugin book and the SDK's API reference of the job plugin-docs,
+        # published with the package repositories below at
+        # https://chrweiss123.github.io/patina/docs/ (plain versions only).
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: plugin-docs
-          path: ${{ runner.temp }}/site-extra/docs/plugins
+          name: docs
+          path: ${{ runner.temp }}/site-extra/docs
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1323,6 +1342,19 @@ jobs:
             sleep 30
           done
           echo "::warning::$url does not list $version after 10 minutes: check the Pages build."
+      - name: Check that the Pages site serves the handbook
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          url="https://chrweiss123.github.io/patina/docs/"
+          for attempt in $(seq 1 20); do
+            if curl -fsSI "$url" >/dev/null 2>&1; then
+              echo "The Pages site serves the handbook (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url does not answer after 10 minutes: check the Pages build."
       - name: Check that the Pages site serves the official plugin repository
         if: steps.repos.outputs.pushed != ''
         continue-on-error: true

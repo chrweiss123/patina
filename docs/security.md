@@ -86,4 +86,4 @@
   passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
   installed and logged in, with a time limit.
 
-To report a vulnerability, see [`SECURITY.md`](../SECURITY.md).
+To report a vulnerability, see [`SECURITY.md`](https://github.com/chrweiss123/patina/blob/main/SECURITY.md).
