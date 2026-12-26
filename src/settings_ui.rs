@@ -1745,11 +1745,13 @@ mod tests {
 
     #[test]
     fn keys_page_keeps_shortcuts_of_unknown_actions() {
-        let mut current = Settings::default();
-        current.keys = [("foo", "ctrl+alt+f"), ("copy", "ctrl+alt+x")]
-            .into_iter()
-            .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
-            .collect();
+        let current = Settings {
+            keys: [("foo", "ctrl+alt+f"), ("copy", "ctrl+alt+x")]
+                .into_iter()
+                .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+                .collect(),
+            ..Settings::default()
+        };
         let (keymap, _) = Keymap::from_overrides(&current.keys);
         let foo_only = [("foo".to_owned(), "ctrl+alt+f".to_owned())]
             .into_iter()
