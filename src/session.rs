@@ -1314,9 +1314,10 @@ pub fn clear_startup_env() {
 
 /// Most panes of all windows together.
 pub const MAX_PANES: usize = 256;
-/// File descriptors one pane holds (the PTY and its second handle, the event loop's poller and
-/// wake-up, the child's pipe), checked in the stress scenario `pane_limit`, plus one.
-pub const FDS_PER_PANE: u64 = 7;
+/// File descriptors one pane holds (13 measured in the stress scenario `pane_limit`, which also
+/// checks this bound and lists their kinds in its report: the PTY, the event loop's poller,
+/// wake-up and timer, the child signal socket pair, ...), plus one.
+pub const FDS_PER_PANE: u64 = 14;
 /// File descriptors kept free for everything else (fonts, the log, plugins, recordings,
 /// sockets, scrollback views).
 pub const FD_RESERVE: u64 = 256;
@@ -2720,7 +2721,8 @@ mod foreground_tests {
     #[test]
     fn the_pane_limit_follows_the_open_file_limit() {
         // The usual desktop limit of 1024: (1024 - 256) / 7 panes.
-        assert_eq!(pane_limit(1024), 109);
+        assert_eq!(pane_limit(1024), 54);
+        assert_eq!(pane_limit(512), 18);
         assert_eq!(pane_limit(65_536), MAX_PANES);
         assert_eq!(pane_limit(u64::MAX), MAX_PANES);
         assert_eq!(pane_limit(0), 16);

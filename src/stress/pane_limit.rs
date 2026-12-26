@@ -64,9 +64,46 @@ pub(crate) fn round(h: &mut Harness, _: usize) -> Result<(), String> {
     h.idle(Duration::from_millis(200))
 }
 
+/// How many open descriptors of this process point at each kind of target ("socket",
+/// "anon_inode:[eventfd]", "/dev/ptmx", "pipe", a path with its digits dropped).
+fn fd_kinds() -> std::collections::BTreeMap<String, u64> {
+    let mut kinds = std::collections::BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return kinds;
+    };
+    for entry in entries.flatten() {
+        let Ok(target) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        let target = target.to_string_lossy();
+        let kind = match target.split_once(":[") {
+            Some((kind, _)) if kind != "anon_inode" => kind.to_owned(),
+            _ => target.chars().filter(|c| !c.is_ascii_digit()).collect(),
+        };
+        *kinds.entry(kind).or_insert(0) += 1;
+    }
+    kinds
+}
+
+/// The kinds that gained descriptors from `before` to `after`, with the number gained.
+fn new_kinds(
+    before: &std::collections::BTreeMap<String, u64>,
+    after: &std::collections::BTreeMap<String, u64>,
+) -> serde_json::Value {
+    let mut gained = serde_json::Map::new();
+    for (kind, count) in after {
+        let old = before.get(kind).copied().unwrap_or(0);
+        if *count > old {
+            gained.insert(kind.clone(), (count - old).into());
+        }
+    }
+    gained.into()
+}
+
 fn fill_up(h: &mut Harness, soft: u64) -> Result<(), String> {
     let limit = session::pane_limit(soft);
     let before = Mem::sample().fds;
+    let kinds_before = fd_kinds();
     let first = h.panes().len();
     for _ in 0..limit + 4 {
         let count = h.panes().len();
@@ -112,6 +149,7 @@ fn fill_up(h: &mut Harness, soft: u64) -> Result<(), String> {
         }
     }
     let after = Mem::sample().fds;
+    h.note("new_fd_kinds", new_kinds(&kinds_before, &fd_kinds()));
     let opened = (count - first).max(1) as u64;
     let per_pane = after.saturating_sub(before) as f64 / opened as f64;
     h.note("fds_per_pane", ((per_pane * 100.0).round() / 100.0).into());

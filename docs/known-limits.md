@@ -86,8 +86,8 @@ also described where the feature is.
   dropping the file); the answer of a plugin command is dropped when its pane
   closed meanwhile.
 * **Panes and windows**: at most 16 windows and 256 panes in all; fewer panes
-  with a low limit of open files (`ulimit -n`): about (limit − 256) / 7, so
-  about 109 with the usual 1024. Patina never raises the limit (the shells
+  with a low limit of open files (`ulimit -n`): about (limit − 256) / 14, so
+  about 54 with the usual 1024. Patina never raises the limit (the shells
   would inherit it). A pane beyond the limit is refused with a notice; a group
   or session with more hosts opens as far as it fits.
 * **Memory per pane** grows with the scrollback: about lines × columns × 24
