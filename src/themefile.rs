@@ -120,6 +120,8 @@ pub enum Kind {
     UnknownBase,
     LowContrast(Vec<&'static str>),
     TooManyChanges,
+    /// The file is from a newer Patina (its format version).
+    Newer(i64),
 }
 
 impl Kind {
@@ -144,6 +146,7 @@ impl Kind {
             Kind::UnknownBase => "unknown_base",
             Kind::LowContrast(_) => "low_contrast",
             Kind::TooManyChanges => "too_many_changes",
+            Kind::Newer(_) => "newer",
         }
     }
 
@@ -186,6 +189,10 @@ impl Kind {
             Kind::TooManyChanges => {
                 tr("changed too often in this session; restart Patina to load it").to_owned()
             }
+            Kind::Newer(version) => fill(
+                tr("is from a newer Patina (format {version})"),
+                &[("version", &version.to_string())],
+            ),
         }
     }
 }
@@ -407,6 +414,21 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
                         "name" => raw.name = Some(value),
                         "light" => raw.light = Some(value),
                         "extends" => raw.extends = Some(value),
+                        // The optional format version (see formats.rs); a newer file is still read.
+                        "version" => match value {
+                            Value::Int(number) => {
+                                match crate::formats::check(crate::formats::Kind::Theme, number) {
+                                    crate::formats::Check::Ok(_) => {}
+                                    crate::formats::Check::Newer(number) => {
+                                        problems.push(Kind::Newer(number));
+                                    }
+                                    crate::formats::Check::Invalid => {
+                                        problems.push(Kind::WrongType(shown(&key)));
+                                    }
+                                }
+                            }
+                            _ => problems.push(Kind::WrongType(shown(&key))),
+                        },
                         _ => problems.push(Kind::UnknownKey(shown(&key))),
                     },
                     Section::Colors => raw.colors.push((key, value)),
@@ -1467,6 +1489,7 @@ mod tests {
             Kind::UnknownBase,
             Kind::LowContrast(vec!["text on pane", "terminal colours"]),
             Kind::TooManyChanges,
+            Kind::Newer(4),
         ];
         let english: Vec<String> = kinds.iter().map(Kind::reason).collect();
         set_language(Lang::De);

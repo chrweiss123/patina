@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cleantext::same_name;
 use crate::config::{self, Line, OnStart, Value};
+use crate::formats::{self, Kind as Format};
 use crate::hosts::Connect;
 use crate::i18n::{count_text, fill, tr};
 use crate::session_state::{
@@ -825,6 +826,7 @@ impl Parsed {
             ),
             over_limit: tr("There are more than {count} layouts; the rest is ignored."),
             max: MAX_LAYOUTS,
+            kind: Format::Layouts,
         };
         self.report.notices(&texts, Fault::reason)
     }
@@ -873,6 +875,10 @@ pub fn parse(text: &str) -> Parsed {
             Some(Line::Pair(key, value)) => {
                 let known = match (place, raw.as_mut()) {
                     (Place::Skip, _) => continue,
+                    (Place::Outside, None) if key == "version" => {
+                        parsed.report.version(Format::Layouts, &value);
+                        true
+                    }
                     (Place::Layout, Some(layout)) => layout_pair(layout, key, value),
                     (Place::Tab, Some(layout)) => match layout.tabs.last_mut() {
                         Some(tab) => tab_pair(tab, key, value),
@@ -1186,8 +1192,7 @@ pub fn serialize(layouts: &Layouts) -> String {
 /// left out, so that a file Patina wrote is always one Patina reads back).
 pub fn serialize_capped(layouts: &Layouts) -> (String, usize) {
     let mut omitted = 0;
-    let mut out = HEADER.join("\n");
-    out.push('\n');
+    let mut out = formats::header_with_version(&(HEADER.join("\n") + "\n"), Format::Layouts);
     for layout in layouts.list.iter().take(MAX_LAYOUTS) {
         let entry = entry_text(layout);
         if out.len() as u64 + entry.len() as u64 > MAX_FILE_BYTES {
@@ -1358,6 +1363,7 @@ pub fn save(
     let (text, omitted) = serialize_capped(layouts);
     let saved = config::save_protected(
         path,
+        Format::Layouts,
         backups,
         MAX_FILE_BYTES,
         |old| {
@@ -1835,7 +1841,8 @@ mod tests {
 
     #[test]
     fn unknown_sections_keys_and_misplaced_entries_are_counted() {
-        let text = "version = 1\n[[layout.tab]]\nname = \"orphan\"\n[[layout]]\nname = \"a\"\ncolor = \"x\"\n\
+        // The version line is no unknown key, a stray key before the first entry is.
+        let text = "version = 1\nstray = 1\n[[layout.tab]]\nname = \"orphan\"\n[[layout]]\nname = \"a\"\ncolor = \"x\"\n\
                     name = \"again\"\n[[layout.tab.pane]]\n[[layout.tab]]\nextra = 1\n[[layout.tab.pane]]\nshell = \"/bin/sh\"\n\
                     nonsense\n[other]\nx = 1\n[[layout.tab]]\n[[snippet]]\nname = \"s\"\n[[layout]]\nname = \"b\"\n[[layout.tab]]\n\
                     split = \"\"\"\n";

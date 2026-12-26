@@ -328,8 +328,9 @@ pub fn version_of(kind: Kind, text: &str) -> Option<i64> {
 }
 
 /// The version to migrate from when Patina rewrites a `kind` file holding `text`: `Some(old)`
-/// when the file is older than the current format and its kind is backed up before a format
-/// change; `None` for a current, newer or unusable version (the readers count those).
+/// when the file has an older format of its kind (from the unmarked one up) and its kind is
+/// backed up before a format change; `None` for a current, newer or unusable version (the
+/// readers count those).
 pub fn needs_migration(kind: Kind, text: &str) -> Option<u32> {
     let spec = spec(kind);
     if !spec.backup {
@@ -337,7 +338,7 @@ pub fn needs_migration(kind: Kind, text: &str) -> Option<u32> {
     }
     let version = version_of(kind, text)?;
     let old = u32::try_from(version).ok()?;
-    (old < spec.current).then_some(old)
+    (spec.unmarked..spec.current).contains(&old).then_some(old)
 }
 
 /// The most migration backups of one file and format (`.format-<old>.bak`, `-2` … `-9`).
@@ -546,6 +547,7 @@ mod tests {
         assert_eq!(needs_migration(Kind::Hosts, "version = \"x\"\n"), None);
         // config.toml without the line is format 1; caches are never backed up.
         assert_eq!(needs_migration(Kind::Config, "[general]\n"), None);
+        assert_eq!(needs_migration(Kind::Config, "version = 0\n"), None);
         assert_eq!(needs_migration(Kind::RepoState, "blocked = 1\n"), None);
         assert_eq!(needs_migration(Kind::BroadcastSelections, "{}"), None);
     }
@@ -638,6 +640,173 @@ mod tests {
             "plugin-settings/<plugin>.toml: format 0 → 1, backup written"
         );
         crate::i18n::tests::assert_translated(include_str!("formats.rs"));
+    }
+
+    /// Saves `old` (the whole file) through the real `save` of its kind and reads the result.
+    fn save_side_file(kind: Kind, path: &Path, old: &str) -> (Option<String>, String) {
+        let mut backups = config::Backups::default();
+        let notice = match kind {
+            Kind::Snippets => {
+                let parsed = crate::snippets::parse(old);
+                let saved = crate::snippets::save(path, &parsed.snippets, &mut backups).unwrap();
+                saved.notice(config::SavedFile::Snippets)
+            }
+            Kind::Layouts => {
+                let parsed = crate::layouts::parse(old);
+                let (saved, _) = crate::layouts::save(path, &parsed.layouts, &mut backups).unwrap();
+                saved.notice(config::SavedFile::Layouts)
+            }
+            Kind::Rules => {
+                let parsed = crate::rules::file::parse(old);
+                let saved = crate::rules::file::save(path, &parsed.rules, &mut backups).unwrap();
+                saved.notice(config::SavedFile::Rules)
+            }
+            Kind::Tunnels => {
+                let parsed = crate::tunnels::file::parse(old);
+                let saved = crate::tunnels::file::save(path, &parsed.set, &mut backups).unwrap();
+                saved.notice(config::SavedFile::Tunnels)
+            }
+            Kind::Hosts => {
+                let file = crate::hosts::lists::parse_file(old).unwrap();
+                crate::hosts::lists::save(path, &crate::hosts::lists::kept(file)).unwrap()
+            }
+            other => panic!("{other:?}"),
+        };
+        (notice, fs::read_to_string(path).unwrap())
+    }
+
+    /// One small file of each side file kind as 0.13 wrote it (no version line).
+    const UNMARKED: [(Kind, &str); 5] = [
+        (
+            Kind::Hosts,
+            "# Patina host lists. Written by Patina; comments are not kept.\n\n[[list]]\n\
+             name = \"DNS\"\nuser = \"root\"\nhosts = [\n    \"dns1\",\n]\n",
+        ),
+        (
+            Kind::Snippets,
+            "[[snippet]]\nname = \"Disk\"\ntext = \"df -h {{dir}}\"\nenter = false\n",
+        ),
+        (
+            Kind::Layouts,
+            "[[layout]]\nname = \"Work\"\n[[layout.tab]]\nsplit = \"pane\"\n[[layout.tab.pane]]\n\
+             cwd = \"/srv\"\n",
+        ),
+        (
+            Kind::Rules,
+            "[automatic]\nenabled = false\nallow = []\n\n[[rule]]\nname = \"Disk\"\nenabled = true\n\
+             trigger = \"output\"\npattern = \"full\"\naction = \"notice\"\nmessage = \"m\"\n",
+        ),
+        (
+            Kind::Tunnels,
+            "[[tunnel]]\nname = \"db\"\nkind = \"local\"\nhost = \"h\"\nlisten = 5432\n\
+             target = \"db\"\ntarget_port = 5432\n",
+        ),
+    ];
+
+    #[test]
+    fn unmarked_side_files_migrate_once_with_a_backup() {
+        for (kind, old) in UNMARKED {
+            let temp = TempDir::new();
+            let path = temp.0.join(spec(kind).file);
+            fs::write(&path, old).unwrap();
+            assert_eq!(needs_migration(kind, old), Some(0), "{kind:?}");
+            let (notice, text) = save_side_file(kind, &path, old);
+            let backup = migration_backup_path(&path, 0, 1);
+            assert_eq!(fs::read_to_string(&backup).unwrap(), old, "{kind:?}");
+            assert_eq!(mode(&backup), 0o600, "{kind:?}");
+            assert_eq!(
+                notice,
+                Some(migrated_notice(kind, &backup)),
+                "{kind:?}: one notice"
+            );
+            // The new file starts with the header and the version line and holds the same.
+            assert_eq!(toml_version(kind, &text), Some(1), "{kind:?}: {text}");
+            assert!(text.starts_with('#'), "{kind:?}: {text}");
+            assert!(text.contains("\nversion = 1\n"), "{kind:?}: {text}");
+            assert_eq!(needs_migration(kind, &text), None, "{kind:?}");
+            // The second save writes no second backup and says nothing.
+            let (notice, again) = save_side_file(kind, &path, &text);
+            assert_eq!(notice, None, "{kind:?}");
+            assert_eq!(again, text, "{kind:?}");
+            assert!(!migration_backup_path(&path, 0, 2).exists(), "{kind:?}");
+            assert!(!config::backup_path(&path).exists(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn newer_side_files_are_reported_and_backed_up() {
+        for (kind, old) in UNMARKED {
+            let newer = format!("version = 2\n{old}");
+            let notices = match kind {
+                Kind::Snippets => crate::snippets::parse(&newer).notices(),
+                Kind::Layouts => crate::layouts::parse(&newer).notices(),
+                Kind::Rules => crate::rules::file::parse(&newer).notices(),
+                Kind::Tunnels => crate::tunnels::file::parse(&newer).notices(),
+                // The host lists have no notices when they are read: only the backup below.
+                _ => vec![newer_notice(kind, 2)],
+            };
+            assert_eq!(notices, [newer_notice(kind, 2)], "{kind:?}");
+            assert_eq!(needs_migration(kind, &newer), None, "{kind:?}");
+            let temp = TempDir::new();
+            let path = temp.0.join(spec(kind).file);
+            fs::write(&path, &newer).unwrap();
+            let (notice, text) = save_side_file(kind, &path, &newer);
+            let backup = config::backup_path(&path);
+            assert_eq!(fs::read_to_string(&backup).unwrap(), newer, "{kind:?}");
+            assert!(
+                notice.is_some_and(|notice| notice.contains(&backup.display().to_string())),
+                "{kind:?}"
+            );
+            assert_eq!(toml_version(kind, &text), Some(1), "{kind:?}");
+            assert!(!migration_backup_path(&path, 0, 1).exists(), "{kind:?}");
+        }
+        // A version that is none, or a second version line, counts as an unknown key.
+        for text in [
+            "version = 0\n",
+            "version = \"1\"\n",
+            "version = 1\nversion = 1\n",
+        ] {
+            assert!(crate::snippets::parse(text).lossy(), "{text:?}");
+            assert!(crate::rules::file::parse(text).lossy(), "{text:?}");
+            assert!(crate::tunnels::file::parse(text).lossy(), "{text:?}");
+            assert!(crate::layouts::parse(text).lossy(), "{text:?}");
+        }
+        assert!(!crate::snippets::parse("version = 1\n").lossy());
+        // A version line inside an entry is not the file's.
+        let inside = "[[snippet]]\nname = \"a\"\ntext = \"b\"\nversion = 1\n";
+        assert!(crate::snippets::parse(inside).lossy());
+        assert_eq!(needs_migration(Kind::Snippets, inside), Some(0));
+    }
+
+    #[test]
+    fn colour_schemes_may_have_a_version() {
+        let parsed = crate::themefile::parse("v", "name = \"V\"\nversion = 1\n");
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+        let parsed = crate::themefile::parse("v", "name = \"V\"\nversion = 3\n");
+        assert_eq!(parsed.problems, [crate::themefile::Kind::Newer(3)]);
+        assert!(parsed.def.is_some(), "a newer file is still used");
+        for bad in ["version = 0", "version = \"1\""] {
+            let parsed = crate::themefile::parse("v", &format!("name = \"V\"\n{bad}\n"));
+            assert_eq!(
+                parsed.problems,
+                [crate::themefile::Kind::WrongType("version".into())],
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_files_never_migrate() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        for old in ["", "[general]\nlanguage = \"de\"\n", "version = 0\n"] {
+            fs::write(&path, old).unwrap();
+            let settings = config::parse(old).settings;
+            let saved = config::save(&path, &settings, &mut config::Backups::default()).unwrap();
+            assert_eq!(saved, config::Saved::Written, "{old:?}");
+        }
+        assert!(!migration_backup_path(&path, 0, 1).exists());
+        assert!(!migration_backup_path(&path, 1, 1).exists());
     }
 
     #[test]

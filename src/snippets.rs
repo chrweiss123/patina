@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cleantext::same_name;
 use crate::config::{self, Line, Value};
+use crate::formats::{self, Kind as Format};
 use crate::i18n::{fill, tr};
 
 /// Most snippets kept from the file.
@@ -502,6 +503,7 @@ impl Parsed {
             ),
             over_limit: tr("There are more than {count} snippets; the rest is ignored."),
             max: MAX_SNIPPETS,
+            kind: Format::Snippets,
         };
         self.report.notices(&texts, Fault::reason)
     }
@@ -569,7 +571,11 @@ pub fn parse(text: &str) -> Parsed {
             }
             Some(Line::Pair(key, value)) => {
                 let Some(entry) = raw.as_mut().filter(|_| !skipping) else {
-                    if !skipping {
+                    if skipping {
+                        // The content of an unknown section.
+                    } else if key == "version" {
+                        parsed.report.version(Format::Snippets, &value);
+                    } else {
                         // A setting outside any entry.
                         parsed.report.unknown += 1;
                     }
@@ -689,11 +695,12 @@ pub fn serialize(snippets: &Snippets) -> String {
 /// file Patina wrote is always one Patina reads back; with the limits of a snippet this needs many large ones).
 pub fn serialize_capped(snippets: &Snippets) -> (String, usize) {
     let mut omitted = 0;
-    let mut out = String::from(
+    let mut out = formats::header_with_version(
         "# Patina snippets. Plain text: do not store secrets here.\n\
          # Insert them from the command palette (Ctrl+Shift+P) or the context menu.\n\
          # {{name}} in a text asks for a value before the snippet is inserted.\n\
          # hosts/host_lists/profiles/local limit where a snippet is offered.\n",
+        Format::Snippets,
     );
     for snippet in snippets.list.iter().take(MAX_SNIPPETS) {
         let mut entry = String::from("\n[[snippet]]\n");
@@ -803,6 +810,7 @@ pub fn save(
 ) -> Result<config::Saved, config::SaveError> {
     config::save_protected(
         path,
+        Format::Snippets,
         backups,
         MAX_FILE_BYTES,
         |text| parse(text).lossy(),
