@@ -52,7 +52,8 @@ with `[ssh] connection_sharing = false` (see [System policy](policy.md)).
 - **Disconnect shared connection** (context menu and command palette) ends
   the connection and with it every pane that uses it. When other panes still
   run over it, Patina asks first. The menu entry can be hidden like the
-  others.
+  others. An alias and the host name it stands for can end up on the same
+  connection; their panes then end together (Reconnect starts them again).
 - **Reconnect** after a network warning first stops the shared connection, so
   the pane logs in anew instead of waiting on a dead connection.
 
