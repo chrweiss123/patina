@@ -142,7 +142,10 @@ target_port = 5432
 ```
 
 At most 64 tunnels are read. A tunnel with a problem or an unknown key is
-kept as it is, but cannot start.
+kept as it is, but cannot start. A value that cannot be used (a port out of
+range, a wrong kind, a key given twice) is replaced when you type that field
+or choose the kind on the settings page; an unknown key stays until you
+remove it from the file.
 
 ## System policy
 
