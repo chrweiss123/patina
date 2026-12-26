@@ -376,10 +376,10 @@ impl Link {
 
         let tail: Arc<Mutex<Vec<u8>>> = Arc::default();
         let errors = {
-            let tail = tail.clone();
+            let kept = tail.clone();
             let thread = thread::Builder::new()
                 .name("tmux-stderr".into())
-                .spawn(move || keep_tail(stderr, &tail))?;
+                .spawn(move || keep_tail(stderr, &kept))?;
             ErrorTail { thread, tail }
         };
 
