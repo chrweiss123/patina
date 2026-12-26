@@ -4,6 +4,11 @@
 //! redacted as ticked, with a preview) to the clipboard or a file. The work runs in the
 //! background (see `evidence_app.rs`); this is the card's state and view. The files are only
 //! read, never changed.
+//!
+//! The export view shows only texts of the export's own rendering: the preview, the commands
+//! to choose and the log's name are redacted as ticked, by the same redaction as the export,
+//! and the placeholders are marked. "Show original briefly" shows the texts without redaction
+//! only while it is held; it never changes what is copied or saved.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -12,10 +17,13 @@ use std::sync::Arc;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, text, text_input, Id};
+use iced::widget::{
+    button as iced_button, column, container, mouse_area, responsive, rich_text, row, scrollable,
+    span, text, text_input, Id,
+};
 use iced::{Element, Length, Task};
 
-use crate::evidence::export::{self, Format, Rendered};
+use crate::evidence::export::{self, Format, Marked, Rendered};
 use crate::evidence::format::{self, LogKind, Millis, Part};
 use crate::evidence::redact::Category;
 use crate::evidence::store::{self, Found, Summary};
@@ -84,6 +92,8 @@ pub enum Msg {
     Part(usize, bool),
     Copy,
     Save,
+    /// "Show original briefly" held (true) or let go (false).
+    Reveal(bool),
 }
 
 /// The logs of the folder as far as they are known.
@@ -117,12 +127,32 @@ pub struct ExportView {
     /// Set to stop the running rendering (a newer one replaced it, or the view closed).
     pub cancel: Arc<AtomicBool>,
     pub preview_id: Id,
+    /// The newest rendering with the log's name as shown: its commands and name stay in the
+    /// list while the next one runs, as long as it hides at least what is ticked now.
+    pub shown: Option<Shown>,
+    /// "Show original briefly" is held (never saved; off when the view opens).
+    pub reveal: bool,
+    /// The export without redaction, while `reveal` (only shown, never copied or saved).
+    pub original: Option<Arc<Rendered>>,
+    /// Counts the renderings of the original; only the newest one's result is taken.
+    pub original_generation: u64,
+    /// Set to stop the running rendering of the original.
+    pub original_cancel: Arc<AtomicBool>,
+}
+
+/// A rendering of the export, with the categories it redacted and the log's name as shown.
+#[derive(Debug)]
+pub struct Shown {
+    pub redact: BTreeSet<Category>,
+    pub name: String,
+    pub rendered: Arc<Rendered>,
 }
 
 impl Drop for ExportView {
     fn drop(&mut self) {
         // A rendering still running for a closed view stops.
         self.cancel.store(true, Ordering::Relaxed);
+        self.original_cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -145,7 +175,77 @@ impl ExportView {
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             preview_id: Id::unique(),
+            shown: None,
+            reveal: false,
+            original: None,
+            original_generation: 0,
+            original_cancel: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// "Show original briefly" starts: the number and stop flag of the original's rendering.
+    pub fn start_reveal(&mut self) -> (u64, Arc<AtomicBool>) {
+        self.original_cancel.store(true, Ordering::Relaxed);
+        self.original_cancel = Arc::new(AtomicBool::new(false));
+        self.original_generation += 1;
+        self.reveal = true;
+        self.original = None;
+        (self.original_generation, Arc::clone(&self.original_cancel))
+    }
+
+    /// "Show original briefly" ends: the original is dropped (a rendering of it stops).
+    pub fn end_reveal(&mut self) {
+        if self.reveal {
+            self.original_cancel.store(true, Ordering::Relaxed);
+            self.original_generation += 1;
+        }
+        self.reveal = false;
+        self.original = None;
+    }
+
+    /// The original while it is shown.
+    fn original_shown(&self) -> Option<&Rendered> {
+        self.original.as_deref().filter(|_| self.reveal)
+    }
+
+    /// The rendering whose commands and name may be shown: one that hides at least what is
+    /// ticked now (`None` while the one for a newly ticked category runs).
+    fn shown(&self) -> Option<&Shown> {
+        self.shown
+            .as_ref()
+            .filter(|shown| self.redact.is_subset(&shown.redact))
+    }
+
+    /// The command of part `index` as the list shows it: as in the export (or the original
+    /// while it is shown); `None` while it is not known yet.
+    pub fn command_shown(&self, index: usize) -> Option<Marked> {
+        let raw = || match self.parts.get(index) {
+            Some(Part::Block { command, .. }) => Marked {
+                text: crate::cleantext::one_line_max(command, export::COMMAND_CHARS),
+                marks: Vec::new(),
+            },
+            _ => Marked::default(),
+        };
+        if let Some(original) = self.original_shown() {
+            return original.commands.get(index).map(|command| Marked {
+                text: command.text.clone(),
+                marks: Vec::new(),
+            });
+        }
+        if self.redact.is_empty() {
+            // Nothing to redact: the command as it is.
+            return Some(raw());
+        }
+        self.shown()
+            .and_then(|shown| shown.rendered.commands.get(index).cloned())
+    }
+
+    /// The log's name as the title shows it (see `command_shown`).
+    pub fn name_shown(&self) -> Option<&str> {
+        if self.redact.is_empty() || self.original_shown().is_some() {
+            return Some(&self.name);
+        }
+        self.shown().map(|shown| shown.name.as_str())
     }
 
     /// A new rendering replaces the running one: that one stops, and its result is not taken.
@@ -633,29 +733,96 @@ fn redacted_text(rendered: &Rendered) -> String {
 }
 
 /// The label of a part in the chooser: `10:00:01Z  ls -la · exit 0`, or the output between
-/// commands with its number of lines.
-fn part_label(part: &Part, kind: LogKind) -> String {
+/// commands with its number of lines. `command` is the command as shown (see
+/// `ExportView::command_shown`; `None`: not known yet, an ellipsis stands for it).
+fn part_label(part: &Part, kind: LogKind, command: Option<&Marked>) -> Marked {
     match part {
-        Part::Block {
-            at, command, exit, ..
-        } => {
+        Part::Block { at, exit, .. } => {
             let mut label = String::new();
             if kind == LogKind::Evidence {
                 label += &format::stamp(*at)[11..19];
                 label += "Z  ";
             }
-            label += &crate::cleantext::one_line_max(command, 80);
+            let start = label.len();
+            let marks = match command {
+                Some(command) => {
+                    label += &command.text;
+                    command
+                        .marks
+                        .iter()
+                        .map(|mark| start + mark.start..start + mark.end)
+                        .collect()
+                }
+                None => {
+                    label += "…";
+                    Vec::new()
+                }
+            };
             if let Some(code) = exit {
                 label += " · ";
                 label += &fill(tr("exit {code}"), &[("code", &code.to_string())]);
             }
-            label
+            Marked { text: label, marks }
         }
-        Part::Loose { lines, .. } => fill(
-            tr("Output without command marks ({count} lines)"),
-            &[("count", &lines.to_string())],
-        ),
+        Part::Loose { lines, .. } => Marked {
+            text: fill(
+                tr("Output without command marks ({count} lines)"),
+                &[("count", &lines.to_string())],
+            ),
+            marks: Vec::new(),
+        },
     }
+}
+
+/// The spans of `marked`: the text in `color`, its placeholders marked in the redaction
+/// colour.
+fn marked_spans<'a>(marked: &Marked, color: iced::Color) -> Vec<iced::widget::text::Span<'a>> {
+    let t = theme::tokens();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for mark in &marked.marks {
+        let Some(placeholder) = marked.text.get(mark.clone()) else {
+            continue;
+        };
+        if mark.start < at {
+            continue;
+        }
+        if at < mark.start {
+            spans.push(span(marked.text[at..mark.start].to_owned()).color(color));
+        }
+        spans.push(
+            span(placeholder.to_owned())
+                .color(t.copper_text)
+                .background(t.copper_soft),
+        );
+        at = mark.end;
+    }
+    if at < marked.text.len() {
+        spans.push(span(marked.text[at..].to_owned()).color(color));
+    }
+    spans
+}
+
+/// One part to choose: its switch and its label (placeholders marked); a click on the
+/// label toggles it too.
+fn part_switch<'a>(on: bool, label: &Marked, index: usize) -> Element<'a, Msg> {
+    let t = theme::tokens();
+    let toggle = Msg::Part(index, !on);
+    let label =
+        rich_text::<(), Msg, iced::Theme, iced::Renderer>(marked_spans(label, t.text_secondary))
+            .size(dim::font_ui())
+            // A long token without spaces (the original, while it is shown) breaks too.
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+    focus::control(
+        row![
+            overlay::switch_bare(on, move |on| Msg::Part(index, on)),
+            mouse_area(label).on_press(toggle.clone())
+        ]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center),
+        Spec::press(Some(toggle)),
+        dim::scaled(10.0),
+    )
 }
 
 fn parts_view(view: &ExportView, kind: LogKind) -> Element<'_, Msg> {
@@ -679,9 +846,12 @@ fn parts_view(view: &ExportView, kind: LogKind) -> Element<'_, Msg> {
         ));
         for (index, part) in view.parts.iter().enumerate() {
             let on = view.is_chosen(index);
-            parts = parts.push(switch(on, part_label(part, kind), move |on| {
-                Msg::Part(index, on)
-            }));
+            let command = view.command_shown(index);
+            parts = parts.push(part_switch(
+                on,
+                &part_label(part, kind, command.as_ref()),
+                index,
+            ));
         }
     }
     scrollable(
@@ -702,11 +872,52 @@ fn format_row_height() -> f32 {
     dim::scaled(30.0)
 }
 
+/// "Show original briefly": shows the texts without redaction only while it is held (mouse:
+/// pressed, until let go or left; keys: Space or Enter, until let go or the next key).
+fn reveal_control<'a>(held: bool) -> Element<'a, Msg> {
+    let status = if held {
+        iced_button::Status::Pressed
+    } else {
+        iced_button::Status::Active
+    };
+    let look = theme::button_style_with_radius(ButtonKind::Secondary, dim::radius_button());
+    let face = container(
+        text(tr("Show original briefly"))
+            .size(dim::font_ui())
+            .font(fonts::UI_MEDIUM),
+    )
+    .padding([0.0, dim::space_l()])
+    .center_y(Length::Fixed(dim::scaled(30.0)))
+    .style(move |theme| {
+        let style = look(theme, status);
+        container::Style {
+            background: style.background,
+            text_color: Some(style.text_color),
+            border: style.border,
+            shadow: style.shadow,
+            ..container::Style::default()
+        }
+    });
+    let area = mouse_area(face)
+        .on_press(Msg::Reveal(true))
+        .on_release(Msg::Reveal(false))
+        .on_exit(Msg::Reveal(false))
+        .interaction(iced::mouse::Interaction::Pointer);
+    focus::control(
+        area,
+        Spec::press(Some(Msg::Reveal(true))),
+        dim::radius_button(),
+    )
+}
+
 fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
     let t = theme::tokens();
     let title = fill(
         tr("Export “{name}”"),
-        &[("name", &crate::cleantext::one_line_max(&view.name, 64))],
+        &[(
+            "name",
+            &crate::cleantext::one_line_max(view.name_shown().unwrap_or("…"), 64),
+        )],
     );
     let mut formats = row![].spacing(dim::space_xs());
     for (format, label) in [(Format::Markdown, "Markdown"), (Format::Text, tr("Text"))] {
@@ -768,12 +979,26 @@ fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
             let preview: Element<'_, Msg> = match (&view.rendered, view.chosen_parts()) {
                 (_, None) => overlay::hint_colored(tr("Choose at least one block."), t.copper_text),
                 (Some(rendered), Some(_)) => {
-                    let (shown, more) = export::preview(&rendered.text, export::PREVIEW_LINES);
-                    let mut lines = column![text(shown.to_owned())
-                        .size(dim::font_small())
-                        .font(fonts::TERMINAL_FONT)
-                        .color(t.text)]
-                    .spacing(dim::space_xs());
+                    // The original only while "Show original briefly" is held.
+                    let (preview, more) = match view.original_shown() {
+                        Some(original) => (
+                            Marked {
+                                text: original.preview.text.clone(),
+                                marks: Vec::new(),
+                            },
+                            original.more,
+                        ),
+                        None => (rendered.preview.clone(), rendered.more),
+                    };
+                    let mut lines =
+                        column![
+                            rich_text::<(), Msg, iced::Theme, iced::Renderer>(marked_spans(
+                                &preview, t.text
+                            ))
+                            .size(dim::font_small())
+                            .font(fonts::TERMINAL_FONT)
+                        ]
+                        .spacing(dim::space_xs());
                     if more {
                         lines =
                             lines.push(overlay::hint(tr("The preview shows the first 500 lines.")));
@@ -809,8 +1034,23 @@ fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
                     t.copper_text,
                 ));
             }
-            status = status.push(overlay::hint(tr("The original log stays unchanged.")));
-            body = body.push(status);
+            // In place of the last line (one line too), so nothing moves under the pointer
+            // that holds "Show original briefly".
+            status = status.push(if view.original_shown().is_some() {
+                overlay::hint_colored(
+                    tr("The original is shown; the export stays redacted."),
+                    t.copper_text,
+                )
+            } else {
+                overlay::hint(tr("The original log stays unchanged."))
+            });
+            let mut foot = row![status.width(Length::Fill)]
+                .spacing(dim::space_m())
+                .align_y(iced::Alignment::Start);
+            if !view.redact.is_empty() && view.rendered.is_some() {
+                foot = foot.push(reveal_control(view.reveal));
+            }
+            body = body.push(foot);
         }
     }
     let ready = view.rendered.is_some() && view.chosen_parts().is_some();
@@ -991,21 +1231,55 @@ mod tests {
         view.choose(0, true);
         view.choose(1, true);
         assert_eq!(view.chosen, None);
+        let label = |view: &ExportView, index: usize, kind: LogKind| {
+            part_label(&view.parts[index], kind, view.command_shown(index).as_ref())
+        };
+        // A category is ticked: no command before its rendering.
         assert_eq!(
-            part_label(&view.parts[1], LogKind::Evidence),
-            "00:00:00Z  ls · exit 0"
+            label(&view, 1, LogKind::Evidence).text,
+            "00:00:00Z  … · exit 0"
         );
-        assert_eq!(part_label(&view.parts[1], LogKind::Legacy), "ls · exit 0");
+        view.shown = Some(Shown {
+            redact: view.redact.clone(),
+            name: view.name.clone(),
+            rendered: Arc::new(Rendered {
+                commands: vec![Marked::default(), Marked::new("ls [SECRET]".into())],
+                ..Rendered::default()
+            }),
+        });
+        let shown = label(&view, 1, LogKind::Evidence);
+        assert_eq!(shown.text, "00:00:00Z  ls [SECRET] · exit 0");
+        let marks: Vec<&str> = shown
+            .marks
+            .iter()
+            .map(|mark| &shown.text[mark.clone()])
+            .collect();
+        assert_eq!(marks, ["[SECRET]"]);
         assert_eq!(
-            part_label(&view.parts[0], LogKind::Evidence),
+            label(&view, 1, LogKind::Legacy).text,
+            "ls [SECRET] · exit 0"
+        );
+        // Its spans mark the placeholder.
+        assert_eq!(marked_spans(&shown, iced::Color::WHITE).len(), 3);
+        let label = |index: usize, kind: LogKind| label(&view, index, kind).text;
+        assert_eq!(
+            label(0, LogKind::Evidence),
             "Output without command marks (1 lines)"
         );
     }
 
     /// The messages the export view's controls send, as the keyboard sees them.
     fn export_messages(parts: usize) -> Vec<Msg> {
+        export_messages_with(parts, &[], |_| {})
+    }
+
+    fn export_messages_with(
+        parts: usize,
+        redact: &[Category],
+        change: impl FnOnce(&mut ExportView),
+    ) -> Vec<Msg> {
         let mut state = State::new("~/logs".into());
-        let mut view = ExportView::new(PathBuf::from("/logs/a-20261225-100000.log"), &[]);
+        let mut view = ExportView::new(PathBuf::from("/logs/a-20261225-100000.log"), redact);
         view.parts = (0..parts)
             .map(|index| Part::Block {
                 records: index..index + 1,
@@ -1023,6 +1297,7 @@ mod tests {
             skipped: 0,
             cut: false,
         })));
+        change(&mut view);
         state.export = Some(view);
         rebuild(&state, NOW);
         (0..focus::slots(Scope::EvidenceLogs).len())
@@ -1053,6 +1328,33 @@ mod tests {
         let (second, _) = view.next_render();
         assert!(cancel.load(Ordering::Relaxed) && second > first);
         let (_, running) = view.next_render();
+        drop(view);
+        assert!(running.load(Ordering::Relaxed), "closing the view stops it");
+    }
+
+    #[test]
+    fn show_original_briefly_is_offered_only_when_something_is_redacted() {
+        let rendered = |view: &mut ExportView| {
+            view.rendered = Some(Arc::new(Rendered::default()));
+        };
+        let messages = export_messages_with(3, &[Category::Secret], rendered);
+        assert!(messages.contains(&Msg::Reveal(true)), "{messages:?}");
+        // Nothing ticked (the export is the original), or not rendered yet: no control.
+        let messages = export_messages_with(3, &[], rendered);
+        assert!(!messages.contains(&Msg::Reveal(true)), "{messages:?}");
+        let messages = export_messages_with(3, &[Category::Secret], |_| {});
+        assert!(!messages.contains(&Msg::Reveal(true)), "{messages:?}");
+        // Off when the view opens; it ends, and its original is dropped, when let go.
+        let mut view = ExportView::new(PathBuf::from("/logs/x.log"), &[Category::Secret]);
+        assert!(!view.reveal && view.original.is_none());
+        let (generation, cancel) = view.start_reveal();
+        assert!(view.reveal && generation == view.original_generation);
+        view.original = Some(Arc::new(Rendered::default()));
+        view.end_reveal();
+        assert!(!view.reveal && view.original.is_none());
+        assert!(cancel.load(Ordering::Relaxed), "its rendering stops");
+        assert_ne!(view.original_generation, generation);
+        let (_, running) = view.start_reveal();
         drop(view);
         assert!(running.load(Ordering::Relaxed), "closing the view stops it");
     }

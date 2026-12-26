@@ -3408,6 +3408,7 @@ impl App {
                 self.settle_hover(!focused);
                 if !focused {
                     self.w.tab_drag = None;
+                    self.end_evidence_reveal();
                     return self.dropdown_blurred();
                 }
                 // The window the user works in now. With several windows, a focus change in
@@ -3421,6 +3422,7 @@ impl App {
             Message::PointerLeft => {
                 self.settle_hover(true);
                 self.w.hover_focus = None;
+                self.end_evidence_reveal();
                 // A dragged tab left the window (also where the window system reports no
                 // positions outside it).
                 if let Some(drag) = &mut self.w.tab_drag {
@@ -3514,6 +3516,8 @@ impl App {
                 return self.key_message(event);
             }
             Message::Key(event @ keyboard::Event::KeyReleased { .. }) => {
+                // "Show original briefly" lasts while its key is held.
+                self.end_evidence_reveal();
                 return self.key_released(event);
             }
             Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
@@ -3522,6 +3526,7 @@ impl App {
             Message::SearchKey(event @ keyboard::Event::KeyPressed { .. }) => {
                 return self.search_key_message(event);
             }
+            Message::SearchKey(keyboard::Event::KeyReleased { .. }) => self.end_evidence_reveal(),
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
@@ -7414,14 +7419,19 @@ impl App {
 
     /// [`App::broadcast_send`]; whether the input went out (it was not held back or dropped).
     fn send_input(&mut self, bytes: &[u8], origin: Origin) -> bool {
+        let targets = self.input_targets(origin);
+        self.send_input_to(&targets, bytes, origin)
+    }
+
+    /// [`App::send_input`] to the given panes (those a confirmed question named).
+    fn send_input_to(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) -> bool {
         if self.w.pending_run.is_some() {
             return false;
         }
-        let targets = self.input_targets(origin);
-        if self.held_elsewhere(&targets) || self.guard_hold(&targets, bytes, origin) {
+        if self.held_elsewhere(targets) || self.guard_hold(targets, bytes, origin) {
             return false;
         }
-        self.deliver(&targets, bytes, origin);
+        self.deliver(targets, bytes, origin);
         true
     }
 
@@ -7817,8 +7827,13 @@ impl App {
     /// origin now (see `guard_message`). Panes that ended meanwhile do not count: nothing is
     /// written to them anyway.
     fn targets_left(&self, pending: &guard::PendingRun) -> bool {
-        let now = self.input_targets(pending.origin);
-        pending.targets.iter().any(|id| {
+        self.left_input(&pending.targets, pending.origin)
+    }
+
+    /// Whether a running pane of `targets` would no longer get input from `origin` now.
+    fn left_input(&self, targets: &[PaneId], origin: Origin) -> bool {
+        let now = self.input_targets(origin);
+        targets.iter().any(|id| {
             !now.contains(id)
                 && self
                     .any_pane(*id)
@@ -7911,11 +7926,11 @@ impl App {
         let pending = broadcast::PendingPaste {
             source,
             text,
-            panes: targets.len(),
+            targets,
             snippet,
             editor: false,
         };
-        if broadcast::needs_confirmation(&pending.effective_text(), pending.panes) {
+        if broadcast::needs_confirmation(&pending.effective_text(), pending.panes()) {
             self.w.menu = None;
             self.w.profile_menu = None;
             self.w.pending_paste = Some(pending);
@@ -8006,21 +8021,36 @@ impl App {
                 }
                 return Task::none();
             }
+            // "Paste" sends to the panes the question counted, never to others. If one of them
+            // has left the broadcast meanwhile, the question no longer says where the text would
+            // go: nothing is sent (as for the live host confirmation, `guard_message`).
             broadcast::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
+                    let origin = match (pending.editor, pending.snippet) {
+                        (true, _) => Origin::Editor(pending.source),
+                        (false, Some(enter)) => Origin::Snippet(pending.source, enter),
+                        (false, None) => Origin::Paste(pending.source),
+                    };
+                    let left = self.left_input(&pending.targets, origin);
+                    if left {
+                        self.show_toast(
+                            tr("The broadcast changed while the question was open; nothing was sent.")
+                                .to_owned(),
+                        );
+                    }
                     // The input editor's text: sent with its checks, the field cleared once it went out.
                     if pending.editor {
                         let source = pending.source;
-                        if self.send_input(pending.text.as_bytes(), Origin::Editor(source)) {
+                        if !left
+                            && self.send_input_to(&pending.targets, pending.text.as_bytes(), origin)
+                        {
                             self.editor_sent(source);
                         }
                         return self.editor_refocus(source);
                     }
-                    let origin = match pending.snippet {
-                        Some(enter) => Origin::Snippet(pending.source, enter),
-                        None => Origin::Paste(pending.source),
-                    };
-                    return self.broadcast_send(pending.text.into_bytes(), origin);
+                    if !left {
+                        self.send_input_to(&pending.targets, pending.text.as_bytes(), origin);
+                    }
                 }
             }
             broadcast::Msg::CancelPaste => self.w.pending_paste = None,
@@ -11351,7 +11381,7 @@ mod tests {
             app.w.pending_paste = Some(broadcast::PendingPaste {
                 source: id,
                 text: "a\nb".into(),
-                panes: 3,
+                targets: vec![id, id + 1, id + 2],
                 snippet: None,
                 editor: false,
             });
@@ -14349,7 +14379,7 @@ mod tests {
             "echo ml-$((1+6))\necho ml-$((2+6))\n".to_owned(),
         )));
         let pending = app.w.pending_paste.clone().expect("asks first");
-        assert_eq!(pending.panes, 2);
+        assert_eq!(pending.panes(), 2);
         assert_eq!(broadcast::question(&pending), "Paste 2 lines into 2 panes?");
         // Other keys do nothing while the question is open.
         type_text(&mut app, "x");
@@ -17334,7 +17364,7 @@ mod tests {
             let pending = broadcast::PendingPaste {
                 source: app.focused().id,
                 text: "echo pasted-$((6*7))\n".into(),
-                panes: 2,
+                targets: vec![app.focused().id],
                 snippet: None,
                 editor: false,
             };
@@ -17621,7 +17651,7 @@ mod tests {
                 let paste = broadcast::PendingPaste {
                     source: app.focused().id,
                     text: "a\nb".into(),
-                    panes: 3,
+                    targets: vec![1, 2, 3],
                     snippet: None,
                     editor: false,
                 };
@@ -19820,7 +19850,7 @@ mod tests {
         );
         let _ = insert(&mut app, "Two");
         let pending = app.w.pending_paste.clone().expect("asks first");
-        assert_eq!((pending.panes, pending.snippet), (3, Some(false)));
+        assert_eq!((pending.panes(), pending.snippet), (3, Some(false)));
         assert_eq!(broadcast::question(&pending), "Paste 2 lines into 3 panes?");
         assert!(stays_silent(&app, &ids, "b2-9"));
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));

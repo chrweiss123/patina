@@ -28,6 +28,10 @@ use crate::session::PaneId;
 use crate::{blocks, clock, guard, menu, policy, recorder, snippet_scope, updater};
 use crate::{printable, reason_text, App, Message, Pane, RecordingInfo};
 
+/// Bytes of the clipboard's limit kept for the header and command of "Copy block as
+/// evidence" (its output is cut before).
+const BLOCK_EVIDENCE_ROOM: usize = 256 << 10;
+
 /// How long the search waits after the last key before it runs.
 const SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
@@ -42,8 +46,10 @@ pub(crate) enum Event {
     Searched(u64, Arc<store::Searched>),
     /// A log for the export was read.
     Loaded(PathBuf, Result<Arc<format::Log>, String>),
-    /// The export of this number is rendered.
-    Rendered(u64, Arc<Rendered>),
+    /// The export of this number is rendered, with the log's name as the view shows it.
+    Rendered(u64, Arc<Rendered>, String),
+    /// The export of this number without redaction ("Show original briefly").
+    Original(u64, Arc<Rendered>),
     /// An export was saved (its path), or why not.
     Saved(Result<PathBuf, String>),
     /// A log to show in a pane: its name, its text and whether it was cut; or why not.
@@ -85,6 +91,48 @@ fn redacted_label(log: &format::Log, mut options: redact::Options) -> String {
     } else {
         "log".to_owned()
     }
+}
+
+/// The file name of a log as the export view shows it: as it is, unless the redaction chosen
+/// changes its label (the part before the time) or the label of a saved export
+/// ([`redacted_label`]): then the label is "log", as in the name of a saved export.
+fn shown_log_name(log: &format::Log, name: &str, options: redact::Options) -> String {
+    // `<label>-<YYYYmmdd>-<HHMMSS>.log`
+    let mut pieces = name.rsplitn(3, '-');
+    let (time, day, label) = (pieces.next(), pieces.next(), pieces.next());
+    let mut known = options.clone();
+    let (hosts, users) = format::hosts_and_users(log);
+    known.known_hosts.extend(hosts);
+    known.known_users.extend(users);
+    let changes = |text: &str| redact::Redactor::new(known.clone()).line(text) != text;
+    let hidden = redacted_label(log, options) != export_label(log);
+    match (time, day, label) {
+        (Some(time), Some(day), Some(label)) => {
+            if hidden || changes(label) {
+                format!("log-{day}-{time}")
+            } else {
+                name.to_owned()
+            }
+        }
+        _ if hidden || changes(name) => "log".to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
+/// The rendering of the export view (in the background): the export and the log's name as
+/// shown. A stopped rendering's (empty) result has an older number: it is not taken.
+fn export_rendering(
+    log: &format::Log,
+    chosen: Option<&[usize]>,
+    name: &str,
+    options: &ExportOptions,
+    lang: i18n::Lang,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> (Rendered, String) {
+    let shown = shown_log_name(log, name, options.redact.clone());
+    let rendered =
+        export::render_until(log, chosen, options, &Meta::now(lang), cancel).unwrap_or_default();
+    (rendered, shown)
 }
 
 /// The name of a log's viewer pane: its pane or host, else the file name.
@@ -602,6 +650,12 @@ impl App {
             return Task::none();
         };
         let (message, task) = card.key(key, modifiers);
+        if !matches!(message, Some(Msg::Reveal(true))) {
+            // Any other key ends "Show original briefly".
+            if let Some(view) = card.export.as_mut() {
+                view.end_reveal();
+            }
+        }
         let task = task.map(|msg| Message::Evidence(Event::Ui(msg)));
         match message {
             Some(message) => Task::batch([task, self.evidence_ui(message)]),
@@ -657,12 +711,25 @@ impl App {
                     return self.evidence_render();
                 }
             }
-            Event::Rendered(generation, rendered) => {
+            Event::Rendered(generation, rendered, name) => {
                 if let Some(view) = self
                     .export_view()
                     .filter(|view| view.generation == generation)
                 {
+                    view.shown = Some(evidence_list::Shown {
+                        redact: view.redact.clone(),
+                        name,
+                        rendered: Arc::clone(&rendered),
+                    });
                     view.rendered = Some(rendered);
+                }
+            }
+            Event::Original(generation, original) => {
+                if let Some(view) = self
+                    .export_view()
+                    .filter(|view| view.reveal && view.original_generation == generation)
+                {
+                    view.original = Some(original);
                 }
             }
             Event::Saved(result) => match result {
@@ -702,7 +769,9 @@ impl App {
                 )),
             },
             Event::BlockReady(rendered, cut) => {
-                if cut {
+                // The cut is named only when the block is really copied (a too large one is
+                // not, and `copy_evidence` says so instead).
+                if cut && rendered.text.len() <= export::MAX_CLIPBOARD {
                     self.add_notice(
                         tr("The output is larger than 10 MB; only the first 10 MB were copied.")
                             .to_owned(),
@@ -728,8 +797,17 @@ impl App {
         let Some(card) = self.w.evidence_logs.as_mut() else {
             return Task::none();
         };
+        if !matches!(msg, Msg::Reveal(true)) {
+            // The original is shown only while its control is held: any other action (or
+            // its release) ends it.
+            if let Some(view) = card.export.as_mut() {
+                view.end_reveal();
+            }
+        }
         match msg {
             Msg::Close => return self.close_evidence_logs(),
+            Msg::Reveal(true) => return self.evidence_reveal(),
+            Msg::Reveal(false) => {}
             Msg::Text(text) => {
                 card.text = text;
                 return self.evidence_search_later();
@@ -876,7 +954,8 @@ impl App {
         })
     }
 
-    /// Renders the export with the current choices in the background.
+    /// Renders the export with the current choices in the background (with no part chosen
+    /// too: the list of parts shows their commands as the export would).
     fn evidence_render(&mut self) -> Task<Message> {
         let patterns = self.settings.recording.redact_patterns.clone();
         let lang = i18n::language();
@@ -886,10 +965,12 @@ impl App {
         // The rendering for the choices before stops.
         let (generation, cancel) = view.next_render();
         view.rendered = None;
-        let (Some(Ok(log)), Some(chosen)) = (&view.log, view.chosen_parts()) else {
+        let Some(Ok(log)) = &view.log else {
             return Task::none();
         };
         let log = Arc::clone(log);
+        let chosen = view.chosen_parts();
+        let name = view.name.clone();
         let categories: Vec<Category> = view.redact.iter().copied().collect();
         let (format, line_times) = (view.format, view.line_times);
         self.evidence_work(move || {
@@ -898,11 +979,49 @@ impl App {
                 line_times,
                 redact: redact_options(&categories, &patterns),
             };
-            // A stopped rendering's (empty) result has an older number: it is not taken.
-            let rendered = export::render_until(&log, &chosen, &options, &Meta::now(lang), &cancel)
-                .unwrap_or_default();
-            Event::Rendered(generation, Arc::new(rendered))
+            let (rendered, shown) =
+                export_rendering(&log, chosen.as_deref(), &name, &options, lang, &cancel);
+            Event::Rendered(generation, Arc::new(rendered), shown)
         })
+    }
+
+    /// "Show original briefly" pressed: the export without redaction is rendered for the
+    /// view (in the background) and shown while the control is held. It is never copied or
+    /// saved, and dropped when the control is let go.
+    fn evidence_reveal(&mut self) -> Task<Message> {
+        let lang = i18n::language();
+        let Some(view) = self.export_view() else {
+            return Task::none();
+        };
+        if view.reveal || view.redact.is_empty() {
+            return Task::none();
+        }
+        let Some(Ok(log)) = &view.log else {
+            return Task::none();
+        };
+        let log = Arc::clone(log);
+        let chosen = view.chosen_parts();
+        let (format, line_times) = (view.format, view.line_times);
+        let (generation, cancel) = view.start_reveal();
+        self.evidence_work(move || {
+            let options = ExportOptions {
+                format,
+                line_times,
+                redact: redact::Options::default(),
+            };
+            let original =
+                export::render_until(&log, chosen.as_deref(), &options, &Meta::now(lang), &cancel)
+                    .unwrap_or_default();
+            Event::Original(generation, Arc::new(original))
+        })
+    }
+
+    /// Ends "Show original briefly" (a key let go, the pointer left the window, the window
+    /// lost the focus).
+    pub(crate) fn end_evidence_reveal(&mut self) {
+        if let Some(view) = self.export_view() {
+            view.end_reveal();
+        }
     }
 
     /// Puts evidence on the clipboard (at most 10 MB), with a short hint.
@@ -981,9 +1100,11 @@ impl App {
             return Task::none();
         };
         let command = pane.session.block_command(target.block).unwrap_or_default();
+        // Room for the header and the command, so a cut output still fits on the clipboard.
+        let most = blocks::MAX_TEXT_BYTES.min(export::MAX_CLIPBOARD - BLOCK_EVIDENCE_ROOM);
         let (output, cut) = pane
             .session
-            .block_output(target.block, blocks::MAX_TEXT_BYTES)
+            .block_output(target.block, most)
             .unwrap_or_default();
         if command.is_empty() && output.is_empty() {
             return Task::none();
@@ -1023,7 +1144,10 @@ mod tests {
     use iced::keyboard::key::Named;
     use iced::keyboard::{Key, Modifiers};
 
+    use std::sync::Arc;
+
     use super::{AutoRecord, Event, Msg};
+    use crate::evidence::export;
     use crate::evidence::redact::Category;
     use crate::palette_entries::{self, Command};
     use crate::policy::{self, Policy};
@@ -1283,6 +1407,299 @@ mod tests {
         let _ = app.update(Message::Evidence(Event::Ui(msg)));
     }
 
+    fn export_view(app: &App) -> &crate::evidence_list::ExportView {
+        app.w
+            .evidence_logs
+            .as_ref()
+            .and_then(|card| card.export.as_ref())
+            .expect("the export view is open")
+    }
+
+    /// The rendering the app starts for the view's choices, run here (the app runs it in the
+    /// background), and its answer given to the app.
+    fn render_view(app: &mut App) -> Arc<export::Rendered> {
+        let view = export_view(app);
+        let Some(Ok(log)) = &view.log else {
+            panic!("loaded");
+        };
+        let categories: Vec<Category> = view.redact.iter().copied().collect();
+        let options = export::ExportOptions {
+            format: view.format,
+            line_times: view.line_times,
+            redact: super::redact_options(&categories, &app.settings.recording.redact_patterns),
+        };
+        let (rendered, name) = super::export_rendering(
+            log,
+            view.chosen_parts().as_deref(),
+            &view.name,
+            &options,
+            crate::i18n::Lang::En,
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        let rendered = Arc::new(rendered);
+        let generation = view.generation;
+        let _ = app.update(Message::Evidence(Event::Rendered(
+            generation,
+            Arc::clone(&rendered),
+            name,
+        )));
+        rendered
+    }
+
+    /// A log on db-live-1 (named after it) with a token in a command and a password in the output.
+    fn secret_log_in(folder: &Path) -> PathBuf {
+        use crate::evidence::format::{self, Header, Record};
+        let at = 1_798_192_801_123;
+        let mut text = format::header_text(&Header {
+            started: Some(at),
+            pane: None,
+            host: Some("db-live-1".into()),
+            user: Some("alice".into()),
+            patina: Some(env!("CARGO_PKG_VERSION").into()),
+        });
+        let token = format!("ghp_{}", "a".repeat(36));
+        for (offset, command, output) in [
+            (1, format!("export API_TOKEN={token}"), "done"),
+            (10, "ssh alice@db-live-1".to_owned(), "password=hunter2"),
+        ] {
+            format::write_record(
+                &Record::Command {
+                    at: at + offset,
+                    text: command,
+                },
+                &mut text,
+            );
+            format::write_record(
+                &Record::Output {
+                    at: at + offset + 1,
+                    text: output.into(),
+                },
+                &mut text,
+            );
+            format::write_record(
+                &Record::End {
+                    at: at + offset + 2,
+                    exit: Some(0),
+                    millis: Some(2),
+                },
+                &mut text,
+            );
+        }
+        text += &format::footer_text(at + 1000);
+        let path = folder.join("db-live-1-20261225-100001.log");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_export_view_shows_only_what_is_exported() {
+        use crate::evidence::store;
+
+        let dir = crate::test_dir::TempDir::sub("evidence-shown");
+        let mut app = app_in(&dir);
+        let folder = dir.path().join("logs");
+        std::fs::create_dir(&folder).unwrap();
+        let path = secret_log_in(&folder);
+        app.settings.recording.folder = folder.to_string_lossy().into_owned();
+        app.settings.recording.redact = vec![Category::Secret, Category::Host];
+        let _ = app.run_command(Command::EvidenceLogs);
+        ui(&mut app, Msg::Export(path.clone()));
+        let log = store::read_log(&path)
+            .map(Arc::new)
+            .map_err(|err| err.to_string());
+        let _ = app.update(Message::Evidence(Event::Loaded(path.clone(), log)));
+        // Before the rendering: nothing of the log is shown for the ticked categories.
+        let view = export_view(&app);
+        assert_eq!(view.parts.len(), 2);
+        assert_eq!(view.command_shown(0), None);
+        assert_eq!(view.name_shown(), None);
+        let rendered = render_view(&mut app);
+        let view = export_view(&app);
+        // The commands, the preview and the name: as exported, never the originals.
+        for index in 0..2 {
+            let command = view.command_shown(index).expect("rendered");
+            assert!(
+                rendered.text.contains(&format!("$ {}\n", command.text)),
+                "{command:?}\n{}",
+                rendered.text
+            );
+            assert!(!command.marks.is_empty(), "{command:?}");
+        }
+        assert!(rendered.text.starts_with(&rendered.preview.text));
+        let name = view.name_shown().expect("rendered");
+        assert_eq!(name, "log-20261225-100001.log");
+        let shown: Vec<String> = (0..2)
+            .filter_map(|index| view.command_shown(index).map(|command| command.text))
+            .chain([rendered.preview.text.clone(), name.to_owned()])
+            .collect();
+        for original in ["ghp_aaaa", "hunter2", "db-live-1"] {
+            assert!(
+                shown.iter().all(|text| !text.contains(original)),
+                "{original}: {shown:?}"
+            );
+            assert!(!rendered.text.contains(original), "{original}");
+        }
+        // User names are not ticked: they stay, in the list as in the export.
+        assert!(shown[1].contains("alice") && rendered.text.contains("alice"));
+        // A newly ticked category: the list waits for its rendering, it never shows the
+        // older, less redacted one.
+        ui(&mut app, Msg::Redact(Category::User, true));
+        let view = export_view(&app);
+        assert!(view.rendered.is_none());
+        assert_eq!(view.command_shown(1), None);
+        assert_eq!(view.name_shown(), None);
+        let rendered = render_view(&mut app);
+        let view = export_view(&app);
+        let command = view.command_shown(1).expect("rendered").text;
+        assert!(!command.contains("alice") && !rendered.text.contains("alice"));
+        // A category unticked: the more redacted list stays until the new rendering.
+        ui(&mut app, Msg::Redact(Category::User, false));
+        assert_eq!(
+            export_view(&app)
+                .command_shown(1)
+                .map(|command| command.text),
+            Some(command)
+        );
+        let rendered = render_view(&mut app);
+        let view = export_view(&app);
+        let command = view.command_shown(1).expect("rendered").text;
+        assert!(command.contains("alice") && rendered.text.contains("alice"));
+        // Nothing ticked: the log as it is.
+        for category in [Category::Secret, Category::Host] {
+            ui(&mut app, Msg::Redact(category, false));
+        }
+        let view = export_view(&app);
+        assert_eq!(view.name_shown(), Some("db-live-1-20261225-100001.log"));
+        assert!(view
+            .command_shown(0)
+            .is_some_and(|command| command.text.contains("ghp_aaaa")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_original_is_shown_only_while_its_control_is_held() {
+        use crate::evidence::store;
+        use iced::keyboard;
+
+        let dir = crate::test_dir::TempDir::sub("evidence-reveal");
+        let mut app = app_in(&dir);
+        let folder = dir.path().join("logs");
+        std::fs::create_dir(&folder).unwrap();
+        let path = secret_log_in(&folder);
+        app.settings.recording.folder = folder.to_string_lossy().into_owned();
+        app.settings.recording.redact = vec![Category::Secret];
+        let settings = app.settings.clone();
+        let _ = app.run_command(Command::EvidenceLogs);
+        ui(&mut app, Msg::Export(path.clone()));
+        let log = store::read_log(&path)
+            .map(Arc::new)
+            .map_err(|err| err.to_string());
+        let _ = app.update(Message::Evidence(Event::Loaded(path.clone(), log.clone())));
+        render_view(&mut app);
+        // Off when the view opens.
+        let view = export_view(&app);
+        assert!(!view.reveal && view.original.is_none());
+        let original = || {
+            let options = export::ExportOptions {
+                format: export::Format::Markdown,
+                line_times: false,
+                redact: crate::evidence::redact::Options::default(),
+            };
+            Arc::new(export::render(
+                log.as_ref().unwrap(),
+                &[],
+                &options,
+                &export::Meta::now(crate::i18n::Lang::En),
+            ))
+        };
+        let hold = |app: &mut App| {
+            ui(app, Msg::Reveal(true));
+            let generation = export_view(app).original_generation;
+            let _ = app.update(Message::Evidence(Event::Original(generation, original())));
+            let view = export_view(app);
+            assert!(view.reveal);
+            assert!(view
+                .command_shown(0)
+                .is_some_and(|command| command.text.contains("ghp_aaaa")));
+            assert_eq!(view.name_shown(), Some("db-live-1-20261225-100001.log"));
+            generation
+        };
+        let released = |app: &App| {
+            let view = export_view(app);
+            !view.reveal
+                && view.original.is_none()
+                && view
+                    .command_shown(0)
+                    .is_some_and(|command| !command.text.contains("ghp_aaaa"))
+        };
+        // Mouse: let go (or the pointer left the control).
+        let generation = hold(&mut app);
+        ui(&mut app, Msg::Reveal(false));
+        assert!(released(&app));
+        // A late original is not taken.
+        let _ = app.update(Message::Evidence(Event::Original(generation, original())));
+        assert!(released(&app));
+        // Keys: the key let go, or another key.
+        hold(&mut app);
+        let _ = app.update(Message::Key(keyboard::Event::KeyReleased {
+            key: Key::Named(Named::Space),
+            modified_key: Key::Named(Named::Space),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Space),
+            location: keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+        }));
+        assert!(released(&app));
+        hold(&mut app);
+        let _ = app.update(press(Key::Named(Named::Tab), Modifiers::empty(), None));
+        assert!(released(&app));
+        // The window lost the focus; the pointer left the window; another action.
+        hold(&mut app);
+        let _ = app.update(Message::WindowFocus(false));
+        assert!(released(&app));
+        hold(&mut app);
+        let _ = app.update(Message::PointerLeft);
+        assert!(released(&app));
+        hold(&mut app);
+        ui(&mut app, Msg::Format(export::Format::Text));
+        assert!(!export_view(&app).reveal);
+        // The export stays redacted while the original is shown.
+        let rendered = render_view(&mut app);
+        hold(&mut app);
+        assert!(!rendered.text.contains("ghp_aaaa"));
+        assert!(Arc::ptr_eq(
+            export_view(&app).rendered.as_ref().unwrap(),
+            &rendered
+        ));
+        // Back to the list and into the export again: off.
+        ui(&mut app, Msg::Back);
+        ui(&mut app, Msg::Export(path.clone()));
+        assert!(!export_view(&app).reveal);
+        // Nothing of it is kept in the settings.
+        assert_eq!(app.settings, settings);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cut_block_still_fits_on_the_clipboard() {
+        let block = export::BlockEvidence {
+            command: "cat big".into(),
+            output: "x".repeat(
+                crate::blocks::MAX_TEXT_BYTES
+                    .min(export::MAX_CLIPBOARD - super::BLOCK_EVIDENCE_ROOM),
+            ),
+            started: Some(1_798_192_801_123),
+            ..export::BlockEvidence::default()
+        };
+        let options = export::ExportOptions {
+            format: export::Format::Markdown,
+            line_times: false,
+            redact: crate::evidence::redact::Options::default(),
+        };
+        let rendered =
+            export::block_evidence(&block, &options, &export::Meta::now(crate::i18n::Lang::En));
+        assert!(rendered.text.len() <= export::MAX_CLIPBOARD);
+    }
+
     #[test]
     fn the_card_lists_searches_and_exports_the_logs() {
         use std::sync::Arc;
@@ -1412,6 +1829,7 @@ mod tests {
         let _ = app.update(Message::Evidence(Event::Rendered(
             generation - 1,
             Arc::clone(&rendered),
+            String::new(),
         )));
         assert!(app
             .w
@@ -1423,7 +1841,11 @@ mod tests {
             .unwrap()
             .rendered
             .is_none());
-        let _ = app.update(Message::Evidence(Event::Rendered(generation, rendered)));
+        let _ = app.update(Message::Evidence(Event::Rendered(
+            generation,
+            rendered,
+            String::new(),
+        )));
         ui(&mut app, Msg::Copy);
         assert_eq!(
             app.w.toast.as_ref().map(|toast| toast.text.as_str()),
@@ -1549,7 +1971,7 @@ mod tests {
         let rendered = export::Rendered {
             text: "x".into(),
             counts,
-            cut: false,
+            ..export::Rendered::default()
         };
         let _ = app.update(Message::Evidence(Event::BlockReady(
             Arc::new(rendered),
@@ -1567,11 +1989,17 @@ mod tests {
             text: "x".repeat(export::MAX_CLIPBOARD + 1),
             ..export::Rendered::default()
         };
-        let _ = app.update(Message::Evidence(Event::BlockReady(Arc::new(huge), false)));
+        app.notices.clear();
+        let _ = app.update(Message::Evidence(Event::BlockReady(Arc::new(huge), true)));
         assert!(app
             .notices
             .iter()
             .any(|notice| notice.starts_with("The export is larger than 10 MB")));
+        // Nothing was copied: no notice says that a part of it was.
+        assert!(!app
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with("The output is larger than 10 MB")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

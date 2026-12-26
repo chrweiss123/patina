@@ -96,8 +96,9 @@ pub struct PendingPaste {
     /// Pane the text was pasted into.
     pub source: PaneId,
     pub text: String,
-    /// Number of panes that would receive it.
-    pub panes: usize,
+    /// The panes that would receive it, as the question counts them. "Paste" sends to these
+    /// only (see `App::broadcast_message`).
+    pub targets: Vec<PaneId>,
     /// `Some(send_enter)` for a snippet: the text is sent as the snippet's, with Enter after it if set.
     pub snippet: Option<bool>,
     /// The text comes from the input editor of `source` (with `snippet: Some(true)`): it is sent
@@ -106,6 +107,11 @@ pub struct PendingPaste {
 }
 
 impl PendingPaste {
+    /// Number of panes that would receive it.
+    pub fn panes(&self) -> usize {
+        self.targets.len()
+    }
+
     /// The text as the panes will see it: for a snippet with "send Enter" a line break follows
     /// (so the question counts the line that runs).
     pub fn effective_text(&self) -> std::borrow::Cow<'_, str> {
@@ -172,7 +178,7 @@ pub fn question(pending: &PendingPaste) -> String {
         template,
         &[
             ("lines", &lines.to_string()),
-            ("panes", &pending.panes.to_string()),
+            ("panes", &pending.panes().to_string()),
         ],
     )
 }
@@ -433,7 +439,7 @@ mod tests {
         let pending = |text: &str| PendingPaste {
             source: 1,
             text: text.to_owned(),
-            panes: 4,
+            targets: vec![1, 2, 3, 4],
             snippet: None,
             editor: false,
         };
@@ -446,7 +452,7 @@ mod tests {
         let editor = |text: &str| PendingPaste {
             source: 1,
             text: text.to_owned(),
-            panes: 2,
+            targets: vec![1, 2],
             snippet: Some(true),
             editor: true,
         };
@@ -462,13 +468,13 @@ mod tests {
         let snippet = |text: &str, enter: bool| PendingPaste {
             source: 1,
             text: text.to_owned(),
-            panes: 3,
+            targets: vec![1, 2, 3],
             snippet: Some(enter),
             editor: false,
         };
         let runs = snippet("reboot", true);
         assert_eq!(runs.effective_text(), "reboot\n");
-        assert!(needs_confirmation(&runs.effective_text(), runs.panes));
+        assert!(needs_confirmation(&runs.effective_text(), runs.panes()));
         assert_eq!(question(&runs), "Paste 1 line into 3 panes?");
         assert_eq!(
             question(&snippet("a\nb", true)),
@@ -477,7 +483,7 @@ mod tests {
         // Without Enter the text stays as it is: one line without a break runs nothing.
         let typed = snippet("reboot", false);
         assert_eq!(typed.effective_text(), "reboot");
-        assert!(!needs_confirmation(&typed.effective_text(), typed.panes));
+        assert!(!needs_confirmation(&typed.effective_text(), typed.panes()));
     }
 
     #[test]

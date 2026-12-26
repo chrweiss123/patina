@@ -59,6 +59,11 @@ but this computer cannot take (an unreadable `hosts.toml` or
 `broadcast-selections.json`, no folder for it)
 is shown as "Unusable" with the reason.
 
+Import does exactly what the preview shows: if settings, snippets, layouts or
+host lists on this computer changed since the file was loaded so that the
+result would differ, nothing is imported, the preview is made again and you
+import once more.
+
 Before anything is changed, Patina saves the areas the import touches as an
 export file in `~/.local/state/patina/backups/`
 (`before-import-<time>.patina-export`; the newest five are kept, mode 600 in
