@@ -10,6 +10,15 @@ nothing is fetched from the network.
 
 ## [1.0.0-rc.2] - 2026-12-26
 
+### Highlights
+
+- Polish from a visual pass in both colour schemes and both languages: the input editor, the evidence log export, the settings search and the context menu page.
+- "What's new" now also works between release candidates and from a candidate to the release.
+
+### Changed
+
+- A release candidate can be tagged and shown on GitHub as a pre-release with notes only (as 1.0.0-rc.1 was); it is still never signed with the release key and never in the package repositories or the AUR, and "Latest" stays on the last plain release.
+
 ### Fixed
 
 - Input editor: the bracket or quote that pairs with the one at the cursor is marked in the accent colour only; before, the bold mark could spread over the rest of the word (`"ok`) and miss the closing quote.

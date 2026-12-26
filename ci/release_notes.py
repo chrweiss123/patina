@@ -19,7 +19,7 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
    the signature check and the package repositories: a candidate is never signed with the
    release key and never in the repositories.
 6. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
-   whose tags hold no CHANGELOG.md, and for release candidates, which are never tagged), with
+   whose tags hold no CHANGELOG.md, and for release candidates, whose tag may not exist), with
    the number of entries.
 
 A long first sentence is cut at a colon or semicolon, else at a comma or word with "…".

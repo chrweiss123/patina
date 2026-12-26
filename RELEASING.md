@@ -83,7 +83,12 @@ to the whole section in `CHANGELOG.md` at the tag.
    blank line, then the highlights. Never move or re-create a published tag.
 3. Only plain versions (`vX.Y.Z`) are released. A release candidate (`X.Y.Z-rc.N` in
    `Cargo.toml`, for example `1.0.0-rc.1`; no other suffix) is built and checked by CI like a
-   release, but not tagged and not published: test it from the artifacts of its CI run
+   release, but never signed and never in the package repositories or the AUR. It may be
+   tagged (`git tag -a vX.Y.Z-rc.N`, first line `Patina X.Y.Z-rc.N (release candidate)`) and
+   shown on GitHub as a pre-release with notes only, made by hand:
+   `python3 ci/release_notes.py vX.Y.Z-rc.N > notes.md` (put the tag's CI run id in for
+   `<run id>`), then `gh release create vX.Y.Z-rc.N --verify-tag --prerelease --title
+   "Patina X.Y.Z-rc.N" --notes-file notes.md`. Test it from the artifacts of its CI run
    (`gh run download <run id> -n packages`).
    - Its packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch), which sort after the
      previous release and before `X.Y.Z`, so the release updates them
@@ -92,8 +97,9 @@ to the whole section in `CHANGELOG.md` at the tag.
    - CI builds no AUR PKGBUILD and no package repositories for it.
    - An installed candidate is offered the release `X.Y.Z` by the update check, and plugins
      that need `X.Y.Z` (`min_patina`) run on it.
-   - Should a tag `vX.Y.Z-rc.N` be pushed anyway, its CI run builds and checks everything, but
-     the job "Sign and publish" is skipped.
+   - The CI run of a tag `vX.Y.Z-rc.N` builds and checks everything, but the job "Sign and
+     publish" is skipped, so the pre-release above is never created by CI and "Latest" stays
+     on the last plain release.
 
 ## 4. CI on the tag
 
