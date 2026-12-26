@@ -831,9 +831,9 @@ jobs:
     outputs:
       # Checked against the tag; the jobs after this one take it from here.
       version: ${{ steps.version.outputs.version }}
-      # 'true' for a release X.Y.Z, 'false' for a release candidate X.Y.Z-rc.N: candidates get
-      # packages (tested from this run's artifacts) but no AUR PKGBUILD and no package
-      # repositories (RELEASING.md, section 3).
+      # 'true' for a release X.Y.Z, 'false' for a pre-release X.Y.Z-alpha.N, -beta.N or -rc.N:
+      # pre-releases get packages (tested from this run's artifacts) but no AUR PKGBUILD and no
+      # package repositories (RELEASING.md, section 3).
       plain: ${{ steps.version.outputs.plain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -849,7 +849,8 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml" >&2
             exit 1
           fi
-          # A version the packages can carry (X.Y.Z or X.Y.Z-rc.N), else stop here.
+          # A version the packages can carry (X.Y.Z or X.Y.Z-alpha.N, -beta.N, -rc.N), else stop
+          # here.
           sh packaging/pkg-version.sh deb "$version"
           plain=false
           if printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then plain=true; fi
@@ -886,10 +887,10 @@ jobs:
           ls -la out
       - name: AppImage smoke test
         run: ./out/Patina-*.AppImage --appimage-extract-and-run --version
-      - name: Package versions of a release candidate (packaging/pkg-version.sh)
-        # The packages of this commit built once more as 1.0.0-rc.1: what a release candidate
-        # carries, and that dpkg and rpm sort it after 0.13.0 and before 1.0.0 (else an rc
-        # would never be updated to the release). Not uploaded.
+      - name: Package versions of a pre-release (packaging/pkg-version.sh)
+        # The packages of this commit built once more as 1.0.0-rc.1 and 2.0.0-alpha.1: what a
+        # pre-release carries, and that dpkg and rpm sort alpha < beta < rc < the release (else
+        # a pre-release would never be updated to the release). Not uploaded.
         run: |
           rc=$(sh packaging/pkg-version.sh deb 1.0.0-rc.1)
           test "$rc" = 1.0.0~rc.1
@@ -900,12 +901,28 @@ jobs:
           test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "1.0.0"))}')" = -1
           test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "1.0.0~rc.2"))}')" = -1
           test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "0.13.0"))}')" = 1
+          alpha=$(sh packaging/pkg-version.sh deb 2.0.0-alpha.1)
+          test "$alpha" = 2.0.0~alpha.1
+          test "$(sh packaging/pkg-version.sh rpm 2.0.0-alpha.1)" = "$alpha"
+          test "$(sh packaging/pkg-version.sh deb 2.0.0-beta.1)" = 2.0.0~beta.1
+          set -- 1.0.0 "$alpha" 2.0.0~alpha.2 2.0.0~beta.1 2.0.0~rc.1 2.0.0
+          low=$1
+          shift
+          for high in "$@"; do
+            dpkg --compare-versions "$low" lt "$high"
+            test "$(rpm --eval "%{lua:print(rpm.vercmp(\"$low\", \"$high\"))}")" = -1
+            low=$high
+          done
           rcout="$RUNNER_TEMP/rc"
           packaging/build-deb.sh 1.0.0-rc.1 bin/patina "$rcout"
           packaging/build-rpm.sh 1.0.0-rc.1 bin/patina "$rcout"
           ls -la "$rcout"
           test "$(dpkg-deb -f "$rcout/patina_1.0.0~rc.1_amd64.deb" Version)" = 1.0.0~rc.1
           test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$rcout/patina-1.0.0~rc.1-1.x86_64.rpm")" = 1.0.0~rc.1-1
+          packaging/build-deb.sh 2.0.0-alpha.1 bin/patina "$rcout"
+          packaging/build-rpm.sh 2.0.0-alpha.1 bin/patina "$rcout"
+          test "$(dpkg-deb -f "$rcout/patina_2.0.0~alpha.1_amd64.deb" Version)" = 2.0.0~alpha.1
+          test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$rcout/patina-2.0.0~alpha.1-1.x86_64.rpm")" = 2.0.0~alpha.1-1
           # Anything else is refused before a package is built.
           if packaging/build-deb.sh 1.0.0-beta bin/patina "$rcout/bad"; then
             echo "::error::build-deb.sh took the version 1.0.0-beta"
@@ -951,7 +968,7 @@ jobs:
           chown builder out aur
           runuser -u builder -- packaging/build-arch.sh "$VERSION" bin/patina out
           # The AUR package from the release tarball (found next to the PKGBUILD, not
-          # downloaded). It follows releases only: a release candidate has no PKGBUILD.
+          # downloaded). It follows releases only: a pre-release has no PKGBUILD.
           if [ "$PLAIN" = true ]; then
             cp packages/PKGBUILD "packages/patina-$VERSION-x86_64-linux.tar.gz" aur/
             runuser -u builder -- sh -c 'cd aur && PKGDEST="$PWD" makepkg --nodeps --noconfirm --clean'
@@ -976,9 +993,10 @@ jobs:
           runuser -u builder -- repo-add -q out-repo/patina.db.tar.zst \
             "out/patina-$(sh packaging/pkg-version.sh arch "$VERSION")-1-x86_64.pkg.tar.zst"
           ls -la out-repo
-      - name: Package version of a release candidate (packaging/pkg-version.sh)
-        # The package of this commit built once more as 1.0.0-rc.1: pacman's vercmp sorts it
-        # after 0.13.0 and before 1.0.0, and makepkg takes the version. Not uploaded.
+      - name: Package version of a pre-release (packaging/pkg-version.sh)
+        # The package of this commit built once more as 1.0.0-rc.1 and 2.0.0-alpha.1: pacman's
+        # vercmp sorts alpha < beta < rc < the release, and makepkg takes the version. Not
+        # uploaded.
         run: |
           rc=$(sh packaging/pkg-version.sh arch 1.0.0-rc.1)
           test "$rc" = 1.0.0rc.1
@@ -986,11 +1004,24 @@ jobs:
           test "$(vercmp "$rc" 1.0.0rc.2)" = -1
           test "$(vercmp 1.0.0rc.2 1.0.0)" = -1
           test "$(vercmp "$rc-1" 1.0.0-1)" = -1
+          alpha=$(sh packaging/pkg-version.sh arch 2.0.0-alpha.1)
+          test "$alpha" = 2.0.0alpha.1
+          test "$(sh packaging/pkg-version.sh arch 2.0.0-beta.1)" = 2.0.0beta.1
+          set -- 1.0.0 "$alpha" 2.0.0alpha.2 2.0.0beta.1 2.0.0rc.1 2.0.0
+          low=$1
+          shift
+          for high in "$@"; do
+            test "$(vercmp "$low" "$high")" = -1
+            test "$(vercmp "$low-1" "$high-1")" = -1
+            low=$high
+          done
           mkdir -p out-rc
           chown builder out-rc
           runuser -u builder -- packaging/build-arch.sh 1.0.0-rc.1 bin/patina out-rc
           ls -la out-rc
           test "$(pacman -Qp out-rc/patina-1.0.0rc.1-1-x86_64.pkg.tar.zst)" = "patina 1.0.0rc.1-1"
+          runuser -u builder -- packaging/build-arch.sh 2.0.0-alpha.1 bin/patina out-rc
+          test "$(pacman -Qp out-rc/patina-2.0.0alpha.1-1-x86_64.pkg.tar.zst)" = "patina 2.0.0alpha.1-1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-package
@@ -1147,7 +1178,7 @@ jobs:
           # In the pacman command and in groups of four.
           test "$(tr -d ' ' < README.md | grep -c "$fpr")" -ge 2
           gpgconf --kill all
-      - name: A release candidate gets no package repositories
+      - name: A pre-release gets no package repositories
         if: needs.package.outputs.plain != 'true'
         env:
           VERSION: ${{ needs.package.outputs.version }}
@@ -1195,7 +1226,7 @@ jobs:
     name: Repository smoke test ${{ matrix.image }}
     # The README's commands with file:// URLs and the throwaway key: first against a tampered
     # copy (must fail because of its signature), then install from the repository and run.
-    # Releases only: a release candidate has no repositories (job repo-build).
+    # Releases only: a pre-release has no repositories (job repo-build).
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages')) && needs.package.outputs.plain == 'true'
     needs: [package, repo-build]
     runs-on: ubuntu-latest
@@ -1428,8 +1459,9 @@ jobs:
 
   release:
     name: Sign and publish
-    # Only plain versions (vX.Y.Z) are released; a release candidate tag (vX.Y.Z-rc.N) is
-    # tested from the artifacts of its run (RELEASING.md, section 3).
+    # Only plain versions (vX.Y.Z) are released; a pre-release tag (vX.Y.Z-alpha.N, -beta.N,
+    # -rc.N: any tag with a '-') is tested from the artifacts of its run (RELEASING.md,
+    # section 3).
     if: github.ref_type == 'tag' && github.event_name != 'schedule' && !contains(github.ref_name, '-')
     needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
@@ -1575,7 +1607,7 @@ jobs:
         # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
         # sha256sums (update.sh refuses anything else), from the tarball signed and published
         # above. Pushed with the job's token: no new rights, and such a push starts no workflow
-        # run. Only plain versions (no -rc) whose tag commit is on main.
+        # run. Only plain versions (no -alpha/-beta/-rc) whose tag commit is on main.
         run: |
           version=${GITHUB_REF_NAME#v}
           case "$version" in

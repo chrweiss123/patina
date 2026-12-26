@@ -49,6 +49,12 @@ The first release with the new engine.
 
 - A candidate fix without highlights.
 
+## [2.0.0-alpha.1] - 2030-01-20
+
+### Added
+
+- An early look at the new engine. Not finished yet.
+
 ## [1.1.0] - 2030-01-15
 
 ### Added

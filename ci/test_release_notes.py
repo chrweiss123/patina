@@ -141,6 +141,39 @@ class Notes(unittest.TestCase):
         self.assertIn("A new engine", notes)
         self.assertNotIn("A candidate fix", notes)
 
+    def test_an_alpha_or_beta_is_a_pre_release_too(self):
+        # 2.0.0-alpha.1 has a section of its own.
+        code, notes, err = run("v2.0.0-alpha.1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(part(notes, "Highlights"), ["An early look at the new engine."])
+        self.assertNotIn("A new engine", notes)
+        self.assertIn("This is an alpha version: it is not signed with the release key", notes)
+        self.assertIn("`sudo apt install ./patina_2.0.0~alpha.1_amd64.deb`", notes)
+        self.assertIn("`sudo dnf install ./patina-2.0.0~alpha.1-1.x86_64.rpm`", notes)
+        self.assertIn("`sudo pacman -U ./patina-2.0.0alpha.1-1-x86_64.pkg.tar.zst`", notes)
+        self.assertIn("Patina-2.0.0-alpha.1-x86_64.AppImage", notes)
+        self.assertIn("gh run download <run id> -n packages", notes)
+        self.assertIn("the release 2.0.0 updates it", notes)
+        self.assertNotIn("minisign -Vm", notes)
+        self.assertNotIn("<details>", notes)
+        self.assertIn("/blob/main/CHANGELOG.md#200-alpha1---2030-01-20)", notes)
+        # A beta without a section of its own takes that of its release, as a pre-release.
+        code, notes, err = run("2.0.0-beta.2")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("A new engine", notes)
+        self.assertIn("This is a beta version:", notes)
+        self.assertIn("`sudo apt install ./patina_2.0.0~beta.2_amd64.deb`", notes)
+        self.assertIn("/blob/main/CHANGELOG.md#200---2030-02-01)", notes)
+        self.assertIn("This is a release candidate:", run("2.0.0-rc.2")[1])
+        # The package versions sort as pkg-version.sh makes them.
+        self.assertEqual(release_notes.package_versions("2.0.0-alpha.1"),
+                         ("2.0.0~alpha.1", "2.0.0alpha.1"))
+        self.assertEqual(release_notes.package_versions("2.0.0-beta.3"),
+                         ("2.0.0~beta.3", "2.0.0beta.3"))
+        # Other suffixes are no pre-release of this kind: the release's packages and section.
+        for version in ("2.0.0-alpha1", "2.0.0-gamma.1", "2.0.0-Alpha.1"):
+            self.assertIsNone(release_notes.CANDIDATE.match(version), version)
+
     def test_a_missing_section_is_an_error(self):
         for version in ("3.0.0", "v1.0.0", "1.2.0-rc1"):
             code, notes, err = run(version)

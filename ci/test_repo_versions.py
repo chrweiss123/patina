@@ -21,8 +21,8 @@ class Kept(unittest.TestCase):
         self.assertEqual(tags, ["v0.10.0", "v0.9.0", "v0.8.1"])
 
     def test_pre_releases_and_other_tags_are_ignored(self):
-        code, tags = run(["v0.9.0-rc1", "v0.8.1", "0.8.0", "v0.8", "nightly", "v0.7.1", ""],
-                         "v0.9.0", 3)
+        code, tags = run(["v1.0.0-alpha.1", "v0.9.0-rc.1", "v0.9.0-beta.2", "v0.9.0-rc1", "v0.8.1",
+                          "0.8.0", "v0.8", "nightly", "v0.7.1", ""], "v0.9.0", 3)
         self.assertEqual(code, 0)
         self.assertEqual(tags, ["v0.9.0", "v0.8.1", "v0.7.1"])
 
@@ -47,7 +47,8 @@ class Kept(unittest.TestCase):
         self.assertEqual((code, tags), (0, ["v0.9.0"]))
 
     def test_bad_arguments(self):
-        for current, count in (("v0.9.0-rc1", 3), ("0.9.0", 3), ("v0.9.0", 0)):
+        for current, count in (("v0.9.0-rc1", 3), ("v0.9.0-rc.1", 3), ("v2.0.0-alpha.1", 3),
+                               ("0.9.0", 3), ("v0.9.0", 0)):
             code, tags = run(["v0.8.1"], current, count)
             self.assertEqual((code, tags), (2, []), current)
         out, err = io.StringIO(), io.StringIO()
