@@ -233,7 +233,7 @@ src/settings_index.rs 70  # measured 72.2 %: the rest are the table's const fns,
 # only in the conformance job (ignored tests), so only its plain helpers get a floor.
 
 # Kitty keyboard protocol and the keyboard-mode stack guard (1.0)
-src/kitty_keys.rs 81  # measured 83.7 %: the rest are arms of the physical-key and keypad tables
+src/kitty_keys.rs 98  # measured 100 % in CI run 51926957751 (p17-K, table-driven tests)
 src/kitty_app.rs 94
 src/kbd_guard.rs 95
 
