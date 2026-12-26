@@ -348,6 +348,9 @@ fn write_protected(
         // A migration (none yet: the file is still format 1) keeps the old file the same way.
         Ok(Saved::BackedUp(backup) | Saved::Migrated(backup)) => Ok(Some(backup)),
         Err(SaveError::Io(err)) => Err(unsaved(&err.to_string())),
+        Err(SaveError::MigrationBackupsFull) => {
+            Err(unsaved(crate::formats::backups_full_reason()))
+        }
         Err(SaveError::BackupInUse(backup)) => Err(unsaved(&fill(
             tr("the file has entries Patina could not read, and {path} already holds an earlier backup; correct the file or move the backup away"),
             &[("path", &backup.display().to_string())],

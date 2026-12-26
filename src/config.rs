@@ -3163,6 +3163,9 @@ pub enum SaveError {
     Io(io::Error),
     /// The file needs a backup, but this path already holds a different backup from this run.
     BackupInUse(PathBuf),
+    /// The file has an older format, and all names of its migration backup are taken (see
+    /// `formats::migration_backup`).
+    MigrationBackupsFull,
 }
 
 impl From<io::Error> for SaveError {
@@ -3243,6 +3246,10 @@ impl SaveError {
                 tr("Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
+            (Self::MigrationBackupsFull, file) => Self::Io(io::Error::other(
+                crate::formats::backups_full_reason(),
+            ))
+            .notice(file),
         }
     }
 
@@ -3251,6 +3258,7 @@ impl SaveError {
         match self {
             Self::Io(err) => format!("{:?}", err.kind()),
             Self::BackupInUse(_) => "an earlier backup is in the way".to_owned(),
+            Self::MigrationBackupsFull => "the migration backups are all taken".to_owned(),
         }
     }
 }

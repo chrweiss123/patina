@@ -434,6 +434,10 @@ impl State {
                 self.show_notes(Err(err));
             }
         }
+        // A file from a newer Patina is said where its lists are shown (once per opening).
+        if self.lists_error.is_none() {
+            self.lists_error = self.lists_path.as_deref().and_then(lists::newer_notice_at);
+        }
         self.notes_notice = None;
     }
 
@@ -2219,6 +2223,28 @@ mod tests {
                 .expect("a button")
         };
         assert!(position(Msg::DeleteCancel) < position(Msg::DeleteConfirm));
+    }
+
+    #[test]
+    fn lists_from_a_newer_patina_are_reported_when_the_page_opens() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        let settings = Settings::default();
+        let text = "version = 2\n\n[[list]]\nname = \"DNS\"\nhosts = [\"dns1\"]\n";
+        std::fs::write(&path, text).unwrap();
+        let mut state = state(&dir);
+        state.open(&settings);
+        assert_eq!(state.lists.len(), 1, "the lists are still shown");
+        assert_eq!(
+            state.lists_error,
+            Some(crate::formats::newer_notice(crate::formats::Kind::Hosts, 2))
+        );
+        // A current file says nothing.
+        std::fs::write(&path, text.replace("version = 2", "version = 1")).unwrap();
+        state.open(&settings);
+        assert_eq!(state.lists_error, None);
+        assert_eq!(lists::newer_notice("[[list]]\n"), None);
+        assert_eq!(lists::newer_notice("version = \"x\"\n"), None);
     }
 
     #[test]

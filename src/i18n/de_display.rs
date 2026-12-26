@@ -62,7 +62,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Kein nutzbarer Grafiktreiber gefunden: Patina zeichnet in Software, das ist langsamer.",
     ),
     (
-        "Patina did not draw its first picture last time and now draws in software. If this keeps happening, turn on Settings › Appearance › Software rendering.",
-        "Patina hat beim letzten Start kein erstes Bild gezeichnet und zeichnet jetzt in Software. Passiert das öfter: Einstellungen › Darstellung › Software-Rendering einschalten.",
+        "Patina did not draw its first picture last time and now draws in software. If this keeps happening, turn on Settings › Appearance › Advanced › Software rendering.",
+        "Patina hat beim letzten Start kein erstes Bild gezeichnet und zeichnet jetzt in Software. Passiert das öfter: Einstellungen › Darstellung › Erweitert › Software-Rendering einschalten.",
     ),
 ];

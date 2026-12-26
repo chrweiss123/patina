@@ -16,8 +16,9 @@ inside tmux, underline styles, synchronized output, Backspace as DEL on every
 system. It leaves out what Patina does not do (clipboard access by programs,
 left and right margins, the visual bell).
 
-* **Use it locally:** in a profile (Settings → Profiles → Environment variables), add
-  `TERM=patina`.
+* **Use it locally:** in a profile of your own (Settings → Profiles, select it →
+  Advanced → Environment variables), add `TERM=patina`, and set that profile as
+  **Use for new tabs** (the built-in profile cannot be changed).
 * **Panes Patina opens for hosts** never get profile variables: they keep
   `xterm-256color`.
 * **ssh from a `TERM=patina` shell** to a host without the entry gives
@@ -119,10 +120,11 @@ what other commands printed.
 as vttest asks.
 
 <a id="origin-mode-cursor-moves"></a>
-**origin-mode-cursor-moves** (core): in origin mode (DECOM) the core counts
-cursor moves up and down (CUU, CUD) from the top of the screen instead of the
-scrolling region, so a move up can leave the region. Programs rarely combine
-the two; vttest's scroll-down test shows it.
+**origin-mode-cursor-moves** (core): in origin mode (DECOM) the core adds the
+top margin of the scrolling region twice to relative cursor moves (CUU, CUD,
+CNL, CPL, CHA), so the cursor lands that many lines too low, at most at the
+bottom of the region (only a large move up can end above it). Programs rarely
+combine the two; vttest's scroll-down test shows it.
 
 <a id="tmux-origin-mode"></a>
 **tmux-origin-mode** (reference): tmux does not home the cursor into the

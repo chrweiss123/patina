@@ -5831,6 +5831,16 @@ mod tests {
         assert_eq!(remove(true, true), (Ok("net".to_owned()), None));
         assert!(!path.exists() && !kept("net") && !kept("net/ticket"));
         assert!(kept("other/ticket"), "another plugin's token stays");
+        // A migration backup of the settings is the user's copy: Patina never deletes it.
+        fill();
+        let backup = crate::formats::migration_backup_path(&path, 0, 1);
+        std::fs::write(
+            &backup,
+            "# Settings of the plugin \"net\".\nmin-count = 1\n",
+        )
+        .unwrap();
+        assert_eq!(remove(true, true), (Ok("net".to_owned()), None));
+        assert!(!path.exists() && backup.exists());
     }
 
     #[test]

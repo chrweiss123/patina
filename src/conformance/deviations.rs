@@ -109,7 +109,7 @@ pub(crate) const ALL: &[Deviation] = &[
         suite: "vttest",
         case: "2#7 2#9",
         layer: Layer::Core,
-        why: "in origin mode the core counts cursor moves up and down from the top of the screen, not of the scrolling region",
+        why: "in origin mode the core adds the top margin twice to relative cursor moves (CUU, CUD, CNL, CPL, CHA), so the cursor lands that many lines too low, at most at the region's bottom",
     },
     Deviation {
         id: "tmux-origin-mode",

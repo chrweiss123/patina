@@ -1,0 +1,11 @@
+# Settings of the plugin "demo" (Patina, Settings → Plugins).
+format_version = 1
+channels = [
+    "alerts",
+    "deploys",
+]
+greeting = "say \"hi\" \\ there"
+interval = 300
+notify = true
+region = "eu-west"
+server = "https://status.example.org"

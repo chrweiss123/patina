@@ -16,6 +16,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "the backups of the older file format are all taken; delete old .format-*.bak files",
         "die Sicherungen des älteren Dateiformats sind alle belegt; lösche alte .format-*.bak-Dateien",
     ),
+    // A plugin file of a format this version does not know could not be backed up.
+    (
+        "the file has a format this Patina version does not know, and {path} already holds an earlier backup; move the backup away",
+        "die Datei hat ein Format, das diese Patina-Version nicht kennt, und {path} enthält bereits eine frühere Sicherung; verschiebe die Sicherung",
+    ),
     // A reason in the notice about a colour scheme file.
     (
         "is from a newer Patina (format {version})",

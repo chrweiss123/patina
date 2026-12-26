@@ -395,9 +395,8 @@ pub fn migration_backup_path(path: &Path, old: u32, n: u32) -> PathBuf {
 /// backup: the first free name of `migration_backup_path(path, old, 1..=9)`, as a new file (mode
 /// 600, never an existing file or a link). A name that already holds the same bytes as a regular
 /// file is reused (a second save after a failed one). All nine names taken by something else:
-/// `Err(SaveError::BackupInUse(last))`, and nothing is written.
+/// `Err(SaveError::MigrationBackupsFull)`, and nothing is written.
 pub fn migration_backup(path: &Path, old: u32, old_text: &[u8]) -> Result<PathBuf, SaveError> {
-    let mut last = migration_backup_path(path, old, 1);
     for n in 1..=MAX_MIGRATION_BACKUPS {
         let backup = migration_backup_path(path, old, n);
         match config::write_new(&backup, old_text) {
@@ -409,9 +408,8 @@ pub fn migration_backup(path: &Path, old: u32, old_text: &[u8]) -> Result<PathBu
             }
             Err(err) => return Err(SaveError::Io(err)),
         }
-        last = backup;
     }
-    Err(SaveError::BackupInUse(last))
+    Err(SaveError::MigrationBackupsFull)
 }
 
 /// Whether `path` is a regular file (not a link, never followed) with exactly `bytes`.
@@ -437,17 +435,22 @@ fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
 
 /// Before Patina rewrites a `kind` file at `path` with a plain atomic write (the plugin files,
 /// which have no notices): a file of an older format is copied to its migration backup first,
-/// with a line in the log. A missing file, a link, or anything that is no text of at most
-/// `limit` bytes needs none (the rewrite replaces it as before). When the backup cannot be
-/// written, the rewrite must not happen.
+/// a file whose format this version does not know (newer, unreadable or no UTF-8 text) to
+/// `<file>.bak` (see `keep_unknown_format`), each with a line in the log. A missing file, a
+/// link, anything over `limit` bytes and a kind without backups need none (the rewrite replaces
+/// it as before). When the backup cannot be written, the rewrite must not happen.
 pub fn backup_before_rewrite(path: &Path, kind: Kind, limit: u64) -> io::Result<()> {
+    if !spec(kind).backup {
+        return Ok(());
+    }
     let Some(bytes) = read_regular(path, limit) else {
         return Ok(());
     };
-    let Some(old) = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| needs_migration(kind, text))
-    else {
+    let text = std::str::from_utf8(&bytes).ok();
+    if !text.is_some_and(|text| known_version(kind, text)) {
+        return keep_unknown_format(path, kind, &bytes);
+    }
+    let Some(old) = text.and_then(|text| needs_migration(kind, text)) else {
         return Ok(());
     };
     match migration_backup(path, old, &bytes) {
@@ -456,9 +459,51 @@ pub fn backup_before_rewrite(path: &Path, kind: Kind, limit: u64) -> io::Result<
             Ok(())
         }
         Err(SaveError::Io(err)) => Err(err),
-        Err(SaveError::BackupInUse(_)) => Err(io::Error::other(tr(
-            "the backups of the older file format are all taken; delete old .format-*.bak files",
-        ))),
+        Err(SaveError::BackupInUse(_) | SaveError::MigrationBackupsFull) => {
+            Err(io::Error::other(backups_full_reason()))
+        }
+    }
+}
+
+/// Why a file was not saved when all its migration backup names are taken (translated).
+pub fn backups_full_reason() -> &'static str {
+    tr("the backups of the older file format are all taken; delete old .format-*.bak files")
+}
+
+/// Whether `text` (a `kind` file) holds a format version this Patina knows: from the unmarked
+/// one up to the current one. A newer, negative or non-integer version is not known.
+fn known_version(kind: Kind, text: &str) -> bool {
+    let spec = spec(kind);
+    version_of(kind, text).is_some_and(|version| {
+        (i64::from(spec.unmarked)..=i64::from(spec.current)).contains(&version)
+    })
+}
+
+/// Copies a `kind` file whose format this Patina does not know (`bytes`, from a newer Patina or
+/// unreadable) to `<file>.bak` before a plain rewrite drops what this version does not read: a
+/// new file (mode 600, never through a link). A `.bak` that already holds the same bytes is
+/// reused; one with other bytes is never overwritten: the rewrite is refused until it is moved
+/// away.
+fn keep_unknown_format(path: &Path, kind: Kind, bytes: &[u8]) -> io::Result<()> {
+    let backup = config::backup_path(path);
+    let file = spec(kind).file;
+    match config::write_new(&backup, bytes) {
+        Ok(()) => {
+            log::info!("{file}: format unknown to this version, backup written");
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists && holds(&backup, bytes) => {
+            log::info!("{file}: format unknown to this version, backup already there");
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            log::warn!("{file}: format unknown to this version, an earlier backup is in the way");
+            Err(io::Error::other(fill(
+                tr("the file has a format this Patina version does not know, and {path} already holds an earlier backup; move the backup away"),
+                &[("path", &backup.display().to_string())],
+            )))
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -678,9 +723,7 @@ mod tests {
         migration_backup(&file, 0, b"8").unwrap();
         migration_backup(&file, 0, b"9").unwrap();
         match migration_backup(&file, 0, b"ten") {
-            Err(SaveError::BackupInUse(last)) => {
-                assert_eq!(last, migration_backup_path(&file, 0, 9));
-            }
+            Err(SaveError::MigrationBackupsFull) => {}
             other => panic!("{other:?}"),
         }
         assert!(!migration_backup_path(&file, 0, 10).exists());
@@ -807,8 +850,11 @@ mod tests {
                 Kind::Layouts => crate::layouts::parse(&newer).notices(),
                 Kind::Rules => crate::rules::file::parse(&newer).notices(),
                 Kind::Tunnels => crate::tunnels::file::parse(&newer).notices(),
-                // The host lists have no notices when they are read: only the backup below.
-                _ => vec![newer_notice(kind, 2)],
+                // The host lists have no notices when they are read: Settings → Hosts says it.
+                Kind::Hosts => crate::hosts::lists::newer_notice(&newer)
+                    .into_iter()
+                    .collect(),
+                other => panic!("{other:?}"),
             };
             assert_eq!(notices, [newer_notice(kind, 2)], "{kind:?}");
             assert_eq!(needs_migration(kind, &newer), None, "{kind:?}");
@@ -941,6 +987,117 @@ mod tests {
             fs::write(migration_backup_path(&keys, 0, n), format!("{n}")).unwrap();
         }
         assert!(backup_before_rewrite(&keys, Kind::PluginKeys, 1024).is_err());
+    }
+
+    #[test]
+    fn plugin_files_of_an_unknown_format_are_backed_up_before_a_rewrite() {
+        let temp = TempDir::new();
+        let repos = "# Plugin repositories (Patina).\nversion = 2\n\n[[repo]]\nid = \"team\"\n\
+                     name = \"Team\"\nmirror = \"https://mirror.example.org\"\n";
+        let values = "# Settings of the plugin \"demo\" (Patina, Settings → Plugins).\n\
+                      format_version = 2\ncount = 3\n";
+        for (kind, name, text) in [
+            (Kind::PluginRepos, "plugin-repos.toml", repos),
+            (Kind::PluginSettings, "demo.toml", values),
+            (
+                Kind::PluginKeys,
+                "plugin-keys.toml",
+                "version = \"x\"\n[[key]]\n",
+            ),
+            (
+                Kind::Grants,
+                "grants.toml",
+                "version = -1\nenabled = true\n",
+            ),
+        ] {
+            let path = temp.0.join(name);
+            fs::write(&path, text).unwrap();
+            backup_before_rewrite(&path, kind, 64 * 1024).unwrap();
+            let backup = config::backup_path(&path);
+            assert_eq!(fs::read_to_string(&backup).unwrap(), text, "{kind:?}");
+            assert_eq!(mode(&backup), 0o600, "{kind:?}");
+            for old in 0..=2 {
+                assert!(!migration_backup_path(&path, old, 1).exists(), "{kind:?}");
+            }
+            // Again (a rewrite that failed after the backup): the same backup is reused.
+            backup_before_rewrite(&path, kind, 64 * 1024).unwrap();
+            assert_eq!(fs::read_to_string(&backup).unwrap(), text, "{kind:?}");
+        }
+        // Another newer file while the backup holds other bytes: refused, both stay.
+        let path = temp.0.join("plugin-repos.toml");
+        let other = "version = 3\n";
+        fs::write(&path, other).unwrap();
+        let err = backup_before_rewrite(&path, Kind::PluginRepos, 64 * 1024).unwrap_err();
+        assert!(err.to_string().contains("plugin-repos.toml.bak"), "{err}");
+        assert!(err.to_string().contains("move the backup away"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), other);
+        assert_eq!(
+            fs::read_to_string(config::backup_path(&path)).unwrap(),
+            repos
+        );
+        // A link at the backup name is never followed or written through.
+        let link = temp.0.join("origin.toml");
+        fs::write(&link, "version = 9\n").unwrap();
+        let target = temp.0.join("target");
+        fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, config::backup_path(&link)).unwrap();
+        assert!(backup_before_rewrite(&link, Kind::Origin, 1024).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        // Bytes that are no UTF-8 text are kept too.
+        let binary = temp.0.join("binary.toml");
+        fs::write(&binary, b"version = 1\n\xff\xfe\n").unwrap();
+        backup_before_rewrite(&binary, Kind::PluginSettings, 1024).unwrap();
+        assert_eq!(
+            fs::read(config::backup_path(&binary)).unwrap(),
+            b"version = 1\n\xff\xfe\n"
+        );
+        // A current file gets no backup at all; neither does the repository cache.
+        let current = temp.0.join("current.toml");
+        fs::write(&current, "# Plugin repositories (Patina).\nversion = 1\n").unwrap();
+        backup_before_rewrite(&current, Kind::PluginRepos, 1024).unwrap();
+        assert!(!config::backup_path(&current).exists());
+        assert!(!migration_backup_path(&current, 1, 1).exists());
+        let state = temp.0.join("state.toml");
+        fs::write(&state, "version = 5\n").unwrap();
+        backup_before_rewrite(&state, Kind::RepoState, 1024).unwrap();
+        assert!(!config::backup_path(&state).exists());
+    }
+
+    #[test]
+    fn a_side_file_whose_migration_backups_are_all_taken_says_so() {
+        let temp = TempDir::new();
+        let path = temp.0.join("snippets.toml");
+        let old = UNMARKED[1].1;
+        fs::write(&path, old).unwrap();
+        for n in 1..=MAX_MIGRATION_BACKUPS {
+            fs::write(migration_backup_path(&path, 0, n), format!("earlier {n}")).unwrap();
+        }
+        let parsed = crate::snippets::parse(old);
+        let err = crate::snippets::save(&path, &parsed.snippets, &mut config::Backups::default())
+            .unwrap_err();
+        assert!(matches!(err, SaveError::MigrationBackupsFull), "{err:?}");
+        let notice = err.notice(config::SavedFile::Snippets);
+        assert!(
+            notice.starts_with("Snippets could not be saved"),
+            "{notice}"
+        );
+        assert!(notice.contains(".format-*.bak"), "{notice}");
+        assert!(!notice.contains("could not keep"), "{notice}");
+        assert_eq!(err.log_reason(), "the migration backups are all taken");
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert!(!config::backup_path(&path).exists());
+        // The host lists say the same.
+        let hosts = temp.0.join("hosts.toml");
+        let old = UNMARKED[0].1;
+        fs::write(&hosts, old).unwrap();
+        for n in 1..=MAX_MIGRATION_BACKUPS {
+            fs::write(migration_backup_path(&hosts, 0, n), format!("earlier {n}")).unwrap();
+        }
+        let file = crate::hosts::lists::kept(crate::hosts::lists::parse_file(old).unwrap());
+        let err = crate::hosts::lists::save(&hosts, &file).unwrap_err();
+        assert!(err.contains(".format-*.bak"), "{err}");
+        assert!(!err.contains("could not keep"), "{err}");
+        assert_eq!(fs::read_to_string(&hosts).unwrap(), old);
     }
 
     #[test]
