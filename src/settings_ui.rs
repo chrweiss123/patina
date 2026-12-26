@@ -235,6 +235,12 @@ pub enum Change {
     HostsPerTab(u32),
     HostsLayout(GroupLayout),
     HostsKeepEnded(bool),
+    // Shared ssh connections
+    HostsShare(bool),
+    /// The keep time of an unused shared connection, in seconds.
+    HostsShareKeep(u32),
+    /// The host patterns that never share.
+    HostsShareExcept(String),
     BroadcastGroupsDefault(bool),
     LivePattern(String),
     ConfirmCommands(Vec<String>),
@@ -332,6 +338,10 @@ impl Change {
             Change::HostsPerTab(value) => settings.hosts.per_tab = value,
             Change::HostsLayout(value) => settings.hosts.layout = value,
             Change::HostsKeepEnded(value) => settings.hosts.keep_ended_connections = value,
+            // Shared ssh connections
+            Change::HostsShare(value) => settings.hosts.share_connections = value,
+            Change::HostsShareKeep(value) => settings.hosts.share_keep_seconds = value,
+            Change::HostsShareExcept(value) => settings.hosts.share_except = value,
             Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
@@ -1680,6 +1690,18 @@ mod tests {
             (
                 Change::HostsKeepEnded(false),
                 Box::new(|s| s.hosts.keep_ended_connections = false),
+            ),
+            (
+                Change::HostsShare(false),
+                Box::new(|s| s.hosts.share_connections = false),
+            ),
+            (
+                Change::HostsShareKeep(900),
+                Box::new(|s| s.hosts.share_keep_seconds = 900),
+            ),
+            (
+                Change::HostsShareExcept("db-*".into()),
+                Box::new(|s| s.hosts.share_except = "db-*".into()),
             ),
             (
                 Change::BroadcastGroupsDefault(false),

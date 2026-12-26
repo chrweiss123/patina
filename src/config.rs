@@ -50,6 +50,11 @@ pub const MAX_OPACITY: u32 = 100;
 pub const MIN_HOSTS_PER_TAB: u32 = 1;
 pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
+/// How long an unused shared ssh connection stays open (`hosts.share_keep_seconds`,
+/// OpenSSH's `ControlPersist`): never forever.
+pub const MIN_SHARE_KEEP_SECONDS: u32 = 10;
+pub const MAX_SHARE_KEEP_SECONDS: u32 = 3600;
+pub const DEFAULT_SHARE_KEEP_SECONDS: u32 = 300;
 pub const MIN_FINISHED_AFTER_SECS: u32 = 1;
 pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
 /// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).
@@ -584,6 +589,16 @@ pub struct Hosts {
     /// A pane started for a host stays open when its ssh/tsh ends, showing the
     /// exit code with Reconnect and Close; off: it closes like a shell.
     pub keep_ended_connections: bool,
+    // Shared ssh connections
+    /// Panes to the same host share one ssh connection (OpenSSH `ControlMaster`, see
+    /// `sshmux.rs`), unless the ssh configuration sets that up itself.
+    pub share_connections: bool,
+    /// How long an unused shared connection stays open (`ControlPersist`); clamped to
+    /// `MIN_SHARE_KEEP_SECONDS..=MAX_SHARE_KEEP_SECONDS`.
+    pub share_keep_seconds: u32,
+    /// Comma-separated host patterns that never share (as for live hosts, see
+    /// `guard::is_live`). Empty: every host shares.
+    pub share_except: String,
 }
 
 /// Typing into several panes at once, and the guard for live hosts.
@@ -793,6 +808,10 @@ impl Default for Hosts {
             per_tab: DEFAULT_HOSTS_PER_TAB,
             layout: GroupLayout::Distributed,
             keep_ended_connections: true,
+            // Shared ssh connections
+            share_connections: true,
+            share_keep_seconds: DEFAULT_SHARE_KEEP_SECONDS,
+            share_except: String::new(),
         }
     }
 }
@@ -1896,6 +1915,25 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.hosts.keep_ended_connections);
                 true
             }
+            // Shared ssh connections
+            ("hosts", "share_connections") => {
+                self.out.hosts.share_connections =
+                    self.boolean(&name, &value, base.hosts.share_connections);
+                true
+            }
+            ("hosts", "share_keep_seconds") => {
+                self.out.hosts.share_keep_seconds = self.int_in(
+                    &name,
+                    &value,
+                    (MIN_SHARE_KEEP_SECONDS, MAX_SHARE_KEEP_SECONDS),
+                    base.hosts.share_keep_seconds,
+                );
+                true
+            }
+            ("hosts", "share_except") => {
+                self.out.hosts.share_except = self.text(&name, &value, &base.hosts.share_except);
+                true
+            }
             ("broadcast", "groups_default") => {
                 self.out.broadcast.groups_default =
                     self.boolean(&name, &value, base.broadcast.groups_default);
@@ -2825,9 +2863,18 @@ pub fn serialize(settings: &Settings) -> String {
     ));
     out.push_str(&format!("layout = {}\n", quote(hosts.layout.id())));
     out.push_str(&format!(
-        "keep_ended_connections = {}\n\n",
+        "keep_ended_connections = {}\n",
         hosts.keep_ended_connections
     ));
+    // Shared ssh connections
+    out += &format!("share_connections = {}\n", hosts.share_connections);
+    out += &format!(
+        "share_keep_seconds = {}\n",
+        hosts
+            .share_keep_seconds
+            .clamp(MIN_SHARE_KEEP_SECONDS, MAX_SHARE_KEEP_SECONDS)
+    );
+    out += &format!("share_except = {}\n\n", quote(&hosts.share_except));
 
     let broadcast = &settings.broadcast;
     out.push_str("[broadcast]\n");
@@ -3774,6 +3821,9 @@ mod tests {
             per_tab: 7,
             layout: GroupLayout::SingleTab,
             keep_ended_connections: false,
+            share_connections: false,
+            share_keep_seconds: 1800,
+            share_except: "db-*, *.prod".to_owned(),
         };
         settings.extras = crate::extras::Extras {
             clean_paste: true,
@@ -4656,6 +4706,45 @@ mod tests {
             "x".repeat(MAX_TEXT_LEN + 1)
         );
         assert_eq!(parse(&long).settings.recording.auto_hosts, "");
+    }
+
+    #[test]
+    fn shared_ssh_connections_default_round_trip_and_stay_in_bounds() {
+        let defaults = parse("").settings.hosts;
+        assert!(defaults.share_connections);
+        assert_eq!(defaults.share_keep_seconds, DEFAULT_SHARE_KEEP_SECONDS);
+        assert_eq!(defaults.share_except, "");
+        let report = parse(
+            "[hosts]\nshare_connections = false\nshare_keep_seconds = 900\nshare_except = \" db-*, *.prod \"\n",
+        );
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let hosts = &report.settings.hosts;
+        assert!(!hosts.share_connections);
+        assert_eq!(hosts.share_keep_seconds, 900);
+        assert_eq!(hosts.share_except, "db-*, *.prod");
+        let text = serialize(&report.settings);
+        assert!(text.contains("share_connections = false\nshare_keep_seconds = 900\nshare_except = \"db-*, *.prod\"\n"));
+        assert_eq!(parse(&text).settings.hosts, report.settings.hosts);
+        // Out of range: limited, with a notice; never "forever".
+        for (value, limited) in [
+            (0, MIN_SHARE_KEEP_SECONDS),
+            (86_400, MAX_SHARE_KEEP_SECONDS),
+        ] {
+            let report = parse(&format!("[hosts]\nshare_keep_seconds = {value}\n"));
+            assert_eq!(report.settings.hosts.share_keep_seconds, limited);
+            assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        }
+        // Wrong types and too long patterns: the defaults, with a notice each.
+        let report = parse(&format!(
+            "[hosts]\nshare_connections = \"yes\"\nshare_keep_seconds = \"5m\"\nshare_except = \"{}\"\n",
+            "x".repeat(MAX_TEXT_LEN + 1)
+        ));
+        assert_eq!(report.settings.hosts, defaults);
+        assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
+        // A value written by hand beyond the limits is written back within them.
+        let mut settings = Settings::default();
+        settings.hosts.share_keep_seconds = 99_999;
+        assert!(serialize(&settings).contains("share_keep_seconds = 3600\n"));
     }
 
     #[test]

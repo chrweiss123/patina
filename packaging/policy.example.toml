@@ -83,6 +83,11 @@ enabled = true
 # (Settings → General → "Keep shells running in the background" stays off). A service that
 # already runs ends itself and its shells at the next connection.
 persistent = true
+# ---- Shared ssh connections (Patina 2.0) ----
+[ssh]
+# false: Patina never adds its ControlMaster options, so every host pane logs in on its own.
+# Sharing set up in ssh_config files (the user's or /etc/ssh/ssh_config) is ssh's business.
+connection_sharing = true
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.

@@ -1,0 +1,829 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Shared ssh connections in the app (see `sshmux.rs`): the shell of a host pane with Patina's
+//! options when the decision allows them, "Disconnect shared connection" (context menu,
+//! palette), and "Reconnect" after a network warning, which first stops the shared connection
+//! from taking new panes.
+//!
+//! Patina never creates, reads or deletes the control sockets: ssh does. It only runs
+//! `ssh -O exit` (Disconnect) and `ssh -O stop` (Reconnect after a network warning), short and
+//! time-limited, on a background thread.
+
+use std::cell::Cell;
+#[cfg(test)]
+use std::cell::RefCell;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use iced::Task;
+
+use crate::connection::Launch;
+use crate::group::{GroupAction, PendingGroup};
+use crate::hosts::{self, ssh_config};
+use crate::i18n::{fill, tr};
+use crate::session::{PaneId, Shell};
+use crate::sshmux::{self, ControlOp, Decision, Reason};
+use crate::{focus, App, Message};
+
+/// How long one scan of the ssh configuration is used again (opening a group of 100 hosts
+/// reads the files once).
+const SCAN_REUSE: Duration = Duration::from_secs(2);
+
+/// Where Patina looks: the runtime folder and the files ssh reads.
+pub(crate) struct Env {
+    pub(crate) runtime: Option<OsString>,
+    pub(crate) roots: Vec<ssh_config::Root>,
+    pub(crate) homes: Vec<PathBuf>,
+}
+
+impl Env {
+    /// From the user database, `$HOME` and `$XDG_RUNTIME_DIR`. `None` in tests: they never read
+    /// the real ssh configuration or use the real runtime folder (they set their own).
+    fn system() -> Option<Env> {
+        if cfg!(test) {
+            return None;
+        }
+        let homes = sshmux::homes();
+        Some(Env {
+            runtime: std::env::var_os("XDG_RUNTIME_DIR"),
+            roots: sshmux::config_roots(&homes),
+            homes,
+        })
+    }
+}
+
+/// The state of connection sharing in the app.
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) env: Option<Env>,
+    /// The last scan of the ssh configuration, and when it was made.
+    scan: Cell<Option<(Instant, ssh_config::Sharing)>>,
+    /// The kind of the last decision that was logged (`Some(None)`: shared).
+    logged: Cell<Option<Option<Reason>>>,
+    /// Tests: the fake ssh started instead of the real one (panes and control commands).
+    #[cfg(test)]
+    pub(crate) fake_ssh: Option<PathBuf>,
+    /// Tests: a longer limit for the socket folder (temporary folders have long paths).
+    #[cfg(test)]
+    pub(crate) dir_limit: Option<usize>,
+    /// Tests: the arguments of every host pane started, in order.
+    #[cfg(test)]
+    pub(crate) started: RefCell<Vec<Vec<String>>>,
+}
+
+impl State {
+    pub(crate) fn new() -> Self {
+        Self {
+            env: Env::system(),
+            ..Self::default()
+        }
+    }
+
+    /// What the ssh configuration says about sharing (scanned again after `SCAN_REUSE`).
+    /// Without an environment nothing can be known.
+    fn sharing(&self) -> ssh_config::Sharing {
+        let Some(env) = &self.env else {
+            return ssh_config::Sharing::Unknown;
+        };
+        if let Some((at, sharing)) = self.scan.get() {
+            if at.elapsed() < SCAN_REUSE {
+                return sharing;
+            }
+        }
+        let sharing = ssh_config::sharing(&env.roots, &env.homes);
+        self.scan.set(Some((Instant::now(), sharing)));
+        sharing
+    }
+
+    /// The folder of the control sockets (created if needed).
+    fn dir(&self) -> Result<PathBuf, Reason> {
+        let Some(env) = &self.env else {
+            return Err(Reason::NoRuntimeDir);
+        };
+        #[cfg(test)]
+        let limit = self.dir_limit.unwrap_or(sshmux::MAX_DIR_BYTES);
+        #[cfg(not(test))]
+        let limit = sshmux::MAX_DIR_BYTES;
+        sshmux::control_dir(env.runtime.clone(), limit)
+    }
+
+    /// Logs the kind of a decision when it differs from the last one (never a host, a user or
+    /// a path).
+    fn log(&self, decision: &Decision) {
+        let kind = match decision {
+            Decision::Share(_) => None,
+            Decision::Own(reason) => Some(*reason),
+        };
+        if self.logged.get() != Some(kind) {
+            self.logged.set(Some(kind));
+            match kind {
+                None => log::info!("shared ssh connections: Patina adds its options"),
+                Some(reason) => log::info!("shared ssh connections: not added ({reason:?})"),
+            }
+        }
+    }
+}
+
+/// What connection sharing hears from the menus and from its background work.
+#[derive(Clone, Debug)]
+pub(crate) enum Msg {
+    /// Menu or palette: the shared connection of this pane is to end (asks first while panes
+    /// over it run).
+    Disconnect(PaneId),
+    /// `ssh -O exit` ended: the target shown, and its answer.
+    Exited {
+        target: String,
+        result: Result<bool, String>,
+    },
+    /// `ssh -O stop` ended (its answer does not matter): the pane connects again now.
+    Stopped(PaneId),
+}
+
+/// Why Patina leaves sharing to ssh or cannot share here, for the settings and notices; `None`
+/// for the reasons the user chose (setting, exceptions, tsh) or the policy (shown elsewhere).
+pub(crate) fn reason_text(reason: Reason) -> Option<&'static str> {
+    match reason {
+        Reason::UserConfig => Some(tr(
+            "Your ssh configuration sets up connection sharing itself (ControlMaster, ControlPath or ControlPersist), so Patina leaves it to ssh.",
+        )),
+        Reason::ConfigUnclear => Some(tr(
+            "Patina cannot read all of your ssh configuration, so it leaves connection sharing to ssh.",
+        )),
+        Reason::NoRuntimeDir => Some(tr(
+            "Not available here: the runtime folder ($XDG_RUNTIME_DIR) is missing or not private.",
+        )),
+        Reason::OddPath => Some(tr(
+            "Not available here: the path of the runtime folder is too long or unusual for ssh's control sockets.",
+        )),
+        Reason::Tsh | Reason::Policy | Reason::Off | Reason::Excepted => None,
+    }
+}
+
+impl App {
+    /// The decision for `launch` now: policy, settings, the ssh configuration, the folder.
+    pub(crate) fn sharing_decision(&self, launch: &Launch) -> Decision {
+        let hosts = &self.settings.hosts;
+        let inputs = sshmux::Inputs {
+            allowed: crate::policy::current().connection_sharing_allowed(),
+            enabled: hosts.share_connections,
+            except: &hosts.share_except,
+            keep_seconds: hosts.share_keep_seconds,
+        };
+        let decision = sshmux::decide(launch, &inputs, || self.mux.dir(), || self.mux.sharing());
+        self.mux.log(&decision);
+        decision
+    }
+
+    /// The shell of a host pane: `program` and `args` as `Launch::command` built and validated
+    /// them, with Patina's options in front when the decision allows them. Also returns
+    /// whether the pane shares. Tests start the fake ssh when they set one (else
+    /// `launch_program`, as for every host pane).
+    pub(crate) fn host_shell(
+        &self,
+        launch: &Launch,
+        program: String,
+        args: Vec<String>,
+    ) -> (Shell, bool) {
+        let (args, shared) = match self.sharing_decision(launch) {
+            Decision::Share(options) => (sshmux::with_options(options, args), true),
+            Decision::Own(_) => (args, false),
+        };
+        #[cfg(test)]
+        {
+            self.mux.started.borrow_mut().push(args.clone());
+            if let Some(fake) = &self.mux.fake_ssh {
+                return (Shell::new(fake.display().to_string(), args), shared);
+            }
+        }
+        (self.launch_shell(program, args), shared)
+    }
+
+    pub(crate) fn sharing_message(&mut self, msg: Msg) -> Task<Message> {
+        match msg {
+            Msg::Disconnect(id) => self.ask_disconnect_shared(id),
+            Msg::Exited { target, result } => {
+                match result {
+                    Ok(true) => self.show_toast(fill(
+                        tr("Shared connection to {host} ended."),
+                        &[("host", &target)],
+                    )),
+                    Ok(false) => self.show_toast(fill(
+                        tr("No shared connection to {host} was open."),
+                        &[("host", &target)],
+                    )),
+                    Err(error) => self.add_notice(fill(
+                        tr("Could not end the shared connection to {host}: {error}"),
+                        &[("host", &target), ("error", &error)],
+                    )),
+                }
+                Task::none()
+            }
+            Msg::Stopped(id) => {
+                // In whatever window the pane is now.
+                let mut task = Task::none();
+                self.for_each_window(|app| {
+                    if app.w.locate(id).is_some() {
+                        task = app.connect_pane_as(id, true);
+                    }
+                });
+                task
+            }
+        }
+    }
+
+    /// "Disconnect shared connection" for pane `id`: every pane over the same shared
+    /// connection (same host and login, any window) is disconnected, then the connection ends.
+    /// While some of them run, the question of "Disconnect all" comes first.
+    fn ask_disconnect_shared(&mut self, id: PaneId) -> Task<Message> {
+        let Some(launch) = self
+            .any_pane(id)
+            .filter(|pane| pane.shared)
+            .and_then(|pane| pane.launch.clone())
+        else {
+            return Task::none();
+        };
+        let panes = self.shared_panes(&sshmux::key(&launch));
+        let counts = self.host_counts(&panes);
+        if counts.running == 0 {
+            return self.end_master(launch);
+        }
+        self.ask_group(PendingGroup {
+            action: GroupAction::DisconnectAll,
+            panes,
+            running: counts.running,
+            live: counts.live_running,
+            focus: focus::Ring::starting_at(0),
+            end_master: Some(launch),
+        })
+    }
+
+    /// The panes of all windows that were started with a shared connection under `key`.
+    fn shared_panes(&self, key: &(String, Option<String>)) -> Vec<PaneId> {
+        self.panes_in_display_order()
+            .filter(|(_, _, pane)| pane.shared)
+            .filter(|(_, _, pane)| {
+                pane.launch
+                    .as_ref()
+                    .is_some_and(|launch| sshmux::key(launch) == *key)
+            })
+            .map(|(_, _, pane)| pane.id)
+            .collect()
+    }
+
+    /// Program and arguments of `ssh -O <op>` for `launch` (the socket folder as for its pane).
+    /// Tests run the fake ssh, and nothing without one.
+    fn control(&self, op: ControlOp, launch: &Launch) -> Result<(String, Vec<String>), String> {
+        let dir = self
+            .mux
+            .dir()
+            .map_err(|reason| reason_text(reason).unwrap_or_default().to_owned())?;
+        let (program, args) = sshmux::control_command(op, &dir, launch)?;
+        #[cfg(test)]
+        let program = match &self.mux.fake_ssh {
+            Some(fake) => {
+                let _ = program;
+                fake.display().to_string()
+            }
+            None => return Err("no fake ssh in this test".to_owned()),
+        };
+        Ok((program, args))
+    }
+
+    /// Ends the shared connection of `launch` (`ssh -O exit` on a background thread); a short
+    /// hint or a notice says how it went.
+    pub(crate) fn end_master(&self, launch: Launch) -> Task<Message> {
+        let target = hosts::printable(&launch.title());
+        match self.control(ControlOp::Exit, &launch) {
+            Ok((program, args)) => Task::perform(
+                crate::updater::blocking(move || sshmux::run_control(&program, &args)),
+                move |result| {
+                    Message::Sharing(Msg::Exited {
+                        target,
+                        result: result.and_then(|answer| answer),
+                    })
+                },
+            ),
+            Err(error) => Task::done(Message::Sharing(Msg::Exited {
+                target,
+                result: Err(error),
+            })),
+        }
+    }
+
+    /// "Reconnect" in the network warning of pane `id`: a pane with a shared connection first
+    /// stops that connection from taking new panes (`ssh -O stop`, the running ones go on), so
+    /// the new ssh logs in afresh instead of joining a connection that may be dead.
+    pub(crate) fn reconnect_running(&mut self, id: PaneId) -> Task<Message> {
+        let launch = self
+            .pane_by_id(id)
+            .filter(|pane| pane.shared && pane.status.is_running())
+            .and_then(|pane| pane.launch.clone());
+        if let Some(Ok((program, args))) =
+            launch.map(|launch| self.control(ControlOp::Stop, &launch))
+        {
+            return Task::perform(
+                crate::updater::blocking(move || sshmux::run_control(&program, &args)),
+                move |_| Message::Sharing(Msg::Stopped(id)),
+            );
+        }
+        self.connect_pane_as(id, true)
+    }
+
+    /// The note under the switch in Settings: why Patina leaves sharing to the ssh
+    /// configuration or cannot share here; `None` when it shares or the policy forbids it (the
+    /// page says so itself).
+    pub(crate) fn sharing_note(&self) -> Option<String> {
+        if !crate::policy::current().connection_sharing_allowed() {
+            return None;
+        }
+        let reason = match self.mux.sharing() {
+            ssh_config::Sharing::Set => Reason::UserConfig,
+            ssh_config::Sharing::Unknown => Reason::ConfigUnclear,
+            ssh_config::Sharing::Unset => self.mux.dir().err()?,
+        };
+        reason_text(reason).map(str::to_owned)
+    }
+
+    /// The palette's "Disconnect shared connection": the focused pane's target, if it was
+    /// started with a shared connection.
+    pub(crate) fn palette_shared_connection(&self) -> Option<String> {
+        let pane = self.focused();
+        pane.launch
+            .as_ref()
+            .filter(|_| pane.shared)
+            .map(|launch| hosts::printable(&launch.title()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::path::Path;
+    use std::time::SystemTime;
+
+    use super::*;
+    use crate::connection::Status;
+    use crate::hosts::Connect;
+    use crate::policy::{self, Policy};
+    use crate::tabmenu::CloseMsg;
+    use crate::test_dir::TempDir;
+    use crate::test_env;
+
+    /// Records its arguments next to itself (`args` for a connection, `control` for a control
+    /// command), whole or not at all; a control command (`-O`) ends at once, a connection keeps
+    /// running.
+    const FAKE_SSH: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+if [ "$1" = "-O" ]; then out="$dir/control"; else out="$dir/args"; fi
+: > "$out.$$"
+for a in "$@"; do printf '%s\n' "$a" >> "$out.$$"; done
+mv "$out.$$" "$out"
+[ "$1" = "-O" ] && exit 0
+exec sleep 600
+"#;
+
+    /// A home with `.ssh/<name>` files, a private runtime folder and the fake ssh.
+    struct Setup {
+        home: TempDir,
+        runtime: TempDir,
+        bin: TempDir,
+    }
+
+    impl Setup {
+        fn new(files: &[(&str, &str)]) -> Setup {
+            let home = TempDir::new();
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(home.0.join(".ssh"))
+                .unwrap();
+            for (name, text) in files {
+                let path = home.0.join(".ssh").join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            let bin = TempDir::for_programs();
+            let fake = bin.0.join("ssh");
+            fs::write(&fake, FAKE_SSH).unwrap();
+            fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+            Setup {
+                home,
+                runtime: TempDir::sub("rt"),
+                bin,
+            }
+        }
+
+        /// The folder of the control sockets.
+        fn sockets(&self) -> PathBuf {
+            self.runtime.0.join("patina").join("ssh")
+        }
+
+        /// An application that uses this home (only its `~/.ssh/config`, never /etc), runtime
+        /// folder and fake ssh.
+        fn app(&self) -> App {
+            let mut app = test_env::app();
+            let ssh = self.home.0.join(".ssh");
+            app.mux.env = Some(Env {
+                runtime: Some(self.runtime.0.clone().into()),
+                roots: vec![ssh_config::Root {
+                    file: ssh.join("config"),
+                    base: ssh,
+                }],
+                homes: vec![self.home.0.clone()],
+            });
+            app.mux.fake_ssh = Some(self.bin.0.join("ssh"));
+            app.mux.dir_limit = Some(4096);
+            app
+        }
+
+        /// What the fake ssh got last for a connection, once it holds `count` arguments (at
+        /// most 5 s).
+        fn recorded(&self, count: usize) -> Vec<String> {
+            self.recorded_in("args", count)
+        }
+
+        /// The same from the file `name` (`args` or `control`).
+        fn recorded_in(&self, name: &str, count: usize) -> Vec<String> {
+            let path = self.bin.0.join(name);
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let args: Vec<String> = fs::read_to_string(&path)
+                    .map(|text| text.lines().map(str::to_owned).collect())
+                    .unwrap_or_default();
+                if args.len() == count || Instant::now() >= until {
+                    return args;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    /// A path below a folder: a file's bytes and time of change, or `None` for a folder.
+    type Entry = (PathBuf, Option<(Vec<u8>, SystemTime)>);
+
+    /// Every file below `dir` with its bytes and time of change, and every folder.
+    fn tree(dir: &Path) -> Vec<Entry> {
+        let mut out = Vec::new();
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                out.push((path.clone(), None));
+                out.extend(tree(&path));
+            } else {
+                out.push((
+                    path.clone(),
+                    Some((fs::read(&path).unwrap(), meta.modified().unwrap())),
+                ));
+            }
+        }
+        out
+    }
+
+    fn host(name: &str, connect: Connect) -> hosts::Host {
+        hosts::Host {
+            name: name.to_owned(),
+            user: None,
+            source: hosts::SourceId::History,
+            connect,
+        }
+    }
+
+    /// Opens `name` beside the focused pane (as the picker does); returns the new pane.
+    fn open(app: &mut App, name: &str, user: Option<&str>) -> PaneId {
+        open_with(app, host(name, Connect::Ssh), user)
+    }
+
+    fn open_with(app: &mut App, host: hosts::Host, user: Option<&str>) -> PaneId {
+        let _ = app.open_hosts(String::new(), vec![host], user.map(str::to_owned));
+        app.focused().id
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// The pane's context menu offers "Disconnect shared connection".
+    fn menu_offers(app: &App, id: PaneId) -> bool {
+        let pane = app.any_pane(id).unwrap();
+        App::pane_menu(pane, iced::Point::ORIGIN, None, None, None).shared == Some(id)
+    }
+
+    fn last_started(app: &App) -> Vec<String> {
+        app.mux.started.borrow().last().cloned().unwrap_or_default()
+    }
+
+    /// The order's required test: Patina adds no option when the ssh configuration mentions
+    /// connection sharing anywhere, and leaves the configuration exactly as it was.
+    #[test]
+    fn the_users_own_controlmaster_setting_stays_untouched() {
+        let own = "Host *\n    ControlMaster auto\n    ControlPath ~/.ssh/cm-%C\n    ControlPersist 10m\n";
+        let cases: [(&str, Vec<(&str, &str)>); 4] = [
+            ("own sharing for every host", vec![("config", own)]),
+            (
+                "sharing set (off) for another host only",
+                vec![("config", "Host db1\n    ControlMaster no\n")],
+            ),
+            (
+                "sharing in an included file",
+                vec![
+                    ("config", "Host a\nInclude conf.d/*.conf\n"),
+                    ("conf.d/50-mux.conf", "ControlPersist yes\n"),
+                ],
+            ),
+            (
+                "an include Patina cannot follow",
+                vec![("config", "Include %d/extra\n")],
+            ),
+        ];
+        for (case, files) in cases {
+            let setup = Setup::new(&files);
+            let before = tree(&setup.home.0);
+            let mut app = setup.app();
+            let id = open(&mut app, "web01", None);
+            // ssh gets exactly its own arguments.
+            assert_eq!(setup.recorded(2), ["--", "web01"], "{case}");
+            assert_eq!(last_started(&app), ["--", "web01"], "{case}");
+            assert!(!app.any_pane(id).unwrap().shared, "{case}");
+            assert!(!menu_offers(&app, id), "{case}");
+            assert_eq!(app.palette_shared_connection(), None, "{case}");
+            // The configuration and everything around it is untouched, and Patina made no
+            // folder for sockets.
+            assert_eq!(tree(&setup.home.0), before, "{case}");
+            assert!(!setup.sockets().exists(), "{case}");
+            let _ = app.view();
+        }
+    }
+
+    #[test]
+    fn without_a_setup_of_its_own_a_host_pane_shares() {
+        let setup = Setup::new(&[("config", "Host web01\n    User deploy\n")]);
+        let mut app = setup.app();
+        let id = open(&mut app, "web01", Some("root"));
+        let sockets = setup.sockets();
+        let path = format!("ControlPath={}/%C", sockets.display());
+        let expected = strings(&[
+            "-o",
+            "ControlMaster=auto",
+            "-o",
+            &path,
+            "-o",
+            "ControlPersist=300",
+            "-l",
+            "root",
+            "--",
+            "web01",
+        ]);
+        assert_eq!(setup.recorded(expected.len()), expected);
+        assert_eq!(
+            fs::symlink_metadata(&sockets).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(app.any_pane(id).unwrap().shared);
+        assert!(menu_offers(&app, id));
+        assert_eq!(
+            app.palette_shared_connection().as_deref(),
+            Some("root@web01")
+        );
+        let _ = app.view();
+        // The keep time comes from the settings.
+        app.settings.hosts.share_keep_seconds = 900;
+        open(&mut app, "db01", None);
+        assert_eq!(
+            last_started(&app),
+            strings(&[
+                "-o",
+                "ControlMaster=auto",
+                "-o",
+                &path,
+                "-o",
+                "ControlPersist=900",
+                "--",
+                "db01"
+            ])
+        );
+    }
+
+    #[test]
+    fn policy_setting_exceptions_and_tsh_keep_their_own_connection() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        policy::set_policy_for_test(Policy {
+            connection_sharing: false,
+            ..Policy::unrestricted()
+        });
+        let id = open(&mut app, "web01", None);
+        assert_eq!(last_started(&app), ["--", "web01"]);
+        assert!(!app.any_pane(id).unwrap().shared);
+        policy::set_policy_for_test(Policy::unrestricted());
+        app.settings.hosts.share_connections = false;
+        open(&mut app, "web01", None);
+        assert_eq!(last_started(&app), ["--", "web01"]);
+        app.settings.hosts.share_connections = true;
+        app.settings.hosts.share_except = "db-*, web".to_owned();
+        let id = open(&mut app, "web01", None);
+        assert_eq!(last_started(&app), ["--", "web01"]);
+        assert!(!app.any_pane(id).unwrap().shared);
+        let id = open_with(&mut app, host("web01", Connect::Tsh), None);
+        assert_eq!(last_started(&app), ["ssh", "--", "web01"]);
+        assert!(!app.any_pane(id).unwrap().shared);
+        // None of them made a folder for sockets.
+        assert!(!setup.sockets().exists());
+        // Another host shares.
+        let id = open(&mut app, "app01", None);
+        assert!(app.any_pane(id).unwrap().shared);
+    }
+
+    #[test]
+    fn a_runtime_folder_ssh_cannot_use_means_no_sharing() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        app.mux.dir_limit = None;
+        // The temporary runtime folder is longer than real ones.
+        if setup.sockets().as_os_str().len() > sshmux::MAX_DIR_BYTES {
+            let id = open(&mut app, "web01", None);
+            assert_eq!(last_started(&app), ["--", "web01"]);
+            assert!(!app.any_pane(id).unwrap().shared);
+        }
+        fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o755)).unwrap();
+        app.mux.dir_limit = Some(4096);
+        let id = open(&mut app, "web02", None);
+        assert_eq!(last_started(&app), ["--", "web02"]);
+        assert!(!app.any_pane(id).unwrap().shared);
+        fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn disconnect_shared_connection_ends_every_pane_over_it_and_the_connection() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        let shell = app.focused().id;
+        let a = open(&mut app, "web01", Some("root"));
+        let b = open(&mut app, "WEB01", Some("root"));
+        let other = open(&mut app, "web01", Some("admin"));
+        assert!([a, b, other]
+            .iter()
+            .all(|id| app.any_pane(*id).unwrap().shared));
+        let launch = Launch {
+            host: "web01".to_owned(),
+            user: Some("root".to_owned()),
+            connect: Connect::Ssh,
+        };
+        // The question of "Disconnect all" comes first, naming the connection; Cancel keeps all.
+        let _ = app.update(Message::Sharing(Msg::Disconnect(a)));
+        let pending = app.w.pending_group.clone().expect("asks first");
+        let mut panes = pending.panes.clone();
+        panes.sort_unstable();
+        assert_eq!(panes, [a, b]);
+        assert_eq!(
+            (pending.running, pending.action),
+            (2, GroupAction::DisconnectAll)
+        );
+        assert_eq!(pending.end_master, Some(launch.clone()));
+        let _ = app.view();
+        let _ = app.update(Message::GroupConfirm(CloseMsg::Cancel));
+        assert!(app.w.pending_group.is_none());
+        assert!([a, b]
+            .iter()
+            .all(|id| app.any_pane(*id).unwrap().status == Status::Running));
+        // Confirmed: both are disconnected, the pane of another login runs on.
+        let _ = app.update(Message::Sharing(Msg::Disconnect(b)));
+        let _ = app.update(Message::GroupConfirm(CloseMsg::Confirm));
+        for id in [a, b] {
+            assert_eq!(app.any_pane(id).unwrap().status, Status::Disconnected);
+        }
+        assert_eq!(app.any_pane(other).unwrap().status, Status::Running);
+        // The connection ends with `ssh -O exit` for the same host and login.
+        let (program, args) = app.control(ControlOp::Exit, &launch).unwrap();
+        let path = format!("ControlPath={}/%C", setup.sockets().display());
+        assert_eq!(
+            args,
+            strings(&["-O", "exit", "-o", &path, "-l", "root", "--", "web01"])
+        );
+        assert_eq!(sshmux::run_control(&program, &args), Ok(true));
+        assert_eq!(setup.recorded_in("control", args.len()), args);
+        // Nothing runs over it any more: no question.
+        let _ = app.update(Message::Sharing(Msg::Disconnect(a)));
+        assert!(app.w.pending_group.is_none());
+        // How it went.
+        let _ = app.update(Message::Sharing(Msg::Exited {
+            target: "root@web01".to_owned(),
+            result: Ok(true),
+        }));
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Shared connection to root@web01 ended.")
+        );
+        let _ = app.update(Message::Sharing(Msg::Exited {
+            target: "root@web01".to_owned(),
+            result: Ok(false),
+        }));
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("No shared connection to root@web01 was open.")
+        );
+        let _ = app.update(Message::Sharing(Msg::Exited {
+            target: "root@web01".to_owned(),
+            result: Err("ssh did not answer in time.".to_owned()),
+        }));
+        assert!(app.notices.contains(
+            &"Could not end the shared connection to root@web01: ssh did not answer in time."
+                .to_owned()
+        ));
+        // A pane without a shared connection offers nothing.
+        let _ = app.update(Message::Sharing(Msg::Disconnect(shell)));
+        assert!(app.w.pending_group.is_none());
+    }
+
+    #[test]
+    fn reconnect_after_a_network_warning_stops_the_shared_connection_first() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        let shared = open(&mut app, "web01", None);
+        let started = app.mux.started.borrow().len();
+        // A shared pane: `ssh -O stop` runs first, the pane connects when it is done.
+        let _ = app.update(Message::Connection(
+            crate::connection::Msg::ReconnectRunning(shared),
+        ));
+        assert_eq!(app.mux.started.borrow().len(), started, "not yet");
+        let _ = app.update(Message::Sharing(Msg::Stopped(shared)));
+        assert_eq!(app.mux.started.borrow().len(), started + 1);
+        assert!(app.any_pane(shared).unwrap().shared);
+        assert_eq!(app.any_pane(shared).unwrap().status, Status::Running);
+        // A pane of its own connects again at once.
+        app.settings.hosts.share_except = "own".to_owned();
+        let own = open(&mut app, "own01", None);
+        assert!(!app.any_pane(own).unwrap().shared);
+        let started = app.mux.started.borrow().len();
+        let _ = app.update(Message::Connection(
+            crate::connection::Msg::ReconnectRunning(own),
+        ));
+        assert_eq!(app.mux.started.borrow().len(), started + 1);
+    }
+
+    #[test]
+    fn the_settings_say_why_patina_does_not_share() {
+        let setup = Setup::new(&[("config", "Host *\n  ControlMaster auto\n")]);
+        assert_eq!(
+            setup.app().sharing_note().as_deref(),
+            reason_text(Reason::UserConfig)
+        );
+        let setup = Setup::new(&[("config", "Include ~bob/x\n")]);
+        assert_eq!(
+            setup.app().sharing_note().as_deref(),
+            reason_text(Reason::ConfigUnclear)
+        );
+        let setup = Setup::new(&[]);
+        let app = setup.app();
+        assert_eq!(app.sharing_note(), None, "it shares");
+        fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            app.sharing_note().as_deref(),
+            reason_text(Reason::NoRuntimeDir)
+        );
+        fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o700)).unwrap();
+        // The policy's own hint is on the page instead.
+        policy::set_policy_for_test(Policy {
+            connection_sharing: false,
+            ..Policy::unrestricted()
+        });
+        let setup = Setup::new(&[("config", "ControlPath none\n")]);
+        assert_eq!(setup.app().sharing_note(), None);
+        policy::set_policy_for_test(Policy::unrestricted());
+    }
+
+    #[test]
+    fn the_settings_dialog_gets_the_note_when_it_opens() {
+        let setup = Setup::new(&[("config", "ControlPersist 1m\n")]);
+        let mut app = setup.app();
+        // A dialog that reads no real files (as the dialog tests make it).
+        app.settings_window = Some(app.w.key);
+        app.settings_dialog = Some(crate::settings_ui::State::with_hosts(
+            crate::settings_hosts::State::with_paths(None, None),
+        ));
+        app.open_settings();
+        assert_eq!(
+            app.settings_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.hosts.sharing_note.as_deref()),
+            reason_text(Reason::UserConfig)
+        );
+    }
+
+    #[test]
+    fn notes_for_what_keeps_patina_from_sharing() {
+        assert!(reason_text(Reason::UserConfig)
+            .unwrap()
+            .contains("leaves it to ssh"));
+        assert!(reason_text(Reason::ConfigUnclear).is_some());
+        assert!(reason_text(Reason::NoRuntimeDir).is_some());
+        assert!(reason_text(Reason::OddPath).is_some());
+        for reason in [Reason::Tsh, Reason::Policy, Reason::Off, Reason::Excepted] {
+            assert_eq!(reason_text(reason), None);
+        }
+    }
+}

@@ -346,6 +346,23 @@ pub const ENTRIES: &[Entry] = &[
     part(Hosts, "Groups"),
     row(Hosts, Some("Groups"), "Hosts per tab"),
     row(Hosts, Some("Groups"), "Layout").keywords(&["grid"]),
+    part(Hosts, "Shared ssh connections").keywords(&[
+        "multiplexing",
+        "controlmaster",
+        "controlpersist",
+        "mux",
+    ]),
+    row(
+        Hosts,
+        Some("Shared ssh connections"),
+        "Share one connection per host",
+    ),
+    row(
+        Hosts,
+        Some("Shared ssh connections"),
+        "Keep an unused connection open for",
+    ),
+    row(Hosts, Some("Shared ssh connections"), "Not for these hosts"),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Live host pattern"),
     row(Hosts, Some("Live hosts"), "Try a host name"),

@@ -50,6 +50,8 @@ pub(crate) struct State {
     live: HashSet<u64>,
     /// While the kept shells come back: the shell of each leaf of each tab of the layout.
     held_map: Option<HeldMap>,
+    /// While the kept shells come back: those that use a shared ssh connection.
+    shared: HashSet<u64>,
     /// The shell the next restored leaf attaches to (set by `restore_tabs`).
     pub(crate) next: Option<u64>,
     /// The kept shells came back at this start (no restore offer then).
@@ -84,12 +86,20 @@ struct Kept {
     snapshot: Snapshot,
     /// Per tab of `snapshot`.
     held: HeldMap,
+    /// The held shells that are ssh connections started with Patina's shared connection
+    /// options (see `sshmux.rs`).
+    #[serde(default)]
+    shared: Vec<u64>,
 }
 
 impl Kept {
     /// The layout as the session file would give it, and the ids only if they fit it.
-    fn checked(self) -> Option<(Snapshot, Option<HeldMap>)> {
-        let Kept { snapshot, held } = self;
+    fn checked(self) -> Option<(Snapshot, Option<HeldMap>, Vec<u64>)> {
+        let Kept {
+            snapshot,
+            held,
+            shared,
+        } = self;
         let clean = session_state::sanitize(snapshot.clone())?;
         // Anything cut or changed: the leaves no longer match their ids (the shells then come
         // back as tabs of their own).
@@ -100,7 +110,7 @@ impl Kept {
                 .iter()
                 .zip(&held)
                 .all(|(tab, ids)| tab.layout.leaf_count() == ids.len());
-        Some((clean, fits.then_some(held)))
+        Some((clean, fits.then_some(held), shared))
     }
 }
 
@@ -251,9 +261,16 @@ impl App {
             .filter_map(|key| self.win(key))
             .flat_map(|win| win.tabs.iter().map(Self::held_ids))
             .collect();
+        let mut shared: Vec<u64> = self
+            .all_panes()
+            .filter(|pane| pane.shared)
+            .filter_map(|pane| pane.session.held_id())
+            .collect();
+        shared.sort_unstable();
         let kept = Kept {
             snapshot: self.snapshot(),
             held,
+            shared,
         };
         let Ok(json) = serde_json::to_vec(&kept) else {
             return;
@@ -324,11 +341,13 @@ impl App {
             .and_then(|json| serde_json::from_slice::<Kept>(&json).ok())
             .and_then(Kept::checked);
         let mut windows = Task::none();
-        if let Some((snapshot, held)) = kept {
+        if let Some((snapshot, held, shared)) = kept {
             self.persist.held_map = held;
+            self.persist.shared = shared.into_iter().collect();
             let first = self.w.tabs.len();
             let restored = self.restore_tabs(&snapshot, size);
             self.persist.held_map = None;
+            self.persist.shared.clear();
             self.persist.next = None;
             windows = self.restore_windows(first, &restored, &snapshot);
             self.boot_window = windows::boot_window(&snapshot);
@@ -431,6 +450,8 @@ impl App {
                 pane.host = Some(launch.host.clone());
                 pane.status = connection::Status::Running;
                 pane.launch = Some(launch);
+                // Its ssh still runs with the options it was started with.
+                pane.shared = self.persist.shared.contains(&held);
             }
             None => {
                 pane.name = leaf.name.clone();
@@ -608,6 +629,8 @@ pub(crate) mod tests {
             launch: session_state::LaunchSnap::new("example.org", Some("me"), hosts::Connect::Ssh),
             ..PaneSnap::default()
         });
+        // Its ssh was started with the shared connection options.
+        kept.shared = vec![kept.held[0][1].expect("a held shell")];
         link.set_layout(&serde_json::to_vec(&kept).unwrap())
             .unwrap();
     }
@@ -637,6 +660,11 @@ pub(crate) mod tests {
             .expect("the host pane");
         assert_eq!(host.status, connection::Status::Running);
         assert_eq!(host.host.as_deref(), Some("example.org"));
+        assert!(host.shared, "the pane still uses the shared connection");
+        assert!(tab
+            .panes
+            .iter()
+            .all(|(_, pane)| pane.shared == pane.launch.is_some()));
         assert!(app.notices.iter().any(|n| n.contains("(2)")));
         drop(app);
     }

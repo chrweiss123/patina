@@ -56,6 +56,7 @@ mod de_rules;
 mod de_schemes;
 mod de_sessions;
 mod de_settings;
+mod de_sharing;
 mod de_snippets;
 mod de_tabs;
 mod de_terminal;
@@ -66,7 +67,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 55] = [
+const TABLES: [&[(&str, &str)]; 56] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -122,6 +123,7 @@ const TABLES: [&[(&str, &str)]; 55] = [
     de_editor::ENTRIES,
     de_compat::ENTRIES,
     de_sessions::ENTRIES,
+    de_sharing::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -567,6 +569,9 @@ pub(crate) mod tests {
             include_str!("evidence_list.rs"),
             include_str!("recovery_app.rs"),
             include_str!("render_mode.rs"),
+            include_str!("sshmux.rs"),
+            include_str!("sshmux_app.rs"),
+            include_str!("group.rs"),
         ] {
             assert_translated(source);
         }

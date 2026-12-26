@@ -16,6 +16,8 @@ settings). Type to filter (fuzzy); each row shows its source.
 - A host name no source knows (also `user@host`) is offered as "Connect to
   ...", so any host can be reached.
 - ssh/tsh start directly, without a shell; names are checked strictly first.
+- A second pane to the same host reuses the open ssh connection, see
+  [Shared ssh connections](ssh-sharing.md).
 - History: hosts opened this way, and hosts reached with `ssh` or `tsh ssh`
   in a pane (Patina checks the pane's foreground process every 3 seconds).
 

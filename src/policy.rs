@@ -213,6 +213,9 @@ pub struct Policy {
     /// `[sessions] persistent`: a background service may keep shells running while no window
     /// is open (see `persist_daemon.rs`).
     pub persistent_sessions: bool,
+    // Shared ssh connections
+    /// `[ssh] connection_sharing`: Patina may add its ControlMaster options to host panes.
+    pub connection_sharing: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -261,12 +264,13 @@ impl Policy {
             editor_history: HistoryMode::File,
             recording: true,
             persistent_sessions: true,
+            connection_sharing: true,
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs, no kept shells.
+    /// tunnels, no input history, no evidence logs, no kept shells, no shared ssh connections.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -280,6 +284,7 @@ impl Policy {
             editor_history: HistoryMode::Off,
             recording: false,
             persistent_sessions: false,
+            connection_sharing: false,
         }
     }
 
@@ -337,6 +342,12 @@ impl Policy {
     /// (`[sessions] persistent`).
     pub fn persistent_sessions_allowed(&self) -> bool {
         self.persistent_sessions
+    }
+
+    /// Patina may add its shared ssh connection options to host panes (`[ssh]
+    /// connection_sharing`). What ssh does with an ssh configuration file is not Patina's.
+    pub fn connection_sharing_allowed(&self) -> bool {
+        self.connection_sharing
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -513,6 +524,11 @@ impl Policy {
         rows.push((
             tr("Persistent sessions").to_owned(),
             allowed(self.persistent_sessions),
+        ));
+        // Shared ssh connections
+        rows.push((
+            tr("Shared ssh connections").to_owned(),
+            allowed(self.connection_sharing),
         ));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
@@ -764,6 +780,8 @@ enum Table {
     Recording,
     // Persistent sessions
     Sessions,
+    // Shared ssh connections
+    Ssh,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -873,6 +891,8 @@ impl Reader {
             (Table::Recording, "enabled") => self.policy.recording = false,
             // Persistent sessions
             (Table::Sessions, "persistent") => self.policy.persistent_sessions = false,
+            // Shared ssh connections
+            (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
             _ => return false,
         }
         true
@@ -974,6 +994,11 @@ impl Reader {
             // Persistent sessions
             (Table::Sessions, "persistent", Value::Bool(on)) => {
                 self.policy.persistent_sessions = on;
+                true
+            }
+            // Shared ssh connections
+            (Table::Ssh, "connection_sharing", Value::Bool(on)) => {
+                self.policy.connection_sharing = on;
                 true
             }
             _ => false,
@@ -1198,6 +1223,8 @@ pub fn parse(text: &str) -> Parsed {
                     "recording" => Table::Recording,
                     // Persistent sessions
                     "sessions" => Table::Sessions,
+                    // Shared ssh connections
+                    "ssh" => Table::Ssh,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1735,6 +1762,7 @@ mod tests {
                 editor_history: HistoryMode::File,
                 recording: true,
                 persistent_sessions: true,
+                connection_sharing: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -3000,5 +3028,44 @@ mod tests {
         assert!(!fresh_persistent_sessions_allowed());
         set_policy_for_test(Policy::unrestricted());
         assert!(fresh_persistent_sessions_allowed());
+    }
+
+    #[test]
+    fn shared_ssh_connections_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().connection_sharing);
+        assert!(!Policy::strictest().connection_sharing);
+        let policy = policy_of("[ssh]\nconnection_sharing = false\n");
+        assert!(!policy.connection_sharing);
+        assert_eq!(
+            policy,
+            Policy {
+                connection_sharing: false,
+                ..Policy::unrestricted()
+            }
+        );
+        assert!(policy.summary().contains(&(
+            "Shared ssh connections".to_owned(),
+            "Not allowed".to_owned()
+        )));
+        let policy = policy_of("[ssh]\nconnection_sharing = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(Policy::unrestricted()
+            .summary()
+            .contains(&("Shared ssh connections".to_owned(), "Allowed".to_owned())));
+        // An invalid value takes it away.
+        let parsed = parse("[ssh]\nconnection_sharing = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.connection_sharing);
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "connection_sharing".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[ssh]\ncontrol_persist = 60\n");
+        assert!(parsed.policy.connection_sharing);
+        assert_eq!(parsed.problems.len(), 1);
     }
 }

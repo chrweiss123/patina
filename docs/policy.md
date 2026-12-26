@@ -7,8 +7,8 @@ screen reading), limit the servers plugins may reach, forbid running rule
 commands without asking, forbid rules from plugins, limit plugin repositories
 (the official one, the user's own, only certain keys, repositories every user
 gets), limit SSH tunnels (all, by kind, loopback listen addresses only), keep
-the input editor's history off the disk or switch it off, and
-let Patina only announce updates (or not check at all). The policy wins over the user's
+the input editor's history off the disk or switch it off, forbid shared ssh
+connections, and let Patina only announce updates (or not check at all). The policy wins over the user's
 settings; what it holds is greyed out with "Set by the system policy", and
 Settings → Policy shows what applies.
 
@@ -118,3 +118,20 @@ persistent = true     # false: Patina never keeps shells running in the backgrou
   kept shells, never force them on.
 
 More in [Persistent sessions](persistent-sessions.md).
+## Shared ssh connections
+
+```toml
+[ssh]
+connection_sharing = true   # false: Patina never shares one ssh connection between panes
+```
+
+- With `connection_sharing = false` Patina adds no `ControlMaster` options to
+  host panes: every pane logs in on its own, and the rows under "Shared ssh
+  connections" in Settings → Hosts & Broadcast show "Set by the system policy".
+- It only governs Patina's own options. Sharing set up in an ssh configuration
+  file (the user's `~/.ssh/config` or `/etc/ssh/ssh_config`) is ssh's business;
+  to forbid that too, use ssh's own configuration.
+- A value that is not understood counts as `false`. The policy can only switch
+  sharing off, never force it on.
+
+More in [Shared ssh connections](ssh-sharing.md).

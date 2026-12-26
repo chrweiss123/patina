@@ -49,6 +49,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
 | Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
 | Hosts & Broadcast  | Keep panes open when a connection ends | on / off (off: a host pane closes when ssh/tsh ends) |
+| Hosts & Broadcast  | Shared ssh connections | Share one connection per host: on / off; Keep an unused connection open for: 5 min (30 s to 1 h); Not for these hosts: host patterns; read only when the system policy forbids it (see [Shared ssh connections](ssh-sharing.md)) |
 | Hosts & Broadcast  | Broadcast on for opened groups | on / off                                    |
 | Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](live-hosts.md)); a test field shows whether a name counts as live |
 | Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |

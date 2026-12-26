@@ -61,6 +61,8 @@ pub enum Msg {
     FolderInput(String),
     /// Text typed into the field of the host patterns that start the evidence log by themselves.
     AutoHostsInput(String),
+    /// Text typed into the field of the hosts that never share an ssh connection.
+    ShareExceptInput(String),
     /// An edit in the own redaction patterns of the evidence log.
     RedactPatterns(text_editor::Action),
     SampleInput(String),
@@ -289,6 +291,13 @@ pub struct State {
     /// setting is shown); applied like the folder.
     pub auto_hosts: Option<String>,
     auto_hosts_edited: bool,
+    /// Typed host patterns that never share an ssh connection, not applied yet (`None`: the
+    /// setting is shown); applied like the folder.
+    pub share_except: Option<String>,
+    share_except_edited: bool,
+    /// Why Patina leaves connection sharing to ssh or cannot share here (see `sshmux_app.rs`),
+    /// shown under the switch; set by the application when the dialog opens.
+    pub sharing_note: Option<String>,
     /// The editor of the own redaction patterns, parsed after every change of its text (see
     /// `redact_patterns_from_text`); applied like the commands.
     pub redact_patterns: text_editor::Content,
@@ -352,6 +361,9 @@ impl State {
             default_folder: String::new(),
             auto_hosts: None,
             auto_hosts_edited: false,
+            share_except: None,
+            share_except_edited: false,
+            sharing_note: None,
             redact_patterns: text_editor::Content::new(),
             redact_parsed: (Vec::new(), Vec::new()),
             redact_patterns_edited: false,
@@ -410,6 +422,8 @@ impl State {
         self.folder = None;
         self.auto_hosts_edited = false;
         self.auto_hosts = None;
+        self.share_except_edited = false;
+        self.share_except = None;
         self.redact_patterns_edited = false;
         self.show_redact_patterns(&settings.recording.redact_patterns);
         self.pattern = settings.broadcast.live_pattern.clone();
@@ -461,6 +475,7 @@ impl State {
         }
         self.folder = None;
         self.auto_hosts = None;
+        self.share_except = None;
         if redact_patterns_from_text(&self.redact_patterns.text()).0
             != settings.recording.redact_patterns
         {
@@ -513,6 +528,15 @@ impl State {
         {
             settings = Change::RecordingAutoHosts(hosts.to_owned()).applied_to(&settings);
         }
+        if let Some(except) = self
+            .share_except
+            .as_deref()
+            .filter(|_| self.share_except_edited)
+            .map(str::trim)
+            .filter(|except| config::usable_text(except))
+        {
+            settings = Change::HostsShareExcept(except.to_owned()).applied_to(&settings);
+        }
         if self.redact_patterns_edited {
             let (patterns, _) = redact_patterns_from_text(&self.redact_patterns.text());
             settings = Change::RecordingRedactPatterns(
@@ -527,6 +551,7 @@ impl State {
         self.commands_edited = false;
         self.folder_edited = false;
         self.auto_hosts_edited = false;
+        self.share_except_edited = false;
         self.redact_patterns_edited = false;
         (settings != *current).then_some(settings)
     }
@@ -559,6 +584,12 @@ impl State {
             Msg::AutoHostsInput(text) => {
                 self.auto_hosts = Some(text);
                 self.auto_hosts_edited = true;
+                self.save.touch();
+                None
+            }
+            Msg::ShareExceptInput(text) => {
+                self.share_except = Some(text);
+                self.share_except_edited = true;
                 self.save.touch();
                 None
             }
@@ -927,6 +958,7 @@ fn action_button<'a>(
 pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     page(vec![
         groups(state, settings),
+        sharing(state, settings),
         live_hosts(state),
         history_section(state),
         lists_section(state),
@@ -1062,6 +1094,106 @@ fn groups<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> 
         segmented(layouts, settings.hosts.layout, Change::HostsLayout),
     ));
     section(Some(tr("Groups")), rows)
+}
+
+/// Shared ssh connections (see `sshmux.rs`): the switch, the keep time and the hosts that never
+/// share. The system policy can forbid them (the rows then only show the settings); a note under
+/// the switch says when Patina leaves sharing to the ssh configuration or cannot share here.
+fn sharing<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    let hosts = &settings.hosts;
+    let except = state.share_except.as_deref().unwrap_or(&hosts.share_except);
+    let keep = share_keep_label(hosts.share_keep_seconds);
+    let switch_label = tr("Share one connection per host").to_owned();
+    let keep_label = tr("Keep an unused connection open for").to_owned();
+    let except_label = tr("Not for these hosts").to_owned();
+    let title = Some(tr("Shared ssh connections"));
+    if !crate::policy::current().connection_sharing_allowed() {
+        let hint = || Some(crate::settings_pages::policy_hint());
+        return section(
+            title,
+            vec![
+                setting(switch_label, hint(), muted(tr("Not allowed").to_owned())),
+                setting(keep_label, hint(), muted(keep)),
+                setting(except_label, hint(), muted(except.to_owned())),
+            ],
+        );
+    }
+    let mut rows = vec![setting(
+        switch_label,
+        Some(tr("Another pane to the same host uses the ssh connection that is already open: no second login. Your own ControlMaster settings in ~/.ssh/config always win.").to_owned()),
+        switch(hosts.share_connections, Change::HostsShare),
+    )];
+    if let Some(note) = state
+        .sharing_note
+        .as_ref()
+        .filter(|_| hosts.share_connections)
+    {
+        rows.push(muted(note.clone()));
+    }
+    let (down, up) = share_keep_steps(hosts.share_keep_seconds);
+    rows.push(setting(
+        keep_label,
+        Some(tr("After the last pane to the host closed, also when Patina quits.").to_owned()),
+        stepper(
+            stepper_value(keep, SHARE_KEEP_VALUE_WIDTH),
+            None,
+            down.map(|value| Message::Set(Change::HostsShareKeep(value))),
+            up.map(|value| Message::Set(Change::HostsShareKeep(value))),
+            false,
+        ),
+    ));
+    rows.push(setting(
+        except_label,
+        Some(
+            tr("Host patterns separated by commas, as for live hosts. Empty: every host.")
+                .to_owned(),
+        ),
+        field(
+            "share-except",
+            tr("e.g. db-*, *.prod"),
+            except,
+            |text| msg(Msg::ShareExceptInput(text)),
+            Length::Fixed(dim::scaled(TEXT_FIELD_WIDTH)),
+        ),
+    ));
+    if !config::usable_text(except.trim()) {
+        rows.push(error_hint(
+            tr("The patterns are too long (at most 200 characters).").to_owned(),
+        ));
+    }
+    section(title, rows)
+}
+
+/// Width of the value of the "Keep an unused connection open for" stepper (before scaling).
+const SHARE_KEEP_VALUE_WIDTH: f32 = 52.0;
+
+/// The rungs of the "Keep an unused connection open for" stepper, in seconds.
+const SHARE_KEEP_STEPS: [u32; 6] = [30, 60, 300, 900, 1800, 3600];
+
+/// The values the "−" and "+" buttons of the keep time lead to: the next lower and higher rung
+/// (`None` at the ends; a value from the file between rungs moves to them).
+pub(crate) fn share_keep_steps(seconds: u32) -> (Option<u32>, Option<u32>) {
+    let down = SHARE_KEEP_STEPS
+        .iter()
+        .rev()
+        .find(|step| **step < seconds)
+        .copied();
+    let up = SHARE_KEEP_STEPS
+        .iter()
+        .find(|step| **step > seconds)
+        .copied();
+    (down, up)
+}
+
+/// A keep time as shown: `30 s`, `5 min`, `1 h` (seconds that are no whole minute stay seconds).
+pub(crate) fn share_keep_label(seconds: u32) -> String {
+    if seconds == 3600 {
+        tr("1 h").to_owned()
+    } else if seconds >= 60 && seconds.is_multiple_of(60) {
+        fill(tr("{n} min"), &[("n", &(seconds / 60).to_string())])
+    } else {
+        fill(tr("{n} s"), &[("n", &seconds.to_string())])
+    }
 }
 
 /// The rows of the evidence log section on the Terminal page: the way to the saved logs, the
@@ -1955,6 +2087,44 @@ mod tests {
         // Opening the page again shows the setting.
         state.open(&applied);
         assert_eq!(state.auto_hosts, None);
+    }
+
+    #[test]
+    fn shared_connection_settings_apply_once_and_the_keep_time_walks_its_rungs() {
+        let settings = Settings::default();
+        let mut state = State::with_paths(None, None);
+        state.open(&settings);
+        let _ = state.update(Msg::ShareExceptInput(" db-*, *.prod ".into()), &settings);
+        let applied = state.flush(&settings).expect("the patterns are applied");
+        assert_eq!(applied.hosts.share_except, "db-*, *.prod");
+        assert_eq!(state.flush(&applied), None, "once");
+        let _ = state.update(Msg::ShareExceptInput("x".repeat(300)), &applied);
+        assert_eq!(state.flush(&applied), None, "too long: not applied");
+        state.open(&applied);
+        assert_eq!(state.share_except, None);
+
+        assert_eq!(share_keep_steps(30), (None, Some(60)));
+        assert_eq!(share_keep_steps(300), (Some(60), Some(900)));
+        assert_eq!(share_keep_steps(3600), (Some(1800), None));
+        assert_eq!(share_keep_steps(10), (None, Some(30)));
+        assert_eq!(share_keep_steps(400), (Some(300), Some(900)));
+        assert_eq!(share_keep_label(30), "30 s");
+        assert_eq!(share_keep_label(90), "90 s");
+        assert_eq!(share_keep_label(300), "5 min");
+        assert_eq!(share_keep_label(3600), "1 h");
+
+        // The page builds with sharing on, with a note, off, and forbidden by the policy.
+        let _ = crate::view::measure_cell(14.0);
+        state.sharing_note = Some("a note".into());
+        let _ = view(&state, &settings);
+        let mut off = settings.clone();
+        off.hosts.share_connections = false;
+        let _ = view(&state, &off);
+        let mut policy = crate::policy::Policy::unrestricted();
+        policy.connection_sharing = false;
+        crate::policy::set_policy_for_test(policy);
+        let _ = view(&state, &settings);
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
     }
 
     #[test]

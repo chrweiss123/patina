@@ -98,5 +98,11 @@
   strictly (letters, digits, `.`, `-`, `_`; never starting with `-`). No
   passwords, keys or tokens are stored. Teleport is only asked when `tsh` is
   installed and logged in, with a time limit.
+- Shared ssh connections (see [Shared ssh connections](ssh-sharing.md)): the
+  sockets are in a private folder in `$XDG_RUNTIME_DIR`; Patina adds its
+  options only when your ssh configuration does not set up sharing itself, and
+  only reads that configuration. While a connection is open, programs of your
+  own user can use it without logging in; it ends after the keep time (at most
+  1 hour). Administrators can forbid it.
 
 To report a vulnerability, see [`SECURITY.md`](https://github.com/chrweiss123/patina/blob/main/SECURITY.md).

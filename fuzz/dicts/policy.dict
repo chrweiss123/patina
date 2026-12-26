@@ -44,3 +44,5 @@
 "[recording]"
 "[sessions]"
 "persistent"
+"[ssh]"
+"connection_sharing"
