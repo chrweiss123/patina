@@ -509,8 +509,8 @@ impl Session {
         )
     }
 
-    /// Whether a process runs (or ran) in this session; `false` for an idle one.
-    #[cfg(test)]
+    /// Whether a process runs (or ran) in this session, so it holds a PTY; `false` for an
+    /// idle one.
     pub fn has_process(&self) -> bool {
         self.io.is_some()
     }

@@ -96,11 +96,16 @@ also described where the feature is.
 * Plugins are installed from a path typed into the settings (on X11 also by
   dropping the file); the answer of a plugin command is dropped when its pane
   closed meanwhile.
-* **Panes and windows**: at most 16 windows and 256 panes in all; fewer panes
-  with a low limit of open files (`ulimit -n`): about (limit − 256) / 14, so
-  about 54 with the usual 1024. Patina never raises the limit (the shells
-  would inherit it). A pane beyond the limit is refused with a notice; a group
-  or session with more hosts opens as far as it fits.
+* **Panes and windows**: at most 16 windows and 256 panes in all; fewer
+  running panes with a low limit of open files (`ulimit -n`): about
+  (limit − 256) / 14, so about 54 with the usual 1024. Patina never raises the
+  limit (the shells would inherit it). Running panes are the ones with a
+  program, the consoles of running tunnels included; disconnected host panes
+  hold no files and count only against the 256. A pane, connection or tunnel
+  beyond the limit is refused with a notice; a group or layout with more panes
+  opens as far as it fits. A restored session brings its host panes back
+  disconnected; if other panes of it did not start, `session.json` is first
+  copied to `session.json.bak` (see [Session](session.md)).
 * **Memory per pane** grows with the scrollback: about lines × columns × 24
   bytes when it is full (10 000 lines of 140 columns ≈ 32 MiB; 100 000 lines of
   200 columns ≈ 460 MiB). Lower `scrollback_lines` when running many panes.
