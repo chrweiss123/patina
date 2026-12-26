@@ -1,0 +1,688 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>alarm-feed: network and a channel - Patina plugins</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to write, test, sign and publish plugins for the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex-65aff629.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-25b8bb35.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina plugins</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="alarm-feed-network-and-a-channel"><a class="header" href="#alarm-feed-network-and-a-channel">alarm-feed: network and a channel</a></h1>
+<p><code>alarm-feed</code> fetches the open alarms from a monitoring server every minute, with an API token
+that Patina keeps in the keyring, and publishes a summary in its channel for other plugins. It
+shows nothing itself; <a href="alarm-hint.html">alarm-hint</a> does. <code>alarms.example.com</code> stands for your own
+server.</p>
+<p><strong>Shows:</strong> <code>refresh_interval</code>, a request with the token, the <code>fetched</code> call, error handling,
+<code>publish</code>, text, choice and list fields.
+<strong>Rights:</strong> <code>network</code> (starts off, and so does the server), <code>channel.publish</code>.</p>
+<h2 id="the-manifest"><a class="header" href="#the-manifest">The manifest</a></h2>
+<pre><code class="language-toml"># A source plugin: fetches the open alarms from a server every minute, with an API token that
+# Patina keeps in the system keyring and adds to the request (the plugin never sees it), and
+# publishes a summary in its channel "alarms" for other plugins. It shows nothing itself; the
+# example "alarm-hint" does. alarms.example.com stands for your own monitoring server. Its
+# settings fields (Settings → Plugins → Settings…) choose the path of the list, the severity
+# that counts and the hosts it watches.
+api = 2
+name = "alarm-feed"
+version = "0.2.0"
+title = "Alarm feed"
+title_de = "Alarm-Feed"
+author = "Patina examples"
+description = "Fetches the open alarms from alarms.example.com every minute and publishes them for other plugins."
+description_de = "Holt jede Minute die offenen Alarme von alarms.example.com und veröffentlicht sie für andere Plugins."
+rights = ["network", "channel.publish"]
+refresh_interval = 60
+
+[network]
+hosts = ["alarms.example.com"]
+
+[secret]
+label = "API token"
+label_de = "API-Token"
+header = "Authorization"
+prefix = "Bearer "
+hosts = ["alarms.example.com"]
+
+[[setting]]
+key = "path"
+type = "text"
+label = "Path of the alarm list"
+label_de = "Pfad der Alarmliste"
+description = "Where the open alarms are on alarms.example.com."
+description_de = "Wo die offenen Alarme auf alarms.example.com liegen."
+default = "/api/v1/alarms"
+required = true
+max_length = 100
+pattern = "/[A-Za-z0-9/_.-]*"
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Count from severity"
+label_de = "Zählen ab Schweregrad"
+description = "Alarms without a severity always count."
+description_de = "Alarme ohne Schweregrad zählen immer."
+options = ["minor", "major", "critical"]
+option_labels = ["Minor", "Major", "Critical"]
+option_labels_de = ["Gering", "Hoch", "Kritisch"]
+default = "minor"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Only these hosts"
+label_de = "Nur diese Hosts"
+description = "Host names or their first part, one per line; empty: every host."
+description_de = "Hostnamen oder ihr erster Teil, einer pro Zeile; leer: alle Hosts."
+max_items = 32
+max_length = 253
+pattern = "[A-Za-z0-9._-]+"
+
+[[channel]]
+name = "alarms"
+description = "Open alarms: count and affected hosts"
+description_de = "Offene Alarme: Anzahl und betroffene Hosts"
+</code></pre>
+<ul>
+<li><code>refresh_interval = 60</code>: a <code>refresh</code> call every minute.</li>
+<li><code>[network]</code> names the one server; the user approves it.</li>
+<li><code>[secret]</code>: one token, sent as <code>Authorization: Bearer &lt;token&gt;</code>, only to that server.</li>
+<li>Three settings fields: <code>path</code> (a text with a <code>pattern</code>, so only a safe path can be saved),
+<code>severity</code> (a choice), <code>hosts</code> (a list, empty by default).</li>
+<li><code>[[channel]]</code> declares the channel <code>alarms</code>; its full name is <code>alarm-feed.alarms</code>.</li>
+</ul>
+<h2 id="walk-through"><a class="header" href="#walk-through">Walk-through</a></h2>
+<p><strong>Round 1: ask.</strong> A <code>refresh</code> call answers with one request, nothing else:</p>
+<pre><code class="language-rust">Call::Refresh =&gt; Response::fetch(
+    vec![Fetch::get(REQUEST, &amp;url(request))
+        .secret()
+        .header("accept", "application/json")],
+    None,
+),</code></pre>
+<p><code>.secret()</code> asks Patina to add the token. The URL uses the <code>path</code> setting, with a fallback.</p>
+<p><strong>Round 2: publish.</strong> Patina makes the request and calls again with <code>fetched</code> and <code>for</code> =
+<code>refresh</code>. The answer publishes the summary:</p>
+<pre><code class="language-rust">Call::Fetched("refresh") =&gt; Response::publish(
+    CHANNEL,
+    summary(request.response(REQUEST), &amp;Filter::of(request)),
+),</code></pre>
+<p>Publishing is allowed here because the <code>fetched</code> call follows a <code>refresh</code>, not a command.</p>
+<p><strong>Every outcome is published.</strong> <code>summary()</code> turns each case into channel data, so readers can
+tell the user what is wrong:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Response</th><th>Published</th></tr>
+</thead>
+<tbody>
+<tr><td>200 with the expected JSON</td><td><code>{"count": 2, "hosts": ["cam-7.example.org", …]}</code></td></tr>
+<tr><td>401 or 403</td><td><code>{"count": null, "error": "unauthorized"}</code></td></tr>
+<tr><td><code>secret-missing</code>, <code>secret-unavailable</code></td><td><code>{"count": null, "error": "no-token"}</code></td></tr>
+<tr><td><code>secret-locked</code></td><td><code>{"count": null, "error": "locked"}</code></td></tr>
+<tr><td>anything else</td><td><code>{"count": null, "error": "unavailable"}</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Settings filter the alarms.</strong> <code>Filter::of()</code> reads <code>severity</code> and <code>hosts</code>; alarms below the
+severity or of other hosts do not count.</p>
+<p><strong>Server data is untrusted.</strong> Host names that cannot be host names are left out, each host is
+named once, at most 50: the value stays well below the channel limit of 16 KiB (a test checks it
+with 500 long names).</p>
+<p><strong>The tests</strong> build <code>fetched</code> requests from JSON for every case above, without a server.</p>
+<h2 id="the-whole-source"><a class="header" href="#the-whole-source">The whole source</a></h2>
+<pre><code class="language-rust">// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Example plugin "alarm-feed": fetches the open alarms from a monitoring server and publishes a
+//! summary for other plugins (plugin API 2).
+//!
+//! Every `refresh_interval` seconds Patina sends a `refresh` call; the plugin answers with one
+//! request (with the token: Patina adds the `Authorization` header from the system keyring) and
+//! gets the response in a `fetched` call. It publishes what it found in its channel `alarms`
+//! (full name `alarm-feed.alarms`): `{"count": 2, "hosts": ["cam-7.example.org", …]}`, or
+//! `{"count": null, "error": "…"}` when there is nothing to count. It never shows anything
+//! itself.
+//!
+//! Its settings fields (manifest `[[setting]]`, values in every request): `path` (where the list
+//! is on the server), `severity` (alarms below it do not count; alarms without one always do)
+//! and `hosts` (only alarms of these hosts count; empty: all).
+
+use patina_plugin_sdk::{Call, Fetch, FetchResponse, Request, Response, MAX_CHANNEL_DATA};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// The monitoring server.
+const SERVER: &amp;str = "https://alarms.example.com";
+/// The path of its list of open alarms, unless the settings name another.
+const PATH: &amp;str = "/api/v1/alarms";
+/// The severities in rising order (the options of the field `severity`).
+const SEVERITIES: [&amp;str; 3] = ["minor", "major", "critical"];
+/// The id of the request (and of its response).
+const REQUEST: &amp;str = "alarms";
+/// The channel of the manifest.
+const CHANNEL: &amp;str = "alarms";
+/// The most hosts the summary names (each at most 253 bytes: well within the channel's limit).
+const MAX_NAMED: usize = 50;
+
+/// What the server answers (other fields are ignored).
+#[derive(Deserialize)]
+struct Alarms {
+    alarms: Vec&lt;Alarm&gt;,
+}
+
+#[derive(Deserialize)]
+struct Alarm {
+    host: String,
+    #[serde(default)]
+    severity: Option&lt;String&gt;,
+}
+
+pub fn handle(request: &amp;Request) -&gt; Response {
+    match request.call() {
+        Call::Refresh =&gt; Response::fetch(
+            vec![Fetch::get(REQUEST, &amp;url(request))
+                .secret()
+                .header("accept", "application/json")],
+            None,
+        ),
+        Call::Fetched("refresh") =&gt; Response::publish(
+            CHANNEL,
+            summary(request.response(REQUEST), &amp;Filter::of(request)),
+        ),
+        // Every other call: nothing to do (this plugin has no other rights).
+        _ =&gt; Response::empty(),
+    }
+}
+
+/// The list of open alarms at the path of the settings (Patina checked it: a path of letters,
+/// digits and `/_.-` only).
+fn url(request: &amp;Request) -&gt; String {
+    let path = request
+        .setting_text("path")
+        .filter(|path| path.starts_with('/'))
+        .unwrap_or(PATH);
+    format!("{SERVER}{path}?state=open")
+}
+
+/// Which alarms count, from the settings.
+struct Filter&lt;'a&gt; {
+    /// The lowest severity that counts (its place in [`SEVERITIES`]).
+    severity: usize,
+    /// Only alarms of these hosts (by full name or its first part); empty: all.
+    hosts: Vec&lt;&amp;'a str&gt;,
+}
+
+impl&lt;'a&gt; Filter&lt;'a&gt; {
+    fn of(request: &amp;'a Request) -&gt; Self {
+        let severity = request
+            .setting_text("severity")
+            .and_then(|name| SEVERITIES.iter().position(|known| *known == name))
+            .unwrap_or(0);
+        Self {
+            severity,
+            hosts: request.setting_list("hosts"),
+        }
+    }
+
+    fn counts(&amp;self, alarm: &amp;Alarm) -&gt; bool {
+        // An alarm without a severity (or one this plugin does not know) always counts.
+        let severe = alarm
+            .severity
+            .as_deref()
+            .and_then(|name| SEVERITIES.iter().position(|known| *known == name))
+            .is_none_or(|rank| rank &gt;= self.severity);
+        let short = alarm.host.split('.').next().unwrap_or_default();
+        let watched = self.hosts.is_empty()
+            || self.hosts.iter().any(|host| {
+                host.eq_ignore_ascii_case(&amp;alarm.host) || host.eq_ignore_ascii_case(short)
+            });
+        severe &amp;&amp; watched
+    }
+}
+
+/// What the channel gets for the response: the number of open alarms that count and their
+/// hosts, or why there is none.
+fn summary(response: Option&lt;&amp;FetchResponse&gt;, filter: &amp;Filter&lt;'_&gt;) -&gt; Value {
+    let Some(response) = response else {
+        return failed("unavailable");
+    };
+    match (response.status, response.error.as_deref()) {
+        (Some(401 | 403), _) =&gt; failed("unauthorized"),
+        (_, Some("secret-missing" | "secret-unavailable")) =&gt; failed("no-token"),
+        (_, Some("secret-locked")) =&gt; failed("locked"),
+        _ =&gt; match response.json::&lt;Alarms&gt;().filter(|_| response.ok()) {
+            Some(alarms) =&gt; {
+                let counted: Vec&lt;&amp;Alarm&gt; = alarms
+                    .alarms
+                    .iter()
+                    .filter(|alarm| filter.counts(alarm))
+                    .collect();
+                let summary = json!({
+                    "count": counted.len(),
+                    "hosts": named(&amp;counted),
+                });
+                debug_assert!(summary.to_string().len() &lt;= MAX_CHANNEL_DATA);
+                summary
+            }
+            None =&gt; failed("unavailable"),
+        },
+    }
+}
+
+fn failed(error: &amp;str) -&gt; Value {
+    json!({"count": null, "error": error})
+}
+
+/// The hosts of the alarms, each once, at most [`MAX_NAMED`]; names that cannot be host names
+/// are left out (Patina checks the ones a plugin offers for quick connect again).
+fn named&lt;'a&gt;(alarms: &amp;[&amp;'a Alarm]) -&gt; Vec&lt;&amp;'a str&gt; {
+    let mut hosts: Vec&lt;&amp;str&gt; = Vec::new();
+    for alarm in alarms {
+        let name = alarm.host.as_str();
+        let fine = !name.is_empty()
+            &amp;&amp; name.len() &lt;= 253
+            &amp;&amp; name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        if fine &amp;&amp; !hosts.contains(&amp;name) {
+            hosts.push(name);
+            if hosts.len() == MAX_NAMED {
+                break;
+            }
+        }
+    }
+    hosts
+}
+
+patina_plugin_sdk::patina_plugin!(handle);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fetched(response: &amp;str) -&gt; Request {
+        fetched_with(response, "{}")
+    }
+
+    fn fetched_with(response: &amp;str, settings: &amp;str) -&gt; Request {
+        serde_json::from_str(&amp;format!(
+            r#"{{"api":2,"call":"fetched","for":"refresh","lang":"en","responses":[{response}],"settings":{settings}}}"#
+        ))
+        .unwrap()
+    }
+
+    /// The data of the publish in `answer`.
+    fn published(answer: &amp;Response) -&gt; Value {
+        let json = serde_json::to_value(answer).unwrap();
+        assert_eq!(json["actions"][0]["publish"]["channel"], CHANNEL, "{json}");
+        json["actions"][0]["publish"]["data"].clone()
+    }
+
+    #[test]
+    fn a_refresh_asks_for_the_alarms_with_the_token() {
+        let request = Request {
+            api: 2,
+            call: "refresh".into(),
+            lang: "en".into(),
+            ..Request::default()
+        };
+        let json = serde_json::to_value(handle(&amp;request)).unwrap();
+        assert_eq!(
+            json,
+            json!({"fetch": [{"id": "alarms", "method": "GET",
+                "url": "https://alarms.example.com/api/v1/alarms?state=open",
+                "headers": {"accept": "application/json"}, "secret": true}]})
+        );
+        // The path of the settings.
+        let request = Request {
+            settings: [("path".to_owned(), json!("/v2/open"))].into(),
+            ..request
+        };
+        let json = serde_json::to_value(handle(&amp;request)).unwrap();
+        assert_eq!(
+            json["fetch"][0]["url"],
+            "https://alarms.example.com/v2/open?state=open"
+        );
+    }
+
+    #[test]
+    fn the_settings_choose_which_alarms_count() {
+        let body = json!({"alarms": [
+            {"host": "cam-7.example.org", "severity": "minor"},
+            {"host": "db-1.example.org", "severity": "critical"},
+            {"host": "web-2.example.org"},
+            {"host": "db-1.example.org", "severity": "major"},
+        ]})
+        .to_string();
+        let response = json!({"id": "alarms", "status": 200, "body": body}).to_string();
+        let data = |settings: &amp;str| published(&amp;handle(&amp;fetched_with(&amp;response, settings)));
+        assert_eq!(data("{}")["count"], 4);
+        assert_eq!(
+            data(r#"{"severity":"major"}"#),
+            json!({"count": 3, "hosts": ["db-1.example.org", "web-2.example.org"]})
+        );
+        assert_eq!(
+            data(r#"{"severity":"critical","hosts":["db-1","cam-7.example.org"]}"#),
+            json!({"count": 1, "hosts": ["db-1.example.org"]})
+        );
+        assert_eq!(
+            data(r#"{"hosts":["cam-7"]}"#),
+            json!({"count": 1, "hosts": ["cam-7.example.org"]})
+        );
+    }
+
+    #[test]
+    fn the_open_alarms_are_published_with_their_hosts() {
+        let body = json!({"alarms": [
+            {"host": "cam-7.example.org", "text": "offline"},
+            {"host": "cam-9.example.org", "text": "offline"},
+            {"host": "cam-7.example.org", "text": "disk full"},
+            {"host": "bad host; rm -rf /", "text": "?"},
+        ]})
+        .to_string();
+        let response =
+            json!({"id": "alarms", "status": 200, "type": "application/json", "body": body});
+        let data = published(&amp;handle(&amp;fetched(&amp;response.to_string())));
+        assert_eq!(
+            data,
+            json!({"count": 4, "hosts": ["cam-7.example.org", "cam-9.example.org"]})
+        );
+        let none = json!({"id": "alarms", "status": 200, "body": "{\"alarms\":[]}"});
+        assert_eq!(
+            published(&amp;handle(&amp;fetched(&amp;none.to_string()))),
+            json!({"count": 0, "hosts": []})
+        );
+    }
+
+    #[test]
+    fn many_hosts_stay_within_the_channel_limit() {
+        let alarms: Vec&lt;Value&gt; = (0..500)
+            .map(|i| json!({"host": format!("{}-{i}.example.org", "h".repeat(230))}))
+            .collect();
+        let body = json!({ "alarms": alarms }).to_string();
+        let response = json!({"id": "alarms", "status": 200, "body": body});
+        let data = published(&amp;handle(&amp;fetched(&amp;response.to_string())));
+        assert_eq!(data["count"], 500);
+        assert_eq!(data["hosts"].as_array().unwrap().len(), MAX_NAMED);
+        assert!(data.to_string().len() &lt;= MAX_CHANNEL_DATA);
+    }
+
+    #[test]
+    fn problems_are_published_as_errors() {
+        for (response, error) in [
+            (r#"{"id":"alarms","status":401,"body":""}"#, "unauthorized"),
+            (
+                r#"{"id":"alarms","status":403,"body":"no"}"#,
+                "unauthorized",
+            ),
+            (r#"{"id":"alarms","error":"secret-missing"}"#, "no-token"),
+            (
+                r#"{"id":"alarms","error":"secret-unavailable"}"#,
+                "no-token",
+            ),
+            (r#"{"id":"alarms","error":"secret-locked"}"#, "locked"),
+            (r#"{"id":"alarms","error":"timeout"}"#, "unavailable"),
+            (
+                r#"{"id":"alarms","status":200,"body":"&lt;html&gt;"}"#,
+                "unavailable",
+            ),
+            (
+                r#"{"id":"alarms","status":500,"body":"{\"alarms\":[]}"}"#,
+                "unavailable",
+            ),
+            (
+                r#"{"id":"other","status":200,"body":"{\"alarms\":[]}"}"#,
+                "unavailable",
+            ),
+        ] {
+            assert_eq!(
+                published(&amp;handle(&amp;fetched(response))),
+                json!({"count": null, "error": error}),
+                "{response}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_calls_do_nothing() {
+        for (call, origin) in [
+            ("status", None),
+            ("fetched", Some("command")),
+            ("hosts", None),
+        ] {
+            let request = Request {
+                api: 2,
+                call: call.into(),
+                for_call: origin.map(str::to_owned),
+                ..Request::default()
+            };
+            assert_eq!(handle(&amp;request), Response::empty(), "{call}");
+        }
+    }
+}</code></pre>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../examples/send-selection.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../examples/alarm-hint.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../examples/send-selection.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../examples/alarm-hint.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

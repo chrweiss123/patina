@@ -1,0 +1,60 @@
+Package: patina
+Architecture: amd64
+Version: 0.10.0
+Priority: optional
+Section: utils
+Maintainer: chrweiss123 <119042134+chrweiss123@users.noreply.github.com>
+Installed-Size: 45460
+Depends: libc6 (>= 2.34), libgcc-s1, libwayland-client0, libxkbcommon0
+Recommends: libvulkan1, mesa-vulkan-drivers, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libglib2.0-bin
+Filename: pool/main/p/patina/patina_0.10.0_amd64.deb
+Size: 11171160
+MD5sum: 8edb0a10dcead359fe413d34ac94c91c
+SHA1: d8e473142e3f72b25ca4ae1938a8191d84f3f718
+SHA256: 61e0231c83a6f98dc5fa7d460be674bcf0b537c623d55d01020b3eb32ff007c1
+SHA512: d41705ca3e9d4a99594c652ddba2eae84ffb10387af2216ffa7143d69d60d6625a89f3e03a446ac813c07d1575ff788da7efdd190d149b6427c4c2934fdb5a48
+Homepage: https://github.com/chrweiss123/patina
+Description: Lean terminal with split panes
+ Patina is a modern, lean terminal for Linux with Terminator-style split
+ panes. It runs natively on Wayland and falls back to X11 when needed.
+
+Package: patina
+Architecture: amd64
+Version: 0.11.0
+Priority: optional
+Section: utils
+Maintainer: chrweiss123 <119042134+chrweiss123@users.noreply.github.com>
+Installed-Size: 47964
+Depends: libc6 (>= 2.34), libgcc-s1, libwayland-client0, libxkbcommon0
+Recommends: libvulkan1, mesa-vulkan-drivers, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libglib2.0-bin
+Filename: pool/main/p/patina/patina_0.11.0_amd64.deb
+Size: 11822044
+MD5sum: f80064fcb7ad312efb0aa7d7bdf8287c
+SHA1: f7e315b6ff0cee1ade4b9bb87f3d567053223210
+SHA256: 6d46421b541a6bd8cc5954b2a56e1a74d92c0ef2395938c884e914249813f319
+SHA512: c44e96957c1d43f425a4b4761ef1d12c156f07ea9d7885fdd210e477869f46cb0717022eda770dace51dd3a3ae0278316e2c29d36afa53cc8e78dc04882f1e46
+Homepage: https://github.com/chrweiss123/patina
+Description: Lean terminal with split panes
+ Patina is a modern, lean terminal for Linux with Terminator-style split
+ panes. It runs natively on Wayland and falls back to X11 when needed.
+
+Package: patina
+Architecture: amd64
+Version: 0.13.0
+Priority: optional
+Section: utils
+Maintainer: chrweiss123 <119042134+chrweiss123@users.noreply.github.com>
+Installed-Size: 50364
+Depends: libc6 (>= 2.34), libgcc-s1, libwayland-client0, libxkbcommon0
+Recommends: libvulkan1, mesa-vulkan-drivers, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libglib2.0-bin
+Filename: pool/main/p/patina/patina_0.13.0_amd64.deb
+Size: 12449132
+MD5sum: 4c51527e843a9a4434e9af20ccfe09a9
+SHA1: ae3dfe20ce4ab20f415c2d38398973a11a2f8edd
+SHA256: 25c078837f10e162d59387cc7d2d9a55edb67103ee021436381e03df3d13be66
+SHA512: c7e2905f8a808f2542be9450bda0ff877fd7bb6f226332c30b2a5813364a9c5baa0c45858f58b7de76aafad44072f4e0ce15e113ba8f6686a1b210848da72e98
+Homepage: https://github.com/chrweiss123/patina
+Description: Lean terminal with split panes
+ Patina is a modern, lean terminal for Linux with Terminator-style split
+ panes. It runs natively on Wayland and falls back to X11 when needed.
+

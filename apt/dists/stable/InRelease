@@ -1,0 +1,39 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Sat, 26 Dec 2026 01:00:47 +0000
+Description: Patina terminal (https://github.com/chrweiss123/patina)
+Label: Patina
+Origin: Patina
+Suite: stable
+MD5Sum:
+ 2fc0e57753706fac3dd12079fbf4d4d6             3000 main/binary-amd64/Packages
+ 4220c904fa7387b0a0dfc58cd65fe0ea             1052 main/binary-amd64/Packages.gz
+SHA1:
+ 68e9a414b0b3c20e481b13f351b6e672250b85d9             3000 main/binary-amd64/Packages
+ b4a60e130200c56eceb2ebfaca9f6fce03623e2c             1052 main/binary-amd64/Packages.gz
+SHA256:
+ e2cdb1a65fd0274c1805a6e97168c8662e8c717d583e811ce555bbf88872ddd4             3000 main/binary-amd64/Packages
+ 23f12bcb494353f0aee636a5a0b4a0661454614f80648def23854dfdba2f994f             1052 main/binary-amd64/Packages.gz
+SHA512:
+ 0970fdab6b522faa09caa8b8d0ecdbf9aa6e3d9f01fb2de30acbe4ab22534cc19c4416c735c785b678cdb909df4a2faf94b6392b3cc52d2ae62768172f2f5be1             3000 main/binary-amd64/Packages
+ 24a7f6ac742292effd445d54e92cf590391893b1f08fc92798dc7220ee76d45f82d9ff719e030e596292ef8871785923b892e3acc902b53a7312ec31373c68aa             1052 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEE2IQ7nliVZ+IwIGjirms/Rha7FjoFAmsvEb8ACgkQrms/Rha7
+FjrTZQ/+Ih6QA/23iOqiHeF8L3NN6Y7q4zpdSvmvaqxtpMkbK1Rcmevys7RhddXr
+CcsyYbTpvRB3FjOg6HFzuHWpFGdiiDihDiAKd8FrPdqTVg+EtzHyuhwdTfBzZbdM
+X6EJhFxgAZIGi7PRz0UW31x846r1PrCdghu48+C2G3BbWzrMXrZpyHWac89Zv5pp
+omFWB1t9FogWXvy9hoHExc/dLul31+nNoG9drMhKnv0VsUhMM/z2XpQrhEvSKU8A
+YRIcORY+5dAQHiYZPa6qaQjt+UerRao1GK+gFLQu3Pv5VDNAVBBuBW1S9VS6Cuah
+voEWDK/cYZPak9vmuFDTaEUx1zA09hXVD+9uwpUPt13jVWPO/DsSwKq51hH9rSwG
+4sKSRsWD2/dEOYoJPE2r39GF2SNEu+gmJeCpgoEf/U/SCNKTvwFvsefbXhQEYq3/
+7gXpaYU3Fpt43NVW7LJ+v1yBe0+eLxVp24HZp25NXRbP54A2WN1JenQWxs/h3pBW
+/tLu5YAlX2C7MeBaljR7PxAMMXKFWyLATE+MX6qbSqvRpmSGUumLkFuRFisHBpIw
+n0FtJO53lQjiNZiB3tSVqEysVWSF1EXTEsTSBwfbrK/rsjBl+rD7E5MTHEzIn5IZ
+AjPmwCXY+E2AbQNgXB1kRkh7Uw5ZWpXMV5KXOWJjrv+q8aR1ATo=
+=56kK
+-----END PGP SIGNATURE-----

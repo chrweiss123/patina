@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["API"],"enum":["Action","Call","FetchSecret","Target"],"fn":["handle","sendable"],"macro":["patina_plugin"],"mod":["limits"],"struct":["ChannelValue","Fetch","FetchResponse","Host","Pane","Request","Response","RuleEvent","RuleSuggestion","Snippet"]};

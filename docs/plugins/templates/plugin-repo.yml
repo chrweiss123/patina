@@ -1,0 +1,90 @@
+# A Patina plugin repository on GitHub Pages: builds the plugins of this repository, packs and
+# signs them with the repository key, writes and signs index.json and publishes the folder.
+#
+# Put this file into .github/workflows/ of your plugin repository. It expects:
+#   - a Cargo workspace whose plugins are folders with a manifest.toml (PLUGINS below),
+#     each crate named like its folder (my-plugin -> my_plugin.wasm),
+#   - repo.pub (the public key, minisign -G -p repo.pub -s repo.key) committed next to it,
+#   - two secrets of the repository (Settings -> Secrets and variables -> Actions):
+#       PLUGIN_REPO_KEY       the whole content of repo.key
+#       PLUGIN_REPO_PASSWORD  its password
+#   - GitHub Pages set to "GitHub Actions" (Settings -> Pages -> Source).
+# The repository address for Patina is then https://<user>.github.io/<repository>/.
+# Pin the actions to commit hashes if your organisation requires it.
+name: Plugin repository
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The plugin folders to publish.
+  PLUGINS: my-plugin
+  REPO_NAME: Team plugins
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Rust
+        run: rustup target add wasm32-unknown-unknown
+      - name: Test and build the plugins
+        run: |
+          cargo test --locked
+          cargo build --release --locked --target wasm32-unknown-unknown
+      - name: Install minisign and Patina (from Patina's apt repository)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq minisign
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://chrweiss123.github.io/patina/patina-repo.asc \
+            | sudo tee /etc/apt/keyrings/patina.asc >/dev/null
+          printf '%s\n' 'Types: deb' 'URIs: https://chrweiss123.github.io/patina/apt' \
+            'Suites: stable' 'Components: main' 'Architectures: amd64' \
+            'Signed-By: /etc/apt/keyrings/patina.asc' \
+            | sudo tee /etc/apt/sources.list.d/patina.sources >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patina
+      - name: Pack, sign, list and check
+        env:
+          PLUGIN_REPO_KEY: ${{ secrets.PLUGIN_REPO_KEY }}
+          PLUGIN_REPO_PASSWORD: ${{ secrets.PLUGIN_REPO_PASSWORD }}
+        run: |
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$PLUGIN_REPO_KEY" > "$keys/repo.key"
+          printf '%s\n' "$PLUGIN_REPO_PASSWORD" > "$keys/pass"
+          umask 022
+          sign=(--key "$keys/repo.key" --pub repo.pub --password-file "$keys/pass")
+          mkdir -p site/files
+          for name in $PLUGINS; do
+            version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$name/manifest.toml" | head -n 1)
+            patina --plugin-tool pack "$name" \
+              "target/wasm32-unknown-unknown/release/${name//-/_}.wasm" \
+              "site/files/$name-$version.patina-plugin" "${sign[@]}"
+          done
+          patina --plugin-tool index site "${sign[@]}" --name "$REPO_NAME" \
+            --generated "$(git log -1 --format=%ct)"
+          patina --plugin-tool verify site --pub repo.pub
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

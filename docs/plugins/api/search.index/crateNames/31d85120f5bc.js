@@ -1,0 +1,1 @@
+rd_("Aapatina_plugin_sdk")

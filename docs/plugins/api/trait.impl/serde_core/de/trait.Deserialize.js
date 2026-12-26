@@ -1,0 +1,9 @@
+(function() {
+    var implementors = Object.fromEntries([["patina_plugin_sdk",[["impl&lt;'de&gt; <a class=\"trait\" href=\"https://docs.rs/serde_core/1.0.230/serde_core/de/trait.Deserialize.html\" title=\"trait serde_core::de::Deserialize\">Deserialize</a>&lt;'de&gt; for <a class=\"struct\" href=\"patina_plugin_sdk/struct.ChannelValue.html\" title=\"struct patina_plugin_sdk::ChannelValue\">ChannelValue</a>"],["impl&lt;'de&gt; <a class=\"trait\" href=\"https://docs.rs/serde_core/1.0.230/serde_core/de/trait.Deserialize.html\" title=\"trait serde_core::de::Deserialize\">Deserialize</a>&lt;'de&gt; for <a class=\"struct\" href=\"patina_plugin_sdk/struct.FetchResponse.html\" title=\"struct patina_plugin_sdk::FetchResponse\">FetchResponse</a>"],["impl&lt;'de&gt; <a class=\"trait\" href=\"https://docs.rs/serde_core/1.0.230/serde_core/de/trait.Deserialize.html\" title=\"trait serde_core::de::Deserialize\">Deserialize</a>&lt;'de&gt; for <a class=\"struct\" href=\"patina_plugin_sdk/struct.Pane.html\" title=\"struct patina_plugin_sdk::Pane\">Pane</a>"],["impl&lt;'de&gt; <a class=\"trait\" href=\"https://docs.rs/serde_core/1.0.230/serde_core/de/trait.Deserialize.html\" title=\"trait serde_core::de::Deserialize\">Deserialize</a>&lt;'de&gt; for <a class=\"struct\" href=\"patina_plugin_sdk/struct.Request.html\" title=\"struct patina_plugin_sdk::Request\">Request</a>"],["impl&lt;'de&gt; <a class=\"trait\" href=\"https://docs.rs/serde_core/1.0.230/serde_core/de/trait.Deserialize.html\" title=\"trait serde_core::de::Deserialize\">Deserialize</a>&lt;'de&gt; for <a class=\"struct\" href=\"patina_plugin_sdk/struct.RuleEvent.html\" title=\"struct patina_plugin_sdk::RuleEvent\">RuleEvent</a>"]]]]);
+    if (window.register_implementors) {
+        window.register_implementors(implementors);
+    } else {
+        window.pending_implementors = implementors;
+    }
+})()
+//{"start":57,"fragment_lengths":[1643]}
