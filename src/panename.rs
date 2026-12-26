@@ -76,6 +76,9 @@ pub struct Strip<'a, M> {
     pub copy_host: Option<M>,
     /// The user's note about the pane's host (Settings → Hosts & Broadcast), shown last.
     pub note: Option<&'a str>,
+    /// Started with a shared ssh connection and running: the "shared connection" pill (see
+    /// `sshmux.rs`). It never adds a header row of its own: host panes have one anyway.
+    pub shared: bool,
 }
 
 /// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
@@ -101,12 +104,14 @@ pub fn strip<'a, M: Clone + 'a>(
         user_host,
         copy_host,
         note,
+        shared,
     } = strip;
     let with_pills = live
         || broadcast.is_some()
         || recording.is_some()
         || maximised.is_some()
-        || user_host.is_some();
+        || user_host.is_some()
+        || shared;
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
         Some(state) => Some(
@@ -158,6 +163,13 @@ pub fn strip<'a, M: Clone + 'a>(
     }
     if let Some(stop) = recording {
         items.push(clickable_pill("REC", theme::PillKind::Live, stop));
+    }
+    if shared {
+        items.push(crate::tip::tip(
+            crate::overlay::pill(tr("shared connection"), theme::PillKind::Neutral),
+            tr("Further panes to this host use this ssh connection without logging in again. “Disconnect shared connection” ends it for all of them."),
+            crate::tip::Position::Bottom,
+        ));
     }
     if let Some(restore) = maximised {
         items.push(clickable_pill(
@@ -268,6 +280,7 @@ mod tests {
                         user_host: Some(("admin@web-01".to_owned(), theme::PillKind::Verdigris)),
                         copy_host,
                         note: Some("rack 4"),
+                        shared: live,
                     },
                     |_| 0,
                 );

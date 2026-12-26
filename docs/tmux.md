@@ -11,9 +11,12 @@ back later and attach again, from Patina or from a plain `tmux attach`.
   group or a profile). "Connect with tmux" is not offered for a local shell.
 - tmux 3.2 or newer, already installed on the host. Patina never installs or
   changes anything on a host; without tmux you get a notice and no tab.
-- A login without a password prompt: an SSH key, an agent or a shared
-  connection. The tmux connection is a separate ssh process without a
-  terminal (`ssh -T` with `BatchMode=yes`), so it cannot ask for a password.
+- A login without a password prompt: an SSH key, an agent or a
+  [shared connection](ssh-sharing.md). The tmux connection is a separate ssh
+  process without a terminal (`ssh -T` with `BatchMode=yes`), so it cannot ask
+  for a password. When Patina shares connections for the host, the tmux
+  connection gets the same options as the host's panes: with the host pane
+  you started from logged in, it needs no login of its own.
 - SSH only; Teleport (`tsh`) hosts are not supported.
 
 ## Connect

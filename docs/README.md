@@ -28,6 +28,7 @@ for writing plugins.
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
+- [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 
 ## Broadcast

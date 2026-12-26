@@ -136,12 +136,6 @@ pub(crate) enum Msg {
     },
 }
 
-/// ssh options for sharing one connection with the host's other panes (stage 2 of the
-/// multiplexing work plugs in here); none until then.
-fn sharing_options(_launch: &Launch) -> Vec<String> {
-    Vec::new()
-}
-
 /// The tab title of a tmux window.
 fn tab_title(name: &str, window: u32) -> String {
     let name = crate::session::sanitize_title(name);
@@ -298,17 +292,27 @@ impl App {
         task
     }
 
+    /// The shared-connection options of the host's panes for the tmux link: the same decision
+    /// host panes get (policy, settings, exceptions, the ssh configuration), so the link joins
+    /// the host's shared connection when one is used, and needs no login of its own then.
+    fn tmux_sharing_options(&self, launch: &Launch) -> Vec<String> {
+        match self.sharing_decision(launch) {
+            crate::sshmux::Decision::Share(options) => options,
+            crate::sshmux::Decision::Own(_) => Vec::new(),
+        }
+    }
+
     /// Starts the link `id` (again): its ports are attached to it. A link that cannot start
     /// gives a notice; its tabs stay ended.
     fn tmux_start(&mut self, id: LinkId) -> Task<Message> {
         let Some(launch) = self.tmux.links.get(&id).map(|state| state.launch.clone()) else {
             return Task::none();
         };
-        let started =
-            tmux_link::argv(&launch, &sharing_options(&launch)).and_then(|(program, args)| {
-                let program = self.tmux_program(program)?;
-                Link::start(&program, &args).map_err(|err| hosts::printable(&err.to_string()))
-            });
+        let sharing = self.tmux_sharing_options(&launch);
+        let started = tmux_link::argv(&launch, &sharing).and_then(|(program, args)| {
+            let program = self.tmux_program(program)?;
+            Link::start(&program, &args).map_err(|err| hosts::printable(&err.to_string()))
+        });
         match started {
             Ok((link, events)) => {
                 let Some(state) = self.tmux.links.get_mut(&id) else {
@@ -1762,5 +1766,64 @@ touch "$D/stop"
             Some("Connect with tmux works from a pane opened for an ssh host.")
         );
         assert!(app.tmux.links.is_empty());
+    }
+
+    #[test]
+    fn the_link_joins_the_shared_connection_host_panes_use() {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = TempDir::for_programs();
+        let ssh = script(
+            &dir,
+            &format!(
+                "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}/args'\nexit 120\n",
+                dir.display()
+            ),
+        );
+        // A home whose ssh configuration leaves sharing to Patina, a private runtime folder.
+        let home = TempDir::new();
+        let dot_ssh = home.0.join(".ssh");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dot_ssh)
+            .unwrap();
+        std::fs::write(dot_ssh.join("config"), "Host web01\n    User deploy\n").unwrap();
+        let runtime = TempDir::sub("rt");
+        let mut app = host_app(ssh);
+        app.mux.env = Some(crate::sshmux_app::Env {
+            runtime: Some(runtime.0.clone().into()),
+            roots: vec![crate::hosts::ssh_config::Root {
+                file: dot_ssh.join("config"),
+                base: dot_ssh.clone(),
+            }],
+            homes: vec![home.0.clone()],
+        });
+        app.mux.dir_limit = Some(4096);
+        let connect = |app: &mut App| -> Vec<String> {
+            let _ = std::fs::remove_file(dir.join("args"));
+            let _ = app.run_command(Command::TmuxConnect);
+            pump_until(app, "the end of the link", |app| app.tmux.links.is_empty());
+            std::fs::read_to_string(dir.join("args"))
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        };
+        // Sharing on: the link gets the options host panes get, in front of its own.
+        let shared = crate::sshmux::options(
+            &runtime.0.join("patina").join("ssh"),
+            app.settings.hosts.share_keep_seconds,
+        );
+        let (_, own) = tmux_link::argv(&launch(Connect::Ssh), &[]).unwrap();
+        let args = connect(&mut app);
+        assert_eq!(args, [shared, own.clone()].concat());
+        // Off in the settings or forbidden by the policy: the link logs in on its own.
+        app.settings.hosts.share_connections = false;
+        assert_eq!(connect(&mut app), own);
+        app.settings.hosts.share_connections = true;
+        policy::set_policy_for_test(Policy {
+            connection_sharing: false,
+            ..Policy::unrestricted()
+        });
+        assert_eq!(connect(&mut app), own);
     }
 }

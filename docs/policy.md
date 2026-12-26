@@ -7,11 +7,11 @@ screen reading), limit the servers plugins may reach, forbid running rule
 commands without asking, forbid rules from plugins, limit plugin repositories
 (the official one, the user's own, only certain keys, repositories every user
 gets), limit SSH tunnels (all, by kind, loopback listen addresses only), keep
-the input editor's history off the disk or switch it off, switch off
-evidence logs or the tmux integration, and let Patina only announce updates
-(or not check at all). The policy wins over the user's settings; what it
-holds is greyed out with "Set by the system policy", and Settings → Policy
-shows what applies.
+the input editor's history off the disk or switch it off, forbid shared ssh
+connections, switch off evidence logs or the tmux integration, and let Patina
+only announce updates (or not check at all). The policy wins over the user's
+settings; what it holds is greyed out with "Set by the system policy", and
+Settings → Policy shows what applies.
 
 - Start from the commented example: `packaging/policy.example.toml`
   (installed as `/usr/share/doc/patina/policy.example.toml`). As it stands it
@@ -102,6 +102,24 @@ enabled = true        # false: no evidence logs can be started (by hand or autom
   evidence logs off, never force them on.
 
 More in [Evidence log](evidence-log.md).
+
+## Shared ssh connections
+
+```toml
+[ssh]
+connection_sharing = true   # false: Patina never shares one ssh connection between panes
+```
+
+- With `connection_sharing = false` Patina adds no `ControlMaster` options to
+  host panes: every pane logs in on its own, and the rows under "Shared ssh
+  connections" in Settings → Hosts & Broadcast show "Set by the system policy".
+- It only governs Patina's own options. Sharing set up in an ssh configuration
+  file (the user's `~/.ssh/config` or `/etc/ssh/ssh_config`) is ssh's business;
+  to forbid that too, use ssh's own configuration.
+- A value that is not understood counts as `false`. The policy can only switch
+  sharing off, never force it on.
+
+More in [Shared ssh connections](ssh-sharing.md).
 
 ## tmux
 
