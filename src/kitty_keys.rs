@@ -157,8 +157,9 @@ pub fn encode(stroke: &Stroke, mode: TermMode) -> Encoded {
         };
     }
     let (number, trailer) = match class {
-        Class::Text(code) | Class::Basic(code) | Class::Modifier(code) => (code, b'u'),
-        Class::Keypad(code, _) => (code, b'u'),
+        Class::Text(code) | Class::Basic(code) | Class::Modifier(code) | Class::Keypad(code, _) => {
+            (code, b'u')
+        }
         Class::KeypadEnter => (57414, b'u'),
         Class::Escape => (27, b'u'),
         Class::Function(number, trailer) => (number, trailer),

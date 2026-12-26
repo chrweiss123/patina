@@ -128,6 +128,58 @@ mod tests {
         assert_eq!(weight_of(UI_SEMIBOLD), 600);
     }
 
+    /// A character the terminal font lacks is drawn from another font (here at least the
+    /// bundled DejaVu Sans Mono has it), not as an empty box of the terminal font.
+    #[test]
+    fn missing_glyph_falls_back_to_another_face() {
+        use iced::advanced::graphics::text::cosmic_text::{
+            fontdb, Attrs, Buffer, Family, Metrics, Shaping,
+        };
+        let _ = crate::view::measure_cell(14.0);
+        let mut guard = font_system().write().expect("font system not poisoned");
+        let system = guard.raw();
+        let face = |system: &mut iced::advanced::graphics::text::cosmic_text::FontSystem,
+                    family: &str| {
+            system
+                .db()
+                .query(&fontdb::Query {
+                    families: &[fontdb::Family::Name(family)],
+                    ..Default::default()
+                })
+                .expect("bundled face")
+        };
+        let terminal = face(system, TERMINAL_FAMILY);
+        let dejavu = face(system, DEJAVU_FAMILY);
+        let has = |system: &mut iced::advanced::graphics::text::cosmic_text::FontSystem,
+                   id: fontdb::ID,
+                   c: char| {
+            system
+                .get_font(id, fontdb::Weight::NORMAL)
+                .is_some_and(|font| font.unicode_codepoints().contains(&u32::from(c)))
+        };
+        let c = ['\u{2620}', '\u{2654}', '\u{269b}', '\u{216b}', '\u{222f}']
+            .into_iter()
+            .find(|&c| !has(system, terminal, c) && has(system, dejavu, c))
+            .expect("a character only DejaVu Sans Mono has");
+        let mut buffer = Buffer::new(system, Metrics::new(14.0, 18.0));
+        buffer.set_text(
+            system,
+            &c.to_string(),
+            &Attrs::new().family(Family::Name(TERMINAL_FAMILY)),
+            Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(system, false);
+        let (font_id, glyph_id) = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .map(|glyph| (glyph.font_id, glyph.glyph_id))
+            .next()
+            .expect("one glyph");
+        assert_ne!(font_id, terminal, "{c:?} from another face");
+        assert_ne!(glyph_id, 0, "{c:?} is a real glyph, not the empty box");
+    }
+
     #[test]
     fn normalize_sorts_and_dedupes() {
         let names = ["b", "A", "b", "", "a"].map(String::from);

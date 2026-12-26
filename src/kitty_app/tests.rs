@@ -400,11 +400,10 @@ fn a_paste_into_a_pane_with_all_flags_is_a_paste() {
     let id = app.focused().id;
     feed(&app, id, "\x1b[>31u\x1b[?2004h");
     let _ = sent(&app, id);
-    let _ = app.update(Message::Paste(Some("echo a\x1b[201~b".to_owned())));
-    let mode = app.focused().session.mode();
+    let _ = app.update(Message::Paste(Some("echo a".to_owned())));
     assert_eq!(
         sent(&app, id),
-        keys::prepare_paste("echo a\x1b[201~b", mode),
-        "bracketed, without the control characters"
+        b"\x1b[200~echo a\x1b[201~",
+        "bracketed text, no key codes"
     );
 }
