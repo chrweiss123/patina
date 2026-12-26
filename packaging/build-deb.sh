@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds patina_<version>_amd64.deb from a finished binary.
+# Builds patina_<package version>_amd64.deb from a finished binary. The package version is
+# <version>, a release candidate X.Y.Z-rc.N becomes X.Y.Z~rc.N (packaging/pkg-version.sh).
 #
 # Usage: packaging/build-deb.sh <version> <binary> <output-dir>
 set -eu
@@ -10,6 +11,7 @@ version=${1:?Usage: build-deb.sh <version> <binary> <output-dir>}
 bin=${2:?}
 out=${3:?}
 root=$(cd "$(dirname "$0")/.." && pwd)
+pkgver=$(sh "$root/packaging/pkg-version.sh" deb "$version")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -24,7 +26,7 @@ mkdir -p "$pkg/DEBIAN"
 size=$(du -sk "$pkg/usr" | cut -f1)
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: patina
-Version: $version
+Version: $pkgver
 Section: utils
 Priority: optional
 Architecture: amd64
@@ -42,5 +44,5 @@ CONTROL
 (cd "$pkg" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 
 mkdir -p "$out"
-dpkg-deb --root-owner-group -Zxz --build "$pkg" "$out/patina_${version}_amd64.deb" >/dev/null
-echo "$out/patina_${version}_amd64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$pkg" "$out/patina_${pkgver}_amd64.deb" >/dev/null
+echo "$out/patina_${pkgver}_amd64.deb"

@@ -25,7 +25,7 @@ Settings → Policy shows what applies.
   every problem (exit code 1 if there is one). `patina --check-policy draft.toml`
   checks a draft before it goes to `/etc`.
 - Patina reads the policy when it starts: changes apply from the next start.
-- It limits Patina, not the user (see [SECURITY.md](../SECURITY.md#system-policy)).
+- It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
 ## Plugin repositories and SSH tunnels
 
