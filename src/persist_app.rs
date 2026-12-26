@@ -584,6 +584,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_window_that_came_meanwhile_makes_keep_close_nothing() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        let first = app.w.key;
+        let ids = held_ids(&app);
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        // Another window comes (a launcher start, `patina --toggle`) while the card is open.
+        let _ = app.open_window(None);
+        assert!(app.make_acting(first));
+        let _ = app.close_confirm_message(CloseMsg::Keep);
+        // Closing it would now end its shells, not Patina: nothing closes, nothing ends.
+        assert_eq!(app.window_count(), 2);
+        assert_eq!(app.w.key, first);
+        assert_eq!(app.persist.answer, None);
+        let all = held_ids(&app);
+        assert_eq!(setup.held(), all);
+        assert!(ids.iter().all(|id| all.contains(id)));
+        drop(app);
+    }
+
+    #[test]
+    fn an_answer_for_a_quit_that_did_not_happen_is_forgotten() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        let first = app.w.key;
+        let _ = app.request_close_window();
+        let _ = app.open_window(None);
+        assert!(app.make_acting(first));
+        // "End all" closes only this window now (as any window that is not the last one).
+        let _ = app.close_confirm_message(CloseMsg::Confirm);
+        assert_eq!(app.window_count(), 1);
+        assert_eq!(app.persist.answer, None);
+        // The last window asks again; nothing applies the old answer.
+        assert!(app.persist_asks());
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        let _ = app.close_confirm_message(CloseMsg::Cancel);
+        drop(app);
+    }
+
+    #[test]
     fn end_kills_the_shells() {
         let setup = Setup::new();
         let mut app = setup.app(true);

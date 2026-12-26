@@ -7251,6 +7251,13 @@ impl App {
         if matches!(pending.why, tabmenu::CloseWhy::KeepShells) {
             match answer {
                 tabmenu::CloseMsg::Keep => {
+                    // Another window came while the question was open: closing this one would
+                    // no longer end Patina but end its shells. Nothing closes, the shells stay.
+                    if !self.window_close_quits() {
+                        self.persist.answer = None;
+                        self.add_notice(tr("Another window is open now: this window stays open and its shells keep running.").to_owned());
+                        return Task::none();
+                    }
                     self.persist.answer = Some(persist_app::Answer::Keep);
                     return self.close_window();
                 }
@@ -7296,6 +7303,7 @@ impl App {
         // The answer was for this close only: if Patina did not end with it (another window
         // came meanwhile), a later quit asks again.
         self.tunnels.quit_confirmed = false;
+        self.persist.answer = None;
         // A pane of a tab with others (it may have ended meanwhile: then it is gone already).
         if let (tabmenu::CloseMsg::Confirm, Some(id)) = (answer, pending.pane) {
             if let Some((index, handle)) = self.locate(id) {

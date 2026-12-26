@@ -19,6 +19,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("End all", "Alle beenden"),
     ("Keep running", "Weiterlaufen lassen"),
     (
+        "Another window is open now: this window stays open and its shells keep running.",
+        "Inzwischen ist ein weiteres Fenster offen: Dieses Fenster bleibt offen und seine Shells laufen weiter.",
+    ),
+    (
         "A shell kept in the background is back.",
         "Eine im Hintergrund gehaltene Shell ist zurück.",
     ),

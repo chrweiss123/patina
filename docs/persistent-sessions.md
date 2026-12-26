@@ -33,6 +33,10 @@ running?** first:
   tunnels), then Patina closes and the shells end.
 - **Cancel**: nothing closes.
 
+If another window opened while the question was shown, closing this window
+would no longer end Patina: **Keep running** then closes nothing, and a notice
+says so.
+
 Closing a tab, a pane or a window that is not the last one asks nothing new;
 its shells end as usual. This also holds for the last tab: closing it ends its
 shells and Patina, without the question. When Patina is ended with SIGTERM or SIGHUP (for
