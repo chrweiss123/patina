@@ -102,6 +102,7 @@ impl App {
             live: counts.live_running,
             focus: focus::Ring::starting_at(0),
             end_master: None,
+            tmux: None,
         })
     }
 
@@ -202,6 +203,8 @@ impl App {
             return Task::none();
         }
         let size = grid_size_of(&pane.session);
+        // A Reconnect waiting for `ssh -O stop` does not connect it again (see `sshmux_app.rs`).
+        self.mux.settled(id);
         let stopped = self.stop_recording(id);
         let session = Session::idle(
             id,

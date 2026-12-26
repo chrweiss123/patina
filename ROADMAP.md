@@ -16,11 +16,11 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 Networking and SSH
 - VPN per pane
-- Automatic SSH multiplexing
+- [x] Automatic SSH multiplexing
 - Password filler for sudo prompts
 - Drag and drop files into SSH panes
-- tmux integration (control mode)
-- Persistent sessions
+- [x] tmux integration (control mode)
+- [x] Persistent sessions
 - Shared live sessions (end-to-end encrypted)
 - Serial console, Mosh, Telnet
 

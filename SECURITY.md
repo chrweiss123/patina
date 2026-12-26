@@ -12,13 +12,16 @@ or built.
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 1.0.x   | yes       |
-| < 1.0   | no        |
+| Version       | Supported |
+|---------------|-----------|
+| 2.0.0-alpha.1 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
+| 1.0.x         | yes       |
+| < 1.0         | no        |
 
-Only the latest release gets fixes. Please update before reporting. The
-release candidates of 1.0 (`1.0.0-rc.N`) count as `< 1.0`: update to 1.0.x.
+Only the latest release gets fixes. Please update before reporting. Alpha,
+beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
+not releases: they are for testing, and the release candidates of 1.0
+(`1.0.0-rc.N`) count as `< 1.0`: update to 1.0.x.
 
 ## Reporting a vulnerability
 
@@ -243,6 +246,116 @@ Patina can start SSH port forwards (local `-L`, SOCKS `-D`, remote `-R`, see
   Patina asks for, so `loopback_only` cannot guarantee a loopback-only port on
   the SSH host. To rule out such listeners, leave `"remote"` out of
   `allowed_kinds`.
+
+## Persistent sessions
+
+With "Keep shells running in the background" on (off by default, see
+[Persistent sessions](docs/persistent-sessions.md)), Patina starts a session
+service (`patina --session-daemon`) that keeps the shells while no window is
+open.
+
+- **Runs as you, offline.** The service runs as your user and opens no
+  network connection. It ends with your logind session (session file gone or
+  `STATE=closing`), when its socket or the runtime folder goes away, on
+  SIGTERM, SIGHUP or SIGINT, when no shell and no window is left, and when the
+  system policy forbids it (read again at every connection).
+- **Only your user.** Its socket is `$XDG_RUNTIME_DIR/patina/sessions.sock`
+  (folder 700, socket 600; no `/tmp` fallback, no abstract socket). The
+  service checks the peer's uid (`SO_PEERCRED`) on every connection before it
+  reads a byte and sends nothing to another user; the window checks the
+  service's uid too.
+- **Strict protocol.** Frames are bounded (64 KiB frames, 1 MiB layout, 256
+  arguments, 512 variables, 16 KiB strings, 256 shells); a malformed frame
+  closes only that connection. The protocol is fuzzed (`session_protocol`).
+- **Same user, same reach.** Like tmux or screen, any process running as you
+  can attach to kept shells, read their output and type into them. Keep the
+  feature off if that matters; administrators can forbid it with
+  `[sessions] persistent = false`, which user settings cannot override.
+- **Nothing new on disk.** The kept output (at most 4 MiB per shell) and the
+  layout stay in the service's memory; its log has ids and counts only, never
+  commands or output. `session.json` never holds the ids of kept shells.
+- **Replay is inert.** Replayed output never answers terminal queries
+  (DA, DSR, colours, size), never rings the bell and never triggers rules or
+  "command finished" notices. OSC 52 stays off.
+- **Programs as before.** Programs are started directly (argument vector,
+  never through a shell), exactly as the window would have started them; host
+  and user names keep their usual checks. Inherited descriptors are closed at
+  the service's start, all sockets are close-on-exec, received descriptors use
+  `MSG_CMSG_CLOEXEC`, and shells start with an empty signal mask, so Ctrl+C
+  works in them.
+- **Evidence logs** do not cover the time no window was attached.
+
+## Shared ssh connections
+
+A second host pane to the same host and user reuses the open ssh connection
+(OpenSSH ControlMaster, see [Shared ssh connections](docs/ssh-sharing.md)).
+
+- **Your configuration wins.** Patina adds `-o ControlMaster=auto -o
+  ControlPath=$XDG_RUNTIME_DIR/patina/ssh/%C -o ControlPersist=<keep>` only
+  when no ssh configuration file (`~/.ssh/config` of the passwd home and of
+  `$HOME`, `/etc/ssh/ssh_config` and every file they include, also inside
+  `Match`) mentions `ControlMaster`, `ControlPath` or `ControlPersist`, and
+  only when all of them could be read (bounded reads, limited depth and number
+  of files; includes with `%`, `${}` or `~user` count as unreadable). It only
+  reads these files and never writes them; it does not run `ssh -G`.
+- **No shell, constant options.** ssh is started directly; host and user are
+  validated as for every pane and the host comes after `--`. Patina's options
+  are constants plus the socket folder, whose path is limited to
+  `[A-Za-z0-9/._-]` and 45 bytes.
+- **Private sockets.** The socket folder `patina/ssh` in the private runtime
+  folder is created 700 and checked for owner, mode and no link; there is no
+  fallback outside `$XDG_RUNTIME_DIR`. ssh creates the sockets 600 and the
+  master accepts only clients of the same uid. Patina never touches the
+  sockets, nor your own ControlMaster sockets.
+- **Same user, same reach.** While a shared connection is open, any process
+  running as you can open sessions over it without logging in (as with
+  ssh-agent). It ends after the keep time (default 5 minutes, at most 1 hour,
+  never "forever"), at "Disconnect shared connection", and becomes unreachable
+  at logout (the runtime folder goes away). You can turn sharing off or
+  exclude host patterns; administrators can forbid it with
+  `[ssh] connection_sharing = false` (checked where the command line is
+  built). Tunnels and Teleport panes never share.
+- **Control commands only on request.** Patina runs `ssh -O exit` or
+  `ssh -O stop` (local control socket, 5 s time limit, bounded output) only on
+  "Disconnect shared connection" and on Reconnect after a network warning; no
+  polling. Logs name only the reason sharing was not used, never host, user or
+  path.
+
+## tmux integration
+
+"Connect with tmux" attaches to tmux on an ssh host in control mode (see
+[tmux](docs/tmux.md)).
+
+- **One ssh process, no shell.** Each tmux connection is one ssh process,
+  started directly; host and user are validated as for every host pane and
+  come after `--`. Patina's options are the constants `-T -o BatchMode=yes -o
+  ConnectTimeout=15` (no PTY, no password prompt), preceded by the shared
+  connection options exactly when a host pane to that host would get them.
+- **Nothing installed on the host.** The remote command is a fixed string
+  with no host or user data that only runs a tmux already installed
+  (`sh -c 'command -v tmux >/dev/null 2>&1 || exit 120; exec tmux -u -C
+  new-session -A -s patina'`, tmux 3.2 or newer) and exits with 120
+  otherwise, which Patina shows as a notice. No tmux option is set; only the
+  session `patina` is created or attached, and it keeps running after a
+  detach.
+- **Fixed commands.** Commands sent to tmux are built from fixed words, tmux
+  ids (`%N`, `@N`) and numbers only; typed and pasted text goes hex-encoded
+  (`send-keys -H`), never as tmux command text. Window names from tmux are
+  only shown (control and invisible characters removed, bounded length).
+- **Same checks as any pane.** tmux panes go through the live host guard,
+  paste confirmation, broadcast and evidence logs (with the same redaction);
+  OSC 52 stays off. Answers to terminal queries come from tmux, not from
+  Patina. A tmux pane has no local process or PTY; closing it detaches
+  instead of killing anything. tmux tabs are never written to the session,
+  crash recovery or layouts.
+- **Bounded input.** Control-mode input is bounded (line 1 MiB, reply block
+  20,000 lines or 8 MiB, layout 64 KiB with depth 16 and 64 panes, 50
+  windows, names 256 characters, queued input 1 MiB, ssh error output 4 KiB)
+  and the parsers (control lines, `%output` unescaping, layouts with checksum)
+  are fuzzed (`tmux_control`). Input over a limit ends the connection with a
+  notice; what Patina cannot use is skipped, never acted on.
+- **Policy.** `[tmux] enabled = false` forbids the integration (checked when
+  the palette is built and again before any connection or reconnection).
 
 ## Rules and automatic runs
 
@@ -480,7 +593,10 @@ gets), SSH tunnels (`[tunnels]`: none, only some kinds, loopback listen
 addresses only), no rule commands run without asking, no rules from plugins,
 updates only announced or not checked, no evidence logs (`[recording] enabled
 = false`; logs written before stay readable), an input history kept in memory
-only or not at all (`[input_editor] history = "memory"` or `"off"`).
+only or not at all (`[input_editor] history = "memory"` or `"off"`), no
+persistent sessions (`[sessions] persistent = false`), no shared ssh
+connections (`[ssh] connection_sharing = false`) and no tmux integration
+(`[tmux] enabled = false`).
 
 - **Trusted file only.** The file is used only if it is a regular file owned
   by root that only root can change, and `/`, `/etc` and `/etc/patina` are
@@ -494,7 +610,8 @@ only or not at all (`[input_editor] history = "memory"` or `"off"`).
   permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
   understand gives the strictest settings (no plugins, every right denied, no
   servers, no plugin repositories, no SSH tunnels, no automatic runs, no rules
-  from plugins, no update checks, no input history, no evidence logs) until
+  from plugins, no update checks, no input history, no evidence logs, no
+  persistent sessions, no shared ssh connections, no tmux integration) until
   it is fixed. A value Patina does not understand makes that one setting as
   strict as possible; a setting it does not know (from a newer version) is
   ignored and reported. `patina --check-policy` shows what applies and every
@@ -619,7 +736,8 @@ See also the [Security](docs/security.md) page of the documentation.
   text pretends another host, or whose text is too long or cut to be checked,
   asks first. Clickable host names only fill in the quick connect.
 - **Signals.** SIGTERM and SIGHUP end Patina cleanly (session saved,
-  evidence logs finished). A repeat within 2 seconds is part of the same burst
+  evidence logs finished; with persistent sessions on, the shells keep running
+  in the session service). A repeat within 2 seconds is part of the same burst
   (systemd sends SIGHUP right after SIGTERM); a later one ends a hanging
   Patina at once.
 - **Shell integration.** Only plain local bash, zsh and fish are set up;
@@ -657,8 +775,9 @@ See also the [Security](docs/security.md) page of the documentation.
   Installed from the package repository, Patina only shows a notice; finding
   that out reads only file names and configuration files of apt, dnf and
   pacman and starts nothing. "Check for updates now" makes the same single
-  request as the automatic check and downloads nothing. An installed release
-  candidate (`X.Y.Z-rc.N`) is offered the release `X.Y.Z` and later ones; the
+  request as the automatic check and downloads nothing. An installed
+  pre-release (`X.Y.Z-alpha.N`, `-beta.N` or `-rc.N`) is offered the release
+  `X.Y.Z` and later ones, never another pre-release; the
   offered version is still a plain release, checked exactly as above, and
   nothing older than the installed version is ever offered.
 - **Network.** Patina connects only for the update check, for plugin
@@ -735,8 +854,9 @@ CI runs on every push to `main`, every pull request and every release tag:
   blocks, the rules file and the placeholder quoting, the tunnels file and
   the ssh command of each tunnel, the system policy, evidence log files and
   their export, the redaction, the input editor's text, history file, colours
-  and suggestions, the kitty keyboard encoder, the keyboard-mode stack guard
-  and the run marker):
+  and suggestions, the kitty keyboard encoder, the keyboard-mode stack guard,
+  the run marker, the session service's protocol and the tmux control mode
+  lines and layouts):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
@@ -790,11 +910,13 @@ this key. The same job signs the example plugins and the list of the official
 plugin repository (<https://chrweiss123.github.io/patina/plugins/>) with this
 key and checks them against `assets/minisign.pub` before they are published.
 
-Only plain versions `vX.Y.Z` are published. A release candidate
-(`X.Y.Z-rc.N`) is built and checked by CI but never signed with the release
-key, released, put into the package repositories or the AUR; the job "Sign and
-publish" skips `v*-*` tags. Its packages sort before the release
-(`X.Y.Z~rc.N`, Arch `X.Y.Zrc.N`), so the release replaces them.
+Only plain versions `vX.Y.Z` are published. A pre-release (alpha
+`X.Y.Z-alpha.N`, beta `X.Y.Z-beta.N` or release candidate `X.Y.Z-rc.N`) is
+built and checked by CI but never signed with the release key, released, put
+into the package repositories or the AUR; the job "Sign and publish" skips
+every tag with a `-`. Its packages sort before the release, alpha before beta
+before rc (`X.Y.Z~alpha.N`, `~beta.N`, `~rc.N`; Arch `X.Y.Zalpha.N`,
+`beta.N`, `rc.N`), so the release replaces them.
 
 ## Package repositories
 

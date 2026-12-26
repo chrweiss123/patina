@@ -49,6 +49,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die geteilte ssh-Verbindung zu {host} wird ebenfalls beendet.",
     ),
     (
+        "The tmux connection to {host} detaches as well; the tmux session keeps running there.",
+        "Die tmux-Verbindung zu {host} wird ebenfalls getrennt; die tmux-Sitzung läuft dort weiter.",
+    ),
+    (
         "Shared connection to {host} ended.",
         "Geteilte Verbindung zu {host} beendet.",
     ),
