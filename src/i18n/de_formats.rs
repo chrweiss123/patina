@@ -11,6 +11,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{file} is from a newer Patina (format {version}); what this version does not know is ignored.",
         "{file} stammt von einem neueren Patina (Format {version}); was diese Version nicht kennt, wird ignoriert.",
     ),
+    // A plugin file could not be rewritten.
+    (
+        "the backups of the older file format are all taken; delete old .format-*.bak files",
+        "die Sicherungen des älteren Dateiformats sind alle belegt; lösche alte .format-*.bak-Dateien",
+    ),
     // A reason in the notice about a colour scheme file.
     (
         "is from a newer Patina (format {version})",

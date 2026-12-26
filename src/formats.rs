@@ -12,10 +12,6 @@
 //! never deleted by Patina, never followed when it is a link). Readers read every older version
 //! (all formats so far are supersets of the older ones); an incompatible change in the future
 //! adds an explicit step here (see docs/formats.md, "How a format changes").
-#![allow(
-    dead_code,
-    reason = "the savers and readers use these in the next step of stage 6"
-)]
 
 use std::fs;
 use std::io::{self, Read};
@@ -53,6 +49,10 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order of [`SPECS`].
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "the tests go through every kind")
+    )]
     pub const ALL: [Kind; 21] = [
         Kind::Config,
         Kind::Hosts,
@@ -92,6 +92,10 @@ pub struct Spec {
     /// The version a file without the key is read as (0: written before markers existed).
     pub unmarked: u32,
     /// Stable from 1.0 (see docs/formats.md); internal files may change in any release.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "read by the tests against docs/formats.md")
+    )]
     pub stable: bool,
     /// A migration backup is written before an older file is rewritten (false: caches and
     /// files Patina never rewrites).
@@ -267,7 +271,13 @@ pub fn spec(kind: Kind) -> &'static Spec {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Check {
     /// A version this Patina reads (1 to the current one).
-    Ok(u32),
+    Ok(
+        #[cfg_attr(
+            not(test),
+            allow(dead_code, reason = "the readers need no more than Ok")
+        )]
+        u32,
+    ),
     /// Written by a newer Patina: what this version does not know is ignored.
     Newer(i64),
     /// Not a version (0, negative): counted like an unknown key.
@@ -382,25 +392,50 @@ pub fn migration_backup(path: &Path, old: u32, old_text: &[u8]) -> Result<PathBu
 
 /// Whether `path` is a regular file (not a link, never followed) with exactly `bytes`.
 fn holds(path: &Path, bytes: &[u8]) -> bool {
-    let Ok(file) = fs::OpenOptions::new()
+    read_regular(path, bytes.len() as u64).is_some_and(|found| found == bytes)
+}
+
+/// The bytes of the regular file at `path` (never through a link, never waiting for a FIFO) if
+/// it has at most `limit` of them.
+fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | crate::logging::NO_FOLLOW)
         .open(path)
-    else {
-        return false;
-    };
+        .ok()?;
     if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return false;
+        return None;
     }
-    let mut found = Vec::new();
-    if file
-        .take(bytes.len() as u64 + 1)
-        .read_to_end(&mut found)
-        .is_err()
-    {
-        return false;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+/// Before Patina rewrites a `kind` file at `path` with a plain atomic write (the plugin files,
+/// which have no notices): a file of an older format is copied to its migration backup first,
+/// with a line in the log. A missing file, a link, or anything that is no text of at most
+/// `limit` bytes needs none (the rewrite replaces it as before). When the backup cannot be
+/// written, the rewrite must not happen.
+pub fn backup_before_rewrite(path: &Path, kind: Kind, limit: u64) -> io::Result<()> {
+    let Some(bytes) = read_regular(path, limit) else {
+        return Ok(());
+    };
+    let Some(old) = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| needs_migration(kind, text))
+    else {
+        return Ok(());
+    };
+    match migration_backup(path, old, &bytes) {
+        Ok(_) => {
+            log::info!("{}", migrated_log(kind, old));
+            Ok(())
+        }
+        Err(SaveError::Io(err)) => Err(err),
+        Err(SaveError::BackupInUse(_)) => Err(io::Error::other(tr(
+            "the backups of the older file format are all taken; delete old .format-*.bak files",
+        ))),
     }
-    found == bytes
 }
 
 /// `header` (Patina's comment lines, each ending with a line break) followed by the version line
@@ -807,6 +842,75 @@ mod tests {
         }
         assert!(!migration_backup_path(&path, 0, 1).exists());
         assert!(!migration_backup_path(&path, 1, 1).exists());
+    }
+
+    #[test]
+    fn plugin_files_are_written_with_their_version() {
+        use crate::plugin::{install, repo, settings, trust};
+        let repos = repo::serialize_repo_file(&repo::RepoFile::default());
+        assert_eq!(repo::parse_repo_file(&repos), repo::RepoFile::default());
+        let values = settings::serialize_values("demo", &settings::Values::default());
+        for (kind, text) in [
+            (Kind::PluginRepos, repos),
+            (Kind::PluginSettings, values),
+            (
+                Kind::Grants,
+                install::serialize_grants(&install::Grants::default()),
+            ),
+            (Kind::Origin, install::Origin::Import.serialize()),
+            (
+                Kind::PluginKeys,
+                trust::serialize(&trust::KeyStore::default()),
+            ),
+        ] {
+            assert!(text.starts_with('#'), "{kind:?}: {text}");
+            assert_eq!(toml_version(kind, &text), Some(1), "{kind:?}: {text}");
+            assert_eq!(needs_migration(kind, &text), None, "{kind:?}");
+        }
+        assert_eq!(
+            install::Origin::parse(&install::Origin::Import.serialize()),
+            install::Origin::Import
+        );
+    }
+
+    #[test]
+    fn plugin_files_are_backed_up_before_their_first_rewrite() {
+        let temp = TempDir::new();
+        let path = temp.0.join("demo.toml");
+        let old = "# Settings of the plugin \"demo\" (Patina, Settings → Plugins).\ncount = 3\n";
+        fs::write(&path, old).unwrap();
+        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        let backup = migration_backup_path(&path, 0, 1);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), old);
+        assert_eq!(mode(&backup), 0o600);
+        // Again (a rewrite that failed after the backup): the same backup, no second one.
+        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        assert!(!migration_backup_path(&path, 0, 2).exists());
+        // A current file, a file over the limit, a missing file and a link need none.
+        fs::write(&path, "format_version = 1\ncount = 4\n").unwrap();
+        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        fs::write(&path, "count = 5\n").unwrap();
+        backup_before_rewrite(&path, Kind::PluginSettings, 4).unwrap();
+        fs::remove_file(&path).unwrap();
+        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        let target = temp.0.join("elsewhere.toml");
+        fs::write(&target, "count = 6\n").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        assert!(!migration_backup_path(&path, 0, 2).exists());
+        assert!(!migration_backup_path(&path, 1, 1).exists());
+        // The repository cache is never backed up.
+        let state = temp.0.join("state.toml");
+        fs::write(&state, "fetched = 1\n").unwrap();
+        backup_before_rewrite(&state, Kind::RepoState, 1024).unwrap();
+        assert!(!migration_backup_path(&state, 0, 1).exists());
+        // All names taken: the rewrite is refused.
+        let keys = temp.0.join("plugin-keys.toml");
+        fs::write(&keys, "[[key]]\n").unwrap();
+        for n in 1..=MAX_MIGRATION_BACKUPS {
+            fs::write(migration_backup_path(&keys, 0, n), format!("{n}")).unwrap();
+        }
+        assert!(backup_before_rewrite(&keys, Kind::PluginKeys, 1024).is_err());
     }
 
     #[test]
