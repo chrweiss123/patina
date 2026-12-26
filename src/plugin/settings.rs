@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::config::{parse_line, scan_array, Line, Value as Toml};
-use crate::i18n::{fill, tr, Lang};
+use crate::i18n::{count_text, fill, tr, Lang};
 use crate::plugin::manifest::{localized, SecretSpec};
 
 /// The most `[[setting]]` tables of a manifest, and the most of them of type secret.
@@ -205,9 +205,10 @@ impl Invalid {
                     Kind::Text { max_length, .. } | Kind::List { max_length, .. } => *max_length,
                     _ => 0,
                 };
-                fill(
-                    tr("Too long: at most {max} characters."),
-                    &[("max", &max.to_string())],
+                count_text(
+                    max,
+                    "Too long: at most 1 character.",
+                    "Too long: at most {count} characters.",
                 )
             }
             Invalid::Hidden => {
@@ -637,6 +638,36 @@ mod tests {
                 },
             },
         ]
+    }
+
+    #[test]
+    fn a_field_of_one_character_says_so_in_the_singular() {
+        let one = text_def(false, 1, None);
+        assert_eq!(
+            validate(&one, &Value::Text("ab".into())),
+            Err(Invalid::TooLong)
+        );
+        assert_eq!(
+            Invalid::TooLong.message(&one),
+            "Too long: at most 1 character."
+        );
+        assert_eq!(
+            Invalid::TooLong.message(&text_def(false, 16, None)),
+            "Too long: at most 16 characters."
+        );
+        crate::i18n::set_language(Lang::De);
+        let german = (
+            Invalid::TooLong.message(&one),
+            Invalid::TooLong.message(&text_def(false, 16, None)),
+        );
+        crate::i18n::set_language(Lang::En);
+        assert_eq!(
+            german,
+            (
+                "Zu lang: höchstens 1 Zeichen.".to_owned(),
+                "Zu lang: höchstens 16 Zeichen.".to_owned()
+            )
+        );
     }
 
     #[test]
