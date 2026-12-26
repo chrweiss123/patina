@@ -579,6 +579,13 @@ impl App {
         if self.w.dropdown && self.serving {
             return self.hide_dropdown();
         }
+        // Closing ends Patina while shells are held: keep them running, or end them all?
+        if self.window_close_quits() && self.persist_asks() {
+            return self.ask_close(tabmenu::PendingClose::new(
+                Vec::new(),
+                tabmenu::CloseWhy::KeepShells,
+            ));
+        }
         let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
         // With "Ask before closing running programs": the programs other than the shells.
         let all: Vec<usize> = (0..self.w.tabs.len()).collect();
@@ -605,7 +612,7 @@ impl App {
 
     /// Whether closing the acting window ends Patina: it is the last one, or only hidden
     /// windows stay that no later start can show again.
-    fn window_close_quits(&self) -> bool {
+    pub(crate) fn window_close_quits(&self) -> bool {
         let nothing_shown = self.parked.iter().all(|win| win.hidden());
         self.parked.is_empty() || (nothing_shown && !self.serving)
     }

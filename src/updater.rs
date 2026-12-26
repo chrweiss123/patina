@@ -438,9 +438,9 @@ fn appimage_path(appimage: Option<&OsStr>, appdir: Option<&OsStr>, exe: &Path) -
 
 /// The AppImage file when this very program runs from one (the session service is started
 /// from it: the AppImage's mount goes away with the window).
-#[allow(
-    dead_code,
-    reason = "the window side of persistent sessions starts the service (next step)"
+#[cfg_attr(
+    any(test, fuzzing),
+    allow(dead_code, reason = "tests never start the session service")
 )]
 pub(crate) fn running_appimage() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;

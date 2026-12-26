@@ -62,15 +62,18 @@ impl Ring {
         self.buf.as_slices()
     }
 
+    #[cfg(any(test, fuzzing))]
     pub fn len(&self) -> usize {
         self.buf.len()
     }
 
+    #[cfg(any(test, fuzzing))]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
     /// The kept bytes in one piece.
+    #[cfg(any(test, fuzzing))]
     pub fn to_vec(&self) -> Vec<u8> {
         let (front, back) = self.as_slices();
         [front, back].concat()
@@ -84,6 +87,7 @@ mod tests {
     #[test]
     fn small_output_is_kept_whole() {
         let mut ring = Ring::new(64);
+        assert!(ring.is_empty());
         ring.push(b"hello ");
         ring.push(b"world\n");
         assert_eq!(ring.to_vec(), b"hello world\n");

@@ -148,6 +148,7 @@ impl SeqSocket {
     }
 
     /// Two connected sockets.
+    #[cfg(test)]
     pub fn pair() -> io::Result<(Self, Self)> {
         let mut fds = [0; 2];
         // SAFETY: `fds` has room for the two descriptors `socketpair` writes.

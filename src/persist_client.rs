@@ -44,6 +44,7 @@ const START_WAIT: Duration = Duration::from_secs(2);
 
 /// The service's socket: `$XDG_RUNTIME_DIR/patina/sessions.sock` (`None` without a private
 /// runtime folder or with a path that is too long).
+#[cfg_attr(test, allow(dead_code, reason = "tests use sockets of their own"))]
 pub fn socket_path() -> Option<PathBuf> {
     let dir = crate::instance::socket_dir(std::env::var_os("XDG_RUNTIME_DIR")).ok()?;
     let path = dir.join(crate::persist_daemon::SOCKET_NAME);
@@ -225,12 +226,6 @@ impl Link {
         })
     }
 
-    /// Ends the service and every kept shell.
-    pub fn shutdown(&self) -> io::Result<()> {
-        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
-        send(&sock, &ToDaemon::Shutdown)
-    }
-
     /// Starts a program in a new PTY of the service.
     pub fn spawn(&self, req: &SpawnRequest) -> Result<HeldConn, LinkError> {
         let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;
@@ -271,6 +266,13 @@ fn ready(sock: SeqSocket, replay: bool) -> Result<HeldConn, LinkError> {
 
 /// Starts the service: this very program (the AppImage file when running as an AppImage, whose
 /// mount goes away with the window), in a session of its own, without input or output.
+#[cfg(any(test, fuzzing))]
+fn start_daemon() -> io::Result<()> {
+    // Tests run an in-process service; the test binary is no Patina to start.
+    Err(io::ErrorKind::NotFound.into())
+}
+
+#[cfg(not(any(test, fuzzing)))]
 fn start_daemon() -> io::Result<()> {
     use std::os::unix::process::CommandExt;
     let program =

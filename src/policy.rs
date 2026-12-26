@@ -243,10 +243,6 @@ pub enum Locked {
     Recording,
     // Persistent sessions
     /// General: "Keep shells running in the background".
-    #[allow(
-        dead_code,
-        reason = "the settings row comes with the window side of persistent sessions"
-    )]
     PersistentSessions,
 }
 
@@ -339,7 +335,6 @@ impl Policy {
 
     /// A background service may keep shells running while no window is open
     /// (`[sessions] persistent`).
-    #[allow(dead_code, reason = "the window side of persistent sessions asks it")]
     pub fn persistent_sessions_allowed(&self) -> bool {
         self.persistent_sessions
     }

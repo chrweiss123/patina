@@ -147,7 +147,7 @@ impl App {
         focus::clear(focus::Scope::GroupConfirm);
         let action = match answer {
             CloseMsg::Confirm => self.run_group_action(pending.action, &pending.panes),
-            CloseMsg::Cancel => Task::none(),
+            CloseMsg::Cancel | CloseMsg::Keep => Task::none(),
         };
         let refocus = if let Some(dialog) = &self.w.host_dialog {
             dialog.refocus().map(Message::HostDialog)

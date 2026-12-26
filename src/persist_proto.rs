@@ -720,10 +720,12 @@ impl LayoutAssembler {
     }
 
     /// Bytes held so far.
+    #[cfg(any(test, fuzzing))]
     pub fn len(&self) -> usize {
         self.buf.len()
     }
 
+    #[cfg(any(test, fuzzing))]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
@@ -1056,6 +1058,7 @@ mod tests {
         for (_, chunk) in layout_chunks(&json) {
             assert_eq!(assembler.push(true, chunk), Ok(None));
         }
+        assert_eq!(assembler.len(), json.len());
         assert_eq!(assembler.push(false, b"y"), Err(ProtoError::TooLarge));
         assert!(assembler.is_empty());
     }

@@ -126,6 +126,10 @@ impl App {
             self.last_saved.is_some(),
             session_state::load,
         );
+        // The kept shells came back from the session service: nothing to offer.
+        if self.persist.reattached {
+            self.recovery.offer = None;
+        }
         if previous.is_some() {
             log::info!(
                 "start: the last run did not end cleanly{}",

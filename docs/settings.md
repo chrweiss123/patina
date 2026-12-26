@@ -12,6 +12,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | General            | Check for updates automatically | on / off                                   |
 | General            | Check for updates now  | button: one check at once, the result shows below it (also with the automatic check off) |
 | General            | Restore session        | on / off                                            |
+| General            | Keep shells running in the background | off / on (see [Persistent sessions](persistent-sessions.md)) |
 | General            | One Patina for all windows | on / off (see [One Patina, dropdown window](windows.md#one-patina-dropdown-window)) |
 | General            | Dropdown window        | height, width, screen, always on top, hide when another app gets the focus |
 | General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |

@@ -551,6 +551,9 @@ pub enum CloseWhy {
     EndedMany(usize),
     /// Nothing is protected, but programs other than the shell still run.
     Running(RunScope),
+    /// Closing ends Patina while shells are held by the session service (persistent
+    /// sessions): keep them running, or end them all.
+    KeepShells,
     /// Closing ends Patina while this many SSH tunnels run.
     Tunnels(usize),
 }
@@ -561,6 +564,8 @@ pub enum CloseMsg {
     /// Keep everything (the default).
     Cancel,
     Confirm,
+    /// Close, and keep the held shells running in the background (`CloseWhy::KeepShells`).
+    Keep,
 }
 
 /// The question in the header of the card.
@@ -610,6 +615,7 @@ pub fn question(why: &CloseWhy) -> String {
         CloseWhy::Running(RunScope::Window) => {
             tr("Programs are still running in this window. Close it anyway?").to_owned()
         }
+        CloseWhy::KeepShells => tr("Keep your shells running?").to_owned(),
         CloseWhy::Tunnels(1) => tr("An SSH tunnel is active. Quit Patina and stop it?").to_owned(),
         CloseWhy::Tunnels(count) => fill(
             tr("{n} SSH tunnels are active. Quit Patina and stop them?"),
@@ -632,6 +638,7 @@ pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
         }
         CloseWhy::Running(RunScope::Pane(_)) => (tr("Cancel"), tr("Close pane")),
         CloseWhy::Tunnels(_) => (tr("Cancel"), tr("Quit Patina")),
+        CloseWhy::KeepShells => (tr("Cancel"), tr("End all")),
     }
 }
 
@@ -642,7 +649,7 @@ pub fn confirm_dialog(
     shown: Option<usize>,
 ) -> Element<'_, CloseMsg> {
     let glyph = match pending.why {
-        CloseWhy::Running(_) => Glyph::Prompt,
+        CloseWhy::Running(_) | CloseWhy::KeepShells => Glyph::Prompt,
         CloseWhy::Tunnels(_) => Glyph::Tunnel,
         _ => Glyph::Lock,
     };
@@ -658,6 +665,11 @@ pub fn confirm_dialog(
                 "Keeping the tabs starts a new shell in each of them.",
             )));
         }
+        CloseWhy::KeepShells => {
+            hints.push(overlay::hint(tr(
+                "Your shells can keep running in the background, ssh connections included. The next start of Patina brings them back with their tabs and output.",
+            )));
+        }
         _ => {}
     }
     if !pending.running.is_empty() {
@@ -669,12 +681,14 @@ pub fn confirm_dialog(
             &[("count", &pending.tunnels.to_string())],
         )));
     }
-    confirm_card(
+    let keep = matches!(pending.why, CloseWhy::KeepShells).then(|| tr("Keep running"));
+    card(
         glyph,
         question(&pending.why),
         hints,
         Scope::CloseConfirm,
         buttons(&pending.why),
+        keep,
         anim,
         shown,
     )
@@ -689,6 +703,34 @@ pub fn confirm_card<'a>(
     hints: Vec<Element<'a, CloseMsg>>,
     scope: Scope,
     (keep, close): (&'static str, &'static str),
+    anim: f32,
+    shown: Option<usize>,
+) -> Element<'a, CloseMsg> {
+    card(
+        glyph,
+        question,
+        hints,
+        scope,
+        (keep, close),
+        None,
+        anim,
+        shown,
+    )
+}
+
+/// [`confirm_card`], with a third, primary button `keep_running` after the others
+/// (`CloseMsg::Keep`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of one card, passed straight through"
+)]
+fn card<'a>(
+    glyph: Glyph,
+    question: String,
+    hints: Vec<Element<'a, CloseMsg>>,
+    scope: Scope,
+    (keep, close): (&'static str, &'static str),
+    keep_running: Option<&'static str>,
     anim: f32,
     shown: Option<usize>,
 ) -> Element<'a, CloseMsg> {
@@ -717,6 +759,13 @@ pub fn confirm_card<'a>(
                 radius
             ),
         ]
+        .push(keep_running.map(|label| {
+            focus::control(
+                overlay::action(label, ButtonKind::Primary, Some(CloseMsg::Keep)),
+                Spec::press(Some(CloseMsg::Keep)),
+                radius,
+            )
+        }))
         .spacing(dim::space_m())
     });
     let card = overlay::card(content.push(buttons), CardKind::Panel, anim)

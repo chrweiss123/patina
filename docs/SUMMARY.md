@@ -14,6 +14,7 @@
 - [Windows](windows.md)
 - [Saved layouts](layouts.md)
 - [Session](session.md)
+- [Persistent sessions](persistent-sessions.md)
 - [Mouse](mouse.md)
 
 # SSH and hosts
