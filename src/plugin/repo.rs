@@ -1380,9 +1380,9 @@ mod tests {
         // Never below the first version with repositories, also when unreadable.
         assert_eq!(version_for_min_patina("0.11.0"), MIN_PATINA);
         assert_eq!(version_for_min_patina("garbage"), MIN_PATINA);
-        // A plugin that needs 0.13.0 or 1.0.0 runs on 1.0.0-rc.1; one for 1.0.1 does not.
+        // A plugin that needs 1.0.0 (or less) runs on 1.0.0-rc.1; one for 1.0.1 does not.
         let running = version_for_min_patina("1.0.0-rc.1");
-        assert!((0, 13, 0) <= running && (1, 0, 0) <= running);
+        assert!((1, 0, 0) <= running);
         assert!((1, 0, 1) > running);
         assert_eq!(
             running_version(),
