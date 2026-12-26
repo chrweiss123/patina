@@ -33,8 +33,8 @@ are restored; a tab with more than 256 panes or splits nested deeper than 100
 levels is left out. If not every pane of the saved session can start (the
 [pane limit](known-limits.md), a shell that fails), the file is copied to
 `session.json.bak` before it is saved again, and a notice says so. An existing
-`session.json.bak` with other content is never replaced: then `session.json`
-stays unchanged while this Patina runs.
+`session.json.bak` with other content is never replaced, and a link is never
+read or copied: then `session.json` stays unchanged while this Patina runs.
 
 Closing windows one after another removes them from the session one after
 another, as in a browser: the next start brings back the windows that were

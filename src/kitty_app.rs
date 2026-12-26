@@ -10,8 +10,10 @@
 //! understand Ctrl+C, Ctrl+U and Enter whatever the program gets. One exception: a key the
 //! classic way reads as another one (Ctrl+С on a Cyrillic layout as Ctrl+C, see
 //! `keys::effective_key`) reaches the program as the layout's own key, which it may not take
-//! as Ctrl+C. Its classic bytes do not edit the line buffer then; the buffer only becomes
-//! uncertain and keeps its text, so the next Enter on a live host is still checked (`remapped`).
+//! as Ctrl+C. Its classic bytes do not edit the line buffer then, not even when they are CR or
+//! LF (Ctrl+Ь read as Ctrl+M): the buffer only becomes uncertain and keeps its text, so the next
+//! Enter on a live host is still checked, and the key itself is no Enter for the guard in such a
+//! pane (`remapped`).
 //!
 //! A release only goes to the panes that got the press of that key. When the window loses the
 //! keyboard focus, those panes get the release of every key still held (as kitty does), since
@@ -110,9 +112,19 @@ impl App {
             return Task::none();
         }
         let legacy = legacy.unwrap_or_default();
-        // The guard reads what the key means (the classic bytes), not what a program gets.
+        // The guard reads what the key means (the classic bytes), not what a program gets. A
+        // remapped key (`remapped`: Ctrl+Ь read as Ctrl+M, which is Enter) means that only to
+        // the panes that get its classic bytes; a program that gets the layout's own key did
+        // not submit its line, so the key is no Enter for the guard there.
+        let guarded = if remapped(&stroke) {
+            self.legacy_targets(&targets, &stroke)
+        } else {
+            targets.clone()
+        };
         if self.held_elsewhere(&targets)
-            || (!legacy.is_empty() && self.guard_hold(&targets, &legacy, origin))
+            || (!legacy.is_empty()
+                && !guarded.is_empty()
+                && self.guard_hold(&guarded, &legacy, origin))
         {
             return Task::none();
         }
@@ -121,6 +133,23 @@ impl App {
             self.note_key_down(&stroke, reached);
         }
         Task::none()
+    }
+
+    /// Those of `targets` whose program gets the classic bytes of `stroke` (no protocol
+    /// encoding of it).
+    fn legacy_targets(&self, targets: &[PaneId], stroke: &Stroke) -> Vec<PaneId> {
+        targets
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.any_pane(*id).is_some_and(|pane| {
+                    matches!(
+                        kitty_keys::encode(stroke, pane.session.mode()),
+                        Encoded::Legacy
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Remembers that the press of `stroke` reached `panes` (for its release). A key without
