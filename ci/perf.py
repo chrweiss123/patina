@@ -3,24 +3,40 @@
 """Performance of Patina release binaries, compared with each other (CI job `perf`).
 
 Every binary runs in the same headless sway (software rendering: pixman in sway, tiny-skia in
-Patina), each run with fresh temporary HOME and XDG folders. A run measures:
+Patina), each run with fresh temporary HOME and XDG folders, in a 1200x800 window. A run measures:
 
   start_ms        exec until sway reports the new window (Wayland maps it with its first frame)
   idle_cpu_s20    CPU seconds over 20 s of doing nothing (after 5 s to settle)
   rss_idle_mib    resident memory then; rss_idle_anon_mib / rss_idle_file_mib its heap, stacks
                   and written pages (relocated data of the binary included) / pages mapped from
                   files (the binary's code, fonts, libraries), idle_threads the thread count
-  flood_wall_s    `seq 1 2000000` in the shell until the title printed right after it reaches sway
-                  (the title is set only after every byte before it was parsed and drawn)
+  flood_wall_s    `seq 1 2000000` (13.9 MB, 2 M lines) in the shell until the title printed right
+                  after it reaches sway (the title is set only after every byte before it was
+                  parsed and drawn)
   flood_cpu_s     CPU seconds of the process meanwhile; flood_ui_cpu_s the main (UI) thread,
                   flood_pty_cpu_s the terminal reader threads ("PTY reader")
   rss_flood_mib   resident memory after the flood, hwm_mib the highest
+  pane_full_mib   heap and stacks after the flood minus before it: one pane with a full
+                  scrollback (10 000 lines, the default, of about 140 columns)
+  cat_wall_s      `cat` of a generated 64 MiB text (words, SGR colours, wide characters, tabs,
+                  box drawing; see big_text), measured like the flood
+  yes_wall_s      `yes | head -n 5000000` (10 MB, 5 M short lines: line feed bound)
+  key_ms_median   input latency: `wtype a` into the window until the title the shell prints when
+  key_ms_p90      it read the key reaches sway (the title goes out with the next frame); 30
+                  presses after 3 warm-up ones, 50 ms apart; the start of `wtype` is included
+                  (the same for every binary). No wtype: no latency numbers, a warning.
+Per phase (cat, yes) also <phase>_cpu_s, <phase>_ui_cpu_s and <phase>_pty_cpu_s (perf.jsonl only).
+
+Targets (TARGETS; the branch's best round must stay at or below them, else the job fails):
+start_ms 150, idle_cpu_s20 0.10, rss_idle_mib 80, flood_wall_s 2.0, cat_wall_s 8.0,
+yes_wall_s 6.0, key_ms_median 40, key_ms_p90 80, pane_full_mib 48.
 
 Meter runs (only for binaries named with --meter) measure start and idle with the performance
 meter at 2 s and 0.5 s. Binaries run interleaved, round by round; the best round of each binary
 is compared (see best()).
 The branch is checked against the --gate binary (warnings and failures) and the --warn-only
 ones (warnings only), with the thresholds in THRESHOLDS.
+--profile DIR records each output phase with `perf record` (job perf-profile).
 
 Locally (any binary, also a debug build): python3 -I ci/perf.py --binary dbg=target/debug/patina
 --rounds 1. Only temporary folders are used; nothing outside them is read or written.
@@ -28,9 +44,11 @@ Python standard library only.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import queue
+import random
 import shutil
 import signal
 import statistics
@@ -43,10 +61,17 @@ import time
 TICKS = os.sysconf("SC_CLK_TCK")
 MARKER = "PATINA-PERF-DONE"
 LINES = 2_000_000
+YES_LINES = 5_000_000
+BIG_BYTES = 64 << 20
 SETTLE_S = 5
 IDLE_S = 20
 MAP_TIMEOUT_S = 15
-FLOOD_TIMEOUT_S = 180
+PHASE_TIMEOUT_S = 180
+# Input latency: presses measured, warm-up presses dropped before them, the pause between two.
+PRESSES = 30
+WARM_PRESSES = 3
+PRESS_GAP_S = 0.05
+LAT_TIMEOUT_S = 5
 
 # metric: (warn if worse by %, fail if worse by %, and at least this much worse)
 THRESHOLDS = {
@@ -56,23 +81,54 @@ THRESHOLDS = {
     "flood_cpu_s": (10, 25, 0.5),
     "rss_idle_mib": (10, 25, 15.0),
     "rss_flood_mib": (10, 25, 20.0),
+    "cat_wall_s": (10, 25, 0.3),
+    "yes_wall_s": (10, 25, 0.3),
+    "key_ms_median": (20, 50, 5.0),
+    "pane_full_mib": (10, 25, 4.0),
+}
+# Absolute ceilings for the branch's best round (see the module docs); above one the job fails.
+TARGETS = {
+    "start_ms": 150,
+    "idle_cpu_s20": 0.10,
+    "rss_idle_mib": 80,
+    "flood_wall_s": 2.0,
+    "cat_wall_s": 8.0,
+    "yes_wall_s": 6.0,
+    "key_ms_median": 40,
+    "key_ms_p90": 80,
+    "pane_full_mib": 48,
 }
 # The meter's own cost (idle with the meter minus idle without), CPU seconds per 20 s:
 # (warn above, fail above).
 METER_LIMITS = {"idle_cpu_s20_meter2000": (0.10, 1.0), "idle_cpu_s20_meter500": (0.40, 2.0)}
 COLUMNS = [
     "start_ms", "idle_cpu_s20", "rss_idle_mib", "flood_wall_s", "flood_cpu_s",
-    "flood_ui_cpu_s", "flood_pty_cpu_s", "rss_flood_mib", "hwm_mib",
+    "flood_ui_cpu_s", "flood_pty_cpu_s", "rss_flood_mib", "hwm_mib", "pane_full_mib",
+    "cat_wall_s", "yes_wall_s", "key_ms_median", "key_ms_p90",
     "idle_cpu_s20_meter2000", "idle_cpu_s20_meter500",
     "rss_idle_anon_mib", "rss_idle_file_mib", "idle_threads",
 ]
 
-FLOOD_SH = """#!/bin/sh
-read _ < "$PERF_DIR/go"
-date +%s%N > "$PERF_DIR/t0"
-seq 1 {lines}
-printf '\\033]2;{marker}\\007'
-exec sleep 600
+# The shell of every run: one phase per line written into the FIFO "go" ("<phase> <arg>"), each
+# ended by a title with the phase's name. Everything happens in the shell, so old releases are
+# measured the same way. `lat` reads single key presses in raw mode and answers each with a
+# title (LAT-0- when it is ready for the first one).
+PHASES_SH = """#!/bin/sh
+while read cmd arg < "$PERF_DIR/go"; do
+  date +%s%N > "$PERF_DIR/t0"
+  case "$cmd" in
+    seq) seq 1 {lines} ;;
+    cat) cat "$PERF_BIG" ;;
+    yes) yes | head -n {yes_lines} ;;
+    lat) stty raw -echo; i=0
+         printf '\\033]2;LAT-0-\\007'
+         while [ "$i" -lt "$arg" ]; do
+           dd bs=1 count=1 of=/dev/null 2>/dev/null; i=$((i+1)); printf '\\033]2;LAT-%d-\\007' "$i"
+         done
+         stty sane ;;
+  esac
+  printf '\\033]2;{marker}-%s\\007' "$cmd"
+done
 """
 
 
@@ -93,6 +149,72 @@ def short_dir():
         except FileExistsError:
             continue
     raise RuntimeError("no free temporary folder name")
+
+
+WORDS = ("patina", "terminal", "pane", "the", "of", "output", "scrollback", "x", "grid",
+         "render", "frame", "glyph", "42", "0x1f", "/usr/bin/env", "--help", "cargo", "café")
+CJK = "漢字表示幅広文字端末画面"
+BOX = "─│┼┌┐└┘├┤"
+
+
+def big_text(path, size=BIG_BYTES, seed=1):
+    """Writes at least `size` bytes (and at most one line more) of deterministic text lines of 20
+    to 200 characters into `path`: ~70 % plain words, ~15 % with SGR colour runs (8, 256 and
+    true colours), ~10 % with wide CJK characters, ~5 % with tabs and box drawing."""
+    rng = random.Random(seed)
+    written = 0
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        chunk = []
+        while written < size:
+            width = rng.randint(20, 200)
+            kind = rng.random()
+            parts = []
+            length = 0
+            while length < width:
+                if kind < 0.70:
+                    word = shown = rng.choice(WORDS)
+                elif kind < 0.85:
+                    shown = rng.choice(WORDS)
+                    pick = rng.randrange(3)
+                    if pick == 0:
+                        start = f"\033[3{rng.randrange(8)}m"
+                    elif pick == 1:
+                        start = f"\033[38;5;{rng.randrange(256)}m"
+                    else:
+                        start = (f"\033[38;2;{rng.randrange(256)};{rng.randrange(256)};"
+                                 f"{rng.randrange(256)}m")
+                    word = start + shown + "\033[0m"
+                elif kind < 0.95:
+                    # Two columns each.
+                    word = shown = "".join(rng.choice(CJK) for _ in range(rng.randint(1, 6)))
+                    length += len(shown)
+                else:
+                    word = shown = rng.choice(("\t", BOX * rng.randint(1, 3), rng.choice(WORDS)))
+                length += len(shown) + 1
+                parts.append(word)
+            line = " ".join(parts) + "\n"
+            chunk.append(line)
+            written += len(line.encode("utf-8"))
+            if len(chunk) >= 4096:
+                f.write("".join(chunk))
+                chunk = []
+        f.write("".join(chunk))
+    return written
+
+
+def big_file(folder):
+    """The text of the cat phase, made once per run of this script in `folder` (private)."""
+    path = os.path.join(folder, "big.txt")
+    big_text(path)
+    return path
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 class Sway:
@@ -229,11 +351,6 @@ def status(pid):
     return values
 
 
-def memory(pid):
-    values = status(pid)
-    return values.get("VmRSS", 0), values.get("VmHWM", 0)
-
-
 def version_of(binary):
     out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10)
     return out.stdout.split()[-1] if out.stdout.split() else "0.0.0"
@@ -256,16 +373,17 @@ def setup(work, binary, meter_ms):
     with open(seen, "w") as f:
         f.write(version_of(binary) + "\n")
     os.chmod(seen, 0o600)
-    shell = os.path.join(work, "flood.sh")
+    shell = os.path.join(work, "phases.sh")
     with open(shell, "w") as f:
-        f.write(FLOOD_SH.format(lines=LINES, marker=MARKER))
+        f.write(PHASES_SH.format(lines=LINES, yes_lines=YES_LINES, marker=MARKER))
     os.chmod(shell, 0o700)
     os.mkfifo(os.path.join(work, "go"), 0o600)
     return dirs, shell
 
 
-def run_once(sway, binary, meter_ms=None):
-    """One run of `binary`; the measurements, or an "error"."""
+def run_once(sway, binary, meter_ms=None, big=None, profile=None):
+    """One run of `binary`; the measurements, or an "error". `big`: the file the cat phase
+    shows; `profile`: a folder for `perf record` data of the output phases."""
     work = private_dir(prefix="patina-run-")
     result = {}
     proc = None
@@ -287,6 +405,7 @@ def run_once(sway, binary, meter_ms=None):
             "LANG": "C.UTF-8",
             "SHELL": shell,
             "PERF_DIR": work,
+            "PERF_BIG": big or os.devnull,
         }
         sway.drain()
         started = time.time_ns()
@@ -311,39 +430,16 @@ def run_once(sway, binary, meter_ms=None):
         result["rss_idle_anon_mib"] = idle_status.get("RssAnon", 0)
         result["rss_idle_file_mib"] = idle_status.get("RssFile", 0)
         result["idle_threads"] = idle_status.get("Threads", 0)
-        tasks_before = threads(proc.pid)
-        total_before = cpu_ticks(f"/proc/{proc.pid}/stat")
-        go = os.path.join(work, "go")
-        until = time.monotonic() + 10
-        while True:
-            try:
-                fd = os.open(go, os.O_WRONLY | os.O_NONBLOCK)
-                break
-            except OSError:
-                if time.monotonic() > until:
-                    raise RuntimeError("the shell never waited for the start signal")
-                time.sleep(0.05)
-        os.write(fd, b"go\n")
-        os.close(fd)
-        done = sway.wait(proc.pid, lambda change, name: change == "title" and MARKER in name,
-                         FLOOD_TIMEOUT_S)
-        if done is None:
-            raise RuntimeError(f"the flood did not finish within {FLOOD_TIMEOUT_S} s")
-        with open(os.path.join(work, "t0")) as f:
-            t0 = int(f.read().strip())
-        tasks_after = threads(proc.pid)
-        result["flood_wall_s"] = round((done - t0) / 1e9, 3)
-        result["flood_cpu_s"] = round(
-            (cpu_ticks(f"/proc/{proc.pid}/stat") - total_before) / TICKS, 2)
-
-        def delta(pick):
-            return round(sum(ticks - tasks_before.get(tid, (name, 0))[1]
-                             for tid, (name, ticks) in tasks_after.items()
-                             if pick(tid, name)) / TICKS, 2)
-
-        result["flood_ui_cpu_s"] = delta(lambda tid, _: tid == str(proc.pid))
-        result["flood_pty_cpu_s"] = delta(lambda _, name: name.startswith("PTY"))
-        result["rss_flood_mib"], result["hwm_mib"] = memory(proc.pid)
+        result.update(phase(sway, proc, work, "seq", key="flood", profile=profile))
+        flood_status = status(proc.pid)
+        result["rss_flood_mib"] = flood_status.get("VmRSS", 0)
+        result["hwm_mib"] = flood_status.get("VmHWM", 0)
+        result["rss_flood_anon_mib"] = flood_status.get("RssAnon", 0)
+        result["pane_full_mib"] = round(
+            result["rss_flood_anon_mib"] - result["rss_idle_anon_mib"], 1)
+        result.update(phase(sway, proc, work, "cat", profile=profile))
+        result.update(phase(sway, proc, work, "yes", profile=profile))
+        result.update(latency(sway, proc, work))
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result["error"] = str(error)
         try:
@@ -358,6 +454,119 @@ def run_once(sway, binary, meter_ms=None):
             shutil.rmtree(dirs["run"], ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
     return result
+
+
+def send(work, line):
+    """Writes one phase line into the FIFO the shell reads (waits until it reads)."""
+    go = os.path.join(work, "go")
+    until = time.monotonic() + 10
+    while True:
+        try:
+            fd = os.open(go, os.O_WRONLY | os.O_NONBLOCK)
+            break
+        except OSError:
+            if time.monotonic() > until:
+                raise RuntimeError("the shell never waited for the next phase")
+            time.sleep(0.05)
+    try:
+        os.write(fd, line.encode() + b"\n")
+    finally:
+        os.close(fd)
+
+
+def phase_keys(key):
+    """The result keys of an output phase."""
+    return {name: f"{key}_{name}" for name in ("wall_s", "cpu_s", "ui_cpu_s", "pty_cpu_s")}
+
+
+def title_is(text):
+    return lambda change, name: change == "title" and text in name
+
+
+def phase(sway, proc, work, cmd, key=None, profile=None):
+    """Runs the output phase `cmd` in the shell; its wall time (from the shell's start mark to
+    the title after it reaching sway) and CPU seconds: all, the main (UI) thread, the terminal
+    reader threads. `key` names the results (default: `cmd`)."""
+    keys = phase_keys(key or cmd)
+    tasks_before = threads(proc.pid)
+    total_before = cpu_ticks(f"/proc/{proc.pid}/stat")
+    recorder = None
+    if profile:
+        recorder = subprocess.Popen(
+            ["perf", "record", "-g", "-F", "499", "-p", str(proc.pid),
+             "-o", os.path.join(profile, f"{cmd}.data")],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
+    try:
+        send(work, cmd)
+        done = sway.wait(proc.pid, title_is(f"{MARKER}-{cmd}"), PHASE_TIMEOUT_S)
+    finally:
+        if recorder is not None:
+            recorder.send_signal(signal.SIGINT)
+            try:
+                recorder.wait(30)
+            except subprocess.TimeoutExpired:
+                recorder.kill()
+                recorder.wait()
+    if done is None:
+        raise RuntimeError(f"the {cmd} phase did not finish within {PHASE_TIMEOUT_S} s")
+    with open(os.path.join(work, "t0")) as f:
+        t0 = int(f.read().strip())
+    tasks_after = threads(proc.pid)
+
+    def delta(pick):
+        return round(sum(ticks - tasks_before.get(tid, (name, 0))[1]
+                         for tid, (name, ticks) in tasks_after.items()
+                         if pick(tid, name)) / TICKS, 2)
+
+    return {
+        keys["wall_s"]: round((done - t0) / 1e9, 3),
+        keys["cpu_s"]: round((cpu_ticks(f"/proc/{proc.pid}/stat") - total_before) / TICKS, 2),
+        keys["ui_cpu_s"]: delta(lambda tid, _: tid == str(proc.pid)),
+        keys["pty_cpu_s"]: delta(lambda _, name: name.startswith("PTY")),
+    }
+
+
+def percentiles(values):
+    """(median, 90th percentile) of the latencies `values` (ms), rounded."""
+    if not values:
+        return None, None
+    median = statistics.median(values)
+    p90 = statistics.quantiles(values, n=10)[8] if len(values) > 1 else values[0]
+    return round(median, 1), round(p90, 1)
+
+
+def latency(sway, proc, work, presses=PRESSES, warm=WARM_PRESSES):
+    """Key presses into the window (wtype) until the shell's answer reaches sway as a title:
+    {key_ms_median, key_ms_p90}, or a "note" when that cannot be measured (no wtype, a press
+    without an answer); a missing tool must never fail an old release's run."""
+    wtype = shutil.which("wtype")
+    if wtype is None:
+        return {"note": "latency: wtype is not installed"}
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "WAYLAND_DISPLAY": sway.display,
+           "XDG_RUNTIME_DIR": sway.run}
+    total = presses + warm
+    send(work, f"lat {total}")
+    if sway.wait(proc.pid, title_is("LAT-0-"), LAT_TIMEOUT_S) is None:
+        return {"note": "latency: the shell did not get ready for key presses"}
+    times = []
+    for i in range(1, total + 1):
+        start = time.time_ns()
+        try:
+            subprocess.run([wtype, "a"], env=env, timeout=LAT_TIMEOUT_S, check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return {"note": f"latency: wtype hung at press {i}"}
+        seen = sway.wait(proc.pid, title_is(f"LAT-{i}-"), LAT_TIMEOUT_S)
+        if seen is None:
+            return {"note": f"latency: press {i} got no answer within {LAT_TIMEOUT_S} s"}
+        if i > warm:
+            times.append((seen - start) / 1e6)
+        time.sleep(PRESS_GAP_S)
+    if sway.wait(proc.pid, title_is(f"{MARKER}-lat"), LAT_TIMEOUT_S) is None:
+        return {"note": "latency: the shell did not leave raw mode"}
+    median, p90 = percentiles(times)
+    return {"key_ms_median": median, "key_ms_p90": p90}
 
 
 def stop(proc):
@@ -414,6 +623,50 @@ def compare(branch, base, metric):
     return "ok", text
 
 
+def check_targets(bests):
+    """(level, text) for every target the branch's best round (`bests`) misses: "fail" above
+    the ceiling, "warn" when there is no value (the phase failed or a tool is missing)."""
+    problems = []
+    for metric, target in TARGETS.items():
+        value = bests.get(metric)
+        if value is None:
+            problems.append(("warn", f"{metric}: no value (target {target:g})"))
+        elif value > target:
+            problems.append(("fail", f"{metric} {value:g} is above the target {target:g}"))
+    return problems
+
+
+def target_rows(bests):
+    """The rows of the targets table: | metric | value | target | result |."""
+    rows = []
+    for metric, target in TARGETS.items():
+        value = bests.get(metric)
+        result = "–" if value is None else ("fail" if value > target else "ok")
+        shown = "–" if value is None else f"{value:g}"
+        rows.append(f"| {metric} | {shown} | ≤ {target:g} | {result} |")
+    return rows
+
+
+def report_profile(profile, summary):
+    """Appends the hottest symbols of each recorded phase to the summary (perf report)."""
+    lines = ["", "#### Profile (perf record, branch, symbols by own share)", ""]
+    for name in sorted(os.listdir(profile)):
+        if not name.endswith(".data"):
+            continue
+        out = subprocess.run(
+            ["perf", "report", "--stdio", "--no-children", "--sort", "symbol",
+             "-i", os.path.join(profile, name)],
+            capture_output=True, text=True, timeout=600, check=False)
+        top = [line for line in out.stdout.splitlines() if line.strip()][:60]
+        lines += [f"<details><summary>{name[:-5]}</summary>", "", "```"] + top + ["```", "",
+                                                                                  "</details>"]
+    text = "\n".join(lines) + "\n"
+    print(text)
+    if summary:
+        with open(summary, "a") as f:
+            f.write(text)
+
+
 def error_problems(runs, branch, gate):
     """(level, text) for every run that failed: a failure for the branch and the gate, only a
     warning for a --warn-only baseline (an old release that misbehaves on a slow runner)."""
@@ -433,6 +686,8 @@ def main():
     parser.add_argument("--branch", default="branch", help="label of the binary under test")
     parser.add_argument("--out", help="JSON lines, one per run")
     parser.add_argument("--summary", help="markdown summary (appended)")
+    parser.add_argument("--profile", metavar="DIR",
+                        help="record the output phases with `perf record` into DIR")
     args = parser.parse_args()
     binaries = dict(item.split("=", 1) for item in args.binary)
     for label, path in binaries.items():
@@ -440,6 +695,9 @@ def main():
             sys.exit(f"{label}: {path} is not an executable file")
 
     sway = Sway()
+    big = big_file(sway.dir)
+    if args.profile:
+        os.makedirs(args.profile, mode=0o700, exist_ok=True)
     runs = {label: [] for label in binaries}
     meter = {label: [] for label in args.meter if label in binaries}
     out = open(args.out, "a") if args.out else None
@@ -448,7 +706,8 @@ def main():
             jobs = [(label, None) for label in binaries]
             jobs += [(label, ms) for label in meter for ms in (2000, 500)]
             for label, meter_ms in jobs:
-                result = run_once(sway, binaries[label], meter_ms)
+                result = run_once(sway, binaries[label], meter_ms, big=big,
+                                  profile=args.profile if meter_ms is None else None)
                 result.update(label=label, round=round_no, meter_ms=meter_ms)
                 print(json.dumps(result), flush=True)
                 if out:
@@ -500,6 +759,14 @@ def main():
             lines.append(f"| {metric.rsplit('meter', 1)[1]} ms | {cost:g} s | {level} |")
             if level != "ok":
                 problems.append((level, f"meter at {metric.rsplit('meter', 1)[1]} ms costs {cost:g} s / 20 s"))
+    if branch is not None:
+        lines += ["", f"#### Targets ({args.branch}, best round)", "",
+                  "| metric | value | target | result |", "|---|---|---|---|"]
+        lines += target_rows(branch)
+        problems += check_targets(branch)
+    notes = sorted({run["note"] for run in runs.get(args.branch, []) if run.get("note")})
+    for note in notes:
+        problems.append(("warn", note))
     if problems:
         lines += ["", "#### Findings", ""] + [f"- **{lvl}**: {text}" for lvl, text in problems]
     summary = "\n".join(lines) + "\n"
@@ -507,6 +774,8 @@ def main():
     if args.summary:
         with open(args.summary, "a") as f:
             f.write(summary)
+    if args.profile:
+        report_profile(args.profile, args.summary)
     for level, text in problems:
         print(f"::{'error' if level == 'fail' else 'warning'} title=Performance::{text}")
     return 1 if any(level == "fail" for level, _ in problems) else 0

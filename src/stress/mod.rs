@@ -31,6 +31,7 @@ mod payload;
 mod plugins;
 mod resize;
 mod rules;
+mod scrollback;
 mod windows;
 
 use std::collections::HashSet;
@@ -719,6 +720,7 @@ stress_test!(structured_garbage, output_structured);
 stress_test!(long_lines, output_long);
 stress_test!(fast_resize, resize);
 stress_test!(many_panes_tabs, panes);
+stress_test!(scrollback_full, scrollback);
 stress_test!(many_windows, windows);
 stress_test!(image_flood, images);
 stress_test!(plugin_load, plugins);
