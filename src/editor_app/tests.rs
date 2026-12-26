@@ -1185,3 +1185,26 @@ fn changed_snippets_reach_the_suggestions_at_once() {
     assert!(app.focused().editor.as_ref().unwrap().snippets.is_empty());
     assert_eq!(ghost(&app), None);
 }
+
+#[test]
+fn the_list_hint_shows_only_when_there_is_an_entry_to_take() {
+    assert_eq!(list_footer(true), None);
+    assert_eq!(
+        list_footer(false),
+        Some(tr("Enter or Tab takes it, Esc closes."))
+    );
+}
+
+#[test]
+fn the_waiting_text_wraps_only_when_two_lines_fit_beside_the_field() {
+    let two_lines = 2.0 * dim::font_caption() * NOTE_LINE_HEIGHT;
+    assert_eq!(note_wrapping(two_lines - 1.0), Wrapping::None);
+    assert_eq!(note_wrapping(two_lines), Wrapping::WordOrGlyph);
+    // The default cells: a bar of one line has room for two lines of the text.
+    let metrics = crate::view::measure_cell(config::DEFAULT_FONT_SIZE);
+    assert_eq!(
+        note_wrapping(field_height(1, metrics)),
+        Wrapping::WordOrGlyph,
+        "{metrics:?}"
+    );
+}

@@ -176,14 +176,15 @@ pub(crate) enum Msg {
     PasteKey,
 }
 
-/// The text field's padding.
-fn pad() -> f32 {
-    dim::space_xs()
+/// The text field's padding: small above and below, and left and right the room the
+/// terminal leaves between the pane's border and its text.
+fn pad() -> iced::Padding {
+    iced::Padding::new(dim::space_xs()).horizontal(dim::pane_padding_x() - dim::border_width())
 }
 
 /// The height of the editor's bar in a pane with cells of `metrics`, for `lines` lines of text.
 fn field_height(lines: usize, metrics: CellMetrics) -> f32 {
-    lines as f32 * metrics.height + 2.0 * pad()
+    lines as f32 * metrics.height + pad().y()
 }
 
 /// Whether nothing on top of the window (a question, a menu, a dialog, a card, the palette;
@@ -314,14 +315,16 @@ pub(crate) fn bar<'a>(
     // A text that waits: why the field does not take the keys now, beside it. Never taller
     // than the field (the bar keeps its height whatever the gate); the whole text as a tip.
     if let Some(state) = state.filter(|_| !empty) {
+        let room = field_height(ed.visible_lines(), metrics);
         let note = container(
             text(state)
                 .size(dim::font_caption())
+                .line_height(LineHeight::Relative(NOTE_LINE_HEIGHT))
                 .color(t.text_tertiary)
-                .wrapping(Wrapping::WordOrGlyph),
+                .wrapping(note_wrapping(room)),
         )
         .max_width(dim::scaled(260.0))
-        .max_height(field_height(ed.visible_lines(), metrics))
+        .max_height(room)
         .clip(true);
         parts.push(crate::tip::tip(
             note,
@@ -336,6 +339,20 @@ pub(crate) fn bar<'a>(
             .width(Length::Fill)
             .into(),
     )
+}
+
+/// The line height of the text beside the field while it waits (relative to its size).
+const NOTE_LINE_HEIGHT: f32 = 1.15;
+
+/// How the text beside the field wraps in a bar `room` high: onto further lines only when
+/// two fit, otherwise one line cut at the right (the whole text is in its tip), never a line
+/// cut in half at the bottom.
+fn note_wrapping(room: f32) -> Wrapping {
+    if room >= 2.0 * dim::font_caption() * NOTE_LINE_HEIGHT {
+        Wrapping::WordOrGlyph
+    } else {
+        Wrapping::None
+    }
 }
 
 /// The pair at the cursor (`cursor`: line and byte in the line) and the first quote or bracket
@@ -429,6 +446,11 @@ fn match_spans<'a>(label: &str, positions: &[usize]) -> Vec<Span<'a, (), iced::F
         .collect()
 }
 
+/// The hint below the list of suggestions: how to take an entry, only when there is one.
+fn list_footer(empty: bool) -> Option<&'static str> {
+    (!empty).then(|| tr("Enter or Tab takes it, Esc closes."))
+}
+
 /// The list of suggestions of `pane`'s editor (Ctrl+R), above its bar, if it is open.
 pub(crate) fn list_overlay(pane: &Pane, metrics: CellMetrics) -> Option<Element<'_, Message>> {
     let ed = pane.editor.as_ref()?;
@@ -478,21 +500,18 @@ pub(crate) fn list_overlay(pane: &Pane, metrics: CellMetrics) -> Option<Element<
             .height(Length::Fixed(shown as f32 * list_row_height()))
             .into()
     };
-    let footer = container(
-        text(tr("Enter or Tab takes it, Esc closes."))
-            .size(dim::font_caption())
-            .color(t.text_tertiary),
-    )
-    .padding([0.0, dim::space_m()]);
+    let mut content = column![body].spacing(dim::space_s());
+    if let Some(hint) = list_footer(list.items.is_empty()) {
+        content = content.push(
+            container(text(hint).size(dim::font_caption()).color(t.text_tertiary))
+                .padding([0.0, dim::space_m()]),
+        );
+    }
     Some(
-        overlay::card(
-            column![body, footer].spacing(dim::space_s()),
-            overlay::CardKind::Menu,
-            1.0,
-        )
-        .padding(dim::space_s())
-        .width(Length::Fill)
-        .into(),
+        overlay::card(content, overlay::CardKind::Menu, 1.0)
+            .padding(dim::space_s())
+            .width(Length::Fill)
+            .into(),
     )
 }
 
@@ -704,6 +723,13 @@ impl App {
         }
         if active && focused_pane && (focus || before != Gate::Active) {
             return iced::widget::operation::focus(id);
+        }
+        // A field that stops taking the keys gives up the focus: iced would otherwise keep
+        // drawing its caret, frozen, in the dimmed field (the keys go on without it anyway).
+        if !active && before == Gate::Active && focused_pane {
+            return iced::advanced::widget::operate(
+                iced::advanced::widget::operation::focusable::unfocus(),
+            );
         }
         Task::none()
     }

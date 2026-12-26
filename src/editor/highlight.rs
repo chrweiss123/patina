@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The input editor's colours: an iced text highlighter over [`super::lex`], with the bracket
-//! or quote pairing with the one at the cursor in bold and the first one left open in the
-//! warning colour. Colours from the theme's tokens; nothing is inserted or changed.
+//! or quote pairing with the one at the cursor in the accent colour and the first one left
+//! open in the warning colour. Colours from the theme's tokens; nothing is inserted or changed.
+//!
+//! The two marks change only the colour, never the face: the text shaper takes the face of
+//! a plain ASCII word from its first character, so a bold quote would make `"ok` bold and
+//! leave the closing quote of `done)"` regular. A colour is kept per character.
 
 use std::ops::Range;
 
@@ -21,7 +25,7 @@ pub struct Settings {
     pub unclosed: Option<(usize, usize)>,
     /// The colour scheme (the colours are worked out again when it changes).
     pub scheme: crate::schemes::Scheme,
-    /// The field's font (commands and the pair are shown in its bold face).
+    /// The field's font (commands are shown in its bold face).
     pub font: Font,
 }
 
@@ -138,8 +142,9 @@ pub fn format(mark: &Mark, _: &iced::Theme) -> Format<Font> {
         Token::Var => (Some(t.copper_text_strong), None),
         Token::Op | Token::Comment => (Some(t.text_tertiary), None),
         Token::Plain => (None, None),
-        Token::Pair => (Some(t.verdigris_text), Some(bold)),
-        Token::Unclosed => (Some(t.live_text), Some(bold)),
+        // Colour only: see the module comment.
+        Token::Pair => (Some(t.verdigris_text), None),
+        Token::Unclosed => (Some(t.live_text), None),
     };
     Format { color, font }
 }
@@ -245,5 +250,22 @@ mod tests {
             &iced::Theme::Dark,
         );
         assert_eq!(command.font.map(|font| font.weight), Some(Weight::Bold));
+    }
+
+    #[test]
+    fn the_marks_of_one_character_keep_the_regular_face() {
+        // A bold face on one character of a word is shaped for the whole word (or not at
+        // all), so the pair and the open quote are shown in colour only.
+        for token in [Token::Pair, Token::Unclosed] {
+            let format = format(
+                &Mark {
+                    token,
+                    font: Font::MONOSPACE,
+                },
+                &iced::Theme::Dark,
+            );
+            assert_eq!(format.font, None, "{token:?}");
+            assert!(format.color.is_some(), "{token:?}");
+        }
     }
 }
