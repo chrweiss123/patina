@@ -161,13 +161,6 @@ pub(crate) const ALL: &[Deviation] = &[
         why: "the core answers `CSI ? u` with the last pushed flags; flags set with `CSI = u` take effect but are not reported",
     },
     Deviation {
-        id: "emoji-monochrome-fallback",
-        suite: "render",
-        case: "emoji-grinning/font emoji-grinning/colour",
-        layer: Layer::Toolkit,
-        why: "the text engine (cosmic-text) tries DejaVu Sans before Noto Color Emoji, so the emoticons DejaVu Sans has (U+1F600 …) are drawn from it in one colour",
-    },
-    Deviation {
         id: "kitty-stack-limit",
         suite: "keyboard",
         case: "stack/guard-over-limit",

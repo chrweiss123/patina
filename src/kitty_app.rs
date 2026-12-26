@@ -7,15 +7,24 @@
 //! key goes to has a flag of the protocol, those bytes are written exactly as before
 //! (`App::write_input`). Otherwise each pane gets the encoding its own program asked for, while
 //! the live host guard and each pane's line buffer keep reading the classic bytes, so they
-//! understand Ctrl+C, Ctrl+U and Enter whatever the program gets.
+//! understand Ctrl+C, Ctrl+U and Enter whatever the program gets. One exception: a key the
+//! classic way reads as another one (Ctrl+С on a Cyrillic layout as Ctrl+C, see
+//! `keys::effective_key`) reaches the program as the layout's own key, which it may not take
+//! as Ctrl+C. Its classic bytes do not edit the line buffer then; the buffer only becomes
+//! uncertain and keeps its text, so the next Enter on a live host is still checked (`remapped`).
 //!
-//! A release only goes to the panes that got the press of that key; keys taken by a shortcut,
-//! a menu or a modal never reach a program, so neither does their release.
+//! A release only goes to the panes that got the press of that key. When the window loses the
+//! keyboard focus, those panes get the release of every key still held (as kitty does), since
+//! the real release goes elsewhere. The key of a shortcut, a menu or a modal never reaches a
+//! program, neither as press nor as release; a program that asked for all keys as escape codes
+//! (flag 8) can see the modifier keys of the chord (Ctrl, Shift) go down and up.
 
-use iced::keyboard::key::Physical;
+use iced::keyboard::key::{NativeCode, Physical};
+use iced::keyboard::{Key, Location};
 use iced::{keyboard, Task};
 
 use crate::broadcast::Origin;
+use crate::keys;
 use crate::kitty_keys::{self, Encoded, Kind, Stroke};
 use crate::session::PaneId;
 use crate::{App, Message};
@@ -27,7 +36,26 @@ const MAX_KEYS_DOWN: usize = 32;
 #[derive(Clone, Debug)]
 pub(crate) struct KeyDown {
     physical: Physical,
+    /// The key as pressed, for a release made up when the window loses the focus.
+    key: Key,
+    modified_key: Key,
+    location: Location,
     panes: Vec<PaneId>,
+}
+
+/// Whether the classic encoding reads `stroke` as another key than the one a program gets
+/// from the protocol: Ctrl or Alt with a non-Latin letter stands for the Latin letter of the
+/// same key (`keys::effective_key`), while the protocol reports the layout's own letter. The
+/// keypad (where the key with Num Lock applied counts) is not such a case.
+pub(crate) fn remapped(stroke: &Stroke) -> bool {
+    stroke.location != Location::Numpad
+        && keys::effective_key(
+            stroke.key.clone(),
+            stroke.modified_key.clone(),
+            stroke.physical,
+            stroke.location,
+            stroke.modifiers,
+        ) != stroke.key
 }
 
 /// The stroke of a pressed key, for the protocol.
@@ -90,19 +118,30 @@ impl App {
         }
         let reached = self.deliver_with(&targets, &legacy, origin, Some(&stroke));
         if stroke.kind == Kind::Press && !reached.is_empty() {
-            self.note_key_down(stroke.physical, reached);
+            self.note_key_down(&stroke, reached);
         }
         Task::none()
     }
 
-    /// Remembers that the press of `physical` reached `panes` (for its release).
-    fn note_key_down(&mut self, physical: Physical, panes: Vec<PaneId>) {
+    /// Remembers that the press of `stroke` reached `panes` (for its release). A key without
+    /// a known physical code is not followed: such keys could not be told apart.
+    fn note_key_down(&mut self, stroke: &Stroke, panes: Vec<PaneId>) {
+        let physical = stroke.physical;
+        if physical == Physical::Unidentified(NativeCode::Unidentified) {
+            return;
+        }
         let keys = &mut self.w.keys_down;
         keys.retain(|down| down.physical != physical);
         if keys.len() >= MAX_KEYS_DOWN {
             keys.remove(0);
         }
-        keys.push(KeyDown { physical, panes });
+        keys.push(KeyDown {
+            physical,
+            key: stroke.key.clone(),
+            modified_key: stroke.modified_key.clone(),
+            location: stroke.location,
+            panes,
+        });
     }
 
     /// A key was released: the panes that got its press get the release, if their program
@@ -138,23 +177,41 @@ impl App {
             text: None,
             kind: Kind::Release,
         };
-        for id in down.panes {
+        self.send_release(&stroke, &down.panes);
+        Task::none()
+    }
+
+    /// Writes the release `stroke` to those of `panes` that still run, in the encoding each
+    /// program asks for now (nothing where it dropped event types).
+    fn send_release(&mut self, stroke: &Stroke, panes: &[PaneId]) {
+        for id in panes {
             let Some(pane) = self
-                .any_pane_mut(id)
+                .any_pane_mut(*id)
                 .filter(|pane| pane.status.is_running())
             else {
                 continue;
             };
-            if let Encoded::Bytes(bytes) = kitty_keys::encode(&stroke, pane.session.mode()) {
+            if let Encoded::Bytes(bytes) = kitty_keys::encode(stroke, pane.session.mode()) {
                 pane.session.write(bytes);
             }
         }
-        Task::none()
     }
 
-    /// The window lost the keyboard focus: its keys' releases go elsewhere.
-    pub(crate) fn forget_keys_down(&mut self) {
-        self.w.keys_down.clear();
+    /// The window lost the keyboard focus, so the releases of its held keys go elsewhere: the
+    /// panes that got a press get its release now (no modifiers held any more), as kitty does.
+    pub(crate) fn release_keys_down(&mut self) {
+        for down in std::mem::take(&mut self.w.keys_down) {
+            let stroke = Stroke {
+                key: down.key,
+                modified_key: down.modified_key,
+                physical: down.physical,
+                location: down.location,
+                modifiers: keyboard::Modifiers::empty(),
+                text: None,
+                kind: Kind::Release,
+            };
+            self.send_release(&stroke, &down.panes);
+        }
     }
 }
 

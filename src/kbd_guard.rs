@@ -26,6 +26,9 @@
 //!   swaps them only for mode 1049). An odd form that mentions 1049 leaves the screen unknown:
 //!   pushes then count on both screens and pops on none, until the next reset;
 //! * a reset (RIS, `ESC c`) empties both stacks and returns to the main screen.
+//!
+//! A CSI without the markers `<`, `>` or `?` (colours, cursor moves: most of what programs
+//! write) can be none of these, so the guard skips it to its end without looking at it.
 
 /// Most keyboard modes a program may push on one screen: far more than nested programs need
 /// (one each), far below the core's broken limit.
@@ -50,6 +53,8 @@ enum State {
     EscIntermediate,
     /// Inside a CSI.
     Csi,
+    /// Inside a CSI that cannot matter (no marker `<`, `>` or `?`): only its end counts.
+    CsiSkip,
 }
 
 /// What the CSI being read looks like so far.
@@ -160,15 +165,36 @@ impl KeyboardStackGuard {
     pub fn scan(&mut self, bytes: &[u8]) -> Option<usize> {
         let mut at = 0;
         while at < bytes.len() {
-            if self.state == State::Ground {
-                match memchr::memchr(0x1B, &bytes[at..]) {
+            match self.state {
+                State::Ground => match memchr::memchr(0x1B, &bytes[at..]) {
                     Some(esc) => {
                         at += esc + 1;
                         self.state = State::Escape;
                         continue;
                     }
                     None => return None,
+                },
+                // The end of the sequence (a final byte), or CAN, SUB or ESC; nothing else
+                // ends it (see `step`).
+                State::CsiSkip => {
+                    match bytes[at..]
+                        .iter()
+                        .position(|&byte| matches!(byte, 0x18 | 0x1A | 0x1B | 0x40..=0x7E))
+                    {
+                        Some(end) => {
+                            let byte = bytes[at + end];
+                            at += end + 1;
+                            self.state = if byte == 0x1B {
+                                State::Escape
+                            } else {
+                                State::Ground
+                            };
+                            continue;
+                        }
+                        None => return None,
+                    }
                 }
+                _ => {}
             }
             let byte = bytes[at];
             at += 1;
@@ -193,7 +219,7 @@ impl KeyboardStackGuard {
             _ => {}
         }
         match self.state {
-            State::Ground => {}
+            State::Ground | State::CsiSkip => {}
             State::Escape => match byte {
                 0x20..=0x2F => self.state = State::EscIntermediate,
                 b'[' => {
@@ -218,6 +244,10 @@ impl KeyboardStackGuard {
                 }
             }
             State::Csi => match byte {
+                // No marker: nothing `dispatch` acts on, so the rest is skipped.
+                0x20..=0x3F if self.csi.len == 0 && !matches!(byte, b'<' | b'>' | b'?') => {
+                    self.state = State::CsiSkip;
+                }
                 0x20..=0x3F => self.csi.collect(byte),
                 0x40..=0x7E => {
                     self.state = State::Ground;
@@ -435,8 +465,38 @@ mod tests {
     }
 
     #[test]
+    fn sequences_without_a_marker_are_skipped_to_their_end() {
+        let mut guard = KeyboardStackGuard::new();
+        // Colours and cursor moves around pushes, as a program writes them.
+        guard.scan(b"\x1b[0;31mred\x1b[m\x1b[>1u\x1b[12;40H\x1b[2J\x1b[>1u\x1b[38:2:1:2:3m");
+        assert_eq!(guard.depth(), [2, 0]);
+        // C0, DEL and high bytes inside do not end it; a final byte does.
+        guard.scan(b"\x1b[1\x05;\x7f\xc3>u\x1b[>1u");
+        assert_eq!(guard.depth(), [3, 0], "the `>` inside was no marker");
+        // ESC starts a new sequence, CAN and SUB abort it.
+        guard.scan(b"\x1b[0;3\x1b[>1u");
+        assert_eq!(guard.depth(), [4, 0]);
+        guard.scan(b"\x1b[12\x18>1u\x1b[3\x1a>1u");
+        assert_eq!(guard.depth(), [4, 0], "text after the abort");
+        // `=` is a marker nothing acts on.
+        guard.scan(b"\x1b[=5u\x1b[=1;1u");
+        assert_eq!(guard.depth(), [4, 0]);
+        // A skipped sequence split across reads.
+        guard.scan(b"\x1b[38;5;");
+        guard.scan(b"196");
+        guard.scan(b"m\x1b[>1u");
+        assert_eq!(guard.depth(), [5, 0]);
+        assert_eq!(guard.state, State::Ground);
+    }
+
+    #[test]
     fn a_sequence_split_across_reads_is_followed() {
-        let stream = [pushes(usize::from(MAX_DEPTH)), b"xy\x1b[>12u.".to_vec()].concat();
+        let stream = [
+            b"\x1b[0;1m".to_vec(),
+            pushes(usize::from(MAX_DEPTH)),
+            b"x\x1b[38;5;196my\x1b[>12u.".to_vec(),
+        ]
+        .concat();
         let whole = KeyboardStackGuard::new().scan(&stream);
         assert_eq!(whole, Some(stream.len() - 1));
         for split in 1..stream.len() {
@@ -518,6 +578,9 @@ mod tests {
         b"\x1b[?1049l",
         b"\x1b[?1;1049h",
         b"\x1b[?1049:1h",
+        b"\x1b[0;31m",
+        b"\x1b[38;5;",
+        b"\x1b[12;40H",
         b"\x1bc",
         b"\x1b",
         b"\x1b[",

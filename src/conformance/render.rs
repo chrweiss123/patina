@@ -3,9 +3,10 @@
 //! rasterised by the software renderer (the harness's painter).
 //!
 //! For each character:
-//! * `font`: shaped with the terminal font, the glyph comes from another installed font (the
-//!   bundled JetBrains Mono has none of them) of the expected kind (Noto Color Emoji, Noto
-//!   CJK), and it is a real glyph, not the empty box;
+//! * `font`: shaped as Patina draws it (the terminal font, or a colour emoji font it picks for
+//!   emoji, see `view::emoji_font`), the glyph comes from another installed font (the bundled
+//!   JetBrains Mono has none of them) of the expected kind (Noto Color Emoji, Noto CJK), and it
+//!   is a real glyph, not the empty box;
 //! * `inside`: its ink stays inside its two cells. The cells are found by drawing them in
 //!   reverse video (their background fills exactly the cells), the ink by drawing the
 //!   character; both against the same screen without them;
@@ -124,10 +125,22 @@ fn families(system: &FontSystem) -> Vec<String> {
         .collect()
 }
 
-/// The family of the face the terminal font falls back to for `text` and whether the glyph
-/// is a real one (`None`: not shaped at all). Nothing panics while the font system is held.
+/// The family Patina asks for when it draws `text` in two cells: a colour emoji font for an
+/// emoji, else the terminal font.
+fn drawn_family(text: &str) -> &'static str {
+    match crate::view::emoji_font(text, 2).map(|font| font.family) {
+        Some(iced::font::Family::Name(name)) => name,
+        _ => TERMINAL_FAMILY,
+    }
+}
+
+/// The family of the face `text` is drawn from when shaped as Patina draws it (see
+/// [`drawn_family`]), whether that is the terminal font, and whether the glyph is a real one
+/// (`None`: not shaped at all). Nothing panics while the font system is held.
 fn fallback(text: &str) -> Option<(String, bool, bool)> {
     let _ = crate::view::measure_cell(14.0);
+    // Before the font system is held: looking for the emoji font takes it too.
+    let family = drawn_family(text);
     let mut guard = font_system().write().ok()?;
     let system = guard.raw();
     let terminal = system.db().query(&fontdb::Query {
@@ -138,7 +151,7 @@ fn fallback(text: &str) -> Option<(String, bool, bool)> {
     buffer.set_text(
         system,
         text,
-        &Attrs::new().family(Family::Name(TERMINAL_FAMILY)),
+        &Attrs::new().family(Family::Name(family)),
         Shaping::Advanced,
         None,
     );

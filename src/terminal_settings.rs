@@ -213,7 +213,7 @@ impl App {
     pub(crate) fn set_window_focus(&mut self, focused: bool) {
         self.w.focused = focused;
         if !focused {
-            self.forget_keys_down();
+            self.release_keys_down();
         }
         self.restart_blink();
     }
