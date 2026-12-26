@@ -20,10 +20,11 @@ For the .deb, .rpm and Arch package the password prompt asks to run
 signature, release and format again and installs exactly that copy from a fresh
 folder owned by root.
 
-A release candidate (such as `1.0.0-rc.1`: a GitHub pre-release with notes only,
+A pre-release (an alpha such as `2.0.0-alpha.1`, a beta such as `2.0.0-beta.1` or a
+release candidate such as `1.0.0-rc.1`: a GitHub pre-release with notes only,
 tested from the CI artifacts; never signed and never in the package repositories)
-is offered its release (`1.0.0`) and later ones; only plain
-releases are ever offered.
+is offered its release (`2.0.0`, `1.0.0`) and later ones; only plain
+releases are ever offered, never a later alpha, beta or candidate.
 
 Disable with the setting "Check for updates automatically" (Settings, General)
 or with `PATINA_NO_UPDATE=1`.

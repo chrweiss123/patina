@@ -7458,10 +7458,7 @@ impl App {
             self.record_host(host, shown_user.as_deref());
         }
         if rejected > 0 {
-            self.add_notice(i18n::fill(
-                tr("{count} hosts were skipped because their names are not valid."),
-                &[("count", &rejected.to_string())],
-            ));
+            self.add_notice(skipped_hosts_text(rejected));
         }
         if members.len() == 1 {
             if let Some(member) = members.pop() {
@@ -10288,6 +10285,15 @@ fn grid_size_of(session: &Session) -> GridSize {
     }
 }
 
+/// The notice for hosts that `open_hosts` skips because their names are not valid.
+fn skipped_hosts_text(count: usize) -> String {
+    i18n::count_text(
+        count,
+        "1 host was skipped because its name is not valid.",
+        "{count} hosts were skipped because their names are not valid.",
+    )
+}
+
 /// Grid cells that fit into an area.
 fn grid_size(area: Size, metrics: CellMetrics) -> GridSize {
     GridSize {
@@ -10770,7 +10776,21 @@ mod tests {
         );
         assert_eq!(app.w.tabs.len(), before);
         assert_eq!(app.w.tabs[app.w.active].panes.len(), 1);
-        assert!(app.notices.iter().any(|notice| notice.contains('2')));
+        assert!(app
+            .notices
+            .contains(&"2 hosts were skipped because their names are not valid.".to_owned()));
+        // One skipped host is named in the singular.
+        let _ = app.open_hosts("y".to_owned(), vec![host("-bad")], None);
+        assert!(app
+            .notices
+            .contains(&"1 host was skipped because its name is not valid.".to_owned()));
+        i18n::set_language(i18n::Lang::De);
+        let german = skipped_hosts_text(1);
+        i18n::set_language(i18n::Lang::En);
+        assert_eq!(
+            german,
+            "1 Host wurde übersprungen, weil sein Name ungültig ist."
+        );
     }
 
     #[test]

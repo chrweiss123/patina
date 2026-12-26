@@ -66,8 +66,9 @@ pub fn running_version() -> (u64, u64, u64) {
     version_for_min_patina(env!("CARGO_PKG_VERSION"))
 }
 
-/// `version` (this Patina's) as `min_patina` compares it: a release candidate `X.Y.Z-rc.N`
-/// counts as its release `X.Y.Z` (plugins for 1.0.0 run on 1.0.0-rc.1), never below
+/// `version` (this Patina's) as `min_patina` compares it: a pre-release `X.Y.Z-alpha.N`,
+/// `-beta.N` or `-rc.N` counts as its release `X.Y.Z` (plugins for 1.0.0 run on 1.0.0-rc.1,
+/// those for 2.0.0 on 2.0.0-alpha.1), never below
 /// [`MIN_PATINA`].
 fn version_for_min_patina(version: &str) -> (u64, u64, u64) {
     crate::changelog::core_version(version)
@@ -1381,6 +1382,12 @@ mod tests {
         let running = version_for_min_patina("1.0.0-rc.1");
         assert!((1, 0, 0) <= running);
         assert!((1, 0, 1) > running);
+        // The same for an alpha or beta: a plugin for 2.0.0 runs on 2.0.0-alpha.1.
+        for version in ["2.0.0-alpha.1", "2.0.0-beta.2"] {
+            let running = version_for_min_patina(version);
+            assert_eq!(running, (2, 0, 0), "{version}");
+            assert!((2, 0, 1) > running, "{version}");
+        }
         assert_eq!(
             running_version(),
             version_for_min_patina(env!("CARGO_PKG_VERSION"))

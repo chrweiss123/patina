@@ -82,24 +82,29 @@ to the whole section in `CHANGELOG.md` at the tag.
    `git tag -a vX.Y.Z` without `-m` opens the editor instead: first line `Patina X.Y.Z`, a
    blank line, then the highlights. Never move or re-create a published tag.
 3. Only plain versions (`vX.Y.Z`) are released. A release candidate (`X.Y.Z-rc.N` in
-   `Cargo.toml`, for example `1.0.0-rc.1`; no other suffix) is built and checked by CI like a
-   release, but never signed and never in the package repositories or the AUR. It may be
-   tagged (`git tag -a vX.Y.Z-rc.N`, first line `Patina X.Y.Z-rc.N (release candidate)`) and
-   shown on GitHub as a pre-release with notes only, made by hand:
+   `Cargo.toml`, for example `1.0.0-rc.1`) is built and checked by CI like a release, but
+   never signed and never in the package repositories or the AUR. It may be tagged
+   (`git tag -a vX.Y.Z-rc.N`, first line `Patina X.Y.Z-rc.N (release candidate)`) and shown on
+   GitHub as a pre-release with notes only, made by hand:
    `python3 ci/release_notes.py vX.Y.Z-rc.N > notes.md` (put the tag's CI run id in for
    `<run id>`), then `gh release create vX.Y.Z-rc.N --verify-tag --prerelease --title
    "Patina X.Y.Z-rc.N" --notes-file notes.md`. Test it from the artifacts of its CI run
    (`gh run download <run id> -n packages`).
-   - Its packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch), which sort after the
-     previous release and before `X.Y.Z`, so the release updates them
+   - An alpha (`X.Y.Z-alpha.N`, for example `2.0.0-alpha.1`) or a beta (`X.Y.Z-beta.N`) is
+     handled the same way everywhere in this section: replace `rc` by `alpha` or `beta`, and
+     "release candidate" in the tag message by "alpha" or "beta". No other suffix is
+     accepted. The order is alpha < beta < rc < the release.
+   - Its packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch; `X.Y.Z~alpha.N` and
+     `X.Y.Zalpha.N` for an alpha), which sort after the previous release and before `X.Y.Z`,
+     so the release updates them
      ([`packaging/pkg-version.sh`](packaging/pkg-version.sh); the package jobs check the
      order with dpkg, rpm and pacman). Tarball and AppImage keep `X.Y.Z-rc.N` in their names.
    - CI builds no AUR PKGBUILD and no package repositories for it.
    - An installed candidate is offered the release `X.Y.Z` by the update check, and plugins
      that need `X.Y.Z` (`min_patina`) run on it.
-   - The CI run of a tag `vX.Y.Z-rc.N` builds and checks everything, but the job "Sign and
-     publish" is skipped, so the pre-release above is never created by CI and "Latest" stays
-     on the last plain release.
+   - The CI run of a tag `vX.Y.Z-rc.N` (also `-alpha.N`, `-beta.N`: any tag with a `-`)
+     builds and checks everything, but the job "Sign and publish" is skipped, so the
+     pre-release above is never created by CI and "Latest" stays on the last plain release.
 
 ## 4. CI on the tag
 
