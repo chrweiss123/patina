@@ -140,25 +140,35 @@ impl Scope {
 
     /// Replaces the profile name `old` by `new` (ignoring case), after a profile was renamed.
     pub fn rename_profile(&mut self, old: &str, new: &str) -> bool {
-        let mut changed = false;
-        for name in &mut self.profiles {
-            if same_name(name, old) && name != new {
-                new.clone_into(name);
-                changed = true;
-            }
-        }
-        if changed {
-            // The new name may have been in the list already.
-            let mut seen = Vec::<String>::new();
-            self.profiles.retain(|name| {
-                let key = name.to_lowercase();
-                let fresh = !seen.contains(&key);
-                seen.push(key);
-                fresh
-            });
-        }
-        changed
+        rename_in(&mut self.profiles, old, new)
     }
+
+    /// Replaces the host list name `old` by `new` (ignoring case), after a list was renamed.
+    pub fn rename_host_list(&mut self, old: &str, new: &str) -> bool {
+        rename_in(&mut self.host_lists, old, new)
+    }
+}
+
+/// Replaces `old` by `new` in `names` (ignoring case); each name stays once.
+fn rename_in(names: &mut Vec<String>, old: &str, new: &str) -> bool {
+    let mut changed = false;
+    for name in names.iter_mut() {
+        if same_name(name, old) && name != new {
+            new.clone_into(name);
+            changed = true;
+        }
+    }
+    if changed {
+        // The new name may have been in the list already.
+        let mut seen = Vec::<String>::new();
+        names.retain(|name| {
+            let key = name.to_lowercase();
+            let fresh = !seen.contains(&key);
+            seen.push(key);
+            fresh
+        });
+    }
+    changed
 }
 
 /// Checks host patterns (the settings page checks one field at a time).
@@ -648,6 +658,22 @@ mod tests {
         // Renamed onto a name that is there already: kept once.
         assert!(scope.rename_profile("Office", "Home"));
         assert_eq!(scope.profiles, ["Home"]);
+    }
+
+    #[test]
+    fn a_host_list_rename_reaches_the_scope() {
+        let mut scope = Scope {
+            host_lists: strings(&["dns", "Web"]),
+            profiles: strings(&["dns"]),
+            ..Scope::default()
+        };
+        assert!(scope.rename_host_list("DNS", "DNS servers"));
+        assert_eq!(scope.host_lists, ["DNS servers", "Web"]);
+        assert_eq!(scope.profiles, ["dns"], "profiles are other names");
+        assert!(!scope.rename_host_list("Nope", "X"));
+        // Renamed onto a name that is there already: kept once.
+        assert!(scope.rename_host_list("DNS servers", "web"));
+        assert_eq!(scope.host_lists, ["web"]);
     }
 
     fn pending(misses: &[&str], total: usize) -> Pending {

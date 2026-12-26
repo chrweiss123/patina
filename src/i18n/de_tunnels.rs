@@ -232,8 +232,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Tunnel nutzen Hosts aus Listen mit „Nur auf diesem Gerät“ und werden weggelassen.",
     ),
     (
+        "1 tunnel uses hosts of lists marked “Only on this device” and is left out.",
+        "1 Tunnel nutzt Hosts aus Listen mit „Nur auf diesem Gerät“ und wird weggelassen.",
+    ),
+    (
         "{count} tunnels do not fit and are left out.",
         "{count} Tunnel passen nicht mehr hinein und werden weggelassen.",
+    ),
+    (
+        "1 tunnel does not fit and is left out.",
+        "1 Tunnel passt nicht mehr hinein und wird weggelassen.",
     ),
     (
         "Imported tunnels start only when you click Start.",

@@ -128,7 +128,7 @@ security always stay outside the block.
 |-------------------|------------------------------------------------------------------|
 | General           | One Patina for all windows, log level                            |
 | Appearance        | Blur behind the terminal, software rendering                     |
-| Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish", kitty keyboard protocol |
+| Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish", folder for evidence logs, delete evidence logs after, kitty keyboard protocol |
 | Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
 | Profiles          | Arguments and environment variables of each profile              |
 | Snippets          | "Show in" of each snippet                                        |

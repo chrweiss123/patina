@@ -166,7 +166,8 @@ hidden = []                # ids of context menu entries to leave out; see below
   `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
   `backspace`, `space`, `tab`, `enter`, `escape`, `f1` to `f12`, and any
   other single character of the layout (`ctrl+#`, `ctrl+<`). With symbols
-  and digits Shift is ignored.
+  and digits Shift is ignored. Action ids this version does not know are kept
+  for other versions, also when the shortcut page changes or resets shortcuts.
 - Changes made to the file while Patina runs take effect within about two
   seconds, no restart needed.
 - Patina never crashes on a bad file. A missing or invalid value falls back

@@ -267,8 +267,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Regeln nennen Hosts oder Gruppen von Listen mit „Nur auf diesem Gerät“ und werden weggelassen.",
     ),
     (
+        "1 rule names hosts or groups of lists marked “Only on this device” and is left out.",
+        "1 Regel nennt Hosts oder Gruppen von Listen mit „Nur auf diesem Gerät“ und wird weggelassen.",
+    ),
+    (
         "{count} rules do not fit and are left out.",
         "{count} Regeln passen nicht mehr hinein und werden weggelassen.",
+    ),
+    (
+        "1 rule does not fit and is left out.",
+        "1 Regel passt nicht mehr hinein und wird weggelassen.",
     ),
     (
         "Imported rules may run commands without asking only when automatic is switched on on this device.",

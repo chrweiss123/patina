@@ -41,7 +41,7 @@ action is also in the command palette (Ctrl+Shift+P).
 | Next / previous tab | Ctrl+PageDown / Ctrl+PageUp | click the tab; wheel over the tab bar scrolls it |
 | Move the tab left / right | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | drag the tab |
 | Rename the tab | Ctrl+F2 | double click the tab |
-| Close the tab | Ctrl+F4 | middle click, or the x button |
+| Close the tab | Ctrl+F4 | middle click (not on pinned tabs), or the x button |
 
 Right click a tab for its menu: rename, colour, pin, protect, duplicate, move to
 a new or another window, close others, close to the right, close.

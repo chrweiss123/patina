@@ -119,9 +119,10 @@ fn gather(
         _ => HostsFile::default(),
     };
     // "{count} …" when something was left out.
-    let counted = |template: &str, count: usize, notices: &mut Vec<String>| {
-        notices.extend(merge::count_notice(template, count));
-    };
+    let counted =
+        |one: &'static str, many: &'static str, count: usize, notices: &mut Vec<String>| {
+            notices.extend(merge::count_notice(one, many, count));
+        };
     for area in areas {
         match area {
             Area::Settings => {
@@ -135,12 +136,14 @@ fn gather(
                     let (list, changed, private) = merge::exported_snippets(&snippets.list, &hosts);
                     snippets.list = list;
                     counted(
-                        tr("{count} snippets are offered only for host lists marked “Only on this device” or their hosts and are left out."),
+                        "1 snippet is offered only for host lists marked “Only on this device” or their hosts and is left out.",
+                        "{count} snippets are offered only for host lists marked “Only on this device” or their hosts and are left out.",
                         private,
                         &mut notices,
                     );
                     counted(
-                        tr("{count} snippets name host lists marked “Only on this device” or their hosts; the export leaves those names out."),
+                        "1 snippet names host lists marked “Only on this device” or their hosts; the export leaves those names out.",
+                        "{count} snippets name host lists marked “Only on this device” or their hosts; the export leaves those names out.",
                         changed,
                         &mut notices,
                     );
@@ -148,7 +151,8 @@ fn gather(
                 let (text, left_out) = crate::snippets::serialize_capped(&snippets);
                 bundle.texts.insert(*area, text);
                 counted(
-                    tr("{count} snippets do not fit and are left out."),
+                    "1 snippet does not fit and is left out.",
+                    "{count} snippets do not fit and are left out.",
                     left_out,
                     &mut notices,
                 );
@@ -159,7 +163,8 @@ fn gather(
                     let (list, private) = merge::exported_rules(&rules.list, &hosts);
                     rules.list = list;
                     counted(
-                        tr("{count} rules name hosts or groups of lists marked “Only on this device” and are left out."),
+                        "1 rule names hosts or groups of lists marked “Only on this device” and is left out.",
+                        "{count} rules name hosts or groups of lists marked “Only on this device” and are left out.",
                         private,
                         &mut notices,
                     );
@@ -167,7 +172,8 @@ fn gather(
                 let (text, left_out) = crate::rules::file::serialize_portable(&rules);
                 bundle.texts.insert(*area, text);
                 counted(
-                    tr("{count} rules do not fit and are left out."),
+                    "1 rule does not fit and is left out.",
+                    "{count} rules do not fit and are left out.",
                     left_out,
                     &mut notices,
                 );
@@ -178,7 +184,8 @@ fn gather(
                     let (list, private) = merge::exported_layouts(&layouts.list, &hosts);
                     layouts.list = list;
                     counted(
-                        tr("{count} layouts hold hosts of lists marked “Only on this device” and are left out."),
+                        "1 layout holds hosts of lists marked “Only on this device” and is left out.",
+                        "{count} layouts hold hosts of lists marked “Only on this device” and are left out.",
                         private,
                         &mut notices,
                     );
@@ -186,7 +193,8 @@ fn gather(
                 let (text, left_out) = crate::layouts::serialize_capped(&layouts);
                 bundle.texts.insert(*area, text);
                 counted(
-                    tr("{count} layouts do not fit and are left out."),
+                    "1 layout does not fit and is left out.",
+                    "{count} layouts do not fit and are left out.",
                     left_out,
                     &mut notices,
                 );
@@ -207,12 +215,14 @@ fn gather(
                     let (shared, changed, private) = merge::exported_selections(&list, &hosts);
                     list = shared;
                     counted(
-                        tr("{count} saved broadcast selections hold only hosts of lists marked “Only on this device” and are left out."),
+                        "1 saved broadcast selection holds only hosts of lists marked “Only on this device” and is left out.",
+                        "{count} saved broadcast selections hold only hosts of lists marked “Only on this device” and are left out.",
                         private,
                         &mut notices,
                     );
                     counted(
-                        tr("{count} saved broadcast selections name hosts of lists marked “Only on this device”; the export leaves those hosts out."),
+                        "1 saved broadcast selection names hosts of lists marked “Only on this device”; the export leaves those hosts out.",
+                        "{count} saved broadcast selections name hosts of lists marked “Only on this device”; the export leaves those hosts out.",
                         changed,
                         &mut notices,
                     );
@@ -240,7 +250,8 @@ fn gather(
                     let (list, private) = merge::exported_tunnels(&tunnels.list, &hosts);
                     tunnels.list = list;
                     counted(
-                        tr("{count} tunnels use hosts of lists marked “Only on this device” and are left out."),
+                        "1 tunnel uses hosts of lists marked “Only on this device” and is left out.",
+                        "{count} tunnels use hosts of lists marked “Only on this device” and are left out.",
                         private,
                         &mut notices,
                     );
@@ -253,7 +264,8 @@ fn gather(
                 let (text, left_out) = crate::tunnels::file::serialize_capped(&tunnels);
                 bundle.texts.insert(*area, text);
                 counted(
-                    tr("{count} tunnels do not fit and are left out."),
+                    "1 tunnel does not fit and is left out.",
+                    "{count} tunnels do not fit and are left out.",
                     left_out,
                     &mut notices,
                 );
@@ -327,7 +339,8 @@ fn usable_themes(dir: &Path) -> (Vec<LocalTheme>, usize) {
 fn themes(dir: &Path, notices: &mut Vec<String>) -> Vec<LocalTheme> {
     let (themes, left_out) = usable_themes(dir);
     notices.extend(merge::count_notice(
-        tr("{count} color scheme files cannot be used and are left out."),
+        "1 color scheme file cannot be used and is left out.",
+        "{count} color scheme files cannot be used and are left out.",
         left_out,
     ));
     themes
@@ -899,7 +912,9 @@ pub enum Outcome {
 
 /// Imports the chosen areas of `loaded` as `apply` does, but only when that does exactly what
 /// the preview showed: merged with the state as it is now, the result must be the one merged
-/// with `loaded.current` (the state the preview was made from).
+/// with `loaded.current` (the state the preview was made from), and so must the preview of
+/// each chosen area ("Replace" gives the file's list whatever this device holds, so only the
+/// preview sees an entry added or removed here since).
 pub fn apply_loaded(
     loaded: &Loaded,
     choices: &BTreeMap<Area, Mode>,
@@ -909,7 +924,11 @@ pub fn apply_loaded(
 ) -> Result<Outcome, String> {
     let (state, _) = current(sources);
     let shown = merge::merge(&loaded.imported, &loaded.current, choices);
-    if merge::merge(&loaded.imported, &state, choices) != shown {
+    let same_preview = choices.iter().all(|(&area, &mode)| {
+        super::preview::area_preview(&loaded.imported, &state, area, mode)
+            == super::preview::area_preview(&loaded.imported, &loaded.current, area, mode)
+    });
+    if !same_preview || merge::merge(&loaded.imported, &state, choices) != shown {
         return Ok(Outcome::Changed(Box::new(state)));
     }
     apply(&loaded.imported, choices, sources, backups, now)
@@ -1184,8 +1203,10 @@ mod tests {
         let names: Vec<&str> = read.list.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Postgres"]);
         assert_eq!(read.list[0], sources.settings.tunnels.list[0]);
-        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
-        assert!(collected.notices[0].starts_with('1'));
+        assert_eq!(
+            collected.notices,
+            ["1 tunnel uses hosts of lists marked “Only on this device” and is left out."]
+        );
         // An import with "Replace" hands the file's tunnels to the application; the backup
         // before it keeps both of this device's tunnels.
         let imported = Imported::from_bundle(collected.bundle);
@@ -1823,5 +1844,67 @@ mod tests {
             .collect();
         assert_eq!(names, ["Disk", "Load", "Uptime"]);
         assert!(applied.backup.is_some());
+    }
+
+    /// An export file of another device with the snippet "Uptime", written to `dir`.
+    fn uptime_export(dir: &TempDir) -> PathBuf {
+        let mut other = sources();
+        other.settings.snippets.list = vec![crate::snippets::Snippet {
+            name: "Uptime".into(),
+            text: "uptime".into(),
+            ..crate::snippets::Snippet::default()
+        }];
+        let file = dir.0.join("other.patina-export");
+        let areas: BTreeSet<Area> = [Area::Snippets].into_iter().collect();
+        export(&areas, &other, &file, 1).unwrap();
+        file
+    }
+
+    #[test]
+    fn an_import_in_replace_mode_stops_when_an_entry_was_added_meanwhile() {
+        let dir = TempDir::new();
+        let file = uptime_export(&dir);
+        let mut sources = sources();
+        let loaded = load(&file, &sources).unwrap();
+        let choices: BTreeMap<Area, Mode> = [(Area::Snippets, Mode::Replace)].into_iter().collect();
+        // "Replace" gives the file's list either way: only the preview would name "Load".
+        sources
+            .settings
+            .snippets
+            .list
+            .push(crate::snippets::Snippet {
+                name: "Load".into(),
+                text: "cat /proc/loadavg".into(),
+                ..crate::snippets::Snippet::default()
+            });
+        let backups = dir.0.join("backups");
+        let outcome = apply_loaded(&loaded, &choices, &sources, Some(&backups), 1_766_500_000);
+        assert!(matches!(outcome, Ok(Outcome::Changed(_))), "{outcome:?}");
+        assert!(!backups.exists());
+    }
+
+    #[test]
+    fn an_import_stops_when_an_entry_the_file_holds_was_deleted_meanwhile() {
+        let dir = TempDir::new();
+        let file = uptime_export(&dir);
+        let mut sources = sources();
+        // This device holds the file's "Uptime" as it is, last in the list.
+        sources
+            .settings
+            .snippets
+            .list
+            .push(crate::snippets::Snippet {
+                name: "Uptime".into(),
+                text: "uptime".into(),
+                ..crate::snippets::Snippet::default()
+            });
+        let loaded = load(&file, &sources).unwrap();
+        let choices: BTreeMap<Area, Mode> = [(Area::Snippets, Mode::Merge)].into_iter().collect();
+        // Deleted while the preview said "unchanged": the merge alone would bring it back.
+        sources.settings.snippets.list.pop();
+        let backups = dir.0.join("backups");
+        let outcome = apply_loaded(&loaded, &choices, &sources, Some(&backups), 1_766_500_000);
+        assert!(matches!(outcome, Ok(Outcome::Changed(_))), "{outcome:?}");
+        assert!(!backups.exists());
     }
 }

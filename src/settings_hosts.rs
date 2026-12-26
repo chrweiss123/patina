@@ -18,6 +18,7 @@ use std::time::Instant;
 use iced::widget::{column, container, row, space, text, text_editor, text_input};
 use iced::{Background, Border, Element, Length, Subscription};
 
+use crate::cleantext::same_name;
 use crate::config::{
     self, GroupLayout, Settings, MAX_CONFIRM_COMMANDS, MAX_HOSTS_PER_TAB, MIN_HOSTS_PER_TAB,
 };
@@ -690,8 +691,14 @@ impl State {
                 None
             }
             Msg::EditorSave => {
-                self.save_editor();
-                None
+                let (old, new) = self.save_editor()?;
+                // Snippets offered for the list follow its new name, as for a renamed
+                // profile. (Rules' groups stay: they also name groups that are no list.)
+                let mut settings = current.clone();
+                settings
+                    .snippets
+                    .rename_host_list(&old, &new)
+                    .then_some(settings)
             }
             Msg::EditorCancel => {
                 self.editor = None;
@@ -807,24 +814,35 @@ impl State {
         }
     }
 
-    /// Validates the editor and writes the list; on success the editor closes.
-    fn save_editor(&mut self) {
+    /// Validates the editor and writes the list; on success the editor closes. A renamed
+    /// list gives its old and new name.
+    fn save_editor(&mut self) -> Option<(String, String)> {
         let (Some(editor), Some(path)) = (&mut self.editor, self.lists_path.clone()) else {
-            return;
+            return None;
         };
         match save_list(&path, editor) {
-            Ok(notice) => {
+            Ok((notice, name)) => {
+                let renamed = editor
+                    .original
+                    .take()
+                    .filter(|original| *original != name)
+                    .map(|original| (original, name));
                 self.editor = None;
                 self.reloaded_after_save(notice);
+                renamed
             }
-            Err(err) => editor.error = Some(err),
+            Err(err) => {
+                editor.error = Some(err);
+                None
+            }
         }
     }
 }
 
 /// Saves the edited list (normalized, through `lists::add_list`); a renamed
-/// list replaces the old one. Errors and the notice about a backup are texts for the user.
-fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String> {
+/// list replaces the old one. Errors and the notice about a backup are texts for the user;
+/// also gives the name the list was saved with.
+fn save_list(path: &Path, editor: &ListEditor) -> Result<(Option<String>, String), String> {
     if !editor.parsed.invalid.is_empty() {
         return Err(tr("Correct or remove the invalid entries first.").to_owned());
     }
@@ -846,11 +864,12 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
         .original
         .as_ref()
         .is_none_or(|original| *original != list.name);
-    // Never overwrite another list by giving this one its name.
+    // Never give this list the name of another one, also not in another case (names are
+    // looked up ignoring case); a rename that only changes the case is fine.
     if renamed
-        && lists::load(path)?
-            .iter()
-            .any(|known| known.name == list.name)
+        && lists::load(path)?.iter().any(|known| {
+            same_name(&known.name, &list.name) && Some(&known.name) != editor.original.as_ref()
+        })
     {
         return Err(fill(
             tr("A list named “{name}” already exists."),
@@ -867,7 +886,7 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<Option<String>, String>
     {
         lists::remove_list(path, original)?;
     }
-    Ok(notice)
+    Ok((notice, name))
 }
 
 impl ListEditor {
@@ -1644,12 +1663,10 @@ fn notes_section<'a>(state: &'a State) -> Element<'a, Message> {
         )));
     }
     if parsed.invalid.len() > SHOWN_NOTE_PROBLEMS {
-        rows.push(error_hint(fill(
-            tr("{count} more invalid lines"),
-            &[(
-                "count",
-                &(parsed.invalid.len() - SHOWN_NOTE_PROBLEMS).to_string(),
-            )],
+        rows.push(error_hint(count_text(
+            parsed.invalid.len() - SHOWN_NOTE_PROBLEMS,
+            "1 more invalid line",
+            "{count} more invalid lines",
         )));
     }
     if parsed.too_long > 0 {
@@ -2051,6 +2068,87 @@ mod tests {
         assert_eq!(details(ListUser::Own), "Own login name · Hosts: 3");
         assert_eq!(details(ListUser::Other("root".into())), "root · Hosts: 3");
         assert_eq!(details(ListUser::Unset), "Hosts: 3");
+    }
+
+    /// The names of the lists in the file.
+    fn list_names(path: &Path) -> Vec<String> {
+        lists::load(path)
+            .unwrap()
+            .into_iter()
+            .map(|list| list.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_list_name_differing_only_in_case_already_exists() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        lists::add_list(&path, list("Prod", None, &["p1"])).unwrap();
+        let settings = Settings::default();
+        let mut state = state(&dir);
+        state.open(&settings);
+        let _ = state.update(Msg::NewList, &settings);
+        let _ = state.update(Msg::EditorName("prod".into()), &settings);
+        editor_hosts(&mut state, "x1", &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert_eq!(
+            state.editor.as_ref().and_then(|e| e.error.as_deref()),
+            Some("A list named “prod” already exists.")
+        );
+        assert_eq!(list_names(&path), ["Prod"]);
+    }
+
+    #[test]
+    fn renaming_a_list_only_in_case_keeps_one_list() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        lists::add_list(&path, list("Prod", None, &["p1"])).unwrap();
+        let settings = Settings::default();
+        let mut state = state(&dir);
+        state.open(&settings);
+        let _ = state.update(Msg::EditList("Prod".into()), &settings);
+        let _ = state.update(Msg::EditorName("PROD".into()), &settings);
+        let _ = state.update(Msg::EditorSave, &settings);
+        assert!(
+            state.editor.is_none(),
+            "{:?}",
+            state.editor.as_ref().map(|e| e.error.clone())
+        );
+        assert_eq!(list_names(&path), ["PROD"]);
+    }
+
+    #[test]
+    fn renaming_a_host_list_carries_snippet_scopes() {
+        let dir = TempDir::new();
+        let path = dir.0.join("hosts.toml");
+        lists::add_list(&path, list("DNS", None, &["ns1"])).unwrap();
+        let mut settings = Settings::default();
+        settings.snippets.list = vec![crate::snippets::Snippet {
+            name: "Restart named".into(),
+            text: "rndc reload".into(),
+            scope: crate::snippet_scope::Scope {
+                host_lists: vec!["DNS".into()],
+                ..crate::snippet_scope::Scope::default()
+            },
+            ..crate::snippets::Snippet::default()
+        }];
+        let mut state = state(&dir);
+        state.open(&settings);
+        let _ = state.update(Msg::EditList("DNS".into()), &settings);
+        let _ = state.update(Msg::EditorName("DNS servers".into()), &settings);
+        let applied = state
+            .update(Msg::EditorSave, &settings)
+            .expect("the snippet follows the new name");
+        assert_eq!(list_names(&path), ["DNS servers"]);
+        assert_eq!(applied.snippets.list[0].scope.host_lists, ["DNS servers"]);
+        let mut expected = settings.clone();
+        expected.snippets = applied.snippets.clone();
+        assert_eq!(applied, expected, "only the snippets change");
+        // A save without a new name changes no settings.
+        let _ = state.update(Msg::EditList("DNS servers".into()), &applied);
+        editor_hosts(&mut state, "ns1 ns2", &applied);
+        assert_eq!(state.update(Msg::EditorSave, &applied), None);
+        assert!(state.editor.is_none());
     }
 
     #[test]

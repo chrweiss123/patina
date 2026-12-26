@@ -335,7 +335,18 @@ impl Change {
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
             Change::BroadcastHistoryFile(value) => settings.broadcast.history_file = value,
             Change::BroadcastCompareOutputs(value) => settings.broadcast.compare_outputs = value,
-            Change::Keys(value) => settings.keys = value,
+            Change::Keys(value) => {
+                // Ids of other versions stay for the version that knows them (like
+                // `[menu] hidden`); the page only ever sends ids of this version.
+                let foreign: Vec<(String, String)> = settings
+                    .keys
+                    .iter()
+                    .filter(|(id, _)| crate::keymap::Action::from_id(id).is_none())
+                    .map(|(id, chord)| (id.clone(), chord.clone()))
+                    .collect();
+                settings.keys = value;
+                settings.keys.extend(foreign);
+            }
             Change::ProfileScheme(index, value) => {
                 if let Some(profile) = settings.profiles.list.get_mut(index) {
                     profile.scheme = value;
@@ -1730,6 +1741,47 @@ mod tests {
             apply(&mut state, Message::Set(Change::Keys(keys)), &base),
             want
         );
+    }
+
+    #[test]
+    fn keys_page_keeps_shortcuts_of_unknown_actions() {
+        let current = Settings {
+            keys: [("foo", "ctrl+alt+f"), ("copy", "ctrl+alt+x")]
+                .into_iter()
+                .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+                .collect(),
+            ..Settings::default()
+        };
+        let (keymap, _) = Keymap::from_overrides(&current.keys);
+        let foo_only = [("foo".to_owned(), "ctrl+alt+f".to_owned())]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut state = State::new();
+        let reset = Message::Keys(settings_keys::Msg::Reset(crate::keymap::Action::Copy));
+        let Outcome::Apply(after_reset) = state.update(reset, &current, &keymap) else {
+            panic!("expected Apply");
+        };
+        assert_eq!(after_reset.keys, foo_only);
+        let mut state = State::new();
+        let reset_all = Message::Keys(settings_keys::Msg::ResetAll);
+        let Outcome::Apply(after_reset_all) = state.update(reset_all, &current, &keymap) else {
+            panic!("expected Apply");
+        };
+        assert_eq!(after_reset_all.keys, foo_only);
+        // The path of a captured chord (main.rs) applies the same change.
+        let without_foo = [("new_tab".to_owned(), "ctrl+alt+n".to_owned())]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let applied = Change::Keys(without_foo).applied_to(&current);
+        assert_eq!(
+            applied.keys.get("foo").map(String::as_str),
+            Some("ctrl+alt+f")
+        );
+        assert_eq!(
+            applied.keys.get("new_tab").map(String::as_str),
+            Some("ctrl+alt+n")
+        );
+        assert!(!applied.keys.contains_key("copy"));
     }
 
     #[test]
