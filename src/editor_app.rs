@@ -660,9 +660,13 @@ impl App {
     /// shell's line, the end of Esc's normal input. When the field becomes able to take the
     /// keys (or `focus` asks for it) in the focused pane, the task gives it the keyboard focus.
     pub(crate) fn editor_refresh(&mut self, pane: PaneId, focus: bool) -> Task<Message> {
-        // Never under something that has the keys (a palette, a dialog, a card).
-        let focused_pane =
-            self.focused().id == pane && self.open_field().is_none() && self.editor_free(&self.w);
+        // Never under something that has the keys (a palette, a dialog, a card), and never
+        // from a window in the background: a focus operation reaches the fields of every
+        // window (see `takes_text_focus`).
+        let focused_pane = self.focused().id == pane
+            && self.open_field().is_none()
+            && self.editor_free(&self.w)
+            && self.takes_text_focus();
         let Some(found) = self.any_pane_mut(pane) else {
             return Task::none();
         };
