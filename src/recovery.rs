@@ -202,6 +202,17 @@ mod tests {
     use crate::session_state::{Layout, TabOptions, TabSnap};
     use crate::test_dir::TempDir;
 
+    #[test]
+    fn the_formats_list_names_both_files() {
+        use crate::formats::{spec, Kind};
+        let run = spec(Kind::RunMarker);
+        assert_eq!(run.file, MARKER);
+        assert_eq!(HEADER, format!("{} {}", run.key, run.current));
+        let recovery = spec(Kind::Recovery);
+        assert_eq!(recovery.file, RECOVERY);
+        assert_eq!(recovery.current, crate::session_state::VERSION);
+    }
+
     fn marker(drawn: bool) -> Marker {
         Marker {
             pid: 4242,
