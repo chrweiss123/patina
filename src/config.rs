@@ -50,6 +50,10 @@ pub const MAX_OPACITY: u32 = 100;
 pub const MIN_HOSTS_PER_TAB: u32 = 1;
 pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
+/// How long an unused shared ssh connection stays open (`hosts.share_keep_seconds`,
+/// OpenSSH's `ControlPersist`): never forever.
+pub const MIN_SHARE_KEEP_SECONDS: u32 = 10;
+pub const MAX_SHARE_KEEP_SECONDS: u32 = 3600;
 pub const MIN_FINISHED_AFTER_SECS: u32 = 1;
 pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
 /// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).

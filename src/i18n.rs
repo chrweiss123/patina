@@ -55,6 +55,7 @@ mod de_rule_editor;
 mod de_rules;
 mod de_schemes;
 mod de_settings;
+mod de_sharing;
 mod de_snippets;
 mod de_tabs;
 mod de_terminal;
@@ -120,6 +121,7 @@ const TABLES: [&[(&str, &str)]; 54] = [
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
     de_compat::ENTRIES,
+    de_sharing::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,6 +562,7 @@ pub(crate) mod tests {
             include_str!("evidence_list.rs"),
             include_str!("recovery_app.rs"),
             include_str!("render_mode.rs"),
+            include_str!("sshmux.rs"),
         ] {
             assert_translated(source);
         }

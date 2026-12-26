@@ -142,6 +142,11 @@ mod shellint;
 mod snippet_card;
 mod snippet_scope;
 mod snippets;
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "used by the host panes from the next step on")
+)]
+mod sshmux;
 mod startup;
 #[cfg(test)]
 mod stress;
