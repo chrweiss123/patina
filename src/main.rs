@@ -91,6 +91,7 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
+mod persist_daemon;
 #[allow(
     dead_code,
     reason = "the session service and its window side use it (steps of persistent sessions)"
@@ -341,6 +342,10 @@ mod debug_panic {
 }
 
 fn main() -> iced::Result {
+    // The session service (persistent sessions): nothing else of the program runs.
+    if let Some(code) = persist_daemon::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     // The root step of a self-update (run by pkexec): nothing else of the program runs.
     if let Some(code) = updater::root_install_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);

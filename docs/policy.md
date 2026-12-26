@@ -101,3 +101,20 @@ enabled = true        # false: no evidence logs can be started (by hand or autom
   evidence logs off, never force them on.
 
 More in [Evidence log](evidence-log.md).
+
+## Persistent sessions
+
+```toml
+[sessions]
+persistent = true     # false: Patina never keeps shells running in the background
+```
+
+- With `persistent = false` the setting "Keep shells running in the
+  background" (Settings → General) is off and shows "Set by the system policy";
+  every shell ends with its window as usual. A session service that still runs
+  re-reads the policy at every connection, and ends itself and its shells when
+  the policy forbids them.
+- A value that is not understood counts as `false`. The policy can only forbid
+  kept shells, never force them on.
+
+More in [Persistent sessions](persistent-sessions.md).

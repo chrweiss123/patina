@@ -209,6 +209,10 @@ pub struct Policy {
     // Evidence logs
     /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
     pub recording: bool,
+    // Persistent sessions
+    /// `[sessions] persistent`: a background service may keep shells running while no window
+    /// is open (see `persist_daemon.rs`).
+    pub persistent_sessions: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -237,6 +241,13 @@ pub enum Locked {
     // Evidence logs
     /// Terminal: starting evidence logs automatically (no log may start).
     Recording,
+    // Persistent sessions
+    /// General: "Keep shells running in the background".
+    #[allow(
+        dead_code,
+        reason = "the settings row comes with the window side of persistent sessions"
+    )]
+    PersistentSessions,
 }
 
 impl Policy {
@@ -253,12 +264,13 @@ impl Policy {
             tunnels: TunnelRules::unrestricted(),
             editor_history: HistoryMode::File,
             recording: true,
+            persistent_sessions: true,
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs.
+    /// tunnels, no input history, no evidence logs, no kept shells.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -271,6 +283,7 @@ impl Policy {
             tunnels: TunnelRules::strictest(),
             editor_history: HistoryMode::Off,
             recording: false,
+            persistent_sessions: false,
         }
     }
 
@@ -322,6 +335,13 @@ impl Policy {
     /// Evidence logs may be started (`[recording] enabled`); existing ones stay readable.
     pub fn recording_allowed(&self) -> bool {
         self.recording
+    }
+
+    /// A background service may keep shells running while no window is open
+    /// (`[sessions] persistent`).
+    #[allow(dead_code, reason = "the window side of persistent sessions asks it")]
+    pub fn persistent_sessions_allowed(&self) -> bool {
+        self.persistent_sessions
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -424,6 +444,8 @@ impl Policy {
             Locked::EditorHistory => self.editor_history != HistoryMode::File,
             // Evidence logs
             Locked::Recording => !self.recording,
+            // Persistent sessions
+            Locked::PersistentSessions => !self.persistent_sessions,
         }
     }
 
@@ -492,6 +514,11 @@ impl Policy {
             HistoryMode::Off => tr("Off"),
         };
         rows.push((tr("Input history").to_owned(), history.to_owned()));
+        // Persistent sessions
+        rows.push((
+            tr("Persistent sessions").to_owned(),
+            allowed(self.persistent_sessions),
+        ));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -740,6 +767,8 @@ enum Table {
     InputEditor,
     // Evidence logs
     Recording,
+    // Persistent sessions
+    Sessions,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -847,6 +876,8 @@ impl Reader {
             (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
             // Evidence logs
             (Table::Recording, "enabled") => self.policy.recording = false,
+            // Persistent sessions
+            (Table::Sessions, "persistent") => self.policy.persistent_sessions = false,
             _ => return false,
         }
         true
@@ -943,6 +974,11 @@ impl Reader {
             // Evidence logs
             (Table::Recording, "enabled", Value::Bool(on)) => {
                 self.policy.recording = on;
+                true
+            }
+            // Persistent sessions
+            (Table::Sessions, "persistent", Value::Bool(on)) => {
+                self.policy.persistent_sessions = on;
                 true
             }
             _ => false,
@@ -1165,6 +1201,8 @@ pub fn parse(text: &str) -> Parsed {
                     "input_editor" => Table::InputEditor,
                     // Evidence logs
                     "recording" => Table::Recording,
+                    // Persistent sessions
+                    "sessions" => Table::Sessions,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1444,6 +1482,20 @@ pub fn init() {
     let _ = loaded();
 }
 
+/// Whether the policy allows kept shells as the file says now: the session service reads it at
+/// every connection, while [`current`] is the policy of the process start. Tests and fuzzing
+/// never read the system file ([`current`]).
+pub fn fresh_persistent_sessions_allowed() -> bool {
+    #[cfg(not(any(test, fuzzing)))]
+    {
+        load(&Source::system()).policy.persistent_sessions
+    }
+    #[cfg(any(test, fuzzing))]
+    {
+        current().persistent_sessions
+    }
+}
+
 /// The policy in effect (cheap: one pointer load after the start).
 pub fn current() -> &'static Policy {
     &loaded().policy
@@ -1687,6 +1739,7 @@ mod tests {
                 tunnels: TunnelRules::unrestricted(),
                 editor_history: HistoryMode::File,
                 recording: true,
+                persistent_sessions: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2921,5 +2974,36 @@ mod tests {
         let parsed = parse("[recording]\nforce = true\n");
         assert!(parsed.policy.recording_allowed());
         assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn persistent_sessions_can_be_forbidden_and_never_forced() {
+        assert!(Policy::unrestricted().persistent_sessions_allowed());
+        assert!(!Policy::strictest().persistent_sessions_allowed());
+        let policy = policy_of("[sessions]\npersistent = false\n");
+        assert!(!policy.persistent_sessions_allowed());
+        assert!(policy.locked(Locked::PersistentSessions));
+        assert!(policy
+            .summary()
+            .contains(&("Persistent sessions".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[sessions]\npersistent = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(!policy.locked(Locked::PersistentSessions));
+        // An invalid value takes them away.
+        let parsed = parse("[sessions]\npersistent = 1\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.persistent_sessions_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "persistent".to_owned(),
+            }]
+        );
+        // The service asks the policy of this thread in tests.
+        set_policy_for_test(policy_of("[sessions]\npersistent = false\n"));
+        assert!(!fresh_persistent_sessions_allowed());
+        set_policy_for_test(Policy::unrestricted());
+        assert!(fresh_persistent_sessions_allowed());
     }
 }

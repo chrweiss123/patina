@@ -77,6 +77,13 @@ history = "file"
 # where they are, and users can still read them.
 enabled = true
 
+# ---- Persistent sessions (Patina 2.0) ----
+[sessions]
+# false: Patina never keeps shells running in a background service when its window closes
+# (Settings → General → "Keep shells running in the background" stays off). A service that
+# already runs ends itself and its shells at the next connection.
+persistent = true
+
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
 #   key   the plugin's signing key: the line Patina shows under Settings → Plugins
