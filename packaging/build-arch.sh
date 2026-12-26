@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds patina-<package version>-1-x86_64.pkg.tar.zst with makepkg (Arch Linux, CachyOS). The
-# package version is <version>, a release candidate X.Y.Z-rc.N becomes X.Y.Zrc.N
+# package version is <version>, a pre-release X.Y.Z-rc.N (also alpha, beta) becomes X.Y.Zrc.N
 # (packaging/pkg-version.sh).
 # Runs as a normal user (makepkg refuses root); needs makepkg and fakeroot (base-devel).
 #
