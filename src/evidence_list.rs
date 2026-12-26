@@ -810,7 +810,9 @@ fn part_switch<'a>(on: bool, label: &Marked, index: usize) -> Element<'a, Msg> {
     let toggle = Msg::Part(index, !on);
     let label =
         rich_text::<(), Msg, iced::Theme, iced::Renderer>(marked_spans(label, t.text_secondary))
-            .size(dim::font_ui());
+            .size(dim::font_ui())
+            // A long token without spaces (the original, while it is shown) breaks too.
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
     focus::control(
         row![
             overlay::switch_bare(on, move |on| Msg::Part(index, on)),
@@ -1032,13 +1034,16 @@ fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
                     t.copper_text,
                 ));
             }
-            if view.original_shown().is_some() {
-                status = status.push(overlay::hint_colored(
+            // In place of the last line (one line too), so nothing moves under the pointer
+            // that holds "Show original briefly".
+            status = status.push(if view.original_shown().is_some() {
+                overlay::hint_colored(
                     tr("The original is shown; the export stays redacted."),
                     t.copper_text,
-                ));
-            }
-            status = status.push(overlay::hint(tr("The original log stays unchanged.")));
+                )
+            } else {
+                overlay::hint(tr("The original log stays unchanged."))
+            });
             let mut foot = row![status.width(Length::Fill)]
                 .spacing(dim::space_m())
                 .align_y(iced::Alignment::Start);
