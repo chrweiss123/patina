@@ -45,6 +45,7 @@ for writing plugins.
 - [Font](fonts.md)
 - [Images](images.md): kitty graphics, Sixel
 - [Performance meter](performance-meter.md)
+- [Compatibility](compatibility.md): TERM, tested programs, deliberate deviations
 - [Extras](extras.md)
 
 ## Plugins

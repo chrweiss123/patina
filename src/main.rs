@@ -26,6 +26,8 @@ mod compare;
 mod compare_app;
 mod compare_card;
 mod config;
+#[cfg(test)]
+mod conformance;
 mod connection;
 mod copyfmt;
 mod crashlog;
