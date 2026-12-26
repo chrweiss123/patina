@@ -337,7 +337,8 @@ fn remove_entry(path: &Path) -> io::Result<()> {
     }
 }
 
-/// [`commit_with`] without network servers or channels to read.
+/// [`commit_with`] without network servers or channels to read, and nothing to do before the
+/// swap.
 #[cfg(test)]
 pub fn commit(
     review: &Review,
@@ -352,11 +353,16 @@ pub fn commit(
         &BTreeSet::new(),
         data_dir,
         now,
+        || Ok(()),
     )
 }
 
 /// Installs the reviewed plugin with the `granted` rights, the approved servers `hosts` and the
-/// approved channels `reads` (enabled), replacing an installed version, and remembers its key.
+/// approved channels `reads`, replacing an installed version, and remembers its key. A fresh
+/// install is switched on; an update or a replacement keeps the installed version's switch (a
+/// plugin the user switched off stays off). `before_swap` runs once everything else succeeded,
+/// right before the new files go in place: when it fails, nothing is installed (it removes
+/// what the old version must not hand on, so a failed install never loses it).
 /// The caller has asked the user about a changed key or a missing signature before.
 pub fn commit_with(
     review: &Review,
@@ -365,6 +371,7 @@ pub fn commit_with(
     reads: &BTreeSet<String>,
     data_dir: &Path,
     now: u64,
+    before_swap: impl FnOnce() -> Result<(), String>,
 ) -> Result<Installed, String> {
     let io_error = |error: io::Error| error.to_string();
     let name = review.manifest.name.as_str();
@@ -384,8 +391,12 @@ pub fn commit_with(
             ));
         }
     }
+    // The switch of the version installed now (`None`: none, or it cannot be read).
+    let enabled = read_installed(&target, name)
+        .ok()
+        .is_none_or(|installed| installed.grants.enabled);
     let mut grants = Grants {
-        enabled: true,
+        enabled,
         rights: granted.clone(),
         hosts: hosts.clone(),
         reads: reads.clone(),
@@ -430,6 +441,7 @@ pub fn commit_with(
                 keys_before = read.ok();
             }
         }
+        before_swap().map_err(io::Error::other)?;
         swap(&plugins, name, &tmp)
     })();
     if let Err(error) = written {
@@ -882,6 +894,7 @@ mod tests {
             &BTreeSet::new(),
             &data,
             1,
+            || Ok(()),
         )
         .unwrap();
         assert!(installed.has(Right::Network));
@@ -965,6 +978,59 @@ mod tests {
             (archive::WASM_SIG, v1.wasm_sig.as_bytes()),
         ]);
         assert!(inspect_bytes(&combined, Path::new("/x"), &data).is_err());
+    }
+
+    #[test]
+    fn an_update_keeps_a_plugin_the_user_switched_off_off() {
+        let data = TempDir::missing("patina");
+        let v2 = fixtures::signature_a2();
+        let update = archive::write(&[
+            (archive::MANIFEST, fixtures::MANIFEST_V2.as_bytes()),
+            (archive::WASM, fixtures::WASM_V2),
+            (archive::PUBLIC_KEY, v2.public_key.as_bytes()),
+            (archive::MANIFEST_SIG, v2.manifest_sig.as_bytes()),
+            (archive::WASM_SIG, v2.wasm_sig.as_bytes()),
+        ]);
+        // A fresh install is on.
+        let mut installed = install(
+            &data,
+            &fixtures::signed(&fixtures::signature_a()),
+            &[Right::Hosts],
+        )
+        .unwrap();
+        assert!(installed.grants.enabled);
+        // Switched off, it stays off through an update with the same key ...
+        installed.grants.enabled = false;
+        save_grants(&installed).unwrap();
+        let updated = install(&data, &update, &[Right::Hosts]).unwrap();
+        assert_eq!(updated.manifest.version, "1.0.1");
+        assert!(!updated.grants.enabled);
+        assert!(!list(&data).0[0].grants.enabled, "as saved");
+        // ... and through a replacement with another key that came with an import.
+        let mut review = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_b()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        review.origin = Origin::Import;
+        assert!(
+            !commit(&review, &BTreeSet::new(), &data, 3)
+                .unwrap()
+                .grants
+                .enabled
+        );
+        // Switched on again, an update keeps it on.
+        let mut on = list(&data).0.remove(0);
+        on.grants.enabled = true;
+        save_grants(&on).unwrap();
+        assert!(install(&data, &update, &[]).unwrap().grants.enabled);
+        // Removed and installed again: a fresh install, on.
+        let mut off = list(&data).0.remove(0);
+        off.grants.enabled = false;
+        save_grants(&off).unwrap();
+        remove(&data, "demo").unwrap();
+        assert!(install(&data, &update, &[]).unwrap().grants.enabled);
     }
 
     #[test]

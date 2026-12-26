@@ -2983,9 +2983,12 @@ fn checked_values(manifest: &plugin::manifest::Manifest, values: Values) -> Opti
     Some(checked)
 }
 
-/// The background half of `plugin_install`. With `forget`, those keyring slots are emptied
-/// first (a keyring that is not there holds no token); if that fails, nothing is installed. With
-/// `values`, that values file of the settings fields is removed before the install.
+/// The background half of `plugin_install`. With `forget`, those keyring slots are emptied (a
+/// keyring that is not there holds no token); if that fails, nothing is installed. With
+/// `values`, that values file of the settings fields is removed. Both happen once the new
+/// version is ready to go in place, right before it does: an install that fails before that
+/// (a full disk, a key store that cannot be rewritten) leaves the installed version its tokens
+/// and settings, and the new version never starts with them.
 fn install_plugin(
     review: &Review,
     granted: &BTreeSet<Right>,
@@ -2996,40 +2999,51 @@ fn install_plugin(
     values: Option<&Path>,
 ) -> Result<String, String> {
     let name = &review.manifest.name;
-    let deleted = forget.map(|(store, slots)| {
-        slots
-            .iter()
-            .map(|slot| store.delete(slot))
-            .find(|result| !matches!(result, Ok(()) | Err(SecretError::Unavailable)))
-            .unwrap_or(Ok(()))
-    });
-    match deleted {
-        None | Some(Ok(()) | Err(SecretError::Unavailable)) => {}
-        Some(Err(error)) => {
-            log::warn!(
-                "plugins: {name} not installed: its old token could not be removed: {}",
-                error.message()
-            );
-            return Err(fill(
-                tr("Not installed: the token saved for this plugin could not be removed from the system keyring: {error}"),
-                &[("error", &error.message())],
-            ));
+    let before_swap = || {
+        let deleted = forget.map(|(store, slots)| {
+            slots
+                .iter()
+                .map(|slot| store.delete(slot))
+                .find(|result| !matches!(result, Ok(()) | Err(SecretError::Unavailable)))
+                .unwrap_or(Ok(()))
+        });
+        match deleted {
+            None | Some(Ok(()) | Err(SecretError::Unavailable)) => {}
+            Some(Err(error)) => {
+                log::warn!(
+                    "plugins: {name} not installed: its old token could not be removed: {}",
+                    error.message()
+                );
+                return Err(fill(
+                    tr("Not installed: the token saved for this plugin could not be removed from the system keyring: {error}"),
+                    &[("error", &error.message())],
+                ));
+            }
         }
-    }
-    if let Some(path) = values {
-        if let Err(error) = fields::delete(path) {
-            log::warn!(
-                "plugins: {name} not installed: its old settings file {} could not be removed: {error}",
-                path.display()
-            );
-            return Err(fill(
-                tr("Plugin “{plugin}”: {error}"),
-                &[("plugin", name), ("error", &error.to_string())],
-            ));
+        if let Some(path) = values {
+            if let Err(error) = fields::delete(path) {
+                log::warn!(
+                    "plugins: {name} not installed: its old settings file {} could not be removed: {error}",
+                    path.display()
+                );
+                return Err(fill(
+                    tr("Plugin “{plugin}”: {error}"),
+                    &[("plugin", name), ("error", &error.to_string())],
+                ));
+            }
         }
-    }
-    install::commit_with(review, granted, hosts, reads, dir, crate::clock::now_secs())
-        .map(|installed| installed.name().to_owned())
+        Ok(())
+    };
+    install::commit_with(
+        review,
+        granted,
+        hosts,
+        reads,
+        dir,
+        crate::clock::now_secs(),
+        before_swap,
+    )
+    .map(|installed| installed.name().to_owned())
 }
 
 /// Removes the files of plugin `name`, then the tokens in keyring slots `slots` and the values
@@ -5453,6 +5467,73 @@ mod tests {
         // Without a keyring there is no token to remove.
         assert_eq!(run(Some(&MemoryStore::missing())), Ok("net".to_owned()));
         assert_eq!(installed(), 1);
+    }
+
+    #[test]
+    fn an_install_that_fails_keeps_the_installed_versions_token_and_settings() {
+        use super::install_plugin;
+        use crate::plugin::install;
+        use crate::plugin::secret::{MemoryStore, SecretStore, Token};
+        use crate::plugin::trust::Trust;
+        use std::collections::BTreeSet;
+        let dir = crate::test_dir::TempDir::new();
+        let home = crate::test_dir::TempDir::new();
+        // A file signed with another key than the installed version's (the user trusted it):
+        // the token and the saved settings do not stay.
+        let file = fixtures::unsigned(&format!("{NET}{TOKEN}"), &fixtures::echo_wasm());
+        let review = install::Review {
+            trust: Trust::Changed {
+                old: fixtures::KEY_A.into(),
+                new: fixtures::KEY_B.into(),
+            },
+            ..install::inspect_bytes(
+                &file,
+                std::path::Path::new("/x/net.patina-plugin"),
+                dir.path(),
+            )
+            .unwrap()
+        };
+        let store = MemoryStore::default();
+        store
+            .set(
+                "net",
+                fixtures::KEY_A,
+                "label",
+                &Token::new("tok3n").unwrap(),
+            )
+            .unwrap();
+        let values = home.path().join("net.toml");
+        std::fs::write(&values, "min-count = 3\n").unwrap();
+        // The new key cannot be remembered: the key store is from a newer Patina and an
+        // earlier backup is in the way, so the install fails after the files were staged.
+        let keys = crate::plugin::keys_path(dir.path());
+        std::fs::write(&keys, "version = \"x\"\n[[key]]\n").unwrap();
+        let backup = crate::config::backup_path(&keys);
+        std::fs::write(&backup, "earlier\n").unwrap();
+        let granted = BTreeSet::from([Right::Status]);
+        let none = BTreeSet::new();
+        let slots = ["net".to_owned()];
+        let run = || {
+            let forget: Option<(&dyn SecretStore, &[String])> = Some((&store, &slots[..]));
+            install_plugin(
+                &review,
+                &granted,
+                &none,
+                &none,
+                dir.path(),
+                forget,
+                Some(&values),
+            )
+        };
+        assert!(run().is_err());
+        assert!(install::list(dir.path()).0.is_empty(), "nothing installed");
+        assert_eq!(store.kept("net").len(), 1, "the token stays");
+        assert!(values.exists(), "the settings stay");
+        // Once the backup is moved away the install goes ahead, and both go with it.
+        std::fs::remove_file(&backup).unwrap();
+        assert_eq!(run(), Ok("net".to_owned()));
+        assert!(store.kept("net").is_empty());
+        assert!(!values.exists());
     }
 
     #[test]
