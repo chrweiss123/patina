@@ -1320,15 +1320,15 @@ fn live_hosts<'a>(state: &'a State) -> Element<'a, Message> {
     section(Some(tr("Live hosts")), rows)
 }
 
+/// A section that cannot be used: its heading and why.
+fn unavailable<'a>(title: Option<&str>, reason: &str) -> Element<'a, Message> {
+    section(title, vec![muted(reason.to_owned())])
+}
+
 fn history_section<'a>(state: &'a State) -> Element<'a, Message> {
     let title = Some(tr("History"));
     if state.history_path.is_none() {
-        return section(
-            title,
-            vec![muted(
-                tr("Not available: no folder for the history.").to_owned(),
-            )],
-        );
+        return unavailable(title, tr("Not available: no folder for the history."));
     }
     let hint = match &state.history_count {
         Ok(count) => count_text(*count, "1 entry", "{count} entries"),
@@ -1370,12 +1370,7 @@ fn history_section<'a>(state: &'a State) -> Element<'a, Message> {
 fn lists_section<'a>(state: &'a State) -> Element<'a, Message> {
     let title = Some(tr("Host lists"));
     if state.lists_path.is_none() {
-        return section(
-            title,
-            vec![muted(
-                tr("Not available: no folder for the host lists.").to_owned(),
-            )],
-        );
+        return unavailable(title, tr("Not available: no folder for the host lists."));
     }
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
     if let Some(err) = &state.lists_error {
@@ -1621,12 +1616,7 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
 fn notes_section<'a>(state: &'a State) -> Element<'a, Message> {
     let title = Some(tr("Host notes"));
     if state.lists_path.is_none() {
-        return section(
-            title,
-            vec![muted(
-                tr("Not available: no folder for the host lists.").to_owned(),
-            )],
-        );
+        return unavailable(title, tr("Not available: no folder for the host lists."));
     }
     let mut rows: Vec<Element<'a, Message>> = vec![
         muted(
