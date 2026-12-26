@@ -113,8 +113,8 @@ persistent = true     # false: Patina never keeps shells running in the backgrou
 - With `persistent = false` the setting "Keep shells running in the
   background" (Settings → General) is off and shows "Set by the system policy";
   every shell ends with its window as usual. A session service that still runs
-  re-reads the policy at every connection, and ends itself and its shells when
-  the policy forbids them.
+  re-reads the policy at every connection and every few seconds, and ends
+  itself and its shells when the policy forbids them.
 - A value that is not understood counts as `false`. The policy can only forbid
   kept shells, never force them on.
 

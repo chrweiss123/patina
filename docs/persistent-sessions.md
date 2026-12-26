@@ -59,9 +59,11 @@ Output is wrapped again at the window's current width.
 The kept shells end when:
 
 - you choose **End all**, or close their tab, pane or window;
-- you log out (the service ends with your login session);
+- you log out (the service ends with your login, also when lingering
+  (`loginctl enable-linger`) keeps your other user services running);
 - your runtime folder (`$XDG_RUNTIME_DIR`) goes away;
-- the administrator forbids the feature.
+- the administrator forbids the feature (within a few seconds, also while
+  Patina is closed).
 
 The service also ends by itself when no shells are left and no Patina is
 connected.

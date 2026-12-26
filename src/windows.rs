@@ -666,6 +666,10 @@ impl App {
             .max_by_key(|(_, win)| (!win.hidden(), win.serial))
             .map(|(index, _)| index)
         else {
+            // Its last tab closed: its held shells end with it, as with any closed tab (the
+            // panes are not dropped at the end, see `quit`).
+            self.persist.answer = None;
+            self.persist_release_all();
             self.stop_all_tunnels();
             self.tmux_kill_all();
             self.view_env.pending.delete_all();
