@@ -2222,6 +2222,19 @@ impl Reader<'_> {
         }
         self.left_out(name, unusable);
         self.cut_list(name, &mut patterns, MAX_REDACT_PATTERNS);
+        // Patterns the redaction cannot compile (look-around, backreferences) are kept, as
+        // the Settings editor keeps them, and skipped by the redaction: said here too, since
+        // an import or a hand edit never shows the editor's report.
+        let skipped = patterns
+            .iter()
+            .filter(|item| crate::rules::pattern::compile(item, true, false).is_err())
+            .count();
+        if skipped > 0 {
+            self.notice(fill(
+                tr("Setting '{name}': own patterns that cannot be used are skipped ({count}); see Settings → Terminal → Evidence log."),
+                &[("name", name), ("count", &skipped.to_string())],
+            ));
+        }
         patterns
     }
 
@@ -4659,6 +4672,26 @@ mod tests {
         );
         assert_eq!(report.settings.recording.redact, [Category::Secret]);
         assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
+    }
+
+    #[test]
+    fn own_redaction_patterns_that_do_not_compile_are_kept_with_a_notice() {
+        // A backreference (TOML literal string) and an open group.
+        let report = parse("[recording]\nredact_patterns = ['(a)\\1', \"ok\", \"(\"]\n");
+        assert_eq!(
+            report.settings.recording.redact_patterns,
+            ["(a)\\1", "ok", "("]
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(
+            report.notices[0].contains("recording.redact_patterns")
+                && report.notices[0].contains("(2)"),
+            "{:?}",
+            report.notices
+        );
+        // Usable patterns only: no notice.
+        let report = parse("[recording]\nredact_patterns = [\"ticket-[0-9]+\"]\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
     }
 
     #[test]
