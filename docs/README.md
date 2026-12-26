@@ -1,43 +1,52 @@
 # Patina documentation
 
-One topic per page. The [README](../README.md) gives the overview; the
+The handbook of Patina, the terminal for Linux with split panes: one topic per
+page. Read it online at <https://chrweiss123.github.io/patina/docs/>, here on
+GitHub, or offline in `/usr/share/doc/patina/docs/` once a package is
+installed. The [README](https://github.com/chrweiss123/patina#readme) gives the
+overview; the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/) is
 for writing plugins.
 
 ## Getting started
 
 - [Installation](install.md): packages, repositories, signatures, the command line
+- [First steps](getting-started.md): the first start, the most important keys, where your files are
 - [Updates](updates.md): the update check and "What's new"
-- [Building](building.md): from source, tests
 
-## Using Patina
+## Panes, tabs and windows
 
-- [Keyboard shortcuts](shortcuts.md), search
-- [Mouse](mouse.md): selection, panes, tabs, links
-- [Keyboard operation](keyboard-operation.md), accessibility
+- [Panes and tabs](panes-and-tabs.md): split, focus, resize, maximise, move, name, close
 - [Windows](windows.md), the dropdown window
 - [Saved layouts](layouts.md)
 - [Session](session.md)
-- [Command palette](command-palette.md)
-- [Profiles](profiles.md)
-- [Snippets](snippets.md)
-- [Evidence log](evidence-log.md): commands and output with UTC times, search, export with redaction
-- [Bookmarks and the scrollback](recording.md#bookmarks-and-the-scrollback) (and what became of "Record output")
+- [Mouse](mouse.md): selection, panes, tabs, links
+
+## SSH and hosts
+
+- [Hosts](hosts.md): quick picker, host lists, host notes
+- [user@host in the prompt](user-host.md)
+- [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
+- [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
+
+## Broadcast
+
+- [Groups and broadcast](broadcast.md): choosing panes, saved selections, comparing outputs
 
 ## Commands and the shell
 
 - [Command blocks](command-blocks.md), shell integration
 - [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
-- [user@host in the prompt](user-host.md)
 - [Rules](rules.md)
+- [Command palette](command-palette.md)
+- [Snippets](snippets.md)
+- [Profiles](profiles.md)
 
-## Hosts and broadcast
+## Logs
 
-- [Hosts](hosts.md): quick picker, host lists, host notes
-- [Groups and broadcast](broadcast.md): choosing panes, saved selections, comparing outputs
-- [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
-- [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
+- [Evidence log](evidence-log.md): commands and output with UTC times, search, export with redaction
+- [Bookmarks and the scrollback](recording.md#bookmarks-and-the-scrollback) (and what became of "Record output")
 
 ## Look and feel
 
@@ -51,16 +60,26 @@ for writing plugins.
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
 
-## Settings and administration
+## For administrators
+
+- [System policy](policy.md): what an administrator can limit for every user of a machine
+
+## Settings and files
 
 - [Settings](settings.md), languages
 - [Configuration file](configuration.md)
 - [Files and formats](formats.md): where Patina keeps its files, format versions, backups, what is stable
 - [Export and import](export-import.md)
-- [System policy (administrators)](policy.md)
 
-## Security and help
+## Reference
 
-- [Security](security.md): what Patina does to keep you safe; see also [SECURITY.md](../SECURITY.md)
+- [Keyboard shortcuts](shortcuts.md), search
+- [Keyboard operation](keyboard-operation.md), accessibility
+- [Security](security.md): what Patina does to keep you safe; see also [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md)
+- [Building](building.md): from source, tests
+
+## Help
+
+- [FAQ](faq.md): short answers to common questions
 - [Troubleshooting](troubleshooting.md), crash reports and the log
 - [Known limits](known-limits.md)

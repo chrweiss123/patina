@@ -1,0 +1,79 @@
+# Summary
+
+[Introduction](README.md)
+
+# Getting started
+
+- [Installation](install.md)
+- [First steps](getting-started.md)
+- [Updates](updates.md)
+
+# Panes, tabs and windows
+
+- [Panes and tabs](panes-and-tabs.md)
+- [Windows](windows.md)
+- [Saved layouts](layouts.md)
+- [Session](session.md)
+- [Mouse](mouse.md)
+
+# SSH and hosts
+
+- [Hosts](hosts.md)
+- [user@host in the prompt](user-host.md)
+- [Live hosts](live-hosts.md)
+- [SSH tunnels](tunnels.md)
+
+# Broadcast
+
+- [Groups and broadcast](broadcast.md)
+
+# Commands and the shell
+
+- [Command blocks](command-blocks.md)
+- [Input editor](input-editor.md)
+- [Notifications](notifications.md)
+- [Rules](rules.md)
+- [Command palette](command-palette.md)
+- [Snippets](snippets.md)
+- [Profiles](profiles.md)
+
+# Logs
+
+- [Evidence log](evidence-log.md)
+- [Bookmarks and the scrollback](recording.md)
+
+# Look and feel
+
+- [Colour schemes](colour-schemes.md)
+- [Font](fonts.md)
+- [Images](images.md)
+- [Performance meter](performance-meter.md)
+- [Extras](extras.md)
+
+# Plugins
+
+- [Plugins](plugins.md)
+
+# For administrators
+
+- [System policy](policy.md)
+
+# Settings and files
+
+- [Settings](settings.md)
+- [Configuration file](configuration.md)
+- [Files and formats](formats.md)
+- [Export and import](export-import.md)
+
+# Reference
+
+- [Keyboard shortcuts](shortcuts.md)
+- [Keyboard operation](keyboard-operation.md)
+- [Security](security.md)
+- [Building from source](building.md)
+
+# Help
+
+- [FAQ](faq.md)
+- [Troubleshooting](troubleshooting.md)
+- [Known limits](known-limits.md)
