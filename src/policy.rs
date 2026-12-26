@@ -209,6 +209,9 @@ pub struct Policy {
     // Evidence logs
     /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
     pub recording: bool,
+    // Shared ssh connections
+    /// `[ssh] connection_sharing`: Patina may add its ControlMaster options to host panes.
+    pub connection_sharing: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -253,12 +256,13 @@ impl Policy {
             tunnels: TunnelRules::unrestricted(),
             editor_history: HistoryMode::File,
             recording: true,
+            connection_sharing: true,
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs.
+    /// tunnels, no input history, no evidence logs, no shared ssh connections.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -271,6 +275,7 @@ impl Policy {
             tunnels: TunnelRules::strictest(),
             editor_history: HistoryMode::Off,
             recording: false,
+            connection_sharing: false,
         }
     }
 
@@ -492,6 +497,11 @@ impl Policy {
             HistoryMode::Off => tr("Off"),
         };
         rows.push((tr("Input history").to_owned(), history.to_owned()));
+        // Shared ssh connections
+        rows.push((
+            tr("Shared ssh connections").to_owned(),
+            allowed(self.connection_sharing),
+        ));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -740,6 +750,8 @@ enum Table {
     InputEditor,
     // Evidence logs
     Recording,
+    // Shared ssh connections
+    Ssh,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -847,6 +859,8 @@ impl Reader {
             (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
             // Evidence logs
             (Table::Recording, "enabled") => self.policy.recording = false,
+            // Shared ssh connections
+            (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
             _ => return false,
         }
         true
@@ -943,6 +957,11 @@ impl Reader {
             // Evidence logs
             (Table::Recording, "enabled", Value::Bool(on)) => {
                 self.policy.recording = on;
+                true
+            }
+            // Shared ssh connections
+            (Table::Ssh, "connection_sharing", Value::Bool(on)) => {
+                self.policy.connection_sharing = on;
                 true
             }
             _ => false,
@@ -1165,6 +1184,8 @@ pub fn parse(text: &str) -> Parsed {
                     "input_editor" => Table::InputEditor,
                     // Evidence logs
                     "recording" => Table::Recording,
+                    // Shared ssh connections
+                    "ssh" => Table::Ssh,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1687,6 +1708,7 @@ mod tests {
                 tunnels: TunnelRules::unrestricted(),
                 editor_history: HistoryMode::File,
                 recording: true,
+                connection_sharing: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2920,6 +2942,45 @@ mod tests {
         // An unknown key in the table is reported and changes nothing.
         let parsed = parse("[recording]\nforce = true\n");
         assert!(parsed.policy.recording_allowed());
+        assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn shared_ssh_connections_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().connection_sharing);
+        assert!(!Policy::strictest().connection_sharing);
+        let policy = policy_of("[ssh]\nconnection_sharing = false\n");
+        assert!(!policy.connection_sharing);
+        assert_eq!(
+            policy,
+            Policy {
+                connection_sharing: false,
+                ..Policy::unrestricted()
+            }
+        );
+        assert!(policy.summary().contains(&(
+            "Shared ssh connections".to_owned(),
+            "Not allowed".to_owned()
+        )));
+        let policy = policy_of("[ssh]\nconnection_sharing = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(Policy::unrestricted()
+            .summary()
+            .contains(&("Shared ssh connections".to_owned(), "Allowed".to_owned())));
+        // An invalid value takes it away.
+        let parsed = parse("[ssh]\nconnection_sharing = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.connection_sharing);
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "connection_sharing".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[ssh]\ncontrol_persist = 60\n");
+        assert!(parsed.policy.connection_sharing);
         assert_eq!(parsed.problems.len(), 1);
     }
 }

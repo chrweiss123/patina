@@ -3,6 +3,8 @@
 //! text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    // Policy
+    ("Shared ssh connections", "Geteilte ssh-Verbindungen"),
     // Control commands
     (
         "Only ssh connections can be shared.",
