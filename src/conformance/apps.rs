@@ -475,7 +475,13 @@ fn nano_checks(conf: &mut Conf, checks: &mut Checks) -> Result<(), String> {
     let file = conf.h.file("sample.txt", text.as_bytes());
     let started = conf.start_program(
         &format!("nano --ignorercfiles -m '{}'", file.display()),
-        |conf| conf.row(0).contains("GNU nano") && conf.row(1).contains("line 01"),
+        |conf| {
+            // nano leaves "GNU nano <version>" out of its title bar when the path does not fit
+            // beside it, and the temporary folder's name grows with the process id.
+            let title = conf.row(0);
+            (title.contains("GNU nano") || title.contains("sample.txt"))
+                && conf.row(1).contains("line 01")
+        },
     );
     if !checks.passed("nano/display", started) {
         return Ok(());
