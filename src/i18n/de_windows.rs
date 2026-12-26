@@ -21,7 +21,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "Save all windows as layout…",
-        "Alle Fenster als Layout speichern…",
+        "Alle Fenster als Layout speichern …",
     ),
     ("Windows", "Fenster"),
     (

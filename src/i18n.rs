@@ -381,6 +381,21 @@ pub(crate) mod tests {
         assert_eq!(count_text(3, "1 host", "{count} hosts"), "3 Hosts");
     }
 
+    #[test]
+    fn german_texts_put_a_space_before_an_ellipsis() {
+        // "Hostliste öffnen …" like the rest of the catalogs; `{{…}}` is a placeholder.
+        for (english, german) in TABLES.iter().flat_map(|table| table.iter()) {
+            let german: &str = german;
+            for (at, _) in german.match_indices('…') {
+                let before = german[..at].chars().next_back();
+                assert!(
+                    matches!(before, None | Some(' ' | '{')),
+                    "{english} → {german}"
+                );
+            }
+        }
+    }
+
     pub(crate) fn has_german(text: &str) -> bool {
         TABLES
             .iter()

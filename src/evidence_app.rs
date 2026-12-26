@@ -917,6 +917,8 @@ impl App {
         let count = rendered.redacted();
         self.show_toast(if count == 0 {
             tr("Copied as evidence.").to_owned()
+        } else if count == 1 {
+            tr("Copied as evidence (1 place redacted).").to_owned()
         } else {
             fill(
                 tr("Copied as evidence ({count} places redacted)."),

@@ -3,7 +3,7 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     // Menu, palette, shortcut
-    ("Snippets…", "Snippets…"),
+    ("Snippets…", "Snippets …"),
     ("Snippet", "Snippet"),
     ("Snippets", "Snippets"),
     // Names and texts
