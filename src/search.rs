@@ -19,7 +19,7 @@ use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Term, TermMode};
-use alacritty_terminal::vte::ansi::Rgb;
+use alacritty_terminal::vte::ansi::{Color, Rgb};
 
 use crate::colors;
 use crate::fonts;
@@ -106,10 +106,36 @@ impl LineCell {
     }
 }
 
-/// Appends the cells of a grid row; empty cells become spaces, and so do hidden ones
-/// (SGR 8) and those an image covers: what is not shown is not found by the search, not part of a URL and not
-/// part of a link's text. Spacers of wide characters are skipped, also the one at the
-/// end of a row whose wide character moved to the next row.
+/// How far apart two true colours may be in each channel and still look the same.
+const SAME_COLOUR_CHANNEL: u8 = 4;
+
+/// Whether the cell's character does not show: hidden (SGR 8), or drawn in the colour of its
+/// own background (the same colour value, or two true colours that differ by at most
+/// [`SAME_COLOUR_CHANNEL`] in each channel). A dim cell is drawn in a darker colour that may
+/// show, so it counts as shown. Colours that only resolve to the same through the palette
+/// (`ESC[30m` on a true black) are not looked at.
+pub(crate) fn not_shown(cell: &Cell) -> bool {
+    if cell.flags.contains(Flags::HIDDEN) {
+        return true;
+    }
+    if cell.flags.contains(Flags::DIM) {
+        return false;
+    }
+    match (cell.fg, cell.bg) {
+        (Color::Spec(fg), Color::Spec(bg)) => {
+            fg.r.abs_diff(bg.r) <= SAME_COLOUR_CHANNEL
+                && fg.g.abs_diff(bg.g) <= SAME_COLOUR_CHANNEL
+                && fg.b.abs_diff(bg.b) <= SAME_COLOUR_CHANNEL
+        }
+        (fg, bg) => fg == bg,
+    }
+}
+
+/// Appends the cells of a grid row; empty cells become spaces, and so do those that do not
+/// show ([`not_shown`]: SGR 8, or in the background colour) and those an image covers: what is
+/// not shown is not found by the search, not part of a URL and not part of a link's text.
+/// Spacers of wide characters are skipped, also the one at the end of a row whose wide
+/// character moved to the next row.
 fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
     let row = &grid[Line(line)];
     for col in 0..grid.columns() {
@@ -120,7 +146,7 @@ fn push_row_cells(grid: &Grid<Cell>, line: i32, out: &mut Vec<LineCell>) {
         {
             continue;
         }
-        let c = if cell.c == '\0' || cell.flags.contains(Flags::HIDDEN) || under_image(cell) {
+        let c = if cell.c == '\0' || not_shown(cell) || under_image(cell) {
             ' '
         } else {
             cell.c
@@ -1280,6 +1306,16 @@ pub(crate) mod tests {
         );
         let (exact, _) = find_all(&term, "Hello", true);
         assert_eq!(exact, vec![one_row(0, 0, 4)]);
+    }
+
+    #[test]
+    fn text_that_does_not_show_is_not_found() {
+        let term = term_with(
+            5,
+            40,
+            "a \x1b[8mneedle\x1b[0m b \x1b[34;44mneedle\x1b[0m c needle\r\n",
+        );
+        assert_eq!(find_all(&term, "needle", false).0, vec![one_row(0, 20, 25)]);
     }
 
     #[test]
