@@ -19,6 +19,11 @@
 //! arguments may be quoted with `"` or `'`, `#` starts a comment (at the start of
 //! a line or of an argument). An included file starts outside of any block; the
 //! block of the including file continues after the `Include` line.
+//!
+//! Separately, [`sharing`] tells whether the configuration sets up connection sharing itself
+//! (`ControlMaster`, `ControlPath`, `ControlPersist`): Patina then adds no options of its own
+//! (see `sshmux.rs`). That scan follows every `Include`, also inside `Match` blocks, and
+//! treats anything it cannot read for sure as "maybe".
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -383,6 +388,183 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     pattern[p..].iter().all(|&c| c == '*')
 }
 
+// ---------------------------------------------------------------------------
+// Connection sharing set up by the configuration itself
+
+/// A configuration file ssh reads, and the folder its relative `Include`s resolve against
+/// (`~/.ssh` for the user's file, `/etc/ssh` for the system's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    pub file: PathBuf,
+    pub base: PathBuf,
+}
+
+/// Whether the ssh configuration sets up connection sharing itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sharing {
+    /// No `ControlMaster`, `ControlPath` or `ControlPersist` line in any file ssh reads.
+    Unset,
+    /// At least one such line (in any block, `Match` included, whatever its value).
+    Set,
+    /// Not every file could be read for sure: an unreadable, non-UTF-8 or too large file, an
+    /// `Include` with `%` tokens, `$` variables or `~user`, a line that cannot be split, or
+    /// more files or nesting than the limits. Treated like `Set`.
+    Unknown,
+}
+
+/// The keywords of connection sharing (lower case).
+const SHARING_KEYWORDS: [&str; 3] = ["controlmaster", "controlpath", "controlpersist"];
+
+/// What one file says about connection sharing.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Scan {
+    /// A sharing keyword appears.
+    pub sharing: bool,
+    /// The arguments of every `Include` line, `Match` and `Host` blocks included.
+    pub includes: Vec<String>,
+    /// An `Include` line whose arguments cannot be split.
+    pub unclear: bool,
+}
+
+/// One file's text: whether it has a sharing keyword, and its `Include` arguments. Keywords
+/// are case-insensitive, `Key Value` and `Key=Value` both count, comments do not.
+pub(crate) fn scan_text(text: &str) -> Scan {
+    let mut scan = Scan::default();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let keyword = trimmed
+            .split(|c: char| c == '=' || c.is_whitespace())
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if SHARING_KEYWORDS.contains(&keyword.as_str()) {
+            scan.sharing = true;
+        } else if keyword == "include" {
+            match split_line(line) {
+                Some((_, args)) => scan.includes.extend(args),
+                None => scan.unclear = true,
+            }
+        }
+    }
+    scan
+}
+
+/// Scans `roots` and everything they include (read only, bounded like the host source). A
+/// missing file or a glob without matches is skipped, as ssh does. `homes` resolve `~` in
+/// includes (ssh uses the home of the user database, which may differ from `$HOME`: every
+/// one given is looked at); without one such an include is [`Sharing::Unknown`].
+pub fn sharing(roots: &[Root], homes: &[PathBuf]) -> Sharing {
+    let mut walk = Walk {
+        homes,
+        seen: HashSet::new(),
+        set: false,
+        unclear: false,
+    };
+    for root in roots {
+        walk.file(&root.file, &root.base, 0);
+    }
+    if walk.set {
+        Sharing::Set
+    } else if walk.unclear {
+        Sharing::Unknown
+    } else {
+        Sharing::Unset
+    }
+}
+
+/// The state of a [`sharing`] scan.
+struct Walk<'a> {
+    homes: &'a [PathBuf],
+    /// Canonical paths of all files read so far.
+    seen: HashSet<PathBuf>,
+    set: bool,
+    unclear: bool,
+}
+
+impl Walk<'_> {
+    /// Reads `path` (relative includes resolve against `base`) and follows its includes.
+    fn file(&mut self, path: &Path, base: &Path, depth: usize) {
+        if self.set {
+            return;
+        }
+        if depth > MAX_DEPTH {
+            self.unclear = true;
+            return;
+        }
+        let canonical = match path.canonicalize() {
+            Ok(canonical) => canonical,
+            // Missing, or a link to nothing: ssh skips it too.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {
+                self.unclear = true;
+                return;
+            }
+        };
+        if canonical.is_dir() || !self.seen.insert(canonical) {
+            return;
+        }
+        if self.seen.len() > MAX_FILES {
+            self.unclear = true;
+            return;
+        }
+        let text = match super::files::read_bounded(path, MAX_FILE_BYTES) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(_) => {
+                self.unclear = true;
+                return;
+            }
+        };
+        let scan = scan_text(&text);
+        if scan.sharing {
+            self.set = true;
+            return;
+        }
+        self.unclear |= scan.unclear;
+        for pattern in &scan.includes {
+            let Some(paths) = resolve_in(pattern, base, self.homes) else {
+                self.unclear = true;
+                continue;
+            };
+            for path in paths {
+                for file in expand_glob(&path) {
+                    self.file(&file, base, depth + 1);
+                }
+            }
+        }
+    }
+}
+
+/// The paths an `Include` argument names: `~` and `~/x` in every home, absolute as it is,
+/// relative below `base`. `None` when Patina cannot know the path: `~user`, `%` tokens, `$`
+/// variables, or `~` without a home.
+fn resolve_in(pattern: &str, base: &Path, homes: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    if pattern.contains(['%', '$']) {
+        return None;
+    }
+    if let Some(rest) = pattern
+        .strip_prefix("~/")
+        .or_else(|| (pattern == "~").then_some(""))
+    {
+        if homes.is_empty() {
+            return None;
+        }
+        return Some(homes.iter().map(|home| home.join(rest)).collect());
+    }
+    if pattern.starts_with('~') {
+        return None;
+    }
+    let path = Path::new(pattern);
+    Some(vec![if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }])
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::files::test_support::TempDir;
@@ -575,5 +757,196 @@ Host c
         assert!(!wildcard_match("*.conf", "a.conff"));
         assert!(!wildcard_match("a?c", "ac"));
         assert!(wildcard_match("**", ""));
+    }
+
+    #[test]
+    fn the_scan_finds_sharing_keywords_anywhere() {
+        for text in [
+            "ControlMaster auto\n",
+            "controlpath=~/.ssh/cm-%C\n",
+            "Host x\n  ControlPersist 10m\n",
+            "Match host y\n\tCONTROLMASTER no\n",
+            "Host a\nControlPath = none\n",
+        ] {
+            assert!(scan_text(text).sharing, "{text:?}");
+        }
+        for text in [
+            "# ControlMaster auto\n",
+            "   # ControlPath x\n",
+            "ControlMasterX yes\n",
+            "Host controlmaster\n",
+            "HostName controlpath.example\n",
+            "",
+        ] {
+            assert!(!scan_text(text).sharing, "{text:?}");
+        }
+        let scan =
+            scan_text("Include a b\nHost x\n  Include \"c d\"\nMatch all\n  include=e # note\n");
+        assert_eq!(scan.includes, ["a", "b", "c d", "e"]);
+        assert!(!scan.unclear);
+        assert!(scan_text("Include \"open\n").unclear);
+    }
+
+    /// A home with `.ssh/<name>` files; returns the home.
+    fn ssh_home(files: &[(&str, &[u8])]) -> TempDir {
+        let temp = TempDir::new();
+        for (name, bytes) in files {
+            let path = temp.0.join(".ssh").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        temp
+    }
+
+    /// The user's root of `home`, scanned with `home` as the only home.
+    fn sharing_of(home: &TempDir) -> Sharing {
+        let ssh = home.0.join(".ssh");
+        let root = Root {
+            file: ssh.join("config"),
+            base: ssh,
+        };
+        sharing(&[root], std::slice::from_ref(&home.0))
+    }
+
+    #[test]
+    fn sharing_in_the_files_or_their_includes() {
+        assert_eq!(sharing(&[], &[]), Sharing::Unset);
+        assert_eq!(sharing_of(&ssh_home(&[])), Sharing::Unset);
+        assert_eq!(
+            sharing_of(&ssh_home(&[("config", b"Host a\n User u\n")])),
+            Sharing::Unset
+        );
+        assert_eq!(
+            sharing_of(&ssh_home(&[("config", b"Host *\n ControlMaster no\n")])),
+            Sharing::Set
+        );
+        // Only in an included file: relative, with a glob, from home, inside Match.
+        for (config, extra) in [
+            ("Include extra\n", "extra"),
+            ("Include conf.d/*.conf\n", "conf.d/10-x.conf"),
+            ("Include ~/.ssh/other\n", "other"),
+            ("Match host x\n  Include deep\n", "deep"),
+        ] {
+            let home = ssh_home(&[
+                ("config", config.as_bytes()),
+                (extra, b"ControlPersist 60\n"),
+            ]);
+            assert_eq!(sharing_of(&home), Sharing::Set, "{config}");
+        }
+        // Absolute include.
+        let other = TempDir::new();
+        let absolute = other.0.join("abs.conf");
+        fs::write(&absolute, "ControlPath /x/%C\n").unwrap();
+        let config = format!("Include {}\n", absolute.display());
+        let home = ssh_home(&[("config", config.as_bytes())]);
+        assert_eq!(sharing_of(&home), Sharing::Set);
+        // Missing includes and globs without matches are skipped.
+        let home = ssh_home(&[("config", b"Include nothere conf.d/*.conf\nHost a\n")]);
+        assert_eq!(sharing_of(&home), Sharing::Unset);
+        // A cycle ends.
+        let home = ssh_home(&[("config", b"Include a\n"), ("a", b"Include config a\n")]);
+        assert_eq!(sharing_of(&home), Sharing::Unset);
+    }
+
+    #[test]
+    fn what_the_scan_cannot_know_is_unknown() {
+        for config in [
+            "Include %d/extra\n",
+            "Include ${HOME}/extra\n",
+            "Include ~bob/extra\n",
+            "Include \"unterminated\n",
+        ] {
+            let home = ssh_home(&[("config", config.as_bytes())]);
+            assert_eq!(sharing_of(&home), Sharing::Unknown, "{config}");
+        }
+        // `~` without a home.
+        let home = ssh_home(&[("config", b"Include ~/x\n")]);
+        let ssh = home.0.join(".ssh");
+        let root = Root {
+            file: ssh.join("config"),
+            base: ssh,
+        };
+        assert_eq!(sharing(&[root], &[]), Sharing::Unknown);
+        // Not UTF-8, too large.
+        let home = ssh_home(&[("config", b"Host \xff\n")]);
+        assert_eq!(sharing_of(&home), Sharing::Unknown);
+        let big = vec![b'#'; MAX_FILE_BYTES as usize + 1];
+        let home = ssh_home(&[("config", b"Include big\n"), ("big", &big)]);
+        assert_eq!(sharing_of(&home), Sharing::Unknown);
+        // A keyword that is found wins over an unclear file.
+        let home = ssh_home(&[("config", b"Include %d/x\nControlMaster auto\n")]);
+        assert_eq!(sharing_of(&home), Sharing::Set);
+        // Deeper than the limit.
+        let mut files: Vec<(String, Vec<u8>)> = (0..MAX_DEPTH + 2)
+            .map(|i| {
+                (
+                    format!("f{i}"),
+                    format!("Include f{}\n", i + 1).into_bytes(),
+                )
+            })
+            .collect();
+        files.push(("config".into(), b"Include f0\n".to_vec()));
+        let borrowed: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        assert_eq!(sharing_of(&ssh_home(&borrowed)), Sharing::Unknown);
+        // More files than the limit.
+        let mut files: Vec<(String, Vec<u8>)> = (0..MAX_FILES + 1)
+            .map(|i| (format!("d/f{i:03}"), b"Host x\n".to_vec()))
+            .collect();
+        files.push(("config".into(), b"Include d/*\n".to_vec()));
+        let borrowed: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        assert_eq!(sharing_of(&ssh_home(&borrowed)), Sharing::Unknown);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_unknown() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = ssh_home(&[("config", b"Include secret\n"), ("secret", b"Host a\n")]);
+        let secret = home.0.join(".ssh").join("secret");
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads it anyway: nothing to check then.
+        if fs::read(&secret).is_err() {
+            assert_eq!(sharing_of(&home), Sharing::Unknown);
+        }
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[test]
+    fn relative_includes_resolve_against_their_root_and_every_home_is_used() {
+        let system = TempDir::new();
+        fs::create_dir_all(system.0.join("ssh_config.d")).unwrap();
+        fs::write(system.0.join("ssh_config"), "Include ssh_config.d/*.conf\n").unwrap();
+        fs::write(
+            system.0.join("ssh_config.d").join("50-mux.conf"),
+            "ControlMaster auto\n",
+        )
+        .unwrap();
+        let root = Root {
+            file: system.0.join("ssh_config"),
+            base: system.0.clone(),
+        };
+        assert_eq!(sharing(&[root], &[]), Sharing::Set);
+        // `~/x` is looked up in each home.
+        let first = ssh_home(&[]);
+        let second = ssh_home(&[("mux", b"ControlPersist yes\n")]);
+        let config = first.0.join("cfg");
+        fs::write(&config, "Include ~/.ssh/mux\n").unwrap();
+        let root = Root {
+            file: config,
+            base: first.0.clone(),
+        };
+        assert_eq!(
+            sharing(std::slice::from_ref(&root), std::slice::from_ref(&first.0)),
+            Sharing::Unset
+        );
+        assert_eq!(
+            sharing(&[root], &[first.0.clone(), second.0.clone()]),
+            Sharing::Set
+        );
     }
 }

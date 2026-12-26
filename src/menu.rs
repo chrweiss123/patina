@@ -53,6 +53,8 @@ pub enum Message {
     ToggleBookmark(PaneId, Option<i32>),
     /// "SSH tunnels…": the list of the tunnels (over the pane's host, if it has any).
     Tunnels(PaneId),
+    /// "Disconnect shared connection": the shared ssh connection of the pane ends.
+    DisconnectShared(PaneId),
     /// "Plugin commands…": the palette with only the commands of the running plugins.
     PluginCommands,
 }
@@ -164,6 +166,9 @@ pub struct State {
     pub scrollback: Option<Scrollback>,
     /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
     pub tunnels: Option<PaneId>,
+    /// The clicked pane, if it was started with a shared ssh connection ("Disconnect shared
+    /// connection").
+    pub shared: Option<PaneId>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -187,6 +192,7 @@ impl State {
             block_output: false,
             scrollback: None,
             tunnels: None,
+            shared: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -405,6 +411,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with SSH tunnels set up"),
     ),
     def(
+        "disconnect_shared",
+        "Disconnect shared connection",
+        Place::Pane,
+        Elsewhere::Palette("pane:disconnect-shared"),
+        Some("Only for panes with a shared ssh connection"),
+    ),
+    def(
         "plugin_commands",
         "Plugin commands…",
         Place::Pane,
@@ -531,6 +544,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::ViewScrollback(_) => Some("scrollback_view"),
         Message::ToggleBookmark(..) => Some("bookmark"),
         Message::Tunnels(_) => Some("tunnels"),
+        Message::DisconnectShared(_) => Some("disconnect_shared"),
         Message::PluginCommands => Some("plugin_commands"),
     }
 }
@@ -684,6 +698,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "SSH tunnels…",
             glyph: Glyph::Tunnel,
             message: Message::Tunnels(pane),
+        });
+    }
+    if let (Some(pane), false) = (state.shared, state.block_only) {
+        extras.push(Extra {
+            label: "Disconnect shared connection",
+            glyph: Glyph::Server,
+            message: Message::DisconnectShared(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
@@ -1618,6 +1639,7 @@ mod tests {
             Message::ViewScrollback(1),
             Message::ToggleBookmark(1, None),
             Message::Tunnels(1),
+            Message::DisconnectShared(1),
             Message::PluginCommands,
         ]);
         for message in messages {
@@ -1820,5 +1842,34 @@ mod tests {
         ] {
             assert_eq!(tidy(input.clone()), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn disconnect_shared_connection_only_for_a_shared_pane() {
+        assert!(extras(&state(false))
+            .iter()
+            .all(|extra| !matches!(extra.message, Message::DisconnectShared(_))));
+        let shared = State {
+            tunnels: Some(4),
+            shared: Some(4),
+            ..state(false)
+        };
+        let labels: Vec<_> = extras(&shared).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["SSH tunnels…", "Disconnect shared connection"]);
+        assert_eq!(extras(&shared)[1].message, Message::DisconnectShared(4));
+        // Not at a block's exit marker, and it can be hidden.
+        let marker = State {
+            block_only: true,
+            ..shared
+        };
+        assert!(extras(&marker)
+            .iter()
+            .all(|extra| !matches!(extra.message, Message::DisconnectShared(_))));
+        let hidden = State {
+            hidden: Hidden::from_ids(["disconnect_shared"]),
+            ..shared
+        };
+        assert_eq!(extras(&hidden).len(), 1);
+        assert!(is_hideable("disconnect_shared"));
     }
 }

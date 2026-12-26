@@ -103,6 +103,9 @@ teleport = true
 per_tab = 12               # 1 to 64
 layout = "distributed"     # "distributed", "single_tab"
 keep_ended_connections = true
+share_connections = true   # panes to the same host share one ssh connection
+share_keep_seconds = 300   # 10 to 3600: an unused shared connection stays open this long
+share_except = ""          # host patterns that never share, comma-separated; empty = none
 
 [broadcast]
 groups_default = true
@@ -146,6 +149,9 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
 | `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
 | `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
+| `hosts.share_connections`    | `true`          | Another pane to the same host uses the ssh connection that is already open, see [Shared ssh connections](ssh-sharing.md); Patina adds nothing when your ssh configuration mentions `ControlMaster`, `ControlPath` or `ControlPersist` |
+| `hosts.share_keep_seconds`   | `300`           | How long an unused shared connection stays open after its last pane (10 to 3600 seconds, also after quitting) |
+| `hosts.share_except`         | `""`            | Host patterns that never share, as for [live hosts](live-hosts.md); `""` = every host shares |
 | `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
 | `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
 | `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |

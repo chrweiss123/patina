@@ -110,6 +110,20 @@ fn lookup_own_user() -> Option<String> {
 
 /// `pw_name` of the effective user (`getpwuid_r`), as UTF-8.
 fn passwd_name() -> Option<String> {
+    passwd_field(|entry| entry.pw_name)?.into_string().ok()
+}
+
+/// `pw_dir` of the effective user (`getpwuid_r`), when it is absolute: the home directory ssh
+/// itself uses for `~/.ssh/config` and `~` in its configuration (it may differ from `$HOME`).
+pub fn passwd_home() -> Option<std::path::PathBuf> {
+    passwd_field(|entry| entry.pw_dir)
+        .map(std::path::PathBuf::from)
+        .filter(|home| home.is_absolute())
+}
+
+/// One string field of the effective user's entry in the user database (`getpwuid_r`).
+fn passwd_field(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStrExt;
     let mut size = 1024;
     while size <= 64 * 1024 {
         let mut buffer = vec![0 as libc::c_char; size];
@@ -132,12 +146,13 @@ fn passwd_name() -> Option<String> {
             size *= 2;
             continue;
         }
-        if result != 0 || found.is_null() || entry.pw_name.is_null() {
+        let text = field(&entry);
+        if result != 0 || found.is_null() || text.is_null() {
             return None;
         }
-        // SAFETY: `pw_name` is non-null and points to a NUL-terminated string in `buffer`.
-        let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) };
-        return name.to_str().ok().map(str::to_owned);
+        // SAFETY: the field is non-null and points to a NUL-terminated string in `buffer`.
+        let text = unsafe { std::ffi::CStr::from_ptr(text) };
+        return Some(std::ffi::OsStr::from_bytes(text.to_bytes()).to_owned());
     }
     None
 }
@@ -386,6 +401,10 @@ mod tests {
         // What the lookup finds (if anything) can be passed to ssh.
         if let Some(name) = lookup_own_user() {
             assert!(validate_user(&name), "{name:?}");
+        }
+        // The home directory from the user database is only ever an absolute path.
+        if let Some(home) = passwd_home() {
+            assert!(home.is_absolute(), "{home:?}");
         }
     }
 }

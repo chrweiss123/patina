@@ -42,3 +42,5 @@
 "\"memory\""
 "\"off\""
 "[recording]"
+"[ssh]"
+"connection_sharing"

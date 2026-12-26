@@ -184,6 +184,8 @@ pub enum Command {
     BroadcastSelection(String),
     /// Forget the input history of the focused pane's host (see `editor/history.rs`).
     ClearEditorHistory,
+    /// End the shared ssh connection of the focused pane (as its context menu, see `sshmux.rs`).
+    DisconnectShared,
 }
 
 /// One line of the palette.
@@ -372,6 +374,8 @@ pub struct Snapshot<'a> {
     /// The focused pane's input editor has an input history for its host: how the host is
     /// named ("This computer" for local panes).
     pub editor_history: Option<String>,
+    /// The focused pane was started with a shared ssh connection: its target (`user@host`).
+    pub shared_connection: Option<String>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -529,6 +533,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     scrollback(snapshot, &mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
+    shared_connection(snapshot, &mut entries);
     evidence_logs(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
@@ -1400,6 +1405,24 @@ fn editor_history(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     ));
 }
 
+/// "Disconnect shared connection" while the focused pane was started with one.
+fn shared_connection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(host) = &snapshot.shared_connection else {
+        return;
+    };
+    out.push(bilingual_entry(
+        "pane:disconnect-shared".to_owned(),
+        Kind::Action,
+        "Disconnect shared connection",
+        None,
+        Some(fill(
+            tr("Ends the ssh connection the panes to {host} share"),
+            &[("host", &plain(host))],
+        )),
+        Command::DisconnectShared,
+    ));
+}
+
 impl PaletteEntry {
     /// Texts besides the title that find this entry: the title in the other
     /// language, the hint and the kind's tag (in both languages); in the shortcut
@@ -1516,6 +1539,7 @@ mod tests {
             broadcast_history: Vec::new(),
             tunnels: Vec::new(),
             editor_history: None,
+            shared_connection: None,
         }
     }
 
@@ -1846,6 +1870,30 @@ mod tests {
         assert_eq!(entry.title, "Delete the input history of this host");
         assert_eq!(entry.hint.as_deref(), Some("web01"));
         assert_eq!(entry.id, "editor:clear-history");
+    }
+
+    #[test]
+    fn a_shared_connection_can_be_disconnected_from_its_pane() {
+        let keymap = Keymap::default();
+        let find = |entries: &[PaletteEntry]| {
+            entries
+                .iter()
+                .find(|entry| entry.command == Command::DisconnectShared)
+                .cloned()
+        };
+        assert_eq!(find(&build(&snapshot(&keymap))), None);
+        let entries = build(&Snapshot {
+            shared_connection: Some("root@web01".to_owned()),
+            ..snapshot(&keymap)
+        });
+        let entry = find(&entries).expect("offered");
+        assert_eq!(entry.title, "Disconnect shared connection");
+        assert_eq!(
+            entry.hint.as_deref(),
+            Some("Ends the ssh connection the panes to root@web01 share")
+        );
+        assert_eq!(entry.id, "pane:disconnect-shared");
+        assert_eq!(entry.kind, Kind::Action);
     }
 
     #[test]
@@ -2602,6 +2650,7 @@ mod tests {
                 title: "Go".into(),
                 powerful: Powerful::No,
             }],
+            shared_connection: Some("root@web01".into()),
             ..snapshot(keymap)
         }
     }
