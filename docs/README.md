@@ -55,6 +55,7 @@ for writing plugins.
 
 - [Settings](settings.md), languages
 - [Configuration file](configuration.md)
+- [Files and formats](formats.md): where Patina keeps its files, format versions, backups, what is stable
 - [Export and import](export-import.md)
 - [System policy (administrators)](policy.md)
 
