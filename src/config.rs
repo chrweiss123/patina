@@ -3333,9 +3333,9 @@ pub(crate) fn save_protected(
             if backups.written.contains(&backup) && fs::symlink_metadata(&backup).is_ok() {
                 return Err(SaveError::BackupInUse(backup));
             }
-            write_atomic(&backup, |out| {
-                io::copy(&mut fs::File::open(path)?, out).map(drop)
-            })?;
+            let mut source =
+                open_regular(path, 0)?.ok_or_else(|| io::Error::other(tr("not a regular file")))?;
+            write_atomic(&backup, |out| io::copy(&mut source, out).map(drop))?;
         }
         if !backups.written.contains(&backup) {
             backups.written.push(backup.clone());
@@ -3510,13 +3510,29 @@ pub fn read_bounded(path: &Path, max: u64) -> io::Result<Option<String>> {
         .map_err(|_| io::Error::other(tr("the file is not valid UTF-8")))
 }
 
-/// True if both files exist and have the same bytes.
-fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
-    let open = |path: &Path| match fs::File::open(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        other => other.map(Some),
+/// Opens `path` for reading without waiting for a FIFO; `extra` adds open flags (such as
+/// `O_NOFOLLOW`). `None` when it is missing, a link that `extra` refuses, or no regular file.
+fn open_regular(path: &Path, extra: libc::c_int) -> io::Result<Option<fs::File>> {
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | extra)
+        .open(path)
+    {
+        Err(err)
+            if err.kind() == io::ErrorKind::NotFound || err.raw_os_error() == Some(libc::ELOOP) =>
+        {
+            return Ok(None)
+        }
+        other => other?,
     };
-    let (Some(a), Some(b)) = (open(a)?, open(b)?) else {
+    Ok(file.metadata()?.is_file().then_some(file))
+}
+
+/// True if both files are regular files with the same bytes. The backup `b` is never read
+/// through a link (the file `a` may be one, as a config file in a dotfiles folder), and
+/// neither open waits for a FIFO: anything but a regular file is not the same.
+fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
+    let (Some(a), Some(b)) = (open_regular(a, 0)?, open_regular(b, libc::O_NOFOLLOW)?) else {
         return Ok(false);
     };
     if a.metadata()?.len() != b.metadata()?.len() {
@@ -5409,6 +5425,42 @@ mod tests {
             Saved::BackedUp(backup.clone())
         );
         assert_eq!(load_from(&path).settings, custom());
+    }
+
+    #[test]
+    fn a_fifo_or_a_link_at_the_backup_is_replaced_without_waiting_or_following() {
+        let temp = TempDir::new();
+        let path = temp.0.join("config.toml");
+        let backup = backup_path(&path);
+        let original = "[general]\n# my note\ncheck_updates = false\n";
+        fs::write(&path, original).unwrap();
+        // A FIFO at the backup: the save neither waits for a writer nor reads it.
+        make_fifo(&backup);
+        let (done, finished) = std::sync::mpsc::channel();
+        let (file, fifo) = (path.clone(), backup.clone());
+        std::thread::spawn(move || {
+            let _ = done.send(save(&file, &custom(), &mut Backups::default()));
+        });
+        let saved = finished
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the save did not wait for the FIFO");
+        assert_eq!(saved.unwrap(), Saved::BackedUp(fifo));
+        assert!(fs::symlink_metadata(&backup).unwrap().file_type().is_file());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+        // A link at the backup to a file with the same bytes: not taken as the backup, and
+        // the file it points to stays as it was.
+        fs::write(&path, original).unwrap();
+        fs::remove_file(&backup).unwrap();
+        let outside = temp.0.join("outside.txt");
+        fs::write(&outside, original).unwrap();
+        std::os::unix::fs::symlink(&outside, &backup).unwrap();
+        assert_eq!(
+            save(&path, &custom(), &mut Backups::default()).unwrap(),
+            Saved::BackedUp(backup.clone())
+        );
+        assert!(fs::symlink_metadata(&backup).unwrap().file_type().is_file());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+        assert_eq!(fs::read_to_string(&outside).unwrap(), original);
     }
 
     #[test]

@@ -999,10 +999,10 @@ pub fn default_file() -> Option<PathBuf> {
     Some(dir.join(FILE_NAME))
 }
 
-/// Reads and validates the session file. Any problem means `None` (also anything but a regular
-/// file: a FIFO there must not hang the start).
+/// Reads and validates the session file (also `recovery.json`). Any problem means `None`, also
+/// anything but a regular file: a FIFO there must not hang the start, and a link is not followed.
 pub fn load(file: &Path) -> Option<Snapshot> {
-    let text = crate::config::read_bounded(file, MAX_FILE_BYTES).ok()??;
+    let text = String::from_utf8(read_regular(file, MAX_FILE_BYTES)?).ok()?;
     sanitize(serde_json::from_str(&text).ok()?)
 }
 
@@ -1017,12 +1017,12 @@ pub fn save(file: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
 
 /// Copies the session file `file` to `backup` before a save may overwrite it: as a new file
 /// (mode 600, never over another file or through a link). A backup that holds the same bytes
-/// already (a regular file) is fine; one with other bytes is never replaced (an error).
+/// already (a regular file) is fine; one with other bytes is never replaced (an error). A
+/// session file that is a link (or no regular file of at most 1 MiB) is not read: an error.
 pub fn back_up(file: &Path, backup: &Path) -> std::io::Result<()> {
-    let bytes = crate::config::read_capped_to(file, MAX_FILE_BYTES)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(std::io::Error::other("the session file is too large"));
-    }
+    let bytes = read_regular(file, MAX_FILE_BYTES).ok_or_else(|| {
+        std::io::Error::other("the session file is no regular file of at most 1 MiB")
+    })?;
     match crate::config::write_new(backup, &bytes) {
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             if read_regular(backup, MAX_FILE_BYTES).is_some_and(|found| found == bytes) {
@@ -1037,7 +1037,7 @@ pub fn back_up(file: &Path, backup: &Path) -> std::io::Result<()> {
 
 /// The bytes of the regular file at `path` (never through a link, never waiting for a FIFO),
 /// if it has at most `limit` of them.
-fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -1486,6 +1486,33 @@ mod tests {
         assert!(save(&link.join("session.json"), &sample()).is_err());
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_backup_copies_only_a_regular_session_file() {
+        let dir = temp_dir("back-up");
+        let file = dir.join("session.json");
+        let backup = dir.join("session.json.bak");
+        // A link in place of the session file is not read: an error, and no copy.
+        let elsewhere = dir.join("elsewhere.json");
+        std::fs::write(&elsewhere, "not the session").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert!(back_up(&file, &backup).is_err());
+        assert!(std::fs::symlink_metadata(&backup).is_err());
+        // A regular one is copied (mode 600), and copying it again is fine.
+        std::fs::remove_file(&file).unwrap();
+        save(&file, &sample()).unwrap();
+        back_up(&file, &backup).unwrap();
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            std::fs::read(&file).unwrap()
+        );
+        assert_eq!(mode_of(&backup), 0o600);
+        back_up(&file, &backup).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&elsewhere).unwrap(),
+            "not the session"
+        );
     }
 
     #[test]

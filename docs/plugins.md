@@ -28,6 +28,10 @@ A plugin with `screen.read` and `pane.send`, or with `screen.read` and
 `network`, is marked as **powerful** everywhere. Text a plugin types into a
 live pane, or into several panes (broadcast), always needs your confirmation
 first; the question shows the whole text and whether Enter is pressed after it.
+A plugin's snippet whose text holds a line break asks the same way before it
+is inserted, into any pane: a shell without bracketed paste runs each line as
+it arrives. A one-line snippet is inserted at once and waits on the command
+line.
 A plugin can send at most 4 KiB without control characters, five times in 10
 seconds. `files` and `programs` are known but refused in this version.
 

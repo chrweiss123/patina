@@ -83,10 +83,11 @@ pub fn marker_text(marker: &Marker) -> String {
     )
 }
 
-/// The marker in the state folder `dir` (a regular file of at most 256 bytes), if any.
+/// The marker in the state folder `dir` (a regular file of at most 256 bytes, never read
+/// through a link), if any.
 pub fn read_marker(dir: &Path) -> Option<Marker> {
-    let text = crate::config::read_bounded(&dir.join(MARKER), MAX_MARKER_BYTES).ok()??;
-    parse_marker(&text)
+    let bytes = crate::session_state::read_regular(&dir.join(MARKER), MAX_MARKER_BYTES)?;
+    parse_marker(&String::from_utf8(bytes).ok()?)
 }
 
 fn write_marker(dir: &Path, marker: &Marker) -> std::io::Result<()> {
@@ -319,6 +320,24 @@ mod tests {
         std::fs::remove_file(dir.join(MARKER)).unwrap();
         std::fs::create_dir(dir.join(MARKER)).unwrap();
         assert_eq!(read_marker(dir.path()), None);
+    }
+
+    #[test]
+    fn linked_run_files_are_not_read() {
+        let dir = TempDir::sub("recovery-linked");
+        // A link at `running` to a marker that would force software rendering: no marker.
+        let target = dir.join("target");
+        std::fs::write(&target, marker_text(&marker(false))).unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(MARKER)).unwrap();
+        assert_eq!(read_marker(dir.path()), None);
+        // A link at `recovery.json` to a valid session: no offer from it.
+        let session = dir.join("session.json");
+        let saved = dir.join("saved.json");
+        crate::session_state::save(&saved, &snapshot(1)).unwrap();
+        assert!(crate::session_state::load(&saved).is_some());
+        std::os::unix::fs::symlink(&saved, recovery_file(&session)).unwrap();
+        assert!(crate::session_state::load(&recovery_file(&session)).is_none());
+        assert!(offer(true, &session, false, false, crate::session_state::load).is_none());
     }
 
     #[test]

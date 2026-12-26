@@ -7517,13 +7517,10 @@ impl App {
                 .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             {
                 pane.line.reset();
-            } else if remapped
-                && kitty.is_some()
-                && !data.iter().any(|byte| matches!(byte, b'\r' | b'\n'))
-            {
+            } else if remapped && kitty.is_some() {
                 // The program got the layout's own key and may not take it as the classic
-                // bytes say (Ctrl+С is not Ctrl+C to it): the line is no longer known, but its
-                // text stays for the check of the next Enter.
+                // bytes say (Ctrl+С is not Ctrl+C to it, Ctrl+Ь not Enter): the line is no
+                // longer known, but its text stays for the check of the next Enter.
                 pane.line.mark_uncertain();
             } else {
                 let uncertain = pane.line.uncertain();
@@ -9121,14 +9118,18 @@ impl App {
                 return Task::none();
             }
         }
-        self.insert_snippet_now(snippet)
+        self.insert_snippet_now(snippet, plugin)
     }
 
     /// Inserts a snippet whose scope was checked (or that the user wants anyway): the card asks
-    /// for the placeholder values first, if it has any.
-    fn insert_snippet_now(&mut self, snippet: snippets::Snippet) -> Task<Message> {
+    /// for the placeholder values first, if it has any. `plugin`: the plugin it comes from.
+    fn insert_snippet_now(
+        &mut self,
+        snippet: snippets::Snippet,
+        plugin: Option<&str>,
+    ) -> Task<Message> {
         if snippets::placeholders(&snippet.text).is_empty() {
-            return self.snippet_send(snippet.text, snippet.enter);
+            return self.snippet_send(snippet.text, snippet.enter, plugin);
         }
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -9137,6 +9138,7 @@ impl App {
         let values = self.snippet_values.get(&snippet.name);
         let mut card = snippet_card::State::new(snippet, values);
         card.pane = Some(self.focused().id);
+        card.plugin = plugin.map(str::to_owned);
         let focus = card.focus_first().map(Message::SnippetCard);
         self.w.snippet_card = Some(card);
         focus
@@ -9145,8 +9147,10 @@ impl App {
     /// Sends the final text of a snippet, with Enter after it if `enter`. This is the path of a
     /// paste into the focused pane, and nothing shorter: with broadcast on it reaches every
     /// participating pane, a multi-line text into several panes asks first, and a dangerous
-    /// command that a live pane would run asks too (see `paste_with`, `live_warning`).
-    fn snippet_send(&mut self, text: String, enter: bool) -> Task<Message> {
+    /// command that a live pane would run asks too (see `paste_with`, `live_warning`). A
+    /// plugin's snippet (`plugin`) with a line break always asks first, showing all of it
+    /// (`hold_plugin_snippet`).
+    fn snippet_send(&mut self, text: String, enter: bool, plugin: Option<&str>) -> Task<Message> {
         // Whatever the text is made of, control characters other than line breaks and tabs never get through.
         let text = snippets::clean_text(&text);
         if text.is_empty() && !enter {
@@ -9158,6 +9162,10 @@ impl App {
             Err(text) => text,
         };
         let source = self.focused().id;
+        if let Some(plugin) = plugin.filter(|_| text.contains('\n')) {
+            self.hold_plugin_snippet(plugin, source, &text, enter);
+            return Task::none();
+        }
         self.paste_with(source, text, Some(enter))
     }
 
@@ -9228,7 +9236,7 @@ impl App {
             Some(mut snippet) => {
                 // Picked from the input editor's list: still only into the field.
                 snippet.enter &= pending.enter;
-                self.insert_snippet_now(snippet)
+                self.insert_snippet_now(snippet, pending.plugin.as_deref())
             }
             None => Task::none(),
         }
@@ -9269,6 +9277,7 @@ impl App {
             snippet_card::Outcome::Insert { insertion, values } => {
                 let name = card.snippet.name.clone();
                 let pane = card.pane;
+                let plugin = card.plugin.take();
                 self.w.snippet_card = None;
                 self.snippet_values.insert(name, values);
                 // The pane the snippet was checked for closed meanwhile (its shell ended, a
@@ -9280,7 +9289,7 @@ impl App {
                     );
                     return Task::none();
                 }
-                self.snippet_send(insertion.text, insertion.enter)
+                self.snippet_send(insertion.text, insertion.enter, plugin.as_deref())
             }
         }
     }
@@ -19712,6 +19721,7 @@ mod tests {
         let _ = app.snippet_send(
             app.settings.snippets.get("Sneaky").unwrap().text.clone(),
             false,
+            None,
         );
         assert!(wait_for(&app, "^[[200~a[201~b^[[201~"), "{}", screen(&app));
         assert!(!screen(&app).contains("^[[201~b"), "{}", screen(&app));

@@ -149,7 +149,8 @@ pub enum Command {
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
     /// Insert the snippet `name` a plugin offers (the same path as the user's own snippets, but
-    /// it never presses Enter by itself).
+    /// it never presses Enter by itself, and one with a line break asks first, showing its whole
+    /// text).
     InsertPluginSnippet { plugin: String, name: String },
     /// Run the command `command` of the plugin `plugin`.
     Plugin { plugin: String, command: String },

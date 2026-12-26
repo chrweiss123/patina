@@ -19,10 +19,16 @@ mixes live and other panes (one question for all). A pane counts as live
 when Patina shows it as live: opened as a live host, or its host, the
 ssh/tsh started in its shell or the host its prompt shows matches the
 pattern (the red label, the LIVE mark, the red count of the input line).
-Other panes never ask. Rules are compared word by word after stripping `sudo`, `env`,
-`nohup` and similar; options may come in any order or bundled (`rm -rf` also
-catches `rm -fr`, `rm -r -f`, `rm --recursive --force`), and every command of
-a line joined with `;`, `&&`, `|` and so on is checked.
+Other panes never ask. Rules are compared word by word after stripping these
+command runners with their options: `sudo`, `doas`, `env`, `nohup`, `nice`,
+`time`, `command`, `exec`, `builtin`, `timeout`, `chrt`, `taskset`, `flock`,
+`ionice`, `stdbuf`, `pkexec`, `setsid`, `unbuffer`, `busybox` and `xargs`.
+Options may come in any order or bundled (`rm -rf` also catches `rm -fr`,
+`rm -r -f`, `rm --recursive --force`), and every command of a line joined with
+`;`, `&&`, `|` and so on is checked. So are the scripts of `sh -c`, `su -c`,
+`flock … -c`, `eval` and `watch`, the commands after `find`'s `-exec`,
+`-execdir`, `-ok` and `-okdir`, and `$(…)` or backquotes, also inside double
+quotes.
 
 - Cancel is the default: Enter, Esc or a click beside the dialog cancel. Only
   the "Run" button or Ctrl+Enter sends the command.
