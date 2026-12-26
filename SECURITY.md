@@ -12,15 +12,13 @@ or built.
 
 ## Supported versions
 
-| Version    | Supported |
-|------------|-----------|
-| 1.0.0-rc.2 | release candidate for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next candidate or 1.0.0) |
-| 0.13.x     | yes       |
-| < 0.13     | no        |
+| Version | Supported |
+|---------|-----------|
+| 1.0.x   | yes       |
+| < 1.0   | no        |
 
-Only the latest release gets fixes. Please update before reporting. A release
-candidate is not a release: it is built and checked by CI but never signed with
-the release key or published (see "Signed releases" below).
+Only the latest release gets fixes. Please update before reporting. The
+release candidates of 1.0 (`1.0.0-rc.N`) count as `< 1.0`: update to 1.0.x.
 
 ## Reporting a vulnerability
 
@@ -150,8 +148,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
   checked against the manifest's rules when you save and when they are read;
   a stored value that is not valid any more falls back to its default. The
   values are kept in `plugin-settings/<name>.toml` in the config folder (mode
-  600, outside the plugin's folder) and go to the plugin with every call.
-  Secret fields are kept in the system keyring like the `[secret]` token and
+  600, outside the plugin's folder) and go to the plugin with every call. An
+  update signed with another key, or an unsigned update of a plugin that was
+  signed, starts them from the defaults (they are not handed to another
+  publisher's file). Secret fields are kept in the system keyring like the `[secret]` token and
   never reach the plugin.
 
 ## Plugin repositories
@@ -281,10 +281,15 @@ text, the output is treated as hostile:
   `printf -v`, `case`, a substitution as the command word), and after `$( )`,
   backticks or `${ }` inside double quotes. Since the pane's shell is not
   known for sure and fish reads `\` and `\'` inside single quotes, a value
-  holding a backslash or a single quote builds no command at all. Not covered:
-  a plain assignment to a variable the shell already declared as an integer,
-  aliases, and commands such as `eval` or `sh -c` that visibly run their
-  argument.
+  holding a backslash or a single quote builds no command at all. Neither does
+  a value that starts with a dash: quoted or not, a command reads it as an
+  option (`ssh {{g1}}` with `-oProxyCommand=…` would run a command locally).
+  This holds for a placeholder in the middle of a word (`--x={{g1}}`) too, and
+  a negative number is refused the same way. Not covered: a plain assignment
+  to a variable the shell already declared as an integer, aliases, commands
+  such as `eval` or `sh -c` that visibly run their argument, and commands that
+  take a later plain argument as an option or as code (for example
+  `find … -exec`); those are up to the template's author.
 - **Patterns.** Regular expressions run on an engine without backtracking
   (linear time), with limits on pattern size (256 KiB compiled), cache and
   scanned output (the first 256 KiB of a block); each search stops after
@@ -339,15 +344,25 @@ password input, and neither uses the network.
   swept at the next start after a crash. The viewer (`$EDITOR` or `less`) is
   started directly, never through a shell, and never opens the original log.
 - **Retention.** "Delete evidence logs after" (`[recording] keep_days`, off by
-  default) deletes only regular files with a log's name, never links, other
-  files or running logs.
+  default) deletes only regular files with a log's name that start with an
+  evidence log's first line (`# Patina evidence log 1`, or `# Patina output
+  log` for older logs) or are empty; never links, folders, other files or
+  running logs. Each file is opened without following links, and at most 64
+  bytes of it are read.
 - **Redaction.** Redaction works only on an export or a copy; the original
   log is never changed after it was written. The built-in patterns and up to
   16 own regular expressions run on the rules' engine without backtracking, in
   linear time with size limits; a line whose search takes too long is replaced
   whole by `[REDACTED]` (fail closed), and overlapping finds are merged so no
-  byte of a find survives. It is best effort: it finds typical patterns, so
-  check the preview. The export view shows only texts of the export's own
+  byte of a find survives. A private key is redacted also when its lines
+  carry a tool's prefix (line numbers, file names, service names, diff signs).
+  Own patterns that cannot be used (look-around, backreferences) are skipped
+  with a notice when the settings are loaded, in the export view and when
+  evidence is copied, never silently. It is best effort: it finds typical
+  patterns, so check the preview. Markdown exports and copied blocks escape
+  the header and context values (pane title, hosts, users), so a title set by
+  a remote program cannot add links or images; commands and output are
+  fenced. The export view shows only texts of the export's own
   rendering (the preview, the commands to choose and the log's name), redacted
   by the same pass with the categories ticked and the placeholders marked;
   "Show original briefly" shows the original only while it is held, is never
@@ -560,7 +575,8 @@ See also the [Security](docs/security.md) page of the documentation.
   settings of this computer, marks settings worth a second look ("Check": the
   live host pattern, the commands that ask before broadcast, keeping the
   broadcast history on disk, desktop notifications, the plugins switch, the
-  update check, a profile's shell or arguments) and never installs or grants a
+  update check, a profile's shell or arguments, and "Delete evidence logs
+  after", which makes the clean-up delete logs) and never installs or grants a
   plugin by itself: every plugin goes through the install review again, with
   its signature checked and powerful rights off; servers start off too, except
   that an update signed with the installed version's key keeps the servers
