@@ -268,6 +268,7 @@ impl Harness {
         }
         if now.duration_since(self.last_frame) >= Duration::from_millis(16) {
             self.last_frame = now;
+            let _ = self.app.update(Message::FrameTick);
             self.painter.frame(&self.app);
         }
     }

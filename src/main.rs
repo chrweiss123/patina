@@ -44,6 +44,7 @@ mod failures;
 mod focus;
 mod fonts;
 mod formats;
+mod frame_pace;
 mod graphics;
 mod group;
 mod group_app;
@@ -907,6 +908,8 @@ struct App {
     crash_hint: Option<PathBuf>,
     /// The restore offer after a crash and the renderer notice (see `recovery_app.rs`).
     recovery: recovery_app::State,
+    /// When each pane's picture was last rebuilt during output (see `frame_pace.rs`).
+    frame_pace: frame_pace::Pacer,
     /// Applied terminal settings: font family, cursor blink phase, session options.
     fx: terminal_settings::Effects,
     /// The open settings dialog, otherwise `None`.
@@ -1018,6 +1021,9 @@ enum Message {
     UpdateCheckDone(Result<Option<updater::Available>, String>),
     /// Event from a session.
     Term(PaneId, TermEvent),
+    /// The panes whose output came within a frame of their last picture are redrawn
+    /// (see `frame_pace.rs`).
+    FrameTick,
     /// Message from a view.
     View(PaneId, ViewEvent),
     /// Keyboard event of the window.
@@ -1643,6 +1649,7 @@ impl App {
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             recovery: recovery_app::State::default(),
+            frame_pace: frame_pace::Pacer::default(),
             fx: terminal_settings::Effects::default(),
             settings_dialog: None,
             applied_scheme: None,
@@ -3079,7 +3086,10 @@ impl App {
                     search.refresh(&pane.session.term.lock());
                 }
             }
-            pane.cache.clear();
+            // During a flood the picture is rebuilt once per frame, not for every wake-up.
+            if self.frame_pace.output(pane.id, Instant::now()) {
+                pane.cache.clear();
+            }
         } else if let Some(search) = &mut pane.search {
             search.output_unseen();
         }
@@ -3267,6 +3277,20 @@ impl App {
             }
             Message::PromptTick => {
                 self.catch_up_prompts();
+                return Task::none();
+            }
+            Message::FrameTick => {
+                let due = self.frame_pace.take_due(Instant::now());
+                if !due.is_empty() {
+                    for win in self.windows() {
+                        for tab in &win.tabs {
+                            tab.panes
+                                .iter()
+                                .filter(|(_, pane)| due.contains(&pane.id))
+                                .for_each(|(_, pane)| pane.cache.clear());
+                        }
+                    }
+                }
                 return Task::none();
             }
             Message::ToastTick => {
@@ -6213,6 +6237,10 @@ impl App {
         // connections are recorded for the host history.
         if self.housekeeping_wanted() {
             subscriptions.push(Subscription::run(housekeeping_ticks));
+        }
+        // Redraws of panes whose output came within a frame of their last picture.
+        if self.frame_pace.wants_ticks(Instant::now()) {
+            subscriptions.push(Subscription::run(frame_pace::ticks));
         }
         // A pressed tab follows the pointer; the release can happen anywhere in the window.
         if self.windows().any(|win| win.tab_drag.is_some()) {
@@ -12477,6 +12505,24 @@ mod tests {
         assert!(app.housekeeping_wanted(), "remembered layout");
         app.settings.general.restore_session = false;
         assert!(!app.housekeeping_wanted());
+    }
+
+    #[test]
+    fn output_within_a_frame_waits_for_the_frame_tick() {
+        let mut app = app();
+        let id = app.focused().id;
+        assert!(!app.frame_pace.wants_ticks(Instant::now()), "no output yet");
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        assert!(
+            app.frame_pace.wants_ticks(Instant::now()),
+            "ticks while output comes"
+        );
+        let _ = app.update(Message::FrameTick);
+        assert!(
+            app.frame_pace.take_due(Instant::now()).is_empty(),
+            "the tick redrew the due pane"
+        );
     }
 
     #[test]
