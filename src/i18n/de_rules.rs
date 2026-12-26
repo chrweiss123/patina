@@ -299,6 +299,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Regel „{rule}“ hat einen Vorschlag, aber die Befehlszeile ist nicht leer.",
     ),
     (
+        "Rule “{rule}” built no command: {reason}",
+        "Regel „{rule}“ hat keinen Befehl gebildet: {reason}",
+    ),
+    (
+        "Rule “{rule}”: the snippet “{snippet}” was not found.",
+        "Regel „{rule}“: Das Snippet „{snippet}“ wurde nicht gefunden.",
+    ),
+    (
         "Rule “{rule}” put a command into {pane}.",
         "Regel „{rule}“ hat einen Befehl in {pane} eingefügt.",
     ),

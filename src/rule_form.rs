@@ -402,6 +402,8 @@ pub struct DryEnv {
     pub paused: bool,
     pub policy_allows: bool,
     pub allow: Vec<String>,
+    /// The snippets a "suggest" rule may name.
+    pub snippets: crate::snippets::Snippets,
 }
 
 /// The result of a dry run, ready to show.
@@ -490,20 +492,32 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
         command: Vec::new(),
         notes: Vec::new(),
     };
-    let commands = matches!(
-        spec.action_kind(),
-        Some(ActionKind::Suggest | ActionKind::Run)
-    ) && !spec.command.is_empty();
-    if !commands {
-        return out;
-    }
-    for name in crate::snippets::placeholders(&spec.command) {
+    // The command, or the text of the snippet the rule suggests (built the same way).
+    let command = match spec.action_kind() {
+        Some(ActionKind::Suggest | ActionKind::Run) if !spec.command.is_empty() => {
+            spec.command.clone()
+        }
+        Some(ActionKind::Suggest) if !spec.snippet.is_empty() => {
+            match env.snippets.named(&spec.snippet) {
+                Some(snippet) => snippet.text.clone(),
+                None => {
+                    out.notes.push(fill(
+                        tr("The snippet “{snippet}” was not found: nothing would be suggested."),
+                        &[("snippet", &shown(&spec.snippet, MATCH_CHARS))],
+                    ));
+                    return out;
+                }
+            }
+        }
+        _ => return out,
+    };
+    for name in crate::snippets::placeholders(&command) {
         if let Some(value) = values.0.get(&name) {
             let quoted = template::shell_quote(&template::clean_value(value).0);
             out.values.push((name, shown(&quoted, MATCH_CHARS)));
         }
     }
-    let rendered = match template::render(&spec.command, &values) {
+    let rendered = match template::render(&command, &values) {
         Ok(rendered) => rendered,
         Err(template::RenderError::Value) => {
             out.notes.push(
@@ -515,6 +529,10 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
         Err(_) => {
             out.notes
                 .push(tr("The command cannot be built from these values.").to_owned());
+            let reason = template::failure_reason(&command, &values);
+            if !out.notes.contains(&reason) {
+                out.notes.push(reason);
+            }
             return out;
         }
     };
@@ -902,6 +920,7 @@ mod tests {
             paused: false,
             policy_allows: true,
             allow: vec!["systemctl restart nginx".into()],
+            snippets: crate::snippets::Snippets::default(),
         }
     }
 
@@ -949,6 +968,73 @@ mod tests {
         let none = dry_run(&spec, &block("all fine"), &env());
         assert!(!none.fires);
         assert_eq!(none.verdict, "No match.");
+    }
+
+    #[test]
+    fn the_dry_run_builds_a_snippet_like_a_command_and_says_why_it_cannot() {
+        let snippet = |name: &str, text: &str| crate::snippets::Snippet {
+            name: name.into(),
+            text: text.into(),
+            ..crate::snippets::Snippet::default()
+        };
+        let with = |list| DryEnv {
+            snippets: crate::snippets::Snippets { list },
+            ..env()
+        };
+        let spec = |name: &str| {
+            form(|f| {
+                f.pattern = r"unit (\S+) failed".into();
+                f.regex = true;
+                f.action = ActionKind::Suggest;
+                f.snippet = name.into();
+            })
+            .validate(&[], None)
+            .unwrap()
+        };
+        let block = block("unit nginx failed\n");
+        // A snippet that fits the rule is shown as the command it gives (any case of its name).
+        let good = with(vec![snippet("Restart unit", "systemctl restart {{g1}}")]);
+        let dry = dry_run(&spec("restart UNIT"), &block, &good);
+        assert!(dry.fires);
+        assert_eq!(
+            dry.command,
+            [
+                ("systemctl restart ".to_owned(), false),
+                ("'nginx'".to_owned(), true)
+            ]
+        );
+        assert!(dry.notes.is_empty(), "{:?}", dry.notes);
+        // Its own placeholder, a line break, a quoted placeholder: no command, and why.
+        for (text, why) in [
+            (
+                "systemctl restart {{service}}",
+                "Unknown placeholder {{service}}: use host, user, exit, match or a group of the pattern.",
+            ),
+            ("df -h\nfree -m", "The command must be one line."),
+            (
+                "echo \"{{g1}}\"",
+                "The placeholder {{g1}} must stand outside quotes: Patina quotes its value itself.",
+            ),
+        ] {
+            let dry = dry_run(
+                &spec("Restart unit"),
+                &block,
+                &with(vec![snippet("Restart unit", text)]),
+            );
+            assert!(dry.fires && dry.command.is_empty(), "{text}");
+            assert_eq!(
+                dry.notes,
+                ["The command cannot be built from these values.", why],
+                "{text}"
+            );
+        }
+        // A snippet that is not there (renamed or deleted).
+        let dry = dry_run(&spec("Gone"), &block, &good);
+        assert!(dry.command.is_empty());
+        assert_eq!(
+            dry.notes,
+            ["The snippet “Gone” was not found: nothing would be suggested."]
+        );
     }
 
     #[test]
