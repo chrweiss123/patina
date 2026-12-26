@@ -1,0 +1,110 @@
+# FAQ
+
+Short answers; each links to the page with the details.
+
+## Why is `TERM` set to `xterm-256color`?
+
+Every system, and every host you connect to, knows `xterm-256color`, so
+programs like vim, less, htop and tmux work everywhere without installing
+anything. Patina also sets `COLORTERM=truecolor`, which tells programs that it
+shows all colours. Nothing is installed or changed on the hosts you connect
+to. The tested programs and the few deliberate differences from other
+terminals are in [Compatibility](compatibility.md).
+
+## Should I use `TERM=patina`?
+
+Only if you need what it adds: true colour inside tmux, underline styles,
+synchronized output. The packages bring the terminfo entry `patina` (not the
+AppImage); set `TERM=patina` in a profile's environment variables. Hosts you
+reach with ssh from such a shell usually lack the entry ("unknown terminal
+type"): there use `TERM=xterm-256color ssh host`, or open the host from
+Patina's host list, whose panes always keep `xterm-256color`. See
+[TERM and terminfo](compatibility.md#term-and-terminfo).
+
+## Where are my settings, and how do I reset them?
+
+In `~/.config/patina/config.toml` (see [Configuration file](configuration.md)).
+Host lists, snippets, layouts, rules and tunnels have files of their own next
+to it. To start over with the defaults, close Patina and move `config.toml`
+somewhere else; the other files stay as they are. All folders are listed in
+[First steps](getting-started.md#where-your-files-are).
+
+## How do I take my setup to another computer?
+
+Settings → **Export & Import** writes one `.patina-export` file with the areas
+you choose; import it on the other computer, which shows what would change
+before anything does. Secrets, histories and the session are never exported.
+See [Export and import](export-import.md).
+
+## What are the `.bak` files next to my configuration?
+
+When Patina rewrites a file it could not fully take in (an unknown setting,
+comments of your own, a value from a newer version), it first copies the file
+to `<file>.bak`, for example `config.toml.bak`, and says so in the notice bar.
+Before Patina moves a file to a newer file format, it keeps the old file as
+`<file>.format-<N>.bak` (`N` is the old format number). Patina never deletes
+these copies; delete them yourself once you no longer need them. See
+[Configuration file](configuration.md).
+
+## Can I go back to an older version?
+
+Yes. Install the older package. The older Patina reads what it knows from the
+newer files, tells you once about what it does not know and keeps a `.bak`
+before it rewrites a file. To get a file back exactly as the older version
+wrote it, copy its `.format-<N>.bak` over it while Patina is closed.
+
+## Why can programs not copy to my clipboard (OSC 52)?
+
+OSC 52 lets any program in the terminal read or write your clipboard, also a
+program on a remote host you are logged in to. Patina keeps it off for that
+reason (see [Security](security.md)). To copy from tmux, vim or an ssh session,
+select with the mouse and press Ctrl+Shift+C. When the program uses the mouse
+itself (tmux with `mouse on`, vim with `mouse=a`), hold **Shift** while you
+select.
+
+## Does Patina run ssh through a shell, or change anything on the server?
+
+No. ssh (and `tsh`) are started directly, never through a shell, with the host
+and user names checked first and the host after `--`. The shell integration
+only reaches local shells: no variables, files or scripts are sent to ssh
+sessions, and nothing is installed or changed on remote hosts. See
+[Hosts](hosts.md) and [Security](security.md).
+
+## Which network connections does Patina make?
+
+Only the update check (it can be switched off), requests of plugins to servers
+you approved, plugin repositories when you fetch from them, and the SSH
+connections and tunnels you start. There is no telemetry. See
+[Updates](updates.md) and [Security](security.md).
+
+## F1 or a shortcut does not reach my program
+
+In full-screen programs (mc, htop, vim) F1 stays with the program;
+Ctrl+Shift+? always opens the list of shortcuts. Any other shortcut that a
+program needs (for example Shift+F10 in mc) can be moved to other keys or
+removed in Settings → Keyboard shortcuts. See
+[Keyboard shortcuts](shortcuts.md).
+
+## Where are the log and the crash reports, and what is in them?
+
+In `~/.local/state/patina/`: `patina.log` and `crash-<time>.txt`. They hold no
+terminal output, typed text, commands or host names, and nothing is sent
+anywhere. See
+[Crash reports and log](troubleshooting.md#crash-reports-and-log).
+
+## Where are plugin tokens kept?
+
+Only in the system keyring (Secret Service, such as GNOME Keyring or KWallet),
+never in a file. Without a keyring the plugin runs without its token. See
+[Plugins](plugins.md).
+
+## How do I update Patina?
+
+Patina tells you when a new version is out. Packages from the release page are
+updated with "Update now"; when you installed from the package repositories or
+the AUR, update with your package manager. See [Updates](updates.md).
+
+## Where can I read this handbook offline?
+
+Every package installs these pages to `/usr/share/doc/patina/docs/`; start with
+`README.md` there. They are also on GitHub in the folder `docs/`.

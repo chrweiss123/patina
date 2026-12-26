@@ -1,0 +1,27 @@
+# The handbook of Patina (mdBook): the pages of docs/ as they are, in the order of SUMMARY.md.
+# CI builds it in the job plugin-docs together with the plugin documentation (docs/plugins,
+# a book of its own nested at plugins/), checks every link and that every page is listed
+# (ci/check_book.py); the release job publishes it at https://chrweiss123.github.io/patina/docs/.
+[book]
+title = "Patina handbook"
+description = "How to install and use the Patina terminal."
+language = "en"
+# docs/ stays flat: the same files are read on GitHub, in /usr/share/doc/patina/docs and here.
+src = "."
+
+[build]
+# A page named in SUMMARY.md that does not exist is an error, not an empty page.
+create-missing = false
+# Never inside src (a local build would copy its own output into the next one).
+build-dir = "../target/handbook"
+
+[output.html]
+site-url = "/patina/docs/"
+git-repository-url = "https://github.com/chrweiss123/patina"
+
+[output.html.search]
+enable = true
+
+# The examples are not meant to run in the Rust playground.
+[output.html.playground]
+runnable = false

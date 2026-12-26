@@ -12,7 +12,7 @@ AlmaLinux 9+, Arch and CachyOS.
 | Arch, CachyOS (AUR)       | `yay -S patina-bin`                                        |
 | Anywhere (AppImage)       | `chmod +x Patina-<version>-x86_64.AppImage`, then run it   |
 
-Or set up the [package repositories](../README.md#package-repositories): apt, dnf or pacman
+Or set up the [package repositories](#package-repositories): apt, dnf or pacman
 then install and update Patina with the rest of the system.
 
 After installation, start Patina from the application menu or with `patina`.
@@ -38,7 +38,7 @@ itself: after checking the signature it has the installed `patina` check the
 package again as root and install it with `pacman -U` (system password prompt). CachyOS uses the same package. The package is signed with
 minisign, not with a pacman key: if you set `LocalFileSigLevel = Required` in
 `/etc/pacman.conf`, pacman refuses it; use the AUR package or the
-[repository](../README.md#package-repositories) (signed for pacman) then.
+[repository](#package-repositories) (signed for pacman) then.
 
 Alternatively install `patina-bin` from the AUR; your AUR helper updates it,
 Patina only shows a notice. The two packages conflict: use one of them.
@@ -47,10 +47,10 @@ Patina only shows a notice. The two packages conflict: use one of them.
 
 Repositories for apt, dnf and pacman on GitHub Pages hold the packages of the
 last three releases (pacman's lists the newest). They are signed with a key of
-their own, [`packaging/repo/patina-repo.asc`](../packaging/repo/patina-repo.asc),
+their own, [`packaging/repo/patina-repo.asc`](https://github.com/chrweiss123/patina/blob/main/packaging/repo/patina-repo.asc),
 also at <https://chrweiss123.github.io/patina/patina-repo.asc>. The commands
 for each system and the key's fingerprint are in the
-[README](../README.md#package-repositories).
+[README](https://github.com/chrweiss123/patina#package-repositories).
 
 - apt (Ubuntu 22.04+, Debian 12+; `curl` may need installing first):
   `gpg --show-keys /etc/apt/keyrings/patina.asc` shows the fingerprint; apt

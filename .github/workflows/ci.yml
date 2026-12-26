@@ -2,13 +2,13 @@
 # On every push: test, measure the test coverage, run the stress tests, check conformance
 # (vttest, programs), check formatting and
 # clippy, build, build and check
-# the example plugins, build the plugin documentation, compare the performance with earlier
+# the example plugins, build the handbook and the plugin documentation, compare the performance with earlier
 # releases, create packages and check
 # them on target systems, build the package repositories (dry run) and install from them, and
 # check the dependencies (licences, sources, known advisories).
 # On a v* tag: additionally sign and publish as a GitHub release (its description made from
 # the version's section of CHANGELOG.md by ci/release_notes.py) and update the package
-# repositories, the official plugin repository and the plugin documentation (branch gh-pages).
+# repositories, the official plugin repository and the documentation (branch gh-pages).
 # Every Monday: only the cheap checks, so new advisories show up without a push.
 # By hand with quick=true (work branches): only tests, clippy, dependencies and the fuzz build;
 # extra names heavy groups to run anyway.
@@ -60,7 +60,7 @@ env:
   # Fuzzing only (jobs fuzz-build and fuzz): a dated nightly and a pinned cargo-fuzz.
   FUZZ_TOOLCHAIN: 'nightly-2026-12-15'
   CARGO_FUZZ_VERSION: '0.13.2'
-  # Plugin documentation only (job plugin-docs): a pinned mdBook release binary, verified checksum
+  # Documentation only (job plugin-docs): a pinned mdBook release binary, verified checksum
   # (the same as the asset digest GitHub lists for the release).
   MDBOOK_VERSION: '0.5.4'
   MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
@@ -554,11 +554,15 @@ jobs:
           if-no-files-found: error
 
   plugin-docs:
-    name: Plugin documentation
-    # docs/plugins (mdBook, a pinned release binary with a verified checksum) with the rustdoc of
-    # the plugin SDK in api/, every relative link and #fragment checked (ci/check_links.py), and
-    # the tutorial plugin of the book tested and built against the SDK of this commit. The release
-    # job publishes the artifact at https://chrweiss123.github.io/patina/docs/plugins/.
+    name: Documentation (handbook and plugin book)
+    # Two mdBook books (a pinned release binary with a verified checksum) in one site: the
+    # handbook (docs/, the user documentation) at its root and the plugin documentation
+    # (docs/plugins) below plugins/, with the rustdoc of the plugin SDK in plugins/api/. Every
+    # relative link and #fragment of the site is checked (ci/check_links.py), every page of
+    # docs/ must be in the handbook's SUMMARY.md and README.md (ci/check_book.py), and the
+    # tutorial plugin of the plugin book is tested and built against the SDK of this commit. The
+    # release job publishes the artifact at https://chrweiss123.github.io/patina/docs/. The job
+    # id stays plugin-docs (the release job needs it).
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'docs'))
     runs-on: ubuntu-latest
     steps:
@@ -572,12 +576,36 @@ jobs:
           bash ci/fetch-tool.sh \
             "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
             "$MDBOOK_SHA256" mdbook
-      - name: Build the book
+      - name: Every page is in the handbook (ci/check_book.py)
+        run: python3 -I -B ci/check_book.py docs
+      - name: Build the handbook
         run: |
-          mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/plugin-docs"
+          # A warning of mdBook (such as text in <angle brackets> taken for an HTML tag, which
+          # hides it on the page) fails the job.
+          mdbook build docs --dest-dir "$RUNNER_TEMP/docs" 2>&1 | tee "$RUNNER_TEMP/handbook.log"
+          if grep -q ' WARN ' "$RUNNER_TEMP/handbook.log"; then
+            echo "::error::mdBook warned about the handbook (above)"
+            exit 1
+          fi
+          # mdBook copies every file of its source folder that is not Markdown: the plugin
+          # book's sources (built on their own below) and book.toml are no pages.
+          rm -rf "$RUNNER_TEMP/docs/plugins" "$RUNNER_TEMP/docs/book.toml"
+          test -f "$RUNNER_TEMP/docs/index.html"
+          test -f "$RUNNER_TEMP/docs/getting-started.html"
           # An include mdBook could not resolve stays in the page as written.
-          if grep -rl '{{#include' "$RUNNER_TEMP/plugin-docs"; then
-            echo "::error::an {{#include}} of the book was not resolved"
+          if grep -rl '{{#include' "$RUNNER_TEMP/docs"; then
+            echo "::error::an {{#include}} of the handbook was not resolved"
+            exit 1
+          fi
+      - name: Build the plugin book
+        run: |
+          mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/docs/plugins" 2>&1 | tee "$RUNNER_TEMP/plugin-book.log"
+          if grep -q ' WARN ' "$RUNNER_TEMP/plugin-book.log"; then
+            echo "::error::mdBook warned about the plugin book (above)"
+            exit 1
+          fi
+          if grep -rl '{{#include' "$RUNNER_TEMP/docs/plugins"; then
+            echo "::error::an {{#include}} of the plugin book was not resolved"
             exit 1
           fi
       - name: Build the API reference (rustdoc of the plugin SDK)
@@ -586,18 +614,19 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo doc --locked --no-deps -p patina-plugin-sdk
-          cp -R target/doc "$RUNNER_TEMP/plugin-docs/api"
+          cp -R target/doc "$RUNNER_TEMP/docs/plugins/api"
           # rustdoc of one crate has no index.html at its root (its help and settings pages link
           # there): one that leads to the crate.
           printf '%s\n' '<!DOCTYPE html>' '<meta charset="utf-8">' \
             '<meta http-equiv="refresh" content="0; url=patina_plugin_sdk/index.html">' \
             '<title>patina_plugin_sdk</title>' \
             '<a href="patina_plugin_sdk/index.html">patina_plugin_sdk</a>' \
-            > "$RUNNER_TEMP/plugin-docs/api/index.html"
+            > "$RUNNER_TEMP/docs/plugins/api/index.html"
       - name: Check the links
         run: |
-          python3 -I -B ci/check_links.py "$RUNNER_TEMP/plugin-docs" \
-            --site-url /patina/docs/plugins/ --no-fragments 'api/*' --no-fragments print.html
+          python3 -I -B ci/check_links.py "$RUNNER_TEMP/docs" --site-url /patina/docs/ \
+            --no-fragments 'plugins/api/*' --no-fragments print.html \
+            --no-fragments plugins/print.html
       - name: Test and build the tutorial plugin (with the SDK of this commit)
         env:
           RUSTFLAGS: -D warnings
@@ -613,8 +642,8 @@ jobs:
           ls -la target/wasm32-unknown-unknown/release/hello_plugin.wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: plugin-docs
-          path: ${{ runner.temp }}/plugin-docs
+          name: docs
+          path: ${{ runner.temp }}/docs
           if-no-files-found: error
 
   perf:
@@ -680,6 +709,10 @@ jobs:
     outputs:
       # Checked against the tag; the jobs after this one take it from here.
       version: ${{ steps.version.outputs.version }}
+      # 'true' for a release X.Y.Z, 'false' for a release candidate X.Y.Z-rc.N: candidates get
+      # packages (tested from this run's artifacts) but no AUR PKGBUILD and no package
+      # repositories (RELEASING.md, section 3).
+      plain: ${{ steps.version.outputs.plain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -694,7 +727,12 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml" >&2
             exit 1
           fi
+          # A version the packages can carry (X.Y.Z or X.Y.Z-rc.N), else stop here.
+          sh packaging/pkg-version.sh deb "$version"
+          plain=false
+          if printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then plain=true; fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "plain=${plain}" >> "$GITHUB_OUTPUT"
       - name: Install tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm desktop-file-utils
       - name: Download appimagetool (pinned version, verified checksum)
@@ -705,6 +743,7 @@ jobs:
       - name: Build packages
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          PLAIN: ${{ steps.version.outputs.plain }}
         run: |
           chmod +x bin/patina
           desktop-file-validate packaging/io.github.chrweiss123.Patina.desktop
@@ -713,13 +752,44 @@ jobs:
           packaging/build-tarball.sh "$VERSION" bin/patina out
           APPIMAGETOOL="$PWD/appimagetool.AppImage --appimage-extract-and-run" \
             packaging/build-appimage.sh "$VERSION" bin/patina out
-          # PKGBUILD with version and checksum of the tarball
-          sum=$(sha256sum "out/patina-$VERSION-x86_64-linux.tar.gz" | cut -d' ' -f1)
-          sed "s/^pkgver=.*/pkgver=$VERSION/; s/^sha256sums=.*/sha256sums=('$sum')/" \
-            packaging/arch/PKGBUILD > out/PKGBUILD
+          # PKGBUILD with version and checksum of the tarball (the AUR package follows releases
+          # only).
+          if [ "$PLAIN" = true ]; then
+            sum=$(sha256sum "out/patina-$VERSION-x86_64-linux.tar.gz" | cut -d' ' -f1)
+            sed "s/^pkgver=.*/pkgver=$VERSION/; s/^sha256sums=.*/sha256sums=('$sum')/" \
+              packaging/arch/PKGBUILD > out/PKGBUILD
+          else
+            echo "::notice::pre-release $VERSION: no AUR PKGBUILD"
+          fi
           ls -la out
       - name: AppImage smoke test
         run: ./out/Patina-*.AppImage --appimage-extract-and-run --version
+      - name: Package versions of a release candidate (packaging/pkg-version.sh)
+        # The packages of this commit built once more as 1.0.0-rc.1: what a release candidate
+        # carries, and that dpkg and rpm sort it after 0.13.0 and before 1.0.0 (else an rc
+        # would never be updated to the release). Not uploaded.
+        run: |
+          rc=$(sh packaging/pkg-version.sh deb 1.0.0-rc.1)
+          test "$rc" = 1.0.0~rc.1
+          test "$(sh packaging/pkg-version.sh rpm 1.0.0-rc.1)" = "$rc"
+          dpkg --compare-versions 0.13.0 lt "$rc"
+          dpkg --compare-versions "$rc" lt 1.0.0~rc.2
+          dpkg --compare-versions 1.0.0~rc.2 lt 1.0.0
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "1.0.0"))}')" = -1
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "1.0.0~rc.2"))}')" = -1
+          test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "0.13.0"))}')" = 1
+          rcout="$RUNNER_TEMP/rc"
+          packaging/build-deb.sh 1.0.0-rc.1 bin/patina "$rcout"
+          packaging/build-rpm.sh 1.0.0-rc.1 bin/patina "$rcout"
+          ls -la "$rcout"
+          test "$(dpkg-deb -f "$rcout/patina_1.0.0~rc.1_amd64.deb" Version)" = 1.0.0~rc.1
+          test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$rcout/patina-1.0.0~rc.1-1.x86_64.rpm")" = 1.0.0~rc.1-1
+          # Anything else is refused before a package is built.
+          if packaging/build-deb.sh 1.0.0-beta bin/patina "$rcout/bad"; then
+            echo "::error::build-deb.sh took the version 1.0.0-beta"
+            exit 1
+          fi
+          test ! -e "$rcout/bad"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -739,6 +809,7 @@ jobs:
     container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     env:
       VERSION: ${{ needs.package.outputs.version }}
+      PLAIN: ${{ needs.package.outputs.plain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -755,12 +826,18 @@ jobs:
           chmod -R a+rX .
           useradd -m builder
           mkdir -p out aur
-          cp packages/PKGBUILD "packages/patina-$VERSION-x86_64-linux.tar.gz" aur/
           chown builder out aur
           runuser -u builder -- packaging/build-arch.sh "$VERSION" bin/patina out
-          # The AUR package from the release tarball (found next to the PKGBUILD, not downloaded).
-          runuser -u builder -- sh -c 'cd aur && PKGDEST="$PWD" makepkg --nodeps --noconfirm --clean'
+          # The AUR package from the release tarball (found next to the PKGBUILD, not
+          # downloaded). It follows releases only: a release candidate has no PKGBUILD.
+          if [ "$PLAIN" = true ]; then
+            cp packages/PKGBUILD "packages/patina-$VERSION-x86_64-linux.tar.gz" aur/
+            runuser -u builder -- sh -c 'cd aur && PKGDEST="$PWD" makepkg --nodeps --noconfirm --clean'
+          else
+            echo "::notice::pre-release $VERSION: the AUR package is not built"
+          fi
           for file in out/*.pkg.tar.zst aur/*.pkg.tar.zst; do
+            [ -e "$file" ] || continue
             bsdtar -tvf "$file"
             if bsdtar -tvf "$file" | awk '($3 != "root" && $3 != "0") || ($4 != "root" && $4 != "0")' | grep .; then
               echo "$file: files not owned by root" >&2
@@ -775,8 +852,23 @@ jobs:
           mkdir -p out-repo
           chown builder out-repo
           runuser -u builder -- repo-add -q out-repo/patina.db.tar.zst \
-            "out/patina-$VERSION-1-x86_64.pkg.tar.zst"
+            "out/patina-$(sh packaging/pkg-version.sh arch "$VERSION")-1-x86_64.pkg.tar.zst"
           ls -la out-repo
+      - name: Package version of a release candidate (packaging/pkg-version.sh)
+        # The package of this commit built once more as 1.0.0-rc.1: pacman's vercmp sorts it
+        # after 0.13.0 and before 1.0.0, and makepkg takes the version. Not uploaded.
+        run: |
+          rc=$(sh packaging/pkg-version.sh arch 1.0.0-rc.1)
+          test "$rc" = 1.0.0rc.1
+          test "$(vercmp 0.13.0 "$rc")" = -1
+          test "$(vercmp "$rc" 1.0.0rc.2)" = -1
+          test "$(vercmp 1.0.0rc.2 1.0.0)" = -1
+          test "$(vercmp "$rc-1" 1.0.0-1)" = -1
+          mkdir -p out-rc
+          chown builder out-rc
+          runuser -u builder -- packaging/build-arch.sh 1.0.0-rc.1 bin/patina out-rc
+          ls -la out-rc
+          test "$(pacman -Qp out-rc/patina-1.0.0rc.1-1-x86_64.pkg.tar.zst)" = "patina 1.0.0rc.1-1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-package
@@ -921,7 +1013,7 @@ jobs:
             "$RUNNER_TEMP/site-extra/plugins" "$keys/throwaway.key" "$keys/throwaway.pub" "$keys/pass"
           rm -rf "$keys"
       - name: Check the scripts
-        run: shellcheck packaging/repo/*.sh ci/*.sh
+        run: shellcheck packaging/repo/*.sh ci/*.sh packaging/pkg-version.sh
       - name: The README shows the fingerprint of the repository key
         run: |
           GNUPGHOME=$(mktemp -d)
@@ -933,8 +1025,15 @@ jobs:
           # In the pacman command and in groups of four.
           test "$(tr -d ' ' < README.md | grep -c "$fpr")" -ge 2
           gpgconf --kill all
+      - name: A release candidate gets no package repositories
+        if: needs.package.outputs.plain != 'true'
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          echo "::notice::pre-release $VERSION: the package repositories are not built (never published, RELEASING.md section 3)"
       - name: Build the repositories (dry run, throwaway key with a passphrase)
         id: build
+        if: needs.package.outputs.plain == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
@@ -961,6 +1060,7 @@ jobs:
           echo "fingerprint=$fpr" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.package.outputs.plain == 'true'
         with:
           name: repo-site
           path: site/
@@ -973,8 +1073,9 @@ jobs:
     name: Repository smoke test ${{ matrix.image }}
     # The README's commands with file:// URLs and the throwaway key: first against a tampered
     # copy (must fail because of its signature), then install from the repository and run.
-    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
-    needs: repo-build
+    # Releases only: a release candidate has no repositories (job repo-build).
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages')) && needs.package.outputs.plain == 'true'
+    needs: [package, repo-build]
     runs-on: ubuntu-latest
     # The same dnf step as the smoke test: a hanging cell must not hold the run for hours.
     timeout-minutes: 30
@@ -1205,7 +1306,9 @@ jobs:
 
   release:
     name: Sign and publish
-    if: github.ref_type == 'tag' && github.event_name != 'schedule'
+    # Only plain versions (vX.Y.Z) are released; a release candidate tag (vX.Y.Z-rc.N) is
+    # tested from the artifacts of its run (RELEASING.md, section 3).
+    if: github.ref_type == 'tag' && github.event_name != 'schedule' && !contains(github.ref_name, '-')
     needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
@@ -1283,14 +1386,14 @@ jobs:
           umask 022
           sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
             "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/minisign.pub "$keys/pass"
-      - name: The plugin documentation
-        # The book and the SDK's API reference of the job plugin-docs, published with the package
-        # repositories below at https://chrweiss123.github.io/patina/docs/plugins/ (plain
-        # versions only).
+      - name: The documentation
+        # The handbook, the plugin book and the SDK's API reference of the job plugin-docs,
+        # published with the package repositories below at
+        # https://chrweiss123.github.io/patina/docs/ (plain versions only).
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: plugin-docs
-          path: ${{ runner.temp }}/site-extra/docs/plugins
+          name: docs
+          path: ${{ runner.temp }}/site-extra/docs
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1402,6 +1505,19 @@ jobs:
             sleep 30
           done
           echo "::warning::$url does not list $version after 10 minutes: check the Pages build."
+      - name: Check that the Pages site serves the handbook
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          url="https://chrweiss123.github.io/patina/docs/"
+          for attempt in $(seq 1 20); do
+            if curl -fsSI "$url" >/dev/null 2>&1; then
+              echo "The Pages site serves the handbook (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url does not answer after 10 minutes: check the Pages build."
       - name: Check that the Pages site serves the official plugin repository
         if: steps.repos.outputs.pushed != ''
         continue-on-error: true

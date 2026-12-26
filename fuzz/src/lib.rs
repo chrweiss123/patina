@@ -51,6 +51,7 @@ mod patina {
     pub mod extras;
     pub mod focus;
     pub mod fonts;
+    pub mod formats;
     pub mod graphics;
     pub mod group;
     pub mod guard;
@@ -63,6 +64,7 @@ mod patina {
     pub mod i18n;
     pub mod icons;
     pub mod instance;
+    pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
     pub mod layouts;
