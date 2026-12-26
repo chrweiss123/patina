@@ -42,7 +42,7 @@ impl Layer {
 pub(crate) struct Deviation {
     /// Its anchor in docs/compatibility.md.
     pub id: &'static str,
-    /// `vttest`, `answers`, `widths`, `apps` or `terminfo`.
+    /// `vttest`, `answers`, `widths`, `apps`, `terminfo`, `keyboard` or `render`.
     pub suite: &'static str,
     /// The cases, separated by blanks: a vttest menu path and screen (`1#3`), a query, a
     /// character, a program and what was checked. A final `*` covers every case that starts
@@ -152,6 +152,20 @@ pub(crate) const ALL: &[Deviation] = &[
         case: "xtwinops-*",
         layer: Layer::Patina,
         why: "programs cannot resize, move, iconify or maximise the window",
+    },
+    Deviation {
+        id: "kitty-query-after-set",
+        suite: "keyboard",
+        case: "stack/set-replace stack/set-union stack/set-difference",
+        layer: Layer::Core,
+        why: "the core answers `CSI ? u` with the last pushed flags; flags set with `CSI = u` take effect but are not reported",
+    },
+    Deviation {
+        id: "kitty-stack-limit",
+        suite: "keyboard",
+        case: "stack/guard-over-limit",
+        layer: Layer::Patina,
+        why: "a push beyond 256 modes per screen is undone instead of dropping the oldest mode (the core panics at 4097)",
     },
 ];
 

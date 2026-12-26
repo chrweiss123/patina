@@ -78,6 +78,11 @@ The CI job `conformance` runs the whole application without a window:
   sizes, and no answer where Patina deliberately gives none.
 * **Character widths** compared with glibc.
 * **The programs** above.
+* **Keyboard**: a program pushes, pops and sets the kitty keyboard flags and
+  reads the keys Patina sends for them (flags 0, 1, 8 and 31, presses,
+  repeats and releases).
+* **Emoji and CJK** drawn: they come from a fallback font (Noto Color Emoji,
+  Noto CJK) and stay inside their two cells.
 
 esctest is not run: it checks the screen by reading it back (DECRQCRA), which
 Patina does not allow. The job summary lists every case with its result:
@@ -144,3 +149,14 @@ calls them unprintable.
 <a id="xtwinops"></a>
 **xtwinops** (Patina): programs cannot resize, move, iconify or maximise the
 window; the size reports (`CSI 14 t`, `CSI 18 t`) are answered.
+
+<a id="kitty-query-after-set"></a>
+**kitty-query-after-set** (core): after a program sets keyboard flags with
+`CSI = flags ; mode u` instead of pushing them, the keys follow the new flags,
+but the query `CSI ? u` still reports the last pushed ones. Programs push their
+flags (Neovim, Helix, fish do), so this rarely shows.
+
+<a id="kitty-stack-limit"></a>
+**kitty-stack-limit** (Patina): a program can push at most 256 keyboard modes
+per screen; a further push is undone, where the protocol would drop the oldest
+mode instead. The terminal core would end the pane at 4097 pushes.
