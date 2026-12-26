@@ -1981,6 +1981,21 @@ mod tests {
     }
 
     #[test]
+    fn a_held_session_ends_when_the_service_goes_away() {
+        let (tmp, service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        drop(link);
+        // The service ends with its shells and closes every connection at once.
+        drop(service);
+        drop(tmp);
+        // The loop sees the hang-up as the shell's end (instead of spinning on it).
+        assert!(eventually(
+            || session.take_dead_loop() || session.exit().is_some()
+        ));
+    }
+
+    #[test]
     fn password_prompts_are_seen_in_held_sessions() {
         let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
         let link = Link::connect(&path).unwrap();

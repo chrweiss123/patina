@@ -10,7 +10,7 @@
 //! local PTY.
 
 use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -378,6 +378,9 @@ impl HeldState {
 /// The "PTY" of a held pane for the terminal's event loop.
 pub struct HeldPty {
     sock: Arc<SeqSocket>,
+    /// A second descriptor of `sock`, polled for its hang-up only (as the child event): the loop
+    /// does not read a socket that hung up, so a service that went away is noticed here.
+    hup: OwnedFd,
     child_rx: UnixStream,
     state: Arc<HeldState>,
     reader: Option<HeldReader>,
@@ -399,8 +402,10 @@ impl HeldPty {
             replay_end_seen: AtomicBool::new(false),
         });
         let sock = Arc::new(conn.sock);
+        let hup = sock.as_fd().try_clone_to_owned()?;
         let pty = HeldPty {
             sock: sock.clone(),
+            hup,
             child_rx,
             state: state.clone(),
             reader: Some(HeldReader {
@@ -454,7 +459,9 @@ impl HeldPty {
                 &self.child_rx,
                 PollEvent::readable(CHILD_KEY),
                 PollMode::Level,
-            )
+            )?;
+            // No interest: only the hang-up (always reported) wakes the loop.
+            poll.add_with_mode(&self.hup, PollEvent::none(CHILD_KEY), PollMode::Level)
         }
     }
 
@@ -470,6 +477,7 @@ impl HeldPty {
 
     pub fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
         let _ = poll.delete(&self.child_rx);
+        let _ = poll.delete(&self.hup);
         poll.delete(&*self.sock)
     }
 
@@ -477,10 +485,35 @@ impl HeldPty {
     pub fn next_child_event(&mut self) -> Option<ChildEvent> {
         let mut byte = [0u8; 1];
         if !matches!((&self.child_rx).read(&mut byte), Ok(1)) {
-            return None;
+            if self.state.has_ended() || !self.sock.hung_up() {
+                return None;
+            }
+            // The service closed the connection: what is left is read for the exit only.
+            let status = self.exit_after_hang_up();
+            self.state.ended(status);
+            let _ = (&self.child_rx).read(&mut byte);
+            return Some(ChildEvent::Exited(status));
         }
         let exit = *self.state.exit.lock().unwrap_or_else(|p| p.into_inner());
         exit.map(ChildEvent::Exited)
+    }
+
+    /// The exit status among the frames left on a connection that hung up, if it is there.
+    fn exit_after_hang_up(&self) -> Option<ExitStatus> {
+        let mut buf = vec![0u8; MAX_FRAME];
+        for _ in 0..1024 {
+            match self.sock.recv(&mut buf, false) {
+                Ok(len) if len > 0 => {
+                    if let Ok(FromDaemon::Exit { status }) = proto::decode_from_daemon(&buf[..len])
+                    {
+                        return status.map(ExitStatus::from_raw);
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::ConnectionReset => {}
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Tells the service the new size.

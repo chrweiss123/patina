@@ -217,6 +217,25 @@ impl SeqSocket {
         unsafe { libc::shutdown(self.as_raw_fd(), libc::SHUT_RDWR) };
     }
 
+    /// No more frames from this side; the peer still reads what was sent (and sees no hang-up
+    /// until this socket closes).
+    pub fn shutdown_write(&self) {
+        // SAFETY: plain system call on a descriptor this socket owns.
+        unsafe { libc::shutdown(self.as_raw_fd(), libc::SHUT_WR) };
+    }
+
+    /// Whether the peer has closed its end (`POLLHUP`), without waiting.
+    pub fn hung_up(&self) -> bool {
+        let mut fd = libc::pollfd {
+            fd: self.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `fd` is valid for the call; one entry, no waiting.
+        let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+        ready > 0 && fd.revents & libc::POLLHUP != 0
+    }
+
     fn flags(wait: bool) -> libc::c_int {
         libc::MSG_NOSIGNAL | if wait { 0 } else { libc::MSG_DONTWAIT }
     }

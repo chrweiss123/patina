@@ -741,21 +741,29 @@ fn spawn_shell(shared: &Arc<Shared>, conn: Conn, req: SpawnRequest) {
     let spawned = std::thread::Builder::new()
         .name("sessions-pump".to_owned())
         .spawn(move || {
-            let _entry = EntryGuard {
+            let entry = EntryGuard {
                 shared: pump_shared.clone(),
                 id,
             };
-            match Pump::new(id, pty, wake_rx, receiver, pump_shared, req.size) {
+            let stop = pump_shared.clone();
+            let ended = match Pump::new(id, pty, wake_rx, receiver, pump_shared, req.size) {
                 Ok(mut pump) => {
                     pump.attach(conn, req.size, false);
                     pump.run();
+                    pump.ended.take()
                 }
                 Err(err) => {
                     log::warn!(
                         "session service: a shell could not be served ({:?})",
                         err.kind()
                     );
+                    None
                 }
+            };
+            // The shell is gone from the list now; its pane may still be reading the end.
+            drop(entry);
+            if let Some(conn) = ended {
+                linger(&conn.sock, &stop);
             }
         });
     match spawned {
@@ -769,6 +777,37 @@ fn spawn_shell(shared: &Arc<Shared>, conn: Conn, req: SpawnRequest) {
         }
         Err(_) => {
             registry.shells.remove(&id);
+        }
+    }
+}
+
+/// How long the connection of a shell that ended stays open for its pane to read the last frames.
+const LINGER: Duration = Duration::from_secs(10);
+
+/// Keeps the connection of an ended shell open until the pane closes it (at most [`LINGER`]):
+/// a pane's event loop does not read a socket that hung up, so closing first could cost it the
+/// last output and the exit.
+fn linger(sock: &SeqSocket, shared: &Shared) {
+    let _ = sock.set_timeouts(Some(Duration::from_millis(200)), None);
+    let until = Instant::now() + LINGER;
+    let mut buf = [0u8; 256];
+    while Instant::now() < until && !shared.stopped() {
+        match sock.recv(&mut buf, true) {
+            // Closed by the pane, or nothing to wait for any more.
+            Ok(0) => return,
+            Err(err)
+                if !matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::InvalidData
+                ) =>
+            {
+                return
+            }
+            // Late input of the pane, or still waiting.
+            _ => {}
         }
     }
 }
@@ -795,6 +834,8 @@ struct Pump {
     shared: Arc<Shared>,
     ring: Ring,
     client: Option<Conn>,
+    /// The pane connection after the shell ended (see [`linger`]).
+    ended: Option<Conn>,
     /// Frames waiting for the pane connection, and their bytes.
     out: VecDeque<Vec<u8>>,
     out_bytes: usize,
@@ -833,6 +874,7 @@ impl Pump {
             shared,
             ring: Ring::new(RING_BYTES),
             client: None,
+            ended: None,
             out: VecDeque::new(),
             out_bytes: 0,
             input: VecDeque::new(),
@@ -1180,11 +1222,15 @@ impl Pump {
         if let Ok(frame) = proto::encode_from_daemon(&FromDaemon::Exit { status: raw }) {
             self.queue(frame);
         }
-        if let Some(client) = &self.client {
-            for frame in &self.out {
-                if client.sock.send(frame, true).is_err() {
-                    break;
-                }
+        if let Some(client) = self.client.take() {
+            let _ = self.poller.delete(&client.sock);
+            let sent = self
+                .out
+                .iter()
+                .all(|frame| client.sock.send(frame, true).is_ok());
+            if sent {
+                client.sock.shutdown_write();
+                self.ended = Some(client);
             }
         }
         log::info!("session service: a shell ended");
