@@ -3,8 +3,10 @@
 //! Import" settings page asks (`settings_transfer::Request`), the files are read and written on
 //! a background thread, and the page shows the result.
 //!
-//! An import first saves what it is about to change as an export file in Patina's state folder
-//! (the newest five are kept), then merges against the state as it is at that moment. The color
+//! An import first checks that it still does what the preview showed (if the state of this
+//! device changed since the file was loaded, it stops and the preview is made again), saves
+//! what it is about to change as an export file in Patina's state folder (the newest five are
+//! kept), then merges against the state as it is at that moment. The color
 //! scheme files and `hosts.toml` are written by the background task; the settings, snippets and
 //! layouts come back to the application and take the way of every settings change
 //! (`Message::SettingsChanged`: limits, protected saves, applying).
@@ -24,6 +26,7 @@ use crate::plugin_app::FromImport;
 use crate::settings_transfer::{Exported, Request, Snapshot};
 use crate::transfer::files::{self, Applied, Loaded};
 use crate::transfer::imported::PluginImport;
+use crate::transfer::merge::Current;
 use crate::transfer::{Area, Mode};
 use crate::{hosts, settings_ui, updater};
 use crate::{App, Message};
@@ -36,6 +39,9 @@ pub(crate) enum Msg {
     Loaded(Result<Arc<Loaded>, String>),
     /// An import is done, or why it was stopped.
     Imported(Arc<Result<Applied, String>>),
+    /// An import changed nothing: the state of this device changed since the file was loaded.
+    /// The state as it is now, for a new preview.
+    Changed(Arc<Current>),
     /// A file was dropped on the window.
     Dropped(PathBuf),
 }
@@ -81,6 +87,16 @@ fn export(
     })
 }
 
+/// The message of a finished import (on a background thread).
+fn import_done(result: Result<files::Outcome, String>) -> Message {
+    let msg = match result {
+        Ok(files::Outcome::Applied(applied)) => Msg::Imported(Arc::new(Ok(*applied))),
+        Ok(files::Outcome::Changed(current)) => Msg::Changed(Arc::new(*current)),
+        Err(error) => Msg::Imported(Arc::new(Err(error))),
+    };
+    Message::Transfer(msg)
+}
+
 /// "Settings & shortcuts, Snippets".
 fn area_names(areas: &[Area]) -> String {
     let names: Vec<&str> = areas.iter().map(|area| area.label()).collect();
@@ -104,6 +120,7 @@ impl App {
                 Task::none()
             }
             Msg::Imported(result) => self.transfer_imported(&result),
+            Msg::Changed(current) => self.transfer_changed(&current),
             Msg::Dropped(path) => self.transfer_dropped(path),
         };
         self.transfer_page_refresh();
@@ -184,25 +201,36 @@ impl App {
         let loaded = Arc::clone(loaded);
         self.transfer.page.importing = true;
         self.transfer.page.imported = None;
-        // The settings as they are now, not as they were when the file was loaded.
+        // The settings as they are now, not as they were when the file was loaded: if the
+        // import would do something else with them than the preview showed, it stops.
         let sources = self.transfer_sources();
         let backups = self.transfer.backups.clone();
         Task::perform(
             updater::blocking(move || {
-                files::apply(
-                    &loaded.imported,
+                files::apply_loaded(
+                    &loaded,
                     &choices,
                     &sources,
                     backups.as_deref(),
                     crate::clock::now_secs(),
                 )
             }),
-            |result| {
-                Message::Transfer(Msg::Imported(Arc::new(
-                    result.and_then(std::convert::identity),
-                )))
-            },
+            |result| import_done(result.and_then(std::convert::identity)),
         )
+    }
+
+    /// An import stopped before it changed anything: the state of this device changed since the
+    /// file was loaded. The preview is made again from the state as it is now (the chosen areas
+    /// and modes stay); "Import" then does what it shows.
+    fn transfer_changed(&mut self, current: &Current) -> Task<Message> {
+        self.transfer.page.importing = false;
+        log::info!("import stopped: the state changed since the file was loaded");
+        if let Some(Ok(loaded)) = &mut self.transfer.page.loaded {
+            Arc::make_mut(loaded).current = current.clone();
+        }
+        let notice = tr("Something changed since the file was loaded; nothing was imported. Check the preview and import again.");
+        self.transfer.page.imported = Some(vec![notice.to_owned()]);
+        Task::none()
     }
 
     /// An import is done: the application takes over what it changed.
@@ -560,6 +588,92 @@ mod tests {
             .imported
             .as_ref()
             .is_some_and(|lines| lines.len() == 1));
+        assert!(!dir.0.join("hosts.toml").exists());
+    }
+
+    #[test]
+    fn an_import_stops_when_the_preview_is_out_of_date() {
+        let dir = TempDir::new();
+        let mut app = app();
+        app.transfer.hosts = Some(dir.0.join("hosts.toml"));
+        app.transfer.backups = Some(dir.0.join("backups"));
+        let file = other_device(&dir.0);
+        app.open_settings();
+        let _ = app.update(Message::Settings(UiMessage::Select(
+            settings_ui::Category::Transfer,
+        )));
+        send(&mut app, PageMsg::ImportPath(file.display().to_string()));
+        send(&mut app, PageMsg::Load);
+        let loaded = files::load(&file, &app.transfer_sources()).map(Arc::new);
+        let _ = app.update(Message::Transfer(Msg::Loaded(loaded)));
+        send(&mut app, PageMsg::ImportArea(Area::Hosts, false));
+        // A snippet is added while the preview is shown.
+        app.settings.snippets.list.push(crate::snippets::Snippet {
+            name: "Disk".into(),
+            text: "df -h".into(),
+            ..crate::snippets::Snippet::default()
+        });
+        let before = app.settings.clone();
+        send(&mut app, PageMsg::Import);
+        assert!(app.transfer.page.importing);
+        // The background work, as the task runs it: nothing is changed.
+        let Some(Ok(loaded)) = app.transfer.page.loaded.clone() else {
+            panic!("loaded");
+        };
+        let choices = page(&app).import_choices();
+        let result = files::apply_loaded(
+            &loaded,
+            &choices,
+            &app.transfer_sources(),
+            app.transfer.backups.as_deref(),
+            1_766_500_000,
+        );
+        assert!(matches!(result, Ok(files::Outcome::Changed(_))));
+        let _ = app.update(import_done(result));
+        assert!(!app.transfer.page.importing);
+        assert_eq!(app.settings, before);
+        assert!(!dir.0.join("backups").exists());
+        let lines = page(&app).data.imported.clone().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("Check the preview"), "{lines:?}");
+        // The preview is made from the state as it is now, with the same choices.
+        let Some(Ok(refreshed)) = app.transfer.page.loaded.clone() else {
+            panic!("still loaded");
+        };
+        assert_eq!(refreshed.current.settings, app.settings);
+        assert_eq!(page(&app).import_choices(), choices);
+        assert_eq!(
+            page(&app).previews,
+            crate::transfer::preview::preview(
+                &refreshed.imported,
+                &refreshed.current,
+                &page(&app).modes
+            )
+        );
+        // A second "Import" does what that preview shows.
+        send(&mut app, PageMsg::Import);
+        let shown =
+            crate::transfer::merge::merge(&refreshed.imported, &refreshed.current, &choices);
+        let result = files::apply_loaded(
+            &refreshed,
+            &choices,
+            &app.transfer_sources(),
+            app.transfer.backups.as_deref(),
+            1_766_500_001,
+        );
+        assert!(matches!(result, Ok(files::Outcome::Applied(_))));
+        let _ = app.update(import_done(result));
+        assert!(app.transfer.page.loaded.is_none());
+        let names = |list: &[crate::snippets::Snippet]| -> Vec<String> {
+            list.iter().map(|snippet| snippet.name.clone()).collect()
+        };
+        let expected = shown.settings.expect("the snippets");
+        assert_eq!(
+            names(&app.settings.snippets.list),
+            names(&expected.snippets.list)
+        );
+        assert!(names(&app.settings.snippets.list).contains(&"Disk".to_owned()));
+        assert!(names(&app.settings.snippets.list).contains(&"Uptime".to_owned()));
         assert!(!dir.0.join("hosts.toml").exists());
     }
 

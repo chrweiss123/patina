@@ -886,6 +886,36 @@ pub fn apply(
     })
 }
 
+/// What an import of a loaded file did.
+#[derive(Clone, Debug)]
+pub enum Outcome {
+    /// The file was imported.
+    Applied(Box<Applied>),
+    /// The state of this device changed since the file was loaded: "Import" would do something
+    /// the preview did not show, so nothing was changed. The state as it is now, for a new
+    /// preview.
+    Changed(Box<Current>),
+}
+
+/// Imports the chosen areas of `loaded` as `apply` does, but only when that does exactly what
+/// the preview showed: merged with the state as it is now, the result must be the one merged
+/// with `loaded.current` (the state the preview was made from).
+pub fn apply_loaded(
+    loaded: &Loaded,
+    choices: &BTreeMap<Area, Mode>,
+    sources: &Sources,
+    backups: Option<&Path>,
+    now: u64,
+) -> Result<Outcome, String> {
+    let (state, _) = current(sources);
+    let shown = merge::merge(&loaded.imported, &loaded.current, choices);
+    if merge::merge(&loaded.imported, &state, choices) != shown {
+        return Ok(Outcome::Changed(Box::new(state)));
+    }
+    apply(&loaded.imported, choices, sources, backups, now)
+        .map(|applied| Outcome::Applied(Box::new(applied)))
+}
+
 /// Writes and removes the color scheme files of an import in `dir`; `true` if a file changed.
 /// Problems go to `notices`.
 fn write_themes(
@@ -1740,5 +1770,58 @@ mod tests {
             backup_order("before-import-20261224-120000-2.config.toml"),
             ("20261224-120000".to_owned(), 2)
         );
+    }
+
+    #[test]
+    fn an_import_never_does_what_its_preview_did_not_show() {
+        let dir = TempDir::new();
+        let snippet = |name: &str, text: &str| crate::snippets::Snippet {
+            name: name.into(),
+            text: text.into(),
+            ..crate::snippets::Snippet::default()
+        };
+        // An export file of another device with one snippet.
+        let mut other = sources();
+        other.settings.snippets.list = vec![snippet("Uptime", "uptime")];
+        let file = dir.0.join("other.patina-export");
+        let areas: BTreeSet<Area> = [Area::Snippets].into_iter().collect();
+        export(&areas, &other, &file, 1).unwrap();
+        let mut sources = sources();
+        let loaded = load(&file, &sources).unwrap();
+        let choices: BTreeMap<Area, Mode> = [(Area::Snippets, Mode::Merge)].into_iter().collect();
+        // A snippet is added while the preview is shown: nothing is imported, the state as it
+        // is now comes back.
+        sources
+            .settings
+            .snippets
+            .list
+            .push(snippet("Load", "cat /proc/loadavg"));
+        let backups = dir.0.join("backups");
+        let outcome = apply_loaded(&loaded, &choices, &sources, Some(&backups), 1_766_500_000);
+        let Ok(Outcome::Changed(state)) = outcome else {
+            panic!("the import was not stopped");
+        };
+        assert_eq!(state.settings, sources.settings);
+        assert!(!backups.exists());
+        // The preview made from that state is what "Import" does now.
+        let loaded = Loaded {
+            current: *state,
+            ..loaded
+        };
+        let shown = merge::merge(&loaded.imported, &loaded.current, &choices);
+        let outcome = apply_loaded(&loaded, &choices, &sources, Some(&backups), 1_766_500_000);
+        let Ok(Outcome::Applied(applied)) = outcome else {
+            panic!("the import was stopped again");
+        };
+        assert_eq!(applied.settings, shown.settings);
+        let settings = applied.settings.expect("the snippets");
+        let names: Vec<&str> = settings
+            .snippets
+            .list
+            .iter()
+            .map(|snippet| snippet.name.as_str())
+            .collect();
+        assert_eq!(names, ["Disk", "Load", "Uptime"]);
+        assert!(applied.backup.is_some());
     }
 }

@@ -1175,7 +1175,7 @@ impl App {
             self.w.pending_paste = Some(broadcast::PendingPaste {
                 source: pane,
                 text,
-                panes: targets.len(),
+                targets,
                 snippet: Some(true),
                 editor: true,
             });

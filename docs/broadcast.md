@@ -33,7 +33,9 @@ Enter chooses, Esc closes it:
   shows "Broadcast off", is dimmed and only gets what you type into it directly.
 - Keys are encoded for the pane you type in and sent unchanged to the others.
 - A paste goes to all participating panes. If it contains a line break, Patina
-  asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels).
+  asks first ("Paste 3 lines into 4 panes?"; Enter pastes, Esc cancels). It
+  pastes into the panes it named only; if one of them left the broadcast while
+  the question was open, nothing is sent.
 - The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
   Enter to all participating panes, also those in other tabs and windows; in
   red it shows how many of them are live. Opening it starts a broadcast if the

@@ -227,6 +227,16 @@ pub fn is_token(text: &str) -> bool {
         .is_ok_and(|spans| spans.len() == 1 && spans[0] == (0..text.len()))
 }
 
+/// Where the placeholders this module writes stand in one line of text (byte ranges), so a
+/// view can mark them. A line whose search takes too long marks nothing (the text itself is
+/// redacted either way).
+pub fn placeholders(line: &str) -> Vec<Range<usize>> {
+    detectors()
+        .token
+        .find_spans(line, 0, MAX_SPANS)
+        .unwrap_or_default()
+}
+
 /// Redacts the lines of one export or copy (numbers stay the same across its lines).
 #[derive(Debug)]
 pub struct Redactor {

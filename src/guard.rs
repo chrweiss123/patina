@@ -1117,11 +1117,11 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
     let paste = crate::broadcast::PendingPaste {
         source,
         text,
-        panes: pending.targets.len(),
+        targets: pending.targets.clone(),
         snippet,
         editor,
     };
-    (paste.panes > 1).then(|| crate::broadcast::question(&paste))
+    (paste.panes() > 1).then(|| crate::broadcast::question(&paste))
 }
 
 /// The pane and the host a rule's command would run in, as the confirmation names them.

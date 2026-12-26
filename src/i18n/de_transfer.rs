@@ -210,6 +210,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("there is no folder for it", "es gibt keinen Ordner dafür"),
     (
+        "Something changed since the file was loaded; nothing was imported. Check the preview and import again.",
+        "Seit dem Laden der Datei hat sich etwas geändert; nichts wurde importiert. Prüfe die Vorschau und importiere erneut.",
+    ),
+    (
         "Could not remove {file}: {error}",
         "{file} konnte nicht entfernt werden: {error}",
     ),

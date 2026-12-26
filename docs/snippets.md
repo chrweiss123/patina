@@ -10,7 +10,8 @@ pane.
   `_`, `-` or spaces) asks for a value before the text is inserted. One small
   field for each different placeholder, in the order they appear; the same
   name twice is asked once. A live preview line shows the result (`↵` marks a
-  line break). Tab moves between the fields, Enter inserts, Esc cancels. The
+  line break; invisible characters such as zero-width spaces or direction marks,
+  which are sent too, show as `�`). Tab moves between the fields, Enter inserts, Esc cancels. The
   values are remembered for the next use while Patina runs (never saved).
   `{{` that does not form a placeholder stays as it is.
 * **Values are inserted as typed**, no quoting for the shell is added. But a

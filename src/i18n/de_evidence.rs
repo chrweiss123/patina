@@ -113,10 +113,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Saved evidence logs", "Gespeicherte Nachweis-Protokolle"),
     ("Search text", "Text suchen"),
     ("Search, read and export the logs in the folder. The files are never changed.", "Protokolle im Ordner durchsuchen, lesen und exportieren. Die Dateien werden nie verändert."),
+    ("Show original briefly", "Original kurz anzeigen"),
     ("Show evidence logs…", "Nachweis-Protokolle anzeigen …"),
     ("The export is larger than 10 MB and was not copied; save it to a file instead.", "Der Export ist größer als 10 MB und wurde nicht kopiert; stattdessen als Datei speichern."),
     ("The log is larger than 64 MB; only the first 64 MB are used.", "Das Protokoll ist größer als 64 MB; nur die ersten 64 MB werden verwendet."),
     ("The log viewer could not be started.", "Die Protokollanzeige konnte nicht gestartet werden."),
+    ("The original is shown; the export stays redacted.", "Das Original wird angezeigt; der Export bleibt geschwärzt."),
     ("The original log stays unchanged.", "Das Original-Protokoll bleibt unverändert."),
     ("The whole log is exported.", "Das ganze Protokoll wird exportiert."),
     (

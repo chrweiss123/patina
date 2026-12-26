@@ -123,13 +123,16 @@ pub struct State {
     pub data: Snapshot,
 }
 
-/// The same loaded file (or none, or the same error).
+/// The same loaded file (or none, or the same error). A file whose state of this device was read
+/// again (an import found it changed) is still the same file.
 fn same_file(
     a: &Option<Result<Arc<Loaded>, String>>,
     b: &Option<Result<Arc<Loaded>, String>>,
 ) -> bool {
     match (a, b) {
-        (Some(Ok(a)), Some(Ok(b))) => Arc::ptr_eq(a, b),
+        (Some(Ok(a)), Some(Ok(b))) => {
+            Arc::ptr_eq(a, b) || (a.path == b.path && a.imported == b.imported)
+        }
         (Some(Err(a)), Some(Err(b))) => a == b,
         (None, None) => true,
         _ => false,
@@ -159,14 +162,21 @@ impl State {
     }
 
     /// The application's view of the export and import changed. Another loaded file starts
-    /// with every area on, merged.
+    /// with every area on, merged. The same file with the state of this device read again keeps
+    /// the choices; its preview is made again.
     pub fn set_data(&mut self, data: Snapshot) {
         let other = !same_file(&self.data.loaded, &data.loaded);
+        let read_again = match (&self.data.loaded, &data.loaded) {
+            (Some(Ok(a)), Some(Ok(b))) => !Arc::ptr_eq(a, b) && a.current != b.current,
+            _ => false,
+        };
         self.data = data;
         if other {
             self.import_off.clear();
             self.modes.clear();
             self.details.clear();
+        }
+        if other || read_again {
             self.refresh_preview();
         }
     }
@@ -692,8 +702,26 @@ mod tests {
         let same = state.data.clone();
         state.set_data(same);
         assert_eq!(state.modes.get(&Area::Snippets), Some(&Mode::Replace));
+        // The same file with the state of this device read again (an import found it changed)
+        // keeps the choices too; the preview is made from that state.
+        let shown = state.previews.clone();
+        let mut read_again = (*loaded()).clone();
+        read_again.current.settings.snippets.list.clear();
         state.set_data(Snapshot {
-            loaded: Some(Ok(loaded())),
+            loaded: Some(Ok(Arc::new(read_again.clone()))),
+            ..Snapshot::default()
+        });
+        assert_eq!(state.modes.get(&Area::Snippets), Some(&Mode::Replace));
+        assert!(state.import_off.contains(&Area::Hosts));
+        assert_ne!(state.previews, shown);
+        assert_eq!(
+            state.previews,
+            preview::preview(&read_again.imported, &read_again.current, &state.modes)
+        );
+        let mut another = (*loaded()).clone();
+        another.path = "/tmp/b.patina-export".into();
+        state.set_data(Snapshot {
+            loaded: Some(Ok(Arc::new(another))),
             ..Snapshot::default()
         });
         assert!(state.modes.is_empty() && state.import_off.is_empty());
