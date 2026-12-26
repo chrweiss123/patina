@@ -330,6 +330,21 @@ impl App {
         self.connect_pane_as(id, true)
     }
 
+    /// The note under the switch in Settings: why Patina leaves sharing to the ssh
+    /// configuration or cannot share here; `None` when it shares or the policy forbids it (the
+    /// page says so itself).
+    pub(crate) fn sharing_note(&self) -> Option<String> {
+        if !crate::policy::current().connection_sharing_allowed() {
+            return None;
+        }
+        let reason = match self.mux.sharing() {
+            ssh_config::Sharing::Set => Reason::UserConfig,
+            ssh_config::Sharing::Unknown => Reason::ConfigUnclear,
+            ssh_config::Sharing::Unset => self.mux.dir().err()?,
+        };
+        reason_text(reason).map(str::to_owned)
+    }
+
     /// The palette's "Disconnect shared connection": the focused pane's target, if it was
     /// started with a shared connection.
     pub(crate) fn palette_shared_connection(&self) -> Option<String> {
@@ -746,6 +761,55 @@ exec sleep 600
             crate::connection::Msg::ReconnectRunning(own),
         ));
         assert_eq!(app.mux.started.borrow().len(), started + 1);
+    }
+
+    #[test]
+    fn the_settings_say_why_patina_does_not_share() {
+        let setup = Setup::new(&[("config", "Host *\n  ControlMaster auto\n")]);
+        assert_eq!(
+            setup.app().sharing_note().as_deref(),
+            reason_text(Reason::UserConfig)
+        );
+        let setup = Setup::new(&[("config", "Include ~bob/x\n")]);
+        assert_eq!(
+            setup.app().sharing_note().as_deref(),
+            reason_text(Reason::ConfigUnclear)
+        );
+        let setup = Setup::new(&[]);
+        let app = setup.app();
+        assert_eq!(app.sharing_note(), None, "it shares");
+        fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            app.sharing_note().as_deref(),
+            reason_text(Reason::NoRuntimeDir)
+        );
+        fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o700)).unwrap();
+        // The policy's own hint is on the page instead.
+        policy::set_policy_for_test(Policy {
+            connection_sharing: false,
+            ..Policy::unrestricted()
+        });
+        let setup = Setup::new(&[("config", "ControlPath none\n")]);
+        assert_eq!(setup.app().sharing_note(), None);
+        policy::set_policy_for_test(Policy::unrestricted());
+    }
+
+    #[test]
+    fn the_settings_dialog_gets_the_note_when_it_opens() {
+        let setup = Setup::new(&[("config", "ControlPersist 1m\n")]);
+        let mut app = setup.app();
+        // A dialog that reads no real files (as the dialog tests make it).
+        app.settings_window = Some(app.w.key);
+        app.settings_dialog = Some(crate::settings_ui::State::with_hosts(
+            crate::settings_hosts::State::with_paths(None, None),
+        ));
+        app.open_settings();
+        assert_eq!(
+            app.settings_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.hosts.sharing_note.as_deref()),
+            reason_text(Reason::UserConfig)
+        );
     }
 
     #[test]

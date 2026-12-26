@@ -5,6 +5,29 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     // Policy
     ("Shared ssh connections", "Geteilte ssh-Verbindungen"),
+    // Settings
+    ("Share one connection per host", "Eine Verbindung je Host teilen"),
+    (
+        "Another pane to the same host uses the ssh connection that is already open: no second login. Your own ControlMaster settings in ~/.ssh/config always win.",
+        "Ein weiteres Pane zum selben Host nutzt die schon offene ssh-Verbindung: keine zweite Anmeldung. Deine eigenen ControlMaster-Einstellungen in ~/.ssh/config haben immer Vorrang.",
+    ),
+    (
+        "Keep an unused connection open for",
+        "Unbenutzte Verbindung offen halten für",
+    ),
+    (
+        "After the last pane to the host closed, also when Patina quits.",
+        "Nachdem das letzte Pane zum Host geschlossen wurde, auch wenn Patina beendet wird.",
+    ),
+    ("{n} s", "{n} s"),
+    ("{n} min", "{n} Min."),
+    ("1 h", "1 Std."),
+    ("Not for these hosts", "Nicht für diese Hosts"),
+    (
+        "Host patterns separated by commas, as for live hosts. Empty: every host.",
+        "Host-Muster durch Kommas getrennt, wie bei Live-Hosts. Leer: alle Hosts.",
+    ),
+    ("e.g. db-*, *.prod", "z. B. db-*, *.prod"),
     // Pane header, context menu, palette
     ("shared connection", "geteilte Verbindung"),
     (

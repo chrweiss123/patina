@@ -4167,8 +4167,10 @@ impl App {
             self.update_check = self.update_check.reopened();
         }
         let context = self.snippet_context();
+        let sharing_note = self.sharing_note();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
+            dialog.hosts.sharing_note = sharing_note;
         }
         self.plugin_page_refresh();
     }
