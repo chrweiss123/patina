@@ -533,17 +533,11 @@ pub struct IndexEntry {
 
 impl IndexEntry {
     pub fn title_in(&self, lang: Lang) -> &str {
-        match (lang, &self.title_de) {
-            (Lang::De, Some(de)) => de,
-            _ => &self.title,
-        }
+        manifest::localized(&self.title, self.title_de.as_deref(), lang)
     }
 
     pub fn description_in(&self, lang: Lang) -> &str {
-        match (lang, &self.description_de) {
-            (Lang::De, Some(de)) => de,
-            _ => &self.description,
-        }
+        manifest::localized(&self.description, self.description_de.as_deref(), lang)
     }
 
     pub fn powerful(&self) -> bool {
