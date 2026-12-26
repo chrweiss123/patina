@@ -1,0 +1,50 @@
+# Patina layouts. Open them from the command palette (Ctrl+Shift+P) or the menu at "+".
+# Host panes keep only host and user name; they open disconnected and never connect by themselves.
+# split: the panes of a tab, in order: "pane" is one pane (the next [[layout.tab.pane]]),
+# "beside <ratio> A B" puts A left of B, "below <ratio> A B" puts A above B;
+# the ratio (0.1 to 0.9) is the share of A.
+# Example: split = "beside 0.5 pane below 0.3 pane pane" (three panes).
+
+[[layout]]
+name = "Ops"
+active = 1
+
+[[layout.tab]]
+name = "Logs"
+color = "copper"
+pinned = true
+protected = true
+focus = 1
+split = "beside 0.5 pane below 0.3 pane pane"
+
+[[layout.tab.pane]]
+cwd = "/var/log"
+name = "syslog"
+profile = "Work"
+excluded = true
+
+[[layout.tab.pane]]
+cwd = "/srv/www"
+
+[[layout.tab.pane]]
+name = "web"
+host = "web01"
+user = "deploy"
+connect = "ssh"
+
+[[layout.tab]]
+name = "Teleport"
+split = "pane"
+
+[[layout.tab.pane]]
+host = "db1"
+connect = "tsh"
+
+[[layout]]
+name = "Plain"
+active = 0
+
+[[layout.tab]]
+split = "pane"
+
+[[layout.tab.pane]]

@@ -1,0 +1,9 @@
+# Settings of the plugin "demo" (Patina, Settings → Plugins).
+channels = [
+    "alerts",
+    "deploys",
+]
+interval = 300
+notify = true
+region = "eu-west"
+server = "https://status.example.org"

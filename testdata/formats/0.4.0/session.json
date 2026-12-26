@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "active": 1,
+  "tabs": [
+    {
+      "focus": 1,
+      "layout": {
+        "type": "split",
+        "axis": "vertical",
+        "ratio": 0.4,
+        "a": {
+          "type": "pane",
+          "cwd": "/home/admin/src",
+          "name": "build"
+        },
+        "b": {
+          "type": "pane",
+          "cwd": "/var/log",
+          "name": "logs"
+        }
+      }
+    },
+    {
+      "focus": 0,
+      "layout": {
+        "type": "pane",
+        "cwd": "/etc",
+        "name": "notes"
+      }
+    }
+  ]
+}

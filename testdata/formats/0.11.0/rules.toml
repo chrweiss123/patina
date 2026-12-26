@@ -1,0 +1,83 @@
+# Patina rules (Settings → Rules). Plain text: do not store secrets here.
+# A rule does one thing when something happens in a pane or a plugin channel.
+# {{host}}, {{user}}, {{exit}}, {{match}}, {{g1}} or a named group in a command are
+# replaced by the value, quoted for the shell. Commands run only after you confirm,
+# unless [automatic] is on, the rule allows it and the command is on the allow list.
+
+[automatic]
+enabled = true
+allow = [
+    "uptime",
+]
+
+[[rule]]
+name = "Disk full"
+enabled = true
+trigger = "output"
+pattern = "No space left on device"
+ignore_case = true
+exit = "!=0"
+command_match = "cp"
+hosts = [
+    "web-*",
+]
+groups = [
+    "DNS live",
+]
+panes = "ssh"
+action = "notice"
+message = "A disk is full"
+cooldown = 60
+
+[[rule]]
+name = "Unit failed"
+enabled = true
+trigger = "output"
+pattern = "unit (?P<unit>[a-z.-]+) failed"
+regex = true
+action = "suggest"
+command = "sudo systemctl restart {{unit}}"
+
+[[rule]]
+name = "Uptime after commands"
+enabled = true
+trigger = "command_end"
+exit = "0"
+panes = "local"
+action = "run"
+command = "uptime"
+automatic = true
+cooldown = 60
+
+[[rule]]
+name = "Connection closed"
+enabled = true
+trigger = "connection"
+event = "closed"
+action = "mark"
+mark = "tab"
+
+[[rule]]
+name = "Permission denied"
+enabled = true
+trigger = "output"
+pattern = "Permission denied"
+action = "suggest"
+snippet = "Disk usage"
+
+[[rule]]
+name = "Note on failure"
+enabled = true
+trigger = "connection"
+event = "failed"
+action = "host_note"
+
+[[rule]]
+name = "Demo alerts"
+enabled = false
+origin = "plugin:demo"
+trigger = "channel"
+channel = "demo.alerts"
+pattern = "error"
+action = "plugin"
+plugin = "demo"

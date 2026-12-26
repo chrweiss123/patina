@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "active": 1,
+  "tabs": [
+    {
+      "focus": 1,
+      "layout": {
+        "type": "split",
+        "axis": "vertical",
+        "ratio": 0.4,
+        "a": {
+          "type": "pane",
+          "cwd": "/home/admin/src",
+          "name": "build",
+          "profile": "Fish"
+        },
+        "b": {
+          "type": "pane",
+          "cwd": "/var/log",
+          "name": "logs",
+          "excluded": true
+        }
+      },
+      "tab_name": "Work",
+      "tab_color": "copper",
+      "pinned": true,
+      "protected": true
+    },
+    {
+      "title": "web",
+      "focus": 0,
+      "layout": {
+        "type": "pane",
+        "cwd": null,
+        "name": "web01",
+        "launch": {
+          "host": "web01.example.org",
+          "user": "deploy",
+          "connect": "tsh"
+        }
+      },
+      "group": {
+        "key": 7,
+        "name": "web",
+        "index": 0,
+        "count": 1
+      },
+      "tab_color": "blue"
+    },
+    {
+      "focus": 0,
+      "layout": {
+        "type": "pane",
+        "cwd": "/srv",
+        "name": "dropdown",
+        "profile": "Bash"
+      }
+    }
+  ],
+  "windows": [
+    {
+      "tabs": 2,
+      "active": 1,
+      "width": 1280.0,
+      "height": 800.0,
+      "maximized": true
+    },
+    {
+      "tabs": 1,
+      "active": 0,
+      "width": 1280.0,
+      "height": 400.0,
+      "dropdown": true
+    }
+  ]
+}

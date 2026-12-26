@@ -475,6 +475,10 @@ pub fn migrated_log(kind: Kind, old: u32) -> String {
 }
 
 #[cfg(test)]
+#[path = "formats_fixtures.rs"]
+mod fixtures;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TempDir;
@@ -599,7 +603,7 @@ mod tests {
         );
     }
 
-    fn mode(path: &Path) -> u32 {
+    pub(super) fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
     }
 
@@ -678,7 +682,7 @@ mod tests {
     }
 
     /// Saves `old` (the whole file) through the real `save` of its kind and reads the result.
-    fn save_side_file(kind: Kind, path: &Path, old: &str) -> (Option<String>, String) {
+    pub(super) fn save_side_file(kind: Kind, path: &Path, old: &str) -> (Option<String>, String) {
         let mut backups = config::Backups::default();
         let notice = match kind {
             Kind::Snippets => {
