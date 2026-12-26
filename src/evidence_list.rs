@@ -696,9 +696,10 @@ fn parts_view(view: &ExportView, kind: LogKind) -> Element<'_, Msg> {
     .into()
 }
 
-/// Height of the "Format" row of the export: a compact button (30 px) in its focus ring.
+/// Height of the "Format" row of the export: a compact button (30 px). Its focus ring
+/// keeps the button's size and takes its room from the inside (`focus::control`).
 fn format_row_height() -> f32 {
-    dim::scaled(30.0) + 2.0 * dim::focus_ring_room()
+    dim::scaled(30.0)
 }
 
 fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
