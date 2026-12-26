@@ -136,15 +136,17 @@ impl Runs {
                 .copied()
                 .unwrap_or((run.first, run.end));
             let column = drawn_start(run.column, first, end, width(run.placement));
-            let key = (
-                run.placement,
-                column,
-                run.first,
-                run.end,
-                run.screen_row,
-                run.image_row,
-            );
-            let index = match open.remove(&key) {
+            let key = |screen_row, image_row| {
+                (
+                    run.placement,
+                    column,
+                    run.first,
+                    run.end,
+                    screen_row,
+                    image_row,
+                )
+            };
+            let index = match open.remove(&key(run.screen_row, run.image_row)) {
                 Some(index) => {
                     rects[index].rows += 1;
                     index
@@ -165,17 +167,7 @@ impl Runs {
             if let (Some(screen_row), Some(image_row)) =
                 (run.screen_row.checked_add(1), run.image_row.checked_add(1))
             {
-                open.insert(
-                    (
-                        run.placement,
-                        column,
-                        run.first,
-                        run.end,
-                        screen_row,
-                        image_row,
-                    ),
-                    index,
-                );
+                open.insert(key(screen_row, image_row), index);
             }
         }
         rects
