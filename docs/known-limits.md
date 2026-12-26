@@ -67,7 +67,7 @@ also described where the feature is.
   need the mouse, clicking a text field does not move the focus ring, and the
   path in the crash bar is copied with its button, not selected.
 * The profile menu at "+" has no shortcut of its own; the palette has "New tab:
-  <profile>".
+  &lt;profile&gt;".
 * A maximised pane is not maximised again after a restart.
 * Closing the last pane with `exit` keeps the saved session from before:
   changes of the last few seconds are lost.

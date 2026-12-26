@@ -347,8 +347,27 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
 }
 
 /// Is `offered` (`X.Y.Z`) a newer version than `than`? Unreadable versions are never newer.
+///
+/// `than`, the installed version, may also be a release candidate `X.Y.Z-rc.N`: the release
+/// `X.Y.Z` is newer than every candidate of it. Only releases are ever offered, so `offered`
+/// stays strict.
 pub fn is_newer(offered: &str, than: &str) -> bool {
-    matches!((parse_version(offered), parse_version(than)), (Some(offered), Some(than)) if offered > than)
+    let (Some(offered), Some((than, candidate))) = (parse_version(offered), parse_installed(than))
+    else {
+        return false;
+    };
+    offered > than || (offered == than && candidate.is_some())
+}
+
+/// Splits an installed version: `X.Y.Z` (no candidate number) or `X.Y.Z-rc.N` (with `N`).
+fn parse_installed(text: &str) -> Option<((u64, u64, u64), Option<u64>)> {
+    let Some((core, candidate)) = text.split_once("-rc.") else {
+        return Some((parse_version(text)?, None));
+    };
+    if candidate.is_empty() || !candidate.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((parse_version(core)?, Some(candidate.parse().ok()?)))
 }
 
 /// Splits `X.Y.Z`; anything else (e.g. with suffixes) is rejected.
@@ -1869,6 +1888,51 @@ mod tests {
         assert!(!is_newer("0.2.0", "0.2.1"));
         assert!(!is_newer("garbage", "0.2.1"));
         assert!(!is_newer("0.2.1", "garbage"));
+    }
+
+    #[test]
+    fn a_release_candidate_is_updated_to_its_release() {
+        // Installed 1.0.0-rc.1: the release 1.0.0 and later ones are newer, nothing before.
+        assert!(is_newer("1.0.0", "1.0.0-rc.1"));
+        assert!(is_newer("1.0.0", "1.0.0-rc.12"));
+        assert!(is_newer("1.0.1", "1.0.0-rc.1"));
+        assert!(is_newer("1.1.0", "1.0.0-rc.2"));
+        assert!(!is_newer("0.13.0", "1.0.0-rc.1"));
+        assert!(!is_newer("0.13.5", "1.0.0-rc.1"));
+        // A plain version is not newer than itself.
+        assert!(!is_newer("1.0.0", "1.0.0"));
+        // Only releases are offered: a candidate is never newer, whatever is installed.
+        assert!(!is_newer("1.0.0-rc.2", "1.0.0-rc.1"));
+        assert!(!is_newer("1.0.0-rc.1", "0.13.0"));
+        // Other suffixes of the installed version stay unreadable.
+        for installed in [
+            "1.0.0-rc",
+            "1.0.0-rc.",
+            "1.0.0-rc1",
+            "1.0.0-rc.x",
+            "1.0.0-rc.1.2",
+            "1.0.0-rc.+1",
+            "1.0.0-beta.1",
+            "1.0.0+build",
+            "1.0-rc.1",
+            "-rc.1",
+            "1.0.0-rc.99999999999999999999999",
+        ] {
+            assert!(!is_newer("2.0.0", installed), "{installed}");
+        }
+        // The running version is always readable, also when it is a candidate.
+        assert!(parse_installed(env!("CARGO_PKG_VERSION")).is_some());
+
+        // The release check of an installed candidate offers the release with its package.
+        let found = parse_release(&release_json("v1.0.0", ""), "1.0.0-rc.1", InstallKind::Deb)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.version, "1.0.0");
+        assert_eq!(found.asset.unwrap().name, "patina_1.0.0_amd64.deb");
+        assert_eq!(
+            parse_release(&release_json("v0.13.0", ""), "1.0.0-rc.1", InstallKind::Deb),
+            Ok(None)
+        );
     }
 
     #[test]
