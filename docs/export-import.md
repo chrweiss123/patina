@@ -44,7 +44,9 @@ history after a restart, the plugins switch, the update check, desktop
 notifications, the hosts whose evidence log starts by itself, what is
 redacted from evidence by default and the own redaction patterns, how long
 evidence logs are kept, where the input
-editor keeps its history, a profile's shell or arguments) are marked "Check": they are
+editor keeps its history, keeping shells running in the background, shared ssh
+connections and the hosts kept out of them, a profile's shell or arguments) are
+marked "Check": they are
 always listed, first, and the area shows how many there are. If "Replace"
 would remove profiles that have environment variables, the page says so. Each
 area can be switched off, and imported with:

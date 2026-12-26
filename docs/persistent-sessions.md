@@ -18,7 +18,8 @@ persistent_sessions = true
 ```
 
 It applies to shells opened from then on. Shells that were already open stay
-in the window and end with it, as before.
+in the window and end with it, as before. An import that switches it on is
+marked "Check" in the import preview.
 
 ## Closing Patina
 

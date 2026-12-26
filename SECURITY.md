@@ -727,8 +727,10 @@ See also the [Security](docs/security.md) page of the documentation.
   settings of this computer, marks settings worth a second look ("Check": the
   live host pattern, the commands that ask before broadcast, keeping the
   broadcast history on disk, desktop notifications, the plugins switch, the
-  update check, a profile's shell or arguments, and "Delete evidence logs
-  after", which makes the clean-up delete logs) and never installs or grants a
+  update check, a profile's shell or arguments, "Delete evidence logs
+  after", which makes the clean-up delete logs, keeping shells running in the
+  background, and shared ssh connections with the hosts kept out of them) and
+  never installs or grants a
   plugin by itself: every plugin goes through the install review again, with
   its signature checked and powerful rights off; servers start off too, except
   that an update signed with the installed version's key keeps the servers
