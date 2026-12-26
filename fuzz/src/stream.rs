@@ -417,8 +417,10 @@ fn check_tints<T>(prompt: &crate::userhost::Tracker, term: &Term<T>, size: GridS
 }
 
 /// `parsed` without the pairs `CSI ? 2026 l` `CSI ? 2026 h` the tap adds after an image
-/// inside a synchronized update (where `stream` has no such pair). A pair is never added right
-/// after an ESC of the program: it would end up inside the sequence that ESC begins.
+/// inside a synchronized update (where `stream` has no such pair), and without the pops
+/// `CSI < u` it adds after a keyboard mode pushed past the limit (`kbd_guard.rs`). Neither is
+/// ever added right after an ESC of the program: it would end up inside the sequence that ESC
+/// begins.
 fn strip_splits(parsed: &[u8], stream: &[u8]) -> Vec<u8> {
     const SPLIT: &[u8] = b"\x1b[?2026l\x1b[?2026h";
     let mut out = Vec::with_capacity(stream.len());
@@ -431,6 +433,17 @@ fn strip_splits(parsed: &[u8], stream: &[u8]) -> Vec<u8> {
                 "the end of a synchronized update was added inside an escape sequence"
             );
             i += SPLIT.len();
+            continue;
+        }
+        if parsed[i..].starts_with(crate::kbd_guard::POP)
+            && !rest.starts_with(crate::kbd_guard::POP)
+        {
+            assert_eq!(
+                out.last(),
+                Some(&b'u'),
+                "a pop was added somewhere else than right after a push"
+            );
+            i += crate::kbd_guard::POP.len();
             continue;
         }
         out.push(parsed[i]);
