@@ -885,8 +885,7 @@ impl Blocks {
         let end = block.cmd_start?;
         let first = self.grid_line(block.prompt_line);
         let last = self.grid_line(end.line);
-        let top = i64::from(term.topmost_line().0);
-        let bottom = i64::from(term.bottommost_line().0);
+        let (top, bottom) = grid_bounds(term);
         (top <= first && first <= last && last <= bottom).then_some(OpenPrompt {
             id: block.id,
             first: first as i32,
@@ -939,8 +938,7 @@ impl Blocks {
         let block = self.get(id)?;
         let scrolled = self.tracker.scrolled;
         let grid = term.grid();
-        let top = i64::from(grid.topmost_line().0);
-        let bottom = i64::from(grid.bottommost_line().0);
+        let (top, bottom) = grid_bounds(grid);
         let first = block.prompt_line - scrolled;
         let (last, last_col) = match block.cmd_start {
             Some(start) if start.col > 0 => (start.line - scrolled, Column(start.col - 1)),
@@ -1002,8 +1000,7 @@ impl Blocks {
             .get(id)
             .filter(|block| block.state() == State::Finished)?;
         let (start, end) = (block.output_start?, block.output_end?);
-        let top = i64::from(term.topmost_line().0);
-        let bottom = i64::from(term.bottommost_line().0);
+        let (top, bottom) = grid_bounds(term);
         let first = self.grid_line(start).max(top);
         let last = (self.grid_line(end) - 1).min(bottom);
         (first <= last).then_some((first as i32, last as i32))
@@ -1017,8 +1014,7 @@ impl Blocks {
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return Vec::new();
         }
-        let top = i64::from(term.topmost_line().0);
-        let bottom = i64::from(term.bottommost_line().0);
+        let (top, bottom) = grid_bounds(term);
         let clamp = |line: i64| line.clamp(top, bottom + 1) as i32;
         // Guessed prompts are left out: only marks say exactly where a prompt ends.
         self.list
@@ -1226,8 +1222,7 @@ impl Snapshot {
             )?
         };
         let shift = i64::from(primary.line - found);
-        let top = i64::from(grid.topmost_line().0);
-        let bottom = i64::from(grid.bottommost_line().0);
+        let (top, bottom) = grid_bounds(grid);
         for probe in &self.probes {
             let line = i64::from(probe.line) - shift;
             // Probes at the top may have left the history in the meantime.
@@ -1309,6 +1304,15 @@ impl Tracker {
 // ---------------------------------------------------------------------------
 // Text of the grid
 // ---------------------------------------------------------------------------
+
+/// The topmost and bottommost line of the grid (history included), for comparing with
+/// grid lines computed from absolute ones.
+fn grid_bounds(dims: &impl Dimensions) -> (i64, i64) {
+    (
+        i64::from(dims.topmost_line().0),
+        i64::from(dims.bottommost_line().0),
+    )
+}
 
 /// The command of a block as typed: the grid text from the end of the prompt to the start of
 /// the output, trimmed and cut to a sane length (empty if unknown). `submitted`: the line the
