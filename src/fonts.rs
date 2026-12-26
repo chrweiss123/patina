@@ -129,53 +129,58 @@ mod tests {
     }
 
     /// A character the terminal font lacks is drawn from another font (here at least the
-    /// bundled DejaVu Sans Mono has it), not as an empty box of the terminal font.
+    /// bundled DejaVu Sans Mono has it), not as an empty box of the terminal font. Nothing
+    /// panics while the font system is held (that would poison it for every other test).
     #[test]
     fn missing_glyph_falls_back_to_another_face() {
         use iced::advanced::graphics::text::cosmic_text::{
-            fontdb, Attrs, Buffer, Family, Metrics, Shaping,
+            fontdb, Attrs, Buffer, Family, FontSystem, Metrics, Shaping,
         };
-        let _ = crate::view::measure_cell(14.0);
-        let mut guard = font_system().write().expect("font system not poisoned");
-        let system = guard.raw();
-        let face = |system: &mut iced::advanced::graphics::text::cosmic_text::FontSystem,
-                    family: &str| {
-            system
-                .db()
-                .query(&fontdb::Query {
-                    families: &[fontdb::Family::Name(family)],
-                    ..Default::default()
-                })
-                .expect("bundled face")
-        };
-        let terminal = face(system, TERMINAL_FAMILY);
-        let dejavu = face(system, DEJAVU_FAMILY);
-        let has = |system: &mut iced::advanced::graphics::text::cosmic_text::FontSystem,
-                   id: fontdb::ID,
-                   c: char| {
+        fn face(system: &FontSystem, family: &str) -> Option<fontdb::ID> {
+            system.db().query(&fontdb::Query {
+                families: &[fontdb::Family::Name(family)],
+                ..Default::default()
+            })
+        }
+        fn has(system: &mut FontSystem, id: fontdb::ID, c: char) -> bool {
             system
                 .get_font(id, fontdb::Weight::NORMAL)
-                .is_some_and(|font| font.unicode_codepoints().contains(&u32::from(c)))
+                .is_some_and(|font| font.as_swash().charmap().map(c) != 0)
+        }
+        let _ = crate::view::measure_cell(14.0);
+        let (terminal, found) = {
+            let mut guard = font_system().write().expect("font system not poisoned");
+            let system = guard.raw();
+            let (Some(terminal), Some(dejavu)) =
+                (face(system, TERMINAL_FAMILY), face(system, DEJAVU_FAMILY))
+            else {
+                drop(guard);
+                panic!("the bundled faces are loaded");
+            };
+            let c = ['\u{2620}', '\u{2654}', '\u{269b}', '\u{216b}', '\u{222f}']
+                .into_iter()
+                .find(|&c| !has(system, terminal, c) && has(system, dejavu, c));
+            let found = c.map(|c| {
+                let mut buffer = Buffer::new(system, Metrics::new(14.0, 18.0));
+                buffer.set_text(
+                    system,
+                    &c.to_string(),
+                    &Attrs::new().family(Family::Name(TERMINAL_FAMILY)),
+                    Shaping::Advanced,
+                    None,
+                );
+                buffer.shape_until_scroll(system, false);
+                let glyph = buffer
+                    .layout_runs()
+                    .flat_map(|run| run.glyphs.iter())
+                    .map(|glyph| (glyph.font_id, glyph.glyph_id))
+                    .next();
+                (c, glyph)
+            });
+            (terminal, found)
         };
-        let c = ['\u{2620}', '\u{2654}', '\u{269b}', '\u{216b}', '\u{222f}']
-            .into_iter()
-            .find(|&c| !has(system, terminal, c) && has(system, dejavu, c))
-            .expect("a character only DejaVu Sans Mono has");
-        let mut buffer = Buffer::new(system, Metrics::new(14.0, 18.0));
-        buffer.set_text(
-            system,
-            &c.to_string(),
-            &Attrs::new().family(Family::Name(TERMINAL_FAMILY)),
-            Shaping::Advanced,
-            None,
-        );
-        buffer.shape_until_scroll(system, false);
-        let (font_id, glyph_id) = buffer
-            .layout_runs()
-            .flat_map(|run| run.glyphs.iter())
-            .map(|glyph| (glyph.font_id, glyph.glyph_id))
-            .next()
-            .expect("one glyph");
+        let (c, glyph) = found.expect("a character only DejaVu Sans Mono has");
+        let (font_id, glyph_id) = glyph.expect("one glyph");
         assert_ne!(font_id, terminal, "{c:?} from another face");
         assert_ne!(glyph_id, 0, "{c:?} is a real glyph, not the empty box");
     }
