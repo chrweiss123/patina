@@ -15,9 +15,10 @@ back later and attach again, from Patina or from a plain `tmux attach`.
   [shared connection](ssh-sharing.md). The tmux connection is a separate ssh
   process without a terminal (`ssh -T` with `BatchMode=yes`), so it cannot ask
   for a password. Like tunnels it notices a dead connection within about 45
-  seconds (`ServerAliveInterval=15`, `ServerAliveCountMax=3`). When Patina shares connections for the host, the tmux
-  connection gets the same options as the host's panes: with the host pane
-  you started from logged in, it needs no login of its own.
+  seconds (`ServerAliveInterval=15`, `ServerAliveCountMax=3`). When Patina
+  shares connections for the host, the tmux connection gets the same options
+  as the host's panes: with the host pane you started from logged in, it
+  needs no login of its own.
 - SSH only; Teleport (`tsh`) hosts are not supported.
 
 ## Connect

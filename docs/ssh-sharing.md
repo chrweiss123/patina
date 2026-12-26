@@ -24,8 +24,8 @@ Patina adds nothing, for every host, when:
   block). Your own setup always wins and Patina never changes it.
 - Patina cannot read all of that configuration (an unreadable file, an
   `Include` with `%` tokens, `${…}`, `~user`, `[…]` or `\`, a folder of an
-  `Include` pattern that cannot be listed, too many or too deeply nested
-  includes).
+  `Include` pattern that cannot be listed or holds a name that is not UTF-8,
+  a pattern with too many matches, too many or too deeply nested includes).
 - the runtime folder (`$XDG_RUNTIME_DIR`) is missing or not private, or its
   path is too long for ssh's sockets.
 

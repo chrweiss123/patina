@@ -255,10 +255,19 @@ service (`patina --session-daemon`) that keeps the shells while no window is
 open.
 
 - **Runs as you, offline.** The service runs as your user and opens no
-  network connection. It ends with your logind session (session file gone or
-  `STATE=closing`), when its socket or the runtime folder goes away, on
-  SIGTERM, SIGHUP or SIGINT, when no shell and no window is left, and when the
-  system policy forbids it (read again at every connection).
+  network connection. It ends with your login, when its socket or the runtime
+  folder goes away, on SIGTERM, SIGHUP or SIGINT, when no shell and no window
+  is left, and when the system policy forbids it (read again at every
+  connection and every 5 seconds, also while no window is open; a Patina
+  started under a forbidding policy tells a running service at once).
+- **Ends with the login.** With `XDG_SESSION_ID` the service watches that
+  logind session (file gone or `STATE=closing`). Without it (for example when
+  started from the desktop's launcher) it watches the user file
+  `/run/systemd/users/<uid>` and ends when the user is `lingering`, `closing`
+  or `offline`, or no session of the user's own (`CLASS=user*`, not closing)
+  is left; the user manager's and background sessions do not count. logind's
+  files are only read (no link followed, at most 4 KiB, ids checked to be
+  letters and digits), and the end must be seen twice in a row.
 - **Only your user.** Its socket is `$XDG_RUNTIME_DIR/patina/sessions.sock`
   (folder 700, socket 600; no `/tmp` fallback, no abstract socket). The
   service checks the peer's uid (`SO_PEERCRED`) on every connection before it
@@ -267,10 +276,16 @@ open.
 - **Strict protocol.** Frames are bounded (64 KiB frames, 1 MiB layout, 256
   arguments, 512 variables, 16 KiB strings, 256 shells); a malformed frame
   closes only that connection. The protocol is fuzzed (`session_protocol`).
+  A pane connection that hangs up while the shell's input backlog is full is
+  drained (its `Kill` still counts) and let go; a pane whose own connection is
+  full ends its shell over a control connection (`KillShell`, which any
+  process of yours could already do by attaching).
 - **Same user, same reach.** Like tmux or screen, any process running as you
   can attach to kept shells, read their output and type into them. Keep the
   feature off if that matters; administrators can forbid it with
   `[sessions] persistent = false`, which user settings cannot override.
+  Closing a tab, also the last one, ends its kept shells; only "Keep running",
+  SIGTERM/SIGHUP and a crash leave them for the next start.
 - **Nothing new on disk.** The kept output (at most 4 MiB per shell) and the
   layout stay in the service's memory; its log has ids and counts only, never
   commands or output. `session.json` never holds the ids of kept shells.
@@ -282,7 +297,11 @@ open.
   and user names keep their usual checks. Inherited descriptors are closed at
   the service's start, all sockets are close-on-exec, received descriptors use
   `MSG_CMSG_CLOEXEC`, and shells start with an empty signal mask, so Ctrl+C
-  works in them.
+  works in them. The service sets no umask of its own, so kept shells get
+  yours like local shells (the socket, its folder and the log keep their
+  explicit modes), and at its start it removes the AppImage and
+  startup-notification variables (`APPIMAGE`, `APPDIR`, `ARGV0`, `OWD`,
+  `DESKTOP_STARTUP_ID`, `XDG_ACTIVATION_TOKEN`), as the window does.
 - **Evidence logs** do not cover the time no window was attached.
 
 ## Shared ssh connections
@@ -296,8 +315,12 @@ A second host pane to the same host and user reuses the open ssh connection
   `$HOME`, `/etc/ssh/ssh_config` and every file they include, also inside
   `Match`) mentions `ControlMaster`, `ControlPath` or `ControlPersist`, and
   only when all of them could be read (bounded reads, limited depth and number
-  of files; includes with `%`, `${}` or `~user` count as unreadable). It only
-  reads these files and never writes them; it does not run `ssh -G`.
+  of files). Keywords are read as ssh reads them (also quoted or after `=`),
+  and relative includes of your file are looked for below the `.ssh` folder of
+  both homes. An include with `%`, `${}`, `~user`, `[…]` or `\`, a folder of
+  an include pattern that cannot be listed or holds a name that is not UTF-8,
+  and a pattern with too many matches count as unreadable. It only reads these
+  files and never writes them; it does not run `ssh -G`.
 - **No shell, constant options.** ssh is started directly; host and user are
   validated as for every pane and the host comes after `--`. Patina's options
   are constants plus the socket folder, whose path is limited to
@@ -329,8 +352,12 @@ A second host pane to the same host and user reuses the open ssh connection
 - **One ssh process, no shell.** Each tmux connection is one ssh process,
   started directly; host and user are validated as for every host pane and
   come after `--`. Patina's options are the constants `-T -o BatchMode=yes -o
-  ConnectTimeout=15` (no PTY, no password prompt), preceded by the shared
-  connection options exactly when a host pane to that host would get them.
+  ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3` (no
+  PTY, no password prompt; a dead connection ends within about 45 s, as for
+  tunnels), preceded by the shared connection options exactly when a host
+  pane to that host would get them. A detach tmux does not answer within 5 s
+  ends the link with SIGTERM to its own ssh process group only; your own
+  ControlMaster or ControlPersist processes are never signalled.
 - **Nothing installed on the host.** The remote command is a fixed string
   with no host or user data that only runs a tmux already installed
   (`sh -c 'command -v tmux >/dev/null 2>&1 || exit 120; exec tmux -u -C
@@ -340,8 +367,11 @@ A second host pane to the same host and user reuses the open ssh connection
   detach.
 - **Fixed commands.** Commands sent to tmux are built from fixed words, tmux
   ids (`%N`, `@N`) and numbers only; typed and pasted text goes hex-encoded
-  (`send-keys -H`), never as tmux command text. Window names from tmux are
-  only shown (control and invisible characters removed, bounded length).
+  (`send-keys -H`), never as tmux command text, and never with a piece left
+  out: once 1 MiB waits for ssh, the input waits (back-pressure), so tmux gets
+  exactly what the paste confirmation and the live host guard checked. Window
+  names from tmux are only shown (control and invisible characters removed,
+  bounded length).
 - **Same checks as any pane.** tmux panes go through the live host guard,
   paste confirmation, broadcast and evidence logs (with the same redaction);
   OSC 52 stays off. Answers to terminal queries come from tmux, not from
@@ -350,10 +380,15 @@ A second host pane to the same host and user reuses the open ssh connection
   crash recovery or layouts.
 - **Bounded input.** Control-mode input is bounded (line 1 MiB, reply block
   20,000 lines or 8 MiB, layout 64 KiB with depth 16 and 64 panes, 50
-  windows, names 256 characters, queued input 1 MiB, ssh error output 4 KiB)
-  and the parsers (control lines, `%output` unescaping, layouts with checksum)
+  windows, names 256 characters, ssh error output 4 KiB) and the parsers
+  (control lines, `%output` unescaping, layouts with checksum, reply blocks)
   are fuzzed (`tmux_control`). Input over a limit ends the connection with a
   notice; what Patina cannot use is skipped, never acted on.
+- **Strict replies.** A reply block ends only with the `%end` or `%error` that
+  repeats its `%begin`'s time, number and flags, so text shown in a pane (which
+  `capture-pane` passes on raw) cannot end a reply early and be read as tmux
+  notifications. A reply with no command waiting ends the connection as a
+  protocol error.
 - **Policy.** `[tmux] enabled = false` forbids the integration (checked when
   the palette is built and again before any connection or reconnection).
 
