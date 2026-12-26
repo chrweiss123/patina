@@ -34,7 +34,8 @@ running?** first:
 - **Cancel**: nothing closes.
 
 Closing a tab, a pane or a window that is not the last one asks nothing new;
-its shells end as usual. When Patina is ended with SIGTERM or SIGHUP (for
+its shells end as usual. This also holds for the last tab: closing it ends its
+shells and Patina, without the question. When Patina is ended with SIGTERM or SIGHUP (for
 example at logout), the shells keep running.
 
 ## Coming back
