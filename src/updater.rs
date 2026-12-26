@@ -348,26 +348,46 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
 
 /// Is `offered` (`X.Y.Z`) a newer version than `than`? Unreadable versions are never newer.
 ///
-/// `than`, the installed version, may also be a release candidate `X.Y.Z-rc.N`: the release
-/// `X.Y.Z` is newer than every candidate of it. Only releases are ever offered, so `offered`
-/// stays strict.
+/// `than`, the installed version, may also be a pre-release `X.Y.Z-alpha.N`, `-beta.N` or
+/// `-rc.N`: the release `X.Y.Z` is newer than every pre-release of it. Only releases are ever
+/// offered, so `offered` stays strict.
 pub fn is_newer(offered: &str, than: &str) -> bool {
-    let (Some(offered), Some((than, candidate))) = (parse_version(offered), parse_installed(than))
+    let (Some(offered), Some((than, stage))) = (parse_version(offered), parse_installed(than))
     else {
         return false;
     };
-    offered > than || (offered == than && candidate.is_some())
+    offered > than || (offered == than && stage != Stage::Release)
 }
 
-/// Splits an installed version: `X.Y.Z` (no candidate number) or `X.Y.Z-rc.N` (with `N`).
-pub(crate) fn parse_installed(text: &str) -> Option<((u64, u64, u64), Option<u64>)> {
-    let Some((core, candidate)) = text.split_once("-rc.") else {
-        return Some((parse_version(text)?, None));
+/// Where a version stands among the versions of one `X.Y.Z`, in this order: its pre-releases
+/// `X.Y.Z-alpha.N` < `X.Y.Z-beta.N` < `X.Y.Z-rc.N` (each by `N`) < the release `X.Y.Z`. The
+/// same order as the package versions (packaging/pkg-version.sh).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    Alpha(u64),
+    Beta(u64),
+    Rc(u64),
+    Release,
+}
+
+/// Splits an installed version: `X.Y.Z` ([`Stage::Release`]) or a pre-release `X.Y.Z-alpha.N`,
+/// `X.Y.Z-beta.N` or `X.Y.Z-rc.N` (`N` digits only). Anything else is rejected.
+pub(crate) fn parse_installed(text: &str) -> Option<((u64, u64, u64), Stage)> {
+    let Some((core, pre)) = text.split_once('-') else {
+        return Some((parse_version(text)?, Stage::Release));
     };
-    if candidate.is_empty() || !candidate.bytes().all(|b| b.is_ascii_digit()) {
+    let (word, number) = pre.split_once('.')?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some((parse_version(core)?, Some(candidate.parse().ok()?)))
+    let number = number.parse().ok()?;
+    let stage = match word {
+        "alpha" => Stage::Alpha(number),
+        "beta" => Stage::Beta(number),
+        "rc" => Stage::Rc(number),
+        _ => return None,
+    };
+    Some((parse_version(core)?, stage))
 }
 
 /// Splits `X.Y.Z`; anything else (e.g. with suffixes) is rejected.
@@ -1924,15 +1944,23 @@ mod tests {
             "1.0.0-rc.x",
             "1.0.0-rc.1.2",
             "1.0.0-rc.+1",
-            "1.0.0-beta.1",
+            "1.0.0-beta",
+            "1.0.0-alpha1",
+            "1.0.0-Alpha.1",
+            "1.0.0-gamma.1",
+            "1.0.0-dev.1",
+            "1.0.0-alpha.1-rc.1",
             "1.0.0+build",
+            "1.0.0-rc.1+build",
             "1.0-rc.1",
             "-rc.1",
+            "-alpha.1",
             "1.0.0-rc.99999999999999999999999",
         ] {
             assert!(!is_newer("2.0.0", installed), "{installed}");
+            assert_eq!(parse_installed(installed), None, "{installed}");
         }
-        // The running version is always readable, also when it is a candidate.
+        // The running version is always readable, also when it is a pre-release.
         assert!(parse_installed(env!("CARGO_PKG_VERSION")).is_some());
 
         // The release check of an installed candidate offers the release with its package.
@@ -1945,6 +1973,82 @@ mod tests {
             parse_release(&release_json("v0.13.0", ""), "1.0.0-rc.1", InstallKind::Deb),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn an_alpha_or_beta_is_updated_to_its_release() {
+        // Installed 2.0.0-alpha.1: the release 2.0.0 and later ones are newer, 1.x is not.
+        assert!(is_newer("2.0.0", "2.0.0-alpha.1"));
+        assert!(is_newer("2.0.0", "2.0.0-beta.3"));
+        assert!(is_newer("2.0.1", "2.0.0-alpha.1"));
+        assert!(is_newer("2.1.0", "2.0.0-beta.1"));
+        assert!(!is_newer("1.0.0", "2.0.0-alpha.1"));
+        assert!(!is_newer("1.9.9", "2.0.0-beta.1"));
+        // Pre-releases are never offered, also not a later stage of the same version.
+        assert!(!is_newer("2.0.0-beta.1", "2.0.0-alpha.1"));
+        assert!(!is_newer("2.0.0-rc.1", "2.0.0-alpha.1"));
+        assert!(!is_newer("2.0.0-alpha.1", "1.0.0"));
+        // The installed version is read with its stage and number.
+        assert_eq!(
+            parse_installed("2.0.0-alpha.1"),
+            Some(((2, 0, 0), Stage::Alpha(1)))
+        );
+        assert_eq!(
+            parse_installed("2.0.0-beta.12"),
+            Some(((2, 0, 0), Stage::Beta(12)))
+        );
+        assert_eq!(
+            parse_installed("1.0.0-rc.2"),
+            Some(((1, 0, 0), Stage::Rc(2)))
+        );
+        assert_eq!(parse_installed("2.0.0"), Some(((2, 0, 0), Stage::Release)));
+        // A pre-release version like the coming one reads, whatever Cargo.toml says now.
+        assert!(parse_installed("2.0.0-alpha.1").is_some());
+
+        // The release check of an installed alpha offers the release with its package.
+        let found = parse_release(
+            &release_json("v2.0.0", ""),
+            "2.0.0-alpha.1",
+            InstallKind::Deb,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.version, "2.0.0");
+        assert_eq!(found.asset.unwrap().name, "patina_2.0.0_amd64.deb");
+        assert_eq!(
+            parse_release(
+                &release_json("v1.0.0", ""),
+                "2.0.0-alpha.1",
+                InstallKind::Deb
+            ),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn pre_releases_sort_alpha_beta_rc_then_the_release() {
+        let order = [
+            "1.0.0",
+            "2.0.0-alpha.1",
+            "2.0.0-alpha.2",
+            "2.0.0-alpha.10",
+            "2.0.0-beta.1",
+            "2.0.0-rc.1",
+            "2.0.0-rc.2",
+            "2.0.0",
+            "2.0.1-alpha.1",
+            "2.0.1",
+        ];
+        let parsed: Vec<_> = order
+            .iter()
+            .map(|text| parse_installed(text).expect(text))
+            .collect();
+        for (pair, texts) in parsed.windows(2).zip(order.windows(2)) {
+            assert!(pair[0] < pair[1], "{} < {}", texts[0], texts[1]);
+        }
+        assert!(Stage::Alpha(9) < Stage::Beta(1));
+        assert!(Stage::Beta(9) < Stage::Rc(1));
+        assert!(Stage::Rc(u64::MAX) < Stage::Release);
     }
 
     #[test]

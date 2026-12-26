@@ -4,9 +4,9 @@
 
 stdin: release tags, one per line (gh release list). Arguments: the current tag and N.
 Prints the current tag and the N - 1 highest plain releases below it, one per line, current
-first. Only plain versions count (v1.2.3, no -rc, no drafts); they are compared as numbers, so
-v0.10.0 is higher than v0.9.0. The current tag counts even when the listing does not show it
-yet.
+first. Only plain versions count (v1.2.3, no -alpha/-beta/-rc, no drafts); they are compared as
+numbers, so v0.10.0 is higher than v0.9.0. The current tag counts even when the listing does not
+show it yet.
 
 Exit codes: 0 printed; 2 bad arguments (the current tag is not a plain version, N < 1);
 3 printed as well, but a plain release higher than the current tag exists (publishing it
