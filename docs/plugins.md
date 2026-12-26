@@ -1,5 +1,8 @@
 # Plugins
 
+This page is about using plugins. Writing your own is explained in the
+[plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/).
+
 Plugins add palette commands, hosts for quick connect, snippets and a short
 hint in the header; with your approval they can also fetch data from servers
 you allow and share data with other plugins (see below). A plugin is a `.patina-plugin` file (a tar archive with
@@ -209,7 +212,7 @@ a Fetch succeeds again. If the owner announced a new key, remove the
 repository and add it again.
 
 HTTPS only, no redirects, and plugins from a repository must be signed; the
-details are in [SECURITY.md](../SECURITY.md#plugin-repositories). Your
+details are in [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#plugin-repositories). Your
 repositories and the two switches are saved in
 `~/.config/patina/plugin-repos.toml`, the cached lists in
 `~/.local/share/patina/repos/`. To run a repository of your own, see
@@ -218,7 +221,7 @@ of the plugin documentation.
 
 ## Writing plugins
 
-[examples/plugins](../examples/plugins/README.md) has four example plugins (a host
+[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has four example plugins (a host
 source that also suggests a rule; a palette command that sends the selection to the next pane; and, for
 plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
 token and publishes them in a channel, and `alarm-hint`, which reads that

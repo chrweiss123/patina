@@ -81,9 +81,19 @@ to the whole section in `CHANGELOG.md` at the tag.
 
    `git tag -a vX.Y.Z` without `-m` opens the editor instead: first line `Patina X.Y.Z`, a
    blank line, then the highlights. Never move or re-create a published tag.
-3. Only plain versions (`vX.Y.Z`) are released. Pre-release tags (`vX.Y.Z-rc1`) are not
-   supported: rpm and Arch versions cannot contain `-`, and a deb version `X.Y.Z-rc1` would
-   sort above the final `X.Y.Z`.
+3. Only plain versions (`vX.Y.Z`) are released. A release candidate (`X.Y.Z-rc.N` in
+   `Cargo.toml`, for example `1.0.0-rc.1`; no other suffix) is built and checked by CI like a
+   release, but not tagged and not published: test it from the artifacts of its CI run
+   (`gh run download <run id> -n packages`).
+   - Its packages carry `X.Y.Z~rc.N` (deb, rpm) and `X.Y.Zrc.N` (Arch), which sort after the
+     previous release and before `X.Y.Z`, so the release updates them
+     ([`packaging/pkg-version.sh`](packaging/pkg-version.sh); the package jobs check the
+     order with dpkg, rpm and pacman). Tarball and AppImage keep `X.Y.Z-rc.N` in their names.
+   - CI builds no AUR PKGBUILD and no package repositories for it.
+   - An installed candidate is offered the release `X.Y.Z` by the update check, and plugins
+     that need `X.Y.Z` (`min_patina`) run on it.
+   - Should a tag `vX.Y.Z-rc.N` be pushed anyway, its CI run builds and checks everything, but
+     the job "Sign and publish" is skipped.
 
 ## 4. CI on the tag
 
@@ -110,9 +120,10 @@ secrets and may write (`contents: write`). It:
    `assets/minisign.pub`, the key built into Patina;
 3. builds the official plugin repository (the example plugins, packed and signed with the
    release key, `index.json` signed and checked against `assets/minisign.pub`;
-   `ci/plugin-repo.sh`) and takes the plugin documentation (the book and the SDK's API
-   reference). Both are published with the package repositories (step 5), at
-   `/patina/plugins/` and `/patina/docs/plugins/`;
+   `ci/plugin-repo.sh`) and takes the documentation of the job plugin-docs (the handbook,
+   the plugin book and the SDK's API reference). Both are published with the package
+   repositories (step 5), at `/patina/plugins/` and `/patina/docs/` (the plugin book at
+   `/patina/docs/plugins/`);
 4. creates the GitHub release `vX.Y.Z` (title "Patina X.Y.Z", the notes as its description)
    with all packages and their `.minisig` files. When the job is re-run after a later step
    failed, an existing release with the same files is kept as it is;
@@ -124,8 +135,8 @@ secrets and may write (`contents: write`). It:
    (`packaging/arch/PKGBUILD`) on `main` as `github-actions[bot]`: "AUR PKGBUILD: patina-bin
    X.Y.Z" (only `pkgver`, `pkgrel` and `sha256sums` may change). Pull `main` afterwards. CI
    does not push to the AUR itself: the AUR package `patina-bin` is updated from this file;
-7. waits up to ten minutes until GitHub Pages serves the new version, and that it serves
-   this release's plugin list (both only a warning when they do not).
+7. waits up to ten minutes until GitHub Pages serves the new version, the handbook and this
+   release's plugin list (each only a warning when it does not).
 
 ## 6. Check the result
 
@@ -146,15 +157,16 @@ secrets and may write (`contents: write`). It:
   ```
 
   The apt list shows the three kept versions, the two other lines `HTTP/2 200`.
-- The official plugin repository and the plugin documentation:
+- The official plugin repository, the handbook and the plugin documentation:
 
   ```bash
   curl -fsSL https://chrweiss123.github.io/patina/plugins/index.json | head
+  curl -fsSI https://chrweiss123.github.io/patina/docs/ | head -n 1
   curl -fsSI https://chrweiss123.github.io/patina/docs/plugins/ | head -n 1
   ```
 
   The list shows `"generated"` at the time of the tagged commit
-  (`git log -1 --format=%ct vX.Y.Z`), the second line `HTTP/2 200`. On a system
+  (`git log -1 --format=%ct vX.Y.Z`), the other two lines `HTTP/2 200`. On a system
   with the repository set up: `sudo apt update && apt policy patina`, `dnf --refresh info
   patina` or `sudo pacman -Sy && pacman -Si patina`. If Pages built nothing, start a build
   under Settings, Pages.
@@ -174,3 +186,113 @@ secrets and may write (`contents: write`). It:
   python3 -I -B ci/release_notes.py vX.Y.Z > notes.md
   gh release edit vX.Y.Z --notes-file notes.md
   ```
+
+## 8. The 1.0 checklist
+
+Once, for the step from the release candidates to `1.0.0`. Tick every box before tagging
+`v1.0.0`; the ones under "After the release" right after it.
+
+### Version
+
+- [ ] `Cargo.toml` and `Cargo.lock`: `1.0.0-rc.N` becomes `1.0.0`.
+- [ ] `CHANGELOG.md`: the `## [1.0.0-rc.N]` sections become one `## [1.0.0] - <date>` with
+  `### Highlights` first; no pre-release section stays (section 1; the changelog test refuses
+  two sections of the same release).
+- [ ] `SECURITY.md`, "Supported versions": `1.0.x` yes, `< 1.0` no.
+- [ ] `ROADMAP.md`: everything done for 1.0 is ticked.
+
+### Tests
+
+- [ ] The full CI run on `main` is green, with every extra group run at least once on the
+  release commit: fuzz, stress, soak, perf, conformance, packages, arch-de, coverage,
+  docs.
+- [ ] The format tests are green without `PATINA_BLESS` (`cargo test formats::`): the old
+  fixtures in `testdata/formats/` read and migrate, the golden files of
+  `testdata/formats/1.0.0/` are what 1.0.0 writes.
+- [ ] The everyday test list of the last release candidate is done on its packages
+  (`gh run download <run id> -n packages`).
+
+### Migration
+
+- [ ] An upgrade by hand, as a fresh user (a temporary `HOME`, no real hosts): install the
+  0.13.0 package, add a host list, a snippet, a layout, a rule and a tunnel, then install
+  the 1.0.0 package and change each of them once. Each file shows one notice and gets a
+  `<file>.format-0.bak` next to it; no other notice appears.
+- [ ] Back to 0.13.0 with the `.format-0.bak` copies: 0.13.0 reads them without a notice.
+
+### Documentation
+
+- [ ] The job "Documentation (handbook and plugin book)" is green: both books build, every
+  link and anchor resolves, every page is in `docs/SUMMARY.md` and `docs/README.md`
+  (`python3 -I -B ci/check_book.py docs`).
+- [ ] `docs/formats.md` lists every file Patina writes and says which formats are stable.
+- [ ] README, `SECURITY.md`, `CHANGELOG.md` and the handbook describe 1.0.0; the screenshots
+  are current.
+
+### Signatures
+
+- [ ] `assets/minisign.pub` is unchanged, and its key is the one in the README and in
+  section 6:
+
+  ```bash
+  key=$(sed -n 2p assets/minisign.pub)
+  grep -c "$key" README.md RELEASING.md
+  ```
+
+- [ ] Every file of the release has a `.minisig` that verifies (section 6), and the plugin
+  list verifies:
+
+  ```bash
+  curl -fsSLO https://chrweiss123.github.io/patina/plugins/index.json
+  curl -fsSLO https://chrweiss123.github.io/patina/plugins/index.json.minisig
+  minisign -Vm index.json -p assets/minisign.pub
+  ```
+
+- [ ] The fingerprint of the repository key in the README is that of
+  `packaging/repo/patina-repo.asc` (the CI job "Package repositories (build)" checks it),
+  and the key does not expire:
+  `gpg --show-keys packaging/repo/patina-repo.asc` shows no `[expires: …]`.
+
+### After the release
+
+- [ ] The commands of section 6 show 1.0.0 in apt, dnf and pacman.
+- [ ] `git log -1 -- packaging/arch/PKGBUILD` on `main` is "AUR PKGBUILD: patina-bin 1.0.0",
+  and the AUR package `patina-bin` was updated from it.
+- [ ] <https://chrweiss123.github.io/patina/docs/> and
+  <https://chrweiss123.github.io/patina/docs/plugins/> answer `HTTP/2 200`.
+- [ ] An installed release candidate offers the update to 1.0.0.
+- [ ] The announcement is posted (below).
+
+### Announcement
+
+The GitHub release description is made from the changelog (section 2). For posts elsewhere
+(forums, mailing lists), start from this text and fill in the highlights:
+
+```markdown
+# Patina 1.0
+
+Patina is a lean terminal for Linux with split panes, made for working on many
+servers at once: hosts and host lists, broadcast to chosen panes, SSH tunnels,
+command blocks and an evidence log, with plugins in a sandbox.
+
+1.0 means the file formats are stable: settings, host lists, snippets, layouts,
+rules, tunnels, colour schemes, exports and evidence logs written by 1.0 stay
+readable by every 1.x (https://github.com/chrweiss123/patina/blob/main/docs/formats.md).
+
+Highlights since 0.x:
+
+- …
+- …
+- …
+
+Install: packages for Ubuntu, Debian, Fedora, AlmaLinux, Arch and an AppImage at
+https://github.com/chrweiss123/patina/releases/tag/v1.0.0, or the signed
+package repositories for apt, dnf and pacman: https://chrweiss123.github.io/patina/
+
+Verify a download:
+minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
+
+Handbook: https://chrweiss123.github.io/patina/docs/
+Writing plugins: https://chrweiss123.github.io/patina/docs/plugins/
+How Patina is built: https://github.com/chrweiss123/patina#how-patina-is-built
+```
