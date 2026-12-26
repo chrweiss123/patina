@@ -400,7 +400,7 @@ jobs:
         run: cargo fmt --manifest-path fuzz/Cargo.toml --all --check
       - name: Run clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py, ci/conformance)
+      - name: Test the CI scripts (ci/perf.py's rules, ci/repo_versions.py, ci/release_notes.py, ci/check_links.py, ci/conformance, no cache for the release)
         run: python3 -I -B -m unittest discover -s ci -v
       - name: Check the terminfo entry (packaging/terminfo/patina.terminfo)
         run: tic -x -c packaging/terminfo/patina.terminfo
@@ -502,7 +502,10 @@ jobs:
         working-directory: examples/plugins
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No cache for tag builds: the release signs these modules, so they are built from a
+      # clean tree only (ci/test_release_caches.py checks every job that feeds the release).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref_type != 'tag'
         with:
           path: |
             ~/.cargo/registry
