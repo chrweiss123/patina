@@ -947,8 +947,10 @@ impl App {
                 ),
                 true,
             ),
+            // tmux gives no reason (3.6 sends a bare `%exit` for a detach by another client,
+            // the end of the session and `kill-server` alike): say only what is known.
             End::Exited { .. } => (
-                fill(tr("The tmux session on {host} ended."), &host_only),
+                fill(tr("tmux on {host} closed the connection."), &host_only),
                 true,
             ),
             End::Lost => (
@@ -1312,7 +1314,9 @@ mod tests {
     /// A fake ssh with tmux in control mode behind it: it records its arguments and every
     /// command, answers each command with one block (the windows and panes from the files
     /// `windows` and `panes`, a capture with a fixed line) and sends what a test puts into
-    /// `push` (notifications) between its answers.
+    /// `push` (notifications) between its answers. While the file `deaf` exists it answers
+    /// nothing (a connection that broke without ssh noticing); with the file `quit` the next
+    /// command makes it leave with a bare `%exit`, as tmux 3.6 does.
     fn fake_tmux(dir: &Path) -> PathBuf {
         let body = format!(
             r#"D='{dir}'
@@ -1331,6 +1335,8 @@ n=10
 while IFS= read -r line; do
   n=$((n+1))
   printf '%s\n' "$line" >> "$D/commands"
+  [ -e "$D/deaf" ] && continue
+  if [ -e "$D/quit" ]; then printf '%%exit\n'; touch "$D/stop"; exit 0; fi
   case "$line" in
     display-message*) body='3.4' ;;
     list-windows*) body=$(cat "$D/windows") ;;
@@ -1894,5 +1900,72 @@ touch "$D/stop"
             ..Policy::unrestricted()
         });
         assert_eq!(connect(&mut app), own);
+    }
+
+    #[test]
+    fn a_tmux_that_stops_answering_is_ended_after_the_detach() {
+        let dir = TempDir::for_programs();
+        let mut app = connected(&dir);
+        std::fs::write(dir.join("deaf"), "").unwrap();
+        let tab = app.tab().id;
+        let _ = app.close_tabs_checked(vec![tab]);
+        wait(|| commands(&dir).contains("detach-client"), "the detach");
+        pump_until(&mut app, "the ended panes", |app| {
+            !app.focused().status.is_running()
+        });
+        assert!(app.tab_index(tab).is_some(), "the tab stays");
+        assert_eq!(
+            app.notices.last().map(String::as_str),
+            Some("The connection to tmux on tester@web01 was lost.")
+        );
+        assert!(app.tmux_palette().is_some_and(|info| info.reconnect));
+        // R attaches again.
+        std::fs::remove_file(dir.join("deaf")).unwrap();
+        let _ = app.update(press(
+            Key::Character("r".into()),
+            Modifiers::empty(),
+            Some("r"),
+        ));
+        pump_until(&mut app, "the reconnect", |app| {
+            app.tmux
+                .links
+                .values()
+                .any(|state| state.phase == Phase::Attached)
+        });
+    }
+
+    #[test]
+    fn switching_the_session_inside_tmux_takes_the_tabs_along() {
+        let dir = TempDir::for_programs();
+        let mut app = connected(&dir);
+        let work = layout("100x30,0,0,7");
+        std::fs::write(dir.join("windows"), format!("@5 1 {work} work-shell")).unwrap();
+        std::fs::write(dir.join("panes"), "%7 @5 0 0 0 0 0").unwrap();
+        let lists = commands(&dir).matches("list-windows").count();
+        // `tmux switch-client -t work` typed in a pane moves Patina's client.
+        push(&dir, "%session-changed $2 work\n");
+        pump_until(&mut app, "the other session's windows", |app| {
+            tmux_tabs(app) == ["work-shell (tmux)"]
+        });
+        assert_eq!(commands(&dir).matches("list-windows").count(), lists + 1);
+        pump_until(&mut app, "the capture of its pane", |_| {
+            commands(&dir).contains("capture-pane -p -e -J -t %7")
+        });
+    }
+
+    #[test]
+    fn an_exit_without_a_reason_does_not_claim_the_session_ended() {
+        let dir = TempDir::for_programs();
+        let mut app = connected(&dir);
+        std::fs::write(dir.join("quit"), "").unwrap();
+        let _ = app.run_command(Command::TmuxNewWindow);
+        pump_until(&mut app, "the end of the link", |app| {
+            !app.focused().status.is_running()
+        });
+        assert_eq!(
+            app.notices.last().map(String::as_str),
+            Some("tmux on tester@web01 closed the connection.")
+        );
+        assert!(app.tmux_palette().is_some_and(|info| info.reconnect));
     }
 }

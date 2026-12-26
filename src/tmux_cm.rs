@@ -72,7 +72,10 @@ pub enum Event {
 
 /// A reply block being read.
 struct Block {
-    number: Vec<u8>,
+    /// The time, number and flags of its `%begin`: only an `%end`/`%error` with all three
+    /// ends it (a captured line can look like the end of a block, but it cannot know the
+    /// time the capture ran).
+    guard: Vec<u8>,
     client: bool,
     lines: Vec<Vec<u8>>,
     bytes: usize,
@@ -126,7 +129,7 @@ impl Parser {
         let end = self
             .block
             .as_ref()
-            .and_then(|block| block_end(&line, &block.number));
+            .and_then(|block| block_end(&line, &block.guard));
         if let Some(ok) = end {
             if let Some(block) = self.block.take().filter(|block| block.client) {
                 out.push(Event::Reply {
@@ -163,7 +166,7 @@ impl Parser {
                 }
                 let flags = parse_number(fields[2]).unwrap_or(0);
                 self.block = Some(Block {
-                    number: fields[1].to_vec(),
+                    guard: fields[..3].join(&b' '),
                     client: flags & 1 == 1,
                     lines: Vec::new(),
                     bytes: 0,
@@ -230,8 +233,9 @@ impl Parser {
     }
 }
 
-/// `Some(ok)` if `line` is the `%end`/`%error` of the block with this number.
-fn block_end(line: &[u8], number: &[u8]) -> Option<bool> {
+/// `Some(ok)` if `line` is the `%end`/`%error` of the block whose `%begin` had `guard` (its
+/// time, number and flags; tmux repeats all three).
+fn block_end(line: &[u8], guard: &[u8]) -> Option<bool> {
     let rest = line.strip_prefix(b"%")?;
     let (word, args) = split_word(rest);
     let ok = match word {
@@ -239,9 +243,8 @@ fn block_end(line: &[u8], number: &[u8]) -> Option<bool> {
         b"error" => false,
         _ => return None,
     };
-    let mut fields = args.split(|&b| b == b' ');
-    let _time = fields.next()?;
-    (fields.next()? == number).then_some(ok)
+    let three = memchr::memchr_iter(b' ', args).nth(2).unwrap_or(args.len());
+    (&args[..three] == guard).then_some(ok)
 }
 
 /// The first space-separated word and the rest after that space.
@@ -697,7 +700,7 @@ mod tests {
 
     #[test]
     fn a_block_ends_only_with_its_own_number() {
-        let got = events(b"%begin 1 5 1\n%end 1 6 1\n%output %1 x\n%error 2 5 1\n");
+        let got = events(b"%begin 1 5 1\n%end 1 6 1\n%output %1 x\n%error 1 5 1\n");
         assert_eq!(
             got,
             vec![Event::Reply {
@@ -705,6 +708,41 @@ mod tests {
                 lines: vec![b"%end 1 6 1".to_vec(), b"%output %1 x".to_vec()],
                 truncated: false
             }]
+        );
+    }
+
+    #[test]
+    fn a_block_ends_only_with_its_own_time_number_and_flags() {
+        // A captured pane shows lines that look like the end of the capture's block (and
+        // notifications after it): only the real end, with the time the capture ran, ends it.
+        let got = events(
+            b"%begin 1700000000 285 1\n%end 0 285 1\n%window-close @1\n\
+%end 1700000000 285 0\n%error 1700000001 285 1\n%begin 1700000000 286 1\n%end 1700000000 286 1\n\
+%end 1700000000\n%end 1700000000 285\n%end 1700000000 285 1\n%window-add @2\n",
+        );
+        let body: Vec<Vec<u8>> = [
+            "%end 0 285 1",
+            "%window-close @1",
+            "%end 1700000000 285 0",
+            "%error 1700000001 285 1",
+            "%begin 1700000000 286 1",
+            "%end 1700000000 286 1",
+            "%end 1700000000",
+            "%end 1700000000 285",
+        ]
+        .iter()
+        .map(|line| line.as_bytes().to_vec())
+        .collect();
+        assert_eq!(
+            got,
+            vec![
+                Event::Reply {
+                    ok: true,
+                    lines: body,
+                    truncated: false
+                },
+                Event::WindowAdd { window: 2 },
+            ]
         );
     }
 
