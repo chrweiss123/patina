@@ -15,6 +15,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Es sind schon {count} Fenster offen.",
     ),
     ("{count} windows", "{count} Fenster"),
+    ("1 window", "1 Fenster"),
     (
         "window numbers out of order",
         "Fensternummern nicht der Reihe nach",

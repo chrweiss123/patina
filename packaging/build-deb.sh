@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds patina_<package version>_amd64.deb from a finished binary. The package version is
-# <version>, a release candidate X.Y.Z-rc.N becomes X.Y.Z~rc.N (packaging/pkg-version.sh).
+# <version>, a pre-release X.Y.Z-rc.N (also alpha, beta) becomes X.Y.Z~rc.N
+# (packaging/pkg-version.sh).
 #
 # Usage: packaging/build-deb.sh <version> <binary> <output-dir>
 set -eu

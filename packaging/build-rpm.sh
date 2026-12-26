@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds patina-<package version>-1.x86_64.rpm from a finished binary. The package version is
-# <version>, a release candidate X.Y.Z-rc.N becomes X.Y.Z~rc.N (packaging/pkg-version.sh).
+# <version>, a pre-release X.Y.Z-rc.N (also alpha, beta) becomes X.Y.Z~rc.N
+# (packaging/pkg-version.sh).
 #
 # Usage: packaging/build-rpm.sh <version> <binary> <output-dir>
 set -eu

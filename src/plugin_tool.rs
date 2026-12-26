@@ -568,6 +568,11 @@ fn entries_of(dir: &Path) -> Result<Vec<IndexEntry>, String> {
     Ok(entries)
 }
 
+/// "1 plugin" or "3 plugins".
+fn plugins_text(count: usize) -> String {
+    crate::i18n::count_text(count, "1 plugin", "{count} plugins")
+}
+
 fn index_with(
     dir: &Path,
     name: &str,
@@ -592,10 +597,10 @@ fn index_with(
     write_out(&dir.join(repo::INDEX_SIG), sig.as_bytes())?;
     write_out(&dir.join(repo::KEY_FILE), public_file.as_bytes())?;
     let mut lines = vec![fill(
-        tr("{file}: {count} plugins, generated {generated}"),
+        tr("{file}: {plugins}, generated {generated}"),
         &[
             ("file", &dir.join(repo::INDEX).display().to_string()),
-            ("count", &index.entries.len().to_string()),
+            ("plugins", &plugins_text(index.entries.len())),
             ("generated", &generated.to_string()),
         ],
     )];
@@ -665,18 +670,19 @@ fn verify(dir: &Path, public: Option<&Path>) -> (bool, Vec<String>) {
         }
     };
     lines.push(fill(
-        tr("{name}: {count} plugins, generated {generated}"),
+        tr("{name}: {plugins}, generated {generated}"),
         &[
             ("name", &crate::plugin::shown(&index.name, 60)),
-            ("count", &index.entries.len().to_string()),
+            ("plugins", &plugins_text(index.entries.len())),
             ("generated", &index.generated.to_string()),
         ],
     ));
     if index.skipped > 0 {
         ok = false;
-        lines.push(fill(
-            tr("{count} entries of the list are not valid."),
-            &[("count", &index.skipped.to_string())],
+        lines.push(crate::i18n::count_text(
+            index.skipped,
+            "1 entry of the list is not valid.",
+            "{count} entries of the list are not valid.",
         ));
     }
     for entry in &index.entries {
@@ -1015,6 +1021,39 @@ mod tests {
         )
         .is_err());
         assert!(index_with(&dir, "", 100, &key.pub_file(), &key.key_line(), &mut sign).is_err());
+    }
+
+    #[test]
+    fn verify_counts_one_broken_entry_in_the_singular() {
+        let tmp = TempDir::new();
+        let key = TestKey::new(7);
+        let dir = repo_dir(&tmp, &key);
+        // A signed list whose second entry has a broken version: it is skipped and counted.
+        let json = fs::read(dir.join(repo::INDEX)).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        value["plugins"][1]["version"] = serde_json::json!("1.0");
+        let json = serde_json::to_vec(&value).unwrap();
+        let sig = key.sign(&json, &repo::index_comment(100));
+        fs::write(dir.join(repo::INDEX), &json).unwrap();
+        fs::write(dir.join(repo::INDEX_SIG), sig).unwrap();
+        let (ok, lines) = verify(&dir, None);
+        assert!(!ok, "{lines:?}");
+        assert!(
+            lines.contains(&"Team plugins: 1 plugin, generated 100".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"1 entry of the list is not valid.".to_owned()),
+            "{lines:?}"
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let (_, german) = verify(&dir, None);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert!(
+            german.contains(&"1 Eintrag der Liste ist ungültig.".to_owned())
+                && german.contains(&"Team plugins: 1 Plugin, erstellt 100".to_owned()),
+            "{german:?}"
+        );
     }
 
     #[test]
