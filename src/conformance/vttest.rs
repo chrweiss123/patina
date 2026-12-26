@@ -6,7 +6,8 @@
 //! difference must be a documented deviation (`deviations.rs`, case `<menu path>#<screen>`).
 //!
 //! Not run: menu 5 (keyboard: needs a person pressing keys), 7 (VT52 mode, which the core
-//! does not have; see docs/compatibility.md) and 12 (vttest's own settings).
+//! does not have; see docs/compatibility.md), 10.2 (the terminal's self-test) and 12 (vttest's
+//! own settings). Items that are menus themselves (11.1, 11.2, ...) show only that menu.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,11 +21,31 @@ const MENUS: &[&[&str]] = &[
     &["2"],
     &["3"],
     &["4"],
-    &["6"],
+    &["6", "1"],
+    &["6", "2"],
+    &["6", "3"],
+    &["6", "4"],
+    &["6", "5"],
+    &["6", "6"],
+    &["6", "7"],
     &["8"],
-    &["9"],
-    &["10"],
-    &["11"],
+    &["9", "1"],
+    &["9", "2"],
+    &["9", "3"],
+    &["9", "4"],
+    &["9", "5"],
+    &["9", "6"],
+    &["9", "7"],
+    &["9", "8"],
+    &["9", "9"],
+    &["10", "1"],
+    &["10", "3"],
+    &["11", "1"],
+    &["11", "2"],
+    &["11", "5"],
+    &["11", "6"],
+    &["11", "7"],
+    &["11", "8"],
 ];
 
 /// The most screens one menu path may show before it returns to a menu.
@@ -216,13 +237,15 @@ const DEC_GRAPHICS: [(char, char); 31] = [
     ('·', '~'),
 ];
 
-/// A screen as compared: DEC graphics as their letters, no trailing blanks, `LINES` rows.
+/// A screen as compared: DEC graphics as their letters, tabs as blanks (the core keeps a tab
+/// in the cell it starts at, for copying), no trailing blanks, `LINES` rows.
 fn normalise(rows: &[String]) -> Vec<String> {
     let mut out: Vec<String> = rows
         .iter()
         .take(LINES)
         .map(|row| {
             row.chars()
+                .map(|c| if c == '\t' { ' ' } else { c })
                 .map(|c| {
                     DEC_GRAPHICS
                         .iter()
@@ -383,12 +406,13 @@ mod tests {
 
     #[test]
     fn dec_graphics_are_compared_as_their_letters() {
-        let rows = ["┌──┐ x".to_owned(), "│ab│   ".to_owned()];
+        let rows = ["┌──┐ x".to_owned(), "│ab│   ".to_owned(), "a\tb".to_owned()];
         let screen = normalise(&rows);
         assert_eq!(screen.len(), LINES);
         assert_eq!(screen[0], "lqqk x");
         assert_eq!(screen[1], "xabx");
-        assert!(screen[2].is_empty());
+        assert_eq!(screen[2], "a b");
+        assert!(screen[3].is_empty());
     }
 
     #[test]

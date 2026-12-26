@@ -94,6 +94,39 @@ what other commands printed.
 <a id="enq"></a>
 **enq** (core): no answerback message for ENQ.
 
+<a id="tmux-autowrap"></a>
+**tmux-autowrap** (reference): tmux breaks the lines of vttest's autowrap test
+(tabs and backspaces at the right margin); Patina shows the letters in order,
+as vttest asks.
+
+<a id="origin-mode-cursor-moves"></a>
+**origin-mode-cursor-moves** (core): in origin mode (DECOM) the core counts
+cursor moves up and down (CUU, CUD) from the top of the screen instead of the
+scrolling region, so a move up can leave the region. Programs rarely combine
+the two; vttest's scroll-down test shows it.
+
+<a id="tmux-origin-mode"></a>
+**tmux-origin-mode** (reference): tmux does not home the cursor into the
+scrolling region in vttest's origin mode test; Patina puts the lines where
+vttest says.
+
+<a id="dec-graphics-blank"></a>
+**dec-graphics-blank** (reference): in the DEC special graphics `_` is a blank,
+as Patina draws it; tmux's text capture shows the letter.
+
+<a id="tmux-reports"></a>
+**tmux-reports** (reference): tmux answers vttest's report requests (menu 6)
+as itself; Patina's own answers are checked by the answers suite.
+
+<a id="soft-hyphen"></a>
+**soft-hyphen** (core): the core gives the soft hyphen (U+00AD) no cell, glibc
+gives it one. Text with soft hyphens can end one cell early.
+
+<a id="unicode-version"></a>
+**unicode-version** (core): the core knows Unicode 16, glibc 2.39 an older
+version: emoji newer than glibc's table take two cells in Patina while glibc
+calls them unprintable.
+
 <a id="xtwinops"></a>
 **xtwinops** (Patina): programs cannot resize, move, iconify or maximise the
 window; the size reports (`CSI 14 t`, `CSI 18 t`) are answered.

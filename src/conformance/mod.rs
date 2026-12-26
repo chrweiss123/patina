@@ -149,8 +149,13 @@ impl Conf {
         self.run(r"printf '\033[H\033[2J\033[3J'")
     }
 
-    /// The shell answers again within `limit` (the program before it ended).
+    /// The shell answers again within `limit` (the program before it ended). The command is
+    /// typed only once the prompt is back: a program that is still ending would take it as
+    /// its own input.
     pub fn shell_ready(&mut self, limit: Duration) -> Result<(), String> {
+        self.wait_until("the shell's prompt", limit, |conf| {
+            !conf.mode().contains(TermMode::ALT_SCREEN) && conf.session().cursor_row_text() == "$"
+        })?;
         let marker = self.h.start(self.pane, "true", false)?;
         if self.h.wait_for(self.pane, &marker, limit)? {
             Ok(())
@@ -553,9 +558,14 @@ mod tests {
     #[test]
     fn deviations_match_cases_and_prefixes() {
         for deviation in ALL {
-            let case = deviation.case.trim_end_matches('*');
-            assert!(super::deviations::find(deviation.suite, case).is_some());
+            for case in deviation.case.split_whitespace() {
+                let case = case.trim_end_matches('*');
+                assert!(super::deviations::find(deviation.suite, case).is_some());
+            }
         }
+        assert!(super::deviations::find("vttest", "1#4").is_some());
+        assert!(super::deviations::find("vttest", "1#5").is_none());
+        assert!(super::deviations::find("vttest", "6.3#2").is_some());
         assert!(super::deviations::find("answers", "no such case").is_none());
         assert!(super::deviations::find("no such suite", "osc52").is_none());
     }

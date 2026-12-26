@@ -44,8 +44,9 @@ pub(crate) struct Deviation {
     pub id: &'static str,
     /// `vttest`, `answers`, `widths`, `apps` or `terminfo`.
     pub suite: &'static str,
-    /// The case: a vttest menu path and screen (`1#3`), a query, a character, a program and
-    /// what was checked. A final `*` covers every case that starts with what comes before it.
+    /// The cases, separated by blanks: a vttest menu path and screen (`1#3`), a query, a
+    /// character, a program and what was checked. A final `*` covers every case that starts
+    /// with what comes before it.
     pub case: &'static str,
     pub layer: Layer,
     /// One line, English.
@@ -97,6 +98,55 @@ pub(crate) const ALL: &[Deviation] = &[
         why: "no answerback message for ENQ",
     },
     Deviation {
+        id: "tmux-autowrap",
+        suite: "vttest",
+        case: "1#3 1#4",
+        layer: Layer::Reference,
+        why: "tmux breaks the lines of vttest's autowrap test; Patina shows the letters in order as vttest asks",
+    },
+    Deviation {
+        id: "origin-mode-cursor-moves",
+        suite: "vttest",
+        case: "2#7 2#9",
+        layer: Layer::Core,
+        why: "in origin mode the core counts cursor moves up and down from the top of the screen, not of the scrolling region",
+    },
+    Deviation {
+        id: "tmux-origin-mode",
+        suite: "vttest",
+        case: "2#11",
+        layer: Layer::Reference,
+        why: "tmux does not home the cursor into the scrolling region in vttest's origin mode test; Patina puts the lines where vttest says",
+    },
+    Deviation {
+        id: "dec-graphics-blank",
+        suite: "vttest",
+        case: "3#1",
+        layer: Layer::Reference,
+        why: "in the DEC special graphics `_` is a blank; tmux's text capture shows the letter",
+    },
+    Deviation {
+        id: "tmux-reports",
+        suite: "vttest",
+        case: "6.*",
+        layer: Layer::Reference,
+        why: "tmux answers vttest's report requests as itself; Patina's answers are checked by the answers suite",
+    },
+    Deviation {
+        id: "soft-hyphen",
+        suite: "widths",
+        case: "soft-hyphen",
+        layer: Layer::Core,
+        why: "the core gives the soft hyphen (U+00AD) no cell; glibc gives it one",
+    },
+    Deviation {
+        id: "unicode-version",
+        suite: "widths",
+        case: "unicode-16-emoji",
+        layer: Layer::Core,
+        why: "the core knows Unicode 16; glibc 2.39 takes newer characters for unprintable, the core gives emoji two cells",
+    },
+    Deviation {
         id: "xtwinops",
         suite: "answers",
         case: "xtwinops-*",
@@ -109,9 +159,12 @@ pub(crate) const ALL: &[Deviation] = &[
 pub(crate) fn find(suite: &str, case: &str) -> Option<&'static Deviation> {
     ALL.iter().find(|deviation| {
         deviation.suite == suite
-            && match deviation.case.strip_suffix('*') {
-                Some(prefix) => case.starts_with(prefix),
-                None => deviation.case == case,
-            }
+            && deviation
+                .case
+                .split_whitespace()
+                .any(|covered| match covered.strip_suffix('*') {
+                    Some(prefix) => case.starts_with(prefix),
+                    None => covered == case,
+                })
     })
 }

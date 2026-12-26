@@ -237,6 +237,12 @@ fn sample_script() -> String {
     text
 }
 
+/// The ruler shows line 5, column 3 in the last row `last` or the status line above it (neovim
+/// has one by default).
+fn ruler_at(conf: &Conf, last: usize) -> bool {
+    conf.row(last).contains("5,3") || conf.row(last - 1).contains("5,3")
+}
+
 fn editor_checks(
     conf: &mut Conf,
     checks: &mut Checks,
@@ -260,16 +266,14 @@ fn editor_checks(
         &format!("{name}/colours"),
         expect(conf, has_coloured_text(conf), "syntax colours"),
     );
-    let mouse = conf.click(4, 2).and_then(|()| {
-        conf.wait_until("the ruler at 5,3", SETTLE, |conf| {
-            conf.row(23).contains("5,3")
-        })
-    });
+    let mouse = conf
+        .click(4, 2)
+        .and_then(|()| conf.wait_until("the ruler at 5,3", SETTLE, |conf| ruler_at(conf, 23)));
     checks.record(&format!("{name}/mouse"), mouse);
     grow(conf)?;
     checks.record(
         &format!("{name}/resize"),
-        expect(conf, conf.row(29).contains("5,3"), "the ruler in row 30"),
+        expect(conf, ruler_at(conf, 29), "the ruler at the bottom"),
     );
     conf.type_text(":qa!\r");
     checks.record(&format!("{name}/quit"), conf.shell_ready(START));
@@ -507,9 +511,11 @@ fn nano_mouse(conf: &mut Conf) -> Result<(), String> {
     conf.wait_stable(QUIET, SETTLE)?;
     conf.type_text("\x03");
     conf.wait_until("the cursor at line 3, column 5", SETTLE, |conf| {
-        conf.screen()
-            .iter()
-            .any(|row| row.contains("line 3/") && row.contains("col 5/"))
+        conf.screen().iter().any(|row| {
+            // nano pads the numbers: "[ line  3/11 (27%), col  5/27 ( 18%) ... ]".
+            let words = row.split_whitespace().collect::<Vec<_>>().join(" ");
+            words.contains("line 3/") && words.contains("col 5/")
+        })
     })
 }
 
@@ -568,7 +574,8 @@ fn fzf_mouse(conf: &mut Conf) -> Result<(), String> {
     let row = conf
         .screen()
         .iter()
-        .position(|row| row.trim() == "3")
+        // "  3" and fzf's scroll bar at the right edge.
+        .position(|row| row.split_whitespace().next() == Some("3"))
         .ok_or("no item 3 on the screen")?;
     conf.click(row, 2)?;
     conf.wait_stable(QUIET, SETTLE)?;
