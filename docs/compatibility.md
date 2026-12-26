@@ -27,13 +27,27 @@ left and right margins, the visual bell).
   `packaging/terminfo/` in the repository). `tic -x patina.terminfo` installs
   it for your user (in `~/.terminfo`).
 
+## Keyboard
+
+Programs get the classic xterm keys. A program that asks for the kitty
+keyboard protocol (Neovim, Helix, fish 4 and others do) gets every key with its
+modifiers unambiguously, also key releases if it asks for them; it is switched
+off in Settings → Terminal → Advanced (`kitty_keyboard` in
+[Configuration file](configuration.md)). Patina's shortcuts stay with Patina
+either way, and the live-host guard reads the classic keys. Caps Lock and Num
+Lock are never reported. A program can push at most 256 keyboard modes per
+screen; further pushes are undone.
+
 ## Unicode and emoji
 
 * A character takes as many cells as glibc's `wcwidth` says, as for bash,
   readline and vim. Widths are counted per code point: a sequence joined
   with zero-width joiners (a family emoji) takes the cells of its parts.
 * Characters the font lacks come from other installed fonts. For emoji and
-  CJK install them, see [Font](fonts.md).
+  CJK install them, see [Font](fonts.md#characters-the-font-lacks).
+* A glyph wider than its cells (most colour emoji) is drawn slightly smaller so
+  it stays inside them; see [Wide characters and emoji](fonts.md#wide-characters-and-emoji).
+* Ligatures are off by default; see [Font](fonts.md#ligatures).
 
 ## Tested programs
 
