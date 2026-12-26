@@ -22,6 +22,7 @@
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md)
 - [SSH tunnels](tunnels.md)
+- [Shared ssh connections](ssh-sharing.md)
 
 # Broadcast
 
