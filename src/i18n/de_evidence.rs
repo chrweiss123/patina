@@ -146,4 +146,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} lines of the log could not be read.",
         "{count} Zeilen des Protokolls konnten nicht gelesen werden.",
     ),
+    (
+        "1 line of the log could not be read.",
+        "1 Zeile des Protokolls konnte nicht gelesen werden.",
+    ),
 ];

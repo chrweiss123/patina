@@ -715,6 +715,15 @@ pub fn skipped_patterns_text(count: usize) -> String {
     )
 }
 
+/// "3 lines of the log could not be read." (the preview's status line).
+fn unreadable_lines_text(count: usize) -> String {
+    count_text(
+        count,
+        "1 line of the log could not be read.",
+        "{count} lines of the log could not be read.",
+    )
+}
+
 /// "7 places redacted: IP addresses, tokens and passwords".
 fn redacted_text(rendered: &Rendered) -> String {
     if rendered.redacted() == 0 {
@@ -1036,10 +1045,7 @@ fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
                 }
             }
             if log.skipped > 0 {
-                status = status.push(overlay::hint(fill(
-                    tr("{count} lines of the log could not be read."),
-                    &[("count", &log.skipped.to_string())],
-                )));
+                status = status.push(overlay::hint(unreadable_lines_text(log.skipped)));
             }
             if log.cut {
                 status = status.push(overlay::hint_colored(
@@ -1164,6 +1170,25 @@ mod tests {
         assert_eq!(
             redacted_text(&rendered),
             "3 places redacted: IP addresses, Tokens and passwords"
+        );
+    }
+
+    #[test]
+    fn unreadable_log_lines_are_counted_in_the_singular_too() {
+        assert_eq!(
+            unreadable_lines_text(1),
+            "1 line of the log could not be read."
+        );
+        assert_eq!(
+            unreadable_lines_text(4),
+            "4 lines of the log could not be read."
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = unreadable_lines_text(1);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(
+            german,
+            "1 Zeile des Protokolls konnte nicht gelesen werden."
         );
     }
 
