@@ -25,6 +25,7 @@ mod de_editor;
 mod de_evidence;
 mod de_extras;
 mod de_fixes;
+mod de_formats;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
@@ -63,11 +64,12 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 52] = [
+const TABLES: [&[(&str, &str)]; 53] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
+    de_formats::ENTRIES,
     de_keymap::ENTRIES,
     de_palette::ENTRIES,
     de_panes::ENTRIES,
