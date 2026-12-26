@@ -207,6 +207,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Tunnel “{name}”", "Tunnel „{name}“"),
     // Saving and reading the file
     (
+        "The tunnels file is full: 1 tunnel was not saved.",
+        "Die Tunneldatei ist voll: 1 Tunnel wurde nicht gespeichert.",
+    ),
+    (
         "The tunnels file is full: {count} tunnels were not saved.",
         "Die Tunneldatei ist voll: {count} Tunnel wurden nicht gespeichert.",
     ),

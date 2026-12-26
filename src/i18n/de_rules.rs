@@ -245,6 +245,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Regeldatei konnte nicht verstanden werden; die Regeln bleiben, wie sie sind.",
     ),
     (
+        "The rules file is full: 1 rule was not saved.",
+        "Die Regeldatei ist voll: 1 Regel wurde nicht gespeichert.",
+    ),
+    (
         "The rules file is full: {count} rules were not saved.",
         "Die Regeldatei ist voll: {count} Regeln wurden nicht gespeichert.",
     ),
