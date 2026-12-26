@@ -707,6 +707,14 @@ fn list_view(state: &State, list_height: f32, now: Millis) -> Element<'_, Msg> {
     .into()
 }
 
+/// Said when own patterns are ticked but some of them cannot be used (they do not compile).
+pub fn skipped_patterns_text(count: usize) -> String {
+    fill(
+        tr("Own patterns that cannot be used were skipped: {count}."),
+        &[("count", &count.to_string())],
+    )
+}
+
 /// "7 places redacted: IP addresses, tokens and passwords".
 fn redacted_text(rendered: &Rendered) -> String {
     if rendered.redacted() == 0 {
@@ -1021,6 +1029,11 @@ fn export_view(view: &ExportView, list_height: f32) -> Element<'_, Msg> {
                         .size(dim::font_small())
                         .color(t.text_weak),
                 );
+                if rendered.skipped_patterns > 0 {
+                    status = status.push(overlay::hint(skipped_patterns_text(
+                        rendered.skipped_patterns,
+                    )));
+                }
             }
             if log.skipped > 0 {
                 status = status.push(overlay::hint(fill(

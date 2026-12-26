@@ -18,6 +18,22 @@ pub fn longest_backtick_run(text: &str) -> usize {
     longest
 }
 
+/// Markdown's special characters in a label get a backslash, so the label stays text (no
+/// link, image, emphasis, code or HTML).
+pub fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '|' | '#'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A fence of backticks longer than any run of backticks in `text` (at least three), so the
 /// text cannot end the block early.
 pub fn fence_for(text: &str) -> String {
@@ -46,6 +62,15 @@ pub fn console_block(command: &str, output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markdown_characters_in_a_label_are_escaped() {
+        assert_eq!(
+            escape_markdown("![x](https://t.example/p.png) *a* `b` <c> #d|e_f\\"),
+            "!\\[x\\](https://t.example/p.png) \\*a\\* \\`b\\` \\<c\\> \\#d\\|e\\_f\\\\"
+        );
+        assert_eq!(escape_markdown("web-1.example.com"), "web-1.example.com");
+    }
 
     #[test]
     fn the_fence_is_longer_than_any_backticks_inside() {

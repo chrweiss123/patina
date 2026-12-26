@@ -21,7 +21,7 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 10] = [
+const SENSITIVE: [&str; 11] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
@@ -33,6 +33,8 @@ const SENSITIVE: [&str; 10] = [
     "recording.auto_hosts",
     "recording.redact",
     "recording.redact_patterns",
+    // How long evidence logs are kept: the clean-up deletes older ones.
+    "recording.keep_days",
     // The input editor's commands kept on the disk.
     "editor.history",
 ];
@@ -931,11 +933,13 @@ mod tests {
         current.settings.recording.redact = vec![crate::evidence::redact::Category::Secret];
         current.settings.recording.redact_patterns = Vec::new();
         current.settings.editor.history = config::HistoryMode::Off;
+        current.settings.recording.keep_days = 0;
         let mut other = current.settings.clone();
         other.recording.auto_hosts = "*".into();
         other.recording.redact = Vec::new();
         other.recording.redact_patterns = vec!["ticket-[0-9]+".into()];
         other.editor.history = config::HistoryMode::File;
+        other.recording.keep_days = 1;
         other.editor.suggestions = !current.settings.editor.suggestions;
         let mut imported = imported();
         imported.settings = Some(config::serialize_portable(&other));
@@ -949,6 +953,7 @@ mod tests {
             "recording.auto_hosts",
             "recording.redact",
             "recording.redact_patterns",
+            "recording.keep_days",
             "editor.history",
         ] {
             assert!(marked.contains(&key), "{key}: {marked:?}");

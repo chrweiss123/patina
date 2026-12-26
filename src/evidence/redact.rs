@@ -304,7 +304,7 @@ impl Redactor {
     /// The line redacted (the finds are merged first, so no byte of any find is left).
     pub fn line(&mut self, text: &str) -> String {
         if self.wants(Category::Secret) && self.in_private_key {
-            if text.contains("-----END ") || !pem_body_line(text) {
+            if text.contains("-----END ") || !(pem_body_line(text) || prefixed_pem_body(text)) {
                 // The key ended (or what follows is no part of one).
                 self.in_private_key = false;
             } else if !text.trim().is_empty() {
@@ -475,6 +475,22 @@ fn pem_body_line(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
 }
 
+/// Whether a line is a PEM key's body line behind a prefix that a tool put before it: a line
+/// number (`cat -n`, `bat`), a file name (`grep -n`), a service name (`docker compose logs`) or
+/// a diff sign. Its last token must be base64 and long enough (or padded) that words are not.
+fn prefixed_pem_body(text: &str) -> bool {
+    let token = text
+        .trim_end()
+        .rsplit(|c: char| c.is_whitespace() || matches!(c, '|' | '\u{2502}' | ':'))
+        .next()
+        .unwrap_or("")
+        .trim_start_matches(['-', '+']);
+    (token.len() >= 16 || (token.len() >= 4 && token.ends_with('=')))
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+}
+
 /// `spans` with `range` (a secret) added, merged again.
 fn merge_one(
     mut spans: Vec<(Range<usize>, Category)>,
@@ -506,8 +522,24 @@ fn merge(mut spans: Vec<(Range<usize>, Category)>) -> Vec<(Range<usize>, Categor
 /// not), not part of a longer word (`std::fs`).
 fn ipv6_address(text: &str, range: Range<usize>) -> Option<Range<usize>> {
     let candidate = &text[range.clone()];
-    let trimmed = candidate.trim_end_matches('.');
-    let range = range.start..range.start + trimmed.len();
+    let mut trimmed = candidate.trim_end_matches('.');
+    let mut start = range.start;
+    // A colon next to an address (`from 2001:db8::1: icmp_seq=1`, `x :2001:db8::5`) is no
+    // part of it; `::` at either end is.
+    if let Some(rest) = trimmed
+        .strip_prefix(':')
+        .filter(|rest| !rest.starts_with(':'))
+    {
+        trimmed = rest;
+        start += 1;
+    }
+    if let Some(rest) = trimmed
+        .strip_suffix(':')
+        .filter(|rest| !rest.ends_with(':'))
+    {
+        trimmed = rest;
+    }
+    let range = start..start + trimmed.len();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let before = text[..range.start].chars().next_back();
     let after = text[range.end..].chars().next();
@@ -625,6 +657,11 @@ mod tests {
                 ("addr 2001:db8::8a2e:370:7334.", "addr [IP-1]."),
                 ("lo ::1", "lo [IP-1]"),
                 ("[::ffff:10.1.2.3]:80", "[[IP-1]]:80"),
+                (
+                    "64 bytes from 2001:db8::1: icmp_seq=1",
+                    "64 bytes from [IP-1]: icmp_seq=1",
+                ),
+                ("x :2001:db8::5", "x :[IP-1]"),
             ],
             &[
                 "10.0.0.256",
@@ -633,6 +670,7 @@ mod tests {
                 "mac aa:bb:cc:dd:ee:ff",
                 "use std::fs::File;",
                 "a :: b",
+                "at 10:30:",
             ],
         );
     }
@@ -838,6 +876,49 @@ mod tests {
             rest.line("-----END EC PRIVATE KEY-----"),
             "-----END EC PRIVATE KEY-----"
         );
+    }
+
+    #[test]
+    fn a_private_key_behind_a_line_prefix_is_redacted() {
+        let bodies = [
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=",
+            "MIIEowIBAAKCAQEAxq9Z3f0aB1cD2eF3gH4",
+        ];
+        // How `cat -n`, `bat`, `grep -n`, `docker compose logs` and a diff show the key.
+        let renderings: [fn(usize, &str) -> String; 5] = [
+            |n, text| format!("{n:>6}\t{text}"),
+            |n, text| format!("{n:>4} \u{2502} {text}"),
+            |n, text| format!("id_rsa:{n}:{text}"),
+            |_, text| format!("web-1  | {text}"),
+            |_, text| format!("-{text}"),
+        ];
+        for render in renderings {
+            let mut redactor = redactor(&[Category::Secret]);
+            let mut lines = vec![render(1, "-----BEGIN OPENSSH PRIVATE KEY-----")];
+            lines.extend(
+                bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, body)| render(i + 2, body)),
+            );
+            lines.push(render(4, "-----END OPENSSH PRIVATE KEY-----"));
+            let after = "after: plain words";
+            lines.push(after.to_string());
+            let out: Vec<String> = lines.iter().map(|line| redactor.line(line)).collect();
+            for body in bodies {
+                assert!(
+                    out.iter().all(|line| !line.contains(&body[..12])),
+                    "{lines:?} -> {out:?}"
+                );
+            }
+            assert_eq!(out.last().map(String::as_str), Some(after), "{out:?}");
+        }
+        // A marker that only names a key (grep) still does not swallow what follows.
+        let mut grep = redactor(&[Category::Secret]);
+        let found = "x.pem:-----BEGIN RSA PRIVATE KEY-----";
+        assert_eq!(grep.line(found), found);
+        let other = "y.txt: plain words here";
+        assert_eq!(grep.line(other), other);
     }
 
     #[test]

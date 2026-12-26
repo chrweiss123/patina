@@ -876,8 +876,8 @@ impl SweepPlan {
 
 /// Deletes the recordings in `folder` that were last written more than `keep_days` days
 /// before `now`; returns how many. Only regular files with a recording's name (see
-/// `is_recording_name`) are touched, never a link, a folder or another file, and never one
-/// of `skip` (recordings that run). The folder must be a real folder of this user that
+/// `is_recording_name`) that start with an evidence log's first line are touched, never a
+/// link, a folder or another file, and never one of `skip` (recordings that run). The folder must be a real folder of this user that
 /// others cannot write to; a missing one has nothing to clean. `keep_days` 0: nothing.
 pub fn sweep(
     folder: &Path,
@@ -923,11 +923,32 @@ pub fn sweep(
         // `DirEntry::metadata` does not follow a symbolic link.
         let Ok(meta) = entry.metadata() else { continue };
         let old = meta.modified().is_ok_and(|modified| modified < cutoff);
-        if meta.file_type().is_file() && old && std::fs::remove_file(&path).is_ok() {
+        if meta.file_type().is_file()
+            && old
+            && starts_like_a_log(&path)
+            && std::fs::remove_file(&path).is_ok()
+        {
             deleted += 1;
         }
     }
     Ok(deleted)
+}
+
+/// Whether the file at `path` starts with an evidence log's first line (or an older log's), so
+/// the clean-up never deletes another file that only has a log's name. No link is followed,
+/// and at most a line is read.
+fn starts_like_a_log(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = crate::evidence::store::open_log(path) else {
+        return false;
+    };
+    let mut head = Vec::with_capacity(64);
+    if file.take(64).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    let first = head.split(|&byte| byte == b'\n').next().unwrap_or_default();
+    let first = first.strip_suffix(b"\r").unwrap_or(first);
+    first == format::MAGIC.as_bytes() || first == format::LEGACY_MAGIC.as_bytes()
 }
 
 // ---------------------------------------------------------------------------
@@ -1977,17 +1998,38 @@ mod tests {
         prepare_folder(&folder).unwrap();
         let now = SystemTime::now();
         let days_ago = |days: u64| now - Duration::from_secs(days * 86_400 + 60);
-        let make = |name: &str, age: SystemTime| {
+        let log_start = format!("{}\n", format::MAGIC);
+        let make_with = |name: &str, text: &str, age: SystemTime| {
             let path = folder.join(name);
-            let file = File::create(&path).unwrap();
-            file.set_modified(age).unwrap();
+            std::fs::write(&path, text).unwrap();
+            File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(age)
+                .unwrap();
             path
         };
+        let make = |name: &str, age: SystemTime| make_with(name, &log_start, age);
         let old = make("web-20240101-000000.log", days_ago(40));
         let old_numbered = make("web-20240101-000000-2.log", days_ago(40));
+        let legacy = make_with(
+            "build-20240101-000000.log",
+            &format!("{}\n# Pane: build\n", format::LEGACY_MAGIC),
+            days_ago(40),
+        );
         let young = make("web-20261201-000000.log", days_ago(3));
         let foreign = make("notes.log", days_ago(400));
         let running = make("db-20240101-000000.log", days_ago(40));
+        // Another program's file with a log's name (`backup-$(date +%Y%m%d-%H%M%S).log`), an
+        // empty one, and one that only starts like a log, stay.
+        let script = make_with("backup-20240101-000000.log", "rsync done\n", days_ago(400));
+        let empty = make_with("empty-20240101-000000.log", "", days_ago(400));
+        let longer = make_with(
+            "longer-20240101-000000.log",
+            &format!("{}0\n", format::MAGIC),
+            days_ago(400),
+        );
         // An old link with a recording's name: the link may go, its target never.
         let precious = base.join("precious-20240101-000000.log");
         std::fs::write(&precious, "keep").unwrap();
@@ -2006,9 +2048,10 @@ mod tests {
         assert_eq!(sweep(&folder, 0, now, &[]).unwrap(), 0);
         assert!(old.exists());
         let deleted = sweep(&folder, 30, now, std::slice::from_ref(&running)).unwrap();
-        assert_eq!(deleted, 2);
-        assert!(!old.exists() && !old_numbered.exists());
+        assert_eq!(deleted, 3);
+        assert!(!old.exists() && !old_numbered.exists() && !legacy.exists());
         assert!(young.exists() && foreign.exists() && running.exists() && sub.is_dir());
+        assert!(script.exists() && empty.exists() && longer.exists());
         assert!(
             std::fs::symlink_metadata(&link).is_ok(),
             "links are left alone"

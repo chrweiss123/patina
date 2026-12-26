@@ -139,6 +139,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{count} places redacted: {list}", "{count} Stellen geschwärzt: {list}"),
     ("1 place redacted: {list}", "1 Stelle geschwärzt: {list}"),
     (
+        "Own patterns that cannot be used were skipped: {count}.",
+        "Nicht verwendbare eigene Muster wurden übersprungen: {count}.",
+    ),
+    (
         "{count} lines of the log could not be read.",
         "{count} Zeilen des Protokolls konnten nicht gelesen werden.",
     ),
