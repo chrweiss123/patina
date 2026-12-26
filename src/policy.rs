@@ -329,6 +329,12 @@ impl Policy {
         self.recording
     }
 
+    /// Patina may add its shared ssh connection options to host panes (`[ssh]
+    /// connection_sharing`). What ssh does with an ssh configuration file is not Patina's.
+    pub fn connection_sharing_allowed(&self) -> bool {
+        self.connection_sharing
+    }
+
     /// Rules may run a command without asking (if the user allows it too).
     pub fn automatic_allowed(&self) -> bool {
         self.automatic

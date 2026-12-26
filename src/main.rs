@@ -142,11 +142,8 @@ mod shellint;
 mod snippet_card;
 mod snippet_scope;
 mod snippets;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "used by the host panes from the next step on")
-)]
 mod sshmux;
+mod sshmux_app;
 mod startup;
 #[cfg(test)]
 mod stress;
@@ -528,6 +525,8 @@ struct Pane {
     /// The host connection the pane was started for (`None`: a shell or another
     /// program). Such a pane can stay open when it ends and be reconnected.
     launch: Option<connection::Launch>,
+    /// Started with Patina's shared ssh connection options (see `sshmux.rs`).
+    shared: bool,
     /// Whether the pane's process runs; only panes with a `launch` are ever
     /// anything but `Running`.
     status: connection::Status,
@@ -986,6 +985,8 @@ struct App {
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
     tunnels: tunnel_app::Tunnels,
+    /// Shared ssh connections of host panes (see `sshmux_app.rs`).
+    mux: sshmux_app::State,
 }
 
 /// The state the animations were last started from.
@@ -1185,6 +1186,8 @@ enum Message {
     Connection(connection::Msg),
     /// The list of SSH tunnels, a console's bar: start, stop, show (see `tunnel_app.rs`).
     Tunnel(tunnel_list::Msg),
+    /// Shared ssh connections: disconnecting one, the answers of `ssh -O` (see `sshmux_app.rs`).
+    Sharing(sshmux_app::Msg),
     /// A tunnel starts or stops: time to look at it again.
     TunnelTick,
     /// A look at the network (routes, VPNs) while tunnels or host connections run.
@@ -1700,6 +1703,7 @@ impl App {
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
+            mux: sshmux_app::State::new(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -3483,6 +3487,7 @@ impl App {
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::Tunnel(message) => return self.tunnel_message(message),
+            Message::Sharing(message) => return self.sharing_message(message),
             Message::TunnelTick => return self.tunnel_tick(),
             Message::NetProbed(state) => {
                 if let Some(state) = state {
@@ -3732,6 +3737,9 @@ impl App {
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
+            menu::Message::DisconnectShared(pane) => {
+                self.sharing_message(sshmux_app::Msg::Disconnect(pane))
+            }
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
@@ -3904,6 +3912,7 @@ impl App {
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
             scrollback,
+            shared: (pane.shared && pane.launch.is_some()).then_some(id),
             ..menu::State::at(position)
         }
     }
@@ -5711,6 +5720,7 @@ impl App {
                         .filter(|_| ctx.show_user_host),
                     copy_host: Some(Message::CopyPromptHost(id)),
                     note: pane.note.as_deref(),
+                    shared: pane.shared && pane.status.is_running(),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -7404,11 +7414,12 @@ impl App {
 
     /// Starts one group member in a fresh pane.
     fn spawn_member(&mut self, size: GridSize, member: group::Member) -> Option<Pane> {
-        let program = match member.launch {
-            Some(_) => self.launch_shell(member.program, member.args),
-            None => Shell::new(member.program, member.args),
+        let (program, shared) = match &member.launch {
+            Some(launch) => self.host_shell(launch, member.program, member.args),
+            None => (Shell::new(member.program, member.args), false),
         };
         let mut pane = self.spawn_pane_with(size, None, Some(program))?;
+        pane.shared = shared;
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
@@ -8242,8 +8253,9 @@ impl App {
     fn connection_message(&mut self, message: connection::Msg) -> Task<Message> {
         match message {
             connection::Msg::Reconnect(id) | connection::Msg::Connect(id) => self.connect_pane(id),
-            // Only on a click: the old connection ends, a new one starts in the pane.
-            connection::Msg::ReconnectRunning(id) => self.connect_pane_as(id, true),
+            // Only on a click: the old connection ends, a new one starts in the pane (a shared
+            // one stops taking new panes first, see `sshmux_app.rs`).
+            connection::Msg::ReconnectRunning(id) => self.reconnect_running(id),
             connection::Msg::Dismiss(id) => {
                 if let Some(pane) = self.any_pane_mut(id) {
                     pane.net_warning = None;
@@ -8296,8 +8308,10 @@ impl App {
         if self.connect_limit_reached(old_live) {
             return Task::none();
         }
+        let mut shared = false;
         let started = launch.command().and_then(|(program, args)| {
-            let program = self.launch_shell(program, args);
+            let (program, sharing) = self.host_shell(&launch, program, args);
+            shared = sharing;
             Session::new(
                 id,
                 Some(program),
@@ -8347,6 +8361,7 @@ impl App {
         pane.session = session;
         pane.auto_record = evidence_app::AutoRecord::Idle;
         pane.status = connection::Status::Running;
+        pane.shared = shared;
         pane.net_warning = None;
         pane.line = guard::LineBuffer::new();
         pane.search = None;
@@ -8726,6 +8741,7 @@ impl App {
             broadcast_history: self.palette_history(),
             tunnels: self.palette_tunnels(),
             editor_history: self.palette_editor_history(),
+            shared_connection: self.palette_shared_connection(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -8921,6 +8937,9 @@ impl App {
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::ClearEditorHistory => self.clear_editor_history(),
+            Command::DisconnectShared => {
+                self.sharing_message(sshmux_app::Msg::Disconnect(self.focused().id))
+            }
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
                 self.insert_snippet_checked(snippet, Some(&plugin))
@@ -9786,6 +9805,7 @@ impl Pane {
             rename: None,
             launched: false,
             launch: None,
+            shared: false,
             status: connection::Status::Running,
             live: false,
             host: None,

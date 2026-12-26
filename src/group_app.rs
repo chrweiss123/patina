@@ -101,6 +101,7 @@ impl App {
             running: counts.running,
             live: counts.live_running,
             focus: focus::Ring::starting_at(0),
+            end_master: None,
         })
     }
 
@@ -131,7 +132,7 @@ impl App {
     /// Opens the question before a group action ends running connections (Cancel has the
     /// focus, in the question's own ring). Menus and the cards that take typing close first;
     /// fields under it lose the keyboard focus, so nothing typed now lands in them.
-    fn ask_group(&mut self, pending: PendingGroup) -> Task<Message> {
+    pub(crate) fn ask_group(&mut self, pending: PendingGroup) -> Task<Message> {
         self.close_for_card();
         self.w.pending_group = Some(pending);
         focus::clear(focus::Scope::GroupConfirm);
@@ -146,7 +147,14 @@ impl App {
         };
         focus::clear(focus::Scope::GroupConfirm);
         let action = match answer {
-            CloseMsg::Confirm => self.run_group_action(pending.action, &pending.panes),
+            CloseMsg::Confirm => {
+                let action = self.run_group_action(pending.action, &pending.panes);
+                // "Disconnect shared connection": the master ends after its panes.
+                match pending.end_master {
+                    Some(launch) => Task::batch([action, self.end_master(launch)]),
+                    None => action,
+                }
+            }
             CloseMsg::Cancel => Task::none(),
         };
         let refocus = if let Some(dialog) = &self.w.host_dialog {

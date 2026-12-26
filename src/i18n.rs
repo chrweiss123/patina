@@ -563,6 +563,8 @@ pub(crate) mod tests {
             include_str!("recovery_app.rs"),
             include_str!("render_mode.rs"),
             include_str!("sshmux.rs"),
+            include_str!("sshmux_app.rs"),
+            include_str!("group.rs"),
         ] {
             assert_translated(source);
         }
