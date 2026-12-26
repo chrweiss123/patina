@@ -756,6 +756,26 @@ mod tests {
     }
 
     #[test]
+    fn an_image_between_two_commands_writes_no_output() {
+        let mut framer = framer();
+        let mut out = Vec::new();
+        let mut image = b"\x1bPq".to_vec();
+        while image.len() < 300 * 1024 {
+            image.extend_from_slice(b"#0;2;0;0;0~~@@-");
+        }
+        image.extend_from_slice(b"\x1b\\");
+        session(&mut framer, &mut out, T0, "img2sixel photo.jpg", &image);
+        session(&mut framer, &mut out, T0 + 1000, "true", b"");
+        let texts = texts(&out);
+        assert!(
+            texts
+                .iter()
+                .all(|text| !text.starts_with('|') && !text.starts_with('+')),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
     fn full_screen_programs_write_one_note_and_their_marks_are_ignored() {
         let mut framer = framer();
         let mut out = Vec::new();
