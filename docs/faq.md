@@ -85,6 +85,27 @@ program needs (for example Shift+F10 in mc) can be moved to other keys or
 removed in Settings → Keyboard shortcuts. See
 [Keyboard shortcuts](shortcuts.md).
 
+## A program gets odd keys (Neovim, Helix, fish)
+
+Programs that ask for the kitty keyboard protocol get every key with its
+modifiers in that encoding; programs that do not ask get the classic keys as
+before. If a program misreads keys, switch the protocol off in Settings →
+Terminal → Advanced → **Kitty keyboard protocol** (`kitty_keyboard = false` in
+`[terminal]`). Patina's shortcuts work the same either way. See
+[Settings](settings.md).
+
+## Emoji or Chinese characters show as empty boxes
+
+Patina bundles no emoji or CJK font. Install them from your distribution (for
+example `fonts-noto-color-emoji` and `fonts-noto-cjk` on Debian and Ubuntu)
+and restart Patina. See [Font](fonts.md#characters-the-font-lacks).
+
+## How do I get ligatures (`=>` as an arrow)?
+
+Settings → Appearance → **Ligatures** (off by default). JetBrains Mono, the
+bundled font, has them; the cursor and selections still work per character.
+See [Font](fonts.md#ligatures).
+
 ## Where are the log and the crash reports, and what is in them?
 
 In `~/.local/state/patina/`: `patina.log` and `crash-<time>.txt`. They hold no

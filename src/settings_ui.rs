@@ -181,6 +181,8 @@ pub enum Change {
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
     FontSize(f32),
+    /// Letter combinations as the font's ligatures.
+    Ligatures(bool),
     /// Interface size in percent.
     UiScale(u32),
     /// Opacity of the terminal area in percent.
@@ -197,6 +199,8 @@ pub enum Change {
     Images(bool),
     /// ... also in ssh panes.
     ImagesSsh(bool),
+    /// Programs may ask for the kitty keyboard protocol.
+    KittyKeyboard(bool),
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
     ShellIntegration(bool),
@@ -283,6 +287,7 @@ impl Change {
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
             Change::FontSize(value) => settings.appearance.font_size = value,
+            Change::Ligatures(value) => settings.appearance.ligatures = value,
             Change::UiScale(value) => settings.appearance.ui_scale = value,
             Change::CursorShape(value) => settings.terminal.cursor_shape = value,
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
@@ -293,6 +298,7 @@ impl Change {
             Change::SoftwareRendering(value) => settings.appearance.software_rendering = value,
             Change::Images(value) => settings.terminal.images = value,
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
+            Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
@@ -1576,6 +1582,14 @@ mod tests {
             (
                 Change::ImagesSsh(true),
                 Box::new(|s| s.terminal.images_ssh = true),
+            ),
+            (
+                Change::KittyKeyboard(false),
+                Box::new(|s| s.terminal.kitty_keyboard = false),
+            ),
+            (
+                Change::Ligatures(true),
+                Box::new(|s| s.appearance.ligatures = true),
             ),
             (
                 Change::HighlightUserHost(false),

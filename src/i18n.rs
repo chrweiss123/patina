@@ -15,6 +15,7 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_comfort;
+mod de_compat;
 mod de_config;
 mod de_connection;
 mod de_core;
@@ -64,7 +65,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 53] = [
+const TABLES: [&[(&str, &str)]; 54] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -118,6 +119,7 @@ const TABLES: [&[(&str, &str)]; 53] = [
     de_plugin_ui::ENTRIES,
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
+    de_compat::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

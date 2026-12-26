@@ -527,6 +527,8 @@ pub struct Appearance {
     pub font_family: Option<String>,
     /// Also the zoom level; clamped to `MIN_FONT_SIZE..=MAX_FONT_SIZE`.
     pub font_size: f32,
+    /// Draw letter combinations (`=>`, `==`) as one symbol where the font has them.
+    pub ligatures: bool,
     /// Size of the interface (bars, buttons, dialogs) in percent; the terminal text
     /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.
     pub ui_scale: u32,
@@ -557,6 +559,9 @@ pub struct Terminal {
     pub images: bool,
     /// ... and in panes of a host or with ssh/tsh in the foreground (only with `images`).
     pub images_ssh: bool,
+    /// Programs may ask for the kitty keyboard protocol (see `kitty_keys.rs`); off: every
+    /// program gets the classic keys.
+    pub kitty_keyboard: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -750,6 +755,7 @@ impl Default for Appearance {
             scheme: SchemeSetting::PatinaDark,
             font_family: None,
             font_size: DEFAULT_FONT_SIZE,
+            ligatures: false,
             ui_scale: UI_SCALE_DEFAULT,
             background_opacity: MAX_OPACITY,
             blur: false,
@@ -768,6 +774,7 @@ impl Default for Terminal {
             highlight_user_host: true,
             images: true,
             images_ssh: false,
+            kitty_keyboard: true,
         }
     }
 }
@@ -1633,6 +1640,11 @@ impl Reader<'_> {
                 };
                 true
             }
+            ("appearance", "ligatures") => {
+                self.out.appearance.ligatures =
+                    self.boolean(&name, &value, base.appearance.ligatures);
+                true
+            }
             ("appearance", "ui_scale") => {
                 self.out.appearance.ui_scale = self.int_in(
                     &name,
@@ -1695,6 +1707,11 @@ impl Reader<'_> {
             ("terminal", "images_ssh") => {
                 self.out.terminal.images_ssh =
                     self.boolean(&name, &value, base.terminal.images_ssh);
+                true
+            }
+            ("terminal", "kitty_keyboard") => {
+                self.out.terminal.kitty_keyboard =
+                    self.boolean(&name, &value, base.terminal.kitty_keyboard);
                 true
             }
             ("terminal", "highlight_user_host") => {
@@ -2599,6 +2616,7 @@ pub fn serialize(settings: &Settings) -> String {
         "font_size = {}\n",
         float(clamp_font_size(settings.appearance.font_size))
     ));
+    out.push_str(&format!("ligatures = {}\n", settings.appearance.ligatures));
     out.push_str(&format!(
         "ui_scale = {}\n",
         crate::theme::dim::clamp_ui_scale(settings.appearance.ui_scale)
@@ -2635,9 +2653,10 @@ pub fn serialize(settings: &Settings) -> String {
         settings.terminal.highlight_user_host
     ));
     out.push_str(&format!("images = {}\n", settings.terminal.images));
+    out.push_str(&format!("images_ssh = {}\n", settings.terminal.images_ssh));
     out.push_str(&format!(
-        "images_ssh = {}\n\n",
-        settings.terminal.images_ssh
+        "kitty_keyboard = {}\n\n",
+        settings.terminal.kitty_keyboard
     ));
 
     out.push_str("[shell]\n");
@@ -3664,6 +3683,8 @@ mod tests {
         settings.terminal.highlight_user_host = false;
         settings.terminal.images = false;
         settings.terminal.images_ssh = true;
+        settings.terminal.kitty_keyboard = false;
+        settings.appearance.ligatures = true;
         settings.notifications = Notifications {
             enabled: false,
             desktop: true,
@@ -3726,6 +3747,7 @@ mod tests {
                 scheme: SchemeSetting::PatinaDark,
                 font_family: None,
                 font_size: 14.0,
+                ligatures: false,
                 ui_scale: 100,
                 background_opacity: 100,
                 blur: false,
@@ -3738,6 +3760,8 @@ mod tests {
         assert!(settings.terminal.highlight_user_host);
         // Images locally, not in ssh panes.
         assert!(settings.terminal.images && !settings.terminal.images_ssh);
+        // The kitty keyboard protocol for programs that ask for it.
+        assert!(settings.terminal.kitty_keyboard);
         assert!(settings.keys.is_empty());
         let hosts = &settings.hosts;
         assert!(hosts.ssh_config && hosts.lists && hosts.history && hosts.teleport);

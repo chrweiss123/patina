@@ -67,6 +67,7 @@ mod patina {
     pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
+    pub mod kitty_keys;
     pub mod layouts;
     pub mod linkcard;
     pub mod links;
@@ -156,6 +157,7 @@ mod export;
 mod files;
 mod images;
 mod input;
+mod keyboard;
 mod plugin_files;
 mod readings;
 mod rule_files;
@@ -173,6 +175,7 @@ pub use files::{
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use keyboard::kitty_keys;
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
 };

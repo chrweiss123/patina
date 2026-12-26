@@ -197,6 +197,11 @@ fn instance() {
 }
 
 #[test]
+fn kitty_keys() {
+    run("kitty_keys", patina_fuzz::kitty_keys);
+}
+
+#[test]
 fn kitty_graphics() {
     run("kitty_graphics", patina_fuzz::kitty_graphics);
 }

@@ -153,8 +153,8 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
     ),
     // The ids the stable files use (see `the_ids_of_the_stable_files_stay`).
     ("ids.txt", None, "1.0.0", &["1.0.0"]),
-    // The run marker and the crash recovery snapshot (see recovery.rs).
     ("running", Some(Kind::RunMarker), "1.0.0", &["1.0.0"]),
+    // The crash recovery snapshot is a session file (format unchanged since 0.8.0).
     ("recovery.json", Some(Kind::Recovery), "1.0.0", &["1.0.0"]),
 ];
 

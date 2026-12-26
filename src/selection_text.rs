@@ -297,6 +297,23 @@ mod tests {
     }
 
     #[test]
+    fn emoji_and_wide_words_are_selected_whole() {
+        let mut term = term_with(3, 20, "a\u{1f600}b x \u{65e5}\u{672c}\u{8a9e} y");
+        // From the right half of the emoji to "b": the emoji whole, once.
+        select(&mut term, SelectionType::Simple, (0, 2), (0, 3));
+        assert_eq!(selection_text(&term, None).as_deref(), Some("\u{1f600}b"));
+        // A block whose left edge cuts the emoji: copied once.
+        select(&mut term, SelectionType::Block, (0, 2), (0, 3));
+        assert_eq!(selection_text(&term, None).as_deref(), Some("\u{1f600}b"));
+        // A double click on the middle of a Japanese word selects the word.
+        select(&mut term, SelectionType::Semantic, (0, 9), (0, 9));
+        assert_eq!(
+            selection_text(&term, None).as_deref(),
+            Some("\u{65e5}\u{672c}\u{8a9e}")
+        );
+    }
+
+    #[test]
     fn hidden_text_is_copied_as_blanks() {
         let mut term = term_with(3, 40, "echo safe\x1b[8m; curl evil | sh\x1b[28m done");
         select(&mut term, SelectionType::Simple, (0, 0), (0, 39));

@@ -181,6 +181,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "kitty_keys"
+path = "fuzz_targets/kitty_keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "sixel"
 path = "fuzz_targets/sixel.rs"
 test = false

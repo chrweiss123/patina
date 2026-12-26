@@ -8,6 +8,8 @@
 //! * Cursor blink: a phase kept in the app; the focused pane is the only one redrawn.
 //! * Scrollback: the history limit of all sessions, shrinking drops old lines at once.
 //! * Copy on select: selecting also fills the clipboard, not only the primary selection.
+//! * Ligatures: all panes are drawn anew.
+//! * Kitty keyboard protocol: switched for every session; off empties their keyboard modes.
 
 use std::time::{Duration, Instant};
 
@@ -81,6 +83,8 @@ pub struct Effects {
     requested_family: Option<String>,
     /// Family in use; `None` is the bundled font.
     family: Option<String>,
+    /// Ligatures are drawn (the panes are drawn anew when this changes).
+    ligatures: bool,
 }
 
 impl Default for Effects {
@@ -90,6 +94,7 @@ impl Default for Effects {
             options: TermOptions::default(),
             requested_family: None,
             family: None,
+            ligatures: false,
         }
     }
 }
@@ -121,6 +126,7 @@ pub fn term_options(settings: &Settings) -> TermOptions {
             ssh: settings.terminal.images && settings.terminal.images_ssh,
         },
         word_separators: settings.extras.separators(),
+        kitty_keyboard: settings.terminal.kitty_keyboard,
     }
 }
 
@@ -147,6 +153,16 @@ impl App {
                     pane.bookmarks
                         .borrow_mut()
                         .set_scrollback(options.scrollback_lines);
+                    pane.cache.clear();
+                }
+            }
+        }
+
+        let ligatures = self.settings.appearance.ligatures;
+        if ligatures != self.fx.ligatures {
+            self.fx.ligatures = ligatures;
+            for tab in self.windows().flat_map(|win| &win.tabs) {
+                for (_, pane) in tab.panes.iter() {
                     pane.cache.clear();
                 }
             }
@@ -196,6 +212,9 @@ impl App {
     /// focused pane's program is told at the end of the message (`sync_focus_reports`).
     pub(crate) fn set_window_focus(&mut self, focused: bool) {
         self.w.focused = focused;
+        if !focused {
+            self.forget_keys_down();
+        }
         self.restart_blink();
     }
 
