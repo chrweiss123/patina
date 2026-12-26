@@ -649,7 +649,7 @@ mod tests {
         no_ssh(&mut app);
         PANE_LIMIT.with(|limit| limit.set(Some(2)));
         let hosts: Vec<TabSnap> = ["web1", "web2", "web3"]
-            .iter()
+            .into_iter()
             .map(|host| tab_of(vec![leaf(&cwd, Some(host))]))
             .collect();
         let _ = app.append_snapshot(&Snapshot::new(0, hosts));
