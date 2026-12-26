@@ -12,9 +12,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This field must not be empty.",
         "Dieses Feld darf nicht leer sein.",
     ),
+    ("Too long: at most 1 character.", "Zu lang: höchstens 1 Zeichen."),
     (
-        "Too long: at most {max} characters.",
-        "Zu lang: höchstens {max} Zeichen.",
+        "Too long: at most {count} characters.",
+        "Zu lang: höchstens {count} Zeichen.",
     ),
     (
         "No line breaks, control or invisible characters, please.",

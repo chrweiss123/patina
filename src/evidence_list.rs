@@ -782,9 +782,10 @@ fn part_label(part: &Part, kind: LogKind, command: Option<&Marked>) -> Marked {
             Marked { text: label, marks }
         }
         Part::Loose { lines, .. } => Marked {
-            text: fill(
-                tr("Output without command marks ({count} lines)"),
-                &[("count", &lines.to_string())],
+            text: count_text(
+                *lines,
+                "Output without command marks (1 line)",
+                "Output without command marks ({count} lines)",
             ),
             marks: Vec::new(),
         },
@@ -1302,7 +1303,7 @@ mod tests {
         let label = |index: usize, kind: LogKind| label(&view, index, kind).text;
         assert_eq!(
             label(0, LogKind::Evidence),
-            "Output without command marks (1 lines)"
+            "Output without command marks (1 line)"
         );
     }
 
