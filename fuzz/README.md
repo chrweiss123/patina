@@ -10,7 +10,8 @@ Targets:
 - `terminal`: Program output through the PTY tap and OSC 133 scanner into the terminal (OSC 52 off), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
 - `config`: `config.toml`; what Patina writes must read back to the same settings; the `[keys]` table as keymap
-- `session`: `session.json`: validation, restoring the pane layouts, saving again
+- `session`: `session.json`: validation, restoring the pane layouts, saving again (`recovery.json` has the same format)
+- `run_marker`: The run marker `running` in the state folder (crash detection): never panics, what reads as a marker writes back to the same marker within 256 bytes
 - `hosts`: `hosts.toml` (host lists); write and read back
 - `snippets`: `snippets.toml`; write and read back
 - `rules_toml`: `rules.toml`; write and read back the same rules (problems and switches included), the export copy has automatic off; the active rules run against a block whose output is the input, and the commands of the hits take their values

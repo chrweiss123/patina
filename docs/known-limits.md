@@ -88,3 +88,14 @@ also described where the feature is.
 * Plugins are installed from a path typed into the settings (on X11 also by
   dropping the file); the answer of a plugin command is dropped when its pane
   closed meanwhile.
+* **Panes and windows**: at most 16 windows and 256 panes in all; fewer panes
+  with a low limit of open files (`ulimit -n`): about (limit − 256) / 14, so
+  about 54 with the usual 1024. Patina never raises the limit (the shells
+  would inherit it). A pane beyond the limit is refused with a notice; a group
+  or session with more hosts opens as far as it fits.
+* **Memory per pane** grows with the scrollback: about lines × columns × 24
+  bytes when it is full (10 000 lines of 140 columns ≈ 32 MiB; 100 000 lines of
+  200 columns ≈ 460 MiB). Lower `scrollback_lines` when running many panes.
+* **Software rendering** is slower than the graphics card; wgpu on a CPU-only
+  adapter (llvmpipe) counts as a graphics card, see
+  [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty).

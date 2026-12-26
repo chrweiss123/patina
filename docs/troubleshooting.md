@@ -22,6 +22,25 @@ You set `TERM=patina` (see [TERM and terminfo](compatibility.md#term-and-terminf
 and the other host does not know that entry. Start ssh as
 `TERM=xterm-256color ssh host`, or remove `TERM=patina` from the profile.
 
+## Drawing is slow or the window stays empty
+
+Patina draws with the graphics card (wgpu) when it finds a usable one and falls
+back to software (tiny-skia) by itself when it does not; a notice then says
+"No usable graphics driver was found". Software rendering is slower but needs
+no graphics driver.
+
+- **Settings → Appearance → Advanced → Software rendering**
+  (`[appearance] software_rendering = true`) always draws in software. It takes
+  effect after a restart; the settings page shows what draws now.
+- For a single start: `ICED_BACKEND=tiny-skia patina`. Patina leaves a value
+  you set alone and gives the programs in its panes your value back.
+- A machine whose only "graphics card" is the CPU (Mesa llvmpipe or lavapipe)
+  counts as one; software rendering may be faster there.
+- If Patina did not draw its first picture last time (a driver that hung or
+  crashed), the next start draws in software once and says so: "Patina did not
+  draw its first picture last time". If that keeps happening, turn on software
+  rendering.
+
 ## Crash reports and log
 
 Both live in Patina's state folder: `$XDG_STATE_HOME/patina/` (default

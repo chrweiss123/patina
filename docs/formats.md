@@ -44,6 +44,8 @@ changes anything on remote hosts.
 | `host-history.json` | state | recently used hosts | `"version": 1` | internal | no | 0.5.0 |
 | `broadcast-history.json` | state | recently broadcast commands | `"version": 1` | internal | no | 0.9.0 |
 | `input-history.json` | state | the history of the input editor | `"version": 1` | internal | no | 0.13.0 |
+| `recovery.json` | state | windows, tabs, folders and hosts to offer after a crash when restoring the session is off (no output) | `"version": 1` | internal | no | 1.0.0 |
+| `running` | state | the run marker of the Patina that owns the session (removed on a clean exit) | first line `patina-running 1` | internal | no | 1.0.0 |
 | `last-seen-version`, `crash-acknowledged`, `rule-suggestions` | state | one value per line | by name | internal | no | 0.6.0, 0.6.0, 0.11.0 |
 | `plugins/<plugin>/grants.toml` | data | the rights you granted a plugin | `version = 1` | internal | yes | 0.8.0 |
 | `plugins/<plugin>/origin.toml` | data | where a plugin was installed from | `version = 1` | internal | no | 0.12.0 |
@@ -111,7 +113,7 @@ exported.
 | 0.11.0 | `rules.toml`, `rule-suggestions`, `/etc/patina/policy.toml`, export format 2 |
 | 0.12.0 | `tunnels.toml`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`, `origin.toml`, `repos/<id>/state.toml`, export format 3 |
 | 0.13.0 | `input-history.json`; evidence logs (`# Patina evidence log 1`) replace the plain output logs, which are still read, never rewritten |
-| 1.0.0 | format version lines in every TOML file Patina writes; `.format-<N>.bak` backups |
+| 1.0.0 | format version lines in every TOML file Patina writes; `.format-<N>.bak` backups; `running` and `recovery.json` for the restore offer after a crash |
 
 Every change from 0.4.0 to 1.0 added keys or files; nothing was renamed or removed, so every
 older file is read in full. The test files in `testdata/formats/` hold what each version wrote
@@ -128,7 +130,8 @@ categories), `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunne
 documentation. The command line options (`--toggle`, `--plugin-tool`, `--check-plugin` and the
 others in [Installation](install.md)) are stable too.
 
-Internal files may change in any release: the session, the histories, `last-seen-version`,
+Internal files may change in any release: the session, the run marker `running`, the crash
+recovery snapshot `recovery.json`, the histories, `last-seen-version`,
 `crash-acknowledged`, `rule-suggestions`, `grants.toml`, `origin.toml`, `plugin-keys.toml`, the
 repository cache, logs, crash reports, shell integration scripts, temporary files and the
 socket protocol. A change that would lose something you see (session, histories, granted rights,

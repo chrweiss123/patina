@@ -45,6 +45,8 @@ pub enum Kind {
     RepoState,
     Export,
     EvidenceLog,
+    RunMarker,
+    Recovery,
 }
 
 impl Kind {
@@ -53,7 +55,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 21] = [
+    pub const ALL: [Kind; 23] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -75,6 +77,8 @@ impl Kind {
         Kind::RepoState,
         Kind::Export,
         Kind::EvidenceLog,
+        Kind::RunMarker,
+        Kind::Recovery,
     ];
 }
 
@@ -235,6 +239,26 @@ pub const SPECS: &[Spec] = &[
         1,
         1,
         true,
+        false,
+    ),
+    // The run marker of the session owner (first line `patina-running 1`, see recovery.rs).
+    spec_of(
+        Kind::RunMarker,
+        "running",
+        "patina-running",
+        1,
+        1,
+        false,
+        false,
+    ),
+    // The crash recovery snapshot: the session format, written while restoring is off.
+    spec_of(
+        Kind::Recovery,
+        "recovery.json",
+        "version",
+        1,
+        1,
+        false,
         false,
     ),
 ];
@@ -517,6 +541,8 @@ mod tests {
         assert_eq!(spec(Kind::PluginSettings).key, "format_version");
         assert!(!spec(Kind::RepoState).backup);
         assert!(!spec(Kind::Session).stable);
+        assert!(!spec(Kind::RunMarker).stable && !spec(Kind::RunMarker).backup);
+        assert!(!spec(Kind::Recovery).stable && !spec(Kind::Recovery).backup);
     }
 
     #[test]

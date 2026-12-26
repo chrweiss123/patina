@@ -120,3 +120,10 @@ lto = false
 strip = false
 debug = "line-tables-only"
 incremental = false
+
+[profile.profiling]
+# The CI job `perf-profile` only: the release build with symbols and line tables, so
+# `perf report` can name where the time goes.
+inherits = "release"
+strip = false
+debug = "line-tables-only"

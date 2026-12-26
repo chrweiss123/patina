@@ -113,6 +113,21 @@ terminal output, typed text, commands or host names, and nothing is sent
 anywhere. See
 [Crash reports and log](troubleshooting.md#crash-reports-and-log).
 
+## Does Patina start without a graphics card or driver?
+
+Yes. Without a usable graphics driver Patina draws in software by itself and
+says so in the notice bar. Settings → Appearance → Advanced → **Software
+rendering** always draws in software (after a restart); for a single start use
+`ICED_BACKEND=tiny-skia patina`. See
+[Drawing is slow or the window stays empty](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty).
+
+## Patina crashed. Do I get my tabs back?
+
+On the next start a bar offers to restore the tabs, panes, folders and hosts of
+the session that did not end cleanly; **Restore** opens them, **Dismiss** drops
+the offer. Output and commands are not kept. With "Restore session" on, the
+session simply comes back as always. See [After a crash](session.md#after-a-crash).
+
 ## Where are plugin tokens kept?
 
 Only in the system keyring (Secret Service, such as GNOME Keyring or KWallet),

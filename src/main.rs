@@ -46,6 +46,7 @@ mod failures;
 mod focus;
 mod fonts;
 mod formats;
+mod frame_pace;
 mod graphics;
 mod group;
 mod group_app;
@@ -103,6 +104,9 @@ mod profiles;
 mod progress;
 mod quit_signal;
 mod recorder;
+mod recovery;
+mod recovery_app;
+mod render_mode;
 mod reopen;
 mod repo_client;
 mod rule_form;
@@ -398,6 +402,23 @@ fn main() -> iced::Result {
     // it on to child processes.
     startup::remember_token();
     session::clear_startup_env();
+    // Software rendering when the setting or the last start asks for it; also before any
+    // thread (see `render_mode`). The run marker counts only for the Patina that will own the
+    // session (its lock is free).
+    let last_drew = state_dir
+        .as_deref()
+        .filter(|_| {
+            session_state::default_file().is_none_or(|file| session_state::lock_is_free(&file))
+        })
+        .and_then(recovery::read_marker)
+        .map(|marker| marker.drawn);
+    render_mode::apply(render_mode::choose(
+        early
+            .as_ref()
+            .is_some_and(|settings| settings.appearance.software_rendering),
+        std::env::var_os(render_mode::ENV).as_deref(),
+        last_drew,
+    ));
     // The interface scale decides the window sizes below, so it is read first.
     if let Some(settings) = &early {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
@@ -440,6 +461,10 @@ fn main() -> iced::Result {
         .run();
     // Later starts run on their own from now on (nothing here would open their windows).
     drop(socket);
+    // A clean end: the next start offers nothing (see `recovery.rs`).
+    if result.is_ok() {
+        recovery::finish_clean();
+    }
     // The window is gone and every recording has been told to finish: a writer that is
     // still busy (a slow disk) gets a little longer, so the last lines are not lost.
     if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
@@ -888,6 +913,10 @@ struct App {
     config_notices: Vec<String>,
     /// The crash report of the last run that has not been dismissed yet (see `crashlog.rs`).
     crash_hint: Option<PathBuf>,
+    /// The restore offer after a crash and the renderer notice (see `recovery_app.rs`).
+    recovery: recovery_app::State,
+    /// When each pane's picture was last rebuilt during output (see `frame_pace.rs`).
+    frame_pace: frame_pace::Pacer,
     /// Applied terminal settings: font family, cursor blink phase, session options.
     fx: terminal_settings::Effects,
     /// The open settings dialog, otherwise `None`.
@@ -999,6 +1028,9 @@ enum Message {
     UpdateCheckDone(Result<Option<updater::Available>, String>),
     /// Event from a session.
     Term(PaneId, TermEvent),
+    /// The panes whose output came within a frame of their last picture are redrawn
+    /// (see `frame_pace.rs`).
+    FrameTick,
     /// Message from a view.
     View(PaneId, ViewEvent),
     /// Keyboard event of the window.
@@ -1093,6 +1125,8 @@ enum Message {
     CrashHintCopy,
     /// "Close" in the hint about the last crash: remembers that the report was seen.
     CrashHintDismiss,
+    /// A button of the restore offer after an unclean end (see `recovery_app.rs`).
+    Recovery(recovery_app::Msg),
     /// The cursor blink timer fired.
     BlinkTick,
     /// The window gained (`true`) or lost the keyboard focus.
@@ -1261,9 +1295,14 @@ impl App {
             );
         }
         let (state_file, session_lock) = claim_session(session_state::default_file());
+        // Only the Patina that holds the session lock keeps the run marker (see `recovery.rs`).
+        let owner = state_file.is_some() && session_lock.is_some();
         let (mut app, task) =
             Self::build_as(None, config_path, report, state_file, restore, serving);
         app._session_lock = session_lock;
+        if owner {
+            app.begin_recovery();
+        }
         app.config_notices = config_notices;
         log::info!("{}", policy::log_line());
         for notice in policy::notices() {
@@ -1616,6 +1655,8 @@ impl App {
             notices,
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
+            recovery: recovery_app::State::default(),
+            frame_pace: frame_pace::Pacer::default(),
             fx: terminal_settings::Effects::default(),
             settings_dialog: None,
             applied_scheme: None,
@@ -1918,9 +1959,10 @@ impl App {
         let Some(file) = self.state_file.clone() else {
             return;
         };
-        if !self.settings.general.restore_session {
+        // session.json, or recovery.json while restore is off (see `recovery_app.rs`).
+        let Some(file) = self.session_target(file) else {
             return;
-        }
+        };
         let mut snapshot = self.snapshot();
         // "Both": the tabs of the start layout come from the layout at the next start. Only
         // while that layout is still the start layout: else they would be lost.
@@ -1958,6 +2000,8 @@ impl App {
     fn quit(&mut self) -> Task<Message> {
         // Text edits of the settings dialog that wait for their pause are applied and saved.
         let _ = self.close_settings();
+        // The current state wins on a clean exit, also over a restore offer nobody answered.
+        self.recovery.offer = None;
         self.save_session();
         self.stop_all_recordings();
         self.stop_all_tunnels();
@@ -2163,6 +2207,9 @@ impl App {
         program: Option<Shell>,
         env: Vec<(String, String)>,
     ) -> Option<Pane> {
+        if self.pane_limit_reached() {
+            return None;
+        }
         let id = self.next_id;
         match Session::start(
             id,
@@ -2182,6 +2229,7 @@ impl App {
             }
             Err(err) => {
                 eprintln!("Could not start new shell: {err}");
+                self.shell_start_failed(&err);
                 None
             }
         }
@@ -2708,6 +2756,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
+        self.render_check();
         task
     }
 
@@ -3044,7 +3093,10 @@ impl App {
                     search.refresh(&pane.session.term.lock());
                 }
             }
-            pane.cache.clear();
+            // During a flood the picture is rebuilt once per frame, not for every wake-up.
+            if self.frame_pace.output(pane.id, Instant::now()) {
+                pane.cache.clear();
+            }
         } else if let Some(search) = &mut pane.search {
             search.output_unseen();
         }
@@ -3236,6 +3288,20 @@ impl App {
                 self.catch_up_prompts();
                 return Task::none();
             }
+            Message::FrameTick => {
+                let due = self.frame_pace.take_due(Instant::now());
+                if !due.is_empty() {
+                    for win in self.windows() {
+                        for tab in &win.tabs {
+                            tab.panes
+                                .iter()
+                                .filter(|(_, pane)| due.contains(&pane.id))
+                                .for_each(|(_, pane)| pane.cache.clear());
+                        }
+                    }
+                }
+                return Task::none();
+            }
             Message::ToastTick => {
                 self.expire_toasts(Instant::now());
                 return Task::none();
@@ -3421,6 +3487,7 @@ impl App {
                 }
                 return Task::none();
             }
+            Message::Recovery(message) => return self.recovery_message(message),
             message @ (Message::UpdateFound(_)
             | Message::UpdateAccept
             | Message::UpdateDismiss
@@ -3483,6 +3550,7 @@ impl App {
                 self.auto_record_panes();
                 self.catch_up_prompts();
                 self.save_session();
+                self.recovery_housekeeping();
                 let net = self.net_probe_task();
                 return Task::batch([self.watch_connections(), net]);
             }
@@ -4032,6 +4100,7 @@ impl App {
     fn bars_present(&self) -> bool {
         !self.notices.is_empty()
             || self.crash_hint.is_some()
+            || self.recovery.offer.is_some()
             || !matches!(self.update, UpdateState::Idle | UpdateState::Installing(_))
     }
 
@@ -5436,14 +5505,25 @@ impl App {
             None => grid,
         };
         // The bars' buttons register for the keyboard focus from the top down.
-        let (notices, crash, update) = focus::scoped(
+        let (notices, crash, recovery, update) = focus::scoped(
             focus::Scope::Bars,
             win.bar_focus.as_ref().and_then(focus::Ring::shown),
-            || (self.notice_bar(), self.crash_banner(), self.update_banner()),
+            || {
+                (
+                    self.notice_bar(),
+                    self.crash_banner(),
+                    self.recovery_banner(),
+                    self.update_banner(),
+                )
+            },
         );
         let body: Element<'_, Message> = match update {
             Some(banner) => column![on_window(banner), grid].into(),
             None => grid,
+        };
+        let body: Element<'_, Message> = match recovery {
+            Some(banner) => column![on_window(banner), body].into(),
+            None => body,
         };
         let body: Element<'_, Message> = match crash {
             Some(banner) => column![on_window(banner), body].into(),
@@ -6172,6 +6252,10 @@ impl App {
         if self.housekeeping_wanted() {
             subscriptions.push(Subscription::run(housekeeping_ticks));
         }
+        // Redraws of panes whose output came within a frame of their last picture.
+        if self.frame_pace.wants_ticks(Instant::now()) {
+            subscriptions.push(Subscription::run(frame_pace::ticks));
+        }
         // A pressed tab follows the pointer; the release can happen anywhere in the window.
         if self.windows().any(|win| win.tab_drag.is_some()) {
             subscriptions.push(iced::event::listen_with(|event, _status, window| {
@@ -6311,7 +6395,8 @@ impl App {
 
     /// Is there a chore for the housekeeping timer (see `Message::Housekeeping`)?
     fn housekeeping_wanted(&self) -> bool {
-        (self.state_file.is_some() && self.settings.general.restore_session)
+        (self.state_file.is_some()
+            && (self.settings.general.restore_session || self.recovery.enabled))
             || self.settings.hosts.history
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
@@ -8184,6 +8269,9 @@ impl App {
         launch: connection::Launch,
         name: Option<String>,
     ) -> Option<Pane> {
+        if self.pane_limit_reached() {
+            return None;
+        }
         let id = self.next_id;
         self.next_id += 1;
         let session = Session::idle(
@@ -12464,6 +12552,24 @@ mod tests {
         assert!(app.housekeeping_wanted(), "remembered layout");
         app.settings.general.restore_session = false;
         assert!(!app.housekeeping_wanted());
+    }
+
+    #[test]
+    fn output_within_a_frame_waits_for_the_frame_tick() {
+        let mut app = app();
+        let id = app.focused().id;
+        assert!(!app.frame_pace.wants_ticks(Instant::now()), "no output yet");
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        assert!(
+            app.frame_pace.wants_ticks(Instant::now()),
+            "ticks while output comes"
+        );
+        let _ = app.update(Message::FrameTick);
+        assert!(
+            app.frame_pace.take_due(Instant::now()).is_empty(),
+            "the tick redrew the due pane"
+        );
     }
 
     #[test]

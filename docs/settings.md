@@ -23,6 +23,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
 | Appearance         | Background opacity     | 100 % (30 to 100 %): below 100 the terminal area is see-through, see [Transparency](colour-schemes.md#transparency) |
 | Appearance         | Blur behind the terminal | off / on (KDE Plasma on Wayland only)             |
+| Appearance         | Software rendering     | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
 | Terminal           | Cursor shape           | Block, Beam, Underline                              |
 | Terminal           | Cursor blink           | off / on                                            |
 | Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
@@ -126,7 +127,7 @@ security always stay outside the block.
 | Page              | In "Advanced"                                                    |
 |-------------------|------------------------------------------------------------------|
 | General           | One Patina for all windows, log level                            |
-| Appearance        | Blur behind the terminal                                         |
+| Appearance        | Blur behind the terminal, software rendering                     |
 | Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish", kitty keyboard protocol |
 | Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
 | Profiles          | Arguments and environment variables of each profile              |

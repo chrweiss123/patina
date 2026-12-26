@@ -17,6 +17,8 @@
 //! `PATINA_STRESS_SCALE` (default 1) scales payloads and counts, for a quick local run of a
 //! debug build: `PATINA_STRESS_SCALE=0.05 cargo test stress:: -- --ignored --test-threads=1`.
 //! `PATINA_STRESS_REPORT=<file>` appends one JSON line per scenario.
+//! The soak test (`soak_simulated_use`, see `soak.rs`) runs `PATINA_SOAK_MINUTES` rounds of a
+//! minute of simulated use each; the CI job `soak` runs it for three hours.
 
 mod blocks;
 mod bookmarks;
@@ -26,11 +28,14 @@ mod images;
 mod mem;
 mod meter;
 mod output;
+mod pane_limit;
 mod panes;
 mod payload;
 mod plugins;
 mod resize;
 mod rules;
+mod scrollback;
+mod soak;
 mod windows;
 
 use std::collections::HashSet;
@@ -270,6 +275,7 @@ impl Harness {
         }
         if now.duration_since(self.last_frame) >= Duration::from_millis(16) {
             self.last_frame = now;
+            let _ = self.app.update(Message::FrameTick);
             self.painter.frame(&self.app);
         }
     }
@@ -551,7 +557,7 @@ impl Drop for PanicCounter {
 
 /// The process after a round: memory given back first, and up to two seconds for ended
 /// panes' threads and processes to go (events are taken in meanwhile).
-fn settle(harness: &mut Harness) -> Result<Mem, String> {
+pub(crate) fn settle(harness: &mut Harness) -> Result<Mem, String> {
     let until = Instant::now() + Duration::from_secs(2);
     let mut last = Mem::sample();
     loop {
@@ -726,6 +732,8 @@ stress_test!(structured_garbage, output_structured);
 stress_test!(long_lines, output_long);
 stress_test!(fast_resize, resize);
 stress_test!(many_panes_tabs, panes);
+stress_test!(scrollback_full, scrollback);
+stress_test!(pane_limit_open_files, pane_limit);
 stress_test!(many_windows, windows);
 stress_test!(image_flood, images);
 stress_test!(plugin_load, plugins);
@@ -736,6 +744,14 @@ stress_test!(many_bookmarks, bookmarks);
 stress_test!(many_rules, rules);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
+
+/// The soak test (see `soak`): its rounds come from `PATINA_SOAK_MINUTES`, so it is written
+/// out instead of using `stress_test!`. The stress job runs the default of 3 minutes.
+#[test]
+#[ignore = "soak test: CI job `soak` (PATINA_SOAK_MINUTES=180); the stress job runs 3 minutes"]
+fn soak_simulated_use() {
+    run_scenario(soak::spec(), soak::round)
+}
 
 #[cfg(test)]
 mod tests {

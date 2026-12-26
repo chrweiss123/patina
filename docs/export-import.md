@@ -21,7 +21,7 @@ Never exported: the session, histories, secrets, host lists marked "Only on
 this device" (and the notes of hosts only those lists hold), the signing keys
 you trusted, the plugins' action log, the rule log, the settings of plugins,
 the plugin repositories you added and the settings that belong to this
-computer: font size, interface size, blur, log level, evidence log folder,
+computer: font size, interface size, blur, software rendering, log level, evidence log folder,
 dropdown screen, meter hardware, VPN names, the switch of automatic rule runs
 (always written as off) and the environment variables of profiles.
 The hosts of lists marked "Only on this device" stay out of the other areas

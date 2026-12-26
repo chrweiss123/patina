@@ -46,4 +46,23 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // The user@host label in a pane's header row
     ("Click to copy the host name", "Klick kopiert den Hostnamen"),
     ("Copied: {host}", "Kopiert: {host}"),
+    ("Software rendering", "Software-Rendering"),
+    (
+        "Draws without the graphics card: slower, but works without a suitable graphics driver. Takes effect after a restart of Patina.",
+        "Zeichnet ohne Grafikkarte: langsamer, funktioniert aber auch ohne passenden Grafiktreiber. Wirkt nach einem Neustart von Patina.",
+    ),
+    ("In use now: graphics card.", "Derzeit in Gebrauch: Grafikkarte."),
+    ("In use now: software.", "Derzeit in Gebrauch: Software."),
+    (
+        "Software rendering changes after a restart of Patina.",
+        "Das Software-Rendering ändert sich nach einem Neustart von Patina.",
+    ),
+    (
+        "No usable graphics driver was found: Patina draws in software, which is slower.",
+        "Kein nutzbarer Grafiktreiber gefunden: Patina zeichnet in Software, das ist langsamer.",
+    ),
+    (
+        "Patina did not draw its first picture last time and now draws in software. If this keeps happening, turn on Settings › Appearance › Software rendering.",
+        "Patina hat beim letzten Start kein erstes Bild gezeichnet und zeichnet jetzt in Software. Passiert das öfter: Einstellungen › Darstellung › Software-Rendering einschalten.",
+    ),
 ];

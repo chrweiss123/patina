@@ -1739,17 +1739,53 @@ pub fn appearance<'a>(
             .spacing(dim::space_s())
             .into(),
         advanced(Category::Appearance, appearance_changed(settings), || {
-            vec![section(
-                Some(tr("Transparency")),
-                vec![blur_row(settings, blur)],
-            )]
+            vec![
+                section(Some(tr("Transparency")), vec![blur_row(settings, blur)]),
+                section(None, software_rendering_rows(settings)),
+            ]
         }),
     ])
 }
 
 /// How many options of the Appearance page's "Advanced" block differ from the default.
 pub(crate) fn appearance_changed(settings: &Settings) -> usize {
-    usize::from(settings.appearance.blur)
+    usize::from(settings.appearance.blur) + usize::from(settings.appearance.software_rendering)
+}
+
+/// Software rendering: the switch, what draws now, and a hint while a change waits for a
+/// restart (see `render_mode`).
+fn software_rendering_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
+    let on = settings.appearance.software_rendering;
+    let mut rows = vec![setting(
+        tr("Software rendering").to_owned(),
+        Some(tr("Draws without the graphics card: slower, but works without a suitable graphics driver. Takes effect after a restart of Patina.").to_owned()),
+        switch(on, Change::SoftwareRendering),
+    )];
+    let observed = crate::render_mode::observed();
+    if let Some(backend) = observed {
+        rows.push(overlay::hint(match backend {
+            crate::render_mode::Backend::Gpu => tr("In use now: graphics card."),
+            crate::render_mode::Backend::Software => tr("In use now: software."),
+        }));
+    }
+    if software_needs_restart(on, observed) {
+        rows.push(overlay::hint(tr(
+            "Software rendering changes after a restart of Patina.",
+        )));
+    }
+    rows
+}
+
+/// The setting asks for another renderer than the one that draws: on, but the graphics card
+/// draws; or off, but software draws because the setting asked for it at the start.
+fn software_needs_restart(on: bool, observed: Option<crate::render_mode::Backend>) -> bool {
+    let forced_by_setting = crate::render_mode::choice()
+        .is_some_and(|choice| choice.forced == Some(crate::render_mode::Reason::Setting));
+    match observed {
+        Some(crate::render_mode::Backend::Gpu) => on,
+        Some(crate::render_mode::Backend::Software) => !on && forced_by_setting,
+        None => false,
+    }
 }
 
 /// Blur behind the terminal: only KDE Plasma on Wayland offers it.

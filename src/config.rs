@@ -539,6 +539,9 @@ pub struct Appearance {
     /// Ask the desktop to blur what is behind a see-through window (only KDE Plasma on
     /// Wayland offers it).
     pub blur: bool,
+    /// Draw without the graphics card (tiny-skia instead of wgpu); applies after a restart
+    /// (see `render_mode`).
+    pub software_rendering: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -756,6 +759,7 @@ impl Default for Appearance {
             ui_scale: UI_SCALE_DEFAULT,
             background_opacity: MAX_OPACITY,
             blur: false,
+            software_rendering: false,
         }
     }
 }
@@ -1661,6 +1665,11 @@ impl Reader<'_> {
             }
             ("appearance", "blur") => {
                 self.out.appearance.blur = self.boolean(&name, &value, base.appearance.blur);
+                true
+            }
+            ("appearance", "software_rendering") => {
+                self.out.appearance.software_rendering =
+                    self.boolean(&name, &value, base.appearance.software_rendering);
                 true
             }
             ("terminal", "cursor_shape") => {
@@ -2616,7 +2625,11 @@ pub fn serialize(settings: &Settings) -> String {
         "background_opacity = {}\n",
         clamp_opacity(settings.appearance.background_opacity)
     ));
-    out.push_str(&format!("blur = {}\n\n", settings.appearance.blur));
+    out.push_str(&format!("blur = {}\n", settings.appearance.blur));
+    out.push_str(&format!(
+        "software_rendering = {}\n\n",
+        settings.appearance.software_rendering
+    ));
 
     out.push_str("[terminal]\n");
     out.push_str(&format!(
@@ -2937,6 +2950,9 @@ pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
     }),
     ("appearance.blur", |to, from| {
         to.appearance.blur = from.appearance.blur;
+    }),
+    ("appearance.software_rendering", |to, from| {
+        to.appearance.software_rendering = from.appearance.software_rendering;
     }),
     ("recording.folder", |to, from| {
         to.recording.folder.clone_from(&from.recording.folder);
@@ -3734,7 +3750,8 @@ mod tests {
                 ligatures: false,
                 ui_scale: 100,
                 background_opacity: 100,
-                blur: false
+                blur: false,
+                software_rendering: false
             }
         );
         assert_eq!(settings.terminal.scrollback_lines, 10_000);
@@ -4817,6 +4834,23 @@ mod tests {
         }
         let report = parse("[appearance]\nblur = \"yes\"\n");
         assert!(!report.settings.appearance.blur && !report.notices.is_empty());
+        // Software rendering: off by default, read and written like blur.
+        assert!(!parse("").settings.appearance.software_rendering);
+        let report = parse("[appearance]\nsoftware_rendering = true\n");
+        assert!(report.settings.appearance.software_rendering && report.notices.is_empty());
+        let report = parse("[appearance]\nsoftware_rendering = 1\n");
+        assert!(!report.settings.appearance.software_rendering && !report.notices.is_empty());
+        assert!(
+            serialize(&Settings::default()).contains("blur = false\nsoftware_rendering = false\n")
+        );
+        let mut on = Settings::default();
+        on.appearance.software_rendering = true;
+        assert!(
+            parse(&serialize(&on))
+                .settings
+                .appearance
+                .software_rendering
+        );
         let text = serialize(&Settings::default());
         assert!(text.contains("background_opacity = 100\n") && text.contains("blur = false\n"));
         let mut settings = Settings::default();

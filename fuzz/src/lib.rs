@@ -93,6 +93,8 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod recovery;
+    pub mod render_mode;
     pub mod rule_form;
     pub mod rules;
     pub mod rules_suggest;
@@ -168,7 +170,8 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, layouts_toml, policy_toml, session_json, snippets_toml, theme_file,
+    config_toml, hosts_toml, layouts_toml, policy_toml, run_marker, session_json, snippets_toml,
+    theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

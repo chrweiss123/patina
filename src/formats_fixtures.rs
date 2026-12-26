@@ -22,7 +22,7 @@ const VERSIONS: [&str; 18] = [
 /// versions whose writer wrote it differently from the version before: the fixtures. A
 /// version between two fixtures wrote the bytes of the older one. Patina 0.2.0 to 0.3.0
 /// wrote no data files.
-const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 26] = [
+const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
     (
         "config.toml",
         Some(Kind::Config),
@@ -153,6 +153,9 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 26] = [
     ),
     // The ids the stable files use (see `the_ids_of_the_stable_files_stay`).
     ("ids.txt", None, "1.0.0", &["1.0.0"]),
+    ("running", Some(Kind::RunMarker), "1.0.0", &["1.0.0"]),
+    // The crash recovery snapshot is a session file (format unchanged since 0.8.0).
+    ("recovery.json", Some(Kind::Recovery), "1.0.0", &["1.0.0"]),
 ];
 
 fn dir() -> PathBuf {

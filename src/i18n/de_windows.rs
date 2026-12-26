@@ -24,4 +24,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Alle Fenster als Layout speichern…",
     ),
     ("Windows", "Fenster"),
+    (
+        "There are already {count} panes, the most possible here.",
+        "Es sind schon {count} Panes offen, mehr sind hier nicht möglich.",
+    ),
+    (
+        "A new shell could not be started ({reason}).",
+        "Eine neue Shell konnte nicht gestartet werden ({reason}).",
+    ),
 ];

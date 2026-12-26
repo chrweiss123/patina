@@ -127,6 +127,11 @@ fn session() {
 }
 
 #[test]
+fn run_marker() {
+    run("run_marker", patina_fuzz::run_marker);
+}
+
+#[test]
 fn hosts() {
     run("hosts", patina_fuzz::hosts_toml);
 }

@@ -298,3 +298,10 @@ path = "fuzz_targets/redact.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "run_marker"
+path = "fuzz_targets/run_marker.rs"
+test = false
+doc = false
+bench = false

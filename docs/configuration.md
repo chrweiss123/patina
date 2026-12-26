@@ -29,6 +29,7 @@ ligatures = false          # true: => == <= as one symbol where the font has the
 ui_scale = 100             # interface size in percent, 70 to 200
 background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
 blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
+software_rendering = false # draw without the graphics card (after a restart; see Troubleshooting)
 
 [terminal]
 cursor_shape = "block"     # "block", "beam", "underline"

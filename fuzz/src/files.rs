@@ -47,6 +47,18 @@ pub fn config_toml(data: &[u8]) {
 
 /// `session.json`: read and validate as at start-up, restore the pane layouts the way the
 /// GUI does, and save again.
+/// The run marker `running` (see `src/recovery.rs`): never panics; what reads as a marker
+/// is written back to a text that reads the same, and fits the size limit.
+pub fn run_marker(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    let Some(marker) = crate::recovery::parse_marker(&text) else {
+        return;
+    };
+    let written = crate::recovery::marker_text(&marker);
+    assert!(written.len() <= 256, "a marker of {} bytes", written.len());
+    assert_eq!(crate::recovery::parse_marker(&written), Some(marker));
+}
+
 pub fn session_json(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
