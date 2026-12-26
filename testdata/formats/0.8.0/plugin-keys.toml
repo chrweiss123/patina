@@ -1,0 +1,11 @@
+# Signing keys of plugins, remembered when a plugin was first installed (Patina).
+
+[[key]]
+plugin = "demo"
+key = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+added = 1754000000
+
+[[key]]
+plugin = "feed"
+key = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK"
+added = 1754000100

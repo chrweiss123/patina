@@ -1,0 +1,12 @@
+# Patina output log
+# Pane: build
+# Host: web01.example.org
+# Started: 2026-12-22T03:15:00Z
+# Patina 0.6.0
+
+deploy@web01:~$ ls
+notes.txt  src
+deploy@web01:~$ vim notes.txt
+[full-screen program: output not recorded]
+deploy@web01:~$ 
+# Recording ended 2026-12-22T03:20:00Z

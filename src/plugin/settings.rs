@@ -449,7 +449,10 @@ pub fn parse_values(text: &str, defs: &[SettingDef]) -> Loaded {
 
 /// The values file of plugin `plugin` (a valid plugin name) with `values`.
 pub fn serialize_values(plugin: &str, values: &Values) -> String {
-    let mut text = format!("# Settings of the plugin \"{plugin}\" (Patina, Settings → Plugins).\n");
+    let mut text = crate::formats::header_with_version(
+        &format!("# Settings of the plugin \"{plugin}\" (Patina, Settings → Plugins).\n"),
+        crate::formats::Kind::PluginSettings,
+    );
     for (key, value) in &values.0 {
         let shown = match value {
             Value::Text(text) | Value::Choice(text) => crate::config::quote(text),
@@ -549,6 +552,11 @@ fn read_values_file(path: &Path) -> io::Result<Option<String>> {
 pub fn save(path: &Path, plugin: &str, values: &Values) -> io::Result<()> {
     use std::io::Write;
     let text = serialize_values(plugin, values);
+    crate::formats::backup_before_rewrite(
+        path,
+        crate::formats::Kind::PluginSettings,
+        MAX_VALUES_FILE,
+    )?;
     crate::config::write_atomic(path, |file| file.write_all(text.as_bytes()))
 }
 

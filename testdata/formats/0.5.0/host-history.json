@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "host": "web01.example.org",
+      "user": "deploy",
+      "connect": "tsh"
+    },
+    {
+      "host": "db1",
+      "connect": "ssh"
+    },
+    {
+      "host": "web01.example.org",
+      "user": "admin",
+      "connect": "ssh"
+    }
+  ]
+}

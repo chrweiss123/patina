@@ -1,0 +1,20 @@
+# Patina host lists. Written by Patina; comments are not kept.
+
+[[list]]
+name = "DNS live"
+user = "root"
+hosts = [
+    "dns-live-01",
+    "dns-live-02",
+]
+
+[[list]]
+name = "Web \"prod\" ä"
+hosts = [
+    "web01",
+    "web02.example.org",
+]
+
+[[list]]
+name = "Empty"
+hosts = []

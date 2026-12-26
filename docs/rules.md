@@ -91,6 +91,8 @@ allow that later. The system policy can forbid rules from plugins.
 
 ```toml
 # rules.toml (written by Settings → Rules)
+version = 1          # the file format, see Files and formats
+
 [automatic]
 enabled = false
 allow = ["uptime"]

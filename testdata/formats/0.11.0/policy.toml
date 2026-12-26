@@ -1,0 +1,67 @@
+# Patina system policy: /etc/patina/policy.toml
+#
+# Lets an administrator limit what Patina may do, for every user of this machine.
+# Patina reads this file when it starts; changes apply from the next start.
+#
+# The file is used only if
+#   - it is a regular file (not a symbolic link),
+#   - it is owned by root and only root can change it (for example mode 644),
+#   - / , /etc and /etc/patina are owned by root and only root can change them.
+# Otherwise Patina ignores it and tells the user why.
+#
+# Check the file after every change:   patina --check-policy
+#
+# If Patina cannot read the file or understand a line, it uses its strictest settings
+# (no plugins, no automatic rules, no rules from plugins, no update checks) until the file
+# is fixed. A value it does not understand makes that one setting as strict as possible.
+# Settings it does not know (from a newer Patina) are ignored.
+#
+# The policy can only take things away, never switch anything on.
+# As it stands, this file shows the defaults and changes nothing.
+
+version = 1
+
+[plugins]
+# false: no plugin is installed or loaded, for any user.
+enabled = true
+
+# Rights no plugin gets, whatever the user allows. Known rights:
+#   palette, status, hosts, snippets, screen.read, pane.send, network,
+#   channel.publish, channel.read, rule.events, rule.suggest
+# Example: deny_rights = ["screen.read", "network"]
+deny_rights = ["screen.read", "network"]
+
+# Servers plugins may reach. Without this line: any server the user approves for a
+# plugin. With it: only these (an empty list allows none).
+#   "api.example.com"         port 443
+#   "api.example.com:8443"    another port
+#   "*.example.com"           any name below example.com (not example.com itself), port 443
+allowed_servers = ["api.example.com", "*.corp.example.com"]
+
+[rules]
+# false: rules never run a command without asking, whatever the user chooses.
+allow_automatic = false
+
+# false: plugins cannot suggest rules, and rules that came from a plugin do not run.
+allow_plugin_rules = true
+
+[updates]
+# "auto"    Patina checks for new versions and can install them (default).
+# "notice"  Patina tells about new versions; the administrator installs them.
+# "off"     Patina does not check for new versions.
+mode = "notice"
+
+# Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
+# every plugin that matches none of them is refused.
+#   key   the plugin's signing key: the line Patina shows under Settings → Plugins
+#         (the second line of the plugin's minisign.pub)
+#   name  the plugin's name
+# key alone: every plugin signed with that key. name and key: that plugin, signed with that
+# key. name alone: any plugin of that name, signed or not (weak: anyone can choose a name).
+#
+[[allowed_plugin]]
+key = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+#
+[[allowed_plugin]]
+name = "jira-status"
+key = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK"

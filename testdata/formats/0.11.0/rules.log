@@ -1,0 +1,5 @@
+2026-12-25T08:37:42Z	Disk full	web01	web01.example.org	notice	shown
+2026-12-25T08:37:50Z	Restart nginx	web01	web01.example.org	run	asked
+2026-12-25T08:38:02Z	Restart nginx	web01	web01.example.org	run	ran
+2026-12-25T09:12:05Z	Build failed	-	-	mark	shown
+2026-12-25T09:12:06Z	Build failed	-	-	mark	cooldown

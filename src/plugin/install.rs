@@ -41,7 +41,10 @@ pub enum Origin {
 impl Origin {
     /// The text of `origin.toml`.
     pub fn serialize(&self) -> String {
-        let mut text = String::from("# Where this plugin came from (Patina).\n");
+        let mut text = crate::formats::header_with_version(
+            "# Where this plugin came from (Patina).\n",
+            crate::formats::Kind::Origin,
+        );
         match self {
             Origin::File => text += "source = \"file\"\n",
             Origin::Import => text += "source = \"import\"\n",
@@ -177,8 +180,12 @@ pub fn serialize_grants(grants: &Grants) -> String {
         .iter()
         .map(|right| right.id().to_owned())
         .collect();
-    let mut text = format!(
-        "# What this plugin may do (Patina, Settings → Plugins).\nenabled = {}\nrights = {}\n",
+    let mut text = crate::formats::header_with_version(
+        "# What this plugin may do (Patina, Settings → Plugins).\n",
+        crate::formats::Kind::Grants,
+    );
+    text += &format!(
+        "enabled = {}\nrights = {}\n",
         grants.enabled,
         crate::config::array(&ids),
     );
@@ -256,7 +263,13 @@ pub fn read_keys(data_dir: &Path) -> io::Result<KeyStore> {
 }
 
 fn write_keys(data_dir: &Path, keys: &KeyStore) -> io::Result<()> {
-    crate::config::write_atomic(&keys_path(data_dir), |file| {
+    let path = keys_path(data_dir);
+    crate::formats::backup_before_rewrite(
+        &path,
+        crate::formats::Kind::PluginKeys,
+        trust::MAX_KEYS_FILE,
+    )?;
+    crate::config::write_atomic(&path, |file| {
         file.write_all(trust::serialize(keys).as_bytes())
     })
 }
@@ -631,7 +644,9 @@ pub fn remove(data_dir: &Path, name: &str) -> io::Result<()> {
 /// meanwhile) gets none: its folder is never made again holding only the choices.
 pub fn save_grants(installed: &Installed) -> io::Result<()> {
     fs::symlink_metadata(installed.dir.join(archive::MANIFEST))?;
-    crate::config::write_atomic(&installed.dir.join(GRANTS), |file| {
+    let path = installed.dir.join(GRANTS);
+    crate::formats::backup_before_rewrite(&path, crate::formats::Kind::Grants, MAX_GRANTS_FILE)?;
+    crate::config::write_atomic(&path, |file| {
         file.write_all(serialize_grants(&installed.grants).as_bytes())
     })
 }

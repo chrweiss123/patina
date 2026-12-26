@@ -12,6 +12,16 @@ off (`gsettings get org.gnome.desktop.interface enable-animations` is `false`;
 asked at startup and at most once a minute when an animation would start).
 Nothing ticks while no animation runs.
 
+A notice "… is from a newer Patina" or a `.format-<n>.bak` file next to one of
+your files: see [Files and formats](formats.md) (what changed, and how to go
+back to an older version).
+
+## "unknown terminal type" or odd keys after ssh
+
+You set `TERM=patina` (see [TERM and terminfo](compatibility.md#term-and-terminfo))
+and the other host does not know that entry. Start ssh as
+`TERM=xterm-256color ssh host`, or remove `TERM=patina` from the profile.
+
 ## Crash reports and log
 
 Both live in Patina's state folder: `$XDG_STATE_HOME/patina/` (default

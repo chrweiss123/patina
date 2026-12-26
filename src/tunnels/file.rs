@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, Line, Value};
+use crate::formats::{self, Kind as Format};
 use crate::i18n::{fill, tr};
 
 use super::{
@@ -60,6 +61,7 @@ impl Parsed {
             ),
             over_limit: tr("There are more than {count} tunnels; the rest is ignored."),
             max: MAX_TUNNELS,
+            kind: Format::Tunnels,
         };
         let mut notices = self.report.notices(&texts, |()| "");
         let blocked = self
@@ -182,6 +184,9 @@ pub fn parse(text: &str) -> Parsed {
                 }
             }
             Some(Line::Pair(key, value)) => match section {
+                Section::Top if key == "version" => {
+                    parsed.report.version(Format::Tunnels, &value);
+                }
                 Section::Top => parsed.report.unknown += 1,
                 Section::Skip => {}
                 Section::Tunnel => {
@@ -251,7 +256,7 @@ fn finish(reading: &mut Option<Reading>, parsed: &mut Parsed) {
 /// The file content, and how many tunnels did not fit under [`MAX_FILE_BYTES`] (they are left
 /// out, so that a file Patina wrote is always one Patina reads back).
 pub fn serialize_capped(set: &TunnelSet) -> (String, usize) {
-    let mut out = String::from(HEADER);
+    let mut out = formats::header_with_version(HEADER, Format::Tunnels);
     let mut omitted = 0;
     for tunnel in set.list.iter().take(MAX_TUNNELS) {
         let entry = tunnel_text(tunnel);
@@ -406,6 +411,7 @@ pub fn save(
 ) -> Result<config::Saved, config::SaveError> {
     config::save_protected(
         path,
+        Format::Tunnels,
         backups,
         MAX_FILE_BYTES,
         |text| parse(text).lossy(),

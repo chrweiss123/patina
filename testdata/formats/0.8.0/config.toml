@@ -1,0 +1,143 @@
+# Patina settings. Changes made here take effect while Patina is running.
+# Invalid values are ignored and replaced by their defaults.
+
+version = 1
+
+[general]
+language = "de"
+check_updates = false
+restore_session = false
+single_instance = false
+on_start = "both"
+start_layout = "Ops"
+animations = false
+log_level = "debug"
+default_profile = "Work"
+
+[appearance]
+scheme = "patina-light"
+font_family = "Fira Code"
+font_size = 15.0
+ui_scale = 120
+background_opacity = 90
+blur = true
+
+[terminal]
+cursor_shape = "beam"
+cursor_blink = true
+scrollback_lines = 5000
+copy_on_select = true
+highlight_user_host = false
+images = false
+images_ssh = true
+
+[shell]
+integration = false
+
+[notifications]
+enabled = false
+finished_after_secs = 30
+
+[recording]
+folder = "~/Logs/patina"
+keep_days = 30
+
+[dropdown]
+height = 50
+width = 80
+screen = "2"
+always_on_top = false
+hide_on_unfocus = true
+
+[plugins]
+enabled = false
+
+[meter]
+enabled = true
+interval_ms = 1000
+items = [
+    "cpu",
+    "ram",
+    "disk_fill",
+    "clock",
+]
+clock = "local"
+vpn_interfaces = [
+    "cscotun*",
+    "tun*",
+    "wg*",
+]
+net_interfaces = [
+    "eth*",
+    "wlan0",
+]
+disk_device = "nvme0n1"
+mount = "/home"
+temp_sensor = "coretemp/Package id 0"
+gpu_card = "card1"
+thresholds = [
+    "cpu=60.0,85.0",
+    "ram=75.5,90.0",
+]
+
+[hosts]
+ssh_config = false
+lists = false
+history = false
+teleport = false
+per_tab = 8
+layout = "single_tab"
+keep_ended_connections = false
+
+[broadcast]
+groups_default = false
+live_pattern = "-prod-"
+confirm_commands = [
+    "rm -rf",
+    "reboot",
+    "systemctl stop",
+]
+
+[extras]
+copy_markdown = true
+copy_without_prompt = true
+clean_paste = true
+putty_mode = true
+copy_group_hosts = true
+ctrl_click_hosts = true
+word_boundaries = "custom"
+word_separators = ",;|@"
+tab_name_from_host = true
+dim_inactive_panes = true
+dim_strength = 50
+block_timestamps = true
+tab_progress = true
+visual_bell = true
+focus_follows_mouse = true
+pane_zoom = true
+confirm_close_running = true
+
+[keys]
+new_tab = "ctrl+alt+t"
+split_below = "ctrl+alt+o"
+
+[[profile]]
+name = "Work"
+shell = "/bin/zsh"
+args = [
+    "-l",
+]
+cwd = "~/projects"
+scheme = "patina-dark"
+env = [
+    "EDITOR=vim",
+    "LANG=de_DE.UTF-8",
+]
+
+[[profile]]
+name = "Plain"
+shell = ""
+args = []
+cwd = ""
+scheme = "global"
+env = []

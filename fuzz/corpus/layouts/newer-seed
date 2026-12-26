@@ -1,0 +1,41 @@
+version = 99
+# Patina layouts.
+
+[[layout]]
+name = "Ops"
+active = 1
+
+[[layout.tab]]
+name = "api"
+color = "copper"
+pinned = true
+protected = true
+focus = 1
+split = "beside 0.3 pane below 0.6 pane pane"
+
+[[layout.tab.pane]]
+cwd = "/srv/api"
+name = "logs"
+profile = "Work"
+
+[[layout.tab.pane]]
+host = "web01"
+user = "admin"
+connect = "ssh"
+excluded = true
+
+[[layout.tab.pane]]
+host = "db1"
+connect = "tsh"
+
+[[layout.tab]]
+
+[[layout]]
+name = "Single"
+active = 0
+
+[[layout.tab]]
+split = "pane"
+
+[[layout.tab.pane]]
+cwd = "/tmp"

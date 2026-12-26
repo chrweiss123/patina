@@ -82,7 +82,10 @@ vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
 vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
 vpn_names = ["wg0=Firma"]  # display names "<interface or pattern>=<name>" (this computer only)
 net_interfaces = []        # for "net"; empty = the physical interfaces
+disk_device = ""           # for "disk", e.g. "nvme0n1"; empty = all physical disks
 mount = "/"                # for disk_fill
+temp_sensor = ""           # for "temp", "<hwmon name>/<label>"; empty = the CPU package
+gpu_card = ""              # for "gpu", e.g. "card0"; empty = found automatically
 thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
 
 # [[profile]] entries and general.default_profile: see the Profiles page
@@ -112,11 +115,21 @@ history_file = false       # keep the broadcast history across restarts
 compare_outputs = true     # compare the outputs of input line commands
 
 [extras]                   # all off by default; see Extras
+copy_markdown = false      # "Copy as Markdown" in the menus and the palette
+copy_without_prompt = false # copying leaves out the prompts of command blocks
 clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
 putty_mode = false         # select = copy, right click = paste, Shift+right click = menu
 ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled in, never connects
 word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
-dim_inactive_panes = false # dim the panes without the focus (dim_strength = 10..70, default 30)
+word_separators = ""       # the characters that end a word with "custom"
+tab_name_from_host = false # a tab without a name shows the ssh host of its pane
+dim_inactive_panes = false # dim the panes without the focus
+dim_strength = 30          # how much, in percent (10 to 70)
+block_timestamps = false   # the start time of each command at the end of its prompt line
+tab_progress = false       # progress reported by programs as a thin bar in their tab
+visual_bell = false        # the bell lights up the pane and marks its tab
+focus_follows_mouse = false # the pane under the pointer gets the focus after a short pause
+pane_zoom = false          # Ctrl+mouse wheel zooms the pane under the pointer only
 confirm_close_running = false # closing asks while a program other than the shell runs
 
 [menu]
@@ -142,7 +155,7 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `broadcast.history_file`     | `false`         | Also keep the broadcast history in a file, so it survives a restart |
 | `broadcast.compare_outputs`  | `true`          | Compare the outputs after an input line command to two panes or more |
 
-- `version` is the schema version (currently `1`).
+- `version` is the format version (currently `1`); see [Files and formats](formats.md).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
   such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
   an empty value (`""`) means no shortcut (versions before 0.8 read it as an

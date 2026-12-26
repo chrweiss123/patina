@@ -1,0 +1,31 @@
+# Patina SSH tunnels (Settings → Tunnels). Plain text: do not store secrets here.
+# A tunnel starts only when you click Start. ssh reads ~/.ssh/config as usual.
+
+[[tunnel]]
+name = "Database"
+kind = "local"
+host = "db-bastion"
+user = "deploy"
+ssh_port = 2222
+jump = [
+    "admin@jump1.example.org:2200",
+    "jump2.example.org",
+]
+bind = "127.0.0.2"
+listen = 5432
+target = "db.internal"
+target_port = 5432
+
+[[tunnel]]
+name = "Proxy"
+kind = "socks"
+host = "web01"
+listen = 1080
+
+[[tunnel]]
+name = "Share dev server"
+kind = "remote"
+host = "web02.example.org"
+listen = 8080
+target = "localhost"
+target_port = 3000

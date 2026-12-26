@@ -4,6 +4,9 @@ Deliberate choices and limits of the toolkit or the desktop. Most of them are
 also described where the feature is.
 
 * Screen contents are never saved (by design).
+* Terminal emulation: no VT52 mode, no screen read-back (DECRQCRA), widths per
+  code point, and a few more differences from other terminals; each is listed
+  under [Deliberate deviations](compatibility.md#deliberate-deviations).
 * Live hosts: the warning while typing directly into a pane is best effort; the
   broadcast input line is checked reliably, see [Live hosts](live-hosts.md).
 * Without shell integration, old output and a bare `$ ` arriving at once can look
