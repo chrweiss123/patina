@@ -109,6 +109,24 @@ class Notes(unittest.TestCase):
         self.assertIn("/blob/v2.0.0-rc1/CHANGELOG.md#200---2030-02-01)", notes)
         self.assertIn("patina_2.0.0-rc1_amd64.deb", notes)
 
+    def test_a_release_candidate_names_its_packages_and_its_artifacts(self):
+        code, notes, err = run("v2.0.0-rc.1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("A new engine", notes)
+        # The package versions of packaging/pkg-version.sh; tarball and AppImage keep the "-".
+        self.assertIn("`sudo apt install ./patina_2.0.0~rc.1_amd64.deb`", notes)
+        self.assertIn("`sudo dnf install ./patina-2.0.0~rc.1-1.x86_64.rpm`", notes)
+        self.assertIn("`sudo pacman -U ./patina-2.0.0rc.1-1-x86_64.pkg.tar.zst`", notes)
+        self.assertIn("Patina-2.0.0-rc.1-x86_64.AppImage", notes)
+        # Never signed with the release key, never in the repositories, never tagged.
+        self.assertIn("gh run download <run id> -n packages", notes)
+        self.assertIn("the release 2.0.0 updates it", notes)
+        self.assertNotIn("minisign -Vm", notes)
+        self.assertNotIn("package repositories for apt", notes)
+        self.assertNotIn("<details>", notes)
+        self.assertIn("/blob/main/CHANGELOG.md#200---2030-02-01)", notes)
+        self.assertEqual(notes.count("```") % 2, 0)
+
     def test_a_missing_section_is_an_error(self):
         for version in ("3.0.0", "v1.0.0", "1.2.0-rc1"):
             code, notes, err = run(version)

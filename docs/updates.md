@@ -20,6 +20,10 @@ For the .deb, .rpm and Arch package the password prompt asks to run
 signature, release and format again and installs exactly that copy from a fresh
 folder owned by root.
 
+A release candidate (such as `1.0.0-rc.1`, tested from the CI artifacts; never
+published) is offered its release (`1.0.0`) and later ones; only plain
+releases are ever offered.
+
 Disable with the setting "Check for updates automatically" (Settings, General)
 or with `PATINA_NO_UPDATE=1`.
 "Check for updates now" (Settings, General) checks once at any time, also with

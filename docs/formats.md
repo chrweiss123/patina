@@ -101,6 +101,11 @@ Patina keeps a copy before a rewrite drops anything:
   again). The backups inside a plugin's folder (of `grants.toml` and `origin.toml`) go with the
   plugin when it is updated or removed. Removing a plugin with its settings deletes
   `plugin-settings/<plugin>.toml` but keeps its backups.
+- `session.json.bak` in the state folder – written when a restored session could not start
+  every pane (the pane limit, a shell that fails), before Patina saves the session again. It
+  is a new file; an existing `session.json.bak` with other content is never replaced, and then
+  `session.json` stays unchanged while this Patina runs (see
+  [Session](session.md)).
 - `backups/before-import-<time>.patina-export` in the state folder – written before an import
   replaces anything (see [Export and import](export-import.md)).
 

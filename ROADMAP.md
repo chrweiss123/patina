@@ -9,8 +9,8 @@ Patina is a private project. This roadmap shows direction, not dates.
 - [x] SSH tunnels and connections (port forwards, jump hosts, reconnect)
 - [x] Evidence log (timestamps per line, export, redaction)
 - [x] Input editor (multi-line input, suggestions from history)
-- [ ] Compatibility, robustness and performance
-- [ ] 1.0 polish (stable config formats, user docs, tidy context menu)
+- [x] Compatibility, robustness and performance
+- [x] 1.0 polish (stable config formats, user docs, tidy context menu)
 
 ## 2.0 (scope frozen)
 

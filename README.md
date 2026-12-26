@@ -154,7 +154,8 @@ shortcuts (all of them can be changed):
 | Ctrl+Shift+Up / Down | Previous / next prompt |
 | F1 | All shortcuts, searchable |
 
-More in [Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
+A short tour: [First steps](docs/getting-started.md). More in
+[Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
 [Keyboard operation](docs/keyboard-operation.md).
 
 ## Features
@@ -198,14 +199,23 @@ More in [Keyboard shortcuts](docs/shortcuts.md), [Mouse](docs/mouse.md) and
   [Context menu](docs/extras.md#context-menu),
   [Searching the settings](docs/settings.md#searching-the-settings),
   [Advanced](docs/settings.md#advanced)
+- **Compatibility:** checked against vttest, tmux, vim, htop, fzf and more;
+  the kitty keyboard protocol, emoji, optional ligatures and terminfo entry –
+  [Compatibility](docs/compatibility.md)
+- **Robustness:** software rendering without a usable graphics driver, the
+  last session offered back after a crash, a pane limit –
+  [After a crash](docs/session.md#after-a-crash), [Known limits](docs/known-limits.md)
+- **Stable file formats:** every file has a format version, older files are
+  read and kept as a backup before they move to the new format –
+  [Files and formats](docs/formats.md)
 - **Setup:** settings, the configuration file, export and import to another
   computer – [Settings](docs/settings.md),
   [Configuration file](docs/configuration.md),
   [Export and import](docs/export-import.md)
-- **Help:** [Troubleshooting](docs/troubleshooting.md),
-  [Known limits](docs/known-limits.md)
+- **Help:** [FAQ](docs/faq.md), [Troubleshooting](docs/troubleshooting.md), [Known limits](docs/known-limits.md)
 
-All pages: [docs/](docs/README.md).
+All pages: the handbook in [docs/](docs/README.md), online at
+<https://chrweiss123.github.io/patina/docs/> from the next release on.
 
 ## Security & privacy
 

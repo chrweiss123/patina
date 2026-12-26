@@ -1,6 +1,6 @@
 [package]
 name = "patina"
-version = "0.13.0"
+version = "1.0.0-rc.1"
 edition = "2021"
 # The oldest Rust that builds Patina with this Cargo.lock (ordered-float needs 1.90); CI uses
 # the pinned RUST_TOOLCHAIN in .github/workflows/ci.yml.
