@@ -2,13 +2,14 @@
 //! The link to tmux on a host: one ssh process running tmux in control mode, and the
 //! threads around it.
 //!
-//! `Link::start` runs `ssh -T -o BatchMode=yes -o ConnectTimeout=15 [-l user] -- host
-//! REMOTE_COMMAND` (no local shell; the remote command is fixed text without any host data,
-//! it only runs a tmux that is already installed). Threads: "tmux-write" sends the queued
-//! command lines to ssh's stdin, "tmux-read" parses its stdout (`tmux_cm::Parser`), writes
-//! pane output into the panes' sockets and sends `LinkEvent`s to the GUI, "tmux-stderr"
-//! keeps the end of ssh's error output for the notice, and "tmux-wait" ends a link whose
-//! tmux does not answer in time.
+//! `Link::start` runs `ssh -T -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
+//! -o ServerAliveCountMax=3 [-l user] -- host REMOTE_COMMAND` (no local shell; the remote
+//! command is fixed text without any host data, it only runs a tmux that is already
+//! installed). Threads: "tmux-write" sends the queued command lines to ssh's stdin,
+//! "tmux-read" parses its stdout (`tmux_cm::Parser`), writes pane output into the panes'
+//! sockets and sends `LinkEvent`s to the GUI, "tmux-stderr" keeps the end of ssh's error
+//! output for the notice, "tmux-wait" ends a link whose tmux does not answer in time, and
+//! "tmux-detach" ends a link whose tmux does not answer a detach in time.
 //!
 //! A tmux pane is a Patina pane whose PTY is one end of a socket pair (see
 //! `Session::virtual_pane`); `PanePort` holds the other end: output is written into it,
@@ -21,8 +22,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,17 +47,40 @@ pub const EXIT_NO_TMUX: i32 = 120;
 pub const SESSION_NAME: &str = "patina";
 /// Most tmux windows shown as tabs.
 pub const MAX_WINDOWS: usize = 50;
-/// Typed bytes waiting for ssh at most; more are dropped.
+/// Typed bytes waiting for ssh at most: a pane's input waits while this much is waiting
+/// (nothing is ever left out).
 pub const MAX_QUEUED_INPUT: usize = 1 << 20;
 /// ssh's options for the link, before the host: no PTY, never ask (no password, no host key
-/// question), give up connecting after 15 seconds.
-const LINK_OPTIONS: [&str; 5] = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"];
+/// question), give up connecting after 15 seconds, and end a dead connection within about
+/// 45 seconds (as tunnels do). Fixed text, no host data.
+const LINK_OPTIONS: [&str; 9] = [
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=15",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=3",
+];
 /// How long tmux has to answer the version question.
 const ANSWER_DEADLINE: Duration = if cfg!(test) {
     Duration::from_millis(800)
 } else {
     Duration::from_secs(30)
 };
+/// How long tmux has to answer a detach before the link is ended (a connection that broke
+/// without ssh noticing yet).
+const DETACH_DEADLINE: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(5)
+};
+/// How long the end of a link waits for ssh's error output to close after ssh ended (a
+/// process ssh left behind, such as an older OpenSSH's ControlPersist master, may keep it
+/// open much longer).
+const STDERR_GRACE: Duration = Duration::from_millis(200);
 /// Bytes of ssh's error output kept.
 const STDERR_KEEP: usize = 4096;
 /// Characters of the error line shown in a notice.
@@ -170,45 +194,96 @@ struct Line {
     keys: usize,
 }
 
-/// Queues commands for tmux. Cheap to clone; never blocks.
+/// The typed bytes on their way to ssh: how many wait, and whether "tmux-write" ended.
+#[derive(Default)]
+struct Flow {
+    state: Mutex<FlowState>,
+    /// Signalled when typed bytes were written or the writer ended.
+    room: Condvar,
+}
+
+#[derive(Default)]
+struct FlowState {
+    /// Typed bytes queued and not written yet.
+    queued: usize,
+    /// "tmux-write" ended: nothing queued from now on reaches tmux.
+    closed: bool,
+}
+
+impl Flow {
+    fn written(&self, keys: usize) {
+        let mut state = lock(&self.state);
+        state.queued = state.queued.saturating_sub(keys);
+        self.room.notify_all();
+    }
+
+    fn close(&self) {
+        lock(&self.state).closed = true;
+        self.room.notify_all();
+    }
+}
+
+/// Queues commands for tmux. Cheap to clone; only typed keys may wait (see `send`).
 #[derive(Clone)]
 pub struct Sender {
     lines: mpsc::Sender<Line>,
     /// The replies still due, in the order of the commands (pushed under the same lock as
     /// the line is queued, so they stay in step).
     pending: Arc<Mutex<VecDeque<Pending>>>,
-    /// Typed bytes queued and not written yet.
-    queued: Arc<AtomicUsize>,
-    /// Typed bytes were dropped once (logged once).
-    dropped: Arc<AtomicBool>,
+    flow: Arc<Flow>,
 }
 
 impl Sender {
-    /// Queues a command. Keys are cut into commands of at most `KEYS_PER_COMMAND` bytes;
-    /// beyond `MAX_QUEUED_INPUT` waiting bytes new keys are dropped.
+    fn new(lines: mpsc::Sender<Line>) -> Self {
+        Self {
+            lines,
+            pending: Arc::new(Mutex::new(VecDeque::new())),
+            flow: Arc::new(Flow::default()),
+        }
+    }
+
+    /// Queues a command; never blocks, except for keys. Keys are cut into commands of at
+    /// most `KEYS_PER_COMMAND` bytes, and wait while `MAX_QUEUED_INPUT` typed bytes are
+    /// waiting for ssh: back-pressure, as a slow PTY gives (the pane's input thread stops
+    /// reading, its socket fills and the terminal keeps the rest queued). Nothing is left
+    /// out of the middle of typed or pasted text; once the link's writer has ended, keys
+    /// are no longer queued (the link is over). Only the panes' input threads send keys.
     pub fn send(&self, command: TmuxCommand) {
         if let TmuxCommand::Keys { pane, bytes } = command {
-            if bytes.is_empty() {
-                return;
-            }
-            if self.queued.load(Ordering::Relaxed) + bytes.len() > MAX_QUEUED_INPUT {
-                if !self.dropped.swap(true, Ordering::Relaxed) {
-                    log::warn!("tmux link: typed input dropped, too much is waiting");
-                }
-                return;
-            }
-            for chunk in bytes.chunks(tmux_cm::KEYS_PER_COMMAND) {
-                self.queue(
-                    TmuxCommand::Keys {
-                        pane,
-                        bytes: chunk.to_vec(),
-                    },
-                    chunk.len(),
-                );
-            }
+            self.send_keys(pane, &bytes);
             return;
         }
         self.queue(command, 0);
+    }
+
+    /// Typed bytes for `pane`, after waiting for room (none once the link's writer ended).
+    fn send_keys(&self, pane: u32, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        {
+            let mut state = lock(&self.flow.state);
+            while !state.closed && state.queued > 0 && state.queued + bytes.len() > MAX_QUEUED_INPUT
+            {
+                state = self
+                    .flow
+                    .room
+                    .wait(state)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            if state.closed {
+                return;
+            }
+        }
+        for chunk in bytes.chunks(tmux_cm::KEYS_PER_COMMAND) {
+            self.queue(
+                TmuxCommand::Keys {
+                    pane,
+                    bytes: chunk.to_vec(),
+                },
+                chunk.len(),
+            );
+        }
     }
 
     fn queue(&self, command: TmuxCommand, keys: usize) {
@@ -220,7 +295,7 @@ impl Sender {
             other => Pending::Ignore(other.kind()),
         };
         let mut queue = lock(&self.pending);
-        self.queued.fetch_add(keys, Ordering::Relaxed);
+        lock(&self.flow.state).queued += keys;
         if self
             .lines
             .send(Line {
@@ -231,7 +306,7 @@ impl Sender {
         {
             queue.push_back(pending);
         } else {
-            self.queued.fetch_sub(keys, Ordering::Relaxed);
+            self.flow.written(keys);
         }
     }
 }
@@ -286,25 +361,27 @@ impl Link {
             return Err(io::Error::other("no pipes to ssh"));
         };
         let (lines_tx, lines_rx) = mpsc::channel::<Line>();
-        let sender = Sender {
-            lines: lines_tx,
-            pending: Arc::new(Mutex::new(VecDeque::new())),
-            queued: Arc::new(AtomicUsize::new(0)),
-            dropped: Arc::new(AtomicBool::new(false)),
-        };
+        let sender = Sender::new(lines_tx);
         let feeds: Feeds = Arc::new(Mutex::new(HashMap::new()));
         let process: Process = Arc::new(Mutex::new(Some(child)));
         let detaching = Arc::new(AtomicBool::new(false));
         let (events_tx, events_rx) = futures_mpsc::unbounded();
 
-        let queued = sender.queued.clone();
+        let flow = sender.flow.clone();
         thread::Builder::new()
             .name("tmux-write".into())
-            .spawn(move || write_lines(stdin, lines_rx, &queued))?;
+            .spawn(move || write_lines(stdin, lines_rx, &flow))?;
+        // The version question is due before the reader can see any reply.
+        sender.send(TmuxCommand::Version);
 
-        let errors = thread::Builder::new()
-            .name("tmux-stderr".into())
-            .spawn(move || keep_tail(stderr))?;
+        let tail: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let errors = {
+            let tail = tail.clone();
+            let thread = thread::Builder::new()
+                .name("tmux-stderr".into())
+                .spawn(move || keep_tail(stderr, &tail))?;
+            ErrorTail { thread, tail }
+        };
 
         let answered = Arc::new((Mutex::new(false), Condvar::new()));
         let decided: Arc<Mutex<Option<End>>> = Arc::new(Mutex::new(None));
@@ -350,7 +427,6 @@ impl Link {
             process,
             detaching,
         };
-        link.sender.send(TmuxCommand::Version);
         Ok((link, events_rx))
     }
 
@@ -393,10 +469,15 @@ impl Link {
     }
 
     /// Detaches from tmux (the session keeps running); the link ends with
-    /// `End::Exited { requested: true }`.
+    /// `End::Exited { requested: true }`. A tmux that does not answer within
+    /// `DETACH_DEADLINE` (a broken connection ssh has not noticed yet) ends with the link
+    /// killed (`End::Lost`); a second detach while the first is unanswered kills it at once.
     pub fn detach(&self) {
-        self.detaching.store(true, Ordering::Relaxed);
-        self.sender.send(TmuxCommand::Detach);
+        if self.detaching.swap(true, Ordering::Relaxed) {
+            self.kill();
+            return;
+        }
+        detach_within_deadline(&self.sender, &self.process);
     }
 
     /// Ends ssh (SIGTERM to its process group) unless it has ended already.
@@ -429,36 +510,72 @@ fn terminate(process: &Process) {
     }
 }
 
+/// Sends `detach-client` and starts "tmux-detach": the link is ended if ssh still runs after
+/// `DETACH_DEADLINE`.
+fn detach_within_deadline(sender: &Sender, process: &Process) {
+    sender.send(TmuxCommand::Detach);
+    let process = process.clone();
+    let started = thread::Builder::new()
+        .name("tmux-detach".into())
+        .spawn(move || {
+            thread::sleep(DETACH_DEADLINE);
+            terminate(&process);
+        });
+    if started.is_err() {
+        log::warn!("tmux link: no thread for the detach deadline");
+    }
+}
+
 /// "tmux-write": the queued lines to ssh's stdin, until the queue or the pipe closes
-/// (then stdin closes and tmux's client ends).
-fn write_lines(mut stdin: ChildStdin, lines: mpsc::Receiver<Line>, queued: &AtomicUsize) {
+/// (then stdin closes and tmux's client ends); then keys stop waiting for room.
+fn write_lines(mut stdin: impl Write, lines: mpsc::Receiver<Line>, flow: &Flow) {
     for line in lines {
         let result = stdin.write_all(&line.bytes).and_then(|()| stdin.flush());
-        queued.fetch_sub(line.keys, Ordering::Relaxed);
+        flow.written(line.keys);
         if result.is_err() {
             break;
         }
     }
+    flow.close();
 }
 
-/// "tmux-stderr": reads ssh's error output to its end, keeps the last `STDERR_KEEP` bytes.
-fn keep_tail(mut stderr: impl Read) -> Vec<u8> {
-    let mut tail = Vec::new();
+/// "tmux-stderr" and the end of ssh's error output it keeps.
+struct ErrorTail {
+    thread: thread::JoinHandle<()>,
+    tail: Arc<Mutex<Vec<u8>>>,
+}
+
+impl ErrorTail {
+    /// The kept bytes once the error output closed, or what is there after `STDERR_GRACE`
+    /// (the thread then ends on its own whenever the output closes).
+    fn take(self) -> Vec<u8> {
+        let deadline = Instant::now() + STDERR_GRACE;
+        while !self.thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        std::mem::take(&mut *lock(&self.tail))
+    }
+}
+
+/// "tmux-stderr": reads ssh's error output to its end, keeps the last `STDERR_KEEP` bytes
+/// in `tail`.
+fn keep_tail(mut stderr: impl Read, tail: &Mutex<Vec<u8>>) {
     let mut buffer = [0u8; 4096];
     loop {
         match stderr.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => {
+                let mut tail = lock(tail);
                 tail.extend_from_slice(&buffer[..n]);
                 if tail.len() > STDERR_KEEP {
-                    tail.drain(..tail.len() - STDERR_KEEP);
+                    let excess = tail.len() - STDERR_KEEP;
+                    tail.drain(..excess);
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
     }
-    tail
 }
 
 /// The last non-empty line of ssh's error output, as one clean line of limited length.
@@ -486,12 +603,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn run(
-        mut self,
-        mut stdout: impl Read,
-        errors: thread::JoinHandle<Vec<u8>>,
-        detaching: &AtomicBool,
-    ) {
+    fn run(mut self, mut stdout: impl Read, errors: ErrorTail, detaching: &AtomicBool) {
         let mut parser = tmux_cm::Parser::new();
         let mut buffer = vec![0u8; 64 * 1024];
         let mut events = Vec::new();
@@ -510,7 +622,8 @@ impl Reader {
         drop(stdout);
         self.answer();
         let code = self.reap();
-        let tail = errors.join().unwrap_or_default();
+        // Not a join: a process ssh left behind may keep its error output open.
+        let tail = errors.take();
         lock(&self.feeds).clear();
         let end = match lock(&self.decided).take() {
             Some(end) => end,
@@ -578,7 +691,13 @@ impl Reader {
                 let pending = lock(&self.sender.pending).pop_front();
                 match pending {
                     Some(pending) => self.reply(pending, ok, lines),
-                    None => log::debug!("tmux link: a reply without a command"),
+                    // Replies and commands are out of step: every later reply would be
+                    // taken for the wrong command.
+                    None => {
+                        log::warn!("tmux link: a reply without a command");
+                        lock(&self.decided).get_or_insert(End::Protocol);
+                        terminate(&self.process);
+                    }
                 }
             }
             Event::WindowAdd { .. } if self.ready => self.sender.send(TmuxCommand::ListWindows),
@@ -602,6 +721,11 @@ impl Reader {
                 log::debug!("tmux link: attached to session ${session}");
                 if name != SESSION_NAME {
                     log::warn!("tmux link: tmux attached another session than Patina's");
+                }
+                // The client moved to another session (`tmux switch-client` typed in a pane):
+                // tmux sends only that session's output now, so the tabs follow its windows.
+                if self.ready {
+                    self.sender.send(TmuxCommand::ListWindows);
                 }
             }
         }
@@ -636,7 +760,7 @@ impl Reader {
                     (_, result) => {
                         let shown = result.err().unwrap_or_else(|| "?".to_string());
                         lock(&self.decided).get_or_insert(End::TooOld(shown));
-                        self.sender.send(TmuxCommand::Detach);
+                        detach_within_deadline(&self.sender, &self.process);
                     }
                 }
             }
@@ -728,7 +852,9 @@ impl PanePort {
                         Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     };
-                    if let Some(sender) = lock(&slot).as_ref() {
+                    // Out of the lock: sending may wait for room (attach and detach must not).
+                    let sender = lock(&slot).clone();
+                    if let Some(sender) = sender {
                         sender.send(TmuxCommand::Keys {
                             pane,
                             bytes: buffer[..n].to_vec(),
@@ -859,6 +985,10 @@ mod tests {
                 "BatchMode=yes",
                 "-o",
                 "ConnectTimeout=15",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
                 "-l",
                 "tester",
                 "--",
@@ -935,11 +1065,16 @@ mod tests {
     /// A fake tmux in control mode: answers each command with a block (see the design's
     /// template); `version` is what it reports.
     fn control_fake(dir: &Path, version: &str) -> String {
+        control_fake_after(dir, version, "")
+    }
+
+    /// `control_fake` that runs `prelude` first.
+    fn control_fake_after(dir: &Path, version: &str, prelude: &str) -> String {
         let layout = "a87d,100x30,0,0,0";
         fake(
             dir,
             &format!(
-                r#"printf '%%begin 1 1 0\n%%end 1 1 0\n%%session-changed $1 patina\n%%output %%1 early\n'
+                r#"{prelude}printf '%%begin 1 1 0\n%%end 1 1 0\n%%session-changed $1 patina\n%%output %%1 early\n'
 n=10
 while IFS= read -r line; do
   n=$((n+1)); printf '%s\n' "$line" >> "{dir}/commands"
@@ -1081,42 +1216,241 @@ done
         assert_eq!(ended(&all_events(rx)), End::Protocol);
     }
 
+    /// Collects what "tmux-write" writes (in place of ssh's stdin).
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            lock(&self.0).extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The bytes typed into tmux pane %1 by the `send-keys -H` lines of `text`, in order.
+    fn typed_into_1(text: &[u8]) -> Vec<u8> {
+        text.split(|&b| b == b'\n')
+            .filter_map(|line| line.strip_prefix(b"send-keys -t %1 -H "))
+            .flat_map(|hex| hex.split(|&b| b == b' '))
+            .map(|digits| {
+                u8::from_str_radix(std::str::from_utf8(digits).unwrap(), 16).expect("hex")
+            })
+            .collect()
+    }
+
     #[test]
-    fn keys_beyond_the_queue_limit_are_dropped() {
+    fn a_paste_beyond_the_queue_limit_arrives_whole() {
+        // The pasted text is 3 MiB, three times the queue limit, in a pattern that shows any
+        // hole. ssh's stdin takes nothing until the queue is full, then everything.
         let (lines, received) = mpsc::channel();
-        let sender = Sender {
-            lines,
-            pending: Arc::new(Mutex::new(VecDeque::new())),
-            queued: Arc::new(AtomicUsize::new(MAX_QUEUED_INPUT - 10)),
-            dropped: Arc::new(AtomicBool::new(false)),
+        let sender = Sender::new(lines);
+        let flow = sender.flow.clone();
+        let sink = Sink::default();
+        {
+            let flow = flow.clone();
+            let sink = sink.clone();
+            thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while lock(&flow.state).queued + 4096 <= MAX_QUEUED_INPUT
+                    && Instant::now() < deadline
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                write_lines(sink, received, &flow);
+            });
+        }
+        let (ours, peer) = UnixStream::pair().unwrap();
+        let (_end_ours, end) = UnixStream::pair().unwrap();
+        let port = PanePort::bind(peer, end, 1).unwrap();
+        port.attach(&sender);
+        let paste: Vec<u8> = (0..3usize << 20)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        let typing = {
+            let paste = paste.clone();
+            thread::spawn(move || (&ours).write_all(&paste).unwrap())
         };
-        sender.send(TmuxCommand::Keys {
-            pane: 1,
-            bytes: vec![b'x'; 11],
-        });
+        // Until all of it was written (looked at whenever nothing moved for a while).
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut last = (0, Instant::now());
+        let typed = loop {
+            let written = lock(&sink.0).len();
+            if written != last.0 {
+                last = (written, Instant::now());
+            }
+            let idle = typing.is_finished()
+                && lock(&flow.state).queued == 0
+                && last.1.elapsed() > Duration::from_millis(300);
+            if idle || Instant::now() > deadline {
+                let typed = typed_into_1(&lock(&sink.0));
+                if typed.len() >= paste.len() || Instant::now() > deadline {
+                    break typed;
+                }
+                last.1 = Instant::now();
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let first_difference = typed.iter().zip(&paste).position(|(a, b)| a != b);
+        assert!(
+            typed.len() == paste.len() && first_difference.is_none(),
+            "{} of {} bytes arrived, the first wrong one at {first_difference:?}",
+            typed.len(),
+            paste.len()
+        );
+        drop(port);
+    }
+
+    #[test]
+    fn keys_wait_for_room_and_stop_once_the_writer_ended() {
+        let (lines, received) = mpsc::channel();
+        let sender = Sender::new(lines);
+        lock(&sender.flow.state).queued = MAX_QUEUED_INPUT - 10;
+        let typing = {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                sender.send(TmuxCommand::Keys {
+                    pane: 1,
+                    bytes: vec![b'x'; 11],
+                })
+            })
+        };
+        thread::sleep(Duration::from_millis(200));
+        assert!(!typing.is_finished(), "the keys wait for room");
         assert!(received.try_recv().is_err());
+        sender.flow.written(MAX_QUEUED_INPUT - 10);
+        let line = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(line.keys, 11);
+        typing.join().unwrap();
+        // Nothing waits behind an empty queue, however much is sent at once.
+        sender.flow.written(11);
         sender.send(TmuxCommand::Keys {
             pane: 1,
-            bytes: vec![b'x'; 10],
+            bytes: vec![b'y'; MAX_QUEUED_INPUT + 1],
         });
-        assert_eq!(received.try_recv().unwrap().keys, 10);
+        let mut keys = 0;
+        while let Ok(line) = received.try_recv() {
+            keys += line.keys;
+        }
+        assert_eq!(keys, MAX_QUEUED_INPUT + 1);
+        // Once the writer ended, keys go nowhere and never wait.
+        sender.flow.close();
+        sender.send(TmuxCommand::Keys {
+            pane: 1,
+            bytes: vec![b'z'; 10],
+        });
         sender.send(TmuxCommand::Keys {
             pane: 1,
             bytes: Vec::new(),
         });
         assert!(received.try_recv().is_err());
-        assert_eq!(lock(&sender.pending).len(), 1);
+    }
+
+    /// A fake tmux that answers the version and the window list and then nothing (as over a
+    /// connection that broke without ssh noticing).
+    fn deaf_fake(dir: &Path) -> String {
+        fake(
+            dir,
+            r#"printf '%%begin 1 1 0\n%%end 1 1 0\n'
+n=10
+while IFS= read -r line; do
+  n=$((n+1))
+  case "$line" in
+    display-message*) printf '%%begin 1 %d 1\n3.4\n%%end 1 %d 1\n' "$n" "$n" ;;
+    list-windows*) printf '%%begin 1 %d 1\n%%end 1 %d 1\n' "$n" "$n" ;;
+  esac
+done
+"#,
+        )
+    }
+
+    #[test]
+    fn a_detach_tmux_does_not_answer_ends_the_link_in_time() {
+        let dir = TempDir::for_programs();
+        let program = deaf_fake(&dir);
+        let (link, rx) = Link::start(&program, &[]).unwrap();
+        let events = pump(rx);
+        assert!(matches!(next(&events), LinkEvent::Ready { .. }));
+        let started = Instant::now();
+        link.detach();
+        assert_eq!(ended(&rest(&events)), End::Lost);
+        assert!(started.elapsed() >= DETACH_DEADLINE);
+        // A second detach while the first is unanswered ends it at once.
+        let (link, rx) = Link::start(&program, &[]).unwrap();
+        let events = pump(rx);
+        assert!(matches!(next(&events), LinkEvent::Ready { .. }));
+        let started = Instant::now();
+        link.detach();
+        link.detach();
+        assert_eq!(ended(&rest(&events)), End::Lost);
+        assert!(started.elapsed() < DETACH_DEADLINE);
+    }
+
+    #[test]
+    fn a_process_that_keeps_stderr_open_does_not_hold_the_end() {
+        // Like an older OpenSSH's ControlPersist master: it outlives ssh with ssh's error
+        // output still open.
+        let dir = TempDir::for_programs();
+        let program = control_fake_after(
+            &dir,
+            "3.4",
+            &format!(
+                "sleep 30 >/dev/null </dev/null &\necho $! > '{}/holder'\n",
+                dir.display()
+            ),
+        );
+        let (link, rx) = Link::start(&program, &[]).unwrap();
+        let events = pump(rx);
+        assert!(matches!(next(&events), LinkEvent::Ready { .. }));
+        let started = Instant::now();
+        link.detach();
+        let end = ended(&rest(&events));
+        let took = started.elapsed();
+        if let Ok(pid) = std::fs::read_to_string(dir.join("holder")) {
+            if let Ok(pid) = pid.trim().parse::<i32>() {
+                // SAFETY: `kill` has no memory effects; the fake's own child, by its pid.
+                unsafe {
+                    libc::kill(pid, libc::SIGTERM);
+                }
+            }
+        }
+        assert_eq!(
+            end,
+            End::Exited {
+                reason: None,
+                requested: true
+            }
+        );
+        assert!(took < Duration::from_secs(2), "the end took {took:?}");
+    }
+
+    #[test]
+    fn a_reply_without_a_command_ends_the_link() {
+        let dir = TempDir::for_programs();
+        let program = fake(
+            &dir,
+            r#"printf '%%begin 1 1 0\n%%end 1 1 0\n'
+n=10
+while IFS= read -r line; do
+  n=$((n+1))
+  case "$line" in
+    display-message*) printf '%%begin 1 %d 1\n3.4\n%%end 1 %d 1\n' "$n" "$n" ;;
+    list-windows*) printf '%%begin 1 %d 1\n%%end 1 %d 1\n%%begin 1 99 1\n%%end 1 99 1\n' "$n" "$n" ;;
+  esac
+done
+"#,
+        );
+        let (_link, rx) = Link::start(&program, &[]).unwrap();
+        assert_eq!(ended(&all_events(rx)), End::Protocol);
     }
 
     #[test]
     fn a_detached_port_drops_typing_and_dropping_it_closes_the_end() {
         let (lines, received) = mpsc::channel();
-        let sender = Sender {
-            lines,
-            pending: Arc::new(Mutex::new(VecDeque::new())),
-            queued: Arc::new(AtomicUsize::new(0)),
-            dropped: Arc::new(AtomicBool::new(false)),
-        };
+        let sender = Sender::new(lines);
         let (ours, peer) = UnixStream::pair().unwrap();
         let (end_ours, end) = UnixStream::pair().unwrap();
         let port = PanePort::bind(peer, end, 3).unwrap();

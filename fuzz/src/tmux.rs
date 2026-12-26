@@ -4,8 +4,9 @@
 //! The first byte seeds the cutting of the stream; the rest is the stream. Besides "no
 //! panic": the events do not depend on how the stream is cut, they keep the caps, the
 //! escaping reads back, every layout that parses gives a grid with exactly its panes (also
-//! when it is applied onto the grid of another layout), and command lines built from the
-//! input are one line of fixed words, numbers and hex digits.
+//! when it is applied onto the grid of another layout), command lines built from the input
+//! are one line of fixed words, numbers and hex digits, and the lines of the input inside a
+//! reply block never end it (only the end with its `%begin`'s time, number and flags does).
 
 use std::collections::{HashMap, HashSet};
 
@@ -147,6 +148,49 @@ pub fn tmux_control(data: &[u8]) {
     let lines: Vec<Vec<u8>> = input.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
     let screen = tmux_cm::initial_screen(&lines, &info);
     assert!(screen.starts_with(b"\x1bc\x1b[3J"));
+
+    // (7) A block ends only with the end that repeats its `%begin`'s time, number and flags:
+    // the lines of the input inside a block (as a captured pane shows them) never end it
+    // early, and nothing after it is lost.
+    let guard: &[u8] = b"1700000000 4242 1";
+    let ends = |line: &[u8]| {
+        [b"%end ".as_slice(), b"%error ".as_slice()]
+            .iter()
+            .filter_map(|word| line.strip_prefix(*word)?.strip_prefix(guard))
+            .any(|rest| rest.first().is_none_or(|&b| b == b' '))
+    };
+    let body: Vec<Vec<u8>> = input
+        .split(|&b| b == b'\n')
+        .take(64)
+        .map(|line| {
+            line.iter()
+                .copied()
+                .filter(|&b| b != b'\r')
+                .take(4096)
+                .collect()
+        })
+        .filter(|line: &Vec<u8>| !ends(line.as_slice()))
+        .collect();
+    let mut stream = b"%begin 1700000000 4242 1\n".to_vec();
+    for line in &body {
+        stream.extend_from_slice(line);
+        stream.push(b'\n');
+    }
+    stream.extend_from_slice(b"%end 1700000000 4242 1\n%window-add @7\n");
+    let mut events = Vec::new();
+    Parser::new().feed(&stream, &mut events);
+    assert_eq!(
+        events,
+        [
+            Event::Reply {
+                ok: true,
+                lines: body,
+                truncated: false
+            },
+            Event::WindowAdd { window: 7 }
+        ],
+        "a line inside a block ended it"
+    );
 }
 
 /// A parsed layout's tree has its panes, sane ratios, and builds a grid of them.

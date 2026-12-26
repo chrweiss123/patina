@@ -14,7 +14,8 @@ back later and attach again, from Patina or from a plain `tmux attach`.
 - A login without a password prompt: an SSH key, an agent or a
   [shared connection](ssh-sharing.md). The tmux connection is a separate ssh
   process without a terminal (`ssh -T` with `BatchMode=yes`), so it cannot ask
-  for a password. When Patina shares connections for the host, the tmux
+  for a password. Like tunnels it notices a dead connection within about 45
+  seconds (`ServerAliveInterval=15`, `ServerAliveCountMax=3`). When Patina shares connections for the host, the tmux
   connection gets the same options as the host's panes: with the host pane
   you started from logged in, it needs no login of its own.
 - SSH only; Teleport (`tsh`) hosts are not supported.
@@ -33,6 +34,8 @@ creates it if it does not exist yet. A toast says when the connection is up.
 ## Working in tmux tabs
 
 - Typing, pasting and the mouse work as in any pane; the input goes to tmux.
+  A large paste arrives whole: while the connection is slower than the input,
+  the input waits (as in a slow local program), nothing is left out.
 - Splitting a pane (shortcut, context menu or command palette) splits it in
   tmux.
 - **New tmux window** (command palette) opens a new tmux window as a tab.
@@ -41,17 +44,26 @@ creates it if it does not exist yet. A toast says when the connection is up.
   client attached to the same session.
 - The size Patina reports to tmux follows the tab, the window and the font
   size.
+- Switching the session inside a pane (`tmux switch-client -t other`) moves
+  Patina along: the tabs show the windows of the other session. Reconnect
+  attaches to `patina` again.
 
 ## Detach and reconnect
 
 - Closing a tmux pane or tab, or **Detach from tmux** (command palette),
   detaches from the session. Nothing is ended on the host: the session, its
   windows and their programs keep running.
+- If tmux does not answer a detach within 5 seconds (the connection broke
+  and ssh has not noticed yet), Patina ends the connection and says it was
+  lost; closing or detaching a second time ends it at once.
 - After a detach, or when the connection drops, the tmux tabs stay with the
   bar "Connection ended". R (or **Reconnect tmux** in the command palette)
   attaches again and fills the same panes; Enter closes the pane.
-- When the tmux session ends on the host (its last window closes), Patina
-  shows a notice and the tabs stay as they were.
+- When tmux itself ends the connection, Patina shows the notice "tmux on
+  host closed the connection." and the tabs stay as they were. tmux does not
+  say why (the session ended, another client detached Patina, or the tmux
+  server stopped); Reconnect attaches again and starts the session `patina`
+  anew if it is gone.
 - Quitting Patina detaches too.
 
 ## The same protections

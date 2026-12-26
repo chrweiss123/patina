@@ -49,8 +49,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Von tmux auf {host} getrennt. Die tmux-Sitzung läuft dort weiter.",
     ),
     (
-        "The tmux session on {host} ended.",
-        "Die tmux-Sitzung auf {host} wurde beendet.",
+        "tmux on {host} closed the connection.",
+        "tmux auf {host} hat die Verbindung beendet.",
     ),
     (
         "The connection to tmux on {host} was lost.",
