@@ -1542,10 +1542,10 @@ touch "$D/stop"
                 .iter()
                 .any(|tab| tab.tmux.is_some_and(|r| r.window == 2) && tab.panes.len() == 2)
         });
-        wait(
-            || commands(&dir).contains("capture-pane -p -e -J -t %4"),
-            "its capture",
-        );
+        // The capture follows tmux's pane list, which the app has to take first.
+        pump_until(&mut app, "its capture", |_| {
+            commands(&dir).contains("capture-pane -p -e -J -t %4")
+        });
         push(&dir, "%window-renamed @1 editor\n");
         pump_until(&mut app, "the new name", |app| {
             tmux_tabs(app).first().map(String::as_str) == Some("editor (tmux)")
@@ -1646,10 +1646,9 @@ touch "$D/stop"
                 .values()
                 .any(|state| state.phase == Phase::Attached)
         });
-        wait(
-            || commands(&dir).matches("capture-pane").count() == captures + 3,
-            "the new captures",
-        );
+        pump_until(&mut app, "the new captures", |_| {
+            commands(&dir).matches("capture-pane").count() == captures + 3
+        });
         assert_eq!(ids(&app), before);
         assert!(app.focused().status.is_running());
         assert_eq!(keys_of(&dir, 1).len(), typed, "R was no input");
