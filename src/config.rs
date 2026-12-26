@@ -2495,7 +2495,7 @@ impl Reader<'_> {
         if !default.is_empty() && self.out.profiles.get(default).is_none() {
             let text = fill(
                 tr("The default profile “{name}” does not exist; the built-in profile is used."),
-                &[("name", &default.clone())],
+                &[("name", default.as_str())],
             );
             self.dropped += 1;
             self.notice(text);
