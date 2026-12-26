@@ -1212,7 +1212,7 @@ mod tests {
     fn every_keypad_key_has_the_number_of_the_protocols_table() {
         // The key, what it types with Num Lock on and its number, its key with Num Lock off
         // and that number (`None`: the same key either way).
-        let table: [(Code, &str, u32, Option<(Named, u32)>); 17] = [
+        let table = [
             (Code::Numpad0, "0", 57399, Some((Named::Insert, 57425))),
             (Code::Numpad1, "1", 57400, Some((Named::End, 57424))),
             (Code::Numpad2, "2", 57401, Some((Named::ArrowDown, 57420))),
