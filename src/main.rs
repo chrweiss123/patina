@@ -1746,7 +1746,14 @@ impl App {
         // The start layout and the session may both have pinned tabs.
         app.pinned_first();
         if app.w.tabs.is_empty() {
-            let Some(pane) = app.spawn_pane(size, None) else {
+            // The window cannot open without this pane: when the restore filled the pane
+            // limit (a session whose only window was the hidden dropdown), it gets one slot
+            // of grace, as a pane started in place of another (the descriptor reserve
+            // covers it). Otherwise every start would end here.
+            app.recovery.replacing = Some(true);
+            let pane = app.spawn_pane(size, None);
+            app.recovery.replacing = None;
+            let Some(pane) = pane else {
                 eprintln!("Could not start shell");
                 std::process::exit(1);
             };
