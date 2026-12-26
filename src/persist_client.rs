@@ -230,18 +230,49 @@ impl Link {
     pub fn spawn(&self, req: &SpawnRequest) -> Result<HeldConn, LinkError> {
         let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;
         send(&sock, &ToDaemon::Spawn(req.clone()))?;
-        ready(sock, false)
+        ready(sock, &self.path, false)
     }
 
     /// Attaches to a kept shell; its kept output comes first.
     pub fn attach(&self, id: u64, size: Winsize) -> Result<HeldConn, LinkError> {
         let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;
         send(&sock, &ToDaemon::Attach { id, size })?;
-        ready(sock, true)
+        ready(sock, &self.path, true)
     }
 }
 
-fn ready(sock: SeqSocket, replay: bool) -> Result<HeldConn, LinkError> {
+/// Ends the shell `id` through a control connection of its own: for a pane whose connection
+/// could not take its `Kill` (full, as with a program that reads no input).
+fn kill_through_control(path: &Path, id: u64) {
+    let sent = open(path, Role::Control, REQUEST_WAIT)
+        .map_err(io::Error::from)
+        .and_then(|(sock, _)| send(&sock, &ToDaemon::KillShell { id }));
+    if let Err(err) = sent {
+        log::warn!(
+            "session service: a shell could not be ended ({:?})",
+            err.kind()
+        );
+    }
+}
+
+/// Sends a pane's last word; a `Kill` that does not fit goes through a control connection.
+fn release_through(sock: &SeqSocket, path: &Path, id: u64, how: Release) {
+    let msg = match how {
+        Release::Detach => ToDaemon::Detach,
+        Release::Kill => ToDaemon::Kill,
+    };
+    let full = send(sock, &msg).is_err_and(|err| {
+        matches!(
+            err.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        )
+    });
+    if full && how == Release::Kill {
+        kill_through_control(path, id);
+    }
+}
+
+fn ready(sock: SeqSocket, path: &Path, replay: bool) -> Result<HeldConn, LinkError> {
     let mut buf = [0u8; 64];
     let (len, fd) = sock.recv_with_fd(&mut buf, true)?;
     if len == 0 {
@@ -256,6 +287,7 @@ fn ready(sock: SeqSocket, replay: bool) -> Result<HeldConn, LinkError> {
                 pid,
                 master: fd.map(std::fs::File::from),
                 sock,
+                path: path.to_owned(),
                 replay,
             })
         }
@@ -307,6 +339,8 @@ pub struct HeldConn {
     /// A copy of the PTY's master side, only to read its modes (`Session::echo_hidden`).
     pub master: Option<std::fs::File>,
     sock: SeqSocket,
+    /// The service's socket (for a `Kill` the connection cannot take).
+    path: PathBuf,
     /// The kept output is replayed first (an attach).
     pub replay: bool,
 }
@@ -324,6 +358,7 @@ pub enum Release {
 pub struct HeldHandle {
     id: u64,
     sock: Arc<SeqSocket>,
+    path: PathBuf,
     done: Arc<AtomicBool>,
 }
 
@@ -336,11 +371,7 @@ impl HeldHandle {
         if self.done.swap(true, Ordering::AcqRel) {
             return;
         }
-        let msg = match how {
-            Release::Detach => ToDaemon::Detach,
-            Release::Kill => ToDaemon::Kill,
-        };
-        let _ = send(&self.sock, &msg);
+        release_through(&self.sock, &self.path, self.id, how);
     }
 }
 
@@ -378,6 +409,9 @@ impl HeldState {
 /// The "PTY" of a held pane for the terminal's event loop.
 pub struct HeldPty {
     sock: Arc<SeqSocket>,
+    /// The shell's id and the service's socket (see [`release_through`]).
+    id: u64,
+    path: PathBuf,
     /// A second descriptor of `sock`, polled for its hang-up only (as the child event): the loop
     /// does not read a socket that hung up, so a service that went away is noticed here.
     hup: OwnedFd,
@@ -405,6 +439,8 @@ impl HeldPty {
         let hup = sock.as_fd().try_clone_to_owned()?;
         let pty = HeldPty {
             sock: sock.clone(),
+            id: conn.id,
+            path: conn.path.clone(),
             hup,
             child_rx,
             state: state.clone(),
@@ -419,6 +455,7 @@ impl HeldPty {
         let handle = HeldHandle {
             id: conn.id,
             sock,
+            path: conn.path,
             done,
         };
         Ok((pty, handle))
@@ -535,7 +572,7 @@ impl Drop for HeldPty {
     fn drop(&mut self) {
         // A pane that closes ends its shell, unless it was let go before.
         if !self.state.done.swap(true, Ordering::AcqRel) {
-            let _ = send(&self.sock, &ToDaemon::Kill);
+            release_through(&self.sock, &self.path, self.id, Release::Kill);
         }
     }
 }
@@ -660,5 +697,92 @@ impl Write for HeldWriter {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn alive(pid: u32) -> bool {
+        // A zombie still answers kill(0): look at its state too.
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat
+            .rsplit(')')
+            .next()
+            .and_then(|rest| rest.split_whitespace().next());
+        !stat.is_empty() && state != Some("Z")
+    }
+
+    fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_kill_that_does_not_fit_goes_through_a_control_connection() {
+        let (_tmp, _service, socket) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&socket).unwrap();
+        // A program that reads no input (a stalled ssh).
+        let conn = link
+            .spawn(&SpawnRequest {
+                program: Some(crate::test_env::sh()),
+                args: vec![
+                    "-c".to_owned(),
+                    "stty raw -echo; echo ready; exec sleep 600".to_owned(),
+                ],
+                cwd: Some("/".to_owned()),
+                env: Vec::new(),
+                size: Winsize {
+                    cols: 80,
+                    rows: 24,
+                    cell_w: 8,
+                    cell_h: 16,
+                },
+            })
+            .unwrap();
+        let (id, pid) = (conn.id, conn.pid);
+        let (mut pty, _handle) = HeldPty::new(conn, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut reader = pty.take_reader().unwrap();
+        let mut text = String::new();
+        let mut buf = [0u8; 4096];
+        eventually("the program is ready", || {
+            if let Ok(len) = reader.read(&mut buf) {
+                text += &String::from_utf8_lossy(&buf[..len]);
+            }
+            text.contains("ready")
+        });
+        // Pasted text piles up until the connection takes no more.
+        let mut writer = pty.writer();
+        let chunk = vec![b'x'; proto::MAX_PAYLOAD];
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut full_since: Option<Instant> = None;
+        loop {
+            match writer.write(&chunk) {
+                Ok(_) => full_since = None,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    let since = *full_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= Duration::from_millis(500) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("{err}"),
+            }
+            assert!(Instant::now() < until, "the connection never filled");
+        }
+        // The pane closes: its `Kill` does not fit, the shell ends all the same.
+        drop(writer);
+        drop(reader);
+        drop(pty);
+        eventually("the shell ends", || !alive(pid));
+        eventually("the service lets it go", || {
+            !link.list().unwrap().iter().any(|shell| shell.id == id)
+        });
     }
 }

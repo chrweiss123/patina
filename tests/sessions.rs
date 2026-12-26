@@ -177,6 +177,16 @@ fn test_env(tmp: &TempDir) -> [(&'static str, PathBuf); 8] {
 
 /// Starts `patina --session-daemon` (kept in `guard`); its socket.
 fn start_service(tmp: &TempDir, env: &[(&str, PathBuf)], guard: &mut Guard) -> PathBuf {
+    start_service_as(tmp, env, guard, |_| {})
+}
+
+/// [`start_service`], with the command changed by `adjust` first.
+fn start_service_as(
+    tmp: &TempDir,
+    env: &[(&str, PathBuf)],
+    guard: &mut Guard,
+    adjust: impl FnOnce(&mut Command),
+) -> PathBuf {
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_patina"));
     daemon
         .arg("--session-daemon")
@@ -185,6 +195,7 @@ fn start_service(tmp: &TempDir, env: &[(&str, PathBuf)], guard: &mut Guard) -> P
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    adjust(&mut daemon);
     guard
         .children
         .push(daemon.spawn().expect("the session service"));
@@ -227,6 +238,77 @@ fn an_end_signal_ends_the_service_and_its_shells() {
         std::thread::sleep(Duration::from_millis(20));
     }
     eventually("the shell ends", || !alive(pid));
+}
+
+/// Variables the AppImage runtime and the startup notification set for Patina itself.
+const LAUNCH_VARS: [&str; 6] = [
+    "APPIMAGE",
+    "APPDIR",
+    "ARGV0",
+    "OWD",
+    "DESKTOP_STARTUP_ID",
+    "XDG_ACTIVATION_TOKEN",
+];
+
+#[test]
+fn held_shells_get_the_users_umask_and_not_the_launch_variables() {
+    use std::os::unix::process::CommandExt;
+    let tmp = TempDir::new();
+    let env = test_env(&tmp);
+    let mut guard = Guard::default();
+    // Started as from an AppImage, by a user whose umask is 027.
+    let socket = start_service_as(&tmp, &env, &mut guard, |daemon| {
+        for name in LAUNCH_VARS {
+            daemon.env(name, "/tmp/.mount_patina");
+        }
+        // SAFETY: `umask` is async-signal-safe and touches no memory of this process.
+        unsafe {
+            daemon.pre_exec(|| {
+                libc::umask(0o027);
+                Ok(())
+            });
+        }
+    });
+    let pane = connect(&socket, Role::Pane);
+    send(
+        &pane,
+        &ToDaemon::Spawn(SpawnRequest {
+            program: Some("/bin/sh".to_owned()),
+            args: vec!["-c".to_owned(), "exec sleep 600".to_owned()],
+            cwd: Some("/".to_owned()),
+            env: Vec::new(),
+            size: SIZE,
+        }),
+    );
+    let mut buf = vec![0u8; MAX_FRAME];
+    let (len, _master) = pane.recv_with_fd(&mut buf, true).unwrap();
+    let FromDaemon::Ready { pid, .. } = persist_proto::decode_from_daemon(&buf[..len]).unwrap()
+    else {
+        panic!("the shell did not start");
+    };
+    guard.pids.push(pid as i32);
+    eventually("the shell runs `sleep`", || {
+        std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .is_ok_and(|comm| comm.trim() == "sleep")
+    });
+    // As a local shell: the user's umask, none of the service's own.
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let umask = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Umask:"))
+        .map(str::trim);
+    assert_eq!(umask, Some("0027"));
+    // Nor the variables meant for Patina only.
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    let names: Vec<String> = environ
+        .split(|&byte| byte == 0)
+        .filter_map(|entry| entry.split(|&byte| byte == b'=').next())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect();
+    assert!(names.iter().any(|name| name == "HOME"), "{names:?}");
+    for name in LAUNCH_VARS {
+        assert!(!names.iter().any(|got| got == name), "{name} in {names:?}");
+    }
 }
 
 #[test]

@@ -307,6 +307,13 @@ impl App {
     pub(crate) fn persist_reattach(&mut self, size: GridSize) -> Option<Task<Message>> {
         // Not the setting: kept shells must never stay out of sight.
         if !self.persist_allowed() {
+            // Forbidden by the policy now: a service that still keeps shells reads the policy
+            // when greeted, and ends with them.
+            if self.state_file.is_some() && !policy::current().persistent_sessions_allowed() {
+                if let Some(path) = &self.persist.path {
+                    let _ = Link::connect(path);
+                }
+            }
             return None;
         }
         let path = self.persist.path.clone()?;
@@ -492,7 +499,10 @@ pub(crate) mod tests {
 
     impl Setup {
         fn new() -> Self {
-            let (tmp, handle, socket) = persist_daemon::serve_for_test();
+            Self::with(persist_daemon::serve_for_test())
+        }
+
+        fn with((tmp, handle, socket): (TempDir, Handle, PathBuf)) -> Self {
             Self {
                 _service: (tmp, handle),
                 socket,
@@ -582,6 +592,65 @@ pub(crate) mod tests {
         // Nothing else asks: Patina ends, and so do its shells.
         assert!(app.w.pending_close.is_none());
         eventually("the shells end", || setup.held().is_empty());
+        drop(app);
+    }
+
+    #[test]
+    fn closing_the_last_tab_ends_its_held_shells() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        assert_eq!(held_ids(&app).len(), 2);
+        let tab = app.tab().id;
+        let _ = app.close_tabs_now(&[tab]);
+        assert!(app.w.pending_close.is_none(), "nothing asks");
+        // Patina ends without dropping its panes: the shells end all the same, as with any
+        // closed tab (they never come back at the next start).
+        eventually("the shells end", || setup.held().is_empty());
+        drop(app);
+    }
+
+    /// The service's policy in `a_policy_that_forbids_ends_kept_shells_at_the_next_start` (only
+    /// that test changes it).
+    static SERVICE_FORBIDS: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    fn service_policy() -> bool {
+        !SERVICE_FORBIDS.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_policy_that_forbids_ends_kept_shells_at_the_next_start() {
+        // The service reads the policy only when greeted here (never on its own tick).
+        let setup = Setup::with(persist_daemon::serve_for_test_with(
+            service_policy,
+            u32::MAX,
+        ));
+        let mut first = setup.app(true);
+        first.persist.answer = Some(Answer::Keep);
+        first.persist_release_all();
+        drop(first);
+        let shells = setup.link().list().unwrap();
+        assert_eq!(shells.len(), 1, "kept");
+        let pid = shells[0].pid;
+        // The administrator forbids kept shells; the next start may not show them, so they end.
+        SERVICE_FORBIDS.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut forbidden = policy::Policy::unrestricted();
+        forbidden.persistent_sessions = false;
+        policy::set_policy_for_test(forbidden);
+        let app = setup.app(true);
+        policy::set_policy_for_test(policy::Policy::unrestricted());
+        assert!(!app.persist.reattached);
+        assert!(held_ids(&app).is_empty());
+        // Watched without a connection of its own (that would tell the service too).
+        eventually("the service ends", || !setup.socket.exists());
+        eventually("the kept shell ends", || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+                stat.rsplit(')')
+                    .next()
+                    .is_some_and(|rest| rest.trim_start().starts_with('Z'))
+            })
+        });
         drop(app);
     }
 

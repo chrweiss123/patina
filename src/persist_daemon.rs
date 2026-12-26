@@ -11,9 +11,10 @@
 //! the live stream follows. Messages: `persist_proto.rs`; socket: `persist_sock.rs`.
 //!
 //! The service ends when no shell and no connection is left for a while, when its socket or the
-//! runtime folder goes away, when the login session it was started in closes, on SIGTERM,
-//! SIGHUP or SIGINT, and when the administrator's policy forbids it (read anew at every
-//! connection). Its shells end with it. Nothing is written to disk but its log (ids, counts and
+//! runtime folder goes away, when the user's login ends (the login session it was started in
+//! closes, or without a session id the user has no login left), on SIGTERM, SIGHUP or SIGINT,
+//! and when the administrator's policy forbids it (read anew at every connection and every few
+//! seconds). Its shells end with it. Nothing is written to disk but its log (ids, counts and
 //! error kinds; never commands, arguments, environment or output).
 
 use std::collections::{HashMap, VecDeque};
@@ -63,6 +64,13 @@ const KILL_GRACE: Duration = Duration::from_secs(5);
 const STOP_WAIT: Duration = Duration::from_secs(2);
 /// How long a blocking send to a pane may take (the last frames before an exit).
 const SEND_WAIT: Duration = Duration::from_secs(1);
+/// The policy is read again every this many ticks of the real service (5 s).
+const POLICY_TICKS: u32 = 5;
+/// The end of the login must be seen this many ticks in a row (logind rewrites its files).
+const LOGOUT_TICKS: u32 = 2;
+/// Most frames read from a pane connection that hung up while no input fits (its socket
+/// queue is bounded; this only guards the loop).
+const DRAIN_FRAMES: usize = 4096;
 
 /// Poller keys of a pump: the PTY and its child signal (as `tty::Pty::register` uses them),
 /// the pane connection and the wake-up socket.
@@ -79,8 +87,10 @@ pub struct Config {
     pub uid: u32,
     /// Whether the policy allows kept shells now (`policy::fresh_persistent_sessions_allowed`).
     pub policy: fn() -> bool,
-    /// The folder of logind's session files and the id of the session the service started in.
-    pub logind: Option<(PathBuf, String)>,
+    /// The policy is read again every this many ticks (and at every connection).
+    pub policy_ticks: u32,
+    /// What tells that the user's login ended (logind's files).
+    pub logind: Option<Login>,
     /// How often the end conditions are checked.
     pub tick: Duration,
     /// No shell and no connection this long: the service ends.
@@ -96,6 +106,7 @@ impl Config {
             dir,
             uid: crate::shellint::effective_uid(),
             policy: crate::policy::fresh_persistent_sessions_allowed,
+            policy_ticks: POLICY_TICKS,
             logind: None,
             tick: Duration::from_secs(1),
             idle_grace: Duration::from_secs(10),
@@ -122,10 +133,15 @@ fn run() -> i32 {
     // Descriptors inherited from the window (such as PTY masters of its local shells) would keep
     // those shells' terminals open as long as the service lives: close them all first.
     close_inherited_fds();
-    // SAFETY: plain system calls without pointers (setsid fails only for a group leader).
+    // Started from the AppImage file, the AppImage runtime has set its variables again for the
+    // service: its shells must not inherit them, nor the startup-notification ones (as for
+    // local shells, `session::clear_startup_env`). No other thread runs yet.
+    crate::session::clear_startup_env();
+    // SAFETY: plain system call without pointers (it fails only for a group leader).
+    // The umask stays the user's: the shells inherit it (the socket, the log and their
+    // folders get explicit modes).
     unsafe {
         libc::setsid();
-        libc::umask(0o077);
     }
     let _ = std::env::set_current_dir("/");
     let log_dir = crate::logging::state_dir().map(|dir| dir.join("sessions"));
@@ -147,7 +163,11 @@ fn run() -> i32 {
         }
     };
     let mut config = Config::new(dir);
-    config.logind = logind_session();
+    config.logind = login_watch(
+        Path::new("/run/systemd"),
+        std::env::var("XDG_SESSION_ID").ok(),
+        crate::shellint::effective_uid(),
+    );
     let handle = match serve(config) {
         Ok(handle) => handle,
         Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
@@ -213,12 +233,66 @@ fn close_inherited_fds() {
     }
 }
 
-/// logind's session of this process, if logind runs and the id looks valid.
-fn logind_session() -> Option<(PathBuf, String)> {
-    let dir = PathBuf::from("/run/systemd/sessions");
-    let id = std::env::var("XDG_SESSION_ID").ok()?;
-    let valid = !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric());
-    (valid && dir.is_dir()).then_some((dir, id))
+/// What tells the service that the user's login ended: logind's files, only ever read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Login {
+    /// The file of the login session the service was started in.
+    Session(PathBuf),
+    /// Without a session id (a launcher that does not pass `XDG_SESSION_ID` on, as the user
+    /// manager of a desktop): the user's file, and the folder of the session files it names.
+    User { file: PathBuf, sessions: PathBuf },
+}
+
+impl Login {
+    /// The login has ended (or its file is gone).
+    fn ended(&self) -> bool {
+        match self {
+            Self::Session(file) => session_closed(file),
+            Self::User { file, sessions } => user_logged_out(file, sessions),
+        }
+    }
+}
+
+/// A logind id: letters and digits, not too long (never a path).
+fn valid_login_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// What to watch under logind's folder `run` (`/run/systemd`; tests use their own): the session
+/// `session` (`XDG_SESSION_ID`), else the user `uid` while it is logged in. `None` without
+/// logind.
+fn login_watch(run: &Path, session: Option<String>, uid: u32) -> Option<Login> {
+    let sessions = run.join("sessions");
+    if !sessions.is_dir() {
+        return None;
+    }
+    if let Some(id) = session.filter(|id| valid_login_id(id)) {
+        return Some(Login::Session(sessions.join(id)));
+    }
+    let file = run.join("users").join(uid.to_string());
+    // Only a login that is there now is watched (else the service would end at once).
+    (!user_logged_out(&file, &sessions)).then_some(Login::User { file, sessions })
+}
+
+/// A small file of logind (no link followed, at most 4 KiB); `None` when it cannot be opened.
+fn read_login_file(file: &Path) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(file)
+        .ok()?;
+    let mut text = String::new();
+    // Unreadable text counts as empty.
+    let _ = file.take(4096).read_to_string(&mut text);
+    Some(text)
+}
+
+/// The value of `KEY=` in a logind file.
+fn login_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+        .map(str::trim)
 }
 
 /// A connection may be served: its peer is the one allowed user.
@@ -325,6 +399,8 @@ impl ShellEntry {
 
 enum PumpCmd {
     Attach(Conn, Winsize),
+    /// The shell is to end (asked on a control connection).
+    Kill,
     Shutdown,
 }
 
@@ -396,6 +472,8 @@ pub fn serve(config: Config) -> io::Result<Handle> {
 /// Waits until the service must end (see the module description).
 fn supervise(shared: &Shared, config: &Config, guard: &crate::instance::SocketGuard) {
     let mut idle_since: Option<Instant> = None;
+    let mut logout_seen = 0;
+    let mut ticks: u32 = 0;
     loop {
         {
             let stopping = shared.stopping.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -423,30 +501,49 @@ fn supervise(shared: &Shared, config: &Config, guard: &crate::instance::SocketGu
             log::info!("session service: the socket went away");
             return;
         }
-        if let Some((dir, id)) = &config.logind {
-            if session_closed(&dir.join(id)) {
-                log::info!("session service: the login session ended");
+        if let Some(login) = &config.logind {
+            logout_seen = if login.ended() { logout_seen + 1 } else { 0 };
+            if logout_seen >= LOGOUT_TICKS {
+                log::info!("session service: the login ended");
                 return;
             }
+        }
+        ticks = ticks.wrapping_add(1);
+        if ticks.is_multiple_of(config.policy_ticks.max(1)) && !(config.policy)() {
+            log::warn!("session service: the policy forbids kept shells now; ending them");
+            return;
         }
     }
 }
 
 /// logind's session file is gone or says the session is closing.
 fn session_closed(file: &Path) -> bool {
-    use std::os::unix::fs::OpenOptionsExt;
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(file)
-    else {
+    read_login_file(file).is_none_or(|text| login_value(&text, "STATE") == Some("closing"))
+}
+
+/// The user has no login left: logind's user file is gone or says so (lingering, closing,
+/// offline), or none of its sessions is a login of the user's own (a session of a `user*` class
+/// that is not closing; the user manager's own session and background sessions do not count).
+fn user_logged_out(file: &Path, sessions: &Path) -> bool {
+    let Some(text) = read_login_file(file) else {
         return true;
     };
-    let mut text = String::new();
-    if file.take(4096).read_to_string(&mut text).is_err() {
-        return false;
+    if matches!(
+        login_value(&text, "STATE"),
+        Some("closing" | "lingering" | "offline")
+    ) {
+        return true;
     }
-    text.lines().any(|line| line.trim() == "STATE=closing")
+    let ids = login_value(&text, "SESSIONS").unwrap_or_default();
+    !ids.split_whitespace()
+        .filter(|id| valid_login_id(id))
+        .take(64)
+        .any(|id| {
+            read_login_file(&sessions.join(id)).is_some_and(|session| {
+                login_value(&session, "CLASS").is_some_and(|class| class.starts_with("user"))
+                    && login_value(&session, "STATE") != Some("closing")
+            })
+        })
 }
 
 /// Ends every shell and connection and waits a little for the pumps.
@@ -625,6 +722,14 @@ fn control_loop(shared: &Arc<Shared>, conn: Conn, buf: &mut [u8]) {
                 log::info!("session service: asked to end");
                 shared.request_stop();
                 false
+            }
+            // A pane whose own connection is full or gone ends its shell this way; a shell
+            // that ended already is no error.
+            ToDaemon::KillShell { id } => {
+                if let Some(entry) = shared.registry().shells.get(&id) {
+                    entry.send(PumpCmd::Kill);
+                }
+                true
             }
             _ => false,
         };
@@ -1075,15 +1180,27 @@ impl Pump {
         }
     }
 
+    /// Ends the shell: SIGHUP now, SIGKILL after the grace time.
+    fn kill(&mut self) {
+        self.signal_group(libc::SIGHUP);
+        self.kill_at.get_or_insert(Instant::now() + KILL_GRACE);
+    }
+
     /// Takes what the pane sent.
     fn read_client(&mut self) {
         for _ in 0..64 {
-            if self.input.len() >= IN_LIMIT {
-                return;
-            }
             let Some(client) = &self.client else {
                 return;
             };
+            if self.input.len() >= IN_LIMIT {
+                // No room for more input. A connection that hung up is read to its end all
+                // the same (its last frames may say `Kill`): its hang-up would wake the loop
+                // again and again.
+                if client.sock.hung_up() {
+                    self.drain_hung_up();
+                }
+                return;
+            }
             let len = match client.sock.recv(&mut self.buf, false) {
                 Ok(0) => {
                     self.drop_client();
@@ -1103,10 +1220,7 @@ impl Pump {
             match proto::decode_to_daemon(&self.buf[..len]) {
                 Ok(ToDaemon::Input(data)) => self.input.extend(data),
                 Ok(ToDaemon::Resize(size)) => self.resize(size),
-                Ok(ToDaemon::Kill) => {
-                    self.signal_group(libc::SIGHUP);
-                    self.kill_at.get_or_insert(Instant::now() + KILL_GRACE);
-                }
+                Ok(ToDaemon::Kill) => self.kill(),
                 // Detach, anything else and malformed frames: the connection ends, the shell
                 // stays.
                 _ => {
@@ -1117,12 +1231,40 @@ impl Pump {
         }
     }
 
+    /// The frames left on a pane connection that hung up while no input fit: input that has no
+    /// room is dropped, a `Kill` still ends the shell; then the connection is let go.
+    fn drain_hung_up(&mut self) {
+        for _ in 0..DRAIN_FRAMES {
+            let Some(client) = &self.client else {
+                return;
+            };
+            match client.sock.recv(&mut self.buf, false) {
+                Ok(len) if len > 0 => {
+                    if matches!(
+                        proto::decode_to_daemon(&self.buf[..len]),
+                        Ok(ToDaemon::Kill)
+                    ) {
+                        self.kill();
+                    }
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::ConnectionReset
+                    ) => {}
+                _ => break,
+            }
+        }
+        self.drop_client();
+    }
+
     fn commands(&mut self) -> bool {
         let mut sink = [0u8; 64];
         while matches!((&self.wake).read(&mut sink), Ok(len) if len > 0) {}
         while let Ok(command) = self.commands.try_recv() {
             match command {
                 PumpCmd::Attach(conn, size) => self.attach(conn, size, true),
+                PumpCmd::Kill => self.kill(),
                 PumpCmd::Shutdown => return false,
             }
         }
@@ -1251,6 +1393,15 @@ impl Drop for Pump {
 /// policy of the calling thread); the socket path is the third value.
 #[cfg(test)]
 pub(crate) fn serve_for_test() -> (crate::test_dir::TempDir, Handle, PathBuf) {
+    serve_for_test_with(|| true, POLICY_TICKS)
+}
+
+/// [`serve_for_test`] with the policy `policy`, read again every `policy_ticks` ticks (50 ms).
+#[cfg(test)]
+pub(crate) fn serve_for_test_with(
+    policy: fn() -> bool,
+    policy_ticks: u32,
+) -> (crate::test_dir::TempDir, Handle, PathBuf) {
     use std::os::unix::fs::DirBuilderExt;
     let tmp = crate::test_dir::TempDir::new();
     let dir = tmp.0.join("patina");
@@ -1260,7 +1411,8 @@ pub(crate) fn serve_for_test() -> (crate::test_dir::TempDir, Handle, PathBuf) {
         .expect("the socket folder");
     let mut config = Config::new(dir.clone());
     config.tick = Duration::from_millis(50);
-    config.policy = || true;
+    config.policy = policy;
+    config.policy_ticks = policy_ticks;
     let handle = serve(config).expect("the session service");
     (tmp, handle, dir.join(SOCKET_NAME))
 }
@@ -1291,6 +1443,7 @@ mod tests {
             dir: dir.to_owned(),
             uid: crate::shellint::effective_uid(),
             policy: allowed,
+            policy_ticks: POLICY_TICKS,
             logind: None,
             tick: Duration::from_millis(50),
             idle_grace: Duration::from_secs(30),
@@ -1620,7 +1773,7 @@ mod tests {
         std::fs::create_dir(&sessions).unwrap();
         std::fs::write(sessions.join("7"), "UID=1000\nSTATE=active\n").unwrap();
         let mut cfg = config(&dir);
-        cfg.logind = Some((sessions.clone(), "7".to_owned()));
+        cfg.logind = Some(Login::Session(sessions.join("7")));
         let handle = serve(cfg).unwrap();
         let (_client, _, pid) = spawn(&dir, "exec sleep 600");
         assert!(!handle.wait(Duration::from_millis(200)));
@@ -1628,11 +1781,166 @@ mod tests {
         assert!(handle.wait(Duration::from_secs(5)));
         assert!(wait_until(Duration::from_secs(3), || !alive(pid)));
 
+        // Without a session id: the user's login. A login (class "user") keeps the service;
+        // the user manager's own session ("manager") alone does not.
+        let (tmp, dir) = runtime();
+        let run = tmp.0.join("systemd");
+        let sessions = run.join("sessions");
+        let users = run.join("users");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::create_dir_all(&users).unwrap();
+        std::fs::write(sessions.join("1"), "STATE=active\nCLASS=manager\n").unwrap();
+        std::fs::write(
+            sessions.join("3"),
+            "STATE=active\nCLASS=user\nTYPE=wayland\n",
+        )
+        .unwrap();
+        let user = users.join("1000");
+        std::fs::write(&user, "NAME=me\nSTATE=active\nSESSIONS=1 3\n").unwrap();
+        let login = login_watch(&run, None, 1000).expect("the user's login is watched");
+        assert_eq!(
+            login,
+            Login::User {
+                file: user.clone(),
+                sessions: sessions.clone()
+            }
+        );
+        let mut cfg = config(&dir);
+        cfg.logind = Some(login);
+        let handle = serve(cfg).unwrap();
+        let (_client, _, pid) = spawn(&dir, "exec sleep 600");
+        assert!(!handle.wait(Duration::from_millis(400)), "logged in");
+        // Logged out with lingering on: only the user manager's session is left.
+        std::fs::write(&user, "NAME=me\nSTATE=lingering\nSESSIONS=1\n").unwrap();
+        assert!(handle.wait(Duration::from_secs(5)), "the login ended");
+        assert!(wait_until(Duration::from_secs(3), || !alive(pid)));
+
         // The socket removed (the runtime folder is cleaned up): the same.
         let (_tmp, dir) = runtime();
         let handle = serve(config(&dir)).unwrap();
         std::fs::remove_file(dir.join(SOCKET_NAME)).unwrap();
         assert!(handle.wait(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn the_users_login_without_a_session_id() {
+        let tmp = TempDir::new();
+        let run = tmp.0.join("systemd");
+        // No logind: nothing to watch.
+        assert_eq!(login_watch(&run, None, 1000), None);
+        let sessions = run.join("sessions");
+        let users = run.join("users");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::create_dir_all(&users).unwrap();
+        // A session id wins.
+        assert_eq!(
+            login_watch(&run, Some("c2".to_owned()), 1000),
+            Some(Login::Session(sessions.join("c2")))
+        );
+        // A malformed one is never a path: the user is watched instead, but only while logged
+        // in (here no user file: else the service would end at once).
+        assert_eq!(login_watch(&run, Some("../x".to_owned()), 1000), None);
+        let user = users.join("1000");
+        std::fs::write(sessions.join("4"), "STATE=online\nCLASS=user\nTYPE=tty\n").unwrap();
+        std::fs::write(sessions.join("5"), "STATE=active\nCLASS=background\n").unwrap();
+        std::fs::write(sessions.join("6"), "STATE=closing\nCLASS=user\n").unwrap();
+        let out = |text: &str| {
+            std::fs::write(&user, text).unwrap();
+            user_logged_out(&user, &sessions)
+        };
+        assert!(!out("STATE=online\nSESSIONS=4\n"));
+        assert!(!out("STATE=active\nSESSIONS=5 4 1\n"));
+        assert!(out("STATE=lingering\nSESSIONS=4\n"));
+        assert!(out("STATE=closing\nSESSIONS=4\n"));
+        assert!(out("STATE=offline\n"));
+        assert!(out("STATE=active\nSESSIONS=\n"));
+        assert!(
+            out("STATE=active\nSESSIONS=5 6 404\n"),
+            "no login of the user's own"
+        );
+        assert!(out("STATE=active\nSESSIONS=../4\n"), "never a path");
+        std::fs::remove_file(&user).unwrap();
+        assert!(user_logged_out(&user, &sessions), "the file is gone");
+        // A link is never followed.
+        std::fs::write(tmp.0.join("elsewhere"), "STATE=active\nSESSIONS=4\n").unwrap();
+        std::os::unix::fs::symlink(tmp.0.join("elsewhere"), &user).unwrap();
+        assert!(user_logged_out(&user, &sessions));
+    }
+
+    /// The policy of `a_policy_that_forbids_later_ends_the_service_without_a_connection` (only
+    /// that test changes it).
+    static FORBID_LATER: AtomicBool = AtomicBool::new(false);
+
+    fn changing_later() -> bool {
+        !FORBID_LATER.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn a_policy_that_forbids_later_ends_the_service_without_a_connection() {
+        let (_tmp, dir) = runtime();
+        let mut cfg = config(&dir);
+        cfg.policy = changing_later;
+        let handle = serve(cfg).unwrap();
+        let (client, _, pid) = spawn(&dir, "exec sleep 600");
+        client.send(&ToDaemon::Detach);
+        drop(client);
+        assert!(!handle.wait(Duration::from_millis(400)));
+        // Forbidden while no window is connected (none may ever come): the service reads the
+        // policy again on its own and ends with its shells.
+        FORBID_LATER.store(true, Ordering::SeqCst);
+        assert!(handle.wait(Duration::from_secs(3)), "the service ended");
+        assert!(wait_until(Duration::from_secs(3), || !alive(pid)));
+    }
+
+    #[test]
+    fn a_full_pane_connection_that_hangs_up_is_let_go() {
+        let (_tmp, dir) = runtime();
+        let _handle = serve(config(&dir)).unwrap();
+        // A program that reads no input (a stalled ssh): what the pane sends piles up in the
+        // service until it takes no more.
+        let (mut client, id, pid) = spawn(&dir, "stty raw -echo; echo ready; exec sleep 600");
+        assert!(client.output_until("ready").contains("ready"));
+        let input = proto::encode_to_daemon(&ToDaemon::Input(vec![b'x'; MAX_PAYLOAD])).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut full_since: Option<Instant> = None;
+        loop {
+            match client.sock.send(&input, false) {
+                Ok(()) => full_since = None,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    let since = *full_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= Duration::from_millis(500) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("{err}"),
+            }
+            assert!(Instant::now() < until, "the connection never filled");
+        }
+        // Its `Kill` does not fit either; then the window's end closes the connection.
+        let kill = proto::encode_to_daemon(&ToDaemon::Kill).unwrap();
+        assert!(client.sock.send(&kill, false).is_err());
+        drop(client);
+        let mut control = Client::greeted(&dir, Role::Control);
+        assert!(
+            wait_until(Duration::from_secs(3), || {
+                control
+                    .list()
+                    .iter()
+                    .any(|shell| shell.id == id && !shell.attached)
+            }),
+            "the connection is let go (the pump does not spin on its hang-up)"
+        );
+        assert!(alive(pid), "its Kill was lost");
+        // A control connection can still end it.
+        control.send(&ToDaemon::KillShell { id });
+        assert!(wait_until(Duration::from_secs(3), || !alive(pid)));
+        assert!(wait_until(Duration::from_secs(3), || control
+            .list()
+            .is_empty()));
+        // An unknown or ended shell is no error: the connection stays.
+        control.send(&ToDaemon::KillShell { id });
+        assert!(control.list().is_empty());
     }
 
     #[test]

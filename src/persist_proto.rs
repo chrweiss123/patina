@@ -97,13 +97,27 @@ pub struct ShellInfo {
 /// Messages from the window to the service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToDaemon {
-    Hello { version: u16, role: Role },
+    Hello {
+        version: u16,
+        role: Role,
+    },
     List,
-    SetLayout { more: bool, chunk: Vec<u8> },
+    SetLayout {
+        more: bool,
+        chunk: Vec<u8>,
+    },
     GetLayout,
     Shutdown,
+    /// On a control connection: the shell `id` is to end (for a pane whose own connection is
+    /// full or gone).
+    KillShell {
+        id: u64,
+    },
     Spawn(SpawnRequest),
-    Attach { id: u64, size: Winsize },
+    Attach {
+        id: u64,
+        size: Winsize,
+    },
     Input(Vec<u8>),
     Resize(Winsize),
     Detach,
@@ -161,6 +175,7 @@ mod kind {
     pub const SET_LAYOUT: u8 = 0x11;
     pub const GET_LAYOUT: u8 = 0x12;
     pub const SHUTDOWN: u8 = 0x13;
+    pub const KILL_SHELL: u8 = 0x14;
     pub const SPAWN: u8 = 0x20;
     pub const ATTACH: u8 = 0x21;
     pub const INPUT: u8 = 0x30;
@@ -412,6 +427,11 @@ pub fn encode_to_daemon(msg: &ToDaemon) -> Result<Vec<u8>, ProtoError> {
         }
         ToDaemon::GetLayout => Out::new(kind::GET_LAYOUT, 0),
         ToDaemon::Shutdown => Out::new(kind::SHUTDOWN, 0),
+        ToDaemon::KillShell { id } => {
+            let mut out = Out::new(kind::KILL_SHELL, 0);
+            out.u64(*id);
+            out
+        }
         ToDaemon::Spawn(req) => {
             check_spawn(req)?;
             let mut out = Out::new(kind::SPAWN, 0);
@@ -487,6 +507,7 @@ pub fn decode_to_daemon(frame: &[u8]) -> Result<ToDaemon, ProtoError> {
         },
         kind::GET_LAYOUT => ToDaemon::GetLayout,
         kind::SHUTDOWN => ToDaemon::Shutdown,
+        kind::KILL_SHELL => ToDaemon::KillShell { id: input.u64()? },
         kind::SPAWN => {
             let program = if input.flag()? {
                 Some(input.str(MAX_PATH)?)
@@ -774,6 +795,7 @@ mod tests {
             },
             ToDaemon::GetLayout,
             ToDaemon::Shutdown,
+            ToDaemon::KillShell { id: u64::MAX },
             ToDaemon::Spawn(spawn()),
             ToDaemon::Spawn(SpawnRequest {
                 program: None,
