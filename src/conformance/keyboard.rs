@@ -168,8 +168,11 @@ struct Group {
     name: &'static str,
     /// What the probe sends before the keys (pushes and sets).
     setup: &'static str,
-    /// The flags the probe must see after the setup.
+    /// The flags the pane has after the setup.
     flags: u8,
+    /// The flags the probe is told after the setup (`CSI ? u`): the same, except after a set
+    /// (the core reports the last pushed flags, see the deviation `kitty-query-after-set`).
+    reported: u8,
     keys: Vec<KeyCase>,
 }
 
@@ -183,6 +186,7 @@ fn groups() -> Vec<Group> {
             name: "flags-0",
             setup: "",
             flags: 0,
+            reported: 0,
             keys: vec![
                 letter("a", "a", NONE, Press, "a"),
                 letter("a-release", "a", NONE, Release, ""),
@@ -196,6 +200,7 @@ fn groups() -> Vec<Group> {
             name: "flags-1",
             setup: "\x1b[>1u",
             flags: 1,
+            reported: 1,
             keys: vec![
                 letter("a", "a", NONE, Press, "a"),
                 letter("a-release", "a", NONE, Release, ""),
@@ -235,6 +240,7 @@ fn groups() -> Vec<Group> {
             name: "flags-8",
             setup: "\x1b[>8u",
             flags: 8,
+            reported: 8,
             keys: vec![
                 letter("a", "a", NONE, Press, "\x1b[97u"),
                 letter("ctrl-a", "a", ctrl, Press, "\x1b[97;5u"),
@@ -261,6 +267,7 @@ fn groups() -> Vec<Group> {
             name: "flags-31",
             setup: "\x1b[>31u",
             flags: 31,
+            reported: 31,
             keys: vec![
                 letter("a", "a", NONE, Press, "\x1b[97;;97u"),
                 letter("a-repeat", "a", NONE, Repeat, "\x1b[97;1:2;97u"),
@@ -309,6 +316,7 @@ fn groups() -> Vec<Group> {
             name: "set-8",
             setup: "\x1b[>1u\x1b[=8;1u",
             flags: 8,
+            reported: 1,
             keys: vec![
                 letter("a", "a", NONE, Press, "\x1b[97u"),
                 named(
@@ -497,11 +505,11 @@ fn run_group(
     let text = std::fs::read_to_string(&out).map_err(|error| format!("no result: {error}"))?;
     let result: serde_json::Value =
         serde_json::from_str(text.trim()).map_err(|error| format!("result: {error}"))?;
-    if flags_in(&field(&result, "setup")) != Some(group.flags) {
+    if flags_in(&field(&result, "setup")) != Some(group.reported) {
         return Err(format!(
             "the probe saw {:?} after the setup, expected flags {}",
             show(&field(&result, "setup")),
-            group.flags
+            group.reported
         ));
     }
     let got = field(&result, "keys");

@@ -156,6 +156,13 @@ window; the size reports (`CSI 14 t`, `CSI 18 t`) are answered.
 but the query `CSI ? u` still reports the last pushed ones. Programs push their
 flags (Neovim, Helix, fish do), so this rarely shows.
 
+<a id="emoji-monochrome-fallback"></a>
+**emoji-monochrome-fallback** (toolkit): the text engine looks for a missing
+character in DejaVu Sans before Noto Color Emoji. Where DejaVu Sans is
+installed (most distributions), the smileys it has (such as 😀, U+1F600) are
+drawn from it in the text colour; other emoji (🎉) come in colour from Noto
+Color Emoji. Both stay inside their two cells.
+
 <a id="kitty-stack-limit"></a>
 **kitty-stack-limit** (Patina): a program can push at most 256 keyboard modes
 per screen; a further push is undone, where the protocol would drop the oldest
