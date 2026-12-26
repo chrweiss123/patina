@@ -12,6 +12,13 @@ nothing is fetched from the network.
 
 ### Fixed
 
+- Input editor: the bracket or quote that pairs with the one at the cursor is marked in the accent colour only; before, the bold mark could spread over the rest of the word (`"ok`) and miss the closing quote.
+- Input editor: the note beside the field while it waits (password prompt, normal input) is no longer cut in half at the bottom of a one-line bar: it uses two tighter lines when they fit, otherwise one line, with the whole text in its tooltip.
+- Settings search: each hit shows the option on one line and where it is below it, so long options (German above all) no longer run into the page name.
+- Input editor: no frozen text cursor in the dimmed field while a program asks for a password or the field otherwise does not take the keys; the field's text keeps the same distance from its left edge as the terminal's text from the pane's edge; the Ctrl+R list no longer shows "Enter or Tab takes it, Esc closes." under "No matching suggestion.".
+- Evidence log export: one redacted place is "1 place" ("1 Stelle") in the export header, the status line below the preview and the "Copy block as evidence" message; the headings "What" and "Format" stand on one line.
+- Settings → Extras → Context menu: the "Pane menu" and "Command block menu" headings have room above them, and the notes under an entry line up with its label.
+- German: menu entries with "…" all have the space before it ("Hostliste öffnen …", "Snippets …", "Tab als Layout speichern …"); the settings search field says "Einstellungen suchen".
 - "What's new" after an update from one release candidate to the next shows the new candidate's entries (it showed nothing); an update from 0.13 shows those of every candidate, and the update from a candidate to 1.0.0 will show the release.
 
 ## [1.0.0-rc.1] - 2026-12-26
