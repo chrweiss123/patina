@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::keyboard::Modifiers;
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
@@ -857,8 +857,7 @@ mod tests {
     /// An app whose pane prints nothing (the test decides what is on the screen), with its
     /// recordings and temporary files below `dir`.
     fn quiet_app(dir: &std::path::Path) -> App {
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let mut app = App::with_shell(Some(shell)).0;
         app.recording_env = crate::recorder::Env {
             home: Some(dir.join("home")),

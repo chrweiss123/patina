@@ -91,6 +91,11 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
+#[allow(
+    dead_code,
+    reason = "the window side of persistent sessions uses the rest (next step)"
+)]
+mod persist_client;
 mod persist_daemon;
 #[allow(
     dead_code,
@@ -197,8 +202,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::session::Shell;
 use alacritty_terminal::event::{Event, WindowSize};
-use alacritty_terminal::tty::Shell;
 use alacritty_terminal::vte::ansi::Rgb;
 use iced::futures::channel::mpsc::{self, UnboundedSender};
 use iced::futures::StreamExt;

@@ -1,0 +1,629 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The window's side of the session service (`persist_daemon.rs`): the control connection
+//! ([`Link`]) and the "PTY" of a held pane ([`HeldPty`]), a pane connection that the terminal's
+//! event loop reads and writes like a PTY (wrapped by `tap::TapPty`).
+//!
+//! The service sends the shell's output as frames; [`HeldReader`] hands their bytes to the loop.
+//! Input goes back as frames from [`HeldWriter`]. When the shell ends, the service sends its exit
+//! status as the last frame; a lost connection counts as an end without a status. Either way
+//! the loop learns of it through a socket pair registered with the child-event key, as for a
+//! local PTY.
+
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::WindowSize;
+use alacritty_terminal::tty::ChildEvent;
+use polling::{Event as PollEvent, PollMode, Poller};
+
+use crate::persist_proto::{
+    self as proto, FromDaemon, Refusal, Role, ShellInfo, SpawnRequest, ToDaemon, Winsize,
+    MAX_FRAME, PROTOCOL,
+};
+use crate::persist_sock::SeqSocket;
+
+/// The poller keys of a held pane, the same as alacritty's for a PTY (`tty::PTY_READ_WRITE_TOKEN`
+/// and `tty::PTY_CHILD_EVENT_TOKEN`, which are not public; the exit-code test of `session.rs`
+/// fails if they change).
+const READ_KEY: usize = 0;
+const CHILD_KEY: usize = 1;
+
+/// How long a control request or a release may take.
+const REQUEST_WAIT: Duration = Duration::from_secs(1);
+/// How long starting a shell may take (the service forks it).
+const SPAWN_WAIT: Duration = Duration::from_secs(3);
+/// How long a freshly started service gets to listen.
+const START_WAIT: Duration = Duration::from_secs(2);
+
+/// The service's socket: `$XDG_RUNTIME_DIR/patina/sessions.sock` (`None` without a private
+/// runtime folder or with a path that is too long).
+pub fn socket_path() -> Option<PathBuf> {
+    let dir = crate::instance::socket_dir(std::env::var_os("XDG_RUNTIME_DIR")).ok()?;
+    let path = dir.join(crate::persist_daemon::SOCKET_NAME);
+    (path.as_os_str().len() <= crate::persist_sock::MAX_SOCKET_PATH).then_some(path)
+}
+
+/// Why the service could not be used.
+#[derive(Debug)]
+pub enum LinkError {
+    Io(io::Error),
+    Refused(Refusal),
+    /// The service speaks another protocol (another Patina version).
+    Version,
+    /// The service answered nonsense, or belongs to another user.
+    Protocol,
+}
+
+impl From<io::Error> for LinkError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl LinkError {
+    /// For the log: the kind, never a path or text.
+    pub fn kind(&self) -> String {
+        match self {
+            Self::Io(err) => format!("{:?}", err.kind()),
+            Self::Refused(why) => format!("refused: {why:?}"),
+            Self::Version => "another version".to_owned(),
+            Self::Protocol => "protocol".to_owned(),
+        }
+    }
+}
+
+impl From<LinkError> for io::Error {
+    fn from(err: LinkError) -> Self {
+        match err {
+            LinkError::Io(err) => err,
+            other => io::Error::other(other.kind()),
+        }
+    }
+}
+
+fn send(sock: &SeqSocket, msg: &ToDaemon) -> io::Result<()> {
+    let frame = proto::encode_to_daemon(msg)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "request too large"))?;
+    sock.send(&frame, true)
+}
+
+fn receive(sock: &SeqSocket, buf: &mut [u8]) -> Result<FromDaemon, LinkError> {
+    let len = sock.recv(buf, true)?;
+    if len == 0 {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+    }
+    proto::decode_from_daemon(&buf[..len]).map_err(|_| LinkError::Protocol)
+}
+
+/// A connection to the service, greeted: the service runs as this user and speaks our protocol.
+fn open(path: &Path, role: Role, wait: Duration) -> Result<(SeqSocket, u32), LinkError> {
+    let sock = SeqSocket::connect(path)?;
+    sock.set_timeouts(Some(wait), Some(wait))?;
+    if sock.peer_cred()?.uid != crate::shellint::effective_uid() {
+        return Err(LinkError::Protocol);
+    }
+    send(
+        &sock,
+        &ToDaemon::Hello {
+            version: PROTOCOL,
+            role,
+        },
+    )?;
+    let mut buf = [0u8; 64];
+    match receive(&sock, &mut buf)? {
+        FromDaemon::Welcome { version, pid } if version == PROTOCOL => Ok((sock, pid)),
+        FromDaemon::Welcome { .. } | FromDaemon::Refused(Refusal::Version) => {
+            Err(LinkError::Version)
+        }
+        FromDaemon::Refused(why) => Err(LinkError::Refused(why)),
+        _ => Err(LinkError::Protocol),
+    }
+}
+
+/// The window's control connection to the service.
+pub struct Link {
+    sock: Mutex<SeqSocket>,
+    path: PathBuf,
+}
+
+impl Link {
+    /// Connects to a running service (never starts one).
+    pub fn connect(path: &Path) -> Result<Link, LinkError> {
+        let (sock, _) = open(path, Role::Control, REQUEST_WAIT)?;
+        Ok(Link {
+            sock: Mutex::new(sock),
+            path: path.to_owned(),
+        })
+    }
+
+    /// Connects, and starts the service first if none runs.
+    pub fn connect_or_start(path: &Path) -> Result<Link, LinkError> {
+        match Self::connect(path) {
+            Err(LinkError::Io(err))
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) => {}
+            other => return other,
+        }
+        start_daemon()?;
+        let until = Instant::now() + START_WAIT;
+        loop {
+            match Self::connect(path) {
+                Err(LinkError::Io(_)) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn request<T>(
+        &self,
+        msg: &ToDaemon,
+        answer: impl FnOnce(&SeqSocket, FromDaemon, &mut [u8]) -> Result<T, LinkError>,
+    ) -> io::Result<T> {
+        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+        send(&sock, msg)?;
+        let mut buf = vec![0u8; MAX_FRAME];
+        let first = receive(&sock, &mut buf)?;
+        Ok(answer(&sock, first, &mut buf)?)
+    }
+
+    /// The kept shells.
+    pub fn list(&self) -> io::Result<Vec<ShellInfo>> {
+        self.request(&ToDaemon::List, |_, msg, _| match msg {
+            FromDaemon::Shells(shells) => Ok(shells),
+            _ => Err(LinkError::Protocol),
+        })
+    }
+
+    /// Keeps `json` as the layout (in the service's memory only).
+    pub fn set_layout(&self, json: &[u8]) -> io::Result<()> {
+        if json.len() > proto::MAX_LAYOUT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "layout too large",
+            ));
+        }
+        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+        for (more, chunk) in proto::layout_chunks(json) {
+            send(
+                &sock,
+                &ToDaemon::SetLayout {
+                    more,
+                    chunk: chunk.to_vec(),
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The layout kept last (`None`: none).
+    pub fn layout(&self) -> io::Result<Option<Vec<u8>>> {
+        self.request(&ToDaemon::GetLayout, |sock, mut msg, buf| {
+            let mut assembler = proto::LayoutAssembler::default();
+            loop {
+                let FromDaemon::Layout { more, chunk } = msg else {
+                    return Err(LinkError::Protocol);
+                };
+                if let Some(layout) = assembler
+                    .push(more, &chunk)
+                    .map_err(|_| LinkError::Protocol)?
+                {
+                    return Ok((!layout.is_empty()).then_some(layout));
+                }
+                msg = receive(sock, buf)?;
+            }
+        })
+    }
+
+    /// Ends the service and every kept shell.
+    pub fn shutdown(&self) -> io::Result<()> {
+        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+        send(&sock, &ToDaemon::Shutdown)
+    }
+
+    /// Starts a program in a new PTY of the service.
+    pub fn spawn(&self, req: &SpawnRequest) -> Result<HeldConn, LinkError> {
+        let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;
+        send(&sock, &ToDaemon::Spawn(req.clone()))?;
+        ready(sock, false)
+    }
+
+    /// Attaches to a kept shell; its kept output comes first.
+    pub fn attach(&self, id: u64, size: Winsize) -> Result<HeldConn, LinkError> {
+        let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;
+        send(&sock, &ToDaemon::Attach { id, size })?;
+        ready(sock, true)
+    }
+}
+
+fn ready(sock: SeqSocket, replay: bool) -> Result<HeldConn, LinkError> {
+    let mut buf = [0u8; 64];
+    let (len, fd) = sock.recv_with_fd(&mut buf, true)?;
+    if len == 0 {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+    }
+    match proto::decode_from_daemon(&buf[..len]) {
+        Ok(FromDaemon::Ready { id, pid }) => {
+            // From now on the event loop reads without waiting; releases wait a little.
+            sock.set_timeouts(None, Some(REQUEST_WAIT))?;
+            Ok(HeldConn {
+                id,
+                pid,
+                master: fd.map(std::fs::File::from),
+                sock,
+                replay,
+            })
+        }
+        Ok(FromDaemon::Refused(why)) => Err(LinkError::Refused(why)),
+        _ => Err(LinkError::Protocol),
+    }
+}
+
+/// Starts the service: this very program (the AppImage file when running as an AppImage, whose
+/// mount goes away with the window), in a session of its own, without input or output.
+fn start_daemon() -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let program =
+        crate::updater::running_appimage().unwrap_or_else(|| PathBuf::from("/proc/self/exe"));
+    let mut command = std::process::Command::new(program);
+    command
+        .arg(crate::persist_daemon::ARG)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: `setsid` is async-signal-safe and touches no memory of this process.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = command.spawn()?;
+    // The service runs on after the window; this only collects its exit status.
+    std::thread::Builder::new()
+        .name("sessions-reaper".to_owned())
+        .spawn(move || {
+            let _ = child.wait();
+        })?;
+    Ok(())
+}
+
+/// A pane connection with its shell running.
+pub struct HeldConn {
+    pub id: u64,
+    pub pid: u32,
+    /// A copy of the PTY's master side, only to read its modes (`Session::echo_hidden`).
+    pub master: Option<std::fs::File>,
+    sock: SeqSocket,
+    /// The kept output is replayed first (an attach).
+    pub replay: bool,
+}
+
+/// How a held shell is let go when the window ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    /// It keeps running in the service.
+    Detach,
+    /// It ends.
+    Kill,
+}
+
+/// Lets go of a held shell; only the first release (or drop of the pane) counts.
+pub struct HeldHandle {
+    id: u64,
+    sock: Arc<SeqSocket>,
+    done: Arc<AtomicBool>,
+}
+
+impl HeldHandle {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn release(&self, how: Release) {
+        if self.done.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let msg = match how {
+            Release::Detach => ToDaemon::Detach,
+            Release::Kill => ToDaemon::Kill,
+        };
+        let _ = send(&self.sock, &msg);
+    }
+}
+
+/// What the reader, the writer and the loop's child events share.
+struct HeldState {
+    /// How the shell ended (`Some(None)`: unknown, the connection was lost).
+    exit: Mutex<Option<Option<ExitStatus>>>,
+    /// One byte here makes the child-event key readable.
+    child_tx: UnixStream,
+    /// A release was sent, or the shell ended: dropping sends nothing more.
+    done: Arc<AtomicBool>,
+    /// The replay of kept output is being parsed (see `session::Listener`).
+    replaying: Arc<AtomicBool>,
+    replay_end_seen: AtomicBool,
+}
+
+impl HeldState {
+    fn ended(&self, status: Option<ExitStatus>) {
+        let mut exit = self.exit.lock().unwrap_or_else(|p| p.into_inner());
+        if exit.is_none() {
+            *exit = Some(status);
+            self.done.store(true, Ordering::Release);
+            let _ = (&self.child_tx).write(&[1]);
+        }
+    }
+
+    fn has_ended(&self) -> bool {
+        self.exit
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+    }
+}
+
+/// The "PTY" of a held pane for the terminal's event loop.
+pub struct HeldPty {
+    sock: Arc<SeqSocket>,
+    child_rx: UnixStream,
+    state: Arc<HeldState>,
+    reader: Option<HeldReader>,
+}
+
+impl HeldPty {
+    /// The pane connection as a PTY; `replaying` is set while the kept output is replayed.
+    pub fn new(conn: HeldConn, replaying: Arc<AtomicBool>) -> io::Result<(HeldPty, HeldHandle)> {
+        let (child_tx, child_rx) = UnixStream::pair()?;
+        child_tx.set_nonblocking(true)?;
+        child_rx.set_nonblocking(true)?;
+        replaying.store(conn.replay, Ordering::Release);
+        let done = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(HeldState {
+            exit: Mutex::new(None),
+            child_tx,
+            done: done.clone(),
+            replaying,
+            replay_end_seen: AtomicBool::new(false),
+        });
+        let sock = Arc::new(conn.sock);
+        let pty = HeldPty {
+            sock: sock.clone(),
+            child_rx,
+            state: state.clone(),
+            reader: Some(HeldReader {
+                sock: sock.clone(),
+                buf: vec![0u8; MAX_FRAME].into_boxed_slice(),
+                pending: 0..0,
+                full: 0,
+                state,
+            }),
+        };
+        let handle = HeldHandle {
+            id: conn.id,
+            sock,
+            done,
+        };
+        Ok((pty, handle))
+    }
+
+    /// The reader, once (`TapPty` keeps it in its `TapReader`).
+    pub fn take_reader(&mut self) -> Option<HeldReader> {
+        self.reader.take()
+    }
+
+    /// A writer for the pane's input.
+    pub fn writer(&self) -> HeldWriter {
+        HeldWriter {
+            sock: self.sock.clone(),
+            state: self.state.clone(),
+        }
+    }
+
+    /// The socket the loop polls for output.
+    pub fn read_fd(&self) -> BorrowedFd<'_> {
+        self.sock.as_fd()
+    }
+
+    /// # Safety
+    ///
+    /// The sources must outlive their registration (see `EventedReadWrite::register`).
+    pub unsafe fn register(
+        &mut self,
+        poll: &Arc<Poller>,
+        mut interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
+        interest.key = READ_KEY;
+        // SAFETY: the caller keeps the sources registered only while they live.
+        unsafe {
+            poll.add_with_mode(&*self.sock, interest, mode)?;
+            poll.add_with_mode(
+                &self.child_rx,
+                PollEvent::readable(CHILD_KEY),
+                PollMode::Level,
+            )
+        }
+    }
+
+    pub fn reregister(
+        &mut self,
+        poll: &Arc<Poller>,
+        mut interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
+        interest.key = READ_KEY;
+        poll.modify_with_mode(&*self.sock, interest, mode)
+    }
+
+    pub fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
+        let _ = poll.delete(&self.child_rx);
+        poll.delete(&*self.sock)
+    }
+
+    /// The shell's end, once it is known.
+    pub fn next_child_event(&mut self) -> Option<ChildEvent> {
+        let mut byte = [0u8; 1];
+        if !matches!((&self.child_rx).read(&mut byte), Ok(1)) {
+            return None;
+        }
+        let exit = *self.state.exit.lock().unwrap_or_else(|p| p.into_inner());
+        exit.map(ChildEvent::Exited)
+    }
+
+    /// Tells the service the new size.
+    pub fn resize(&mut self, size: WindowSize) {
+        if self.state.has_ended() {
+            return;
+        }
+        let size = Winsize {
+            cols: size.num_cols.max(1),
+            rows: size.num_lines.max(1),
+            cell_w: size.cell_width,
+            cell_h: size.cell_height,
+        };
+        let _ = send(&self.sock, &ToDaemon::Resize(size));
+    }
+}
+
+impl Drop for HeldPty {
+    fn drop(&mut self) {
+        // A pane that closes ends its shell, unless it was let go before.
+        if !self.state.done.swap(true, Ordering::AcqRel) {
+            let _ = send(&self.sock, &ToDaemon::Kill);
+        }
+    }
+}
+
+/// The shell's output for the event loop.
+pub struct HeldReader {
+    sock: Arc<SeqSocket>,
+    buf: Box<[u8]>,
+    /// Bytes of the last frame not handed out yet.
+    pending: std::ops::Range<usize>,
+    /// The largest buffer the loop offered: a buffer this large means it parsed everything.
+    full: usize,
+    state: Arc<HeldState>,
+}
+
+impl HeldReader {
+    fn lost(&self) -> io::Error {
+        self.state.ended(None);
+        // The loop goes on after EIO and then sees the child event.
+        io::Error::from_raw_os_error(libc::EIO)
+    }
+}
+
+impl Read for HeldReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        self.full = self.full.max(out.len());
+        if self.state.replay_end_seen.load(Ordering::Acquire)
+            && self.state.replaying.load(Ordering::Acquire)
+        {
+            if out.len() < self.full {
+                // The replay's last bytes are not parsed yet: nothing live before they are.
+                std::thread::yield_now();
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            self.state.replaying.store(false, Ordering::Release);
+        }
+        loop {
+            if !self.pending.is_empty() {
+                let len = self.pending.len().min(out.len());
+                let start = self.pending.start;
+                out[..len].copy_from_slice(&self.buf[start..start + len]);
+                self.pending.start += len;
+                return Ok(len);
+            }
+            if self.state.has_ended() {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let len = match self.sock.recv(&mut self.buf, false) {
+                Ok(0) => return Err(self.lost()),
+                Ok(len) => len,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Err(err),
+                // The service closed its end with input unread: the kernel reports that first,
+                // the frames before it (the last output, the exit) are still to be read.
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::ConnectionReset
+                    ) =>
+                {
+                    continue
+                }
+                Err(_) => return Err(self.lost()),
+            };
+            if proto::output_payload(&self.buf[..len]).is_some() {
+                self.pending = proto::HEADER..len;
+                continue;
+            }
+            match proto::decode_from_daemon(&self.buf[..len]) {
+                Ok(FromDaemon::ReplayEnd) => {
+                    self.state.replay_end_seen.store(true, Ordering::Release);
+                    // The pass ends here, so the replay is parsed before anything live is read.
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                Ok(FromDaemon::Exit { status }) => {
+                    self.state.ended(status.map(ExitStatus::from_raw));
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                // Taken by another window, or nonsense: the pane ends.
+                _ => return Err(self.lost()),
+            }
+        }
+    }
+}
+
+/// The pane's input for the event loop.
+pub struct HeldWriter {
+    sock: Arc<SeqSocket>,
+    state: Arc<HeldState>,
+}
+
+impl Write for HeldWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let chunk = &buf[..buf.len().min(proto::MAX_PAYLOAD)];
+        if self.state.has_ended() {
+            return Ok(chunk.len());
+        }
+        let frame = proto::encode_to_daemon(&ToDaemon::Input(chunk.to_vec()))
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        match self.sock.send(&frame, false) {
+            Ok(()) => Ok(chunk.len()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                Err(err)
+            }
+            Err(_) => {
+                // The connection is gone; the reader reports the end.
+                self.state.ended(None);
+                Ok(chunk.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

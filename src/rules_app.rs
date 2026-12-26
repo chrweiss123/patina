@@ -888,8 +888,7 @@ mod tests {
 
     /// An app whose panes run `sleep` (the terminal itself echoes what is typed).
     fn app() -> App {
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         app
@@ -1804,7 +1803,7 @@ mod tests {
 
     /// Host panes start `sh -c script` instead of ssh (no network in tests).
     fn open_host(app: &mut App, name: &str, script: &str) -> PaneId {
-        app.launch_program = Some(alacritty_terminal::tty::Shell::new(
+        app.launch_program = Some(crate::session::Shell::new(
             crate::test_env::sh(),
             vec!["-c".to_owned(), script.to_owned()],
         ));

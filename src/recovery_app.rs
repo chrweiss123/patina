@@ -550,7 +550,7 @@ mod tests {
 
     /// Host launches start `sh -c "read line"` instead of ssh.
     fn no_ssh(app: &mut App) {
-        app.launch_program = Some(alacritty_terminal::tty::Shell::new(
+        app.launch_program = Some(crate::session::Shell::new(
             crate::test_env::sh(),
             vec!["-c".to_owned(), "read line".to_owned()],
         ));

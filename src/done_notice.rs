@@ -504,7 +504,7 @@ mod tests {
     use crate::broadcast::Origin;
     use crate::i18n::{set_language, Lang};
     use crate::notify::tests::Recorder;
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
     use std::sync::Arc;
 
     fn settings() -> Notifications {

@@ -14,7 +14,7 @@
 //!   disturb each other.
 //! * [`app`] and [`key_press`] are the application and the key presses most tests use.
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::keyboard::key::{NativeCode, Physical};
 use iced::keyboard::{self, Key, Modifiers};
 

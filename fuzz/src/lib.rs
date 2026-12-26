@@ -85,8 +85,11 @@ mod patina {
     pub mod panedrag;
     pub mod panelayout;
     pub mod panename;
+    pub mod persist_client;
+    pub mod persist_daemon;
     pub mod persist_proto;
     pub mod persist_ring;
+    pub mod persist_sock;
     pub mod picker;
     pub mod plugin;
     pub mod policy;

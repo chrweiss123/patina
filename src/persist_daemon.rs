@@ -1046,6 +1046,9 @@ impl Pump {
                 Ok(len) => len,
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => return,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                // The window closed its end with output unread: the kernel reports that first,
+                // but the frames it sent before (such as `Kill`) are still to be read.
+                Err(err) if err.kind() == io::ErrorKind::ConnectionReset => continue,
                 Err(_) => {
                     self.drop_client();
                     return;
@@ -1192,6 +1195,24 @@ impl Drop for Pump {
         let _ = self.poller.delete(&self.wake);
         let _ = self.pty.deregister(&self.poller);
     }
+}
+
+/// Tests elsewhere: a service in this process on a fresh private socket folder (with the
+/// policy of the calling thread); the socket path is the third value.
+#[cfg(test)]
+pub(crate) fn serve_for_test() -> (crate::test_dir::TempDir, Handle, PathBuf) {
+    use std::os::unix::fs::DirBuilderExt;
+    let tmp = crate::test_dir::TempDir::new();
+    let dir = tmp.0.join("patina");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .expect("the socket folder");
+    let mut config = Config::new(dir.clone());
+    config.tick = Duration::from_millis(50);
+    config.policy = || true;
+    let handle = serve(config).expect("the session service");
+    (tmp, handle, dir.join(SOCKET_NAME))
 }
 
 #[cfg(test)]

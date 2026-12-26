@@ -4783,7 +4783,7 @@ mod tests {
     #[test]
     fn a_plugin_snippet_with_a_line_break_asks_first_also_with_the_input_editor() {
         // A pane whose output only the test writes, with the input editor on.
-        let program = alacritty_terminal::tty::Shell::new(
+        let program = crate::session::Shell::new(
             crate::test_env::sh(),
             vec!["-c".to_owned(), "trap '' INT; exec sleep 600".to_owned()],
         );

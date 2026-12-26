@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
@@ -2275,7 +2275,7 @@ esac
 
     use std::collections::BTreeSet;
 
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
 
     use crate::connection;
     use crate::netwatch::{Cause, NetState};
