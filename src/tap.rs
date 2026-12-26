@@ -36,11 +36,16 @@
 //! Inside a synchronized update the reader splits the update around an image instead of
 //! dropping it: after the command it hands out an end of the update (`CSI ? 2026 l`, so the
 //! core applies what it held back), places the image, and then begins the update again
-//! (`CSI ? 2026 h`) before the rest. These two sequences are the only bytes the reader ever
-//! adds; they are not part of a recording. A Sixel image ended by a bare ESC (the start of the
+//! (`CSI ? 2026 h`) before the rest. A Sixel image ended by a bare ESC (the start of the
 //! next escape sequence, not `ESC \`) is not split: the added sequences would come between that
 //! ESC and the rest of its sequence. Such an image is stored, not shown, like one that could not
 //! be split.
+//!
+//! The reader also keeps the core's keyboard-mode stacks (kitty keyboard protocol) within a
+//! limit (see `kbd_guard.rs`): a push past it ends the bytes handed out, and the next read
+//! begins with a pop of one mode (`CSI < u`), which undoes it. These three sequences (the end
+//! and begin of an update, the pop) are the only bytes the reader ever adds; they are not part
+//! of a recording.
 //!
 //! While a pane's output is recorded (see `recorder.rs`), every chunk handed out is also
 //! copied to the recorder's slot, and every mark recorded goes there too, right after the
@@ -63,6 +68,7 @@ use polling::{Event as PollEvent, PollMode, Poller};
 
 use crate::blocks;
 use crate::graphics;
+use crate::kbd_guard::{self, KeyboardStackGuard};
 use crate::osc133::{Found, Mark, Scanner};
 use crate::recorder;
 use crate::session::Listener;
@@ -163,6 +169,10 @@ pub struct TapReader<R, S> {
     drained: bool,
     /// The bytes of the read being scanned that are left out (see `Scanner::dropped`).
     dropped: Vec<std::ops::Range<usize>>,
+    /// Follows the core's keyboard-mode stacks in the bytes handed out (see `kbd_guard.rs`).
+    keyboard: KeyboardStackGuard,
+    /// The bytes handed out last ended with a push over the limit: the pop comes next.
+    pop_pending: bool,
 }
 
 impl<R: Read, S: Sink> TapReader<R, S> {
@@ -184,6 +194,8 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             sync_deadline: None,
             drained: false,
             dropped: Vec::new(),
+            keyboard: KeyboardStackGuard::new(),
+            pop_pending: false,
         }
     }
 
@@ -211,11 +223,31 @@ impl<R: Read, S: Sink> TapReader<R, S> {
         self.exited = true;
     }
 
+    /// Scans `bytes` for the next cut: a mark to record or image command to carry out (see
+    /// `next_mark`), or a push past the keyboard-mode limit (then `pop_pending` is set); where
+    /// to cut (just after it), with the mark or image, or the whole length and `None`.
+    fn next_cut(&mut self, bytes: &[u8]) -> (usize, Option<(Found, bool)>) {
+        // The guard looks first, on a copy: the bytes handed out end with a push over the
+        // limit at the latest. The guard itself goes exactly as far as they do.
+        let mut probe = self.keyboard.clone();
+        let over = probe.scan(bytes);
+        let limit = over.unwrap_or(bytes.len());
+        let (len, found) = self.next_mark(&bytes[..limit]);
+        if len == limit {
+            self.keyboard = probe;
+            self.pop_pending = over.is_some();
+        } else {
+            // A mark or an image comes first; the push (if any) is read again later.
+            let _ = self.keyboard.scan(&bytes[..len]);
+        }
+        (len, found)
+    }
+
     /// Scans `bytes` for the next mark to record or image command to carry out: where to
     /// cut (just after it) and what it is, with whether it lies inside a synchronized update;
     /// or the whole length and `None`. A mark inside an update is passed over (see the
     /// module description).
-    fn next_cut(&mut self, bytes: &[u8]) -> (usize, Option<(Found, bool)>) {
+    fn next_mark(&mut self, bytes: &[u8]) -> (usize, Option<(Found, bool)>) {
         let now = Instant::now();
         // The core ended an update without its end sequence: the PTY ran dry after the timeout.
         if self.drained && self.sync_deadline.is_some_and(|deadline| now >= deadline) {
@@ -377,6 +409,16 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             }
         }
 
+        if self.pop_pending {
+            // Before anything else: undo the push over the keyboard-mode limit.
+            if buf.len() < kbd_guard::POP.len() {
+                // The loop parses what it has and comes back with room.
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            buf[..kbd_guard::POP.len()].copy_from_slice(kbd_guard::POP);
+            self.pop_pending = false;
+            return Ok((kbd_guard::POP.len(), true));
+        }
         self.hand_out(buf)
     }
 
@@ -439,7 +481,7 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             let kept = leave_out(buf, len, &mut self.dropped);
             // All of it was the rest of an overlong OSC string: an empty read would end the
             // pass (and after the exit, the last one), so read on, up to `MAX_DROPPED_READ`.
-            if kept == 0 && len > 0 && found.is_none() {
+            if kept == 0 && len > 0 && found.is_none() && !self.pop_pending {
                 left_out += len;
                 continue;
             }
@@ -1853,5 +1895,128 @@ mod tests {
         );
         assert_eq!(recording.stop(), None);
         assert_eq!(buffer.records(), ["| xy"]);
+    }
+
+    use crate::search::tests::{Quiet, Size};
+    use alacritty_terminal::term::{Config, TermMode};
+    use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+    /// The `n`th push of a keyboard mode in [`kitty_pushes`] (flags 1 to 31 in turn).
+    fn kitty_push(n: usize) -> Vec<u8> {
+        format!("\x1b[>{}u", n % 31 + 1).into_bytes()
+    }
+
+    /// `count` pushes of keyboard modes, with changing flags.
+    fn kitty_pushes(count: usize) -> Vec<u8> {
+        (0..count).flat_map(kitty_push).collect()
+    }
+
+    /// A terminal core with the kitty keyboard protocol on.
+    fn kitty_term() -> Term<Quiet> {
+        let config = Config {
+            kitty_keyboard: true,
+            ..Config::default()
+        };
+        Term::new(config, &Size::new(5, 20), Quiet)
+    }
+
+    #[test]
+    fn the_core_alone_panics_on_too_many_keyboard_modes() {
+        // Why the guard exists (alacritty_terminal 0.26 trims the title stack instead). If this
+        // fails, the core was fixed: the guard may go, the tests below stay.
+        let result = std::panic::catch_unwind(|| {
+            let mut term = kitty_term();
+            let mut parser: Processor<StdSyncHandler> = Processor::new();
+            parser.advance(&mut term, &kitty_pushes(4097));
+        });
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn pushes_past_the_keyboard_mode_limit_are_undone_before_the_core_sees_them() {
+        let count = 5000;
+        let limit = usize::from(kbd_guard::MAX_DEPTH);
+        let stream = kitty_pushes(count);
+        // Every push past the limit is followed by one pop, nothing else changes.
+        let mut expected = Vec::new();
+        for n in 0..count {
+            expected.extend_from_slice(&kitty_push(n));
+            if n >= limit {
+                expected.extend_from_slice(kbd_guard::POP);
+            }
+        }
+        for (chunk, busy) in [(stream.len(), 0), (64, 2), (7, 1), (1, 0)] {
+            let pieces: Vec<&[u8]> = stream.chunks(chunk).collect();
+            let world = run(&pieces, busy);
+            assert!(world.parsed == expected, "chunk {chunk} busy {busy}");
+            // The core takes it without a panic, and the newest mode within the limit is active.
+            let mut term = kitty_term();
+            let mut parser: Processor<StdSyncHandler> = Processor::new();
+            parser.advance(&mut term, &world.parsed);
+            let flags = (limit - 1) % 31 + 1;
+            assert_eq!(flags, 8);
+            assert_eq!(
+                *term.mode() & TermMode::KITTY_KEYBOARD_PROTOCOL,
+                TermMode::REPORT_ALL_KEYS_AS_ESC
+            );
+        }
+    }
+
+    #[test]
+    fn the_recorder_never_gets_the_added_pops() {
+        let stream = kitty_pushes(300);
+        let world = Rc::new(RefCell::new(World::default()));
+        let slot = recorder::Slot::new(|| {});
+        slot.capture.arm(1, 1 << 16, std::time::Instant::now());
+        let mut reader = TapReader::new(
+            Pipe(stream.chunks(10).map(<[u8]>::to_vec).collect()),
+            TestSink(world.clone()),
+        )
+        .with_recorder(slot.clone());
+        for _ in 0..100 {
+            pass(&mut reader, &world, 1);
+        }
+        let excess = 300 - usize::from(kbd_guard::MAX_DEPTH);
+        assert_eq!(
+            world.borrow().parsed.len(),
+            stream.len() + excess * kbd_guard::POP.len()
+        );
+        assert_eq!(slot.capture.take(1).unwrap().bytes, stream);
+    }
+
+    #[test]
+    fn a_mark_right_after_a_push_past_the_limit_is_recorded_after_the_pop() {
+        let mut stream = kitty_pushes(usize::from(kbd_guard::MAX_DEPTH) + 1);
+        let before = stream.len();
+        stream.extend_from_slice(b"\x1b]133;A\x07$ ");
+        for busy in [0, 3] {
+            let world = run(&[&stream], busy);
+            let mut expected = stream[..before].to_vec();
+            expected.extend_from_slice(kbd_guard::POP);
+            expected.extend_from_slice(&stream[before..]);
+            assert_eq!(world.parsed, expected, "busy {busy}");
+            assert_eq!(
+                world.marks,
+                [(Mark::PromptStart, before + kbd_guard::POP.len() + 8)],
+                "busy {busy}"
+            );
+        }
+    }
+
+    #[test]
+    fn streams_within_the_keyboard_mode_limit_are_unchanged() {
+        // Push and pop in turn, also across the screens and a reset: never past the limit.
+        let mut stream = Vec::new();
+        for _ in 0..50 {
+            stream.extend_from_slice(&kitty_pushes(200));
+            stream.extend_from_slice(b"\x1b[?1049h");
+            stream.extend_from_slice(&kitty_pushes(200));
+            stream.extend_from_slice(b"\x1b[<200u\x1b[?1049l\x1b[<100u\x1b[<100u");
+        }
+        stream.extend_from_slice(&kitty_pushes(250));
+        stream.extend_from_slice(b"\x1bc");
+        stream.extend_from_slice(&kitty_pushes(250));
+        let world = run(&[&stream], 1);
+        assert!(world.parsed == stream);
     }
 }

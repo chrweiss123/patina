@@ -57,6 +57,7 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod kbd_guard;
 mod keyhelp;
 mod keymap;
 mod keyring;
