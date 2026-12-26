@@ -51,6 +51,8 @@ pub enum Kind {
     Layout,
     /// Start or stop an SSH tunnel, or open their list.
     Tunnel,
+    /// Connect with tmux, reconnect, detach, open a tmux window (see `tmux_app.rs`).
+    Tmux,
     Tab,
     /// Open a closed tab or pane again (the last ten, newest first).
     Reopen,
@@ -70,7 +72,7 @@ impl Kind {
     /// The small tag at the end of a row; actions need none.
     pub fn tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme | Kind::Tmux => None,
             Kind::Broadcast => Some(tr("Broadcast")),
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Plugin => Some(tr("Plugin")),
@@ -88,7 +90,7 @@ impl Kind {
     /// The tag's English text (the other language is searched too).
     fn english_tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme | Kind::Tmux => None,
             Kind::Broadcast => Some("Broadcast"),
             Kind::Snippet => Some("Snippet"),
             Kind::Plugin => Some("Plugin"),
@@ -139,6 +141,14 @@ pub enum Command {
     TunnelStart(String),
     /// Stop the SSH tunnel of this name.
     TunnelStop(String),
+    /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
+    TmuxConnect,
+    /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
+    TmuxReconnect,
+    /// Open a new tmux window (it comes as a tab).
+    TmuxNewWindow,
+    /// Detach from the tmux of the visible tab (the session keeps running on the host).
+    TmuxDetach,
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
     /// The card "Evidence logs" (list, search, export).
@@ -306,6 +316,18 @@ pub struct TunnelInfo {
     pub allowed: bool,
 }
 
+/// What the tmux entries are built from (`None` in the snapshot: the policy forbids them).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TmuxInfo {
+    /// "Connect with tmux" is offered, with this host as the hint.
+    pub connect: Option<String>,
+    /// "Reconnect tmux" is offered.
+    pub reconnect: bool,
+    /// The visible tab is a tmux tab of an attached connection ("New tmux window",
+    /// "Detach from tmux").
+    pub attached_tab: bool,
+}
+
 /// A saved host list as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListInfo {
@@ -371,6 +393,8 @@ pub struct Snapshot<'a> {
     pub broadcast_history: Vec<HistoryInfo>,
     /// The SSH tunnels (none while the policy allows none).
     pub tunnels: Vec<TunnelInfo>,
+    /// The tmux entries (`None` while the policy forbids the tmux integration).
+    pub tmux: Option<TmuxInfo>,
     /// The focused pane's input editor has an input history for its host: how the host is
     /// named ("This computer" for local panes).
     pub editor_history: Option<String>,
@@ -540,6 +564,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
     tunnels(snapshot, &mut entries);
+    tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
@@ -1178,6 +1203,52 @@ fn tunnels(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
+/// "Connect with tmux" (with the host as the hint), "Reconnect tmux", and in the tab of an
+/// attached tmux connection "New tmux window" and "Detach from tmux".
+fn tmux(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(info) = &snapshot.tmux else {
+        return;
+    };
+    if let Some(host) = &info.connect {
+        out.push(bilingual_entry(
+            "tmux:connect".to_owned(),
+            Kind::Tmux,
+            "Connect with tmux",
+            None,
+            Some(plain(host)).filter(|hint| !hint.is_empty()),
+            Command::TmuxConnect,
+        ));
+    }
+    if info.reconnect {
+        out.push(bilingual_entry(
+            "tmux:reconnect".to_owned(),
+            Kind::Tmux,
+            "Reconnect tmux",
+            None,
+            None,
+            Command::TmuxReconnect,
+        ));
+    }
+    if info.attached_tab {
+        out.push(bilingual_entry(
+            "tmux:new_window".to_owned(),
+            Kind::Tmux,
+            "New tmux window",
+            None,
+            None,
+            Command::TmuxNewWindow,
+        ));
+        out.push(bilingual_entry(
+            "tmux:detach".to_owned(),
+            Kind::Tmux,
+            "Detach from tmux",
+            None,
+            None,
+            Command::TmuxDetach,
+        ));
+    }
+}
+
 fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for tab in snapshot.tabs.iter().take(MAX_TABS) {
         let mut hint = tab
@@ -1538,6 +1609,7 @@ mod tests {
             saved_selections: Vec::new(),
             broadcast_history: Vec::new(),
             tunnels: Vec::new(),
+            tmux: None,
             editor_history: None,
             shared_connection: None,
         }
@@ -2723,6 +2795,56 @@ mod tests {
             "Command block: copy command and output",
             "Exclude this pane from broadcast",
             "Include this pane in broadcast",
+        ] {
+            assert_ne!(tr_in(i18n::Lang::De, text), text);
+        }
+    }
+
+    #[test]
+    fn tmux_entries_follow_the_focused_pane_and_tab() {
+        let keymap = Keymap::default();
+        let ids = |snapshot: &Snapshot<'_>| -> Vec<String> {
+            build(snapshot)
+                .into_iter()
+                .filter(|entry| entry.kind == Kind::Tmux)
+                .map(|entry| entry.id)
+                .collect()
+        };
+        // Forbidden by the policy (or nothing to offer): no entry.
+        assert!(ids(&snapshot(&keymap)).is_empty());
+        let mut state = snapshot(&keymap);
+        state.tmux = Some(TmuxInfo::default());
+        assert!(ids(&state).is_empty());
+        state.tmux = Some(TmuxInfo {
+            connect: Some("admin@web01".to_owned()),
+            ..TmuxInfo::default()
+        });
+        assert_eq!(ids(&state), ["tmux:connect"]);
+        let connect = build(&state)
+            .into_iter()
+            .find(|entry| entry.command == Command::TmuxConnect)
+            .expect("offered");
+        assert_eq!(connect.title, "Connect with tmux");
+        assert_eq!(connect.hint.as_deref(), Some("admin@web01"));
+        assert_eq!(connect.shortcut, None);
+        assert_eq!(connect.kind.tag(), None);
+        state.tmux = Some(TmuxInfo {
+            connect: None,
+            reconnect: true,
+            attached_tab: false,
+        });
+        assert_eq!(ids(&state), ["tmux:reconnect"]);
+        state.tmux = Some(TmuxInfo {
+            connect: None,
+            reconnect: false,
+            attached_tab: true,
+        });
+        assert_eq!(ids(&state), ["tmux:new_window", "tmux:detach"]);
+        for text in [
+            "Connect with tmux",
+            "Reconnect tmux",
+            "New tmux window",
+            "Detach from tmux",
         ] {
             assert_ne!(tr_in(i18n::Lang::De, text), text);
         }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,7 @@ use iced::futures::channel::mpsc::UnboundedSender;
 use crate::blocks::{self, BlockId, FinishedBlock};
 use crate::graphics;
 use crate::recorder;
-use crate::tap::{LoopEnd, TapPty};
+use crate::tap::{LoopEnd, PtyBackend, TapPty, VirtualEnd};
 
 /// Identifier of a pane; routes events to the right session.
 pub type PaneId = u64;
@@ -341,6 +342,18 @@ pub struct Session {
     sent: Mutex<Vec<u8>>,
 }
 
+/// The far side of a session without a process (a tmux pane, see `tmux_link.rs`): what is
+/// written to `peer` is the program's output, and what the session's input writes can be read
+/// from `peer`. Closing `end` (or writing a byte to it) ends the session's event loop.
+pub struct VirtualPort {
+    pub peer: UnixStream,
+    pub end: UnixStream,
+}
+
+/// `Io::child_pid` of a session without a local process (`Session::virtual_pane`): `/proc`
+/// has nothing under it and `signal_group` refuses it, so every process lookup finds nothing.
+const NO_PROCESS: u32 = 0;
+
 /// The process side of a session.
 struct Io {
     notifier: Notifier,
@@ -431,7 +444,7 @@ impl Session {
         let wake = listener.clone();
         let end = LoopEnd::new(loop_ended.clone(), move || wake.send_event(Event::Wakeup));
         let tap = TapPty::new(
-            pty,
+            PtyBackend::Local(pty),
             term.clone(),
             blocks.clone(),
             images.clone(),
@@ -496,6 +509,72 @@ impl Session {
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         }
+    }
+
+    /// A terminal whose "PTY" is one end of a socket pair, without any process: a tmux pane
+    /// (see `tmux_link.rs`). Output, blocks, recordings and images work as for a PTY; the
+    /// size is only the terminal's (the far side decides it), and the terminal's answers to
+    /// queries are dropped (tmux answers the program itself; a second answer would land in
+    /// its input). No PTY device, no termios; the sockets are close-on-exec.
+    pub fn virtual_pane(
+        id: PaneId,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
+    ) -> io::Result<(Self, VirtualPort)> {
+        let scrollback_lines = options.scrollback_lines;
+        let (term, listener, wakeup_pending, exit, images, signals) =
+            new_term(id, size, tx, options);
+        let (ours, peer) = UnixStream::pair()?;
+        let (our_end, end) = UnixStream::pair()?;
+        images.set_cell(cell.0, cell.1);
+        let blocks = blocks::shared();
+        blocks::lock(&blocks).set_scrollback(scrollback_lines);
+        let wake = listener.clone();
+        let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
+        let loop_ended = Arc::new(AtomicBool::new(false));
+        let wake = listener.clone();
+        let loop_end = LoopEnd::new(loop_ended.clone(), move || wake.send_event(Event::Wakeup));
+        let tap = TapPty::new(
+            PtyBackend::Virtual(VirtualEnd::new(ours, our_end)?),
+            term.clone(),
+            blocks.clone(),
+            images.clone(),
+            listener.clone(),
+            recorder_slot.clone(),
+            loop_end,
+        )?;
+        let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
+        let notifier = Notifier(event_loop.channel());
+        drop(event_loop.spawn());
+        let session = Self {
+            term,
+            io: Some(Io {
+                notifier,
+                child_pid: NO_PROCESS,
+                master: Mutex::new(None),
+            }),
+            wakeup_pending,
+            window_size: window_size(size, cell),
+            exit,
+            blocks,
+            images,
+            signals,
+            recorder_slot,
+            recording: None,
+            loop_ended: Some(loop_ended),
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
+        };
+        Ok((session, VirtualPort { peer, end }))
+    }
+
+    /// Whether this is a session without a process (`virtual_pane`).
+    pub fn is_virtual(&self) -> bool {
+        self.io
+            .as_ref()
+            .is_some_and(|io| io.child_pid == NO_PROCESS)
     }
 
     /// Tests: the bytes given to `write` since the last call.
@@ -868,6 +947,12 @@ impl Session {
     /// counted it already (see [`MAX_BACKLOG`]).
     pub fn write_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         if let Some(io) = &self.io {
+            if io.child_pid == NO_PROCESS {
+                // tmux answers its programs itself (see `virtual_pane`).
+                let bytes: std::borrow::Cow<'static, [u8]> = bytes.into();
+                self.signals.release(bytes.len());
+                return;
+            }
             io.notifier.notify(bytes);
         }
     }
@@ -876,7 +961,9 @@ impl Session {
     /// `QUESTION_RESERVE` bytes for the question, which the answer's own length replaces.
     pub fn write_question_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         self.signals.release(QUESTION_RESERVE);
-        self.write(bytes);
+        if !self.is_virtual() {
+            self.write(bytes);
+        }
     }
 
     /// The latest title change a program made since the last call (`Some(None)`: reset), if
@@ -1603,6 +1690,96 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    /// A tmux-style session: a terminal on a socket pair, without a process.
+    fn virtual_session() -> (
+        Session,
+        VirtualPort,
+        iced::futures::channel::mpsc::UnboundedReceiver<(PaneId, Event)>,
+    ) {
+        let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+        let (session, port) = Session::virtual_pane(
+            7,
+            GridSize {
+                columns: 40,
+                lines: 10,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .expect("socket pair");
+        port.peer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        (session, port, rx)
+    }
+
+    #[test]
+    fn a_virtual_pane_shows_what_is_written_and_sends_what_is_typed() {
+        use std::io::{Read, Write};
+        let (session, port, _rx) = virtual_session();
+        assert!(session.is_virtual() && session.has_process());
+        (&port.peer)
+            .write_all(b"hello \x1b[1mtmux\x1b[0m\r\n")
+            .unwrap();
+        assert!(wait_for(&session, "hello tmux"));
+        session.write(b"ls\r".as_slice());
+        let mut typed = [0u8; 3];
+        (&port.peer).read_exact(&mut typed).unwrap();
+        assert_eq!(&typed, b"ls\r");
+        // No process: nothing to signal, no folder, no job, no echo modes.
+        assert!(!session.signal_group(libc::SIGTERM));
+        assert_eq!(session.working_directory(), None);
+        assert_eq!(session.foreground_command(), None);
+        assert_eq!(session.foreground_job(), None);
+        assert!(!session.echo_hidden());
+    }
+
+    #[test]
+    fn a_virtual_pane_never_answers_queries_itself() {
+        use std::io::{Read, Write};
+        let (session, port, mut rx) = virtual_session();
+        (&port.peer).write_all(b"\x1b[c").unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut answer = None;
+        while answer.is_none() && Instant::now() < end {
+            while let Ok((_, event)) = rx.try_recv() {
+                if let Event::PtyWrite(text) = event {
+                    answer = Some(text);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let answer = answer.expect("the terminal core answers DA1");
+        // The GUI hands answers to the session as for every pane; nothing reaches the socket.
+        session.write_answer(answer.into_bytes());
+        session.write_question_answer(b"\x1b]11;rgb:0000/0000/0000\x1b\\".as_slice());
+        session.write(b"x".as_slice());
+        let mut first = [0u8; 1];
+        (&port.peer).read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"x");
+    }
+
+    #[test]
+    fn closing_the_end_ends_a_virtual_pane_and_dropping_it_closes_the_socket() {
+        use std::io::Read;
+        let (session, port, mut rx) = virtual_session();
+        drop(port.end);
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut exited = false;
+        while !exited && Instant::now() < end {
+            while let Ok((_, event)) = rx.try_recv() {
+                exited |= matches!(event, Event::Exit);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(exited, "the loop reports the end");
+        assert_eq!(session.exit(), Some(None));
+        drop(session);
+        let mut byte = [0u8; 1];
+        assert_eq!((&port.peer).read(&mut byte).unwrap(), 0);
     }
 
     /// A session without a process, 80 columns by `lines` rows, after `count` commands ("c0", "c1", ...)

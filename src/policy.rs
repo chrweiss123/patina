@@ -212,6 +212,9 @@ pub struct Policy {
     // Shared ssh connections
     /// `[ssh] connection_sharing`: Patina may add its ControlMaster options to host panes.
     pub connection_sharing: bool,
+    // tmux integration
+    /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
+    pub tmux: bool,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -257,12 +260,14 @@ impl Policy {
             editor_history: HistoryMode::File,
             recording: true,
             connection_sharing: true,
+            tmux: true,
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs, no shared ssh connections.
+    /// tunnels, no input history, no evidence logs, no shared ssh connections, no tmux
+    /// integration.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -276,6 +281,7 @@ impl Policy {
             editor_history: HistoryMode::Off,
             recording: false,
             connection_sharing: false,
+            tmux: false,
         }
     }
 
@@ -333,6 +339,11 @@ impl Policy {
     /// connection_sharing`). What ssh does with an ssh configuration file is not Patina's.
     pub fn connection_sharing_allowed(&self) -> bool {
         self.connection_sharing
+    }
+
+    /// "Connect with tmux" may attach to tmux on a host (`[tmux] enabled`).
+    pub fn tmux_allowed(&self) -> bool {
+        self.tmux
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -508,6 +519,8 @@ impl Policy {
             tr("Shared ssh connections").to_owned(),
             allowed(self.connection_sharing),
         ));
+        // tmux integration
+        rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -758,6 +771,8 @@ enum Table {
     Recording,
     // Shared ssh connections
     Ssh,
+    // tmux integration
+    Tmux,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -867,6 +882,8 @@ impl Reader {
             (Table::Recording, "enabled") => self.policy.recording = false,
             // Shared ssh connections
             (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
+            // tmux integration
+            (Table::Tmux, "enabled") => self.policy.tmux = false,
             _ => return false,
         }
         true
@@ -968,6 +985,11 @@ impl Reader {
             // Shared ssh connections
             (Table::Ssh, "connection_sharing", Value::Bool(on)) => {
                 self.policy.connection_sharing = on;
+                true
+            }
+            // tmux integration
+            (Table::Tmux, "enabled", Value::Bool(on)) => {
+                self.policy.tmux = on;
                 true
             }
             _ => false,
@@ -1192,6 +1214,8 @@ pub fn parse(text: &str) -> Parsed {
                     "recording" => Table::Recording,
                     // Shared ssh connections
                     "ssh" => Table::Ssh,
+                    // tmux integration
+                    "tmux" => Table::Tmux,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1715,6 +1739,7 @@ mod tests {
                 editor_history: HistoryMode::File,
                 recording: true,
                 connection_sharing: true,
+                tmux: true,
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -2987,6 +3012,37 @@ mod tests {
         // An unknown key in the table is reported and changes nothing.
         let parsed = parse("[ssh]\ncontrol_persist = 60\n");
         assert!(parsed.policy.connection_sharing);
+        assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_tmux_integration_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().tmux_allowed());
+        assert!(!Policy::strictest().tmux_allowed());
+        let policy = policy_of("[tmux]\nenabled = false\n");
+        assert!(!policy.tmux_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("tmux integration".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[tmux]\nenabled = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(Policy::unrestricted()
+            .summary()
+            .contains(&("tmux integration".to_owned(), "Allowed".to_owned())));
+        // An invalid value takes it away.
+        let parsed = parse("[tmux]\nenabled = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.tmux_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "enabled".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[tmux]\nsession = \"x\"\n");
+        assert!(parsed.policy.tmux_allowed());
         assert_eq!(parsed.problems.len(), 1);
     }
 }

@@ -280,3 +280,8 @@ fn evidence_log() {
 fn redact() {
     run("redact", patina_fuzz::redact);
 }
+
+#[test]
+fn tmux_control() {
+    run("tmux_control", patina_fuzz::tmux_control);
+}
