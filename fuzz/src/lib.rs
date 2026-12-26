@@ -64,6 +64,7 @@ mod patina {
     pub mod i18n;
     pub mod icons;
     pub mod instance;
+    pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
     pub mod layouts;
