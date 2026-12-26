@@ -182,6 +182,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Would: {action}", "Würde: {action}"),
     ("The command cannot be built from these values.", "Der Befehl lässt sich aus diesen Werten nicht bilden."),
     (
+        "The snippet “{snippet}” was not found: nothing would be suggested.",
+        "Das Snippet „{snippet}“ wurde nicht gefunden: Es würde nichts vorgeschlagen.",
+    ),
+    (
         "The pane is a live host: the live warning applies as well.",
         "Das Pane ist ein Live-Host: Die Live-Warnung gilt zusätzlich.",
     ),
