@@ -1290,7 +1290,8 @@ struct Parsed {
     /// Known settings that were read from the file (valid or not).
     recognized: usize,
     /// Content a rewrite would silently drop: syntax errors, unknown sections and
-    /// settings, duplicates, shortcuts over the limit, a newer schema version.
+    /// settings, duplicates, shortcuts over the limit, a newer schema version, ids of a later
+    /// version (meter items and thresholds, redaction categories).
     /// (Invalid values of known settings do not count: the effective value is kept.)
     dropped: usize,
 }
@@ -1983,15 +1984,24 @@ impl Reader<'_> {
                 self.out.meter.items = match self.meter_list(name, value, crate::meter::MAX_ITEMS) {
                     Some(list) => {
                         let mut items: Vec<String> = Vec::new();
+                        let mut unknown = false;
                         for id in list {
                             match crate::meter::Item::from_id(&id) {
                                 Some(item) if !items.contains(&item.id()) => items.push(item.id()),
                                 Some(_) => {}
-                                None => self.notice(fill(
-                                    tr("Setting '{name}': '{value}' is not known and was left out."),
-                                    &[("name", name), ("value", &shown_name(&id))],
-                                )),
+                                None => {
+                                    unknown = true;
+                                    self.notice(fill(
+                                        tr("Setting '{name}': '{value}' is not known and was left out."),
+                                        &[("name", name), ("value", &shown_name(&id))],
+                                    ));
+                                }
                             }
+                        }
+                        // An item of a later version would be lost on the next save, so that
+                        // save makes a backup first.
+                        if unknown {
+                            self.dropped += 1;
                         }
                         items
                     }
@@ -2068,15 +2078,19 @@ impl Reader<'_> {
                 ) {
                     Some(list) => {
                         let mut thresholds: Vec<(String, f32, f32)> = Vec::new();
+                        let mut unknown = false;
                         for entry in list {
-                            let parsed = crate::meter::sample::parse_threshold(&entry)
-                                .filter(|(id, _, _)| {
-                                    crate::meter::Item::from_id(id)
-                                        .is_some_and(|item| item.default_thresholds().is_some())
-                                })
-                                .filter(|(id, _, _)| {
-                                    !thresholds.iter().any(|(seen, _, _)| seen == id)
-                                });
+                            let well_formed = crate::meter::sample::parse_threshold(&entry);
+                            let parsed = well_formed.clone().filter(|(id, _, _)| {
+                                crate::meter::Item::from_id(id)
+                                    .is_some_and(|item| item.default_thresholds().is_some())
+                            });
+                            // Well formed, but for an item this version has no threshold for:
+                            // a later version's entry (a malformed one is not counted).
+                            unknown |= well_formed.is_some() && parsed.is_none();
+                            let parsed = parsed.filter(|(id, _, _)| {
+                                !thresholds.iter().any(|(seen, _, _)| seen == id)
+                            });
                             match parsed {
                                     Some(threshold) => thresholds.push(threshold),
                                     None => self.notice(fill(
@@ -2084,6 +2098,9 @@ impl Reader<'_> {
                                         &[("name", name), ("value", &shown_name(&entry))],
                                     )),
                                 }
+                        }
+                        if unknown {
+                            self.dropped += 1;
                         }
                         thresholds
                     }
@@ -2168,6 +2185,8 @@ impl Reader<'_> {
             .filter(|id| Category::from_id(id).is_none())
             .count();
         if unknown > 0 {
+            // A category of a later version would be lost on the next save: back up first.
+            self.dropped += 1;
             self.notice(fill(
                 tr("Setting '{name}': entries that cannot be used were left out ({count})."),
                 &[("name", name), ("count", &unknown.to_string())],
@@ -4291,6 +4310,49 @@ mod tests {
         }
         .clamped();
         assert_eq!(settings.meter.interval_ms, 60_000);
+    }
+
+    #[test]
+    fn unknown_meter_items_and_redact_categories_count_as_dropped() {
+        let base = Settings::default();
+        // Ids of a later version: the next save would lose them, so it backs up first.
+        for text in [
+            "[meter]\nitems = [\"cpu\", \"nope\"]\n",
+            "[recording]\nredact = [\"secret\", \"nope\"]\n",
+            "[meter]\nthresholds = [\"cpu=60,85\", \"nope=50,80\"]\n",
+        ] {
+            assert_eq!(parse_onto(text, &base).dropped, 1, "{text}");
+        }
+        // Known ids, and a malformed threshold, lose nothing a later version wrote.
+        for text in [
+            "[meter]\nitems = [\"cpu\", \"ram\"]\n",
+            "[recording]\nredact = [\"secret\"]\n",
+            "[meter]\nthresholds = [\"cpu=x\"]\n",
+        ] {
+            assert_eq!(parse_onto(text, &base).dropped, 0, "{text}");
+        }
+        for text in [
+            "[meter]\nitems = [\"cpu\", \"nope\"]\n",
+            "[recording]\nredact = [\"secret\", \"nope\"]\n",
+        ] {
+            let temp = TempDir::new();
+            let path = temp.0.join("patina").join("config.toml");
+            fs::create_dir(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            let settings = parse(text).settings;
+            let mut backups = Backups::default();
+            let saved = save(&path, &settings, &mut backups).unwrap();
+            let backup = temp.0.join("patina").join("config.toml.bak");
+            assert_eq!(saved, Saved::BackedUp(backup.clone()), "{text}");
+            assert!(
+                fs::read_to_string(&backup).unwrap().contains("nope"),
+                "{text}"
+            );
+            assert!(
+                !fs::read_to_string(&path).unwrap().contains("nope"),
+                "{text}"
+            );
+        }
     }
 
     #[test]
