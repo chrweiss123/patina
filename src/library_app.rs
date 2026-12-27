@@ -877,6 +877,8 @@ impl App {
             .collect();
         let mut items = BTreeMap::new();
         let mut failed = 0;
+        // Paths changed here, with what they should be now.
+        let mut changed: Vec<(String, Option<&String>)> = Vec::new();
         for path in paths {
             let Some(kind) = layout::kind_of(path) else {
                 continue;
@@ -905,6 +907,7 @@ impl App {
                     }
                     continue;
                 }
+                changed.push((path.clone(), target));
             }
             let base = review.theirs.get(path).cloned();
             if target.is_none() && base.is_none() {
@@ -930,7 +933,32 @@ impl App {
                 failed += 1;
             }
         }
-        failed += self.library_write(local);
+        let unwritten = self.library_write(local);
+        if unwritten > 0 {
+            // What did not reach the disk keeps its old state: the next fetch tries again
+            // (taking the library's version as the base would make it look removed here).
+            let now = self.library_local();
+            for (path, target) in &changed {
+                let Some(kind) = layout::kind_of(path) else {
+                    continue;
+                };
+                let Some(synced) = items.get(path) else {
+                    continue;
+                };
+                let render = |item: Item| items::render(&item.renamed(&synced.local));
+                let here = now.get(kind, path, &synced.local).map(render);
+                let wanted = target
+                    .and_then(|text| items::parse(kind, text.as_bytes()))
+                    .map(render);
+                if here != wanted {
+                    match library.items.get(path) {
+                        Some(old) => items.insert(path.clone(), old.clone()),
+                        None => items.remove(path),
+                    };
+                }
+            }
+        }
+        failed += unwritten;
         if let Some(library) = self.library.library_mut(&review.id) {
             library.items = items;
             library.commit = review.commit.clone();

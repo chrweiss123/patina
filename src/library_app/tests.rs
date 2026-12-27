@@ -573,3 +573,37 @@ fn an_edit_made_while_the_review_waits_is_never_overwritten() {
     assert_eq!(review.plan.conflicts.len(), 1);
     assert!(review.plan.incoming.is_empty());
 }
+
+#[test]
+fn an_item_that_could_not_be_written_here_comes_again_and_is_never_sent_as_removed() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    let value = "v".repeat(250_000);
+    for key in ["shared/a", "shared/b", "shared/c", "shared/d", "shared/e"] {
+        store_set(&a, "demo", key, &value);
+        let _ = a.library_request(Request::Share(
+            id_a.clone(),
+            Kind::PluginData,
+            key.into(),
+            Some("demo".into()),
+        ));
+    }
+    publish(&mut a, &id_a);
+    // B's plugin stores may hold 1 MiB: the five values do not fit.
+    let policy = crate::policy::parse("[plugins]\nstore_mib = 1\n").policy;
+    crate::policy::set_policy_for_test(policy);
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    assert!(status(&b, &id_b).contains("could not be written"));
+    assert_eq!(store_get(&b, "demo", "shared/a"), None);
+    // Nothing of it counts as taken: the next fetch brings it again, a publish sends nothing.
+    let _ = b.library_request(Request::Publish(id_b.clone()));
+    assert!(b.library.outgoing.is_none(), "{}", status(&b, &id_b));
+    let review = b.library.review.as_ref().expect("the values come again");
+    assert_eq!(review.plan.incoming.len(), 5);
+}
