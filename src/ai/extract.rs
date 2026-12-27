@@ -77,7 +77,9 @@ fn clean(lines: &[&str]) -> Result<Option<String>, ()> {
         if lines.iter().any(|line| line.chars().any(dangerous)) {
             return Err(());
         }
-        lines.join("\n")
+        // The first line's indentation would make the command start with a blank (which also
+        // keeps it out of a shell's history with `ignorespace`).
+        lines.join("\n").trim_start().to_owned()
     };
     if text.len() > MAX_COMMAND_BYTES {
         return Err(());
@@ -191,6 +193,11 @@ mod tests {
         // Several lines stay one command.
         let multi = "```\nfor f in *.log; do\n  gzip \"$f\"\ndone\n```";
         assert_eq!(found(multi), ["for f in *.log; do\n  gzip \"$f\"\ndone"]);
+        // It never starts with a blank (an indented first line).
+        assert_eq!(
+            found("```bash\n  ls /tmp\n# id\nout\n```"),
+            ["ls /tmp\n# id\nout"]
+        );
         // An unclosed block (still streaming, or cut) and inline code are no commands.
         assert!(found("Run `rm -rf /` now\n```bash\nreboot\n").is_empty());
         // A longer closing fence closes; a shorter one is part of the block.
