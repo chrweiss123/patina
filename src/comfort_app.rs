@@ -459,21 +459,23 @@ impl App {
             return Task::none();
         };
         let name = fill(tr("Scrollback: {name}"), &[("name", &label)]);
-        if self.open_text_in_pane(id, &name, &text, Viewed::Scrollback) {
+        if self.open_text_in_pane(id, &name, &text, Viewed::Scrollback, None) {
             log::info!("scrollback opened in a new pane");
         }
         Task::none()
     }
 
     /// Opens `text` in a new pane named `name` beside pane `near`: `$EDITOR` (else `less`) with
-    /// a temporary copy (mode 0600 in a private folder), deleted when that pane goes. Problems
-    /// become notices (`what` says what was opened); `false` then.
+    /// a temporary copy (mode 0600 in a private folder), deleted when that pane goes, at line
+    /// `line` where the viewer takes `+<line>`. Problems become notices (`what` says what was
+    /// opened); `false` then.
     pub(crate) fn open_text_in_pane(
         &mut self,
         near: PaneId,
         name: &str,
         text: &str,
         what: Viewed,
+        line: Option<usize>,
     ) -> bool {
         let Some(pane) = self.pane_by_id(near) else {
             return false;
@@ -505,7 +507,7 @@ impl App {
             return false;
         }
         drop(file);
-        let Some((program, args)) = scrollback_io::viewer_argv(
+        let Some((program, mut args)) = scrollback_io::viewer_argv(
             self.view_env.editor.as_deref(),
             self.view_env.path.as_deref(),
             temp.path(),
@@ -513,6 +515,9 @@ impl App {
             self.add_notice(tr("Neither $EDITOR nor less could be found.").to_owned());
             return false;
         };
+        if let Some(arg) = line.and_then(|line| scrollback_io::line_arg(&program, line)) {
+            args.insert(args.len() - 1, arg);
+        }
         // Started directly with the file as its last argument, never through a shell.
         let Some(mut viewer) = self.spawn_pane_with(size, cwd, Some(Shell::new(program, args)))
         else {

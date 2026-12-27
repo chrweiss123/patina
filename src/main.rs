@@ -147,7 +147,10 @@ mod runbooks_app;
 mod schemes;
 mod scrollback_io;
 mod search;
+mod search_index;
 mod selection_text;
+mod semsearch;
+mod semsearch_app;
 mod session;
 mod session_state;
 mod settings_ai;
@@ -812,6 +815,8 @@ struct Win {
     files: files_app::State,
     /// The AI chat of the window (see `ai/chat_app.rs`).
     ai: ai::chat_app::State,
+    /// The semantic search panel of the window (see `semsearch_app.rs`).
+    search: semsearch_app::Panel,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1084,6 +1089,8 @@ struct App {
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
     ai: ai::Ai,
+    /// The semantic search's index (see `semsearch_app.rs`).
+    semsearch: semsearch_app::Shared,
 }
 
 /// The state the animations were last started from.
@@ -1838,6 +1845,7 @@ impl App {
             mux: sshmux_app::State::new(),
             tmux: tmux_app::Tmux::default(),
             ai,
+            semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -4611,6 +4619,7 @@ impl App {
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
@@ -9477,6 +9486,7 @@ impl App {
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
             Command::AiLog => self.ai_show_log(),
+            Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),

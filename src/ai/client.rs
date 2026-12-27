@@ -33,6 +33,8 @@ pub const MAX_TEXT: usize = 256 << 10;
 const MAX_LINE: usize = 256 << 10;
 /// At most this many models are listed.
 pub const MAX_MODELS: usize = 500;
+/// The most numbers in one embedding vector.
+pub const MAX_DIMS: usize = 8192;
 /// The longest error text shown.
 const MAX_ERROR_CHARS: usize = 200;
 
@@ -41,6 +43,12 @@ const CHAT_TIMEOUTS: Timeouts = Timeouts {
     // A local model may take long to load before its first word.
     read: Duration::from_secs(180),
     total: Duration::from_secs(600),
+};
+const EMBED_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(10),
+    // The model may have to be loaded first.
+    read: Duration::from_secs(120),
+    total: Duration::from_secs(300),
 };
 const MODEL_TIMEOUTS: Timeouts = Timeouts {
     connect: Duration::from_secs(10),
@@ -74,13 +82,18 @@ pub struct ChatMessage {
 }
 
 /// What came back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     /// The text of a chat answer; `cut`: longer than [`MAX_TEXT`].
     Text { text: String, cut: bool },
     /// The provider's models, sorted.
     Models(Vec<String>),
+    /// One vector per text sent, in the same order, all of the same length.
+    Embeddings(Vec<Vec<f32>>),
 }
+
+// The numbers of embeddings are finite (`read_embeddings` refuses others), so equality is total.
+impl Eq for Answer {}
 
 /// Why a request failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,12 +167,22 @@ pub fn chat_body(model: &str, messages: &[ChatMessage]) -> String {
     json!({"model": model, "messages": messages, "stream": true}).to_string()
 }
 
+/// The JSON body of an embedding request.
+pub fn embed_body(model: &str, messages: &[ChatMessage]) -> String {
+    let input: Vec<&str> = messages
+        .iter()
+        .map(|message| message.content.as_str())
+        .collect();
+    json!({"model": model, "input": input}).to_string()
+}
+
 /// The URL of `path` of the API at `base`: Ollama's paths start at the server, an OpenAI base
 /// without a path gets `/v1`.
 fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
     match (kind, purpose) {
         (Kind::Ollama, Purpose::Chat) => format!("{base}/api/chat"),
         (Kind::Ollama, Purpose::Models) => format!("{base}/api/tags"),
+        (Kind::Ollama, Purpose::Embed) => format!("{base}/api/embed"),
         (Kind::OpenAi, purpose) => {
             let has_path = !crate::urlhost::split(base)
                 .tail
@@ -173,6 +196,7 @@ fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
             match purpose {
                 Purpose::Chat => format!("{root}/chat/completions"),
                 Purpose::Models => format!("{root}/models"),
+                Purpose::Embed => format!("{root}/embeddings"),
             }
         }
     }
@@ -287,6 +311,17 @@ pub fn execute(
             }
             (call.send(body.as_bytes()), body.len() as u64)
         }
+        Purpose::Embed => {
+            let body = embed_body(&request.provider.model, &request.messages);
+            let mut call = agent(endpoint.secure, EMBED_TIMEOUTS)
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json");
+            if let Some(auth) = &auth {
+                call = call.header("Authorization", auth);
+            }
+            (call.send(body.as_bytes()), body.len() as u64)
+        }
         Purpose::Models => {
             let mut call = agent(endpoint.secure, MODEL_TIMEOUTS)
                 .get(&url)
@@ -324,6 +359,7 @@ pub fn execute(
         match request.purpose {
             Purpose::Chat => read_chat(kind, &mut counted, cancel, on_text, key),
             Purpose::Models => read_models(kind, &mut counted),
+            Purpose::Embed => read_embeddings(&mut counted, request.messages.len()),
         }
     };
     Exchange {
@@ -520,9 +556,92 @@ pub fn read_models(kind: Kind, reader: &mut impl Read) -> Result<Answer, AiError
     Ok(Answer::Models(models))
 }
 
+/// Reads Ollama's embeddings (`{"embeddings": [[…], …]}`): exactly `count` vectors of one
+/// length (1 to [`MAX_DIMS`]) of finite numbers.
+pub fn read_embeddings(reader: &mut impl Read, count: usize) -> Result<Answer, AiError> {
+    let mut body = Vec::new();
+    reader
+        .read_to_end(&mut body)
+        .map_err(|error| read_error(&error))?;
+    let value: Value = serde_json::from_slice(&body).map_err(|_| AiError::BadReply)?;
+    if let Some(text) = error_text(&value) {
+        return Err(AiError::Status(200, shown_text(text, None)));
+    }
+    let lists = value
+        .get("embeddings")
+        .and_then(Value::as_array)
+        .filter(|lists| lists.len() == count)
+        .ok_or(AiError::BadReply)?;
+    let mut vectors = Vec::with_capacity(count);
+    for list in lists {
+        let numbers = list
+            .as_array()
+            .filter(|numbers| (1..=MAX_DIMS).contains(&numbers.len()))
+            .ok_or(AiError::BadReply)?;
+        let vector: Option<Vec<f32>> = numbers
+            .iter()
+            .map(|number| number.as_f64().map(|n| n as f32).filter(|n| n.is_finite()))
+            .collect();
+        vectors.push(vector.ok_or(AiError::BadReply)?);
+    }
+    if vectors
+        .windows(2)
+        .any(|pair| pair[0].len() != pair[1].len())
+    {
+        return Err(AiError::BadReply);
+    }
+    Ok(Answer::Embeddings(vectors))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embeddings_are_read_and_checked() {
+        let read = |body: &str, count| read_embeddings(&mut body.as_bytes(), count);
+        assert_eq!(
+            read("{\"embeddings\":[[1,0.5],[0,-2]]}", 2),
+            Ok(Answer::Embeddings(vec![vec![1.0, 0.5], vec![0.0, -2.0]]))
+        );
+        // Too few, of different lengths, empty, not numbers.
+        assert_eq!(
+            read("{\"embeddings\":[[1,0.5]]}", 2),
+            Err(AiError::BadReply)
+        );
+        assert_eq!(
+            read("{\"embeddings\":[[1,0.5],[1]]}", 2),
+            Err(AiError::BadReply)
+        );
+        assert_eq!(read("{\"embeddings\":[[]]}", 1), Err(AiError::BadReply));
+        assert_eq!(
+            read("{\"embeddings\":[[\"a\"]]}", 1),
+            Err(AiError::BadReply)
+        );
+        assert_eq!(
+            read("{\"embeddings\":[[1e999]]}", 1),
+            Err(AiError::BadReply)
+        );
+        assert_eq!(
+            read("{\"error\":\"model not found\"}", 1),
+            Err(AiError::Status(200, "model not found".into()))
+        );
+        assert_eq!(
+            api_url(Kind::Ollama, "http://localhost:11434", Purpose::Embed),
+            "http://localhost:11434/api/embed"
+        );
+        let body = embed_body(
+            "nomic-embed-text",
+            &[ChatMessage {
+                role: Role::User,
+                content: "ls -la".into(),
+            }],
+        );
+        assert_eq!(
+            body,
+            "{\"input\":[\"ls -la\"],\"model\":\"nomic-embed-text\"}"
+        );
+    }
 
     #[test]
     fn the_api_paths_follow_the_kind() {

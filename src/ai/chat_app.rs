@@ -292,7 +292,7 @@ impl App {
 
     /// Runs `job` on a thread; its messages come back as they are produced.
     #[cfg(not(test))]
-    fn ai_job(&mut self, job: Job) -> Task<Message> {
+    pub(crate) fn ai_job(&mut self, job: Job) -> Task<Message> {
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
             job(&mut |message| {
@@ -304,7 +304,7 @@ impl App {
 
     /// Tests: the job waits for the test to run it.
     #[cfg(test)]
-    fn ai_job(&mut self, job: Job) -> Task<Message> {
+    pub(crate) fn ai_job(&mut self, job: Job) -> Task<Message> {
         self.ai.jobs.push(job);
         Task::none()
     }
@@ -621,7 +621,7 @@ impl App {
                             cut,
                         }
                     }
-                    Ok(Answer::Models(_)) => TurnState::Failed(
+                    Ok(Answer::Models(_) | Answer::Embeddings(_)) => TurnState::Failed(
                         tr("The AI provider's answer could not be read.").to_owned(),
                     ),
                     Err(AiError::Cancelled) => TurnState::Cancelled,
@@ -690,6 +690,11 @@ impl App {
                 panel_message(Msg::ShowLog(!state.show_log)),
             ),
             sidebar::header_button(Glyph::Plus, tr("New chat"), panel_message(Msg::NewChat)),
+            sidebar::header_button(
+                Glyph::Search,
+                tr("Semantic search"),
+                Message::Sidebar(sidebar::Msg::Search(crate::semsearch_app::Msg::Show)),
+            ),
             sidebar::header_button(
                 Glyph::Gear,
                 tr("AI settings"),
@@ -1151,7 +1156,7 @@ impl App {
         let route: Route = Arc::new(move |event| {
             let result = match event {
                 Event::Finished(Ok(Answer::Models(models))) => Ok(models),
-                Event::Finished(Ok(Answer::Text { .. })) => Err(AiError::BadReply.message()),
+                Event::Finished(Ok(_)) => Err(AiError::BadReply.message()),
                 Event::Finished(Err(error)) => Err(error.message()),
                 Event::Text(_) => Ok(Vec::new()),
             };

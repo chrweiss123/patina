@@ -5,14 +5,15 @@
 //! (`ai::client::execute`) takes nothing else: no request can reach a provider without passing
 //! here. Today it enforces the system policy (`[ai] enabled`), the master switch and the
 //! approved targets (the provider must be in the settings, approved for its URL as it is now,
-//! and that URL must be HTTPS or plain HTTP to this computer), and logs that a request passed.
+//! and that URL must be HTTPS or plain HTTP to this computer), keeps embeddings (the semantic
+//! search) on an Ollama server on this computer, and logs that a request passed.
 //!
 //! Later features hook in here as well: classification levels (refuse data above what a
 //! provider may get, fill in [`Request::level`]) and redaction (rewrite the messages before
 //! they leave). They change the request they get and hand it on, or refuse it.
 
-use super::client::ChatMessage;
-use super::provider::{check_url, Config, Endpoint, Provider, UrlError};
+use super::client::{ChatMessage, Role};
+use super::provider::{check_url, is_loopback, Config, Endpoint, Kind, Provider, UrlError};
 use crate::i18n::{fill, tr};
 
 /// What a request is for.
@@ -22,6 +23,9 @@ pub enum Purpose {
     Chat,
     /// The list of the provider's models (nothing of the user's is sent).
     Models,
+    /// Embeddings for the semantic search: the texts go to the provider, vectors come back.
+    /// Only to an Ollama server on this computer (see [`check_and_prepare`]).
+    Embed,
 }
 
 impl Purpose {
@@ -30,6 +34,7 @@ impl Purpose {
         match self {
             Purpose::Chat => "chat",
             Purpose::Models => "models",
+            Purpose::Embed => "embed",
         }
     }
 }
@@ -53,6 +58,22 @@ impl Request {
             provider,
             purpose: Purpose::Chat,
             messages,
+            level: None,
+        }
+    }
+
+    /// The embeddings of `texts` (one user message each) from `provider`.
+    pub fn embed(provider: Provider, texts: Vec<String>) -> Request {
+        Request {
+            provider,
+            purpose: Purpose::Embed,
+            messages: texts
+                .into_iter()
+                .map(|content| ChatMessage {
+                    role: Role::User,
+                    content,
+                })
+                .collect(),
             level: None,
         }
     }
@@ -106,6 +127,8 @@ pub enum Refused {
     NotApproved,
     /// The URL is not one requests may go to.
     Url(UrlError),
+    /// Embeddings only go to an Ollama server on this computer.
+    NotLocal,
 }
 
 impl Refused {
@@ -123,6 +146,9 @@ impl Refused {
                     .to_owned()
             }
             Refused::Url(error) => fill(tr("Not sent: {reason}"), &[("reason", error.message())]),
+            Refused::NotLocal => {
+                tr("The semantic search only uses an Ollama server on this computer.").to_owned()
+            }
         }
     }
 }
@@ -146,6 +172,13 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
     if !current.is_approved() {
         return Err(Refused::NotApproved);
     }
+    // The texts of the search index (history, evidence logs, case files) never leave this
+    // computer.
+    if request.purpose == Purpose::Embed
+        && (current.kind != Kind::Ollama || !is_loopback(&endpoint.host))
+    {
+        return Err(Refused::NotLocal);
+    }
     // Never the messages: only that a request passed, and where to.
     log::info!(
         "AI request ({}) to an approved provider passed the gate ({} bytes of messages)",
@@ -162,7 +195,6 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::provider::Kind;
 
     fn config(url: &str, approved: Option<&str>) -> Config {
         Config {
@@ -228,5 +260,27 @@ mod tests {
             check_and_prepare(&context, Request::models(stale)).unwrap_err(),
             Refused::UnknownProvider
         );
+    }
+
+    #[test]
+    fn embeddings_only_go_to_an_ollama_server_on_this_computer() {
+        let embed = |config: &Config| {
+            let context = Context {
+                policy_allows: true,
+                config,
+            };
+            let request = Request::embed(config.providers[0].clone(), vec!["ls".into()]);
+            check_and_prepare(&context, request).map(|approved| approved.request().purpose)
+        };
+        let local = "http://localhost:11434";
+        assert_eq!(embed(&config(local, Some(local))), Ok(Purpose::Embed));
+        let remote = "https://ollama.example.org";
+        assert_eq!(embed(&config(remote, Some(remote))), Err(Refused::NotLocal));
+        let mut openai = config(local, Some(local));
+        openai.providers[0].kind = Kind::OpenAi;
+        assert_eq!(embed(&openai), Err(Refused::NotLocal));
+        // Chats may still go to the approved remote server.
+        let remote_config = config(remote, Some(remote));
+        assert!(ask(&remote_config, true).is_ok());
     }
 }

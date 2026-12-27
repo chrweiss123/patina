@@ -218,6 +218,9 @@ pub enum Command {
     StopWatch,
     /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
     AiLog,
+    /// The semantic search's panel, or the question whether to delete its index (see
+    /// `semsearch_app.rs`).
+    Search(crate::semsearch_app::Cmd),
 }
 
 /// One line of the palette.
@@ -607,6 +610,22 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         None,
         Command::AiLog,
+    ));
+    entries.push(bilingual_entry(
+        "search:open".to_owned(),
+        Kind::Action,
+        "Semantic search…",
+        None,
+        None,
+        Command::Search(crate::semsearch_app::Cmd::Open),
+    ));
+    entries.push(bilingual_entry(
+        "search:delete".to_owned(),
+        Kind::Action,
+        "Delete search index…",
+        None,
+        None,
+        Command::Search(crate::semsearch_app::Cmd::DeleteIndex),
     ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);

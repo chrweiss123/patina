@@ -42,7 +42,13 @@ const SECRETS: [&str; 6] = [
 ];
 
 /// Every panel of the sidebar.
-const PANELS: [Panel; 4] = [Panel::Runbooks, Panel::Hosts, Panel::Files, Panel::Ai];
+const PANELS: [Panel; 5] = [
+    Panel::Runbooks,
+    Panel::Hosts,
+    Panel::Files,
+    Panel::Ai,
+    Panel::Search,
+];
 
 /// The texts of a laid-out widget tree.
 #[derive(Default)]
@@ -662,6 +668,35 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 },
             }];
         }
+        (Panel::Search, 0) => {
+            use crate::search_index::Kind;
+            use crate::semsearch::{Hit, Target};
+            let _ = app.toggle_sidebar(panel);
+            let hit = |kind, source: &str, text: String| Hit {
+                kind,
+                source: source.to_owned(),
+                at: 1_798_156_800_000,
+                score: 0.9,
+                text,
+                target: Target::History(format!("ssh {SAMPLE}")),
+            };
+            let search = &mut app.w.search;
+            search.query = format!("when did {SAMPLE} fail?");
+            search.notice = Some(format!("no answer from {SAMPLE}"));
+            search.results = vec![
+                hit(
+                    Kind::History,
+                    "db-prod-7.example.net",
+                    format!("ssh {SAMPLE}"),
+                ),
+                hit(
+                    Kind::Evidence,
+                    "db-prod-7.example.net",
+                    format!("$ ping {SAMPLE}\n{SAMPLE}"),
+                ),
+                hit(Kind::Case, "INC-1 · alice on bastion", SAMPLE.to_owned()),
+            ];
+        }
         _ => return None,
     }
     Some(())
@@ -688,7 +723,7 @@ fn presentation_mode_masks_every_card_and_panel() {
     for panel in PANELS {
         // A new panel does not compile here until it is listed in `PANELS`.
         match panel {
-            Panel::Runbooks | Panel::Hosts | Panel::Files | Panel::Ai => {}
+            Panel::Runbooks | Panel::Hosts | Panel::Files | Panel::Ai | Panel::Search => {}
         }
         for variant in 0.. {
             let (mut app, _) = app_with_sample();

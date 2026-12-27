@@ -142,8 +142,28 @@ impl App {
                 card.title.clear();
                 iced::widget::operation::focus(case_card::id_field())
             }
-            Mode::Case => iced::widget::operation::focus(case_card::note_field()),
+            Mode::Case => Task::batch([
+                iced::widget::operation::focus(case_card::note_field()),
+                self.case_scroll_to_entry(),
+            ]),
         }
+    }
+
+    /// Scrolls the open case's timeline to the entry a search result opened it at.
+    pub(crate) fn case_scroll_to_entry(&self) -> Task<Message> {
+        let (Some(card), Some(open)) = (self.w.case_card.as_ref(), self.case.as_ref()) else {
+            return Task::none();
+        };
+        let Some(y) = card
+            .focus_entry
+            .and_then(|seq| case_card::entry_offset(&open.case, seq))
+        else {
+            return Task::none();
+        };
+        iced::widget::operation::snap_to(
+            card.scroll_id.clone(),
+            iced::widget::operation::RelativeOffset { x: 0.0, y },
+        )
     }
 
     fn close_case_card(&mut self) -> Task<Message> {
