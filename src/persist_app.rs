@@ -666,8 +666,12 @@ pub(crate) mod tests {
         let _ = app.close_confirm_message(CloseMsg::Keep);
         drop(app);
         assert_eq!(setup.held(), ids);
-        let shells = setup.link().list().unwrap();
-        assert!(shells.iter().all(|shell| !shell.attached));
+        // Each pane's connection has a thread of its own in the service: the detaches arrive
+        // there a moment after this connection asks.
+        let link = setup.link();
+        eventually("every shell is detached", || {
+            link.list().unwrap().iter().all(|shell| !shell.attached)
+        });
     }
 
     #[test]
