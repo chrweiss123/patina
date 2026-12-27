@@ -13,7 +13,8 @@
 #   podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
 #   podman exec patina-relay patina-relay invite --name laptop
 
-FROM docker.io/library/rust:1.93.1-bookworm AS build
+# Base images pinned by digest (resolved 2026-12-27); update both together on purpose.
+FROM docker.io/library/rust:1.93.1-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS build
 WORKDIR /src
 COPY . .
 RUN CARGO_TARGET_DIR=/target cargo build --release --locked -p patina-relay \
@@ -21,7 +22,7 @@ RUN CARGO_TARGET_DIR=/target cargo build --release --locked -p patina-relay \
     && install -d -m 0700 /out/var/lib/patina-relay /out/etc/patina-relay
 
 # glibc and libgcc only, no shell, no package manager; user 65532 ("nonroot").
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 COPY --from=build /out/usr/local/bin/patina-relay /usr/local/bin/patina-relay
 COPY --from=build --chown=65532:65532 /out/var/lib/patina-relay /var/lib/patina-relay
 COPY --from=build --chown=65532:65532 /out/etc/patina-relay /etc/patina-relay
