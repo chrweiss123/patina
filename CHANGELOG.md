@@ -8,7 +8,15 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
-## [Unreleased]
+## [2.0.0-alpha.3] - 2026-12-27
+
+### Highlights
+
+- AI assistant (off by default): a sidebar chat with Ollama or an OpenAI-compatible API about what you attach by hand, an agent mode that runs read-only commands only after your approval, and runbooks or wiki pages from sessions.
+- Optional classification levels with redaction keep data away from providers of too low a level; the pane shows "AI mode • level". Semantic search over your history with a local Ollama.
+- Networking: VPN for a single pane (WireGuard in its own namespace, without root), a password filler from the system keyring, drag and drop onto ssh panes (SFTP upload), serial consoles, mosh and telnet.
+- Fixes from alpha.2: presentation mode masks every surface, the host cockpit no longer runs ssh -G by itself, Copy as CSV defuses formulas, runbooks moved to Ctrl+Shift+Alt+B, case files hold a lock.
+- This is an alpha version for testing: not signed with the release key and not in the package repositories.
 
 ### Added
 

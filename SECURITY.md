@@ -14,7 +14,7 @@ or built.
 
 | Version       | Supported |
 |---------------|-----------|
-| 2.0.0-alpha.2 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
+| 2.0.0-alpha.3 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
 | 1.0.x         | yes       |
 | < 1.0         | no        |
 

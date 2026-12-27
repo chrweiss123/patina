@@ -185,6 +185,14 @@ A short tour: [First steps](docs/getting-started.md). More in
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
   [Git info](docs/git-info.md) with a GitHub plugin, a
   [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
+- **AI assistant** (2.0 alpha, off by default): [chat](docs/ai-assistant.md)
+  with Ollama or an OpenAI-compatible API, [agent mode](docs/ai-agent.md) with
+  approval, [classification levels](docs/ai-assistant.md#classification-levels),
+  [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
+  sessions](docs/ai-docs.md)
+- **Networking** (2.0 alpha): [VPN for a pane](docs/vpn.md),
+  [password filler](docs/password-filler.md), [drag and drop](docs/drag-and-drop.md),
+  [serial consoles](docs/serial-console.md), [mosh and telnet](docs/connection-types.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
   `user@host` highlighted – [Command blocks](docs/command-blocks.md),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)
