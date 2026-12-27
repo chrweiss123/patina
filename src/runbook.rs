@@ -542,6 +542,14 @@ mod tests {
                 "{bad}"
             );
         }
+        // A placeholder split over two lines is text: the step has no variable and is sent as
+        // written (each line is filled in on its own).
+        let split = parse("```\nrestart {{ service \n}} now\n```");
+        assert!(split.steps[0].variables.is_empty());
+        assert_eq!(
+            command(&split.steps[0], &values(&[("service", "x")])),
+            Ok("restart {{ service \n}} now".into())
+        );
         // Without a value: no command either.
         assert_eq!(
             command(step, &values(&[("host", "x")])),
