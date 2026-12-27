@@ -19,18 +19,14 @@
 
 use std::cell::Cell;
 
-use iced::widget::{column, row, text};
 use iced::{Element, Point, Task};
 
-use crate::config::Settings;
 use crate::evidence::redact::Category;
 use crate::hosts::lists::{HostList, ListUser};
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::{count_text, tr};
 use crate::present::Masker;
 use crate::present_menu;
-use crate::settings_pages::{muted, row_label, switch};
 use crate::settings_ui::{Change, Message as SettingsMessage};
-use crate::theme::dim;
 use crate::{App, Message, Win, WinKey};
 
 /// What the masking was built from: categories, own patterns, hosts, users.
