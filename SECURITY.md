@@ -884,7 +884,7 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   with mode 0600 and never written through a symbolic link. An existing file is
   written over only after a confirmation.
 
-## Network comfort (2.0)
+## Network comfort and VPN (2.0)
 
 - **Drag and drop.** A file dropped on a local pane only types its path, quoted
   as one POSIX shell word, into the pane's input; Patina never presses Enter,
@@ -926,6 +926,20 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   is unencrypted: a telnet pane only connects after an explicit Connect and
   shows "Telnet – unencrypted" in its header for as long as it exists. A serial
   line is not encrypted either.
+- **VPN for a pane.** A pane VPN runs that pane's shell in an unprivileged user,
+  network and mount namespace (no root, no setuid helper). Inside it there are
+  only the loopback device and the tunnel device with the routes of the
+  profile's AllowedIPs, so nothing leaves the pane while the tunnel is down. The
+  WireGuard packets are encrypted by Patina (boringtun) and sent only to the
+  endpoints of the profile the user started. DNS inside the pane uses the
+  profile's servers through a `resolv.conf` mounted only inside the namespace;
+  the sockets of local resolvers are hidden and `/etc` is never changed. Private
+  and preshared keys are kept only in the Secret Service keyring, never in
+  `vpn.toml` (mode 600), logs or exports. Imported `.conf` files are parsed with
+  size limits, and commands in them are never run. The system policy can forbid
+  the pane VPN or limit its profiles and endpoints. On Ubuntu the `.deb`
+  installs an unconfined AppArmor profile that only allows Patina to create user
+  namespaces.
 
 ## Other protections
 

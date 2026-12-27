@@ -28,6 +28,9 @@ nothing is fetched from the network.
 - Serial consoles: USB serial adapters, serial ports and rfcomm links open directly in a pane (no screen/minicom). Profiles (device, baud rate, framing, flow control) in Settings → Hosts & Broadcast → Serial consoles, kept in `serial.toml` (mode 600). The device is opened exclusively; an unplugged device ends the connection with Reconnect; missing permissions name the group (uucp/dialout) and the `usermod` command. See `docs/serial-console.md`.
 - mosh and telnet as connection types: typed in the host picker (`mosh://host`, `telnet://host:port`) or set per host under Settings → Hosts & Broadcast → Connection types (`[[connection]]` in `hosts.toml`, ignored by older versions). mosh is offered only when it is installed. See `docs/connection-types.md`.
 - Telnet panes never connect by themselves: they open disconnected with "Telnet, unencrypted" in the bar and a "Telnet – unencrypted" pill in the header until you press Connect.
+- VPN for a pane: import WireGuard `.conf` files (Settings → VPN), then "VPN for this pane…" in the context menu or palette runs that pane's shell in its own user and network namespace with a userspace WireGuard tunnel, without root. Only the tunnel's routes exist there (nothing leaves the pane while the tunnel is down), and DNS comes from the profile only inside the namespace. The pane header shows "VPN: <name>" with its state and the reason of a failure.
+- system policy `[vpn]` (`enabled`, `profiles`, `endpoints`) forbids the pane VPN or limits it to some profiles or endpoints.
+- the `.deb` installs an AppArmor profile (`/etc/apparmor.d/patina`) that allows user namespaces for Patina on Ubuntu 23.10 and later.
 
 ### Changed
 
@@ -38,6 +41,7 @@ nothing is fetched from the network.
 - Case file: the card shows the entry count and the head hash with **Copy head hash**, and compares a noted head hash (and count) with the file as it is now: matches, the noted entries are unchanged and the file has more since, or does not match (with where).
 - Presentation mode: an input field holding something to mask shows its value as dots, and multi-line editors draw it invisible. Host aliases and users from `~/.ssh/config`, hosts loaded by the picker or cockpit, and tunnel hosts are now known to the masking.
 - The host picker and host cockpit show how a host is reached; the cockpit checks a telnet host's telnet port and skips serial consoles and mosh hosts.
+- export files with VPN profiles use export format 5. Profiles are exported without their keys.
 
 ### Fixed
 
@@ -56,6 +60,7 @@ nothing is fetched from the network.
 - Dropped files never press Enter; uploads create files with O_EXCL (mode 0600), a cancelled upload removes only a file it created, and tsh/tmux panes and panes running their own ssh refuse drops.
 - Inserted passwords go straight to the pane's terminal: never to other broadcast panes, histories, the evidence log, case files, the clipboard, the session or logs. Entries with control characters are refused, and remote prompts get only passwords of the pane's own connection host.
 - mosh, telnet and serial connections are never written to the host history, which older versions would discard as corrupt.
+- VPN keys are kept only in the system keyring, never in `vpn.toml`, logs or exports. Commands in a `.conf` file (PostUp …) are never run. New fuzz target `wireguard_conf`.
 
 ## [2.0.0-alpha.2] - 2026-12-27
 

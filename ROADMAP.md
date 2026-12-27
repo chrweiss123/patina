@@ -15,7 +15,7 @@ Patina is a private project. This roadmap shows direction, not dates.
 ## 2.0 (scope frozen)
 
 Networking and SSH
-- VPN per pane
+- [x] VPN per pane: WireGuard profiles (import, keyring, export without keys), tunnel in a user and network namespace without root, no leak, own DNS, pane header status, policy, AppArmor profile for Ubuntu
 - [x] Automatic SSH multiplexing
 - [x] Password filler for sudo prompts (and ssh passphrases, from the system keyring)
 - [x] Drag and drop files into SSH panes (SFTP upload; local panes get the quoted path)
