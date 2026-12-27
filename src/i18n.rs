@@ -40,6 +40,7 @@ mod de_git;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
+mod de_hostinfo;
 mod de_hostlists;
 mod de_hosts;
 mod de_images;
@@ -89,7 +90,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 78] = [
+const TABLES: [&[(&str, &str)]; 79] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -168,6 +169,7 @@ const TABLES: [&[(&str, &str)]; 78] = [
     de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
+    de_hostinfo::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -679,6 +681,7 @@ pub(crate) mod tests {
             include_str!("vpn/conf.rs"),
             include_str!("vpn/keys.rs"),
             include_str!("vpn/ns.rs"),
+            include_str!("hosts/extra.rs"),
         ] {
             assert_translated(source);
         }

@@ -3330,7 +3330,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             }
         }
         match api::parse_output(&call, &answer, &manifest.name, &manifest.title) {
-            Ok(Output::Hosts { hosts, dropped }) => lines.push(format!(
+            Ok(Output::Hosts { hosts, dropped, .. }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
                 hosts.len()
             )),

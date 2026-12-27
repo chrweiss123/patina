@@ -580,10 +580,13 @@ pub enum Action {
 /// A checked answer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
-    /// `dropped`: entries left out (invalid or over the limit).
+    /// `dropped`: entries left out (invalid or over the limit). `extras`: the subtitles and
+    /// severity badges of the hosts that have some (API 3; the host source drops them for an
+    /// older plugin).
     Hosts {
         hosts: Vec<Host>,
         dropped: usize,
+        extras: hosts::extra::Extras,
     },
     Snippets {
         snippets: Vec<Snippet>,
@@ -750,6 +753,14 @@ struct RawHost {
     user: Option<String>,
     #[serde(default)]
     connect: Option<String>,
+    // API 3. Any JSON value, so that an older plugin's entry with a field of the same name in
+    // another type still reads as before; a value that is not text is ignored.
+    #[serde(default)]
+    subtitle: Option<serde_json::Value>,
+    #[serde(default)]
+    severity: Option<serde_json::Value>,
+    #[serde(default)]
+    badge: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -914,6 +925,7 @@ pub fn parse_output(
 fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
     let total = raw.len();
     let mut hosts: Vec<Host> = Vec::new();
+    let mut extras = hosts::extra::Extras::new();
     for value in raw {
         if hosts.len() == MAX_HOSTS {
             break;
@@ -948,11 +960,34 @@ fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
             connect,
         };
         if !hosts.contains(&host) {
+            if let Some(extra) = host_extra(&entry.subtitle, &entry.severity, &entry.badge) {
+                extras.insert(host.clone(), extra);
+            }
             hosts.push(host);
         }
     }
     let dropped = total - hosts.len();
-    Output::Hosts { hosts, dropped }
+    Output::Hosts {
+        hosts,
+        dropped,
+        extras,
+    }
+}
+
+/// The extras of a host entry (API 3): texts are cleaned and cut, an unknown severity counts
+/// as none, a field that is not text is ignored. Never refuses the host.
+fn host_extra(
+    subtitle: &Option<serde_json::Value>,
+    severity: &Option<serde_json::Value>,
+    badge: &Option<serde_json::Value>,
+) -> Option<hosts::extra::Extra> {
+    fn text(value: &Option<serde_json::Value>) -> Option<&str> {
+        value.as_ref()?.as_str()
+    }
+    let severity = text(severity)
+        .and_then(hosts::extra::Severity::from_id)
+        .unwrap_or_default();
+    hosts::extra::Extra::new(text(subtitle), severity, text(badge))
 }
 
 /// The host source id of a plugin.
@@ -1192,7 +1227,7 @@ mod tests {
             {"nom":"x"},
             {"name":"web","connect":"tsh"}
         ]}"#;
-        let Ok(Output::Hosts { hosts, dropped }) = parse(&Call::Hosts, json) else {
+        let Ok(Output::Hosts { hosts, dropped, .. }) = parse(&Call::Hosts, json) else {
             panic!()
         };
         assert_eq!(hosts.len(), 2);
@@ -1213,10 +1248,55 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let Ok(Output::Hosts { hosts, dropped }) = parse(&Call::Hosts, &many) else {
+        let Ok(Output::Hosts { hosts, dropped, .. }) = parse(&Call::Hosts, &many) else {
             panic!()
         };
         assert_eq!((hosts.len(), dropped), (MAX_HOSTS, 5));
+    }
+
+    #[test]
+    fn host_entries_may_carry_a_subtitle_and_a_severity_badge() {
+        use crate::hosts::extra::Severity;
+        let json = r#"{"hosts":[
+            {"name":"alarm1","subtitle":"3 open alarms \u00b7 last 10:42","severity":"critical","badge":"2 crit"},
+            {"name":"alarm2","subtitle":"line\nbreak\u202e","severity":"loud","badge":"x"},
+            {"name":"alarm3","subtitle":5,"severity":["info"],"badge":{}},
+            {"name":"alarm4","severity":"info"},
+            {"name":"alarm5","subtitle":"","severity":"none","badge":"dropped"},
+            {"name":"bad host","subtitle":"never"},
+            {"name":"alarm1","subtitle":"second"}
+        ]}"#;
+        let Ok(Output::Hosts {
+            hosts,
+            dropped,
+            extras,
+        }) = parse(&Call::Hosts, json)
+        else {
+            panic!()
+        };
+        // Odd extras never cost a host.
+        assert_eq!((hosts.len(), dropped), (5, 2));
+        let extra = |name: &str| extras.get(hosts.iter().find(|h| h.name == name).unwrap());
+        let first = extra("alarm1").unwrap();
+        assert_eq!(
+            first.subtitle.as_deref(),
+            Some("3 open alarms · last 10:42")
+        );
+        assert_eq!(
+            (first.severity, first.badge().as_deref()),
+            (Severity::Critical, Some("2 crit"))
+        );
+        // An unknown severity is none, so its label goes too.
+        let second = extra("alarm2").unwrap();
+        assert_eq!(second.subtitle.as_deref(), Some("line break"));
+        assert_eq!(
+            (second.severity, second.label.as_deref()),
+            (Severity::None, None)
+        );
+        assert_eq!(extra("alarm3"), None);
+        assert_eq!(extra("alarm4").unwrap().severity, Severity::Info);
+        assert_eq!(extra("alarm5"), None);
+        assert_eq!(extras.len(), 3);
     }
 
     #[test]
@@ -1323,7 +1403,8 @@ mod tests {
             parse(&Call::Hosts, hosts),
             Ok(Output::Hosts {
                 hosts: Vec::new(),
-                dropped: 0
+                dropped: 0,
+                extras: Default::default(),
             })
         );
     }

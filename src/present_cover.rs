@@ -173,6 +173,25 @@ fn host(name: &str, user: Option<&str>) -> crate::hosts::Host {
     }
 }
 
+/// What a load finds: a host of a plugin with a subtitle holding [`SAMPLE`] and a badge naming
+/// the alias (plugin API 3).
+fn plugin_host() -> crate::picker::Found {
+    use crate::hosts::extra::{Extra, Extras, Severity};
+    let host = crate::hosts::Host {
+        source: crate::hosts::SourceId::Other {
+            id: "plugin:alarms".into(),
+            label: "Alarms".into(),
+        },
+        ..host("alarm-7", None)
+    };
+    let mut extras = Extras::new();
+    extras.insert(
+        host.clone(),
+        Extra::new(Some(SAMPLE), Severity::Critical, Some("bastion")).expect("extras"),
+    );
+    (vec![host], Vec::new(), std::sync::Arc::new(extras))
+}
+
 /// A tunnel to the sample's hosts.
 fn tunnel() -> crate::tunnels::Tunnel {
     crate::tunnels::Tunnel {
@@ -568,17 +587,13 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         Modal::Picker => {
             let mut picker = crate::picker::Picker::new();
             let load = picker.load_id;
-            picker.loaded(
-                load,
-                Ok((
-                    vec![
-                        host("bastion", Some("alice")),
-                        host("db-prod-7.example.net", None),
-                        host("10.20.30.40", None),
-                    ],
-                    Vec::new(),
-                )),
-            );
+            let (mut hosts, _, extras) = plugin_host();
+            hosts.extend([
+                host("bastion", Some("alice")),
+                host("db-prod-7.example.net", None),
+                host("10.20.30.40", None),
+            ]);
+            picker.loaded(load, Ok((hosts, Vec::new(), extras)));
             app.w.picker = Some(picker);
             single(true)
         }
@@ -737,12 +752,13 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
         (Panel::Hosts, 0) => {
             let _ = app.toggle_sidebar(panel);
             let id = app.w.cockpit.loading.expect("a load runs");
-            let hosts = vec![
+            let (mut hosts, _, extras) = plugin_host();
+            hosts.extend([
                 host("bastion", Some("alice")),
                 host("db-prod-7.example.net", None),
                 host("10.20.30.40", Some("alice")),
-            ];
-            let message = crate::cockpit_app::Msg::Loaded(id, Ok((hosts, Vec::new())));
+            ]);
+            let message = crate::cockpit_app::Msg::Loaded(id, Ok((hosts, Vec::new(), extras)));
             let _ = app.update(crate::Message::Sidebar(Sidebar::Hosts(message)));
         }
         (Panel::Files, 0) => {
