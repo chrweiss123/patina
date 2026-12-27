@@ -1,0 +1,2 @@
+office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12
+ lab v6 =patina-relay://[fd00::9]?mode=wss&fp=ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12

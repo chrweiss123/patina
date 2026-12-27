@@ -432,7 +432,7 @@ fn device_pair(d: &mut DeviceRoute, key: &str, value: Value) -> bool {
             d.relays = names;
         }
         ("direct", Value::Str(s)) => match s.parse::<SocketAddr>() {
-            Ok(a) if a.port() != 0 && !a.ip().is_unspecified() => d.direct = Some(a),
+            Ok(a) if listen_ok(&a) => d.direct = Some(a),
             _ => return false,
         },
         _ => return false,
@@ -693,6 +693,30 @@ pub(crate) mod tests {
         assert!(!listen_ok(&"[::ffff:224.0.0.1]:7450".parse().unwrap()));
         assert!(!listen_ok(&"127.0.0.1:0".parse().unwrap()));
         assert!(listen_ok(&"127.0.0.1:7450".parse().unwrap()));
+    }
+
+    #[test]
+    fn a_direct_path_of_a_device_must_be_concrete() {
+        // The settings page refuses these (`listen_ok`); the file must not take them either.
+        for direct in [
+            "0.0.0.0:7450",
+            "[::]:7450",
+            "[::ffff:0.0.0.0]:7450",
+            "224.0.0.1:7450",
+            "[ff02::1]:7450",
+            "10.0.0.1:0",
+        ] {
+            let text = format!(
+                "[[device]]\nfingerprint = \"{}\"\nrelays = []\ndirect = \"{direct}\"\n",
+                device_fp()
+            );
+            assert!(parse(&text).paths.devices.is_empty(), "{direct}");
+        }
+        let text = format!(
+            "[[device]]\nfingerprint = \"{}\"\ndirect = \"[fd00::1]:7450\"\n",
+            device_fp()
+        );
+        assert!(parse(&text).paths.devices[0].direct.is_some());
     }
 
     #[test]

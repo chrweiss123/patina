@@ -487,3 +487,17 @@ path = "fuzz_targets/library_conflict.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "relays_toml"
+path = "fuzz_targets/relays_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "relay_invite"
+path = "fuzz_targets/relay_invite.rs"
+test = false
+doc = false
+bench = false

@@ -385,3 +385,13 @@ fn link_pairing() {
 fn confluence_storage() {
     run("confluence_storage", patina_fuzz::confluence_storage);
 }
+
+#[test]
+fn relays_toml() {
+    run("relays_toml", patina_fuzz::relays_toml);
+}
+
+#[test]
+fn relay_invite() {
+    run("relay_invite", patina_fuzz::relay_invite);
+}

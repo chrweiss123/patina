@@ -1,0 +1,33 @@
+version = 1
+reachable = true
+while_closed = false
+
+[[relay]]
+name = "home"
+host = "relay.example.org"
+port = 7443
+mode = "tls"
+path = "/"
+fingerprint = "ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12:ab12"
+
+[[relay]]
+name = "work v6"
+host = "fd00::7"
+port = 443
+mode = "proxy"
+path = "/patina"
+fingerprint = "AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12"
+
+[[device]]
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+relays = ["work v6", "home"]
+direct = "192.168.1.20:7450"
+
+[[device]]
+fingerprint = "FEDC BA98 7654 3210 FEDC BA98 7654 3210 FEDC BA98 7654 3210 FEDC BA98 7654 3210"
+relays = []
+direct = "[fe80::1%2]:7450"
+
+[direct]
+enabled = true
+listen = ["192.168.1.10:7450", "[fd00::2]:7450", "[::ffff:10.0.0.1]:7450"]

@@ -242,6 +242,7 @@ mod plugin_files;
 mod plugin_forms;
 mod plugin_stores;
 mod readings;
+mod relay_paths;
 mod rule_files;
 mod runbooks;
 mod search_indexes;
@@ -281,6 +282,7 @@ pub use plugin_files::{
 pub use plugin_forms::plugin_form;
 pub use plugin_stores::plugin_store;
 pub use readings::meter;
+pub use relay_paths::{relay_invite, relays_toml};
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use runbooks::runbook_parser;
 pub use search_indexes::search_index;

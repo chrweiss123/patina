@@ -5,7 +5,7 @@ output, its own files and pasted or typed text. They run in CI (job `fuzz` in
 `.github/workflows/ci.yml`): about two minutes per target on every push, pull request
 and manual run, fifteen minutes per target in the weekly scheduled run.
 
-Targets (57):
+Targets (59):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -64,6 +64,8 @@ Targets (57):
 - `link_handshake`: The handshake state machine (first byte picks: arbitrary bytes as message 1, 2 or as a transport frame, or a real handshake whose message 1, 2, 3 or a transport frame is changed by edits of a 24-bit position and a value, which reach every byte of the 107 KB messages with FrodoKEM-1344): an offer without the post-quantum suite is never accepted, no changed byte ever completes a handshake or decrypts, an unchanged handshake always completes, a frame is never accepted twice
 - `link_pairing`: Pairing (first byte picks: text as a pairing code, arbitrary bytes as P1 or P2, or a real pairing whose P1, P2 or P3 is changed, by the same edits): codes read back the same in both forms, no changed byte ever completes a pairing, an unchanged pairing gives both sides the same SAS and pair secret
 - `share_messages`: The messages of live sharing inside an end-to-end session (`remote/share/proto.rs`) and the viewer's side of them: never panics, the decoder is canonical and reads back what it wrote, a screen draws with the viewer's own fixed sequences only (no string sequence of a program), pasted text is told from keys however the input is cut
+- `relays_toml`: `relays.toml` (relays and paths of remote access) and the typed listen addresses of the direct path: read, write and read back unchanged with nothing dropped; every relay kept is usable (an IPv6 host a real address, the pinned fingerprint 16 groups of four hex digits), names and devices once each, routes only to registered relays, and no listen or direct address is unspecified (not even as `::ffff:0.0.0.0`) or without a port
+- `relay_invite`: Invitation lines of `patina-relay` (`patina-relay://host[:port][/path]?mode=…&fp=…&code=…`) and every line as an entry `name=<line>` of the policy's `preset_relays`: an IPv6 host only in brackets, a fingerprint of the right length, a valid mode and code, one form of the line reads back the same, an accepted line is a relay `relays.toml` keeps, and preset relays are usable and allowed by the policy
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no
