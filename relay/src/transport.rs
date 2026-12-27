@@ -11,6 +11,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use tokio_tungstenite::tungstenite::protocol::{Message, WebSocketConfig};
 use tokio_tungstenite::WebSocketStream;
 
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
@@ -171,14 +173,19 @@ impl FrameWriter {
         }
     }
 
+    /// Closes politely, but gives up after [`CLOSE_WAIT`]: a client that reads nothing must not
+    /// keep its connection (and its slot) forever.
     pub async fn close(&mut self) {
-        match self {
-            FrameWriter::Stream(w) => {
-                let _ = w.shutdown().await;
+        let close = async {
+            match self {
+                FrameWriter::Stream(w) => {
+                    let _ = w.shutdown().await;
+                }
+                FrameWriter::Ws(w) => {
+                    let _ = w.close().await;
+                }
             }
-            FrameWriter::Ws(w) => {
-                let _ = w.close().await;
-            }
-        }
+        };
+        let _ = tokio::time::timeout(CLOSE_WAIT, close).await;
     }
 }

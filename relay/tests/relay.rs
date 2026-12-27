@@ -595,6 +595,21 @@ fn a_ping_flood_from_a_client_that_does_not_read_is_not_buffered() {
 }
 
 #[test]
+fn a_client_that_does_not_read_gives_its_slot_back_after_the_handshake_time() {
+    let relay = start(
+        "ws",
+        "",
+        "[limits]\nhandshake_timeout_secs = 1\nmax_connections_per_ip = 1\n",
+    );
+    // The relay's writes to this client stall: it never reads, nor proves access.
+    let stalled = ping_flood(relay.port, 400_000);
+    let mut options = relay.options(Mode::PlainWs { path: "/".into() });
+    options.timeout = Duration::from_secs(2);
+    wait_until(|| Client::connect(&options).is_ok());
+    drop(stalled);
+}
+
+#[test]
 fn limits_on_connections_addresses_frames_and_idleness() {
     let relay = start(
         "tls",
