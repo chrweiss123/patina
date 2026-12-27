@@ -682,10 +682,14 @@ impl App {
             self.library.start_queue.clear();
             return Task::none();
         }
-        match self.library.start_queue.pop() {
-            Some(id) => self.library_fetch(&id, Purpose::Fetch),
-            None => Task::none(),
+        // One the policy refuses (or without git) starts nothing: go on with the next.
+        while let Some(id) = self.library.start_queue.pop() {
+            let task = self.library_fetch(&id, Purpose::Fetch);
+            if self.library.busy.is_some() || self.library.review.is_some() {
+                return task;
+            }
         }
+        Task::none()
     }
 
     /// Starts a fetch of library `id` (making its clone first if there is none).

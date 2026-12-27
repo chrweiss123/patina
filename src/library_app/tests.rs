@@ -693,3 +693,41 @@ fn a_host_list_marked_only_on_this_device_never_leaves_it() {
     assert_eq!(mine.hosts.len(), 2);
     assert!(mine.hosts.iter().any(|h| h.host == "secret-1"));
 }
+
+#[test]
+fn a_library_the_policy_refuses_at_start_does_not_hold_back_the_others() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let mut a = app(&dir, "a");
+    let id_a = add_library(&mut a, &remote);
+    a.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    let mut b = app(&dir, "b");
+    let url = remote.display().to_string();
+    let policy = crate::policy::parse(&format!("[library]\nurls = [\"{url}\"]\n")).policy;
+    crate::policy::set_policy_for_test(policy);
+    for (id, url) in [("aa", "/srv/elsewhere.git"), ("bb", url.as_str())] {
+        b.library.libraries.push(Library {
+            version: store::VERSION,
+            id: id.into(),
+            name: id.into(),
+            url: url.into(),
+            branch: "main".into(),
+            fetch_at_start: true,
+            ..Library::default()
+        });
+    }
+    let _ = b.library_start();
+    assert!(status(&b, "aa").contains("policy"), "{}", status(&b, "aa"));
+    let review = b.library.review.as_ref().expect("bb was fetched");
+    assert_eq!(review.id, "bb");
+}
