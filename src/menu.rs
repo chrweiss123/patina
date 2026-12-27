@@ -83,6 +83,8 @@ pub enum BlockOp {
     CopyMarkdown,
     /// Command and output with time, host and exit code, redacted ("Copy block as evidence").
     CopyEvidence,
+    /// Command, output, time, host and exit code as an entry of the open case file.
+    AddToCase,
     /// The output into a new file in the recording folder.
     SaveOutput,
     /// The command into the shell's command line again (never followed by Enter).
@@ -101,6 +103,7 @@ impl BlockOp {
             BlockOp::CopyBlock => "block.copy_block",
             BlockOp::CopyMarkdown => "block.copy_markdown",
             BlockOp::CopyEvidence => "block.copy_evidence",
+            BlockOp::AddToCase => "block.add_to_case",
             BlockOp::SaveOutput => "block.save_output",
             BlockOp::RunAgain => "block.run_again",
             BlockOp::CreateRule => "block.create_rule",
@@ -460,6 +463,13 @@ pub const ENTRIES: &[EntryDef] = &[
         None,
     ),
     def(
+        "block.add_to_case",
+        "Add to case",
+        Place::Block,
+        Elsewhere::Palette("block:add_to_case"),
+        None,
+    ),
+    def(
         "block.select_output",
         "Select output",
         Place::Block,
@@ -599,6 +609,7 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 BlockOp::CopyEvidence,
                 true,
             ),
+            ("Add to case", Glyph::List, BlockOp::AddToCase, true),
             (
                 "Select output",
                 Glyph::SelectAll,
@@ -1345,6 +1356,7 @@ mod tests {
                 "Copy output",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Select output",
                 "Save output to file",
                 "Create rule from this block",
@@ -1361,10 +1373,14 @@ mod tests {
         );
         assert_eq!(
             extras(&state)[4].message,
-            Message::Block(BlockOp::SelectOutput, target)
+            Message::Block(BlockOp::AddToCase, target)
         );
         assert_eq!(
             extras(&state)[5].message,
+            Message::Block(BlockOp::SelectOutput, target)
+        );
+        assert_eq!(
+            extras(&state)[6].message,
             Message::Block(BlockOp::SaveOutput, target)
         );
         assert_eq!(
@@ -1393,13 +1409,14 @@ mod tests {
                 "Copy output",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Select output",
                 "Save output to file",
                 "Create rule from this block"
             ]
         );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 7.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 8.0 * item_height());
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
@@ -1448,6 +1465,7 @@ mod tests {
                 "Copy command",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Create rule from this block"
             ]
         );
@@ -1626,6 +1644,7 @@ mod tests {
             BlockOp::CopyBlock,
             BlockOp::CopyMarkdown,
             BlockOp::CopyEvidence,
+            BlockOp::AddToCase,
             BlockOp::SaveOutput,
             BlockOp::RunAgain,
             BlockOp::CreateRule,

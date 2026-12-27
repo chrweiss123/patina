@@ -14,6 +14,7 @@ mod de_allsearch;
 mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
+mod de_case;
 mod de_comfort;
 mod de_compat;
 mod de_config;
@@ -68,7 +69,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 57] = [
+const TABLES: [&[(&str, &str)]; 58] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -93,6 +94,7 @@ const TABLES: [&[(&str, &str)]; 57] = [
     de_whatsnew::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
+    de_case::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_snippets::ENTRIES,
@@ -569,6 +571,9 @@ pub(crate) mod tests {
             include_str!("editor/history.rs"),
             include_str!("evidence_app.rs"),
             include_str!("evidence_list.rs"),
+            include_str!("case_app.rs"),
+            include_str!("case_card.rs"),
+            include_str!("case/export.rs"),
             include_str!("tmux_link.rs"),
             include_str!("tmux_app.rs"),
             include_str!("recovery_app.rs"),

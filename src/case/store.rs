@@ -102,7 +102,9 @@ pub fn create(folder: &Path, id: &str, title: &str, now: Millis) -> io::Result<(
 /// case is refused ([`refused`] tells which entry), so nothing is ever appended to a file that
 /// was changed.
 pub fn append(path: &Path, draft: &Draft, now: Millis) -> io::Result<Case> {
-    let _one = APPEND.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _one = APPEND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let _running = recorder::Running::new();
     let mut file = OpenOptions::new()
         .read(true)
@@ -190,7 +192,11 @@ mod tests {
     use super::*;
 
     fn mode(path: &Path) -> u32 {
-        std::fs::metadata(path).expect("exists").permissions().mode() & 0o777
+        std::fs::metadata(path)
+            .expect("exists")
+            .permissions()
+            .mode()
+            & 0o777
     }
 
     #[test]
@@ -235,7 +241,9 @@ mod tests {
             })
         );
         // The file is as the change left it.
-        assert!(!std::fs::read_to_string(&path).expect("read").contains("second"));
+        assert!(!std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("second"));
         // A cut last line is refused too, never extended.
         std::fs::write(&path, &text[..text.len() - 3]).expect("cut");
         let err = append(&path, &draft(Kind::Note, "", "third"), T0).expect_err("refused");

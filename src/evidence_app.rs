@@ -231,7 +231,7 @@ fn prompt_identity(text: &str) -> Option<crate::userhost::Identity> {
 /// block's own prompt (`prompt`, its text); without one, the host the pane was opened for
 /// while no prompt of it showed a `user@host`; else no host and no user. Never the newest
 /// prompt's: the block may have run before an ssh to another host, or after it ended.
-fn block_context(pane: &Pane, prompt: Option<&str>) -> evidence::Context {
+pub(crate) fn block_context(pane: &Pane, prompt: Option<&str>) -> evidence::Context {
     let mut context = pane_context(pane);
     let (host, user) = match (prompt.and_then(prompt_identity), &pane.launch) {
         (Some(identity), _) => (Some(identity.host), Some(identity.user)),

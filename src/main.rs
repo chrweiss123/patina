@@ -18,6 +18,8 @@ mod broadcast_save;
 mod broadcast_saved;
 mod capture;
 mod case;
+mod case_app;
+mod case_card;
 mod changelog;
 mod cleantext;
 mod clock;
@@ -799,6 +801,8 @@ struct Win {
     tunnel_list: Option<tunnel_list::State>,
     /// The open card "Evidence logs", otherwise `None`.
     evidence_logs: Option<evidence_list::State>,
+    /// The open card "Case file", otherwise `None`.
+    case_card: Option<case_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -1000,6 +1004,8 @@ struct App {
     launch_program: Option<Shell>,
     /// The host connections that failed (memory only, see `failures.rs`).
     failures: failures::Failures,
+    /// The case entries are added to (one for all windows, see `case_app.rs`).
+    case: Option<case_card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
     /// Export and import of the settings (see `transfer_app.rs`).
@@ -1125,6 +1131,8 @@ enum Message {
     RecordingStop(PaneId),
     /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
     Evidence(evidence_app::Event),
+    /// The card "Case file" and its work in the background (see `case_app.rs`).
+    Case(case_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -1727,6 +1735,7 @@ impl App {
             #[cfg(test)]
             launch_program: None,
             failures: failures::Failures::default(),
+            case: None,
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
@@ -3773,6 +3782,7 @@ impl App {
             Message::PaneRestore => self.toggle_maximise(),
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
+            Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.tmux_force_size();
@@ -3889,6 +3899,7 @@ impl App {
                 self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
             }
             menu::BlockOp::CopyEvidence => self.copy_block_evidence(target),
+            menu::BlockOp::AddToCase => self.add_block_to_case(target),
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
@@ -3956,6 +3967,7 @@ impl App {
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
+            Action::OpenCase => return self.open_case_card(None),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
@@ -6270,6 +6282,12 @@ impl App {
             layers.push(
                 evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
                     .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
+            );
+        }
+        if let Some(card) = &win.case_card {
+            layers.push(
+                case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
+                    .map(|msg| Message::Case(case_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -9270,6 +9288,7 @@ impl App {
                 self.toggle_recording(id)
             }
             Command::EvidenceLogs => self.open_evidence_logs(),
+            Command::Case(cmd) => self.case_command(cmd),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::ToggleBroadcastPane => {
                 let id = self.focused().id;

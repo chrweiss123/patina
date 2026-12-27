@@ -44,12 +44,6 @@ pub struct Rendered {
     pub counts: BTreeMap<Category, usize>,
 }
 
-impl Rendered {
-    pub fn redacted(&self) -> usize {
-        self.counts.values().sum()
-    }
-}
-
 /// The redactor for `case`: `options` plus the hosts and users the case names.
 fn redactor(case: &Case, mut options: redact::Options) -> Redactor {
     for entry in &case.entries {
@@ -161,7 +155,11 @@ fn markdown(
         .first()
         .map(|(_, shown)| (shown.case.as_str(), shown.title.as_str()))
         .unwrap_or_default();
-    let mut out = format!("# {}: {}\n\n", fill(tr("Case {id}"), &[("id", &md(id))]), md(title));
+    let mut out = format!(
+        "# {}: {}\n\n",
+        fill(tr("Case {id}"), &[("id", &md(id))]),
+        md(title)
+    );
     let fact = |label: &'static str, value: &str| format!("- {}: {value}\n", tr(label));
     out += &fact("Exported", &utc(now));
     out += &fact("Patina", env!("CARGO_PKG_VERSION"));
@@ -293,7 +291,7 @@ mod tests {
         crate::i18n::set_language(crate::i18n::Lang::En);
         let case = read(&sample());
         let rendered = render(&case, Format::Json, options(&[]), T0 + 60_000);
-        assert_eq!(rendered.redacted(), 0);
+        assert_eq!(rendered.counts.values().sum::<usize>(), 0);
         let value: serde_json::Value = serde_json::from_str(&rendered.text).expect("JSON");
         assert_eq!(value["format"], JSON_FORMAT);
         assert_eq!(value["case"], "INC-42");
@@ -328,7 +326,7 @@ mod tests {
             for secret in ["web1.example.org", "10.1.2.3", "admin@"] {
                 assert!(!rendered.text.contains(secret), "{format:?}: {secret}");
             }
-            assert!(rendered.redacted() > 0);
+            assert!(rendered.counts.values().sum::<usize>() > 0);
             // The hashes stay those of the file.
             assert!(rendered.text.contains(case.head()));
         }
@@ -343,7 +341,10 @@ mod tests {
         crate::i18n::set_language(crate::i18n::Lang::En);
         let case = read(&sample());
         let text = render(&case, Format::Markdown, options(&[]), T0).text;
-        assert!(text.starts_with("# Case INC-42: Disk full on web1\n"), "{text}");
+        assert!(
+            text.starts_with("# Case INC-42: Disk full on web1\n"),
+            "{text}"
+        );
         assert!(text.contains("Case file unchanged: the chain of 4 entries holds."));
         assert!(text.contains("### 3 · 2026-12-25 10:00:02.000 UTC · Command block"));
         assert!(text.contains("```console\n$ df -h\n/dev/sda1 100%"));

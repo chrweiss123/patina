@@ -77,7 +77,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Open, Kind::Pane, Kind::Block, Kind::Note, Kind::Marker];
+    pub const ALL: [Kind; 5] = [
+        Kind::Open,
+        Kind::Pane,
+        Kind::Block,
+        Kind::Note,
+        Kind::Marker,
+    ];
 
     /// The word in the file.
     pub fn id(self) -> &'static str {
@@ -319,12 +325,16 @@ impl Case {
 
     /// The case title (of the `open` entry).
     pub fn title(&self) -> &str {
-        self.entries.first().map_or("", |entry| entry.title.as_str())
+        self.entries
+            .first()
+            .map_or("", |entry| entry.title.as_str())
     }
 
     /// The hash of the last entry: what the whole chain comes down to.
     pub fn head(&self) -> &str {
-        self.entries.last().map_or(ZERO_HASH, |entry| entry.hash.as_str())
+        self.entries
+            .last()
+            .map_or(ZERO_HASH, |entry| entry.hash.as_str())
     }
 
     /// "Case file unchanged?": the chain holds from the first entry to the last line.
@@ -566,7 +576,10 @@ pub(crate) mod tests {
              prev:64:0000000000000000000000000000000000000000000000000000000000000000\n"
         );
         // A known value, so another implementation can check itself against it.
-        assert_eq!(entry.hash, crate::plugin::repo::sha256_hex(canonical.as_bytes()));
+        assert_eq!(
+            entry.hash,
+            crate::plugin::repo::sha256_hex(canonical.as_bytes())
+        );
         // Lengths are bytes: a value cannot run into the next field.
         let a = next_entry("A", None, &draft(Kind::Note, "x\ntext:0:", ""), T0);
         let b = next_entry("A", None, &draft(Kind::Note, "x", "text:0:"), T0);
@@ -712,11 +725,20 @@ pub(crate) mod tests {
             entry: 1,
             problem: Problem::Unreadable,
         });
-        assert_eq!(broken(""), Some(Broken { entry: 1, problem: Problem::Empty }));
+        assert_eq!(
+            broken(""),
+            Some(Broken {
+                entry: 1,
+                problem: Problem::Empty
+            })
+        );
         assert_eq!(at_first("not json".into()), unreadable);
         assert_eq!(at_first("[]".into()), unreadable);
         // Unknown, missing and doubled keys.
-        assert_eq!(at_first(with_value(&good[0], "extra", "x".into())), unreadable);
+        assert_eq!(
+            at_first(with_value(&good[0], "extra", "x".into())),
+            unreadable
+        );
         let missing = good[0].replace("\"exit\":\"\",", "");
         assert_eq!(at_first(missing), unreadable);
         let doubled = good[0].replacen('{', "{\"exit\":\"\",", 1);
@@ -735,7 +757,11 @@ pub(crate) mod tests {
             ("prev", "A".repeat(64).into()),
             ("seq", "1".into()),
         ] {
-            assert_eq!(at_first(with_value(&good[0], key, value)), unreadable, "{key}");
+            assert_eq!(
+                at_first(with_value(&good[0], key, value)),
+                unreadable,
+                "{key}"
+            );
         }
         // A line longer than the limit is not parsed at all.
         assert_eq!(at_first("x".repeat(MAX_LINE + 1)), unreadable);
