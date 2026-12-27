@@ -929,6 +929,8 @@ struct App {
     /// `workspaces.toml` (next to the config file) to save to and watch; no path disables both
     /// (tests).
     workspaces_file: WatchedFile,
+    /// The name of the active workspace (see `workspaces_app.rs`); not kept across a restart.
+    workspace: Option<String>,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -1696,6 +1698,7 @@ impl App {
             rules: rules_app::RulesState::new(&settings.rules),
             tunnels_file: WatchedFile::new(tunnels_path),
             workspaces_file: WatchedFile::new(workspaces_path),
+            workspace: None,
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
@@ -2284,8 +2287,10 @@ impl App {
                 None => (self.shell.clone(), Vec::new()),
             },
         };
-        // The profile's variables come last, on top of the usual ones (the denied ones are gone).
+        // The profile's variables come last, on top of the usual ones (the denied ones are gone),
+        // then those of the active workspace.
         env.extend(plan.env);
+        env.extend(self.workspace_env());
         let mut pane = self.start_pane(size, plan.cwd, program, env)?;
         pane.profile = Some(label);
         Some(pane)
@@ -3978,6 +3983,7 @@ impl App {
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
+            Action::SwitchWorkspace => return self.open_workspace_picker(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
@@ -8979,11 +8985,14 @@ impl App {
                 plugin,
             }
         };
+        // The active workspace offers only its own snippets (those of plugins stay).
+        let workspace = self.active_workspace();
         let snippets = self
             .settings
             .snippets
             .list
             .iter()
+            .filter(|snippet| workspace.is_none_or(|space| space.offers_snippet(&snippet.name)))
             .map(|snippet| info(snippet, None))
             .chain(plugin_snippets.iter().map(|(plugin, title, snippet)| {
                 info(snippet, Some(((*plugin).to_owned(), (*title).to_owned())))
@@ -9033,6 +9042,16 @@ impl App {
                     hint: layout.summary(),
                 })
                 .collect(),
+            workspaces: palette_entries::WorkspacesInfo {
+                list: self
+                    .settings
+                    .workspaces
+                    .list
+                    .iter()
+                    .map(|space| (space.name.clone(), space.summary()))
+                    .collect(),
+                active: workspace.map(|space| space.name.clone()),
+            },
             scheme: self.settings.appearance.scheme,
             broadcast: palette_entries::BroadcastState {
                 on: ring.is_some(),
@@ -9280,6 +9299,9 @@ impl App {
             Command::SaveTabAsLayout => self.save_as_layout(LayoutScope::Tab),
             Command::SaveWindowAsLayout => self.save_as_layout(LayoutScope::Window),
             Command::SaveAllWindowsAsLayout => self.save_as_layout(LayoutScope::AllWindows),
+            Command::SwitchWorkspace(name) => self.switch_workspace(&name),
+            Command::SaveAsWorkspace => self.save_as_workspace(),
+            Command::LeaveWorkspace => self.leave_workspace(),
             Command::NewTabWithProfile(name) => {
                 self.new_tab_with(Some(&name));
                 Task::none()

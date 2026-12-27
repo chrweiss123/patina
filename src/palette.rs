@@ -622,6 +622,7 @@ mod tests {
             shared_connection: None,
             several_windows: false,
             layouts: Vec::new(),
+            workspaces: Default::default(),
             scheme: Default::default(),
             tab: Default::default(),
         })
@@ -1032,6 +1033,7 @@ mod tests {
             shared_connection: None,
             several_windows: false,
             layouts: Vec::new(),
+            workspaces: Default::default(),
             scheme: Default::default(),
             tab: Default::default(),
         })
@@ -1157,6 +1159,7 @@ mod tests {
             shared_connection: None,
             several_windows: false,
             layouts: Vec::new(),
+            workspaces: Default::default(),
             scheme: Default::default(),
             tab: Default::default(),
         });

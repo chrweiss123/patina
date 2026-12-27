@@ -76,6 +76,23 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Arbeitsbereiche wurden nicht gespeichert: Die Datei der Arbeitsbereiche hat Inhalte, die Patina nicht behalten kann, und {path} enthält bereits eine frühere Sicherung. Korrigiere die Datei oder verschiebe die Sicherung.",
     ),
     // The running app (workspaces_app.rs, palette_entries.rs, keymap.rs)
+    ("Switch workspace…", "Arbeitsbereich wechseln …"),
+    ("Switch to workspace: {name}", "Zu Arbeitsbereich wechseln: {name}"),
+    ("Leave workspace “{name}”", "Arbeitsbereich „{name}“ verlassen"),
+    (
+        "Save current as workspace…",
+        "Aktuelles als Arbeitsbereich speichern …",
+    ),
+    ("active", "aktiv"),
+    (
+        "The workspace “{name}” no longer exists.",
+        "Den Arbeitsbereich „{name}“ gibt es nicht mehr.",
+    ),
+    ("Workspace “{name}” is active.", "Arbeitsbereich „{name}“ ist aktiv."),
+    (
+        "No workspace is active: all snippets are offered, new shells get no workspace variables.",
+        "Kein Arbeitsbereich ist aktiv: Alle Snippets werden angeboten, neue Shells bekommen keine Variablen eines Arbeitsbereichs.",
+    ),
     (
         "The workspaces file is full: 1 workspace was not saved.",
         "Die Datei der Arbeitsbereiche ist voll: 1 Arbeitsbereich wurde nicht gespeichert.",
