@@ -33,4 +33,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Could not start {count} of {total} panes.",
         "{count} von {total} Panes konnten nicht gestartet werden.",
     ),
+    (
+        "No pane receives this input: the text stays in the line.",
+        "Kein Pane empfängt diese Eingabe: Der Text bleibt in der Zeile.",
+    ),
 ];
