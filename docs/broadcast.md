@@ -40,6 +40,8 @@ Enter chooses, Esc closes it:
   Enter to all participating panes, also those in other tabs and windows; in
   red it shows how many of them are live. Opening it starts a broadcast if the
   tab has none (as Enter in the menu would); stopping the broadcast closes it.
+  While no pane receives it (all left out, their connections ended), Enter
+  keeps the text in the line and says so.
 - The [input editor](input-editor.md) of a participating pane (Ctrl+Shift+J)
   sends its text to all participating panes, like typing there.
 - Hosts whose names match the live pattern are marked, and dangerous commands
