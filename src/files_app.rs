@@ -124,15 +124,17 @@ pub enum Event {
     Changed(Result<(), String>),
 }
 
-/// A copy between the host and this computer.
+/// A copy between the host `host` and this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Copy {
     Down {
+        host: Launch,
         remote: String,
         dir: PathBuf,
         name: String,
     },
     Up {
+        host: Launch,
         local: PathBuf,
         dir: String,
         name: String,
@@ -143,6 +145,12 @@ impl Copy {
     fn name(&self) -> &str {
         match self {
             Copy::Down { name, .. } | Copy::Up { name, .. } => name,
+        }
+    }
+
+    fn host(&self) -> &Launch {
+        match self {
+            Copy::Down { host, .. } | Copy::Up { host, .. } => host,
         }
     }
 }
@@ -491,10 +499,13 @@ impl App {
                 self.w.files.rename = None;
                 return Task::none();
             }
-            Msg::Done(reply) => match reply.take() {
-                Some(event) => self.files_event(event),
-                None => Task::none(),
-            },
+            // Answers never move the list (a copy's progress would pull it back all the time).
+            Msg::Done(reply) => {
+                return match reply.take() {
+                    Some(event) => self.files_event(event),
+                    None => Task::none(),
+                }
+            }
         };
         Task::batch([task, self.files_scroll()])
     }
@@ -528,9 +539,8 @@ impl App {
         let Some(fs) = self.files_fs() else {
             return Task::none();
         };
-        let state = &mut self.w.files;
-        state.gen += 1;
-        let gen = state.gen;
+        // The listing's generation: a folder opened meanwhile drops the preview.
+        let gen = self.w.files.gen;
         self.files_job(Box::new(move |_| Event::Previewed {
             gen,
             name,
@@ -545,7 +555,14 @@ impl App {
             self.show_toast(tr("A copy is under way; wait for it to end.").to_owned());
             return Task::none();
         }
-        let Some(session) = state.remote.as_ref().map(|r| r.session.clone()) else {
+        // The host of the copy may have been left for another one meanwhile.
+        let Some(session) = state
+            .remote
+            .as_ref()
+            .filter(|remote| same_host(&remote.launch, copy.host()))
+            .map(|remote| remote.session.clone())
+        else {
+            state.error = Some(tr("The host of this copy is no longer connected.").to_owned());
             return Task::none();
         };
         let label = match &copy {
@@ -559,12 +576,12 @@ impl App {
         });
         self.files_job(Box::new(move |progress| {
             let result = match &copy {
-                Copy::Down { remote, dir, name } => {
-                    files::download(&session, remote, dir, name, replace, progress)
-                }
-                Copy::Up { local, dir, name } => {
-                    files::upload(&session, local, dir, name, replace, progress)
-                }
+                Copy::Down {
+                    remote, dir, name, ..
+                } => files::download(&session, remote, dir, name, replace, progress),
+                Copy::Up {
+                    local, dir, name, ..
+                } => files::upload(&session, local, dir, name, replace, progress),
             };
             Event::Copied { copy, result }
         }))
@@ -575,11 +592,15 @@ impl App {
         let (Some(at), Some(entry)) = (&state.at, state.listing.entries.get(index)) else {
             return Task::none();
         };
-        if at.launch.is_none() || !matches!(entry.kind, Kind::File | Kind::Link) {
+        let Some(host) = at.launch.clone() else {
+            return Task::none();
+        };
+        if !matches!(entry.kind, Kind::File | Kind::Link) {
             return Task::none();
         }
         let dir = self.files_download_dir();
         let copy = Copy::Down {
+            host,
             remote: files::join(&at.dir, &entry.name),
             dir,
             name: entry.name.clone(),
@@ -615,6 +636,7 @@ impl App {
             return Task::none();
         };
         let copy = Copy::Up {
+            host: remote.launch.clone(),
             local: PathBuf::from(files::join(&at.dir, &entry.name)),
             dir: remote.dir.clone(),
             name: entry.name.clone(),
@@ -635,6 +657,9 @@ impl App {
             Some(entry) if entry.kind == Kind::Dir => files::join(&at.dir, &entry.name),
             _ => at.dir.clone(),
         };
+        if path.is_empty() {
+            return Task::none();
+        }
         let Some(command) = files::cd_command(&path) else {
             self.show_toast(tr("This path has control characters; it is not typed.").to_owned());
             return Task::none();

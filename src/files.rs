@@ -309,7 +309,7 @@ fn list_local(dir: &Path) -> io::Result<Listing> {
         } else {
             Kind::Other
         };
-        let size = (kind == Kind::File).then(|| meta.len());
+        let size = (kind == Kind::File).then_some(meta.len());
         if !listing.push(entry.file_name().as_encoded_bytes(), kind, size) {
             break;
         }

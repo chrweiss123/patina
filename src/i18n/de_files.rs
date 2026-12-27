@@ -116,6 +116,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This name cannot be used on this computer.",
         "Dieser Name kann auf diesem Computer nicht verwendet werden.",
     ),
+    (
+        "The host of this copy is no longer connected.",
+        "Der Host dieser Kopie ist nicht mehr verbunden.",
+    ),
     ("Only files can be copied.", "Nur Dateien können kopiert werden."),
     (
         "The file browser works with ssh hosts only.",
