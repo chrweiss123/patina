@@ -209,7 +209,9 @@ impl App {
 
     /// The shell of a host pane: `program` and `args` as `Launch::command` built and validated
     /// them, with Patina's options in front when the decision allows them. Also returns
-    /// whether the pane shares. Tests start the fake ssh when they set one (else
+    /// whether the pane shares. A new pane to a shared connection that may have died with the
+    /// network (see [`Self::suspect_shared_connections`]) logs in on its own instead of
+    /// joining it; the next Connect or Reconnect stops that connection. Tests start the fake ssh when they set one (else
     /// `launch_program`, as for every host pane).
     pub(crate) fn host_shell(
         &self,
@@ -217,9 +219,11 @@ impl App {
         program: String,
         args: Vec<String>,
     ) -> (Shell, bool) {
+        let key = sshmux::key(launch);
+        let suspect = self.mux.suspect.contains(&key) || self.mux.stops.contains_key(&key);
         let (args, shared) = match self.sharing_decision(launch) {
-            Decision::Share(options) => (sshmux::with_options(options, args), true),
-            Decision::Own(_) => (args, false),
+            Decision::Share(options) if !suspect => (sshmux::with_options(options, args), true),
+            Decision::Share(_) | Decision::Own(_) => (args, false),
         };
         #[cfg(test)]
         {
@@ -1042,6 +1046,24 @@ exec sleep 600
         assert_eq!(app.mux.started.borrow().len(), started + 5);
         assert!(app.mux.stops.is_empty());
         assert!(!app.mux.suspect.contains(&key_of(&app, ids[1])));
+        // A new pane to a host whose shared connection may be dead logs in on its own; once
+        // the connection was stopped, new panes share again.
+        loss(&mut app);
+        let web01 = *ids
+            .iter()
+            .find(|id| app.any_pane(**id).unwrap().host.as_deref() == Some("web01"))
+            .unwrap();
+        let fresh = open(&mut app, "web01", None);
+        assert!(!app.any_pane(fresh).unwrap().shared);
+        assert!(!last_started(&app)
+            .iter()
+            .any(|arg| arg.starts_with("ControlPath")));
+        let _ = app.disconnect_pane(web01);
+        let _ = app.update(Message::Connection(crate::connection::Msg::Connect(web01)));
+        let _ = app.update(Message::Sharing(Msg::StoppedSuspect(key_of(&app, web01))));
+        assert!(app.any_pane(web01).unwrap().shared);
+        let again = open(&mut app, "web01", None);
+        assert!(app.any_pane(again).unwrap().shared);
     }
 
     #[test]

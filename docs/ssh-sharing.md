@@ -63,7 +63,7 @@ with `[ssh] connection_sharing = false` (see [System policy](policy.md)).
   the pane logs in anew instead of waiting on a dead connection. Any other way
   back to that host after the network went away (Connect after Disconnect, a
   group's **Reconnect all**, connecting or reconnecting tmux) stops it first
-  the same way, once.
+  the same way, once. Until then a new pane to that host logs in on its own.
 
 ## How long a connection lives
 
