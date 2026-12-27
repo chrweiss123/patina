@@ -5,8 +5,9 @@
 //! The masking itself is `present.rs`. Here it gets the names Patina knows: the `user@host`
 //! of every pane's prompt, the hosts panes were opened for or run ssh to, the hosts and users
 //! of the host lists and of `~/.ssh/config`, the hosts the host picker and the host cockpit
-//! loaded (also from Teleport or plugins), the SSH tunnels' hosts and the local user name. They are gathered after every message (a few
-//! string compares) and the masking is built again only when they or the settings changed.
+//! loaded (also from Teleport or plugins), the SSH tunnels' hosts and the local user name.
+//! They are gathered after every message (a few string compares) and the masking is built
+//! again only when they or the settings changed.
 //!
 //! What is masked while the mode is on:
 //! * the text of every terminal pane (also the scrollback when scrolled, and full-screen
@@ -211,9 +212,16 @@ impl App {
         let (mut hosts, mut users) = self.present.listed.clone();
         for tunnel in &self.settings.tunnels.list {
             hosts.push(tunnel.host.clone());
-            hosts.extend(tunnel.jump.iter().cloned());
             hosts.extend(tunnel.target.clone());
             users.extend(tunnel.user.clone());
+            // Jump hosts are `[user@]host[:port]`.
+            for jump in &tunnel.jump {
+                let target = jump
+                    .rsplit_once(':')
+                    .filter(|(_, port)| port.bytes().all(|byte| byte.is_ascii_digit()))
+                    .map_or(jump.as_str(), |(target, _)| target);
+                push_target(target, &mut hosts, &mut users);
+            }
         }
         for win in self.windows() {
             // The hosts the picker and the cockpit loaded (any source).
