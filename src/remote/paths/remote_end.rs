@@ -293,12 +293,13 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
 /// The remote end of the session service: the kept shells, nobody to confirm.
 fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
     let policy = crate::policy::current();
+    let settings = crate::config::config_path().map(|p| crate::config::load_from(&p).settings);
     let mut notices = Vec::new();
     let registry = Registry::open(
         crate::remote::devices::book::default_path(),
         vault(),
         policy.remote_devices.clone(),
-        None,
+        closed_log_folder(settings.as_ref(), &recording_env()),
         &mut notices,
     );
     for notice in notices {
@@ -307,10 +308,8 @@ fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
     // Never ask the keyring to unlock: nobody is there to answer.
     registry.unlock(false).map_err(|_| NotStarted::NoIdentity)?;
     // The user's choice from config.toml (on by default), or the policy's.
-    let pq_only = policy.sharing.outer_pq_only
-        || crate::config::config_path()
-            .map(|p| crate::config::load_from(&p).settings.sharing.outer_pq_only)
-            .unwrap_or(true);
+    let pq_only =
+        policy.sharing.outer_pq_only || settings.as_ref().is_none_or(|s| s.sharing.outer_pq_only);
     RemoteEnd::start(
         paths,
         &policy.remote,
@@ -321,6 +320,27 @@ fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
         Arc::new(super::relay::RelayConnector),
         keyring(),
     )
+}
+
+/// Where the session service writes the evidence of remote access: the recording folder of
+/// the settings, as the window does.
+fn closed_log_folder(
+    settings: Option<&crate::config::Settings>,
+    env: &crate::recorder::Env,
+) -> Option<PathBuf> {
+    let setting = settings.map_or("", |s| s.recording.folder.as_str());
+    crate::recorder::resolve_folder(setting, env).0
+}
+
+#[cfg(not(test))]
+fn recording_env() -> crate::recorder::Env {
+    crate::recorder::Env::from_process()
+}
+
+/// Tests never write into the real documents folder.
+#[cfg(test)]
+fn recording_env() -> crate::recorder::Env {
+    crate::recorder::Env::default()
 }
 
 #[cfg(not(test))]
@@ -359,6 +379,26 @@ mod tests {
     use crate::remote::paths::relays::Direct as DirectSettings;
     use crate::remote::paths::shells::{ShellMsg, ShellService};
     use crate::test_dir::TempDir;
+
+    #[test]
+    fn the_session_service_writes_the_evidence_into_the_recording_folder() {
+        let mut settings = crate::config::Settings::default();
+        settings.recording.folder = "/srv/evidence".into();
+        let env = crate::recorder::Env::default();
+        assert_eq!(
+            closed_log_folder(Some(&settings), &env),
+            Some(PathBuf::from("/srv/evidence"))
+        );
+        let env = crate::recorder::Env {
+            home: Some(PathBuf::from("/home/u")),
+            ..crate::recorder::Env::default()
+        };
+        settings.recording.folder = "~/logs".into();
+        assert_eq!(
+            closed_log_folder(Some(&settings), &env),
+            Some(PathBuf::from("/home/u/logs"))
+        );
+    }
 
     #[test]
     fn the_window_lock_decides_who_runs_the_remote_end() {
