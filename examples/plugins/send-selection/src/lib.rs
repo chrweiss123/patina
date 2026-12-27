@@ -9,8 +9,10 @@
 //! - It never presses Enter: the user sees the text in the pane and decides.
 //! - It does not try to avoid Patina's questions: a live pane, or a tab in broadcast mode, asks the
 //!   user before anything is typed.
-//! - Without a selection it says so in the header (right `status`) instead of guessing.
+//! - Without a selection it says so in a notice (API 3, no right needed) instead of guessing, and
+//!   not with an error answer: nothing went wrong.
 
+use patina_plugin_sdk::display::{Level, Notice};
 use patina_plugin_sdk::{sendable, Action, Call, Request, Response, Target};
 
 /// The command id from manifest.toml.
@@ -31,7 +33,7 @@ fn send_selection(request: &Request) -> Response {
         } else {
             "Nothing selected"
         };
-        return Response::status(hint, 5);
+        return Response::notice(Notice::new(hint, Level::Info).secs(5));
     };
     // The settings field `target` (a choice: `next` or `active`).
     let to = match request.setting_text("target") {
@@ -53,7 +55,7 @@ mod tests {
 
     fn command(selection: Option<&str>, lang: &str) -> Request {
         Request {
-            api: 2,
+            api: 3,
             call: "command".into(),
             command: Some(COMMAND.into()),
             lang: lang.into(),
@@ -79,7 +81,10 @@ mod tests {
     fn says_so_without_a_selection() {
         for selection in [None, Some("   "), Some("\u{1b}\u{7}")] {
             let response = handle(&command(selection, "de"));
-            assert_eq!(response, Response::status("Nichts ausgewählt", 5));
+            assert_eq!(
+                response,
+                Response::notice(Notice::new("Nichts ausgewählt", Level::Info).secs(5))
+            );
         }
         let mut other = command(Some("x"), "en");
         other.command = Some("other".into());

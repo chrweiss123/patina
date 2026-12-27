@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 2; plugins of API 1 work as before).
+//! A small SDK for Patina plugins (plugin API version 3; plugins of API 1 and 2 work as before).
 //!
-//! A plugin is a WebAssembly module without any imports. Patina calls it with one JSON request
-//! and reads one JSON answer; this crate has the types for both and, with
-//! [`patina_plugin!`], the two exported functions Patina calls. A plugin is just a function:
+//! A plugin is a WebAssembly module. Patina calls it with one JSON request and reads one JSON
+//! answer; this crate has the types for both and, with [`patina_plugin!`], the two exported
+//! functions Patina calls. A plugin is just a function:
 //!
 //! ```
+//! use patina_plugin_sdk::display::{Level, Notice};
 //! use patina_plugin_sdk::{Call, Request, Response};
 //!
 //! fn handle(request: &Request) -> Response {
 //!     match request.call() {
+//!         // Once after loading: start a timer.
+//!         Call::Start => Response::empty().timer("poll", 60),
+//!         Call::Timer(_) => Response::notice(Notice::new("Still here", Level::Info)),
 //!         Call::Status => Response::status("All good", 10),
 //!         _ => Response::empty(),
 //!     }
@@ -29,8 +33,24 @@
 //! `pane.git` (Patina 2.0) requests carry the Git repository of the focused pane
 //! ([`Request::git`]).
 //!
-//! API 3 adds a key-value store of the plugin's own that stays across calls and restarts
-//! ([`store`]).
+//! API 3 (Patina 2.0.0-alpha.4) adds:
+//! - timers the plugin starts itself ([`Response::timer`], [`Call::Start`], [`Call::Timer`]) and
+//!   the clock in every request ([`Request::now_ms`], [`Request::tz`]);
+//! - a key-value store of the plugin's own that stays across calls and restarts ([`store`]);
+//! - notices, its own header element and desktop notifications ([`display`],
+//!   [`Response::notice`], [`Response::header`], [`Action::Notify`]);
+//! - a subtitle and a severity badge for hosts ([`Host::subtitle`], [`Host::severity`]);
+//! - sidebars and forms the plugin describes and Patina draws ([`panel`], [`form`],
+//!   [`Call::Panel`]);
+//! - files through Patina's save and open dialog ([`Response::save_text`],
+//!   [`Response::open_file`], [`Call::File`]);
+//! - larger answers and responses, own timeouts per request ([`Fetch::timeout`]) and gzip.
+//!
+//! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
+//! with this version may keep `api = 2` (or 1) in its manifest and simply not use what API 3
+//! added. Patina then sends requests of that version, and refuses an answer with anything of
+//! API 3 in it. The [`store`] functions are the only imports of a module, and only an `api = 3`
+//! plugin may use them.
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -54,14 +74,15 @@ pub use limits::*;
 pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
-/// Requests of API 1 are handled too.
-pub const API: u32 = 2;
+/// Requests of API 1 and 2 are handled too.
+pub const API: u32 = 3;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Request {
     pub api: u32,
-    /// `command`, `hosts`, `snippets` or `status` (see [`Request::call`]).
+    /// What kind of call this is: `command`, `hosts`, `status`, `timer`, `panel`, … (see
+    /// [`Request::call`]).
     pub call: String,
     /// The user's language: `en` or `de`.
     #[serde(default)]
@@ -78,7 +99,8 @@ pub struct Request {
     /// The selection in the active pane (at most 64 KiB), only with `screen.read`.
     #[serde(default)]
     pub selection: Option<String>,
-    /// The call a `fetched` call follows: `command`, `status` or `refresh` (API 2).
+    /// The call a `fetched` call follows: `command`, `status` or `refresh` (API 2); `timer`,
+    /// `start` or `panel` (API 3).
     #[serde(default, rename = "for")]
     pub for_call: Option<String>,
     /// What the answer that asked for the requests kept (`fetched`, API 2).
@@ -273,7 +295,7 @@ pub enum Call<'a> {
     /// anything.
     Refresh,
     /// The responses to the requests of the answer to this call (`command`, `status` or
-    /// `refresh`; API 2): see [`Request::response`].
+    /// `refresh`, API 2; `timer`, `start` or `panel`, API 3): see [`Request::response`].
     Fetched(&'a str),
     /// One of the user's rules hands the plugin an event (API 2, right `rule.events`); the
     /// answer may only show a status hint.
@@ -477,8 +499,8 @@ pub enum Target {
     Next,
 }
 
-/// Something Patina should do (only in answers to `command`, `status` and `refresh` calls and
-/// the `fetched` calls that follow them).
+/// Something Patina should do. Which call may answer with which action is noted at each one; the
+/// `fetched` calls that follow a call may do what it may.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
@@ -649,7 +671,8 @@ pub struct Response {
     pub rules: Option<Vec<RuleSuggestion>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
-    /// Shown to the user as the plugin's error (one line).
+    /// Shown to the user as the plugin's error (one line). For anything that is not an error use
+    /// a notice ([`Response::notice`]) instead (API 3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Requests for Patina to make (API 2, at most [`MAX_FETCHES`]); an answer with requests
@@ -769,9 +792,9 @@ impl Response {
         }
     }
 
-    /// The same answer with `actions` as well.
+    /// The same answer with `actions` as well (after the ones it has).
     pub fn with_actions(mut self, actions: Vec<Action>) -> Self {
-        self.actions = actions;
+        self.actions.extend(actions);
         self
     }
 
@@ -1222,7 +1245,8 @@ mod tests {
     #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":3,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":4,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":3,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":2,"call":"hosts"}"#)["hosts"].is_array());
     }

@@ -1,15 +1,16 @@
 # A palette command that reads the selection and types it into the next pane. Reading the
 # screen and sending text together make it a "powerful" plugin: Patina marks it everywhere, and
 # both rights start switched off at install. Its settings field chooses the pane it types into.
-api = 2
+# Without a selection it says so in a notice (API 3, no right needed).
+api = 3
 name = "send-selection"
-version = "0.2.0"
+version = "0.3.0"
 title = "Send selection"
 title_de = "Auswahl senden"
 author = "Patina examples"
 description = "A palette command that types the selected text into the next pane of the tab (never presses Enter)."
 description_de = "Ein Befehl in der Palette, der den ausgewählten Text in das nächste Pane des Tabs tippt (drückt nie Enter)."
-rights = ["palette", "screen.read", "pane.send", "status"]
+rights = ["palette", "screen.read", "pane.send"]
 
 [[command]]
 id = "send-selection"
