@@ -1203,15 +1203,6 @@ pub fn serialize(layouts: &Layouts) -> String {
     serialize_capped(layouts).0
 }
 
-/// The notice for `omitted` layouts left out of a full file (see [`serialize_capped`]).
-pub fn file_full_text(omitted: usize) -> String {
-    count_text(
-        omitted,
-        "The layouts file is full: 1 layout was not saved. Delete some large layouts.",
-        "The layouts file is full: {count} layouts were not saved. Delete some large layouts.",
-    )
-}
-
 /// The file content, and how many layouts did not fit under [`MAX_FILE_BYTES`] (they are
 /// left out, so that a file Patina wrote is always one Patina reads back).
 pub fn serialize_capped(layouts: &Layouts) -> (String, usize) {
@@ -1411,12 +1402,6 @@ mod tests {
                 not_started_text(1, 1),
                 not_started_text(1, 4),
                 not_started_text(2, 4),
-                file_full_text(1),
-                file_full_text(2),
-                crate::snippets::file_full_text(1),
-                crate::rules::file::file_full_text(1),
-                crate::tunnels::file::file_full_text(1),
-                crate::tunnels::file::file_full_text(3),
             ]
         };
         assert_eq!(
@@ -1425,12 +1410,6 @@ mod tests {
                 "Could not start the pane.",
                 "Could not start 1 of 4 panes.",
                 "Could not start 2 of 4 panes.",
-                "The layouts file is full: 1 layout was not saved. Delete some large layouts.",
-                "The layouts file is full: 2 layouts were not saved. Delete some large layouts.",
-                "The snippets file is full: 1 snippet was not saved. Delete some large snippets.",
-                "The rules file is full: 1 rule was not saved.",
-                "The tunnels file is full: 1 tunnel was not saved.",
-                "The tunnels file is full: 3 tunnels were not saved.",
             ]
         );
         crate::i18n::set_language(crate::i18n::Lang::De);
@@ -1442,12 +1421,6 @@ mod tests {
                 "Das Pane konnte nicht gestartet werden.",
                 "1 von 4 Panes konnte nicht gestartet werden.",
                 "2 von 4 Panes konnten nicht gestartet werden.",
-                "Die Layout-Datei ist voll: 1 Layout wurde nicht gespeichert. Lösche einige große Layouts.",
-                "Die Layout-Datei ist voll: 2 Layouts wurden nicht gespeichert. Lösche einige große Layouts.",
-                "Die Snippet-Datei ist voll: 1 Snippet wurde nicht gespeichert. Lösche einige große Snippets.",
-                "Die Regeldatei ist voll: 1 Regel wurde nicht gespeichert.",
-                "Die Tunneldatei ist voll: 1 Tunnel wurde nicht gespeichert.",
-                "Die Tunneldatei ist voll: 3 Tunnel wurden nicht gespeichert.",
             ]
         );
     }

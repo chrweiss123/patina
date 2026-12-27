@@ -118,6 +118,21 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Whether the period `every` has passed since something happened: `awake` ago by the monotonic
+/// clock and at `last_secs` by the wall clock (Unix seconds), `now_secs` being the wall-clock time
+/// now. The monotonic clock (`Instant`, `thread::sleep`) stops while the computer sleeps; the wall
+/// clock counts the sleep but may be set back. The period by either counts, so "once a day" is
+/// once a calendar day on a laptop that sleeps at night, and a clock set back delays nothing by
+/// more than a day awake.
+pub fn period_passed(
+    every: std::time::Duration,
+    awake: std::time::Duration,
+    last_secs: u64,
+    now_secs: u64,
+) -> bool {
+    awake >= every || now_secs.saturating_sub(last_secs) >= every.as_secs()
+}
+
 /// Milliseconds since the epoch now (0 if the clock is before 1970).
 pub fn now_millis() -> u64 {
     std::time::SystemTime::now()
@@ -188,6 +203,22 @@ pub fn offset_caption(offset: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_period_counts_the_sleep_and_a_clock_set_back() {
+        use std::time::Duration;
+        let day = Duration::from_secs(86_400);
+        let hour = Duration::from_secs(3600);
+        let start = 1_800_000_000;
+        // Awake for an hour, asleep for the rest of the day: the day has passed.
+        assert!(!period_passed(day, hour, start, start + 86_399));
+        assert!(period_passed(day, hour, start, start + 86_400));
+        assert!(period_passed(day, hour, start, start + 3 * 86_400));
+        // The clock set back (also before 1970): a day awake still counts.
+        assert!(!period_passed(day, hour, start, start - 86_400));
+        assert!(period_passed(day, day, start, start - 86_400));
+        assert!(period_passed(day, day, start, 0));
+    }
 
     #[test]
     fn civil_dates_are_right() {

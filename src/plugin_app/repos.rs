@@ -58,8 +58,9 @@ pub(crate) struct Repos {
     pub(crate) net: Arc<OnceLock<Arc<dyn RepoNet>>>,
     /// When the repositories were set up (the daily check waits a minute after it).
     started: Option<Instant>,
-    /// When the lists were last fetched.
-    last_check: Option<Instant>,
+    /// When the lists were last fetched: by the monotonic clock and by the wall clock (Unix
+    /// seconds); a day by either makes the daily check due (see `clock::period_passed`).
+    last_check: Option<(Instant, u64)>,
     /// The updates the last daily check told the user of (each set once).
     told: Vec<(String, String)>,
 }
@@ -199,7 +200,7 @@ impl App {
         repos.fetching = true;
         repos.error = None;
         repos.generation += 1;
-        repos.last_check = Some(Instant::now());
+        repos.last_check = Some((Instant::now(), crate::clock::now_secs()));
         let generation = repos.generation;
         let net = repos.net.clone();
         Some(move || {
@@ -301,7 +302,12 @@ impl App {
             return Task::none();
         }
         let due = match (repos.last_check, repos.started) {
-            (Some(last), _) => last.elapsed() >= CHECK_EVERY,
+            (Some((last, last_secs)), _) => crate::clock::period_passed(
+                CHECK_EVERY,
+                last.elapsed(),
+                last_secs,
+                crate::clock::now_secs(),
+            ),
             (None, Some(started)) => started.elapsed() >= FIRST_CHECK,
             (None, None) => false,
         };
@@ -1059,5 +1065,11 @@ mod tests {
         // Not due again for a day.
         let _ = app.update(Message::Plugin(Msg::RepoTick));
         assert!(!app.plugins.repos.fetching);
+        // A day on the wall clock is a day, also when the computer slept through most of it
+        // (the monotonic clock stopped).
+        let (last, last_secs) = app.plugins.repos.last_check.unwrap();
+        app.plugins.repos.last_check = Some((last, last_secs - CHECK_EVERY.as_secs()));
+        let _ = app.update(Message::Plugin(Msg::RepoTick));
+        assert!(app.plugins.repos.fetching, "due after a day asleep");
     }
 }
