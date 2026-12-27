@@ -983,10 +983,13 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   regular file is opened at all, and the open file is checked again with
   `fstat` before any byte is read: devices, FIFOs and sockets are never read.
   Reading is bounded in count and bytes and runs off the window's thread. Stop
-  ends only the agent's own command: the pane's foreground process group, and
-  only when it runs a program of the agent's command line. It gets SIGTERM, then
-  SIGKILL after two seconds if it is still in front; on an ssh host Stop types
-  Ctrl+C instead of ending the connection. The output of a command is sent to the provider only when the user
+  ends only the agent's own command, and only while the shell integration still
+  marks it as running: the pane's foreground process group, and only when it
+  runs a program of the agent's command line. It gets SIGTERM, then SIGKILL
+  after two seconds if it is still in front; on an ssh host Stop types Ctrl+C
+  instead of ending the connection. In a pane whose shell marks no commands,
+  Stop never signals or types into the pane; it says the command may still be
+  running. The output of a command is sent to the provider only when the user
   sends it for that step. All agent requests pass the same provider approval and
   request log as the chat; `[ai] agent = false` in the system policy switches
   agent mode off.
@@ -1038,7 +1041,7 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   personal access token) is stored only in the system keyring (slot
   `docs:confluence`), bound to the address it was saved for, sent only in the
   `Authorization` header (Basic for Cloud, Bearer for Data Center) and removed
-  from any error text. `confluence.toml` (mode 0600) holds the address, the
+  from any error text (also in base64 and after an echoed `Basic` or `Bearer`). `confluence.toml` (mode 0600) holds the address, the
   approved address, the space key and the parent page id, never the token or
   the e-mail. Markdown is converted locally: HTML in it is escaped, links go
   only to `http`, `https` and `mailto`, and the output is always well-formed
