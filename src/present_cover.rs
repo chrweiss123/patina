@@ -42,7 +42,13 @@ const SECRETS: [&str; 6] = [
 ];
 
 /// Every panel of the sidebar.
-const PANELS: [Panel; 4] = [Panel::Runbooks, Panel::Hosts, Panel::Files, Panel::Ai];
+const PANELS: [Panel; 5] = [
+    Panel::Runbooks,
+    Panel::Hosts,
+    Panel::Files,
+    Panel::Ai,
+    Panel::Agent,
+];
 
 /// The texts of a laid-out widget tree.
 #[derive(Default)]
@@ -232,6 +238,39 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 category,
                 crate::settings_ui::Category::Tunnels | crate::settings_ui::Category::Snippets
             ))
+        }
+        // The AI agent's command: the rule's question with the agent's text.
+        Modal::RunConfirm if variant == 1 => {
+            app.w.pending_run = Some(guard::PendingRun {
+                origin: broadcast::Origin::Snippet(pane, true),
+                bytes: format!("grep {SAMPLE} app.log").into_bytes(),
+                targets: vec![pane],
+                warning: guard::LiveWarning {
+                    line: format!("grep {SAMPLE} app.log"),
+                    rule: String::new(),
+                    hosts: vec!["db-prod-7.example.net".into()],
+                    uncertain: false,
+                    plugin: None,
+                    from_rule: Some(Box::new(crate::rules::ask::Ask {
+                        rule: String::new(),
+                        pane,
+                        pane_label: "alice@bastion".into(),
+                        host: Some("db-prod-7.example.net".into()),
+                        live: true,
+                        broadcast: false,
+                        parts: vec![crate::rules::template::Part::Text(format!(
+                            "grep {SAMPLE} app.log"
+                        ))],
+                        changed: false,
+                        unusual: false,
+                        depth: 0,
+                        why: None,
+                        agent: Some(crate::ai::agent::StepRef { run: 0, step: 1 }),
+                    })),
+                    after_rule: None,
+                },
+            });
+            Some(true)
         }
         Modal::RunConfirm => {
             app.w.pending_run = Some(guard::PendingRun {
@@ -694,6 +733,91 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 },
             }];
         }
+        (Panel::Agent, 0) => {
+            app.w.agent.folder = "/home/alice/10.20.30.40".into();
+            app.w.agent.input = format!("why does {SAMPLE} fail?");
+            let _ = app.toggle_sidebar(panel);
+        }
+        (Panel::Agent, 1) => {
+            use crate::ai::agent::{folder, readonly, Output, Phase, Proposal, ProposalState};
+            use crate::ai::agent::{ReplyState, Run, Step};
+            let _ = app.toggle_sidebar(panel);
+            let dir = crate::test_dir::TempDir::new();
+            let root = dir.join("10.20.30.40");
+            std::fs::create_dir_all(&root).expect("a folder");
+            let proposal = |command: String, verdict, state| {
+                Step::Proposal(Proposal {
+                    command,
+                    verdict,
+                    state,
+                })
+            };
+            app.w.agent.input = format!("and {SAMPLE}?");
+            app.w.agent.notice = Some(format!("Not sent: {SAMPLE}"));
+            app.w.agent.run = Some(Run {
+                id: 0,
+                task: format!("analyse {SAMPLE}"),
+                folder: Some(folder::Folder::open(&root.to_string_lossy()).expect("open")),
+                pane: app.focused().id,
+                pane_label: "alice@bastion".into(),
+                remote: true,
+                provider: "p1".into(),
+                provider_label: "bastion/llama3".into(),
+                messages: Vec::new(),
+                steps: vec![
+                    Step::Listed {
+                        files: 3,
+                        cut: true,
+                    },
+                    Step::Read {
+                        path: format!("{SAMPLE}.log"),
+                        result: Ok((12, 40)),
+                    },
+                    Step::Read {
+                        path: format!("{SAMPLE}.txt"),
+                        result: Err(format!("missing {SAMPLE}")),
+                    },
+                    Step::Sent { bytes: 1234 },
+                    Step::Reply {
+                        text: format!("Look at {SAMPLE}"),
+                        state: ReplyState::Done,
+                    },
+                    Step::Reply {
+                        text: String::new(),
+                        state: ReplyState::Failed(format!("refused by {SAMPLE}")),
+                    },
+                    proposal(format!("grep {SAMPLE} a.log"), Ok(()), ProposalState::Open),
+                    proposal(
+                        format!("rm {SAMPLE}"),
+                        Err(readonly::Refusal::NotListed(SAMPLE.into())),
+                        ProposalState::Open,
+                    ),
+                    proposal(
+                        format!("cat {SAMPLE}"),
+                        Ok(()),
+                        ProposalState::Ran {
+                            output: Some(Output {
+                                text: SAMPLE.into(),
+                                exit: Some(0),
+                            }),
+                        },
+                    ),
+                    proposal(
+                        format!("ls {SAMPLE}"),
+                        Ok(()),
+                        ProposalState::NotSent(format!("gone {SAMPLE}")),
+                    ),
+                    Step::Message(format!("check {SAMPLE}")),
+                    Step::Note(format!("note {SAMPLE}")),
+                ],
+                phase: Phase::Idle,
+                rounds: 1,
+                files_read: 1,
+                file_bytes: 12,
+            });
+            // The folder goes with the test (the panel only shows its path).
+            std::mem::forget(dir);
+        }
         _ => return None,
     }
     Some(())
@@ -720,7 +844,7 @@ fn presentation_mode_masks_every_card_and_panel() {
     for panel in PANELS {
         // A new panel does not compile here until it is listed in `PANELS`.
         match panel {
-            Panel::Runbooks | Panel::Hosts | Panel::Files | Panel::Ai => {}
+            Panel::Runbooks | Panel::Hosts | Panel::Files | Panel::Ai | Panel::Agent => {}
         }
         for variant in 0.. {
             let (mut app, _) = app_with_sample();

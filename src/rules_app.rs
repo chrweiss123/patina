@@ -717,6 +717,7 @@ impl App {
             unusual: rendered.unusual,
             depth: firing.depth,
             why: (rule.automatic && why != Why::NotInRule).then_some(why),
+            agent: None,
         };
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -845,9 +846,13 @@ impl App {
             host: ask.host.clone(),
             ..Firing::default()
         };
-        let record = |app: &mut App, outcome| {
-            let line = app.rule_line(&ask.rule, &firing, ActionKind::Run, outcome);
-            app.rule_record(line);
+        // The AI agent's command (same questions, same checks): its answer goes to the agent.
+        let record = |app: &mut App, outcome| match ask.agent {
+            Some(step) => app.agent_outcome(step, outcome),
+            None => {
+                let line = app.rule_line(&ask.rule, &firing, ActionKind::Run, outcome);
+                app.rule_record(line);
+            }
         };
         if !run {
             record(self, Outcome::Declined);
@@ -867,6 +872,14 @@ impl App {
             record(self, Outcome::Refused);
             return Task::none();
         }
+        // An agent's command is checked once more right before it is written.
+        if ask
+            .agent
+            .is_some_and(|step| !self.agent_may_run(step, &pending))
+        {
+            record(self, Outcome::Refused);
+            return Task::none();
+        }
         let origin = Origin::Snippet(ask.pane, true);
         // A dangerous command on a live host still gets the live warning as a second question;
         // its answer comes back here.
@@ -877,12 +890,14 @@ impl App {
             return Task::none();
         }
         // Set right before the command is written: the block it starts is this rule's.
-        self.rules.runtime.note_sent(
-            ask.pane,
-            &ask.rule,
-            ask.depth.saturating_add(1),
-            Instant::now(),
-        );
+        if ask.agent.is_none() {
+            self.rules.runtime.note_sent(
+                ask.pane,
+                &ask.rule,
+                ask.depth.saturating_add(1),
+                Instant::now(),
+            );
+        }
         self.rule_mark_busy(ask.pane);
         self.deliver(&pending.targets, &pending.bytes, origin);
         record(self, Outcome::Ran);

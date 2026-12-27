@@ -33,8 +33,12 @@
 //!   wiki article written from ticked command blocks (purpose `docs`), saved, copied or
 //!   uploaded to a BookStack wiki (`upload.rs`). See `docs/ai-docs.md`.
 //!
+//! - **The agent** (`agent/`): a task worked on in steps, reading a chosen folder and proposing
+//!   read-only commands that run only after approval (`[ai] agent` of the policy).
+//!
 //! The settings page is `settings_ai.rs` (Settings → AI assistant).
 
+pub mod agent;
 pub mod chat_app;
 pub mod client;
 pub mod context;

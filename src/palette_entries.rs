@@ -220,6 +220,8 @@ pub enum Command {
     AiLog,
     /// The card that writes documentation from the focused pane's blocks (`ai/docs_app.rs`).
     AiDocs,
+    /// "AI agent": its panel.
+    AiAgent,
 }
 
 /// One line of the palette.
@@ -617,6 +619,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         None,
         Command::AiDocs,
+    ));
+    entries.push(bilingual_entry(
+        "ai:agent".to_owned(),
+        Kind::Action,
+        "AI agent",
+        None,
+        None,
+        Command::AiAgent,
     ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);

@@ -814,6 +814,8 @@ struct Win {
     ai: ai::chat_app::State,
     /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
     docs: Option<Box<ai::docs_card::State>>,
+    /// The AI agent of the window (see `ai/agent/`).
+    agent: ai::agent::State,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -3790,6 +3792,7 @@ impl App {
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
                 self.git_command_finished(pane);
+                self.agent_command_finished(pane, &info);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -9487,6 +9490,7 @@ impl App {
             Command::WhatsNew => self.open_whats_new(),
             Command::AiLog => self.ai_show_log(),
             Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
+            Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),

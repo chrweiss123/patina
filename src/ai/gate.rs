@@ -25,6 +25,9 @@ pub enum Purpose {
     /// Documentation (a runbook or a wiki article) written from command blocks the user chose
     /// (see `docs_app.rs`); sent and answered like a chat.
     Docs,
+    /// A step of the AI agent (`ai/agent/`): the task, excerpts of the chosen folder's
+    /// files and the output of commands the user approved.
+    Agent,
 }
 
 impl Purpose {
@@ -34,6 +37,7 @@ impl Purpose {
             Purpose::Chat => "chat",
             Purpose::Models => "models",
             Purpose::Docs => "docs",
+            Purpose::Agent => "agent",
         }
     }
 }
@@ -94,6 +98,8 @@ impl Approved {
 pub struct Context<'a> {
     /// The system policy allows the assistant (`policy::current().ai_allowed()`).
     pub policy_allows: bool,
+    /// The system policy allows agent mode (`policy::current().ai_agent_allowed()`).
+    pub agent_allowed: bool,
     pub config: &'a Config,
 }
 
@@ -102,6 +108,8 @@ pub struct Context<'a> {
 pub enum Refused {
     /// The system policy does not allow the assistant.
     Policy,
+    /// The system policy does not allow agent mode.
+    AgentPolicy,
     /// The master switch is off.
     Off,
     /// No provider with this id in the settings.
@@ -116,6 +124,9 @@ impl Refused {
     pub fn message(&self) -> String {
         match self {
             Refused::Policy => tr("The system policy does not allow the AI assistant.").to_owned(),
+            Refused::AgentPolicy => {
+                tr("The system policy does not allow the AI agent mode.").to_owned()
+            }
             Refused::Off => {
                 tr("The AI assistant is switched off (Settings → AI assistant).").to_owned()
             }
@@ -136,6 +147,9 @@ impl Refused {
 pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Approved, Refused> {
     if !context.policy_allows {
         return Err(Refused::Policy);
+    }
+    if request.purpose == Purpose::Agent && !context.agent_allowed {
+        return Err(Refused::AgentPolicy);
     }
     if !context.config.enabled {
         return Err(Refused::Off);
@@ -185,6 +199,7 @@ mod tests {
     fn ask(config: &Config, policy_allows: bool) -> Result<Approved, Refused> {
         let context = Context {
             policy_allows,
+            agent_allowed: true,
             config,
         };
         let provider = config.providers[0].clone();
@@ -218,6 +233,7 @@ mod tests {
         // A copy of the provider with another URL than the settings have is not trusted.
         let context = Context {
             policy_allows: true,
+            agent_allowed: true,
             config: &approved,
         };
         let mut stale = approved.providers[0].clone();
@@ -227,6 +243,23 @@ mod tests {
             check_and_prepare(&context, Request::models(stale.clone())).unwrap_err(),
             Refused::NotApproved
         );
+        // Agent steps need the policy's agent mode as well; other requests do not.
+        let no_agent = Context {
+            agent_allowed: false,
+            ..context
+        };
+        let mut agent = Request::chat(approved.providers[0].clone(), Vec::new());
+        agent.purpose = Purpose::Agent;
+        assert_eq!(
+            check_and_prepare(&no_agent, agent.clone()).unwrap_err(),
+            Refused::AgentPolicy
+        );
+        assert!(check_and_prepare(&context, agent).is_ok());
+        assert!(check_and_prepare(
+            &no_agent,
+            Request::chat(approved.providers[0].clone(), Vec::new())
+        )
+        .is_ok());
         stale.id = "p9".into();
         assert_eq!(
             check_and_prepare(&context, Request::models(stale)).unwrap_err(),

@@ -1001,6 +1001,9 @@ fn shown_command(line: &str) -> String {
 /// The question of the confirmation, e.g. "Run “rm -rf /tmp/x” on 2 live hosts?".
 pub fn question(pending: &PendingRun) -> String {
     if let Some(ask) = &pending.warning.from_rule {
+        if ask.agent.is_some() {
+            return tr("The AI agent wants to run this command:").to_owned();
+        }
         // The command itself follows in full, its values highlighted.
         return fill(
             tr("Rule “{rule}” wants to run this command:"),
@@ -1140,6 +1143,12 @@ pub fn rule_lines(ask: &crate::rules::ask::Ask) -> Vec<String> {
 /// The hints below a rule's command in the confirmation.
 pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<String> {
     let mut hints = Vec::new();
+    if ask.agent.is_some() {
+        hints.push(
+            tr("Proposed by the AI model: check it before you run it. Patina found it read-only.")
+                .to_owned(),
+        );
+    }
     if ask
         .parts
         .iter()
@@ -2088,6 +2097,7 @@ mod tests {
             unusual: true,
             depth: 0,
             why: Some(crate::rules::gate::Why::Live),
+            agent: None,
         }));
         held
     }
@@ -2133,6 +2143,16 @@ mod tests {
         let ask = plain.warning.from_rule.as_deref().unwrap();
         assert_eq!(rule_lines(ask), ["Pane: web-live-1"]);
         assert!(rule_hints(ask).is_empty());
+        let _ = confirm_dialog(&plain, 1.0, None);
+
+        // The AI agent's command: its own question and a hint that the model proposed it.
+        let ask = plain.warning.from_rule.as_deref_mut().unwrap();
+        ask.rule = String::new();
+        ask.agent = Some(crate::rules::ask::AgentStep { run: 1, step: 2 });
+        assert_eq!(question(&plain), "The AI agent wants to run this command:");
+        assert_eq!(send_label(&plain), "Run");
+        let ask = plain.warning.from_rule.as_deref().unwrap();
+        assert_eq!(rule_hints(ask).len(), 1);
         let _ = confirm_dialog(&plain, 1.0, None);
     }
 

@@ -48,6 +48,7 @@
 - [File browser](file-browser.md)
 - [AI assistant](ai-assistant.md)
 - [Documentation from command blocks](ai-docs.md)
+- [AI agent](ai-agent.md)
 - [Profiles](profiles.md)
 
 # Logs

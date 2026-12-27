@@ -209,6 +209,7 @@ impl App {
     pub(crate) fn ai_gate_context(&self) -> gate::Context<'_> {
         gate::Context {
             policy_allows: crate::policy::current().ai_allowed(),
+            agent_allowed: crate::policy::current().ai_agent_allowed(),
             config: &self.ai.config,
         }
     }
@@ -311,7 +312,7 @@ impl App {
 
     /// The provider that answers in the window's chat: the chosen one while it is approved,
     /// else the first approved one.
-    pub(super) fn ai_provider(&self, state: &State) -> Option<&Provider> {
+    pub(crate) fn ai_provider(&self, state: &State) -> Option<&Provider> {
         let config = &self.ai.config;
         state
             .provider
@@ -327,16 +328,28 @@ impl App {
 
     /// While `pane` is AI active (see `context.rs`): the provider and model of its conversation.
     pub(crate) fn ai_active(&self, pane: PaneId) -> Option<String> {
-        self.windows().find_map(|win| {
-            let state = &win.ai;
-            state.chat.involves(pane).then(|| {
-                state
-                    .used
-                    .clone()
-                    .or_else(|| self.ai_provider(state).map(Provider::label))
-                    .unwrap_or_default()
+        self.windows()
+            .find_map(|win| {
+                let state = &win.ai;
+                state.chat.involves(pane).then(|| {
+                    state
+                        .used
+                        .clone()
+                        .or_else(|| self.ai_provider(state).map(Provider::label))
+                        .unwrap_or_default()
+                })
             })
-        })
+            // A pane the AI agent works in is AI active too.
+            .or_else(|| {
+                self.windows().find_map(|win| {
+                    let agent = &win.agent;
+                    agent
+                        .run
+                        .as_ref()
+                        .filter(|_| agent.involves(pane))
+                        .map(|run| run.provider_label.clone())
+                })
+            })
     }
 
     /// The text of the indicator of an AI active pane.
@@ -694,6 +707,11 @@ impl App {
                 Glyph::Pencil,
                 tr("Create documentation from blocks…"),
                 Message::Docs(super::docs_card::Msg::Open(None)),
+            ),
+            sidebar::header_button(
+                Glyph::Sparkle,
+                tr("AI agent"),
+                Message::Sidebar(sidebar::Msg::Agent(super::agent::app::Msg::Open)),
             ),
             sidebar::header_button(
                 Glyph::Gear,

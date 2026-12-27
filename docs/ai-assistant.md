@@ -9,6 +9,9 @@ you attach by hand, together with your question.
 It never runs anything. A command in an answer gets a **Put into input** button that puts it
 into the pane's input line, without Enter; you read it and press Enter yourself.
 
+For a task in several steps (reading a folder's files, proposing read-only commands you
+approve one by one) see [AI agent](ai-agent.md).
+
 ## Setting it up
 
 Settings → **AI assistant**:
@@ -71,12 +74,13 @@ shell would run its lines at once, and Patina says so instead.
 While a pane is part of the conversation, its top right corner shows **AI mode •
 provider/model**. A pane is part of it from the moment you attach something from it or ask a
 question while it has the focus, until **New chat**. Closing the sidebar keeps the
-conversation and the indicator.
+conversation and the indicator. The pane an [AI agent](ai-agent.md) run works in shows it
+too, until the run is stopped.
 
 ## Request log
 
 Every request is logged, also refused ones: the time (UTC), provider, model, level (`-`
-for now), purpose (`chat`, `models` or `docs`), bytes sent and received, and the result (`ok`,
+for now), purpose (`chat`, `models`, `docs` or `agent`), bytes sent and received, and the result (`ok`,
 `cancelled`, `refused`, `keyring` or an error such as `unreachable`, `timeout`, `tls`,
 `error-status`). Never what was sent or answered. The palette entry
 **AI request log** shows it in the sidebar.

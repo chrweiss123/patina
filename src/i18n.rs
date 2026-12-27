@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+mod de_agent;
 mod de_ai;
 mod de_allsearch;
 mod de_alpha2_fixes;
@@ -82,7 +83,8 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 71] = [
+const TABLES: [&[(&str, &str)]; 72] = [
+    de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
     de_allsearch::ENTRIES,
@@ -643,6 +645,9 @@ pub(crate) mod tests {
             include_str!("ai/docs_card.rs"),
             include_str!("ai/docs_app.rs"),
             include_str!("ai/upload.rs"),
+            include_str!("ai/agent/app.rs"),
+            include_str!("ai/agent/folder.rs"),
+            include_str!("ai/agent/readonly.rs"),
         ] {
             assert_translated(source);
         }

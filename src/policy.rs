@@ -230,15 +230,23 @@ pub struct Policy {
 pub struct AiPolicy {
     /// `[ai] enabled`: the assistant may send requests at all.
     pub enabled: bool,
+    /// `[ai] agent`: agent mode (`ai/agent/`) may be used.
+    pub agent: bool,
 }
 
 impl AiPolicy {
     pub fn unrestricted() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            agent: true,
+        }
     }
 
     pub fn strictest() -> Self {
-        Self { enabled: false }
+        Self {
+            enabled: false,
+            agent: false,
+        }
     }
 }
 
@@ -387,6 +395,11 @@ impl Policy {
     /// The AI assistant may send requests (`[ai] enabled`).
     pub fn ai_allowed(&self) -> bool {
         self.ai.enabled
+    }
+
+    /// The AI agent mode may be used (`[ai] agent`, and the assistant is allowed at all).
+    pub fn ai_agent_allowed(&self) -> bool {
+        self.ai.enabled && self.ai.agent
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -573,6 +586,10 @@ impl Policy {
         rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
         // AI assistant
         rows.push((tr("AI assistant").to_owned(), allowed(self.ai.enabled)));
+        rows.push((
+            tr("AI agent mode").to_owned(),
+            allowed(self.ai_agent_allowed()),
+        ));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -944,6 +961,7 @@ impl Reader {
             (Table::Tmux, "enabled") => self.policy.tmux = false,
             // AI assistant
             (Table::Ai, "enabled") => self.policy.ai.enabled = false,
+            (Table::Ai, "agent") => self.policy.ai.agent = false,
             _ => return false,
         }
         true
@@ -1060,6 +1078,10 @@ impl Reader {
             // AI assistant
             (Table::Ai, "enabled", Value::Bool(on)) => {
                 self.policy.ai.enabled = on;
+                true
+            }
+            (Table::Ai, "agent", Value::Bool(on)) => {
+                self.policy.ai.agent = on;
                 true
             }
             _ => false,
@@ -3204,6 +3226,22 @@ mod tests {
         assert!(policy_of("[ai]\nenabled = true\n").ai_allowed());
         // Not understood: as strict as possible.
         assert!(!parse("[ai]\nenabled = \"yes\"\n").policy.ai_allowed());
+    }
+
+    #[test]
+    fn the_ai_agent_mode_can_be_switched_off_alone() {
+        assert!(Policy::unrestricted().ai_agent_allowed());
+        assert!(!Policy::strictest().ai_agent_allowed());
+        let policy = policy_of("[ai]\nagent = false\n");
+        assert!(policy.ai_allowed());
+        assert!(!policy.ai_agent_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("AI agent mode".to_owned(), "Not allowed".to_owned())));
+        // Without the assistant there is no agent either.
+        assert!(!policy_of("[ai]\nenabled = false\n").ai_agent_allowed());
+        // Not understood: as strict as possible.
+        assert!(!parse("[ai]\nagent = 1\n").policy.ai_agent_allowed());
     }
 
     #[test]
