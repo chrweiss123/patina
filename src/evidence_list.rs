@@ -1309,12 +1309,12 @@ mod tests {
         let german = label(0, LogKind::Evidence);
         crate::i18n::set_language(crate::i18n::Lang::En);
         assert_eq!(german, "Ausgabe ohne Befehlsmarken (1 Zeile)");
-        view.parts[0] = Part::Loose {
+        let three = Part::Loose {
             records: 0..1,
             lines: 3,
         };
         assert_eq!(
-            label(0, LogKind::Evidence),
+            part_label(&three, LogKind::Evidence, None).text,
             "Output without command marks (3 lines)"
         );
     }
