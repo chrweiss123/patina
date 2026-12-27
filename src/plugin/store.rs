@@ -509,7 +509,9 @@ impl Txn {
             .visible_len(key)?
             .map_or(0, |len| key.len() + len + ENTRY_COST);
         let new = cost(key, &value);
-        let after = used - old + new;
+        // Another call may have committed since `used` was counted (two runtimes during a
+        // reload): never below zero.
+        let after = used.saturating_sub(old) + new;
         if new > old && after > limit {
             self.store.note_full(used);
             return Err(StoreError::Full);
@@ -527,7 +529,7 @@ impl Txn {
             return Ok(false);
         };
         self.changes.insert(key.to_owned(), None);
-        self.used = Some(used - (key.len() + len + ENTRY_COST));
+        self.used = Some(used.saturating_sub(key.len() + len + ENTRY_COST));
         Ok(true)
     }
 
@@ -977,6 +979,22 @@ mod tests {
         assert_eq!(none.set(b"a", Vec::new()), Err(StoreError::Unavailable));
         assert_eq!(none.clear(), Err(StoreError::Unavailable));
         assert_eq!(none.keys(b""), Err(StoreError::Unavailable));
+    }
+
+    /// Two calls at once (a call of the runtime before a reload still runs while the new one
+    /// starts the plugin): what one commits is not in what the other counted.
+    #[test]
+    fn a_call_that_counted_before_another_committed_never_counts_below_zero() {
+        let store = Store::memory("demo", MAX_TOTAL);
+        let mut late = Txn::new(store.clone());
+        late.set(b"y", b"1".to_vec()).unwrap();
+        let mut early = Txn::new(store.clone());
+        early.set(b"x", vec![b'x'; 1000]).unwrap();
+        early.commit();
+        assert_eq!(late.delete(b"x"), Ok(true));
+        late.set(b"x", vec![b'x'; 10]).unwrap();
+        late.commit();
+        assert_eq!(store.get(b"x").unwrap().as_deref(), Some("xxxxxxxxxx"));
     }
 
     /// A plugin built with the SDK reads its codes: they must be these (the SDK's limits are
