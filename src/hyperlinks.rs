@@ -20,10 +20,11 @@
 //!
 //! 1. The text claims a host that is not the host of the target. The text is what the
 //!    link's cells show, and also the whole word it is part of (see [`Span::word`]);
-//!    touching cells with the same target count as one link, hidden cells as spaces.
-//!    Every piece of the text counts (cut at white space, quotes and brackets,
-//!    punctuation around it removed, characters that look like a full stop read as
-//!    dots, see [`looks_like_dot`]): one that starts
+//!    touching cells with the same target count as one link, hidden cells (SGR 8, or
+//!    drawn in their own background colour) as spaces.
+//!    Every piece of the text counts (cut at white space, quotes, brackets and symbols
+//!    outside ASCII, punctuation and symbols around it removed, characters that look
+//!    like a full stop read as dots, see [`looks_like_dot`]): one that starts
 //!    like a web address (`http://`, `https://`, `www.`, any `scheme://`), looks like a
 //!    domain name (`name.tld`, the last label letters only), is a dotted-quad IPv4
 //!    address or an `[IPv6]` literal. Hosts are compared in their ASCII (punycode) form,
@@ -96,9 +97,18 @@ fn is_separator(c: char) -> bool {
         )
 }
 
-/// Punctuation cut off both ends of a piece of text (a sentence end, a colon, emphasis marks).
+/// What is cut off both ends of a piece of text: everything but letters and digits (a sentence
+/// end, a colon, emphasis marks, an ellipsis, a dash, a trade mark sign, an arrow, a `%` or `@`).
+/// A domain begins and ends with a letter or digit, so nothing glued to it hides its claim.
 fn is_edge_punctuation(c: char) -> bool {
-    matches!(c, '.' | ':' | '!' | '?' | '*' | '=' | '~' | '^' | '_' | '-')
+    !c.is_alphanumeric()
+}
+
+/// Characters that also cut the text into pieces when hosts are looked for: symbols and
+/// punctuation outside ASCII (`…`, `—`, `→`, `™`, `·`). None is part of a host or of a URL
+/// written out, so `paypal.com→login` claims `paypal.com`.
+fn cuts_claims(c: char) -> bool {
+    is_separator(c) || (!c.is_ascii() && !c.is_alphanumeric())
 }
 
 /// Characters a reader takes for a full stop in a name: those browsers read like `.`
@@ -199,8 +209,9 @@ fn looks_like_domain(text: &str) -> bool {
         && (last.chars().all(char::is_alphabetic) || last.to_ascii_lowercase().starts_with("xn--"))
 }
 
-/// The hosts that the visible text claims to be. Every piece of the text (cut at white space, quotes and
-/// brackets, with punctuation around it removed, `。` `．` `｡` read as `.`) that starts like a web address,
+/// The hosts that the visible text claims to be. Every piece of the text (cut at white space, quotes,
+/// brackets and symbols outside ASCII, with everything but letters and digits removed from its ends,
+/// `。` `．` `｡` read as `.`) that starts like a web address,
 /// looks like a domain name (`name.tld`, the last label letters only) or is a dotted-quad IPv4 address
 /// claims its host; so does every `[IPv6]` literal. At most [`MAX_TEXT_CHARS`] characters are looked at.
 /// A file name such as `README.md` looks like a domain too (`.md` is a real top-level domain): that is
@@ -213,7 +224,7 @@ pub fn claimed_hosts(text: &str) -> Vec<String> {
             hosts.push(host);
         }
     };
-    for piece in text.split(is_separator) {
+    for piece in text.split(cuts_claims) {
         for candidate in candidates(piece) {
             let word = candidate.trim_matches(is_edge_punctuation);
             if word.is_empty() {
@@ -327,8 +338,9 @@ fn cell_link(grid: &alacritty_terminal::grid::Grid<Cell>, cell: &LineCell) -> Op
 /// The usable hyperlink under the cell (`line`, `col`), found over the whole logical
 /// line, so a link that wraps over several rows is one span. Touching cells with the same
 /// target are one link whatever their `id` says: a program could otherwise cut one text into
-/// many links (one per character) so that no piece claims a host. Hidden cells (SGR 8) read
-/// as spaces, as they look.
+/// many links (one per character) so that no piece claims a host. Hidden cells (SGR 8, or
+/// drawn in their own background colour, see [`crate::search::not_shown`]) read as spaces,
+/// as they look.
 pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
     let grid = term.grid();
     if line < grid.topmost_line().0 || line > grid.bottommost_line().0 || col >= grid.columns() {
@@ -596,6 +608,52 @@ mod tests {
             ),
             ("paypal.com!", "https://evil.example/", Ask(TextDiffers)),
             ("(paypal.com)", "https://evil.example/", Ask(TextDiffers)),
+            // Symbols outside ASCII glued to it, at either end or between words.
+            (
+                "Log in at paypal.com\u{2026}",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal.com\u{2014}",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal.com\u{2122}",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal.com\u{ae}",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "\u{2192}paypal.com",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "\u{2713} paypal.com\u{2713}",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal.com\u{1f512}",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            (
+                "paypal.com\u{2192}login",
+                "https://evil.example/",
+                Ask(TextDiffers),
+            ),
+            ("paypal.com\u{2026}", "https://paypal.com/", Open),
+            // ASCII glued to its end that a program can hide: `%`, `@`, `/`.
+            ("paypal.com%", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal.com@", "https://evil.example/", Ask(TextDiffers)),
+            ("paypal.com//", "https://evil.example/", Ask(TextDiffers)),
             (
                 "paypal.com, bank.example",
                 "https://paypal.com/",
@@ -1102,6 +1160,42 @@ mod tests {
             decide_in_word(&span.text, &span.word, &span.link.url),
             Verdict::Ask(Why::TextDiffers)
         );
+    }
+
+    #[test]
+    fn cells_in_their_own_background_colour_are_not_part_of_the_text() {
+        let evil = "https://evil.example/";
+        let verdict = |input: &str| {
+            let term = term_with(2, 40, &format!("{input}\r\n"));
+            let span = span_at(&term, 0, 0).unwrap();
+            (span.text.clone(), span.verdict())
+        };
+        // `paypal.com` with a `%` behind it in black on black (named, indexed, true colour)
+        // looks like `paypal.com `.
+        for hide in [
+            "\x1b[30;40m",
+            "\x1b[38;5;16;48;5;16m",
+            "\x1b[38;2;1;2;3;48;2;0;0;0m",
+        ] {
+            let (text, asks) = verdict(&osc8(evil, None, &format!("paypal.com{hide}%\x1b[0m")));
+            assert_eq!(text, "paypal.com", "{hide:?}");
+            assert_eq!(asks, Verdict::Ask(Why::TextDiffers), "{hide:?}");
+        }
+        // An invisible `x@` in front would make it an e-mail address, which claims nothing.
+        let (text, asks) = verdict(&osc8(evil, None, "\x1b[37;47mx@\x1b[0mpaypal.com"));
+        assert_eq!(text, "paypal.com");
+        assert_eq!(asks, Verdict::Ask(Why::TextDiffers));
+        // Colours that differ, also only a little more than the same, and dim text, show.
+        let (text, _) = verdict(&osc8(
+            evil,
+            None,
+            "\x1b[38;2;0;0;9;48;2;0;0;0mx@\x1b[0mpaypal.com",
+        ));
+        assert_eq!(text, "x@paypal.com");
+        let (text, _) = verdict(&osc8(evil, None, "\x1b[2;37;47mx@\x1b[0mpaypal.com"));
+        assert_eq!(text, "x@paypal.com");
+        let (text, _) = verdict(&osc8(evil, None, "\x1b[31;40mx@\x1b[0mpaypal.com"));
+        assert_eq!(text, "x@paypal.com");
     }
 
     #[test]
