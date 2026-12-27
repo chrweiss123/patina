@@ -1123,7 +1123,8 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   options applies (`core.hooksPath=/dev/null`, no fsmonitor, no symlinks,
   `protocol.ext.allow=never`, `transfer.fsckObjects=true`); nothing from the
   repository's content becomes configuration. `GIT_*` variables from Patina's
-  environment are removed, except the identity and askpass. Every call has a
+  environment are removed, except the identity, askpass and the user's own
+  `GIT_SSH`/`GIT_SSH_COMMAND`. Every call has a
   timeout and an output cap, and runs off the window's thread.
 - **Nothing is checked out.** The clone is bare. Items are read from git's
   objects: only regular files of the documented layout, at most 256 KB each,
@@ -1136,7 +1137,8 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   library update never changes that local switch.
 - **No stored secrets.** Patina stores no password or token for libraries; git
   uses the user's ssh agent or credential helper. Library state is kept in a
-  folder with mode 0700 and files with mode 0600. Only counts and kinds are
+  folder with mode 0700: Patina's own files in it have mode 0600, and the bare
+  clone inside is written by git under that folder. Only counts and kinds are
   logged.
 
 ## Other protections
