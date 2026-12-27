@@ -573,9 +573,8 @@ impl Relay {
             RelayFrame::Send { from, to, payload } => {
                 let target = {
                     let state = self.state.lock().unwrap();
-                    if !mine.contains(&from)
-                        || !state.routes.get(&from).is_some_and(|r| r.conn == conn)
-                    {
+                    // Only an address this connection still holds (not one taken over).
+                    if state.routes.get(&from).is_none_or(|r| r.conn != conn) {
                         return refuse(RelayError::NotRegistered);
                     }
                     state.routes.get(&to).map(|r| r.tx.clone())
