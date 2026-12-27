@@ -20,7 +20,8 @@ libcrux-hkdf = "0.0.11"
 libcrux-sha2 = "0.0.11"
 libcrux-sha3 = "0.0.13"
 # SLH-DSA (FIPS 205) has no verified implementation yet; RustCrypto's is the reviewed one.
-slh-dsa = "0.2.0"
+# `zeroize`: the expanded root key wipes itself when dropped (off by default in slh-dsa).
+slh-dsa = { version = "0.2.0", features = ["zeroize"] }
 # FrodoKEM-1344-SHAKE (ISO/IEC 18033-2:2006/Amd 2:2026, the salted variant): no verified
 # implementation exists; RustCrypto's is checked against all official KATs of the FrodoKEM team.
 frodo-kem = { version = "0.2.0", default-features = false, features = ["frodo1344shake"] }
