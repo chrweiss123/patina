@@ -93,16 +93,16 @@ Which call may do what:
 | `start`, `timer` (and their `fetched`) | no | yes | yes | yes | yes | no |
 | `rule_event` | no | no | yes | yes | no | no |
 | `file` | yes | no | yes | yes | yes | yes |
-| `panel` (and its `fetched`) | no: sidebar actions only (below) | no | no | no | yes | after an event the user started |
+| `panel` (and its `fetched`) | no: sidebar actions (below) | no | yes | yes | yes | after an event the user started |
 | `hosts` | – | – | – | no | – | – |
 
 - `notice` needs no right, `header` the right `status`, `notify` the right `notify`.
 - `timers` cannot stand in an answer with `fetch`: put them into the answer that ends the
   exchange.
 - The answer to a `panel` call has a format of its own: `panel` (the tree of elements) and up to
-  8 `actions` of the sidebar (`open_host`, `input`, `command`, `open_panel`; a `command` only
-  after something the user did). Notices, the header element and timers go into the answers of
-  other calls (a timer, a command the sidebar runs). See [Sidebars](panels.md#actions).
+  8 `actions`: those of the sidebar (`open_host`, `input`, `command`, `open_panel`; a `command`
+  only after something the user did) and `notice`, `header`, `notify` as in other answers. It
+  may hold `timers` too. See [Sidebars](panels.md#actions).
 - A file dialog comes only after something the user did: a command, or a sidebar event the user
   started (opening it, a button, a row action, submitting a form). See [Files](files.md#rules).
 - Hosts in the answer to `hosts` may carry `subtitle`, `severity` and `badge`

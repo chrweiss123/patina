@@ -846,7 +846,13 @@ mod tests {
             r#"{"file":{"open":{"extensions":["json"]},"state":"s"}}"#,
         );
         // What the dialog hands to the plugin, through the exchange to the caller.
-        let request = app.w.plugin_file.as_ref().expect("the dialog").request.clone();
+        let request = app
+            .w
+            .plugin_file
+            .as_ref()
+            .expect("the dialog")
+            .request
+            .clone();
         let outcome = file::open(&chosen, &["json".into()], file::MAX_FILE, false)
             .map(|(name, content)| Outcome::Opened { name, content })
             .unwrap();

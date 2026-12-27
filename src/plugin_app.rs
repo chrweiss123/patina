@@ -295,7 +295,7 @@ pub(crate) struct Plugin {
     /// Its header element and the limits of its notices (API 3, see `plugin_display_app.rs`).
     pub(crate) display: crate::plugin_display_app::PluginDisplay,
     /// Its timers (API 3) and whether a timer's call (or the start call) is out.
-    timers: crate::plugin::timer::Timers,
+    pub(crate) timers: crate::plugin::timer::Timers,
     timer_busy: bool,
 }
 

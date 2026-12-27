@@ -525,3 +525,76 @@ fn only_an_event_the_user_started_may_ask_for_a_file() {
     answer(&mut app, &save);
     assert!(app.w.plugin_file.is_some());
 }
+
+#[test]
+fn sidebar_answers_show_notices_header_and_notifications_and_set_timers() {
+    let manifest = MANIFEST.replace(
+        "rights = [\"panel\", \"palette\"]",
+        "rights = [\"panel\", \"palette\", \"status\", \"notify\"]\ntimer_min_interval = 10",
+    );
+    let mut app = app_with(&manifest);
+    let recorder = crate::notify::tests::Recorder::default();
+    app.notifier = Arc::new(recorder.clone());
+    let _ = app.toggle_plugin_panel("alarms", "list");
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "divider"}], "actions": [
+            {"notice": {"text": "3 new alarms", "level": "warning"}},
+            {"header": {"text": "3 alarms", "level": "error"}},
+            {"notify": {"title": "Alarm", "body": "Rack 4"}}
+        ], "timers": [{"name": "poll", "every_secs": 30}]}),
+    );
+    assert!(open(&app).error.is_none());
+    assert_eq!(
+        app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+        Some("3 new alarms")
+    );
+    assert_eq!(
+        app.w.plugin_items.first().map(|item| item.text.as_str()),
+        Some("3 alarms")
+    );
+    assert_eq!(recorder.sent().len(), 1);
+    assert_eq!(
+        app.plugins.find("alarms").unwrap().timers.intervals(),
+        [("poll", 30)]
+    );
+    // Stopped by a later answer; one below the manifest's minimum refuses the whole answer.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"timers": [{"name": "poll", "every_secs": 0}]}),
+    );
+    assert!(app.plugins.find("alarms").unwrap().timers.is_empty());
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"panel": [], "timers": [{"name": "fast", "every_secs": 5}]}),
+    );
+    assert!(open(&app)
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("10")));
+    assert!(app.plugins.find("alarms").unwrap().timers.is_empty());
+    // Without the rights the header and the notification are refused (and logged), the notice
+    // needs none.
+    let mut app = self::app();
+    app.notifier = Arc::new(recorder.clone());
+    let _ = app.toggle_plugin_panel("alarms", "list");
+    answer(
+        &mut app,
+        &json!({"actions": [
+            {"notice": {"text": "hello"}},
+            {"header": {"text": "x"}},
+            {"notify": {"title": "y"}}
+        ]}),
+    );
+    assert!(app.w.toast.is_some());
+    assert!(app.w.plugin_items.is_empty());
+    assert_eq!(recorder.sent().len(), 1, "no second notification");
+    let refused = |right| {
+        app.plugin_log()
+            .into_iter()
+            .any(|entry| entry.right == right && entry.outcome == Outcome::Refused)
+    };
+    assert!(refused(Right::Status) && refused(Right::Notify));
+}

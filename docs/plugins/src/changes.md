@@ -62,7 +62,7 @@ pre-releases of 2.0.0 before alpha.4 offer such a plugin and then refuse its man
 **Answer fields.**
 
 - `timers`: `[{"name", "every_secs"}]` starts, changes (`every_secs`) or stops (`0`) timers; in
-  the answer to every call except `hosts` and `panel`, and not in an answer with `fetch`.
+  the answer to every call except `hosts`, and not in an answer with `fetch`.
 - Actions `notice` (`text`, `level`, `secs`, `action`), `header` (`text`, `icon`, `level`,
   `tip`, `click`, `secs`; `null` removes it), `notify` (`title`, `body`).
 - `file`: `{"save": {"name", "text" | "base64"}}` or `{"open": {"extensions", "max_bytes",
@@ -70,7 +70,8 @@ pre-releases of 2.0.0 before alpha.4 offer such a plugin and then refuse its man
 - `hosts` entries: `subtitle`, `severity` (`none`, `info`, `warning`, `critical`), `badge`.
   [Host extras](host-extras.md)
 - The answer to a `panel` call: `panel` (the tree of elements, with `form` elements) and
-  `actions` of its own (`open_host`, `input`, `command`, `open_panel`). [Sidebars](panels.md),
+  `actions` (`open_host`, `input`, `command`, `open_panel`, and `notice`, `header`, `notify` as
+  elsewhere), `timers` as in other answers. [Sidebars](panels.md),
   [Forms](forms.md)
 - Requests (`fetch`): `timeout` and `connect_timeout` per request, 1 to 300 seconds.
 - An `error` answer to a command shows as a notice with the level `error` (still not a

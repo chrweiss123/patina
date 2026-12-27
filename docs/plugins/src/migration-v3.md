@@ -139,7 +139,8 @@ title = "Alarms"
 ```
 
 The sidebar's `panel` calls carry the user's events (open, click, select, row action, filter,
-form submit); answer with a tree of elements. A filter editor is a `form` element in a sidebar,
+form submit); answer with a tree of elements, actions (notices, the header element and desktop
+notifications included) and timers as in any other answer. A filter editor is a `form` element in a sidebar,
 and the filters go into the store. See [Sidebars](panels.md) and [Forms](forms.md).
 
 ### 9. Files

@@ -470,14 +470,22 @@ impl App {
         if load != self.plugins.generation || !running {
             return self.plugin_panel_next();
         }
-        let api = self
-            .plugins
-            .find(plugin)
-            .map_or(0, |found| found.installed.manifest.api);
+        let (api, min) = self.plugins.find(plugin).map_or((0, 0), |found| {
+            let manifest = &found.installed.manifest;
+            (manifest.api, manifest.timer_min_interval)
+        });
         let parsed = match result {
             // A file to save or open (API 3) only from an event the user started.
-            Ok(bytes) => ui::parse_answer(bytes)
-                .and_then(|answer| Ok((answer, file::ask_of(api, Kind::Panel, user, bytes)?))),
+            Ok(bytes) => ui::parse_answer(bytes).and_then(|answer| {
+                let ask = file::ask_of(api, Kind::Panel, user, bytes)?;
+                // The timers it starts, changes or stops, as in any API 3 answer (one that gets
+                // them wrong is refused whole).
+                let specs = crate::plugin::timer::parse(bytes, min)?;
+                if let Some(found) = self.plugins.find_mut(plugin) {
+                    found.timers.apply(specs, std::time::Instant::now())?;
+                }
+                Ok((answer, ask))
+            }),
             Err(CallError::Cancelled) => {
                 self.plugins
                     .record(plugin, Right::Panel, None, Outcome::Refused);
@@ -547,6 +555,19 @@ impl App {
                     Task::none()
                 }
                 PanelAction::OpenPanel(id) => self.open_plugin_panel(plugin, &id),
+                // The ways of every other API 3 answer, with their rights and rate limits.
+                PanelAction::Notice(notice) => {
+                    self.plugin_notice(plugin, notice);
+                    Task::none()
+                }
+                PanelAction::Header(header) => {
+                    self.plugin_header(plugin, header);
+                    Task::none()
+                }
+                PanelAction::Notify(desktop) => {
+                    self.plugin_notify(plugin, desktop);
+                    Task::none()
+                }
             });
         }
         Task::batch(tasks)

@@ -24,9 +24,9 @@ any answer, so `Response::status("2 open", 30).timer("poll", 60)` works too).
 - The same interval again keeps the timer's schedule; another interval starts it anew, with the
   first tick `every_secs` from now.
 - At most 32 timers at a time.
-- `timers` may stand in the answer to every call except `hosts` and a sidebar's `panel` call
-  (its answer has a format of its own, [Sidebars](panels.md)), and except an answer that asks
-  for requests (`fetch`): put it into the answer that ends the exchange.
+- `timers` may stand in the answer to every call except `hosts` (a sidebar's `panel` call
+  included), and except an answer that asks for requests (`fetch`): put it into the answer that
+  ends the exchange.
 
 ## The tick
 

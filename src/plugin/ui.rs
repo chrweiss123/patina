@@ -22,7 +22,7 @@ use std::fmt;
 use serde_json::{Map, Value};
 
 use super::api::{OutputError, MAX_SEND};
-use super::form;
+use super::{display, form};
 use crate::hosts::{self, Connect};
 use crate::i18n::{fill, tr};
 
@@ -407,6 +407,12 @@ pub enum PanelAction {
     Command(String),
     /// Show another of the plugin's own sidebars.
     OpenPanel(String),
+    /// A notice at the bottom of the window, as in any API 3 answer (no right needed).
+    Notice(display::Notice),
+    /// The plugin's element in the header, or `None` to take it away (right `status`).
+    Header(Option<display::Header>),
+    /// A desktop notification (right `notify`).
+    Notify(display::Desktop),
 }
 
 /// A checked panel answer.
@@ -1001,6 +1007,9 @@ enum RawAction {
     Input(RawText),
     Command(RawId),
     OpenPanel(RawId),
+    Notice(display::RawNotice),
+    Header(Option<display::RawHeader>),
+    Notify(display::RawNotify),
 }
 
 #[derive(serde::Deserialize)]
@@ -1085,6 +1094,15 @@ fn panel_actions(value: &Value) -> Result<Vec<PanelAction>, OutputError> {
             }
             RawAction::Command(_) | RawAction::OpenPanel(_) => {
                 return Err(bad(&at, "the id is not a valid name"))
+            }
+            RawAction::Notice(raw) => {
+                PanelAction::Notice(display::notice(raw).map_err(|what| bad(&at, what))?)
+            }
+            RawAction::Header(raw) => {
+                PanelAction::Header(display::header(raw).map_err(|what| bad(&at, what))?)
+            }
+            RawAction::Notify(raw) => {
+                PanelAction::Notify(display::desktop(raw).map_err(|what| bad(&at, what))?)
             }
         });
     }
@@ -1270,6 +1288,56 @@ mod tests {
             .map(|_| json!({"type": "divider"}))
             .collect();
         assert!(tree(Value::Array(many)).is_err());
+    }
+
+    #[test]
+    fn answers_carry_the_display_actions_of_api_3() {
+        let answer = parse_answer(
+            br#"{"actions": [
+                {"notice": {"text": "Saved", "level": "warning", "action": {"label": "Show", "panel": "list"}}},
+                {"header": {"text": "2 alarms", "icon": "bell", "level": "error"}},
+                {"header": null},
+                {"notify": {"title": "Alarm", "body": "Rack 4"}}
+            ], "timers": [{"name": "poll", "every_secs": 30}]}"#,
+        )
+        .unwrap();
+        assert!(answer.tree.is_none());
+        let [PanelAction::Notice(notice), PanelAction::Header(Some(header)), PanelAction::Header(None), PanelAction::Notify(desktop)] =
+            answer.actions.as_slice()
+        else {
+            panic!("{:?}", answer.actions);
+        };
+        assert_eq!(notice.text, "Saved");
+        assert_eq!(notice.level, display::Level::Warning);
+        assert_eq!(header.text, "2 alarms");
+        assert_eq!(
+            (desktop.title.as_str(), desktop.body.as_str()),
+            ("Alarm", "Rack 4")
+        );
+        // Checked as in every other answer; the place is named.
+        for (bad, place) in [
+            (r#"{"actions": [{"notice": {"text": ""}}]}"#, "actions[0]"),
+            (
+                r#"{"actions": [{"input": {"text": "x"}}, {"notice": {"text": "x", "level": "loud"}}]}"#,
+                "actions[1]",
+            ),
+            (
+                r#"{"actions": [{"header": {"text": "x", "click": {"command": "../x"}}}]}"#,
+                "actions[0]",
+            ),
+            (
+                r#"{"actions": [{"notify": {"body": "no title"}}]}"#,
+                "actions[0]",
+            ),
+        ] {
+            let error = parse_answer(bad.as_bytes())
+                .err()
+                .map(|error| error.message());
+            assert!(
+                error.as_deref().is_some_and(|error| error.contains(place)),
+                "{bad}: {error:?}"
+            );
+        }
     }
 
     #[test]

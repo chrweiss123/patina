@@ -3,7 +3,9 @@
 //! of [`Element`]s and Patina draws it in its own style. Every user action in the sidebar comes
 //! back as a `panel` call with a [`PanelEvent`] ([`Request::panel_event`](crate::Request)); the
 //! answer is a new tree ([`Response::panel`](crate::Response::panel)), actions
-//! ([`Action::OpenHost`](crate::Action::OpenHost), `Input`, `Command`, `OpenPanel`), or both.
+//! ([`Action::OpenHost`](crate::Action::OpenHost), `Input`, `Command`, `OpenPanel`, and
+//! `Notice`, `Header`, `Notify` as in other answers), or both; timers
+//! ([`Response::timer`](crate::Response::timer)) as in any answer.
 //! The chapter "Sidebars" of the plugin book describes every key.
 //!
 //! ```

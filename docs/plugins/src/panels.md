@@ -63,11 +63,11 @@ what you need in `state`).
 }
 ```
 
-Besides these, the answer may ask for requests (`fetch` and `state`, see above) and, after an
-event the user started (`open`, `click`, `row_action`, `form_submit`), for a save or open dialog
-(`file`, see [Files](files.md)). Other members are ignored: notices, the header element and
-timers belong in the answers of other calls (a `command` the sidebar runs, a `timer`), and an
-action of another kind (`notice`, `send`, …) in `actions` refuses the answer.
+Besides these, the answer may start, change or stop timers (`timers`, see [Timers](timers.md)),
+ask for requests (`fetch` and `state`, see above) and, after an event the user started (`open`,
+`click`, `row_action`, `form_submit`), for a save or open dialog (`file`, see
+[Files](files.md)). Other members are ignored; an action of another kind (`send`, `status`,
+`publish`) in `actions` refuses the answer.
 
 An answer `{"error": "…"}` shows your message in the sidebar. A tree that breaks a rule is
 refused whole with a message that names the place (`panel[1].rows[17].cells[2]: an unknown
@@ -158,6 +158,7 @@ thousand rows stay smooth.
 | `{"input": {"text": "journalctl -u alarmd"}}` | puts the line into the input editor of the focused pane (switching it on); never presses Enter. One line, no control characters, at most 4 KiB |
 | `{"command": {"id": "sync"}}` | runs one of your `[[command]]`s, with its rights (`palette`, and `screen.read` / `pane.send` if it uses them); only in answers to `open`, `click`, `row_action` and `form_submit` (what the user started), otherwise refused |
 | `{"open_panel": {"id": "filters"}}` | shows another of your sidebars |
+| `{"notice": {...}}`, `{"header": {...}}`, `{"notify": {...}}` | a notice, the header element (right `status`), a desktop notification (right `notify`), exactly as in the answers of other calls ([Notices, header element and desktop notifications](display.md)) |
 
 ## Forms
 
