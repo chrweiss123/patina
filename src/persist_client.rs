@@ -315,6 +315,10 @@ fn start_daemon() -> io::Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    // Its shells never inherit the ICED_BACKEND this start set for itself (see `render_mode`).
+    if let Some(name) = crate::render_mode::service_unset() {
+        command.env_remove(name);
+    }
     // SAFETY: `setsid` is async-signal-safe and touches no memory of this process.
     unsafe {
         command.pre_exec(|| {

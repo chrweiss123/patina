@@ -115,6 +115,18 @@ fn child_env_for(choice: &Choice) -> Option<(String, String)> {
     })
 }
 
+/// The variable the session service (`persist_client::start_daemon`) is started without: the
+/// `ICED_BACKEND` Patina set for itself, which the user never had (a forced start always began
+/// without a value of the user's). `None` when Patina left it alone. The service runs for the
+/// whole login: its kept shells would otherwise inherit software rendering for good.
+pub fn service_unset() -> Option<&'static str> {
+    service_unset_for(choice()?)
+}
+
+fn service_unset_for(choice: &Choice) -> Option<&'static str> {
+    sets_env(choice).then_some(ENV)
+}
+
 /// 0: nothing drawn yet, 1: the graphics card, 2: software.
 static OBSERVED: AtomicU8 = AtomicU8::new(0);
 
@@ -211,6 +223,27 @@ mod tests {
         );
         // Tests never call `apply`: nothing for the panes.
         assert_eq!(child_env(), None);
+    }
+
+    #[test]
+    fn the_session_service_never_inherits_patinas_own_value() {
+        // Forced by Patina: the service (and so every kept shell) starts without it.
+        assert_eq!(
+            service_unset_for(&choose(true, None, None)),
+            Some("ICED_BACKEND")
+        );
+        assert_eq!(
+            service_unset_for(&choose(true, os(""), None)),
+            Some("ICED_BACKEND")
+        );
+        assert_eq!(
+            service_unset_for(&choose(false, None, Some(false))),
+            Some("ICED_BACKEND")
+        );
+        // The user's own value, or none set: left as it is.
+        assert_eq!(service_unset_for(&choose(true, os("wgpu"), None)), None);
+        assert_eq!(service_unset_for(&choose(false, None, None)), None);
+        assert_eq!(service_unset(), None);
     }
 
     #[test]

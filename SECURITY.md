@@ -306,7 +306,9 @@ open.
   yours like local shells (the socket, its folder and the log keep their
   explicit modes), and at its start it removes the AppImage and
   startup-notification variables (`APPIMAGE`, `APPDIR`, `ARGV0`, `OWD`,
-  `DESKTOP_STARTUP_ID`, `XDG_ACTIVATION_TOKEN`), as the window does.
+  `DESKTOP_STARTUP_ID`, `XDG_ACTIVATION_TOKEN`), as the window does. It is
+  started without the `ICED_BACKEND` a Patina set for itself (software
+  rendering), so kept shells never inherit it.
 - **Evidence logs** do not cover the time no window was attached.
 
 ## Shared ssh connections
