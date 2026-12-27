@@ -1,8 +1,9 @@
-# A host source: three hosts for quick connect, and one suggested rule for them.
-# Needs the rights "hosts" and "rule.suggest" (API 2).
-api = 2
+# A host source: three hosts for quick connect, each with a subtitle and one with a badge, and
+# one suggested rule for them. Needs the rights "hosts" and "rule.suggest" (API 2); the
+# subtitles and badges need API 3.
+api = 3
 name = "hosts-list"
-version = "0.2.0"
+version = "0.3.0"
 title = "Example hosts"
 title_de = "Beispiel-Hosts"
 author = "Patina examples"

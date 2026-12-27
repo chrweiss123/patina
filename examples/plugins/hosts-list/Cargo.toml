@@ -11,3 +11,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 patina-plugin-sdk.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

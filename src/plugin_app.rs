@@ -4482,26 +4482,37 @@ mod tests {
         for (manifest, answer, powerful) in [
             (
                 include_str!("../examples/plugins/hosts-list/manifest.toml"),
-                r#"{"hosts":[{"name":"web-1.example.org"}],"rules":[{"id":"disk-full","name":"Disk full: suggest df -h","name_de":"Platte voll: df -h vorschlagen","description":"When a command on an example host reports a full disk, put df -h into the input line.","trigger":"output","pattern":"No space left on device","panes":"ssh","hosts":["*.example.org"],"action":"suggest","command":"df -h"}]}"#,
+                r#"{"hosts":[{"name":"web-1.example.org","subtitle":"Web server, Frankfurt","severity":"info","badge":"maintenance"}],"rules":[{"id":"disk-full","name":"Disk full: suggest df -h","name_de":"Platte voll: df -h vorschlagen","description":"When a command on an example host reports a full disk, put df -h into the input line.","trigger":"output","pattern":"No space left on device","panes":"ssh","hosts":["*.example.org"],"action":"suggest","command":"df -h"}]}"#,
                 false,
             ),
             (
                 include_str!("../examples/plugins/send-selection/manifest.toml"),
-                r#"{"actions":[{"status":{"text":"Nothing selected","secs":5}}]}"#,
+                r#"{"actions":[{"notice":{"text":"Nothing selected","level":"info","secs":5}}]}"#,
                 true,
             ),
             (
                 include_str!("../examples/plugins/alarm-feed/manifest.toml"),
-                r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"]}}}]}"#,
+                r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"],"worst":"major"}}},{"notice":{"text":"1 new alarm: cam-7","level":"warning","secs":10}},{"notify":{"title":"1 new alarm","body":"cam-7"}}],"timers":[{"name":"poll","every_secs":60}]}"#,
                 false,
             ),
             (
                 include_str!("../examples/plugins/alarm-hint/manifest.toml"),
-                r#"{"hosts":[{"name":"cam-7.example.org"}],"actions":[{"status":{"text":"2 open alarms: cam-7","secs":35}}]}"#,
+                r#"{"hosts":[{"name":"cam-7.example.org","subtitle":"Open alarm (alarm-feed)","severity":"warning","badge":"alarm"}],"actions":[{"header":{"text":"2 open alarms: cam-7","icon":"bell","level":"warning","tip":"cam-7.example.org"}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../examples/plugins/github/manifest.toml"),
+                r#"{"actions":[{"header":{"text":"PR #12 open · CI passed","icon":"check","level":"ok","tip":"owner/repo · main","click":{"command":"github-status"}}},{"notice":{"text":"owner/repo · CI passed","level":"info"}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../docs/plugins/tutorial/hello-plugin/manifest.toml"),
+                r#"{"actions":[{"notice":{"text":"Hello from my first plugin","level":"info","secs":5}}]}"#,
                 false,
             ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
+            assert_eq!(parsed.api, 3, "the examples show the current API");
             assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
             assert!(parsed.rights.iter().all(|right| right.available()));
             let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
@@ -5316,9 +5327,11 @@ mod tests {
         }
     }
 
-    /// The example plugins alarm-feed and alarm-hint as built from examples/plugins: the token
-    /// from the keyring goes in the header to the server, the alarms through the channel to the
-    /// hint and to quick connect. Run by the CI job Tests, which builds the two modules.
+    /// The example plugins alarm-feed and alarm-hint (API 3) as built from examples/plugins: the
+    /// start call and the timer ask the server with the token from the keyring in the header,
+    /// the alarms go through the channel to the header element and to quick connect, and the
+    /// alarm-feed's store tells new alarms from seen ones (a notice and a desktop notification).
+    /// Run by the CI job Tests, which builds the two modules.
     #[test]
     #[ignore = "needs alarm_feed.wasm and alarm_hint.wasm in PATINA_EXAMPLES_WASM (CI job Tests)"]
     fn plugin_examples_end_to_end() {
@@ -5332,11 +5345,25 @@ mod tests {
             std::fs::read(dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
         };
         let runtime = Runtime::start().unwrap();
+        // alarm-feed keeps what it has seen in its store (in memory here).
+        let kv = crate::plugin::store::Store::memory("alarm-feed", crate::plugin::store::MAX_TOTAL);
         runtime
-            .load("alarm-feed", wasm("alarm_feed.wasm"), super::LOAD_TIMEOUT)
+            .load_with(
+                "alarm-feed",
+                wasm("alarm_feed.wasm"),
+                super::LOAD_TIMEOUT,
+                3,
+                Some(kv.clone()),
+            )
             .unwrap();
         runtime
-            .load("alarm-hint", wasm("alarm_hint.wasm"), super::LOAD_TIMEOUT)
+            .load_with(
+                "alarm-hint",
+                wasm("alarm_hint.wasm"),
+                super::LOAD_TIMEOUT,
+                3,
+                None,
+            )
             .unwrap();
         let server = Server::start(Leaf::Trusted);
         let timeouts = crate::updater::Timeouts {
@@ -5360,6 +5387,8 @@ mod tests {
             )
             .unwrap();
         let mut app = crate::test_env::app();
+        let recorder = crate::notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
         app.plugins = Plugins::with_fetcher(
             vec![
                 fixtures::installed_from(include_str!(
@@ -5373,9 +5402,9 @@ mod tests {
             fetcher.clone(),
         );
         app.plugins.set_store(store.clone());
-        // A refresh, as `call_plugin` makes it, here on this thread.
-        let refresh = |app: &mut App| {
-            let job = app.plugin_job("alarm-feed", &Call::Refresh).unwrap();
+        // A start or timer call of alarm-feed, as `call_plugin` makes it, here on this thread.
+        let poll = |app: &mut App, call: Call| {
+            let job = app.plugin_job("alarm-feed", &call).unwrap();
             let ran = exchange::execute(
                 job,
                 &runtime,
@@ -5384,10 +5413,10 @@ mod tests {
                 app.plugins.log.as_ref(),
             );
             let answer = String::from_utf8(ran.result.expect("an answer")).unwrap();
-            reply_of(app, "alarm-feed", Kind::Refresh, &answer);
+            reply_of(app, "alarm-feed", Kind::Timer, &answer);
             (answer, ran.notes)
         };
-        let (answer, notes) = refresh(&mut app);
+        let (answer, notes) = poll(&mut app, Call::Start);
         assert!(notes.is_empty(), "{notes:?}");
         // The plugin asked its approved server; the request carried the token in its header.
         assert_eq!(
@@ -5415,20 +5444,28 @@ mod tests {
             .plugin_log()
             .iter()
             .all(|entry| !format!("{entry:?}").contains("tok3n")));
+        // The answer started the timer; the first list only filled the store (no news).
+        assert!(!app.plugins.find("alarm-feed").unwrap().timers.is_empty());
+        assert!(kv.get(b"seen").unwrap().is_some());
+        assert!(recorder.sent().is_empty());
         // The channel carries the summary to alarm-hint.
         assert_eq!(
             channels_of(&app, "alarm-hint")["alarm-feed.alarms"]["data"],
-            serde_json::json!({"count": 2, "hosts": ["cam-7.example.org", "db-1.example.org"]})
+            serde_json::json!({"count": 2, "hosts": ["cam-7.example.org", "db-1.example.org"],
+                "worst": null})
         );
-        // alarm-hint turns it into the hint in the header ...
+        // alarm-hint turns it into its header element ...
         let job = app.plugin_job("alarm-hint", &Call::Status).unwrap();
         let ran = exchange::execute(job, &runtime, None, None, app.plugins.log.as_ref());
         let answer = String::from_utf8(ran.result.expect("an answer")).unwrap();
         reply_of(&mut app, "alarm-hint", Kind::Status, &answer);
-        assert_eq!(
-            app.w.plugin_hint.as_ref().map(|hint| hint.text.as_str()),
-            Some("2 open alarms: cam-7, db-1")
-        );
+        let items: Vec<&str> = app
+            .w
+            .plugin_items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect();
+        assert_eq!(items, ["2 open alarms: cam-7, db-1"]);
         // ... and offers the hosts in quick connect.
         let sources = app.plugin_host_sources();
         assert_eq!(sources.len(), 1);
@@ -5439,12 +5476,37 @@ mod tests {
             .map(|host| host.name)
             .collect();
         assert_eq!(names, ["cam-7.example.org", "db-1.example.org"]);
-        // Without a token nothing is sent, and the user gets a note. (The channel is not checked
-        // here: a second publish within seconds is limited by design.)
+        // A new critical alarm at the next tick: a notice and a desktop notification. (The
+        // channel is not checked here: a second publish within seconds is limited by design.)
+        server.set_file(
+            "/api/v1/alarms",
+            200,
+            br#"{"alarms":[{"host":"cam-7.example.org"},{"host":"db-1.example.org"},
+                {"host":"web-2.example.org","severity":"critical","text":"down"}]}"#
+                .to_vec(),
+        );
+        let (_, notes) = poll(
+            &mut app,
+            Call::Timer {
+                name: "poll".to_owned(),
+            },
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("1 new alarm: web-2")
+        );
+        assert_eq!(recorder.sent().len(), 1);
+        // Without a token nothing is sent, and the user gets a note.
         store.delete("alarm-feed").unwrap();
-        let (_, notes) = refresh(&mut app);
+        let (_, notes) = poll(
+            &mut app,
+            Call::Timer {
+                name: "poll".to_owned(),
+            },
+        );
         assert_eq!(notes, [Note::SecretMissing]);
-        assert_eq!(server.seen().len(), 1, "nothing sent without the token");
+        assert_eq!(server.seen().len(), 2, "nothing sent without the token");
     }
 
     #[test]

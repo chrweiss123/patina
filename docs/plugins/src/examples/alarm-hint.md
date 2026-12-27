@@ -1,11 +1,12 @@
 # alarm-hint: reading a channel
 
-`alarm-hint` reads what [alarm-feed](alarm-feed.md) publishes, shows it as a hint in the header
-("3 open alarms: cam-7, cam-9, db-1 …") and offers the hosts with alarms in quick connect. It
-needs neither the network nor a token.
+`alarm-hint` reads what [alarm-feed](alarm-feed.md) publishes, shows it in its own header
+element ("3 open alarms: cam-7, cam-9, db-1 …", red for a critical alarm) and offers the hosts
+with alarms in quick connect, each with a badge. It needs neither the network nor a token.
 
-**Shows:** `reads` and `channel.read`, `status_interval`, a host source fed by a channel, number
-and switch fields, texts in English and German.
+**Shows:** `reads` and `channel.read`, `status_interval`, a header element with icon, colour and
+tooltip, a host source fed by a channel with subtitles and badges, number and switch fields,
+texts in English and German.
 **Rights:** `channel.read`, `status`, `hosts` (all on at install; the channel starts on).
 
 ## The manifest
@@ -15,7 +16,9 @@ and switch fields, texts in English and German.
 ```
 
 - `reads = ["alarm-feed.alarms"]`: the channel it reads; the user approves it in the review.
-- `status_interval = 30`: a `status` call every 30 seconds.
+- `api = 3`: the header element and the badges need API 3.
+- `status_interval = 30`: a `status` call every 30 seconds. (A timer would do as well; the
+  `status` call fits, since the header element belongs to the right `status` anyway.)
 - Two settings fields: `min-count` (a number from 1 to 1000) and `show-zero` (a switch).
 
 ## Walk-through
@@ -31,13 +34,30 @@ let alarms = request
     .and_then(|data| Alarms::deserialize(data).ok());
 ```
 
-**Status: a hint.** Each `status` call turns the data into a hint that stays 35 seconds, a little
-longer than the interval, so it does not flicker. The settings decide from how many alarms on it
-shows, and whether "No open alarms" shows too. Problems of the feed (`no-token`, `locked`, …)
-always show, in the user's language.
+**Status: the header element.** Each `status` call turns the data into the plugin's element in
+the header. Unlike a status hint it stays until the plugin changes it, so it never flickers:
 
-**Hosts: quick connect.** The `hosts` call answers with the hosts of the alarms. Patina checks
-them again, like every host of a plugin.
+```rust
+let header = Header::new(&text, tone).icon("bell");
+```
+
+The colour follows `worst` of the channel: `Tone::Error` (red) for a critical alarm,
+`Tone::Warning` (copper) for a major one, else `Tone::Info`. The header shows the first host
+names, the tooltip up to 20 full names. The settings decide from how many alarms on it shows,
+and whether a green "No open alarms" (`Tone::Ok`, icon `check`) shows too; otherwise
+`Response::header(None)` takes the element away. Problems of the feed (`no-token`, `locked`, …)
+always show, as a warning with the icon `alert`, in the user's language.
+
+**Hosts: quick connect.** The `hosts` call answers with the hosts of the alarms, each with the
+subtitle "Open alarm (alarm-feed)" and a badge ([host extras](../host-extras.md)):
+
+```rust
+Host::new(name)
+    .subtitle(subtitle)
+    .severity(Severity::Warning, Some(badge))
+```
+
+Patina checks them again, like every host of a plugin.
 
 **The tests** build requests with channel data and settings from JSON, in English and German.
 

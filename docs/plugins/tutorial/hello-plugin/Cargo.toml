@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v0.12.0" }
+patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v2.0.0-alpha.4" }
 
 # Small modules: Patina loads and compiles every plugin, every byte counts.
 [profile.release]

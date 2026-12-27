@@ -8,11 +8,15 @@ repository](../repository.md#the-official-repository).
 
 | Example | Shows | Rights |
 |---|---|---|
-| [hosts-list](hosts-list.md) | a host source and a suggested rule | `hosts`, `rule.suggest` |
-| [send-selection](send-selection.md) | a palette command that reads the selection and types it, a choice field | `palette`, `screen.read`, `pane.send`, `status` (powerful) |
-| [alarm-feed](alarm-feed.md) | HTTPS requests with a token, a channel, text, choice and list fields | `network`, `channel.publish` |
-| [alarm-hint](alarm-hint.md) | reading another plugin's channel, number and switch fields | `channel.read`, `status`, `hosts` |
-| [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a palette command | `status`, `palette`, `network`, `pane.git` (Patina 2.0) |
+| [hosts-list](hosts-list.md) | a host source with subtitles and a badge, a suggested rule | `hosts`, `rule.suggest` |
+| [send-selection](send-selection.md) | a palette command that reads the selection and types it, a notice, a choice field | `palette`, `screen.read`, `pane.send` (powerful) |
+| [alarm-feed](alarm-feed.md) | a timer, HTTPS requests with a token, a channel, the key-value store, notices and desktop notifications, text, choice, list and number fields | `network`, `channel.publish`, `notify` |
+| [alarm-hint](alarm-hint.md) | reading another plugin's channel, a header element coloured by state, hosts with badges, number and switch fields | `channel.read`, `status`, `hosts` |
+| [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a header element, a palette command with a notice | `status`, `palette`, `network`, `pane.git` |
+
+All of them use plugin API 3 (`api = 3`, Patina 2.0.0-alpha.4). The tutorial plugin
+[hello-plugin](../tutorial.md) is the smallest one: a command, a notice, the `start` call and
+the store.
 
 ## Build and try them
 
