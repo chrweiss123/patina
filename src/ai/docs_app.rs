@@ -268,11 +268,7 @@ impl App {
         let pane = self.w.docs.as_ref().and_then(|state| state.pane);
         let opened = self.w.docs.as_ref().and_then(|state| state.level.clone());
         let level = pane.and_then(|pane| {
-            self.ai_level_of_panes(
-                &self.ai_level_rules(),
-                &[pane],
-                opened.as_deref().map(Some),
-            )
+            self.ai_level_of_panes(&self.ai_level_rules(), &[pane], opened.as_deref().map(Some))
         });
         let Some(state) = self.w.docs.as_deref_mut() else {
             return Task::none();

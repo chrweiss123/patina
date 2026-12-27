@@ -735,8 +735,12 @@ fn an_attachment_keeps_the_level_its_pane_had_when_it_was_attached() {
         &dir.join("state"),
     );
     app.ai.levels.on = true;
-    app.ai.levels.set(Of::Host, "db1.example.com", Some("secret"));
-    app.ai.levels.set(Of::Host, "web1.example.com", Some("public"));
+    app.ai
+        .levels
+        .set(Of::Host, "db1.example.com", Some("secret"));
+    app.ai
+        .levels
+        .set(Of::Host, "web1.example.com", Some("public"));
     app.focused_mut().host = Some("db1.example.com".into());
     crate::blocks::tests::feed_session(&app.focused().session, "secret-db-rows-77\r\n");
     shortcut(&mut app);

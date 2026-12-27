@@ -190,8 +190,12 @@ fn the_blocks_keep_the_level_their_pane_had_when_the_card_opened() {
     let dir = TempDir::new();
     let (mut app, _) = app_with(&server, dir.path());
     app.ai.levels.on = true;
-    app.ai.levels.set(Of::Host, "db1.example.com", Some("secret"));
-    app.ai.levels.set(Of::Host, "web1.example.com", Some("public"));
+    app.ai
+        .levels
+        .set(Of::Host, "db1.example.com", Some("secret"));
+    app.ai
+        .levels
+        .set(Of::Host, "web1.example.com", Some("public"));
     app.focused_mut().host = Some("db1.example.com".into());
     let block = finished_block(&app, "cat rows", "secret-db-rows-77\r\n", 0);
     let _ = app.update(Message::Menu(crate::menu::Message::Block(

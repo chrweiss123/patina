@@ -535,7 +535,10 @@ mod tests {
         let passed = check_and_prepare(&context, request).unwrap();
         let sent = &passed.request().messages[0].content;
         assert!(!sent.contains(body), "{sent}");
-        assert!(sent.contains("[...]") && sent.contains("after the key"), "{sent}");
+        assert!(
+            sent.contains("[...]") && sent.contains("after the key"),
+            "{sent}"
+        );
     }
 
     #[test]

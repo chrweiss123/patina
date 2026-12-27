@@ -455,10 +455,13 @@ impl App {
         make: impl FnOnce(&crate::Pane) -> Option<Attachment>,
     ) {
         let level = self.ai_level_of_panes(&self.ai_level_rules(), &[id], std::iter::empty());
-        let attachment = self.pane_by_id(id).and_then(make).map(|attachment| Attachment {
-            level,
-            ..attachment
-        });
+        let attachment = self
+            .pane_by_id(id)
+            .and_then(make)
+            .map(|attachment| Attachment {
+                level,
+                ..attachment
+            });
         let state = &mut self.w.ai;
         state.notice = match attachment {
             None => Some(missing.to_owned()),
