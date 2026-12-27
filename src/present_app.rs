@@ -536,6 +536,10 @@ mod tests {
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
             ("ai/chat_app.rs", include_str!("ai/chat_app.rs")),
             ("ai/docs_app.rs", include_str!("ai/docs_app.rs")),
+            (
+                "ai/docs_confluence.rs",
+                include_str!("ai/docs_confluence.rs"),
+            ),
             ("ai/agent/app.rs", include_str!("ai/agent/app.rs")),
             ("settings_ai.rs", include_str!("settings_ai.rs")),
             ("semsearch_app.rs", include_str!("semsearch_app.rs")),

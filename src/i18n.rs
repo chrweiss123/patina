@@ -23,6 +23,7 @@ mod de_cockpit;
 mod de_comfort;
 mod de_compat;
 mod de_config;
+mod de_confluence;
 mod de_conn;
 mod de_connection;
 mod de_core;
@@ -99,13 +100,14 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 88] = [
+const TABLES: [&[(&str, &str)]; 89] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
+    de_confluence::ENTRIES,
     de_levels::ENTRIES,
     de_search::ENTRIES,
     de_allsearch::ENTRIES,
@@ -688,6 +690,8 @@ pub(crate) mod tests {
             include_str!("ai/docs_card.rs"),
             include_str!("ai/docs_app.rs"),
             include_str!("ai/upload.rs"),
+            include_str!("ai/confluence_upload.rs"),
+            include_str!("ai/docs_confluence.rs"),
             include_str!("ai/agent/app.rs"),
             include_str!("ai/agent/folder.rs"),
             include_str!("ai/agent/readonly.rs"),

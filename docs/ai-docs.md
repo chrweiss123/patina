@@ -4,7 +4,8 @@ Patina can write documentation from what you did in a pane: you tick the
 [command blocks](command-blocks.md) that matter, and the [AI assistant](ai-assistant.md) turns
 them into a **runbook** (one Patina runs step by step, see [runbooks](runbooks.md)) or a
 **wiki article** in Markdown for BookStack or Confluence. You read and edit the result, then
-save it, copy it, or upload it to a BookStack wiki.
+save it (as Markdown or in Confluence's storage format), copy it, or upload it to a BookStack
+wiki or to Confluence.
 
 It needs the AI assistant switched on with an approved provider, and command blocks, which
 need the [shell integration](command-blocks.md#shell-integration).
@@ -42,7 +43,8 @@ The answer opens in an editor; change what you like.
 - **Save as runbook** saves into the runbooks folder (`~/.config/patina/runbooks/`) under the
   name you give (the title by default); it appears in the Runbooks sidebar.
 - **Save as file** saves anywhere: type a full path ending in `.md` or `.markdown`
-  (`~/` is your home folder).
+  (`~/` is your home folder). A path ending in `.xhtml` gets the text converted to
+  [Confluence's storage format](#confluence) instead; no network is used.
 - **Copy** puts the text on the clipboard.
 
 Files are new files with mode 600. If the file exists, Patina asks before it writes over it;
@@ -70,8 +72,44 @@ file and the token.
 document's first heading). The page is created with `POST /api/pages` in the chosen book; the
 card shows its address afterwards.
 
-Confluence has no upload: its API wants its own storage format, not Markdown. Copy the text
-or save it and paste or import it in Confluence.
+## Confluence
+
+Confluence keeps pages in its own XHTML, the storage format. Patina converts the Markdown for
+it when you save an `.xhtml` file or upload to Confluence:
+
+- headings, paragraphs, line breaks, block quotes, horizontal lines, bullet and numbered lists
+  (also nested), tables (the first row is the header), bold, italic, inline code and links;
+- code blocks become Confluence's **code** macro, with the language of the block when the
+  macro knows it (`bash`, `sh`, `python`, `sql`, `yaml`, `json`, …; others show as plain text).
+
+Links only go to `http`, `https` and `mailto` addresses; other links keep just their text.
+HTML in the text is not passed on but shown as typed, and images become a link with their alt
+text. What else Markdown has (footnotes, task lists, HTML blocks) stays plain text.
+
+**Uploading** is off until you set it up with **Set up Confluence upload…** in the result:
+
+- the address of the site, for Confluence Cloud with `/wiki`
+  (`https://example.atlassian.net/wiki`), for Data Center with its context path, if any
+  (`https://confluence.example.org`),
+- the key of the space the pages go to (`OPS`; a personal space starts with `~`),
+- optionally the id of the page the new pages go under (in Confluence: the page's **⋯** menu →
+  **Page information**; the number in the address),
+- the credential: for **Cloud** the e-mail address of your Atlassian account and an API token
+  (id.atlassian.com → Security → API tokens), for **Data Center** leave the e-mail empty and
+  use a personal access token (your profile → Personal Access Tokens). The user needs the
+  permission to add pages in the space.
+
+The rules are the same as for BookStack: **Save** asks once more and names the address, which
+approves exactly that address; it must be `https://` (plain `http://` only to this computer),
+and no redirect is followed. The address, space and parent page are kept in `confluence.toml`
+beside `config.toml` (mode 600); the token only in the system keyring, bound to the address
+(another address drops it; leave the token empty to keep the saved one). Cloud gets the e-mail
+and token as HTTP Basic, Data Center the token as Bearer. **Remove Confluence upload** removes
+the file and the token.
+
+**Upload to Confluence…** asks before every upload and names the site, the space and the page
+title (the document's first heading). The page is created with `POST /rest/api/content`; the
+card shows its address afterwards.
 
 ## Limits and security notes
 
@@ -81,5 +119,7 @@ or save it and paste or import it in Confluence.
   card is masked on the screen). Check **Show what is sent** for passwords and tokens before
   you send; the AI is told not to write any into the document, but read the result.
 - A runbook from the AI is a suggestion: Patina still asks before each step runs.
-- No page is uploaded, no file written over, and no wiki address approved without a click on
-  the question that names it.
+- No page is uploaded, no file written over, and no wiki or Confluence address approved
+  without a click on the question that names it.
+- Confluence Cloud may retire the REST API version 1 Patina uses for creating pages; Data
+  Center keeps it.

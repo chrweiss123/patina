@@ -10,7 +10,8 @@
 //! changed after it was approved gets nothing. Only [`check`] makes the [`Ready`] target that
 //! [`send`] takes, and the card asks before every upload, showing the target and the title.
 //!
-//! Confluence is not supported: its API wants its own storage format, not Markdown.
+//! Confluence has its own module (`confluence_upload.rs`, same rules), since its API wants its
+//! storage format rather than Markdown.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -33,11 +34,11 @@ pub const KEY_ATTR: &str = "bookstack-token";
 /// The largest `wiki.toml` read.
 const MAX_FILE: u64 = 16 << 10;
 /// The most of an answer read.
-const MAX_ANSWER: u64 = 256 << 10;
+pub(super) const MAX_ANSWER: u64 = 256 << 10;
 /// The longest error text shown.
 const MAX_ERROR_CHARS: usize = 200;
 
-const TIMEOUTS: Timeouts = Timeouts {
+pub(super) const TIMEOUTS: Timeouts = Timeouts {
     connect: Duration::from_secs(10),
     read: Duration::from_secs(30),
     total: Duration::from_secs(60),
@@ -286,7 +287,7 @@ fn valid_slug(slug: &str) -> bool {
 }
 
 /// A text from the wiki or the transport, on one line, without the token.
-fn shown(text: &str, token: &Token) -> String {
+pub(super) fn shown(text: &str, token: &Token) -> String {
     let text = text.replace(token.expose(), "***");
     crate::cleantext::one_line_max(&text, MAX_ERROR_CHARS)
 }

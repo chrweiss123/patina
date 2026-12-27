@@ -468,7 +468,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         }
         Modal::Docs => {
             use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
-            if variant > 2 {
+            if variant > 3 {
                 return None;
             }
             let _ = app.update(crate::Message::Docs(Msg::Open(Some(target))));
@@ -488,6 +488,22 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                     });
                     card.ask = Some(Ask::Upload {
                         base: "https://db-prod-7.example.net".into(),
+                        title: SAMPLE.into(),
+                    });
+                }
+                3 => {
+                    card.set_result(&format!("# Log in to {SAMPLE}\n\n```sh\nssh {SAMPLE}\n"));
+                    card.path = format!("/home/alice/{SAMPLE}.xhtml");
+                    card.confluence_setup = Some(crate::ai::docs_confluence::Setup {
+                        url: "https://db-prod-7.example.net/wiki".into(),
+                        space: SAMPLE.into(),
+                        parent: "7".into(),
+                        email: "alice@db-prod-7.example.net".into(),
+                        ..Default::default()
+                    });
+                    card.ask = Some(Ask::ConfluenceUpload {
+                        base: "https://db-prod-7.example.net/wiki".into(),
+                        space: SAMPLE.into(),
                         title: SAMPLE.into(),
                     });
                 }
