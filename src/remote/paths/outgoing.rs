@@ -482,7 +482,7 @@ impl Drop for Outgoing {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use patina_link::{
@@ -501,7 +501,7 @@ mod tests {
 
     /// The PC (identity 0) and the laptop (identity 1), paired with each other for real; the
     /// laptop is an own device of the PC at `level`.
-    fn paired(level: TrustLevel) -> (Registry, Registry) {
+    pub(crate) fn paired(level: TrustLevel) -> (Registry, Registry) {
         let ids = identities();
         let invite = PairingInvite::new_short().unwrap();
         let responder = PairingResponder::new(invite.clone());

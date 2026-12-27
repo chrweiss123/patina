@@ -203,6 +203,8 @@ struct Inner {
     brake: Brake,
     rules: DeviceRules,
     live: Vec<Live>,
+    /// Outgoing connections being made (see [`Registry::reserve_id`]).
+    reserved: Vec<(ConnectionId, Fingerprint)>,
     pending: Vec<Pending>,
     controls: Vec<Arc<dyn ConnectionControl>>,
     log: evidence::Log,
@@ -384,6 +386,7 @@ impl Registry {
                 brake: Brake::default(),
                 rules,
                 live: Vec::new(),
+                reserved: Vec::new(),
                 pending: Vec::new(),
                 controls: Vec::new(),
                 log: evidence::Log::new(log_folder),
@@ -822,19 +825,27 @@ impl Registry {
             return false;
         }
         let inner = self.lock();
-        let Some(live) = inner
+        let live = inner
             .live
             .iter()
-            .find(|live| live.connection.id == id && live.connection.fingerprint.ct_eq(peer))
-        else {
+            .find(|live| live.connection.id == id && live.connection.fingerprint.ct_eq(peer));
+        // An outgoing connection being made counts as outgoing: what is sent waits for it.
+        let reserved = inner
+            .reserved
+            .iter()
+            .any(|(r, p)| *r == id && p.ct_eq(peer));
+        if live.is_none() && !reserved {
             return false;
-        };
+        }
         let granted = inner
             .book
             .find(peer)
             .and_then(|device| inner.effective(device, now_unix()))
             .is_some_and(|grant| grant.rights.contains(right));
-        granted && (live.side == Side::Outgoing || live.connection.rights.contains(right))
+        granted
+            && live.is_none_or(|live| {
+                live.side == Side::Outgoing || live.connection.rights.contains(right)
+            })
     }
 
     /// The running connections (status display, emergency stop).
@@ -871,6 +882,9 @@ impl Registry {
                 .into_iter()
                 .partition(|live| id.is_none_or(|id| live.connection.id == id));
             inner.live = keep;
+            inner
+                .reserved
+                .retain(|(r, _)| id.is_some_and(|id| id != *r));
             if id.is_none() {
                 for waiting in std::mem::take(&mut inner.pending) {
                     let _ = waiting.answer.send(None);
@@ -990,10 +1004,20 @@ impl Registry {
         })
     }
 
-    /// An id for an outgoing connection that is still being made (the sharing addresses it
-    /// before it is up); hand it to [`Registry::outgoing_as`].
-    pub fn reserve_id(&self) -> ConnectionId {
-        self.lock().next_id()
+    /// An id for an outgoing connection to `peer` that is still being made (the sharing
+    /// addresses it before it is up); hand it to [`Registry::outgoing_as`], or give it back
+    /// with [`Registry::release`]. Ending it ([`Registry::end`], the emergency stop) makes
+    /// the connection fail when it comes up.
+    pub fn reserve_id(&self, peer: &Fingerprint) -> ConnectionId {
+        let mut inner = self.lock();
+        let id = inner.next_id();
+        inner.reserved.push((id, *peer));
+        id
+    }
+
+    /// The outgoing connection under a reserved id will not be made.
+    pub fn release(&self, id: ConnectionId) {
+        self.lock().reserved.retain(|(r, _)| *r != id);
     }
 
     /// An outgoing connection was established and the other device decided: logged, and
@@ -1019,6 +1043,14 @@ impl Registry {
     ) -> Option<ConnectionId> {
         let mut inner = self.lock();
         let fingerprint = target.fingerprint();
+        if let Some(id) = reserved {
+            // Ended or given back while it was being made: it is not let up.
+            let at = inner
+                .reserved
+                .iter()
+                .position(|(r, peer)| *r == id && peer.ct_eq(&fingerprint))?;
+            inner.reserved.remove(at);
+        }
         let device = inner.book.find_mut(&fingerprint)?;
         if device.identity.check_update(target).ok()? {
             device.identity = target.clone();

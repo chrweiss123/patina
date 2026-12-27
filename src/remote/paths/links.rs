@@ -63,6 +63,8 @@ struct Entry {
     via: Option<Via>,
     next_rekey_at: Option<Instant>,
     peer_key_changed: bool,
+    /// The relay's outer layer when it was last seen connected.
+    outer: Option<Outer>,
 }
 
 #[derive(Default)]
@@ -159,6 +161,7 @@ impl Service for Mux {
                 via: Some(via.clone()),
                 next_rekey_at: None,
                 peer_key_changed: false,
+                outer: None,
             },
         );
         self.shells.opened(session, info, rights, conn, via);
@@ -251,7 +254,7 @@ impl Links for PathsLinks {
         }
         let dialer = inner.dialer.clone()?;
         self.registry.peer(peer)?;
-        let id = self.registry.reserve_id();
+        let id = self.registry.reserve_id(peer);
         inner.conns.insert(
             id.0,
             Entry {
@@ -261,10 +264,11 @@ impl Links for PathsLinks {
                 via: None,
                 next_rekey_at: None,
                 peer_key_changed: false,
+                outer: None,
             },
         );
         drop(inner);
-        let (table, peer) = (Arc::clone(&self.table), *peer);
+        let (table, peer, registry) = (Arc::clone(&self.table), *peer, self.registry.clone());
         let started = std::thread::Builder::new()
             .name("remote dial".into())
             .spawn(move || {
@@ -274,6 +278,7 @@ impl Links for PathsLinks {
                     Ok(link) => link,
                     Err(e) => {
                         log::info!("remote: connection failed ({e:?})");
+                        registry.release(id);
                         table.closed(id.0);
                         return;
                     }
@@ -303,6 +308,7 @@ impl Links for PathsLinks {
                 pump(table, id.0, link, rx);
             });
         if started.is_err() {
+            self.registry.release(id);
             self.table.closed(id.0);
             return None;
         }
@@ -335,7 +341,9 @@ impl Links for PathsLinks {
         let side = self.table.lock().conns.remove(&conn).map(|e| e.side);
         match side {
             // The pump ends the session when its sender is gone; the registry learns it.
-            Some(Side::Outgoing(_)) | Some(Side::Dialing(_)) | None => {}
+            Some(Side::Outgoing(_)) | None => {}
+            // It fails when it comes up.
+            Some(Side::Dialing(_)) => self.registry.release(ConnectionId(conn)),
             // The registry's control ends the session on the remote end's thread.
             Some(Side::Incoming(_)) => self.registry.end(Some(ConnectionId(conn))),
         }
@@ -345,39 +353,38 @@ impl Links for PathsLinks {
         for conn in self.connections() {
             self.close(conn);
         }
-        let mut inner = self.table.lock();
-        let dialing: Vec<ConnId> = inner.conns.keys().copied().collect();
+        let dialing: Vec<ConnId> = self.table.lock().conns.keys().copied().collect();
         for conn in dialing {
-            inner.conns.remove(&conn);
+            self.close(conn);
         }
     }
 
     fn facts(&self, conn: ConnId) -> Option<ConnectionFacts> {
-        let inner = self.table.lock();
-        let entry = inner.conns.get(&conn)?;
+        let mut inner = self.table.lock();
+        let inner = &mut *inner;
+        let entry = inner.conns.get_mut(&conn)?;
         let info = entry.info.as_ref()?;
         let (path, outer) = match entry.via.as_ref()? {
             Via::Direct { .. } => (PathKind::Direct, Outer::None),
             Via::Relay { relay, .. } => {
-                let state = inner.running.as_ref().and_then(|r| {
-                    r.pool.as_ref().and_then(|p| {
-                        p.status()
-                            .into_iter()
-                            .find(|(n, _)| n == relay)
-                            .map(|(_, s)| s)
-                    })
-                });
-                let outer = match state {
-                    Some(RelayState::Connected { outer }) => Outer::Tls {
+                let state = inner
+                    .running
+                    .as_ref()
+                    .and_then(|r| r.pool.as_ref())
+                    .and_then(|p| p.status().into_iter().find(|(n, _)| n == relay))
+                    .map(|(_, s)| s);
+                if let Some(RelayState::Connected { outer }) = state {
+                    entry.outer = Some(Outer::Tls {
                         group: outer.group.unwrap_or_else(|| "?".into()),
                         post_quantum: outer.pq,
-                    },
-                    // Not connected right now: nothing to claim.
-                    _ => Outer::Tls {
-                        group: "?".into(),
-                        post_quantum: false,
-                    },
-                };
+                    });
+                }
+                // Between two connections to the relay: what it was; never seen: nothing to
+                // claim (not post-quantum).
+                let outer = entry.outer.clone().unwrap_or_else(|| Outer::Tls {
+                    group: "?".into(),
+                    post_quantum: false,
+                });
                 (PathKind::Relay(relay.clone()), outer)
             }
         };
@@ -405,3 +412,7 @@ impl Links for PathsLinks {
         list
     }
 }
+
+#[cfg(test)]
+#[path = "links_tests.rs"]
+mod tests;

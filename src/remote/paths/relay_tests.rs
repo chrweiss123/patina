@@ -23,7 +23,7 @@ use crate::remote::paths::Via;
 use crate::test_dir::TempDir;
 
 /// A real relay on 127.0.0.1; stopped when dropped.
-struct TestRelay {
+pub(crate) struct TestRelay {
     runtime: Option<tokio::runtime::Runtime>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     port: u16,
@@ -43,7 +43,7 @@ impl Drop for TestRelay {
     }
 }
 
-fn start(mode: &str) -> TestRelay {
+pub(crate) fn start(mode: &str) -> TestRelay {
     let dir = TempDir::new();
     let text =
         format!("state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:0\"\nmode = \"{mode}\"\n");
@@ -80,7 +80,7 @@ fn start(mode: &str) -> TestRelay {
 }
 
 impl TestRelay {
-    fn entry(&self, name: &str, mode: Mode) -> Relay {
+    pub(crate) fn entry(&self, name: &str, mode: Mode) -> Relay {
         Relay {
             name: name.into(),
             host: "localhost".into(),
@@ -101,7 +101,7 @@ impl TestRelay {
 }
 
 /// Redeems an invitation of `relay` into `store`, as the settings page does.
-fn join(relay: &TestRelay, entry: &Relay, store: &MemoryStore) {
+pub(crate) fn join(relay: &TestRelay, entry: &Relay, store: &MemoryStore) {
     let (key, outer) = RelayConnector.redeem(entry, true, &relay.invite()).unwrap();
     assert!(outer.pq);
     store

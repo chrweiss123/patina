@@ -201,4 +201,4 @@ impl RelayLink for Link {
 
 #[cfg(test)]
 #[path = "relay_tests.rs"]
-mod tests;
+pub(crate) mod tests;
