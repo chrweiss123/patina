@@ -320,6 +320,32 @@ impl Redactor {
         out
     }
 
+    /// A whole text (lines split at `\n`), each line as [`Redactor::line`] does it; besides,
+    /// the body of a private key whose start is not in the text (a text cut off above it, such
+    /// as the end of a file or the last lines of a pane) is replaced up to its end marker.
+    pub fn text(&mut self, text: &str) -> String {
+        let mut out: Vec<String> = Vec::new();
+        // Where the lines that could be a key's body (left as they were) begin in `out`.
+        let mut body_from: Option<usize> = None;
+        for line in text.split('\n') {
+            let in_key = self.in_private_key;
+            let redacted = self.line(line);
+            if self.wants(Category::Secret) && !in_key && key_end(line) {
+                let from = body_from.unwrap_or(out.len());
+                for earlier in &mut out[from..] {
+                    if !earlier.trim().is_empty() {
+                        *earlier = SECRET.to_owned();
+                        *self.counts.entry(Category::Secret).or_default() += 1;
+                    }
+                }
+            }
+            body_from = (!in_key && redacted == line && pem_line(line))
+                .then(|| body_from.unwrap_or(out.len()));
+            out.push(redacted);
+        }
+        out.join("\n")
+    }
+
     /// Where `line` would replace text (sorted, disjoint byte ranges), without replacing it:
     /// presentation mode masks these places in place (see `present.rs`). A line `line` would
     /// replace whole comes back as one range over all of it. Keeps the private key state as
@@ -478,6 +504,15 @@ fn private_key_on_line(text: &str) -> Result<KeyOnLine, TooSlow> {
     }
     let after = (!rest.trim().is_empty()).then_some(begin.end..text.len());
     Ok(KeyOnLine::Starts(after))
+}
+
+/// Whether `text` holds a private key's end marker (a line that cannot be searched in time
+/// counts as one: its key body above is replaced, the safe side).
+fn key_end(text: &str) -> bool {
+    detectors()
+        .key_end
+        .find_spans(text, 0, 1)
+        .map_or(true, |spans| !spans.is_empty())
 }
 
 /// What [`Redactor::line`] does with one line.

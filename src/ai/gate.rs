@@ -252,12 +252,7 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
         // One redactor for the whole request: the same value keeps its number in every message.
         let mut redactor = crate::evidence::redact::Redactor::new(options.clone());
         for message in &mut request.messages {
-            let lines: Vec<String> = message
-                .content
-                .split('\n')
-                .map(|line| redactor.line(line))
-                .collect();
-            message.content = lines.join("\n");
+            message.content = redactor.text(&message.content);
         }
         redacted = redactor.counts().values().sum();
     }
@@ -510,6 +505,37 @@ mod tests {
                 Refused::ProviderNotAllowed
             );
         }
+    }
+
+    #[test]
+    fn a_private_key_whose_start_was_cut_off_is_redacted_too() {
+        let url = "http://127.0.0.1:11434";
+        let config = config(url, Some(url));
+        let policy = crate::policy::parse("[ai]\nredact = true\n").policy.ai;
+        let context = Context {
+            policy_allows: true,
+            agent_allowed: true,
+            config: &config,
+            rules: Rules::new(&crate::ai::levels::Settings::default(), &policy),
+        };
+        // The end of a large file (the agent sends its start and end), or the last lines of a
+        // pane: the key's first lines are not in the text.
+        let body = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW";
+        let content = format!(
+            "--- id (20000 bytes, start and end only) ---\nhead\n[...]\n{body}\n{body}\n\
+             -----END OPENSSH PRIVATE KEY-----\nafter the key"
+        );
+        let request = Request::chat(
+            config.providers[0].clone(),
+            vec![ChatMessage {
+                role: Role::User,
+                content,
+            }],
+        );
+        let passed = check_and_prepare(&context, request).unwrap();
+        let sent = &passed.request().messages[0].content;
+        assert!(!sent.contains(body), "{sent}");
+        assert!(sent.contains("[...]") && sent.contains("after the key"), "{sent}");
     }
 
     #[test]
