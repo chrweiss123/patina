@@ -3108,18 +3108,28 @@ fn remove_plugin(
     (Ok(name), token)
 }
 
-/// The request of `--check-plugin` for `call`: no channels, the defaults of the settings fields.
+/// The request of `--check-plugin` for `call`: no channels, the defaults of the settings fields,
+/// and for a plugin with `pane.git` a sample repository (so the check shows what it asks for).
 fn check_request(
     call: &Call,
     manifest: &plugin::manifest::Manifest,
     settings: Option<&api::SettingsJson>,
 ) -> Vec<u8> {
-    api::request_json_full(
+    let git = manifest.requests(Right::PaneGit).then(|| api::PaneGit {
+        branch: Some("main".to_owned()),
+        upstream: Some("main".to_owned()),
+        remote: Some(api::GitRemote {
+            host: "github.com".to_owned(),
+            path: "octocat/hello-world".to_owned(),
+        }),
+    });
+    api::request_json_git(
         call,
         manifest.api,
         crate::i18n::language(),
         &plugin::channels::Channels::new(),
         settings,
+        git.as_ref(),
     )
 }
 

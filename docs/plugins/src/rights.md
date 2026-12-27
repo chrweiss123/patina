@@ -129,6 +129,8 @@ entry of such a plugin gets `min_patina` 2.0.0. See [github](examples/github.md)
 Every hand-over is in the action log. With `network` the plugin can send the repository path
 and branch to its servers; the review says so, but the combination is not marked powerful (no
 screen text is involved).
+`patina --check-plugin` hands such a plugin a sample repository (`github.com`,
+`octocat/hello-world`, branch `main`), so the check shows the requests it would ask for.
 
 ## Powerful plugins
 
