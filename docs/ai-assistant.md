@@ -23,7 +23,7 @@ Settings → **AI assistant**:
 3. Optionally paste an **API key**. It is kept in the system keyring (Secret Service, as
    plugin tokens are), never in a file, and sent only in the `Authorization` header of
    requests to this provider. The key belongs to the URL it was saved for: a changed URL
-   drops it, and a key saved for another URL (or by Patina before 2.0.0-beta.1) is never
+   drops it, and a key saved for another URL (or by Patina before 2.0.0-alpha.4) is never
    sent; enter it again.
 4. **Save**. Patina asks once more and names the URL: saving approves exactly that URL as a
    target of AI requests. A changed URL must be approved again.

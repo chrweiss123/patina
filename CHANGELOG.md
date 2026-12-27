@@ -49,11 +49,32 @@ nothing is fetched from the network.
 - The example plugins use plugin API 3. alarm-feed polls on its own timer (new setting `interval`), remembers the alarms it has seen in its store and announces new ones with a notice and a desktop notification; its channel names the highest severity. alarm-hint shows the open alarms in its own header element coloured by severity and gives their hosts a badge in quick connect. github shows its own header element coloured by the CI state and answers its command with a notice. hosts-list gives its hosts subtitles and a badge. send-selection uses a notice instead of a status hint (no right `status` any more).
 - The tutorial plugin of the plugin book uses API 3: a notice instead of a status hint and a one-time welcome from its `start` call and store.
 
+### Fixed
+
+- Plugin repositories list plugins of API 3; a plugin of a newer API is shown as needing a newer Patina.
+- Plugins: what a plugin stored just before the last window was closed is written to disk; failed store writes are tried again; a broken store file set aside never replaces an earlier one.
+- Plugin sidebars: the sidebar of a removed plugin no longer hangs; sidebars that open themselves or each other no longer loop; a form without a submit button sends no submit; a filter the plugin no longer offers is cleared; `null` members of an answer count as left out; a tall form beside a table scrolls; badges and properties count against the element limit.
+- Plugins: failed host calls count towards suspending the plugin; up to 128 plugin folders are counted, readable or not, and none is left out silently; gzip answers of several members are unpacked whole.
+- Rules: a match that starts near the end of a 2 KiB window is no longer cut short.
+- Password filler: prompts with letters that grow when lowercased (such as "İ") no longer crash Patina.
+- File browser: previews of FIFOs and devices, local or over SFTP, no longer hang the panel.
+- Serial consoles: a device that takes no output no longer blocks the pane; closing the pane frees the device.
+- VPN: an import refused because 64 profiles exist leaves no keys in the keyring.
+- The install hint for telnet names `inetutils` (pacman).
+- Case files: "Add bookmarks" no longer adds the same bookmarks again for long pane names.
+
 ### Security
 
 - Plugin API 3, network: the answer limit holds for the compressed transfer and for the unpacked body, so a gzip bomb is stopped at the limit. Requests still go only to the manifest's approved servers over HTTPS, without redirects.
 - Plugin store: only modules of API 3 may import anything, and only the five store functions with their exact types. API 1 and 2 modules with imports are refused as before. A broken store file is set aside and the plugin starts empty; the store never reads or writes through a symbolic link.
 - Plugin file dialog: plugins cannot reach the file system. Reads take only regular files and never follow a link; writes never replace an existing file; in presentation mode the dialog's paths and names are masked.
+- Plugins: a file signed with another key is a key change even when the remembered key is lost, so it always gets the review (and is refused from a repository); a file of another publisher does not get the old plugin's store; a dialog's file goes only to the plugin version that asked.
+- Plugins of API 3 with `screen.read` and `channel.publish` are marked powerful: what they read can reach their channels through their store.
+- Presentation mode masks host names split by the quick connect search, input placeholders, and text before it is cut; the input editor's Copy and Cut copy masked text.
+- Rules and runbooks refuse placeholders in array subscripts, after `wait -p`/`printf -v` with the name attached, in function bodies before `let`, in `trap`, and in `PS1`, `PROMPT_COMMAND`, `BASH_ENV` and the like; runbook variables in here-documents are refused. Profiles and workspaces cannot set `PS0` to `PS2`.
+- Paths quoted for the shell are one word in fish too (a backslash before a quote ended the word).
+- Password filler: a telnet server can no longer pass its prompt off as a local sudo prompt; C1 control characters are refused.
+- AI assistant: an attachment keeps the level its pane had; files of the agent's folder count as the highest level; API keys and the wiki token go only to the address they were saved for (keys saved before 2.0.0-alpha.4 must be entered again); the agent refuses unquoted globs for programs whose arguments are checked and words starting with `^`; redaction finds IPv6 addresses with a port or a name before them, IPv4 with leading zeros, e-mail addresses with non-ASCII letters, secrets under camelCase keys and private key bodies whose first line was cut off.
 
 ## [2.0.0-alpha.3] - 2026-12-27
 

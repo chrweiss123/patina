@@ -63,7 +63,7 @@ target of uploads. A changed address must be approved again. The address must be
 `config.toml` (mode 600); the token only in the system keyring, never in a file or a log.
 Leave the token fields empty to keep the saved token. The token belongs to the address it
 was saved for: saving another address drops it, and a token saved for another address (or by
-Patina before 2.0.0-beta.1) is never sent; enter it again. **Remove wiki upload** removes the
+Patina before 2.0.0-alpha.4) is never sent; enter it again. **Remove wiki upload** removes the
 file and the token.
 
 **Upload to wiki…** asks before every upload and names the wiki and the page title (the
