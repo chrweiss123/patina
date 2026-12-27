@@ -7,6 +7,10 @@
 //! about providers and models (de_ai).
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "The files of the chosen folder are unclassified and count as the highest level.",
+        "Die Dateien des gewählten Ordners sind nicht eingestuft und zählen als höchste Stufe.",
+    ),
     // Panel, palette, policy
     ("AI agent", "KI-Agent"),
     ("AI agent mode", "KI-Agentenmodus"),

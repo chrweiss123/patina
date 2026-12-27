@@ -99,6 +99,8 @@ least the data's level.
   (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
   with the pane's level to choose (it lasts until Patina ends and is not saved with the
   session: a restored pane starts unclassified).
+- An [AI agent](ai-agent.md) run with a folder counts as the highest level: the folder's
+  files are unclassified.
 - Levels are given by name. A renamed level, group, workspace or host counts as
   unclassified until it gets its level again: the safe side.
 

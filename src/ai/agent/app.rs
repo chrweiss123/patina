@@ -302,8 +302,18 @@ impl App {
         let route: Route = Arc::new(move |event| {
             Message::For(key, Box::new(panel_message(Msg::Reply { gen, event })))
         });
-        // The level of the run's pane (the folder has none of its own).
+        // The level of the run's pane; the folder's listing and files are unclassified, so a
+        // run with a folder counts as the highest level.
+        let with_folder = self
+            .w
+            .agent
+            .run
+            .as_ref()
+            .is_some_and(|run| run.folder.is_some());
         let level = self.w.agent.run.as_ref().and_then(|run| {
+            if run.folder.is_some() {
+                return None;
+            }
             self.ai_level_of_panes(&self.ai_level_rules(), &[run.pane], std::iter::empty())
         });
         let request = gate::Request {
@@ -319,7 +329,14 @@ impl App {
         };
         match result {
             Err(refused) => {
-                run.steps.push(Step::Note(refused.message()));
+                let mut note = refused.message();
+                if with_folder && matches!(refused, Refused::Level { .. }) {
+                    note.push(' ');
+                    note.push_str(tr(
+                        "The files of the chosen folder are unclassified and count as the highest level.",
+                    ));
+                }
+                run.steps.push(Step::Note(note));
                 run.phase = Phase::Idle;
                 Task::none()
             }

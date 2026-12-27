@@ -97,5 +97,9 @@ The check runs when the model proposes a command and again right before it is ty
   local or remote.
 - Commands: nothing runs without the approval dialog; nothing is installed or changed on a
   host by the agent.
+- With [classification levels](ai-assistant.md#classification-levels) on, a run counts its
+  pane's level; a run with a folder counts as the highest level, since the folder's files
+  are unclassified. Such a run only goes to a provider of the highest level; otherwise the
+  step log says why.
 - The system policy can forbid agent mode with `[ai] agent = false` (see
   [System policy](policy.md)); the chat stays available.
