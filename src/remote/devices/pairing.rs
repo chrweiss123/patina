@@ -174,11 +174,9 @@ impl Job {
         };
         let job = Job::new(Some(shown));
         job.spawn(move |cancel| {
-            let mut channel = rendezvous.listen(&invite).map_err(|_| {
-                failed(tr(
-                    "No relay or direct path could be reached for the pairing.",
-                ))
-            })?;
+            let mut channel = rendezvous
+                .listen(&invite)
+                .map_err(|_| failed(tr("No relay could be reached for the pairing.")))?;
             let responder = PairingResponder::new(invite);
             let p1 = receive(channel.as_mut(), cancel, CODE_LIFETIME)?;
             let (wait, p2) = responder.accept(&me, &p1).map_err(|_| wrong_code())?;
@@ -201,11 +199,9 @@ impl Job {
             PairingInvite::parse(code).map_err(|_| tr("This is not a pairing code.").to_owned())?;
         let job = Job::new(None);
         job.spawn(move |cancel| {
-            let mut channel = rendezvous.connect(&invite).map_err(|_| {
-                failed(tr(
-                    "No relay or direct path could be reached for the pairing.",
-                ))
-            })?;
+            let mut channel = rendezvous
+                .connect(&invite)
+                .map_err(|_| failed(tr("No relay could be reached for the pairing.")))?;
             let (initiator, p1) = PairingInitiator::start(invite).map_err(|_| wrong_code())?;
             channel
                 .send(&p1)

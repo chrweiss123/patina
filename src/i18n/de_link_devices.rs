@@ -97,8 +97,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("No pairing code could be made.", "Es konnte kein Kopplungscode erzeugt werden."),
     (
-        "No relay or direct path could be reached for the pairing.",
-        "Für die Kopplung war weder ein Relay noch der Direktweg erreichbar.",
+        "No relay could be reached for the pairing.",
+        "Für die Kopplung war kein Relay erreichbar.",
     ),
     ("This is not a pairing code.", "Das ist kein Kopplungscode."),
     ("Paired with “{name}”.", "Mit „{name}“ gekoppelt."),

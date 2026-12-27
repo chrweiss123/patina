@@ -3486,7 +3486,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "patina"
-version = "2.0.0-alpha.5"
+version = "2.0.0-beta.1"
 dependencies = [
  "alacritty_terminal",
  "boringtun",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "patina-link"
-version = "2.0.0-alpha.4"
+version = "2.0.0-beta.1"
 dependencies = [
  "aes",
  "curve25519-dalek 5.1.1",
@@ -3545,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "patina-relay"
-version = "2.0.0-alpha.4"
+version = "2.0.0-beta.1"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
