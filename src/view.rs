@@ -2587,7 +2587,7 @@ mod tests {
         let pane = pane_with("login from 10.0.0.1 failed");
         let lit = crate::loghl::Highlighter::default();
         let mut state = state();
-        let mut click = |state: &mut ViewState, from: mouse::Cursor, to: mouse::Cursor| {
+        let click = |state: &mut ViewState, from: mouse::Cursor, to: mouse::Cursor| {
             let start = lit_event(&pane, state, &lit, press(mouse::Button::Left), from);
             assert!(matches!(
                 start,
