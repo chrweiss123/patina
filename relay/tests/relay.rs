@@ -15,6 +15,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tungstenite::WebSocket;
 
 struct TestRelay {
     runtime: Option<tokio::runtime::Runtime>,
@@ -553,6 +554,44 @@ fn a_client_cannot_choose_its_forwarded_address() {
     // The real address is braked, the one the client named is not.
     assert!(!fail_behind_proxy(&relay, &["198.51.100.7"]));
     assert!(fail_behind_proxy(&relay, &["203.0.113.9"]));
+}
+
+/// A plain WebSocket client to `port` that has written `pings` ping frames (and then a client
+/// hello) straight to the socket without reading anything.
+fn ping_flood(port: u16, pings: usize) -> WebSocket<TcpStream> {
+    let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://localhost:{port}/"), tcp).unwrap();
+    // Masked with a zero key, so the payload stays as it is.
+    let mut ping = vec![0x89, 0x80 | 125, 0, 0, 0, 0];
+    ping.extend_from_slice(&[7; 125]);
+    let hello = RelayFrame::ClientHello {
+        version: 1,
+        nonce: [1; 32],
+    }
+    .encode();
+    let mut bulk = ping.repeat(pings);
+    bulk.extend_from_slice(&[0x82, 0x80 | hello.len() as u8, 0, 0, 0, 0]);
+    bulk.extend_from_slice(&hello);
+    ws.get_mut().write_all(&bulk).unwrap();
+    ws
+}
+
+#[test]
+fn a_ping_flood_from_a_client_that_does_not_read_is_not_buffered() {
+    let relay = start("ws", "", "[limits]\nhandshake_timeout_secs = 60\n");
+    let pings = 400_000;
+    let mut ws = ping_flood(relay.port, pings);
+    // Pongs the relay could not write were not all kept for later.
+    let mut pongs = 0;
+    loop {
+        match ws.read().unwrap() {
+            tungstenite::Message::Pong(_) => pongs += 1,
+            tungstenite::Message::Binary(_) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(pongs < pings / 2, "{pongs} pongs buffered");
 }
 
 #[test]

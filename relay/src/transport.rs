@@ -95,6 +95,8 @@ pub async fn accept(
     let mut config = WebSocketConfig::default();
     config.max_message_size = Some(max_frame);
     config.max_frame_size = Some(max_frame);
+    // Unlimited by default: the pongs to a client that pings but never reads would pile up.
+    config.max_write_buffer_size = config.write_buffer_size + 2 * max_frame;
     let ws = tokio_tungstenite::accept_hdr_async_with_config(io, callback, Some(config))
         .await
         .map_err(|e| Error::Io(e.to_string()))?;
