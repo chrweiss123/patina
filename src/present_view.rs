@@ -219,7 +219,10 @@ where
 {
     let secure = masks(value);
     record(if secure { "" } else { value });
-    iced::widget::text_input(placeholder, value).secure(secure)
+    // A placeholder may come from outside too (a plugin's filter field or form).
+    let placeholder = shown(placeholder);
+    record(&placeholder);
+    iced::widget::text_input(&placeholder, value).secure(secure)
 }
 
 #[cfg(test)]
@@ -284,12 +287,13 @@ mod tests {
         start_recording();
         let _: iced::widget::Text<'_> = text("mail bob@example.org");
         let _: iced::widget::text::Span<'_, (), iced::Font> = span("x 10.0.0.1");
-        let _: iced::widget::TextInput<'_, ()> = text_input("", "10.0.0.1");
+        // A placeholder may come from a plugin: masked as well.
+        let _: iced::widget::TextInput<'_, ()> = text_input("e.g. 10.9.8.7", "10.0.0.1");
         let shown = take_shown();
         set(None);
-        assert_eq!(shown.len(), 3);
+        assert_eq!(shown.len(), 4);
         assert!(shown
             .iter()
-            .all(|s| !s.contains("example.org") && !s.contains("10.0")));
+            .all(|s| !s.contains("example.org") && !s.contains("10.0") && !s.contains("10.9")));
     }
 }

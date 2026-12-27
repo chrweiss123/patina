@@ -646,15 +646,16 @@ impl Picker {
                 .size(dim::font_ui())
                 .into()
         } else {
-            let spans = match_spans(&host.name, &self.query)
-                .into_iter()
-                .map(|(run, hit)| {
-                    text(run)
-                        .size(dim::font_mono())
-                        .font(fonts::TERMINAL_FONT)
-                        .color(if hit { t.verdigris_text } else { t.text })
-                        .into()
-                });
+            let runs = match_spans(&host.name, &self.query);
+            // Masked as one name: a host split by the query's marks is still found.
+            let shown = crate::present_view::shown_parts(runs.iter().map(|(run, _)| run.as_str()));
+            let spans = runs.into_iter().zip(shown).map(|((_, hit), run)| {
+                text(run)
+                    .size(dim::font_mono())
+                    .font(fonts::TERMINAL_FONT)
+                    .color(if hit { t.verdigris_text } else { t.text })
+                    .into()
+            });
             row(spans).into()
         };
         let mut line = row![overlay::checkbox_mark(selected), name]
@@ -677,7 +678,7 @@ impl Picker {
             );
         }
         let extra = self.extra_of(index, host);
-        if let Some(subtitle) = extra.and_then(|extra| extra.subtitle.as_deref()) {
+        if let Some(subtitle) = extra.and_then(hosts::extra::Extra::subtitle_shown) {
             line = line.push(
                 text(format!("· {subtitle}"))
                     .size(dim::font_small())
@@ -989,6 +990,73 @@ mod tests {
         let id = picker.load_id;
         picker.loaded(id, Err("aborted".into()));
         assert!(picker.extras.is_empty());
+    }
+
+    #[test]
+    fn presentation_mode_masks_a_name_split_by_the_query_marks() {
+        let _ = crate::view::measure_cell(14.0);
+        let bastion = host("bastion", None, SourceId::SshConfig);
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![bastion.clone()], Vec::new(), Arc::default())));
+        picker.set_query("o".into());
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            vec!["bastion".into()],
+            vec![],
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        crate::present_view::start_recording();
+        let at = picker
+            .rows()
+            .iter()
+            .position(|row| *row == bastion)
+            .unwrap();
+        let _ = picker.row_view(at, &bastion);
+        let shown = crate::present_view::take_shown();
+        crate::present_view::set(None);
+        // Without the masking as one name the runs were "basti", "o", "n".
+        assert!(
+            shown.iter().all(|text| !text.contains("basti")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn presentation_mode_masks_a_subtitle_before_it_is_cut() {
+        use hosts::extra::{Extra, Severity, MAX_SUBTITLE_CHARS};
+        let _ = crate::view::measure_cell(14.0);
+        let alarm = host(
+            "alarm1",
+            None,
+            SourceId::Other {
+                id: "plugin:alarms".into(),
+                label: "Alarms".into(),
+            },
+        );
+        let mut extras = hosts::extra::Extras::new();
+        let subtitle = format!("{} bastion", "x".repeat(MAX_SUBTITLE_CHARS - 5));
+        extras.insert(
+            alarm.clone(),
+            Extra::new(Some(&subtitle), Severity::None, None).unwrap(),
+        );
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            vec!["bastion".into()],
+            vec![],
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        crate::present_view::start_recording();
+        let _ = picker.row_view(0, &alarm);
+        let shown = crate::present_view::take_shown();
+        crate::present_view::set(None);
+        assert!(shown.iter().any(|text| text.contains("xxx")), "{shown:?}");
+        assert!(shown.iter().all(|text| !text.contains("bas")), "{shown:?}");
     }
 
     #[test]

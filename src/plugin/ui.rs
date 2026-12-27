@@ -32,7 +32,8 @@ pub const MAX_PANELS: usize = 8;
 pub const MAX_ANSWER: usize = 16 << 20;
 /// How deep rows and sections may nest.
 pub const MAX_DEPTH: usize = 16;
-/// Elements of one tree (rows and cells of tables not counted).
+/// Elements of one tree, each badge and property of a property list counted too (rows and
+/// cells of tables not counted).
 pub const MAX_ELEMENTS: usize = 10_000;
 /// Rows of all tables of one tree together.
 pub const MAX_ROWS: usize = 100_000;
@@ -493,6 +494,8 @@ pub fn parse_answer(bytes: &[u8]) -> Result<Answer, OutputError> {
     let Value::Object(mut object) = value else {
         return Err(bad(&root, "the answer is not a JSON object"));
     };
+    // `null` counts as left out, as in the answers of other calls.
+    object.retain(|_, value| !value.is_null());
     if let Some(error) = object.remove("error") {
         let text = error.as_str().map(|text| super::shown(text, 120));
         return Err(OutputError::Reported(match text {
@@ -658,6 +661,15 @@ fn unique_id(
     Ok(id)
 }
 
+/// Counts `items` more elements (each badge and property is laid out like one).
+fn count(budget: &mut Budget, items: usize, at: &At<'_>) -> Result<(), OutputError> {
+    budget.elements = budget.elements.saturating_add(items);
+    if budget.elements > MAX_ELEMENTS {
+        return Err(bad(at, "the panel has more than 10000 elements"));
+    }
+    Ok(())
+}
+
 fn element(
     value: &Value,
     at: &At<'_>,
@@ -690,6 +702,7 @@ fn element(
         },
         "badges" => {
             let list = list_of(map, "items", at)?;
+            count(budget, list.len(), at)?;
             let mut badges = Vec::with_capacity(list.len().min(MAX_PROPERTIES));
             for (index, item) in list.iter().enumerate() {
                 let at = at.key("items");
@@ -698,7 +711,11 @@ fn element(
             }
             Element::Badges(badges)
         }
-        "properties" => Element::Properties(properties(map, "items", at)?),
+        "properties" => {
+            let items = properties(map, "items", at)?;
+            count(budget, items.len(), at)?;
+            Element::Properties(items)
+        }
         "row" | "section" => {
             let children = match field(map, "children") {
                 Some(value) => elements(value, &at.key("children"), depth + 1, budget)?,
@@ -1392,6 +1409,13 @@ mod tests {
             parse_answer(br#"{"error": "server down"}"#).err(),
             Some(OutputError::Reported("server down".into()))
         );
+        // `null` is a member left out, as in the answers of every other call (serializers of
+        // many languages write it for an empty optional field).
+        let answer =
+            parse_answer(br#"{"panel": [{"type": "divider"}], "actions": null, "error": null}"#)
+                .unwrap();
+        assert!(answer.tree.is_some() && answer.actions.is_empty());
+        assert!(parse_answer(br#"{"panel": null}"#).unwrap().tree.is_none());
     }
 
     #[test]
@@ -1474,6 +1498,20 @@ mod tests {
         let rows: Vec<Value> = (0..=MAX_ROWS).map(|index| json!({"key": index})).collect();
         let big = json!([{"type": "table", "id": "t", "columns": [{"id": "a"}], "rows": rows}]);
         assert!(tree_err(&big).contains("100000"));
+    }
+
+    #[test]
+    fn badges_and_properties_count_as_elements() {
+        // Every badge and property is laid out on every frame: a million of them hang the
+        // window, so they count against the elements of a tree.
+        let badges = json!([{"type": "badges", "items": vec!["a"; MAX_ELEMENTS]}]);
+        assert!(tree_err(&badges).contains("10000"), "{}", tree_err(&badges));
+        let lists: Vec<Value> = (0..MAX_ELEMENTS / MAX_PROPERTIES + 1)
+            .map(|_| json!({"type": "properties", "items": vec![json!({"label": "a"}); MAX_PROPERTIES]}))
+            .collect();
+        assert!(tree_err(&Value::Array(lists)).contains("10000"));
+        let fits = json!([{"type": "badges", "items": vec!["a"; MAX_ELEMENTS - 1]}]);
+        assert!(parse_tree(&fits).is_ok());
     }
 
     fn tree_err(value: &Value) -> String {

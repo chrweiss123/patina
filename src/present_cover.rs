@@ -98,6 +98,8 @@ fn shown(app: &App) -> Vec<String> {
 fn leaks(texts: &[String]) -> Vec<String> {
     texts
         .iter()
+        // Patina's own example in a field (the tunnel form's host), not the sample.
+        .filter(|text| *text != "db-bastion")
         .filter(|text| SECRETS.iter().any(|secret| text.contains(secret)))
         .cloned()
         .collect()
@@ -1043,6 +1045,7 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
                 icon: Some(crate::icons::Glyph::Bell),
                 tone: crate::plugin::display::Tone::Error,
                 tip: format!("Plugin: Alarms\n{SAMPLE}"),
+                tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                 clickable: true,
             }];
             true

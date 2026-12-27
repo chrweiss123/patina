@@ -172,7 +172,12 @@ impl App {
         // Presentation mode: the desktop shows it on the shared screen too.
         let notification = crate::notify::Notification {
             summary: self.present_text(summary),
-            body: self.present_text(desktop.body),
+            // Masked before it is cut, so a cut name is still found.
+            body: crate::cleantext::ellipsize(
+                &self.present_text(desktop.body),
+                crate::plugin::display::MAX_NOTIFY_BODY,
+            )
+            .0,
         };
         self.notifier
             .send(crate::notify::notify_argv(&notification));
@@ -199,6 +204,11 @@ impl App {
             };
             let named = fill(tr("Plugin: {plugin}"), &[("plugin", plugin.title())]);
             let detail = header.tip.as_deref().unwrap_or(&header.text);
+            let tip_chars = if header.tip.is_some() {
+                crate::plugin::display::MAX_TIP_CHARS
+            } else {
+                crate::plugin::display::MAX_HEADER_CHARS
+            };
             items.push(HeaderItem {
                 plugin: plugin.name().to_owned(),
                 text: header.text.clone(),
@@ -209,6 +219,7 @@ impl App {
                 } else {
                     format!("{named}\n{detail}")
                 },
+                tip_chars,
                 clickable: header.click.is_some(),
             });
         }
@@ -504,5 +515,44 @@ mod tests {
         let toast = app.w.toast.clone().expect("shown");
         assert_eq!(toast.text, "server down");
         assert_eq!(toast.plugin.expect("a plugin notice").level, Level::Error);
+    }
+
+    #[test]
+    fn presentation_mode_masks_before_it_cuts() {
+        // A known alias right at the limit of a text: cut first, "bas…" was no longer found.
+        let mut app = plugin_app_with(MANIFEST);
+        let recorder = crate::notify::tests::Recorder::default();
+        app.notifier = std::sync::Arc::new(recorder.clone());
+        app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+        let _ = app.present_toggle();
+        app.present_know(&["bastion"], &[]);
+        let at = |n: usize| format!("{} bastion", "x".repeat(n));
+        let notice = serde_json::json!({"actions": [
+            {"notice": {"text": at(crate::plugin::display::MAX_NOTICE_CHARS - 5)}},
+            {"header": {"text": at(crate::plugin::display::MAX_HEADER_CHARS - 5)}},
+            {"notify": {"title": "Alarm", "body": at(crate::plugin::display::MAX_NOTIFY_BODY - 5)}},
+        ]});
+        answer(&mut app, "alarms", Kind::Status, &notice.to_string());
+        app.present_view_begin();
+        crate::present_view::start_recording();
+        let toast = app.w.toast.clone().expect("shown");
+        let _: iced::Element<'_, u8> =
+            crate::plugin_display::toast_view(&toast, toast.plugin.as_deref().unwrap(), 0, 1);
+        let item = app.w.plugin_items.first().cloned().expect("shown");
+        let _: iced::Element<'_, u8> = crate::plugin_display::item_view(&item, 0);
+        let mut shown = crate::present_view::take_shown();
+        // The tooltip of a header element with a tip of its own.
+        let tip = serde_json::json!({"actions": [{"header": {"text": "2", "tip": at(crate::plugin::display::MAX_TIP_CHARS - 5)}}]});
+        answer(&mut app, "alarms", Kind::Status, &tip.to_string());
+        crate::present_view::start_recording();
+        let item = app.w.plugin_items.first().cloned().expect("shown");
+        let _: iced::Element<'_, u8> = crate::plugin_display::item_view(&item, 0);
+        shown.extend(crate::present_view::take_shown());
+        crate::present_view::set(None);
+        for sent in recorder.sent() {
+            shown.extend(sent.iter().map(|arg| arg.to_string_lossy().into_owned()));
+        }
+        assert!(shown.iter().any(|text| text.contains("xxx")), "{shown:?}");
+        assert!(shown.iter().all(|text| !text.contains("bas")), "{shown:?}");
     }
 }

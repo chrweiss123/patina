@@ -15,6 +15,9 @@ use crate::i18n::tr;
 
 /// The longest subtitle that is shown (characters; a longer one is cut with '…').
 pub const MAX_SUBTITLE_CHARS: usize = 160;
+/// How long a subtitle is kept: cut to [`MAX_SUBTITLE_CHARS`] only where it is shown, after the
+/// masking of presentation mode (a name cut in two would no longer be found).
+pub const KEPT_SUBTITLE_CHARS: usize = 4 * MAX_SUBTITLE_CHARS;
 /// The longest badge label that is shown (characters; a longer one is cut with '…').
 pub const MAX_BADGE_CHARS: usize = 24;
 
@@ -55,7 +58,7 @@ impl Severity {
 /// The extras of one host. Never empty: [`Extra::new`] gives `None` for nothing to show.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Extra {
-    /// One line, at most [`MAX_SUBTITLE_CHARS`] characters, not empty.
+    /// One line, at most [`KEPT_SUBTITLE_CHARS`] characters, not empty.
     pub subtitle: Option<String>,
     pub severity: Severity,
     /// The badge's own text (one line, at most [`MAX_BADGE_CHARS`] characters, not empty);
@@ -74,7 +77,7 @@ impl Extra {
         let clean = |text: &str, max: usize| {
             Some(crate::cleantext::one_line_max(text, max)).filter(|line| !line.is_empty())
         };
-        let subtitle = subtitle.and_then(|text| clean(text, MAX_SUBTITLE_CHARS));
+        let subtitle = subtitle.and_then(|text| clean(text, KEPT_SUBTITLE_CHARS));
         let label = label
             .filter(|_| severity != Severity::None)
             .and_then(|text| clean(text, MAX_BADGE_CHARS));
@@ -83,6 +86,16 @@ impl Extra {
             severity,
             label,
         })
+    }
+
+    /// The subtitle as a row shows it: masked while presenting, then cut to
+    /// [`MAX_SUBTITLE_CHARS`] (a cut name is still found).
+    pub fn subtitle_shown(&self) -> Option<String> {
+        let subtitle = self.subtitle.as_deref()?;
+        Some(crate::cleantext::ellipsize_after(
+            &crate::present_view::shown(subtitle),
+            MAX_SUBTITLE_CHARS,
+        ))
     }
 
     /// The text of the badge: its label, else the severity's word; `None` without a severity.
@@ -131,7 +144,10 @@ mod tests {
         );
         let long = Extra::new(Some(&"x".repeat(500)), Severity::None, None).unwrap();
         let subtitle = long.subtitle.unwrap();
-        assert_eq!(subtitle.chars().count(), MAX_SUBTITLE_CHARS + 1);
+        assert_eq!(subtitle.chars().count(), 500, "cut only when shown");
+        let long = Extra::new(Some(&"x".repeat(900)), Severity::None, None).unwrap();
+        let subtitle = long.subtitle.unwrap();
+        assert_eq!(subtitle.chars().count(), KEPT_SUBTITLE_CHARS + 1);
         assert!(subtitle.ends_with('…'));
         let label = Extra::new(None, Severity::Info, Some(&"y".repeat(99))).unwrap();
         assert_eq!(label.label.unwrap().chars().count(), MAX_BADGE_CHARS + 1);

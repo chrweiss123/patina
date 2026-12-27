@@ -551,7 +551,7 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
             .color(t.text_tertiary)
             .wrapping(text::Wrapping::None),
     ];
-    if let Some(subtitle) = extra.and_then(|extra| extra.subtitle.as_deref()) {
+    if let Some(subtitle) = extra.and_then(hosts::extra::Extra::subtitle_shown) {
         label = label.push(
             text(subtitle)
                 .size(dim::font_small())

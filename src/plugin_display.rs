@@ -39,8 +39,10 @@ pub struct HeaderItem {
     pub text: String,
     pub icon: Option<Glyph>,
     pub tone: Tone,
-    /// The tooltip: the plugin's name, then its own tooltip or the whole text.
+    /// The tooltip: the plugin's name, then on a line of its own the element's tooltip or its
+    /// whole text (cut to `tip_chars` when shown, after the masking).
     pub tip: String,
+    pub tip_chars: usize,
     pub clickable: bool,
 }
 
@@ -154,7 +156,18 @@ pub fn item_view<'a, M: Clone + 'a>(item: &HeaderItem, on_press: M) -> Element<'
     } else {
         pill.into()
     };
-    tip::tip(element, item.tip.clone(), tip::Position::Bottom)
+    tip::tip(element, item_tip(item), tip::Position::Bottom)
+}
+
+/// The tooltip of a header element as shown: masked while presenting, then its second line cut.
+pub fn item_tip(item: &HeaderItem) -> String {
+    let masked = crate::present_view::shown(item.tip.as_str());
+    match masked.split_once('\n') {
+        Some((named, detail)) => {
+            format!("{named}\n{}", crate::plugin::shown(detail, item.tip_chars))
+        }
+        None => masked.into_owned(),
+    }
 }
 
 /// A plugin notice at the bottom centre of the window: its level's mark, the plugin's title,
@@ -175,9 +188,13 @@ pub fn toast_view<'a, M: Clone + 'a>(
         text(notice.title.as_str())
             .size(dim::font_caption())
             .color(t.text_tertiary),
-        text(toast.text.as_str())
-            .size(dim::font_ui())
-            .color(t.text_secondary),
+        // Masked before it is cut, so a cut name is still found.
+        text(crate::plugin::shown(
+            &crate::present_view::shown(toast.text.as_str()),
+            crate::plugin::display::MAX_NOTICE_CHARS,
+        ))
+        .size(dim::font_ui())
+        .color(t.text_secondary),
     ]
     .spacing(dim::space_xxs());
     let mut content = row![icons::icon(glyph, color, dim::scaled(16.0)), words]
@@ -226,6 +243,7 @@ mod tests {
             icon: Some(Glyph::Bell),
             tone: Tone::Error,
             tip: "Plugin: Alarms".into(),
+            tip_chars: 300,
             clickable: true,
         };
         let _: Element<'_, u8> = item_view(&item, 1);

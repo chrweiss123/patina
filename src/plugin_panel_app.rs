@@ -10,7 +10,8 @@
 //! change replaces the waiting one), so a slow plugin is never flooded. An answer may replace
 //! the tree and ask for actions: open a pane to a host (the way of the host picker: the host is
 //! validated again, ssh or tsh starts without a shell, the live-host protection applies to what
-//! is typed there), put a line into the input editor of the focused pane (never Enter), run one
+//! is typed there), put a line into the input editor of the focused pane (never Enter, and only
+//! after something the user started, so selecting or typing never replaces their line), run one
 //! of the plugin's own palette commands (with that command's rights) or show another of its
 //! sidebars. The right was confirmed at install; nothing here asks again.
 //!
@@ -82,6 +83,10 @@ pub struct Open {
     pub calling: Option<u64>,
     /// The event of that call was started by the user (`Event::user_started`).
     pub calling_user: bool,
+    /// The waiting `open` comes from an `open_panel` in an answer.
+    redirected: bool,
+    /// The call that runs is that `open`: its answer may not send the user on again.
+    calling_redirect: bool,
     pub queue: VecDeque<Event>,
     pub tables: HashMap<String, TableState>,
     pub forms: HashMap<String, FormState>,
@@ -101,6 +106,8 @@ impl Open {
             error: None,
             calling: None,
             calling_user: false,
+            redirected: false,
+            calling_redirect: false,
             queue: VecDeque::new(),
             tables: HashMap::new(),
             forms: HashMap::new(),
@@ -137,6 +144,10 @@ impl Open {
             }
             state.plugin_sort = table.sort;
             state.plugin_selected = table.selected.clone();
+            // Without its field a filter could be neither seen nor cleared.
+            if !table.search {
+                state.filter.clear();
+            }
             if state
                 .selected
                 .as_deref()
@@ -284,7 +295,10 @@ impl App {
 
     /// Why sidebar `panel` of `plugin` cannot be shown now, if it cannot.
     fn plugin_panel_refusal(&self, plugin: &str, panel: &str) -> Option<String> {
-        let found = self.plugins.find(plugin)?;
+        // A plugin removed meanwhile: its call would never be made, nor answered.
+        let Some(found) = self.plugins.find(plugin) else {
+            return Some(tr("This plugin is not installed.").to_owned());
+        };
         let declared = found
             .installed
             .manifest
@@ -305,6 +319,12 @@ impl App {
     /// plugin what it holds; one already shown is read again. For the palette, the shortcut,
     /// the notices and the header element of plugins.
     pub(crate) fn open_plugin_panel(&mut self, plugin: &str, panel: &str) -> Task<Message> {
+        self.show_plugin_panel(plugin, panel, false)
+    }
+
+    /// [`App::open_plugin_panel`]; `redirect`: an `open_panel` in an answer asks for it (the
+    /// answer to its `open` may not send the user on once more).
+    fn show_plugin_panel(&mut self, plugin: &str, panel: &str, redirect: bool) -> Task<Message> {
         if self.plugins.find(plugin).is_none() {
             self.show_toast(tr("This plugin is not installed.").to_owned());
             return Task::none();
@@ -325,6 +345,9 @@ impl App {
             .is_some_and(|open| open.is(plugin, panel))
         {
             state.open = Some(Open::new(plugin, panel));
+        }
+        if let Some(open) = state.open.as_mut() {
+            open.redirected = redirect;
         }
         state.last = Some((plugin.to_owned(), panel.to_owned()));
         let call = self.plugin_panel_event(Event::Open);
@@ -422,6 +445,8 @@ impl App {
         open.sent.push(event.clone());
         open.calling = Some(number);
         open.calling_user = event.user_started();
+        open.calling_redirect =
+            matches!(event, Event::Open) && std::mem::take(&mut open.redirected);
         let call = Call::Panel {
             panel: panel.clone(),
             event,
@@ -463,6 +488,7 @@ impl App {
         }
         open.calling = None;
         let user = open.calling_user;
+        let redirect = open.calling_redirect;
         let running = self
             .plugins
             .find(plugin)
@@ -523,7 +549,7 @@ impl App {
                 None => open.error = None,
             }
         }
-        let actions = self.plugin_panel_actions(plugin, answer.actions, user);
+        let actions = self.plugin_panel_actions(plugin, answer.actions, user, redirect);
         let ask = match ask {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
             None => Task::none(),
@@ -532,12 +558,15 @@ impl App {
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
-    /// started (only then may it run a command).
+    /// started (only then may it run a command or put a line into the input editor);
+    /// `redirect`: the answer is to an `open` that an `open_panel` asked for (it may not send the
+    /// user on again, so two sidebars never open each other without end).
     fn plugin_panel_actions(
         &mut self,
         plugin: &str,
         actions: Vec<PanelAction>,
         user: bool,
+        redirect: bool,
     ) -> Task<Message> {
         let mut tasks = Vec::new();
         for action in actions {
@@ -547,14 +576,29 @@ impl App {
                     user,
                     connect,
                 } => self.plugin_panel_open_host(plugin, name, user, connect),
-                PanelAction::Input(text) => self.plugin_panel_input(plugin, &text),
+                PanelAction::Input(text) if user => self.plugin_panel_input(plugin, &text),
+                // Selecting or typing in the sidebar never replaces what the user typed.
+                PanelAction::Input(_) => {
+                    let pane = self.focused().id;
+                    self.plugins
+                        .record(plugin, Right::Panel, Some(pane), Outcome::Refused);
+                    Task::none()
+                }
                 PanelAction::Command(id) if user => self.run_plugin_command(plugin, &id),
                 PanelAction::Command(_) => {
                     self.plugins
                         .record(plugin, Right::Palette, None, Outcome::Refused);
                     Task::none()
                 }
-                PanelAction::OpenPanel(id) => self.open_plugin_panel(plugin, &id),
+                // The sidebar shown already: reading it again could ask without end.
+                PanelAction::OpenPanel(id) if self.plugin_panel_shown(plugin, &id) => Task::none(),
+                PanelAction::OpenPanel(id) if redirect => {
+                    log::info!("plugins: {plugin} sent the user on from a sidebar it was sent to ({id}); not followed");
+                    self.plugins
+                        .record(plugin, Right::Panel, None, Outcome::Refused);
+                    Task::none()
+                }
+                PanelAction::OpenPanel(id) => self.show_plugin_panel(plugin, &id, true),
                 // The ways of every other API 3 answer, with their rights and rate limits.
                 PanelAction::Notice(notice) => {
                     self.plugin_notice(plugin, notice);
@@ -693,12 +737,26 @@ impl App {
                 let Some(open) = self.w.plugin_panel.open.as_mut() else {
                     return Task::none();
                 };
-                let Some(state) = open.tables.get_mut(&table) else {
+                // A late edit from the field of an older tree: this table has no field now.
+                let search = open
+                    .tree
+                    .as_ref()
+                    .and_then(|tree| tree.table(&table))
+                    .is_some_and(|found| found.search);
+                let Some(state) = open.tables.get_mut(&table).filter(|_| search) else {
                     return Task::none();
                 };
                 state.filter = text.chars().take(ui::MAX_TEXT).collect();
                 state.offset = 0.0;
                 open.rearrange(&table);
+                // The table itself to the top too: its rows are laid out from there now.
+                let top = iced::widget::operation::scroll_to(
+                    scroll_id(&table),
+                    iced::widget::operation::AbsoluteOffset {
+                        x: None,
+                        y: Some(0.0),
+                    },
+                );
                 let events = open
                     .tree
                     .as_ref()
@@ -707,11 +765,15 @@ impl App {
                 if events {
                     open.filter_edit += 1;
                     let edit = open.filter_edit;
-                    return Task::perform(
-                        updater::blocking(|| std::thread::sleep(DEBOUNCE)),
-                        move |_| panel_message(Msg::FilterDue(table.clone(), edit)),
-                    );
+                    return Task::batch([
+                        top,
+                        Task::perform(
+                            updater::blocking(|| std::thread::sleep(DEBOUNCE)),
+                            move |_| panel_message(Msg::FilterDue(table.clone(), edit)),
+                        ),
+                    ]);
                 }
+                return top;
             }
             Msg::FilterDue(table, edit) => {
                 let Some(open) = self.w.plugin_panel.open.as_ref() else {
@@ -889,7 +951,17 @@ impl App {
                     .iter()
                     .any(|element| matches!(element, ui::Element::Table(_)));
                 for element in &tree.elements {
-                    parts.push(element_view(open, element, true));
+                    let view = element_view(open, element, true);
+                    // Beside a table nothing scrolls as a whole: a form scrolls itself.
+                    parts.push(match element {
+                        ui::Element::Form { id, .. } if fills => scrollable(view)
+                            .id(form_scroll_id(id))
+                            .direction(theme::scroll_vertical())
+                            .style(theme::scrollbar_style)
+                            .height(Length::Fill)
+                            .into(),
+                        _ => view,
+                    });
                 }
             }
         }
@@ -956,6 +1028,10 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
 
 fn filter_id(table: &str) -> iced::widget::Id {
     iced::widget::Id::from(format!("plugin-panel-filter-{table}"))
+}
+
+fn form_scroll_id(form: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("plugin-panel-form-{form}"))
 }
 
 fn scroll_id(table: &str) -> iced::widget::Id {

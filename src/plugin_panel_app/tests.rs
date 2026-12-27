@@ -257,6 +257,24 @@ fn sorting_filtering_and_groups_stay_across_new_trees() {
     assert_eq!(state.filter, "db-0004");
     assert!(state.collapsed.contains("Minor"));
     assert_eq!(state.sort.map(|sort| sort.descending), Some(true));
+    // The same table without its filter field: no filter the user could no longer see or clear.
+    let mut quiet = tree(12);
+    quiet["panel"][1]["search"] = json!(false);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &quiet);
+    let state = &open(&app).tables["alarms"];
+    assert_eq!(state.filter, "");
+    assert_eq!(
+        state.lines.len(),
+        8,
+        "every row but those of the folded group"
+    );
+    // A filter edit that comes late (from the field of an older tree) is ignored.
+    let _ = app.update(panel_message(Msg::Filter(
+        "alarms".into(),
+        "db-0004".into(),
+    )));
+    assert_eq!(open(&app).tables["alarms"].filter, "");
 }
 
 #[test]
@@ -273,6 +291,21 @@ fn keys_choose_rows_and_type_into_the_filter() {
     assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r5"));
     press(&mut app, Key::Character("x".into()), Some("x"));
     assert_eq!(open(&app).tables["alarms"].filter, "x");
+}
+
+#[test]
+fn a_new_filter_scrolls_the_table_to_its_top() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let mut quiet = tree(500);
+    quiet["panel"][1]["filter_events"] = json!(false);
+    answer(&mut app, &quiet);
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 5_000, 700)));
+    // A filter that every row holds leaves the height as it was: the table itself must be
+    // scrolled to where its rows are now laid out, or it shows an empty stretch.
+    let task = app.plugin_panel_message(Msg::Filter("alarms".into(), "db-".into()));
+    assert_eq!(open(&app).tables["alarms"].offset, 0.0);
+    assert_eq!(task.units(), 1, "the scroll to the top");
 }
 
 #[test]
@@ -304,6 +337,26 @@ fn bad_trees_and_failures_show_why_and_never_break_the_sidebar() {
         result: Arc::new(Ok(b"{}".to_vec())),
     }));
     assert_eq!(open(&app).calling, Some(calling));
+}
+
+#[test]
+fn a_sidebar_of_a_removed_plugin_never_hangs_in_a_call() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    // Removed while its sidebar is shown: reading it again is refused, nothing waits.
+    app.plugins.list.clear();
+    let _ = app.update(panel_message(Msg::Reload));
+    assert_eq!(open(&app).calling, None);
+    assert!(open(&app).error.is_some());
+    let _ = app.view();
+    // Installed again: the sidebar is read again.
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert!(open(&app).calling.is_some());
+    assert_eq!(sent(&app).last(), Some(&Event::Open));
+    answer(&mut app, &tree(1));
+    assert!(open(&app).error.is_none());
 }
 
 #[test]
@@ -363,6 +416,26 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
         app.focused().editor.as_ref().unwrap().text(),
         "journalctl -u alarmd"
     );
+    // Selecting or filtering is no request for a line: what the user typed stays.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree(3));
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Panel && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let before = refused(&app);
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"input": {"text": "rm -rf ~"}}]}),
+    );
+    assert_eq!(
+        app.focused().editor.as_ref().unwrap().text(),
+        "journalctl -u alarmd"
+    );
+    assert_eq!(refused(&app), before + 1, "logged");
     // Another sidebar of its own; a command of its own runs with the command's rights.
     let _ = app.update(panel_message(Msg::Reload));
     answer(
@@ -371,6 +444,41 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
     );
     assert_eq!(open(&app).panel, "filters");
     assert_eq!(sent(&app), [Event::Open]);
+    // The sidebar shown itself: not read again (an answer to `open` that names its own
+    // sidebar would ask again and again, and take the keyboard each time).
+    let own = json!({"actions": [{"open_panel": {"id": "filters"}}]});
+    answer(&mut app, &own);
+    assert_eq!(open(&app).calling, None);
+    assert_eq!(sent(&app), [Event::Open]);
+}
+
+#[test]
+fn sidebars_that_open_each_other_never_loop() {
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Panel && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    // A sends the user on to B: that works.
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
+    );
+    assert_eq!(open(&app).panel, "filters");
+    // B, opened that way, sends on to A: not followed (logged), no loop.
+    let before = refused(&app);
+    let back = json!({"panel": [{"type": "button", "id": "b", "label": "Back"}], "actions": [{"open_panel": {"id": "list"}}]});
+    answer(&mut app, &back);
+    assert_eq!(open(&app).panel, "filters");
+    assert_eq!(open(&app).calling, None);
+    assert_eq!(refused(&app), before + 1);
+    // A click of the user in B may open A again.
+    let _ = app.update(panel_message(Msg::Click("b".into())));
+    answer(&mut app, &back);
+    assert_eq!(open(&app).panel, "list");
 }
 
 #[test]
@@ -441,7 +549,8 @@ pub(crate) fn show_sample(app: &mut App, sample: &str) {
         {"type": "badges", "items": [sample]},
         {"type": "properties", "items": [{"label": sample, "value": sample}]},
         {"type": "section", "title": sample, "children": [{"type": "button", "id": "b", "label": sample}]},
-        {"type": "table", "id": "t", "search": true,
+        {"type": "form", "id": "f", "fields": [{"id": "n", "type": "text", "placeholder": sample}]},
+        {"type": "table", "id": "t", "search": true, "placeholder": sample,
             "columns": [{"id": "a", "title": sample}, {"id": "b", "title": "State"}],
             "actions": [{"id": "x", "label": sample}],
             "selected": "k",
@@ -597,4 +706,67 @@ fn sidebar_answers_show_notices_header_and_notifications_and_set_timers() {
             .any(|entry| entry.right == right && entry.outcome == Outcome::Refused)
     };
     assert!(refused(Right::Status) && refused(Right::Notify));
+}
+
+/// The scrollables of a laid-out window: their id, height and content height.
+#[derive(Default)]
+struct Scrollables(Vec<(Option<iced::advanced::widget::Id>, f32, f32)>);
+
+impl iced::advanced::widget::Operation for Scrollables {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.0
+            .push((id.cloned(), bounds.height, content_bounds.height));
+    }
+}
+
+#[test]
+fn a_tall_form_beside_a_table_scrolls() {
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        Font::DEFAULT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let fields: Vec<Value> = (0..60)
+        .map(|i| json!({"id": format!("f{i}"), "type": "text", "label": "Field"}))
+        .collect();
+    let mut value = tree(20);
+    value["panel"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "form", "id": "edit", "fields": fields}));
+    answer(&mut app, &value);
+    let mut element = app.view();
+    let mut widgets = WidgetTree::new(&element);
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let node = element
+        .as_widget_mut()
+        .layout(&mut widgets, &renderer, &limits);
+    let mut found = Scrollables::default();
+    element.as_widget_mut().operate(
+        &mut widgets,
+        iced::advanced::Layout::new(&node),
+        &renderer,
+        &mut found,
+    );
+    let form = iced::advanced::widget::Id::from("plugin-panel-form-edit");
+    let scroll = found
+        .0
+        .iter()
+        .find(|(id, ..)| id.as_ref() == Some(&form))
+        .expect("the form scrolls");
+    assert!(scroll.2 > scroll.1, "taller than its place: {scroll:?}");
 }
