@@ -489,6 +489,12 @@ struct Missing {
     emphasis: [Option<usize>; 4],
     /// The end of a bracket search that found no link: an opening bracket before it fails too.
     bracket: Option<usize>,
+    /// Where the address of a destination that made no link ended: an address (not in `<>`)
+    /// that starts before it ends there too and fails the same way.
+    destination: Option<usize>,
+    /// Per length: where the runs of backticks of that length start (made on first use), so a
+    /// code span finds its end without scanning the text again for every run.
+    code: Option<std::collections::HashMap<usize, Vec<usize>>>,
 }
 
 fn emphasis_slot(c: char, len: usize) -> usize {
@@ -510,41 +516,53 @@ fn run_len(chars: &[char], at: usize, c: char) -> usize {
     chars[at..].iter().take_while(|&&x| x == c).count()
 }
 
-/// The position after the code span starting at `at` (a run of backticks), if it closes.
-fn code_span_end(chars: &[char], at: usize) -> Option<(usize, usize)> {
+/// The position after the code span starting at `at` (a run of backticks), if it closes: at
+/// the first whole run of as many backticks after it.
+fn code_span_end(chars: &[char], at: usize, missing: &mut Missing) -> Option<(usize, usize)> {
     let len = run_len(chars, at, '`');
-    let mut i = at + len;
-    while i < chars.len() {
-        if chars[i] == '`' {
-            let run = run_len(chars, i, '`');
-            if run == len {
-                return Some((i, i + run));
+    let runs = missing.code.get_or_insert_with(|| {
+        let mut runs: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '`' {
+                let run = run_len(chars, i, '`');
+                runs.entry(run).or_default().push(i);
+                i += run;
+            } else {
+                i += 1;
             }
-            i += run;
-        } else {
-            i += 1;
         }
-    }
-    None
+        runs
+    });
+    let starts = runs.get(&len)?;
+    let close = *starts.get(starts.partition_point(|&start| start <= at))?;
+    Some((close, close + len))
 }
 
 /// The position after a token the scans step over as one: an escape, a code span or a run of
 /// backticks without its end.
-fn skip(chars: &[char], at: usize) -> Option<usize> {
+fn skip(chars: &[char], at: usize, missing: &mut Missing) -> Option<usize> {
     match chars[at] {
         '\\' if chars.get(at + 1).is_some_and(|&c| is_punct(c)) => Some(at + 2),
-        '`' => {
-            Some(code_span_end(chars, at).map_or(at + run_len(chars, at, '`'), |(_, after)| after))
-        }
+        '`' => Some(
+            code_span_end(chars, at, missing)
+                .map_or(at + run_len(chars, at, '`'), |(_, after)| after),
+        ),
         _ => None,
     }
 }
 
 /// The start of the closing run for an opening run of `len` marks `c` that ends at `from`.
-fn closer(chars: &[char], from: usize, c: char, len: usize) -> Option<usize> {
+fn closer(
+    chars: &[char],
+    from: usize,
+    c: char,
+    len: usize,
+    missing: &mut Missing,
+) -> Option<usize> {
     let mut i = from;
     while i < chars.len() {
-        if let Some(next) = skip(chars, i) {
+        if let Some(next) = skip(chars, i, missing) {
             i = next;
             continue;
         }
@@ -568,10 +586,14 @@ fn closer(chars: &[char], from: usize, c: char, len: usize) -> Option<usize> {
 }
 
 /// A link's destination after `](` at `at`: the address and the position after `)`.
-fn destination(chars: &[char], at: usize) -> Option<(String, usize)> {
+fn destination(chars: &[char], at: usize, missing: &mut Missing) -> Option<(String, usize)> {
+    let bare = chars.get(at) != Some(&'<');
+    if bare && missing.destination.is_some_and(|end| at <= end) {
+        return None;
+    }
     let mut i = at;
     let mut url = String::new();
-    if chars.get(i) == Some(&'<') {
+    if !bare {
         i += 1;
         while let Some(&c) = chars.get(i) {
             match c {
@@ -594,6 +616,16 @@ fn destination(chars: &[char], at: usize) -> Option<(String, usize)> {
             i += 1;
         }
     }
+    let end = i;
+    let found = title_and_close(chars, i).map(|after| (url, after));
+    if bare && found.is_none() {
+        missing.destination = Some(end);
+    }
+    found
+}
+
+/// The position after the `)` that ends a destination, from `at` after its address.
+fn title_and_close(chars: &[char], mut i: usize) -> Option<usize> {
     while chars.get(i).is_some_and(|c| c.is_whitespace()) {
         i += 1;
     }
@@ -605,7 +637,7 @@ fn destination(chars: &[char], at: usize) -> Option<(String, usize)> {
             i += 1;
         }
     }
-    (chars.get(i) == Some(&')')).then_some((url, i + 1))
+    (chars.get(i) == Some(&')')).then_some(i + 1)
 }
 
 /// A link target that may be written as one: an absolute `http`, `https` or `mailto` address
@@ -648,7 +680,7 @@ fn spans(chars: &[char], depth: usize, in_link: bool, out: &mut String) {
                     i += 1;
                 }
             },
-            '`' => match code_span_end(chars, i) {
+            '`' => match code_span_end(chars, i, &mut missing) {
                 Some((close, after)) => {
                     let len = run_len(chars, i, '`');
                     let mut code: String = chars[i + len..close]
@@ -726,7 +758,7 @@ fn spans(chars: &[char], depth: usize, in_link: bool, out: &mut String) {
                 let slot = emphasis_slot(c, len);
                 let known_missing = missing.emphasis[slot].is_some_and(|from| from <= i);
                 let found = (opens && !known_missing)
-                    .then(|| closer(chars, i + len, c, len))
+                    .then(|| closer(chars, i + len, c, len, &mut missing))
                     .flatten();
                 match found {
                     Some(close) => {
@@ -768,7 +800,7 @@ fn link(
             missing.bracket = Some(chars.len());
             return None;
         }
-        if let Some(next) = skip(chars, i) {
+        if let Some(next) = skip(chars, i, missing) {
             i = next;
             continue;
         }
@@ -778,7 +810,7 @@ fn link(
         }
     };
     let found = (chars.get(close + 1) == Some(&'('))
-        .then(|| destination(chars, close + 2))
+        .then(|| destination(chars, close + 2, missing))
         .flatten();
     match found {
         Some((url, after)) => Some(((at + 1, close), url, after)),
@@ -1086,6 +1118,31 @@ mod tests {
         let out = s(&wide);
         assert!(out.starts_with("<table>") && out.len() < 100_000);
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn many_code_spans_without_an_end_stay_quick() {
+        // Runs of backticks of 1, 2, 3, … : none finds a run of its own length to end it.
+        let ticks: String = (1..800).map(|n| "`".repeat(n) + "x").collect();
+        let start = crate::cpu_time::CpuInstant::now();
+        for text in [
+            ticks.clone(),
+            format!("*a {ticks} a*"),
+            format!("[a {ticks}](https://x.org/)"),
+        ] {
+            let out = s(&text);
+            assert!(!out.contains("<code>"), "{}", &out[..40]);
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn many_links_without_an_end_stay_quick() {
+        // Each `[a](` starts an address that runs to the end of the text without a `)`.
+        let start = crate::cpu_time::CpuInstant::now();
+        let out = s(&"[a](".repeat(30_000));
+        assert!(out.starts_with("<p>[a]("), "{}", &out[..40]);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

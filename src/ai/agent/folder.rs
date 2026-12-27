@@ -15,7 +15,8 @@
 //! their start and end ([`EXCERPT`]); a file whose excerpt holds a NUL byte counts as binary and
 //! is not sent.
 //!
-//! The listing walks at most [`MAX_DEPTH`] levels and [`MAX_ENTRIES`] entries, the same way
+//! The listing walks at most [`MAX_DEPTH`] levels and [`MAX_ENTRIES`] entries (reading at most
+//! [`MAX_NAMES`] names of each folder), the same way
 //! relative to the open folder, and never follows a link. Limits per run (count and bytes of
 //! what is sent) are the agent's (`agent::MAX_FILES`, `agent::MAX_FILE_BYTES`). Opening,
 //! listing and reading are blocking work: the application runs them on a thread
@@ -33,6 +34,8 @@ use crate::i18n::{fill, tr};
 
 /// The most entries a listing holds.
 pub const MAX_ENTRIES: usize = 400;
+/// The most names read of one folder in a listing (a huge folder costs bounded time and memory).
+pub const MAX_NAMES: usize = 10 * MAX_ENTRIES;
 /// The deepest level a listing walks (the folder itself is level 0).
 pub const MAX_DEPTH: usize = 3;
 /// Files up to this size are sent whole; larger ones as their first and last half of it.
@@ -174,12 +177,29 @@ impl Folder {
     /// The regular files below the folder (no hidden ones, no links followed), sorted.
     pub fn list(&self) -> Listing {
         let mut listing = Listing::default();
-        let Ok(top) = open_at(self.dir.as_fd(), c".", libc::O_DIRECTORY) else {
-            return listing;
-        };
-        let mut stack = vec![(top, PathBuf::new(), 0usize)];
-        while let Some((dir, relative, depth)) = stack.pop() {
-            for name in names(dir.as_fd()) {
+        // A folder still to walk: its parent (open), its name there, its path and level. It
+        // is opened only when its turn comes, so a wide folder never holds a descriptor per
+        // subfolder (the soft limit of open files is often 1024 for the whole of Patina).
+        let mut stack = vec![(
+            Arc::clone(&self.dir),
+            c".".to_owned(),
+            PathBuf::new(),
+            0usize,
+        )];
+        while let Some((parent, c_dir, relative, depth)) = stack.pop() {
+            if listing.files.len() >= MAX_ENTRIES {
+                // Full: the folders left are not walked at all.
+                listing.cut = true;
+                break;
+            }
+            // A link swapped in since it was looked at is refused (`O_NOFOLLOW`).
+            let Ok(dir) = open_at(parent.as_fd(), &c_dir, libc::O_DIRECTORY) else {
+                continue;
+            };
+            let dir = Arc::new(dir);
+            let (names, more) = names(dir.as_fd());
+            listing.cut |= more;
+            for name in names {
                 if name.as_bytes().starts_with(b".") {
                     continue;
                 }
@@ -193,12 +213,7 @@ impl Folder {
                 let path = relative.join(&name);
                 match stat.st_mode & libc::S_IFMT {
                     libc::S_IFDIR if depth + 1 > MAX_DEPTH => listing.cut = true,
-                    libc::S_IFDIR => {
-                        // A link swapped in since is refused (`O_NOFOLLOW`).
-                        if let Ok(sub) = open_at(dir.as_fd(), &c_name, libc::O_DIRECTORY) {
-                            stack.push((sub, path, depth + 1));
-                        }
-                    }
+                    libc::S_IFDIR => stack.push((Arc::clone(&dir), c_name, path, depth + 1)),
                     libc::S_IFREG => {
                         if listing.files.len() >= MAX_ENTRIES {
                             listing.cut = true;
@@ -340,11 +355,12 @@ fn stat_at(dir: BorrowedFd<'_>, name: &CStr) -> io::Result<libc::stat> {
     Ok(unsafe { stat.assume_init() })
 }
 
-/// The names in the open folder `dir` (without `.` and `..`), sorted; empty when it cannot be
-/// read. The folder is opened again (`openat` of `.`), so the stream has a position of its own.
-fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
+/// The names in the open folder `dir` (without `.` and `..`), at most [`MAX_NAMES`], sorted,
+/// and whether there were more; empty when it cannot be read. The folder is opened again
+/// (`openat` of `.`), so the stream has a position of its own.
+fn names(dir: BorrowedFd<'_>) -> (Vec<OsString>, bool) {
     let Ok(own) = open_at(dir, c".", libc::O_DIRECTORY) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let fd = std::os::fd::IntoRawFd::into_raw_fd(own);
     // SAFETY: `fd` is an open folder we own; on success the stream owns it from now on.
@@ -352,9 +368,10 @@ fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
     if stream.is_null() {
         // SAFETY: `fdopendir` failed, so `fd` is still ours to close.
         unsafe { libc::close(fd) };
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let mut names = Vec::new();
+    let mut more = false;
     loop {
         // SAFETY: `stream` is a valid open stream; the entry stays valid until the next call.
         let entry = unsafe { libc::readdir(stream) };
@@ -364,13 +381,17 @@ fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
         // SAFETY: `d_name` of a returned entry is NUL-terminated.
         let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
         if name != b"." && name != b".." {
+            if names.len() == MAX_NAMES {
+                more = true;
+                break;
+            }
             names.push(OsString::from_vec(name.to_vec()));
         }
     }
     // SAFETY: closes the stream (and its descriptor) once.
     unsafe { libc::closedir(stream) };
     names.sort();
-    names
+    (names, more)
 }
 
 /// Fills `buffer` as far as the file goes.
@@ -531,6 +552,88 @@ mod tests {
         // Control characters do not reach the model.
         fs::write(root.join("esc.log"), "a\x1b[31mb\n").unwrap();
         assert_eq!(folder.read("esc.log").unwrap().text, "a[31mb\n");
+    }
+
+    #[test]
+    fn a_wide_folder_is_listed_with_few_open_descriptors() {
+        // Alone: the lowered limit of open files holds for the whole process.
+        if !crate::test_env::alone(
+            "ai::agent::folder::tests::a_wide_folder_is_listed_with_few_open_descriptors",
+        ) {
+            return;
+        }
+        let dir = TempDir::new();
+        let root = dir.join("wide");
+        for index in 0..300 {
+            let sub = root.join(format!("d{index:03}"));
+            fs::create_dir_all(&sub).unwrap();
+            fs::write(sub.join("f.log"), "x\n").unwrap();
+        }
+        let folder = Folder::open(&root.to_string_lossy()).unwrap();
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit`/`setrlimit` only touch the `rlimit` given, which lives for the call.
+        unsafe {
+            libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit);
+            let lowered = libc::rlimit {
+                rlim_cur: 100.min(limit.rlim_max),
+                ..limit
+            };
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &lowered), 0);
+        }
+        let listing = folder.list();
+        // SAFETY: as above.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+        assert_eq!(listing.files.len(), 300, "every subfolder was opened");
+    }
+
+    #[test]
+    fn a_huge_folder_is_read_only_up_to_a_limit() {
+        let dir = TempDir::new();
+        let root = dir.join("huge");
+        fs::create_dir_all(&root).unwrap();
+        // Hidden names are never listed, but reading them costs all the same.
+        for index in 0..=MAX_NAMES {
+            fs::write(root.join(format!(".h{index:05}")), "").unwrap();
+        }
+        let listing = Folder::open(&root.to_string_lossy()).unwrap().list();
+        assert!(listing.files.is_empty());
+        assert!(listing.cut, "more names than were read");
+    }
+
+    #[test]
+    fn a_full_listing_walks_no_further() {
+        let dir = TempDir::new();
+        let root = dir.join("full");
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::write(root.join("a/later.log"), "x\n").unwrap();
+        for index in 0..=MAX_ENTRIES {
+            fs::write(root.join(format!("f{index:03}.log")), "x\n").unwrap();
+        }
+        let folder = Folder::open(&root.to_string_lossy()).unwrap();
+        // Tells whether the subfolder is opened (it comes after the folder's own files).
+        // SAFETY: plain calls with a NUL-terminated path; the descriptor is ours to close.
+        let watch = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(watch >= 0);
+        let sub = CString::new(root.join("a").as_os_str().as_bytes()).unwrap();
+        // SAFETY: as above.
+        assert!(unsafe { libc::inotify_add_watch(watch, sub.as_ptr(), libc::IN_OPEN) } >= 0);
+        let listing = folder.list();
+        assert!(listing.cut);
+        assert_eq!(listing.files.len(), MAX_ENTRIES);
+        let mut buffer = [0u8; 4096];
+        // SAFETY: reads into the buffer it is given; then closes our descriptor once.
+        let read = unsafe {
+            let read = libc::read(watch, buffer.as_mut_ptr().cast(), buffer.len());
+            libc::close(watch);
+            read
+        };
+        assert!(
+            read < 0,
+            "the subfolder was walked although the listing was full"
+        );
     }
 
     #[test]

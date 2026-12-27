@@ -698,3 +698,46 @@ fn the_confluence_token_only_goes_to_the_address_it_was_saved_for() {
         Some("OPS")
     );
 }
+
+#[test]
+fn overwrite_never_writes_into_a_pipe_swapped_in() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = TempDir::new();
+    let path = dir.join("doc.md");
+    let pipe = dir.join("pipe");
+    std::fs::write(&path, "old\n").unwrap();
+    let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    // A reader holds the pipe open, so a write into it would go through.
+    let mut reader = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&pipe)
+        .unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let swapper = {
+        let (stop, path, pipe, spare) = (
+            Arc::clone(&stop),
+            path.clone(),
+            pipe.clone(),
+            dir.join("spare"),
+        );
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::fs::rename(&path, &spare).unwrap();
+                std::fs::rename(&pipe, &path).unwrap();
+                std::fs::rename(&spare, &pipe).unwrap();
+            }
+        })
+    };
+    for _ in 0..20_000 {
+        let _ = overwrite(&path, b"new\n");
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    swapper.join().unwrap();
+    let mut got = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut reader, &mut got);
+    assert!(got.is_empty(), "{} bytes went into the pipe", got.len());
+}

@@ -610,9 +610,13 @@ fn stop_ends_the_command_the_agent_ran() {
     ui(&mut app, Msg::Submit);
     run_once(&mut app);
     let tail = proposal_steps(&app)[0];
+    // The shell integration marks the prompt and, once it runs, the command.
+    feed_session(&app.focused().session, "\x1b]133;A\x07$ \x1b]133;B\x07");
     ui(&mut app, Msg::Review(tail));
     key(&mut app, Named::Enter, Modifiers::CTRL);
     assert_eq!(state_of(&app, tail), ProposalState::Ran { output: None });
+    assert!(run(&app).ran_block.is_some());
+    feed_session(&app.focused().session, "\r\n\x1b]133;C\x07");
     let (_, pids) = wait_for_job(&app, "tail");
     ui(&mut app, Msg::Stop);
     assert_eq!(last_note(&app), "Stopped: the running command was ended.");
@@ -636,11 +640,19 @@ fn stop_kills_a_command_that_ignores_sigterm_and_spares_anything_else() {
         .session
         .write(b"trap '' TERM; sleep 300\n".as_slice());
     let (group, pids) = wait_for_job(&app, "sleep");
+    // As the shell integration marks a command that runs.
+    feed_session(
+        &app.focused().session,
+        "\x1b]133;A\x07$ \x1b]133;B\x07sleep 300\r\n\x1b]133;C\x07",
+    );
     let ran = |app: &mut App, command: &str| {
         ui(app, Msg::Input("check".into()));
         ui(app, Msg::Submit);
         run_once(app);
+        let block = app.focused().session.open_marked_block();
+        assert!(block.is_some());
         let run = app.w.agent.run.as_mut().unwrap();
+        run.ran_block = block;
         run.steps.push(Step::Proposal(Proposal {
             command: command.to_owned(),
             verdict: Ok(()),
@@ -687,8 +699,17 @@ fn stop_types_ctrl_c_into_a_pane_on_an_ssh_host() {
     ui(&mut app, Msg::Submit);
     run_once(&mut app);
     let run = app.w.agent.run.as_mut().unwrap();
-    // As if the pane were an ssh connection (whose local foreground must not be ended).
+    // As if the pane were an ssh connection (whose local foreground must not be ended), with
+    // the remote shell marking the command that runs.
     run.remote = true;
+    feed_session(
+        &app.focused().session,
+        "\x1b]133;A\x07$ \x1b]133;B\x07tail -f /var/log/syslog\r\n\x1b]133;C\x07",
+    );
+    let block = app.focused().session.open_marked_block();
+    assert!(block.is_some());
+    let run = app.w.agent.run.as_mut().unwrap();
+    run.ran_block = block;
     run.steps.push(Step::Proposal(Proposal {
         command: "tail -f /var/log/syslog".into(),
         verdict: Ok(()),
@@ -702,4 +723,53 @@ fn stop_types_ctrl_c_into_a_pane_on_an_ssh_host() {
     );
     assert_eq!(app.focused().session.take_sent(), b"\x03");
     assert!(app.focused().status.is_running());
+}
+
+/// The note after Stop when the pane's shell marks no commands.
+const UNMARKED_NOTE: &str = "Stopped. The shell in this pane does not mark its commands, so the agent's command may still be running; end it in the pane if it does.";
+
+#[test]
+fn stop_never_touches_a_pane_whose_shell_marks_no_commands() {
+    let server = Server::start();
+    server.set_reply("Done.");
+    let dir = TempDir::new();
+    let mut app = shell_app(&server, &dir);
+    // The agent's `sleep 300` ran here before; this shell marks no commands, so its end was
+    // never seen. What runs now is the user's own `sleep 300`.
+    app.focused().session.write(b"sleep 300\n".as_slice());
+    let (_, pids) = wait_for_job(&app, "sleep");
+    let ran = |app: &mut App| {
+        ui(app, Msg::Input("check".into()));
+        ui(app, Msg::Submit);
+        run_once(app);
+        let run = app.w.agent.run.as_mut().unwrap();
+        run.steps.push(Step::Proposal(Proposal {
+            command: "sleep 300".to_owned(),
+            verdict: Ok(()),
+            state: ProposalState::Ran { output: None },
+        }));
+    };
+    ran(&mut app);
+    ui(&mut app, Msg::Stop);
+    assert_eq!(last_note(&app), UNMARKED_NOTE);
+    assert_eq!(run(&app).phase, Phase::Stopped);
+    std::thread::sleep(Duration::from_millis(200));
+    let alive = |pids: &[u32]| {
+        pids.iter()
+            .all(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists())
+    };
+    assert!(alive(&pids), "the user's sleep was ended");
+    // On an ssh host no Ctrl+C is typed either.
+    ui(&mut app, Msg::NewRun);
+    ran(&mut app);
+    app.w.agent.run.as_mut().unwrap().remote = true;
+    let _ = app.focused().session.take_sent();
+    ui(&mut app, Msg::Stop);
+    assert_eq!(last_note(&app), UNMARKED_NOTE);
+    assert_eq!(app.focused().session.take_sent(), b"");
+    assert!(alive(&pids));
+    for pid in pids {
+        // SAFETY: ends the test's own `sleep`.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
 }

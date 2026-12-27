@@ -946,6 +946,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 rounds: 1,
                 files_read: 1,
                 file_bytes: 12,
+                ran_block: None,
             });
             // The folder goes with the test (the panel only shows its path).
             std::mem::forget(dir);

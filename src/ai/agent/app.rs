@@ -253,6 +253,7 @@ impl App {
             rounds: 0,
             files_read: 0,
             file_bytes: 0,
+            ran_block: None,
         });
         if path.is_empty() {
             return self.agent_listed(self.w.agent.gen, None);
@@ -595,14 +596,14 @@ impl App {
             }
             if run.phase != Phase::Stopped {
                 run.phase = Phase::Stopped;
-                stopping = Some((run.pane, run.remote, running));
+                stopping = Some((run.pane, run.remote, running, run.ran_block));
             }
         }
         let mut task = Task::none();
-        if let Some((pane, remote, running)) = stopping {
+        if let Some((pane, remote, running, block)) = stopping {
             let note = match running {
                 Some(command) => {
-                    let (note, grace) = self.agent_end(pane, remote, &command);
+                    let (note, grace) = self.agent_end(pane, remote, &command, block);
                     task = grace;
                     note
                 }
@@ -627,12 +628,31 @@ impl App {
     }
 
     /// Ends the agent's `command` that still runs in `pane` (see `stop.rs`): the line for the
-    /// step log, and the task that sends `SIGKILL` after the grace.
-    fn agent_end(&mut self, pane: PaneId, remote: bool, command: &str) -> (String, Task<Message>) {
+    /// step log, and the task that sends `SIGKILL` after the grace. Only while `block`, the
+    /// block the shell marked for it, is still open: without marks its end is never seen, and
+    /// what runs may be the user's.
+    fn agent_end(
+        &mut self,
+        pane: PaneId,
+        remote: bool,
+        command: &str,
+        block: Option<crate::blocks::BlockId>,
+    ) -> (String, Task<Message>) {
         let stopped = || (tr("Stopped.").to_owned(), Task::none());
         let Some(found) = self.any_pane(pane).filter(|p| p.status.is_running()) else {
             return stopped();
         };
+        let Some(block) = block else {
+            return (
+                tr("Stopped. The shell in this pane does not mark its commands, so the agent's command may still be running; end it in the pane if it does.")
+                    .to_owned(),
+                Task::none(),
+            );
+        };
+        if found.session.open_marked_block() != Some(block) {
+            // Its block has ended: so has the command.
+            return stopped();
+        }
         if remote {
             self.deliver(&[pane], b"\x03", Origin::Typed(pane));
             return (
@@ -790,6 +810,16 @@ impl App {
 
     /// The answer of the approval dialog for `step` (from `rule_answered`).
     pub(crate) fn agent_outcome(&mut self, step: StepRef, outcome: Outcome) {
+        if outcome == Outcome::Ran {
+            // Written right before: the marked prompt it went to is its block.
+            let block = self.w.agent.run.as_ref().and_then(|run| {
+                self.any_pane(run.pane)
+                    .and_then(|pane| pane.session.open_marked_block())
+            });
+            if let Some(run) = self.w.agent.run.as_mut().filter(|run| run.id == step.run) {
+                run.ran_block = block;
+            }
+        }
         let Some(proposal) = self.agent_proposal_mut(step) else {
             return;
         };

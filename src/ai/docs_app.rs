@@ -660,9 +660,14 @@ fn overwrite(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
-        .truncate(true)
         .custom_flags(crate::logging::NO_FOLLOW | libc::O_NONBLOCK)
         .open(path)?;
+    // What was opened decides: a pipe or device swapped in since the look is refused here,
+    // before anything is cut or written.
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other(tr("not a regular file")));
+    }
+    file.set_len(0)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.write_all(bytes)?;
     file.sync_all()
