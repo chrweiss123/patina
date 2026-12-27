@@ -30,8 +30,11 @@ use crate::i18n::{fill, tr, Lang};
 use crate::snippet_scope::Scope;
 use crate::snippets::{self, Snippet};
 
-/// The most actions one answer may hold.
+/// The most actions one answer of an API 1 or 2 plugin may hold.
 pub const MAX_ACTIONS: usize = 4;
+/// The most actions one answer of an API 3 plugin may hold (notices, header, publishes and
+/// sends of one answer; sends keep their own rate limit). Only a guard against endless lists.
+pub const MAX_ACTIONS_V3: usize = 64;
 /// The longest text one send action may type (bytes).
 pub const MAX_SEND: usize = 4096;
 /// The most hosts one plugin may offer.
@@ -946,7 +949,7 @@ pub fn parse_output(
         | Call::Timer { .. }
         | Call::Start => {
             let raw_actions = raw.actions.unwrap_or_default();
-            if raw_actions.len() > MAX_ACTIONS {
+            if raw_actions.len() > if api >= 3 { MAX_ACTIONS_V3 } else { MAX_ACTIONS } {
                 return Err(invalid("too many actions"));
             }
             if api < 3 && raw_actions.iter().any(RawAction::api3) {
@@ -1188,6 +1191,7 @@ mod tests {
     fn the_sdk_knows_the_limits_of_this_version() {
         use super::sdk_limits as sdk;
         assert_eq!(sdk::MAX_ACTIONS, MAX_ACTIONS);
+        assert_eq!(sdk::MAX_ACTIONS_V3, MAX_ACTIONS_V3);
         assert_eq!(sdk::MAX_SEND, MAX_SEND);
         assert_eq!(sdk::MAX_HOSTS, MAX_HOSTS);
         assert_eq!(sdk::MAX_SNIPPETS, MAX_SNIPPETS);
@@ -1233,6 +1237,28 @@ mod tests {
         assert_eq!(sdk::MAX_TIMERS, super::super::timer::MAX_TIMERS);
         assert_eq!(sdk::MIN_TIMER_SECS, *super::super::timer::SECS.start());
         assert_eq!(sdk::MAX_TIMER_SECS, *super::super::timer::SECS.end());
+    }
+
+    #[test]
+    fn api_three_answers_may_hold_many_actions_api_one_and_two_four() {
+        let answer = |n: usize| {
+            let action = r#"{"status":{"text":"seen"}}"#;
+            format!(r#"{{"actions":[{}]}}"#, vec![action; n].join(","))
+        };
+        for api in [1, 2] {
+            let ok = parse_output(&Call::Status, answer(MAX_ACTIONS).as_bytes(), "d", "D", api);
+            assert!(ok.is_ok(), "api {api}");
+            assert_eq!(
+                parse_output(&Call::Status, answer(MAX_ACTIONS + 1).as_bytes(), "d", "D", api),
+                Err(invalid("too many actions"))
+            );
+        }
+        let most = answer(MAX_ACTIONS_V3);
+        assert!(parse_output(&Call::Status, most.as_bytes(), "d", "D", 3).is_ok());
+        assert_eq!(
+            parse_output(&Call::Status, answer(MAX_ACTIONS_V3 + 1).as_bytes(), "d", "D", 3),
+            Err(invalid("too many actions"))
+        );
     }
 
     #[test]

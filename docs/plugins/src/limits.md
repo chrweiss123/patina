@@ -48,7 +48,7 @@ stay within them.
 
 | What | Limit |
 |---|---|
-| actions per answer | 4 |
+| actions per answer | 4, API 3: 64 |
 | text of a send | 4096 bytes |
 | sends | 5 per 10 seconds |
 | status hint | 80 characters, 1 to 300 seconds, one per second |

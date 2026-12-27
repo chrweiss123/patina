@@ -84,6 +84,6 @@ parsed whole, for example with `serde_json::from_str` into your own types.
 
 - HTTPS only to approved servers, no redirects followed, no cookies, the token only to its
   servers, every request in the action log (server, status and size).
-- 10 requests a minute per plugin, at most 2 requests per answer and 2 rounds per call.
+- 120 requests a minute per plugin (API 1/2: 10), at most 2 requests per answer and 2 rounds per call.
 - An administrator can limit the servers all plugins may reach (`allowed_servers` in the system
   policy).

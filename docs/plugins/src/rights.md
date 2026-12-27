@@ -89,7 +89,7 @@ A command's answer may type text:
 - `text`: not empty, at most 4096 bytes, no control characters except line break and tab, no
   characters that hide or reorder text. The SDK's `sendable()` cleans a text.
 - `enter: true` presses Enter after it. Think twice: the user cannot review the line first.
-- At most 4 actions per answer and 5 sends per 10 seconds.
+- At most 4 actions per answer (API 3: 64) and 5 sends per 10 seconds.
 - A live pane, or several panes (broadcast), always asks the user first, showing the whole text.
 
 ### `network`

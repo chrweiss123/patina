@@ -123,6 +123,7 @@ fn fetched(request: &Request) -> Response {
 - Patina rebuilds the URL from the checked parts.
 - Limits: 10 requests a minute per plugin (refused ones count), 5 seconds to connect, 15
   seconds per request, 30 seconds for a whole call with its requests.
+- API 3: at most 120 requests a minute per plugin (API 1/2: 10).
 - Every request is in the action log: server, status, size and whether a token went along.
   Never the path, query, headers or body.
 - Revoking a server, removing the token, switching the plugin off or removing it ends its

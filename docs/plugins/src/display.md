@@ -4,7 +4,7 @@ From API 3 on (`api = 3` in the manifest), a plugin has three ways to show somet
 its commands. Patina draws all of them in its own style: a plugin names a level and an icon,
 never a colour or an image, and every text is made one line without hidden characters and cut
 to its limit. They are actions in the answer to any call (`command`, `status`, `refresh`,
-`fetched`, `rule_event`), next to `send`, `status` and `publish` (at most 4 actions per answer).
+`fetched`, `rule_event`), next to `send`, `status` and `publish` (at most 64 actions per answer in API 3).
 
 API 1 and 2 plugins keep working unchanged: for them these actions do not exist, and an answer
 with one is refused as before.

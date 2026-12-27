@@ -3,8 +3,10 @@
 //! against its own, so the two stay equal. Patina checks everything again on its side: the
 //! limits are here to help a plugin stay within them, not to be trusted.
 
-/// The most actions one answer may hold.
+/// The most actions one answer may hold (API 1 and 2).
 pub const MAX_ACTIONS: usize = 4;
+/// The most actions one answer of an API 3 plugin may hold.
+pub const MAX_ACTIONS_V3: usize = 64;
 /// The longest text one send action may type, in bytes.
 pub const MAX_SEND: usize = 4096;
 /// The most hosts Patina takes from one plugin.

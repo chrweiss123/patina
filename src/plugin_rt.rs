@@ -517,7 +517,8 @@ mod tests {
             br#"{"hosts":[]}"#
         );
         runtime.load("echo", fixtures::echo_wasm(), T).unwrap();
-        let input = vec![b'x'; MAX_OUTPUT];
+        // The largest request of API 1 and 2 (the module has 512 KiB of memory).
+        let input = vec![b'x'; crate::plugin::api::MAX_INPUT];
         assert_eq!(runtime.call("echo", input.clone(), T).unwrap(), input);
         // Zeroed and never touched: refused before it is sent.
         assert!(matches!(
