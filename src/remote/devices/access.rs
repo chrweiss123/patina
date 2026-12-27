@@ -813,6 +813,30 @@ impl Registry {
         }
     }
 
+    /// Whether the device on connection `id` may use `right` in a pane this device shares with
+    /// it (live sharing): this device's current grant for it decides – blocked, removed,
+    /// expired or not let in by the policy is no – whichever side opened the connection; an
+    /// incoming connection is also held to the rights it was let in with. Ask for every frame.
+    pub fn sharing_allows(&self, id: ConnectionId, peer: &Fingerprint, right: Rights) -> bool {
+        if right.is_empty() {
+            return false;
+        }
+        let inner = self.lock();
+        let Some(live) = inner
+            .live
+            .iter()
+            .find(|live| live.connection.id == id && live.connection.fingerprint.ct_eq(peer))
+        else {
+            return false;
+        };
+        let granted = inner
+            .book
+            .find(peer)
+            .and_then(|device| inner.effective(device, now_unix()))
+            .is_some_and(|grant| grant.rights.contains(right));
+        granted && (live.side == Side::Outgoing || live.connection.rights.contains(right))
+    }
+
     /// The running connections (status display, emergency stop).
     pub fn connections(&self) -> Vec<Connection> {
         self.lock()
@@ -1395,10 +1419,12 @@ pub(crate) mod tests {
             panic!("a guest is always confirmed");
         };
         let question = registry.questions().pop().unwrap();
-        assert_eq!(question.rights, Rights::VIEW, "a guest only watches");
+        // At most view and type; typing still needs the sharer's release in a share session.
+        let most = Rights::VIEW.union(Rights::TYPE);
+        assert_eq!(question.rights, most, "a guest watches and at most types");
         registry.answer(question.id, Some(Rights::ALL));
         let connection = ticket.wait(Duration::from_secs(1)).unwrap();
-        assert_eq!(connection.rights, Rights::VIEW);
+        assert_eq!(connection.rights, most);
         // The guest's time is up: the next sweep ends it, the lookup fails.
         registry
             .set_grant(
@@ -1485,6 +1511,28 @@ pub(crate) mod tests {
         // A blocked device is not reached either.
         registry.set_blocked(&target, true);
         assert!(registry.peer(&target).is_none());
+    }
+
+    #[test]
+    fn sharing_asks_this_devices_grant_on_both_sides() {
+        let registry = registry();
+        let own = pair(&registry, 1, TrustLevel::Own);
+        let Admission::Granted(incoming) = registry.admit(b"a", admitted(1, 5, Rights::VIEW))
+        else {
+            panic!("an own device needs no confirmation");
+        };
+        assert!(registry.sharing_allows(incoming.id, &own, Rights::VIEW));
+        // Held to what it was let in with, and only for its own fingerprint.
+        assert!(!registry.sharing_allows(incoming.id, &own, Rights::TYPE));
+        assert!(!registry.sharing_allows(incoming.id, &Fingerprint([9; 32]), Rights::VIEW));
+        // An outgoing connection: this device's grant for the other one decides.
+        let identity = registry.peer(&own).unwrap().identity;
+        let outgoing = registry
+            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .unwrap();
+        assert!(registry.sharing_allows(outgoing, &own, Rights::TYPE));
+        registry.set_blocked(&own, true);
+        assert!(!registry.sharing_allows(outgoing, &own, Rights::VIEW));
     }
 
     #[test]

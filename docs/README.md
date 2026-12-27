@@ -33,6 +33,7 @@ for writing plugins.
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
 - [VPN for a pane](vpn.md): one pane's shell reaches the network only through a WireGuard tunnel
 - [Remote access: pairing and devices](remote-devices.md): this device's keys, pairing with a code, trust levels, blocking devices
+- [Live sharing, security status, emergency stop](sharing.md): share a pane with devices or a guest, allow typing, the status of every connection, end everything at once
 - [Relay (patina-relay)](relay.md): run your own relay for remote access and live sharing; what its operator can see
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request

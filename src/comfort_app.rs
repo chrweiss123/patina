@@ -173,6 +173,7 @@ impl App {
         // A tmux pane is tmux's to keep (Reconnect brings it back).
         !self.closed.muted
             && pane.tmux.is_none()
+            && !self.share.is_view(pane.id)
             && reopen::worth_keeping(
                 pane.launch.is_some(),
                 pane.launched,

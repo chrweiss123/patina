@@ -129,8 +129,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Vertraut: jede Verbindung muss auf diesem Gerät erlaubt werden; es sieht und tippt nur in Sitzungen, die du mit ihm teilst.",
     ),
     (
-        "Guest: every connection must be allowed, it can only watch shared sessions, and its access ends.",
-        "Gast: jede Verbindung muss erlaubt werden, er kann geteilten Sitzungen nur zuschauen, und sein Zugang endet.",
+        "Guest: every connection must be allowed, it watches shared sessions and types only where you let it, and its access ends.",
+        "Gast: jede Verbindung muss erlaubt werden, er schaut geteilten Sitzungen zu und tippt nur, wo du es erlaubst, und sein Zugang endet.",
     ),
     // Devices
     ("Devices", "Geräte"),

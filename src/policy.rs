@@ -265,6 +265,9 @@ pub struct Policy {
     /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
     pub vpn: VpnRules,
     // Remote access
+    /// `[remote]`, the sharing keys: whether panes may be shared, with guests, of flagged hosts
+    /// (see `remote/share/policy.rs`).
+    pub sharing: crate::remote::share::policy::SharePolicy,
     /// `[remote]`: the highest trust level of paired devices, the longest guest access.
     pub remote_devices: DeviceRules,
 }
@@ -435,6 +438,7 @@ impl Policy {
             tmux: true,
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
+            sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
             remote_devices: DeviceRules::unrestricted(),
         }
     }
@@ -462,6 +466,7 @@ impl Policy {
             tmux: false,
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
+            sharing: crate::remote::share::policy::SharePolicy::strictest(),
             remote_devices: DeviceRules::strictest(),
         }
     }
@@ -769,6 +774,7 @@ impl Policy {
         rows.extend(self.ai_level_summary());
         // Pane VPN
         rows.extend(self.vpn.summary());
+        rows.extend(self.sharing.summary());
         // Remote access
         rows.extend(self.remote_devices.summary());
         // Evidence logs
@@ -1246,7 +1252,10 @@ impl Reader {
             // Pane VPN
             (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
             // Remote access
-            (Table::Remote, key) => return self.policy.remote_devices.make_strictest(key),
+            (Table::Remote, key) => {
+                return self.policy.sharing.make_strictest(key)
+                    || self.policy.remote_devices.make_strictest(key)
+            }
             _ => return false,
         }
         true
@@ -1390,7 +1399,10 @@ impl Reader {
             // Pane VPN
             (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
             // Remote access
-            (Table::Remote, key, value) => self.policy.remote_devices.apply(key, value),
+            (Table::Remote, key, value) => {
+                self.policy.sharing.apply(key, value.clone())
+                    || self.policy.remote_devices.apply(key, value)
+            }
             _ => false,
         };
         if !understood {
@@ -2233,6 +2245,7 @@ mod tests {
                 tmux: true,
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
+                sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
                 remote_devices: DeviceRules::unrestricted(),
             }
         );

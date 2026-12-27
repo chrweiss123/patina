@@ -465,6 +465,13 @@ pub const ENTRIES: &[Entry] = &[
     part(Remote, "Devices"),
     row(Remote, Some("Pair a device"), "Show a pairing code").keywords(&["qr"]),
     row(Remote, Some("Pair a device"), "Enter a pairing code"),
+    // Remote access: live sharing
+    part(Remote, "Sharing").keywords(&["teilen", "share", "live"]),
+    row(Remote, Some("Sharing"), "Hint for these hosts"),
+    row(Remote, Some("Sharing"), "Hint for panes with a VPN"),
+    row(Remote, Some("Sharing"), "Guests may watch for"),
+    row(Remote, Some("Sharing"), "Guests stop watching after").keywords(&["idle", "leerlauf"]),
+    row(Remote, Some("Sharing"), "Outer layer post-quantum only").keywords(&["pq", "tls"]),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),

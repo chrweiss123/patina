@@ -124,6 +124,8 @@ pub struct Settings {
     /// The workspaces (see `workspaces.rs`). Like the tunnels they live in their own file
     /// (`workspaces.toml`) and are neither read from nor written to the config file.
     pub workspaces: crate::workspaces::Workspaces,
+    /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
+    pub sharing: crate::remote::share::settings::ShareSettings,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -973,6 +975,7 @@ impl Settings {
             .history_max
             .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1);
         self.meter = self.meter.clamped();
+        self.sharing = self.sharing.clone().clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -1481,6 +1484,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "extras"
                         | "plugins"
                         | "menu"
+                        | "sharing"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1993,6 +1997,7 @@ impl Reader<'_> {
             }
             ("meter", _) => self.meter_pair(key, &name, value),
             ("extras", _) => self.extras_pair(key, &name, value),
+            ("sharing", _) => self.sharing_pair(key, &name, value),
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -2131,6 +2136,40 @@ impl Reader<'_> {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
         }
+    }
+
+    /// A key of `[sharing]`; false if it is not known.
+    fn sharing_pair(&mut self, key: &str, name: &str, value: Value) -> bool {
+        use crate::remote::share::settings::{GUEST_MINUTES, IDLE_MINUTES};
+        let all = self.base;
+        let base = &all.sharing;
+        match key {
+            "hint_hosts" => {
+                self.out.sharing.hint_hosts = self.text(name, &value, &base.hint_hosts);
+            }
+            "hint_vpn" => self.out.sharing.hint_vpn = self.boolean(name, &value, base.hint_vpn),
+            "guest_minutes" => {
+                self.out.sharing.guest_minutes = self.int_in(
+                    name,
+                    &value,
+                    (GUEST_MINUTES.0, GUEST_MINUTES.2),
+                    base.guest_minutes,
+                );
+            }
+            "idle_minutes" => {
+                self.out.sharing.idle_minutes = self.int_in(
+                    name,
+                    &value,
+                    (IDLE_MINUTES.0, IDLE_MINUTES.2),
+                    base.idle_minutes,
+                );
+            }
+            "outer_pq_only" => {
+                self.out.sharing.outer_pq_only = self.boolean(name, &value, base.outer_pq_only);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// A key of `[extras]`; false if it is not known.
@@ -2989,6 +3028,14 @@ pub fn serialize(settings: &Settings) -> String {
 
     out.push_str("[plugins]\n");
     out.push_str(&format!("enabled = {}\n\n", settings.plugins.enabled));
+
+    let sharing = settings.sharing.clone().clamped();
+    out.push_str("[sharing]\n");
+    out.push_str(&format!("hint_hosts = {}\n", quote(&sharing.hint_hosts)));
+    out.push_str(&format!("hint_vpn = {}\n", sharing.hint_vpn));
+    out.push_str(&format!("guest_minutes = {}\n", sharing.guest_minutes));
+    out.push_str(&format!("idle_minutes = {}\n", sharing.idle_minutes));
+    out.push_str(&format!("outer_pq_only = {}\n\n", sharing.outer_pq_only));
 
     let hidden: Vec<String> = settings
         .menu

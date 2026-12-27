@@ -52,7 +52,7 @@ not give the PC any rights on the laptop.
 |---|---|---|
 | Own device | none | view, type, existing sessions, new sessions, files – as ticked |
 | Trusted | every connection | view and type, only in sessions you share with it |
-| Guest | every connection | view only, always with an end |
+| Guest | every connection | view; type only where you let it in a shared pane (never by default) – always with an end |
 
 Rights can be narrowed within the level at any time ("Change"); a change reaches running
 connections at once (they are only ever narrowed; a device lowered to a level that needs a

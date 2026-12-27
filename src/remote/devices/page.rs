@@ -19,7 +19,7 @@ use super::policy::{level_label, right_names, rights_label, DeviceRules};
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, muted, note_hint, page, path_row, section,
+    button_of, confirm_row, error_hint, field_button, muted, note_hint, path_row, section,
     segmented_of, setting, tick,
 };
 use crate::settings_ui::Message;
@@ -454,7 +454,7 @@ fn grant_controls<'a>(
         match draft.level {
             TrustLevel::Own => tr("Own device: connects without asking, with the rights ticked here."),
             TrustLevel::Trusted => tr("Trusted: every connection must be allowed on this device; it only sees and types in sessions you share with it."),
-            TrustLevel::Guest => tr("Guest: every connection must be allowed, it can only watch shared sessions, and its access ends."),
+            TrustLevel::Guest => tr("Guest: every connection must be allowed, it watches shared sessions and types only where you let it, and its access ends."),
         }
         .to_owned(),
     ));
@@ -828,10 +828,6 @@ pub fn sections(state: &State) -> Vec<Element<'_, Message>> {
     ]
 }
 
-pub fn view(state: &State) -> Element<'_, Message> {
-    page(sections(state))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -866,7 +862,8 @@ mod tests {
         state.update(Msg::Right(Rights::FILES.bits(), true));
         assert!(state.draft.rights.contains(Rights::FILES));
         state.update(Msg::Level(TrustLevel::Guest));
-        assert_eq!(state.draft.rights, Rights::VIEW);
+        // At most view and type; typing still needs the sharer's release in a share.
+        assert_eq!(state.draft.rights, Rights::VIEW.union(Rights::TYPE));
         assert_eq!(state.draft.minutes, Some(60), "a guest always has an end");
         let grant = state.draft.grant(1000);
         assert_eq!(grant.expires_at, Some(1000 + 3600));
@@ -880,7 +877,7 @@ mod tests {
         assert_eq!(state.update(Msg::Matches), None, "nothing to compare yet");
         state.pairing.phase = Some(Phase::Compare("1234 5678".into()));
         state.update(Msg::PairName("Phone".into()));
-        let _ = view(&state);
+        let _ = sections(&state);
         assert!(matches!(
             state.update(Msg::Matches),
             Some(Request::Matches { name, grant }) if name == "Phone" && grant.level == TrustLevel::Guest
@@ -894,13 +891,13 @@ mod tests {
         );
         state.update(Msg::Edit(fingerprint));
         state.update(Msg::EditRight(Rights::FILES.bits(), false));
-        let _ = view(&state);
+        let _ = sections(&state);
         let Some(Request::SetGrant(_, grant)) = state.update(Msg::SaveEdit) else {
             panic!("saved");
         };
         assert!(!grant.rights.contains(Rights::FILES) && grant.expires_at.is_none());
         state.update(Msg::AskRemove(fingerprint));
-        let _ = view(&state);
+        let _ = sections(&state);
         assert_eq!(
             state.update(Msg::Remove),
             Some(Request::Remove(fingerprint))
@@ -912,7 +909,7 @@ mod tests {
             typed: Some("ABCD-EFGH-JKMN".into()),
         };
         state.presenting = true;
-        let _ = view(&state);
+        let _ = sections(&state);
     }
 
     #[test]
