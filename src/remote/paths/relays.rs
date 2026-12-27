@@ -85,11 +85,6 @@ impl Mode {
     pub fn from_key(key: &str) -> Option<Self> {
         Mode::ALL.into_iter().find(|m| m.key() == key)
     }
-
-    /// Whether frames travel inside a WebSocket (and `path` matters).
-    pub fn websocket(self) -> bool {
-        self != Mode::Tls
-    }
 }
 
 /// The pinned identity of a relay: 32 bytes of SHA-384 of its public key, as the relay prints

@@ -164,6 +164,7 @@ fn run() -> i32 {
             return 1;
         }
     };
+    let remote_dir = dir.clone();
     let mut config = Config::new(dir);
     config.logind = login_watch(
         Path::new("/run/systemd"),
@@ -182,6 +183,12 @@ fn run() -> i32 {
         }
     };
     log::info!("session service started");
+    // Remote access to the kept shells while no window is open, if the user switched it on
+    // (remote/paths/remote_end.rs): it holds the device key only while it runs.
+    let remote_stop = Arc::new(AtomicBool::new(false));
+    let socket = remote_dir.join(SOCKET_NAME);
+    let remote =
+        crate::remote::paths::remote_end::supervise(remote_dir, socket, Arc::clone(&remote_stop));
     let mut ending = false;
     loop {
         let signal = END_SIGNAL.load(Ordering::Acquire);
@@ -191,6 +198,10 @@ fn run() -> i32 {
             handle.shutdown();
         }
         if handle.wait(Duration::from_millis(200)) {
+            remote_stop.store(true, Ordering::SeqCst);
+            if let Some(remote) = remote {
+                let _ = remote.join();
+            }
             log::info!("session service ended");
             return 0;
         }

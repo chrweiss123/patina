@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use patina_link::AddressKey;
 use zeroize::Zeroizing;
 
-use super::relays::Addr;
 use crate::keyring::{store_error, Keyring};
 use crate::plugin::secret::SecretError;
 
@@ -44,7 +43,7 @@ pub struct Credentials {
 
 impl std::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Credentials(..)")
+        f.debug_struct("Credentials").finish_non_exhaustive()
     }
 }
 
@@ -63,11 +62,13 @@ impl Credentials {
     }
 
     /// The address at the relay (always derived from the key).
-    pub fn address(&self) -> Addr {
+    #[cfg(test)]
+    pub fn address(&self) -> super::relays::Addr {
         self.address_key.address().0
     }
 
     /// A new address at the same relay (the old one is given up).
+    #[cfg(test)]
     pub fn new_address(&mut self) {
         self.address_key = new_address_key();
     }
@@ -75,11 +76,8 @@ impl Credentials {
     /// The text kept in the keyring.
     fn to_text(&self) -> Zeroizing<String> {
         let mut text = Zeroizing::new(String::with_capacity(200));
-        text.push_str("key=");
-        text.push_str(&self.access_key);
-        text.push_str("\naddress_key=");
-        text.push_str(&self.address_key.to_code());
-        text.push('\n');
+        let code = self.address_key.to_code();
+        text.extend(["key=", &self.access_key, "\naddress_key=", &code, "\n"]);
         text
     }
 
@@ -220,7 +218,7 @@ mod tests {
     use super::*;
     use crate::remote::paths::relays::tests::FP;
 
-    fn hex(a: &Addr) -> String {
+    fn hex(a: &super::super::relays::Addr) -> String {
         a.iter().map(|b| format!("{b:02x}")).collect()
     }
 
@@ -238,7 +236,7 @@ mod tests {
         assert!(!text.contains(&hex(&old)), "the address itself is not kept");
         assert!(Credentials::from_text("key=a\nother=b\n").is_none());
         assert!(Credentials::from_text("key=a\n").is_none());
-        assert_eq!(format!("{c:?}"), "Credentials(..)");
+        assert_eq!(format!("{c:?}"), "Credentials { .. }");
     }
 
     #[test]

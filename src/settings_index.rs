@@ -465,6 +465,29 @@ pub const ENTRIES: &[Entry] = &[
     part(Remote, "Devices"),
     row(Remote, Some("Pair a device"), "Show a pairing code").keywords(&["qr"]),
     row(Remote, Some("Pair a device"), "Enter a pairing code"),
+    // Remote access: relays and the direct path
+    part(Remote, "Relays"),
+    part(Remote, "Reachability"),
+    part(Remote, "Paths to paired devices"),
+    row(Remote, Some("Relays"), "Add a relay").keywords(&["invite", "einladung", "patina-relay"]),
+    row(
+        Remote,
+        Some("Reachability"),
+        "Paired devices may connect to this device",
+    )
+    .keywords(&["erreichbar", "reachable"]),
+    row(Remote, Some("Reachability"), "Also while Patina is closed")
+        .keywords(&["daemon", "dienst"]),
+    row(Remote, Some("Reachability"), "Only post-quantum relays").keywords(&[
+        "pq",
+        "post-quanten",
+        "ml-kem",
+    ]),
+    row(Remote, Some("Reachability"), "Direct path (LAN, WireGuard)").keywords(&[
+        "lan",
+        "wireguard",
+        "direktweg",
+    ]),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),

@@ -19,7 +19,7 @@ use super::policy::{level_label, right_names, rights_label, DeviceRules};
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, muted, note_hint, page, path_row, section,
+    button_of, confirm_row, error_hint, field_button, muted, note_hint, path_row, section,
     segmented_of, setting, tick,
 };
 use crate::settings_ui::Message;
@@ -828,8 +828,10 @@ pub fn sections(state: &State) -> Vec<Element<'_, Message>> {
     ]
 }
 
+/// The page with the devices' sections only (the settings dialog adds the relays' sections).
+#[cfg(test)]
 pub fn view(state: &State) -> Element<'_, Message> {
-    page(sections(state))
+    crate::settings_pages::page(sections(state))
 }
 
 #[cfg(test)]

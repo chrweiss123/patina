@@ -24,6 +24,7 @@ use super::{Inbound, Via};
 
 /// An unconfirmed connection is closed after this long.
 /// Long enough for the handshake (about 45 KB each way with FrodoKEM) on a slow link.
+#[cfg_attr(test, allow(dead_code, reason = "the tests use a shorter wait"))]
 pub const UNCONFIRMED: Duration = Duration::from_secs(30);
 /// Most direct connections at once.
 const MAX_CONNECTIONS: usize = 32;
@@ -124,6 +125,7 @@ impl Direct {
 
     /// The addresses actually listened on (with the ports the system chose for port 0 in
     /// tests).
+    #[cfg(test)]
     pub fn bound(&self) -> &[SocketAddr] {
         &self.bound
     }
@@ -165,6 +167,7 @@ impl Direct {
     }
 
     /// The open connections and their peers (for the status display).
+    #[cfg(test)]
     pub fn connections(&self) -> Vec<(u64, SocketAddr, bool)> {
         let conns = self.shared.conns.lock().unwrap();
         let mut list: Vec<_> = conns
@@ -175,6 +178,7 @@ impl Direct {
         list
     }
 
+    #[cfg(test)]
     pub fn stop(mut self) {
         self.shutdown();
     }

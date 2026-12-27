@@ -9,11 +9,13 @@
 //! [`endpoint::Gatekeeper`]).
 
 pub mod access;
+pub mod app;
 pub mod client;
 pub mod contact;
 pub mod direct;
 pub mod endpoint;
 pub mod outgoing;
+pub mod page;
 pub mod policy;
 pub mod pool;
 pub mod relay;

@@ -476,6 +476,8 @@ pub enum Message {
     Vpn(settings_vpn::Msg),
     /// A message of the "Remote access" page (its devices sections).
     RemoteDevices(crate::remote::devices::page::Msg),
+    /// A message of the "Remote access" page (its relay sections).
+    RemotePaths(crate::remote::paths::page::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -547,6 +549,8 @@ pub enum Outcome {
     Vpn(settings_vpn::Request),
     /// Something for the paired devices (the registry is the application's).
     RemoteDevices(crate::remote::devices::page::Request),
+    /// Something for the relays and the direct path (`relays.toml` is the application's).
+    RemotePaths(crate::remote::paths::page::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -607,6 +611,8 @@ pub struct State {
     pub vpn: settings_vpn::State,
     /// The devices sections of the "Remote access" page (what the application shows).
     pub remote_devices: crate::remote::devices::page::State,
+    /// The relay sections of the "Remote access" page.
+    pub remote_paths: crate::remote::paths::page::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -655,6 +661,7 @@ impl State {
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
+            remote_paths: crate::remote::paths::page::State::default(),
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -894,6 +901,10 @@ impl State {
                 .remote_devices
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::RemoteDevices),
+            Message::RemotePaths(msg) => self
+                .remote_paths
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::RemotePaths),
             Message::SearchInput(text) => {
                 self.hits = settings_index::search(&text);
                 self.search = text;
@@ -1357,7 +1368,11 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
-            Category::Remote => crate::remote::devices::page::view(&self.remote_devices),
+            Category::Remote => {
+                let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
+                sections.extend(crate::remote::paths::page::sections(&self.remote_paths));
+                crate::settings_pages::page(sections)
+            }
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),

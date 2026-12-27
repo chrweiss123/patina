@@ -12,6 +12,13 @@
 //! connection, pins a rotated identity and keeps the rights; `RightsChanged`, `Revoked` and the
 //! close reach it at once.
 
+// The consumers of outgoing connections (the view of a paired device's kept shells, the
+// sharing's viewer) bring their own views; until then the tests are the only callers.
+#![allow(
+    dead_code,
+    reason = "the remote shells view and the sharing viewer call it"
+)]
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -426,6 +433,9 @@ impl Outgoing {
         }
         if let Ok(f) = self.session.close(Instant::now()) {
             let _ = self.put(f);
+        }
+        if let (Via::Direct { conn, .. }, Some(direct)) = (&self.via, &self.dialer.running.direct) {
+            direct.close(*conn);
         }
         self.end("closed");
     }

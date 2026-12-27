@@ -51,6 +51,7 @@ mod de_keysui;
 mod de_layouts;
 mod de_levels;
 mod de_link_devices;
+mod de_link_paths;
 mod de_links;
 mod de_loghl;
 mod de_menu_settings;
@@ -98,7 +99,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 87] = [
+const TABLES: [&[(&str, &str)]; 88] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -181,6 +182,7 @@ const TABLES: [&[(&str, &str)]; 87] = [
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
     de_link_devices::ENTRIES,
+    de_link_paths::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
@@ -714,6 +716,12 @@ pub(crate) mod tests {
             include_str!("remote/devices/page.rs"),
             include_str!("remote/devices/pairing.rs"),
             include_str!("remote/devices/policy.rs"),
+            include_str!("remote/paths/access.rs"),
+            include_str!("remote/paths/app.rs"),
+            include_str!("remote/paths/client.rs"),
+            include_str!("remote/paths/outgoing.rs"),
+            include_str!("remote/paths/page.rs"),
+            include_str!("remote/paths/policy.rs"),
             include_str!("hosts/extra.rs"),
             include_str!("plugin/timer.rs"),
             include_str!("plugin/form.rs"),

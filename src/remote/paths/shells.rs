@@ -91,12 +91,6 @@ const T_DETACH: u8 = 0x38;
 const T_EXIT: u8 = 0x39;
 const T_REFUSED: u8 = 0x3A;
 
-/// Whether `data` is a shell-service message (by its tag).
-pub fn is_shell_msg(data: &[u8]) -> bool {
-    data.first()
-        .is_some_and(|t| (T_LIST..=T_REFUSED).contains(t))
-}
-
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
@@ -469,7 +463,6 @@ mod tests {
         ];
         for m in msgs {
             let e = m.encode();
-            assert!(is_shell_msg(&e));
             assert_eq!(ShellMsg::decode(&e), Some(m));
         }
         assert_eq!(ShellMsg::decode(&[]), None);
@@ -477,7 +470,7 @@ mod tests {
         assert_eq!(ShellMsg::decode(&[T_SPAWN, 0, 0, 0, 1]), None);
         assert_eq!(ShellMsg::decode(&[T_REFUSED, 9]), None);
         assert_eq!(ShellMsg::decode(&[0x01]), None);
-        assert!(!is_shell_msg(&[0x05]));
+        assert_eq!(ShellMsg::decode(&[0x05]), None);
     }
 
     fn wait_output(service: &mut ShellService, session: u32, needle: &[u8]) -> Vec<u8> {

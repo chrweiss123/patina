@@ -37,20 +37,24 @@ use super::pool::{Backoff, Pool, Setup};
 use super::relays::Paths;
 use crate::remote::devices::access::Registry;
 
+/// How long the session service waits before it tries again to start a remote end that
+/// could not start.
+const RETRY_START: Duration = Duration::from_secs(30);
+
 /// The lock file the window holds while it is open.
 pub const WINDOW_LOCK: &str = "remote-window.lock";
 
 /// Why the remote end did not start.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotStarted {
-    /// The user did not switch remote access on.
-    Off,
     /// The system policy does not allow remote access.
     Policy,
     /// No device identity yet (not paired, or the keyring is locked).
     NoIdentity,
     /// Neither a relay nor the direct path to listen on.
     NoPath,
+    /// Another Patina process holds the window lock.
+    OtherWindow,
 }
 
 /// The running remote end.
@@ -235,15 +239,20 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
         .spawn(move || {
             let mut running: Option<RemoteEnd> = None;
             let mut said = None;
+            // After a failed start (keyring locked, no path), the next try waits a while: each
+            // try asks the keyring over D-Bus.
+            let mut next_try = std::time::Instant::now();
             while !stop.load(Ordering::SeqCst) {
                 let paths = super::relays::load_user();
                 let wanted = paths.reachable && paths.while_closed && !window_open(&dir);
                 if !wanted {
+                    next_try = std::time::Instant::now();
                     if let Some(r) = running.take() {
                         log::info!("remote end: stopped in the session service");
                         r.stop();
                     }
-                } else if running.is_none() {
+                } else if running.is_none() && std::time::Instant::now() >= next_try {
+                    next_try = std::time::Instant::now() + RETRY_START;
                     match start_closed(&paths, &socket) {
                         Ok(r) => {
                             log::info!("remote end: running in the session service");

@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use patina_link::frame::FrameHeader;
 use patina_link::{
@@ -213,6 +213,7 @@ impl Endpoint {
     }
 
     /// The open sessions: index, connection, path.
+    #[cfg(test)]
     pub fn sessions(&self) -> Vec<(u32, ConnectionId, Via)> {
         let mut list: Vec<_> = self
             .sessions
@@ -647,9 +648,10 @@ impl Paths {
 }
 
 /// Seconds since the Unix epoch (grants are in these).
+#[cfg(test)]
 pub fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }

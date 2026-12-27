@@ -183,6 +183,7 @@ impl Pool {
     }
 
     /// This device's address at `relay` while connected (to tell paired devices, end to end).
+    #[cfg(test)]
     pub fn address(&self, relay: &str) -> Option<Addr> {
         self.shared.addresses.lock().unwrap().get(relay).copied()
     }
@@ -214,7 +215,8 @@ impl Pool {
             .iter()
             .find(|w| w.name == relay)
             .ok_or(SendError::UnknownRelay)?;
-        if !self.connected(relay) {
+        // Not connected, or the relay said nobody holds that address: the caller fails over.
+        if !self.connected(relay) || self.absent(relay, peer) {
             return Err(SendError::NoPath);
         }
         worker
@@ -225,11 +227,9 @@ impl Pool {
 
     /// Passes `payload` to a device through the first usable relay of `route` (relay names
     /// with the device's address there, in the device's order). Returns the relay used.
+    #[cfg(test)]
     pub fn send_to(&self, route: &[(String, Addr)], payload: Vec<u8>) -> Result<String, SendError> {
         for (relay, peer) in route {
-            if self.absent(relay, peer) {
-                continue;
-            }
             if self.send_via(relay, peer, payload.clone()).is_ok() {
                 return Ok(relay.clone());
             }
@@ -238,6 +238,7 @@ impl Pool {
     }
 
     /// Ends every connection and waits for the threads.
+    #[cfg(test)]
     pub fn stop(mut self) {
         self.shutdown();
     }
