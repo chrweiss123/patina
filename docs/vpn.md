@@ -36,7 +36,8 @@ sudo apparmor_parser -r /etc/apparmor.d/patina
 The AppImage runs from a new temporary folder each time, and no profile can
 safely name such a path. Unpack it once into a folder only root can change,
 allow Patina there and start `/opt/patina/AppRun` from then on (a new version:
-unpack it the same way):
+`sudo rm -rf /opt/patina` first, then the same commands; else `mv` puts the new
+version inside the old one, which keeps running):
 
 ```sh
 ./Patina-<version>-x86_64.AppImage --appimage-extract
