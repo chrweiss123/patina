@@ -129,8 +129,8 @@ mod patina {
     pub mod settings_transfer;
     pub mod settings_tunnels;
     pub mod settings_ui;
-    pub mod shell_modes;
     pub mod settings_workspaces;
+    pub mod shell_modes;
     pub mod shellint;
     pub mod snippet_card;
     pub mod snippet_scope;
