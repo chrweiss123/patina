@@ -3,13 +3,22 @@
 //! addresses; it never sees a device identity, a key of the end-to-end protocol or a
 //! plaintext.
 //!
-//! - **Addresses** ([`RelayAddress`]) are 128-bit random values a device registers at *one*
-//!   relay. A device uses a different address at every relay (and may change it any time), so
+//! - **Addresses** ([`RelayAddress`]) are 128-bit values a device registers at *one* relay.
+//!   Each address is the hash of the public half of an [`AddressKey`] (a hybrid signing key the
+//!   device makes for that relay), and registering it needs a signature by that key over this
+//!   connection's transcript: nobody can claim an address without its key. A device uses a
+//!   different key, so a different address, at every relay (and may change it any time), so
 //!   relays cannot link a device across relays.
+//! - **The relay's identity** is a hybrid signing key (Ed25519 + ML-DSA-87) that devices pin
+//!   when they register the relay. The relay signs the device's nonce, its own challenge and
+//!   the TLS channel binding (RFC 9266 `tls-exporter`, when the relay terminates TLS itself), so
+//!   a device knows it talks to the pinned relay before it proves anything, also behind a
+//!   reverse proxy, and a man in the middle cannot pass the signature on.
 //! - **Access keys** ([`AccessKey`]) decide who may use a relay. They are separate from the
 //!   device identity (one per relay, from `patina-relay invite` or the relay's configuration).
-//!   A device proves possession with a MAC over a fresh relay challenge and the TLS channel
-//!   binding (RFC 9266 `tls-exporter`), so a proof cannot be replayed on another connection.
+//!   An access key is the seed of a hybrid signing key: the device signs the same transcript,
+//!   the relay stores only a hash of the public key. The secret never leaves the device, and a
+//!   leaked relay configuration grants nobody access.
 //!
 //! On a byte stream every relay frame is preceded by its length (`u32`, big-endian); in
 //! WebSocket mode each binary message carries exactly one relay frame without the length.
@@ -22,6 +31,9 @@ use crate::codec::{base32_decode, base32_encode, group};
 use crate::error::{Error, Result};
 use crate::frame::MAX_FRAME_LEN;
 use crate::primitives::{ct_eq, hkdf_expand, hkdf_extract, random_array, sha3_256};
+use crate::sign::{
+    Signature, SigningKey, VerifyingKey, HYBRID_PUBLIC_LEN, HYBRID_SEED_LEN, HYBRID_SIG_LEN,
+};
 use crate::wire::{Reader, Writer};
 
 /// Version of the relay protocol, in [`RelayFrame::Hello`].
@@ -77,7 +89,10 @@ impl fmt::Debug for AccessKeyId {
     }
 }
 
-/// A 256-bit secret that grants the use of one relay.
+/// A 256-bit secret that grants the use of one relay: the seed of a hybrid signing key
+/// (Ed25519 + ML-DSA-87). The device keeps the secret; the relay knows only a hash of the
+/// public key ([`AccessKey::verifier`]), so neither a leaked relay configuration nor a fake
+/// relay ever yields a usable access key.
 #[derive(Clone)]
 pub struct AccessKey(Zeroizing<[u8; 32]>);
 
@@ -88,9 +103,71 @@ impl fmt::Debug for AccessKey {
 }
 
 const ACCESS_CODE_PREFIX: &str = "PRK1-";
+/// Signature context of an access proof.
+const ACCESS_CONTEXT: &[u8] = b"patina-relay access v1";
+/// Signature context of the relay hello.
+const HELLO_CONTEXT: &[u8] = b"patina-relay hello v1";
+
+/// What a relay stores about an access key: SHA3-256 over a label and the public key.
+pub type AccessVerifier = [u8; 32];
+
+/// The verifier of a public access key (see [`AccessKey::verifier`]).
+pub fn access_verifier(public: &VerifyingKey) -> AccessVerifier {
+    let mut input = b"patina-relay access verifier v1".to_vec();
+    input.extend_from_slice(public.as_bytes());
+    sha3_256(&input)
+}
+
+/// The identifier the relay logs: the first 8 bytes of the verifier.
+pub fn access_key_id(verifier: &AccessVerifier) -> AccessKeyId {
+    let mut id = [0u8; 8];
+    id.copy_from_slice(&verifier[..8]);
+    AccessKeyId(id)
+}
+
+/// The message both signatures of the relay protocol cover: version, the device's nonce, the
+/// relay's challenge and the channel binding (the TLS exporter of RFC 9266 when the relay
+/// terminates TLS itself; empty behind a reverse proxy).
+fn transcript(version: u8, nonce: &[u8; 32], challenge: &[u8; 32], binding: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(1 + 64 + 1 + binding.len());
+    m.push(version);
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(challenge);
+    m.push(u8::try_from(binding.len()).unwrap_or(u8::MAX));
+    m.extend_from_slice(binding);
+    m
+}
+
+/// A hybrid signing key from a 256-bit secret: its seed is
+/// `Expand(Extract(label, secret), "signing seed", 64)` with HKDF-SHA-512.
+fn derive_signing_key(label: &[u8], secret: &[u8; 32]) -> SigningKey {
+    let prk = hkdf_extract(label, secret);
+    let mut seed = Zeroizing::new([0u8; HYBRID_SEED_LEN]);
+    hkdf_expand(prk.as_ref(), b"signing seed", seed.as_mut());
+    SigningKey::from_seed(&seed)
+}
+
+/// The text form of a 256-bit secret: the prefix and 52 base32 characters in groups of 4.
+fn seed_code(prefix: &str, secret: &[u8; 32]) -> Zeroizing<String> {
+    Zeroizing::new(format!("{prefix}{}", group(&base32_encode(secret), 4)))
+}
+
+/// Parses [`seed_code`] (case and hyphens do not matter).
+fn parse_seed_code(prefix: &str, code: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let code = code.trim();
+    let rest = code
+        .get(..prefix.len())
+        .filter(|p| p.eq_ignore_ascii_case(prefix))
+        .map(|_| &code[prefix.len()..])?;
+    let v = Zeroizing::new(base32_decode(rest, 32)?);
+    let mut k = Zeroizing::new([0u8; 32]);
+    k.copy_from_slice(&v);
+    Some(k)
+}
 
 impl AccessKey {
-    /// A fresh random key (for `patina-relay invite`).
+    /// A fresh random key (made by the device when it redeems an invitation, or by
+    /// `patina-relay key new`).
     pub fn generate() -> Result<Self> {
         Ok(Self(random_array::<32>()?))
     }
@@ -105,64 +182,268 @@ impl AccessKey {
         &self.0
     }
 
-    /// The identifier: the first 8 bytes of SHA3-256 over a label and the key.
+    /// The hybrid signing key: its seed is HKDF-SHA-512 of the secret.
+    fn signing_key(&self) -> SigningKey {
+        derive_signing_key(b"patina-relay access key v1", &self.0)
+    }
+
+    /// The public half.
+    pub fn public(&self) -> VerifyingKey {
+        self.signing_key().verifying_key()
+    }
+
+    /// What the relay stores (in its configuration or after redeeming an invitation).
+    pub fn verifier(&self) -> AccessVerifier {
+        access_verifier(&self.public())
+    }
+
+    /// The identifier the relay logs.
     pub fn id(&self) -> AccessKeyId {
-        let mut input = Zeroizing::new(b"patina-relay access key id".to_vec());
-        input.extend_from_slice(self.0.as_ref());
-        let h = sha3_256(&input);
-        let mut id = [0u8; 8];
-        id.copy_from_slice(&h[..8]);
-        AccessKeyId(id)
+        access_key_id(&self.verifier())
     }
 
     /// The text form to hand to a user: `PRK1-` and 52 base32 characters in groups of 4.
     pub fn to_code(&self) -> Zeroizing<String> {
-        Zeroizing::new(format!(
-            "{ACCESS_CODE_PREFIX}{}",
-            group(&base32_encode(self.0.as_ref()), 4)
-        ))
+        seed_code(ACCESS_CODE_PREFIX, &self.0)
     }
 
     /// Parses [`AccessKey::to_code`] (case and hyphens do not matter).
     pub fn from_code(code: &str) -> Option<Self> {
-        let code = code.trim();
-        let rest = code
-            .get(..ACCESS_CODE_PREFIX.len())
-            .filter(|p| p.eq_ignore_ascii_case(ACCESS_CODE_PREFIX))
-            .map(|_| &code[ACCESS_CODE_PREFIX.len()..])?;
-        let v = Zeroizing::new(base32_decode(rest, 32)?);
-        let mut k = Zeroizing::new([0u8; 32]);
-        k.copy_from_slice(&v);
-        Some(Self(k))
+        parse_seed_code(ACCESS_CODE_PREFIX, code).map(Self)
     }
 
-    /// The proof for a relay challenge: HKDF-SHA-512 with the challenge as salt, the key as
-    /// input and the TLS channel binding in the info (32 bytes).
-    pub fn proof(&self, challenge: &[u8; 32], channel_binding: &[u8]) -> [u8; 32] {
-        let prk = hkdf_extract(challenge, self.0.as_ref());
-        let mut info = b"patina-relay access proof v1".to_vec();
-        info.extend_from_slice(channel_binding);
-        let mut out = [0u8; 32];
-        hkdf_expand(prk.as_ref(), &info, &mut out);
-        out
-    }
-
-    /// Checks a proof in constant time.
-    pub fn verify_proof(
+    /// The device's proof for a relay hello: the public key and a signature over the
+    /// transcript. With `invite` (a `patina-relay invite` code) it redeems the invitation and
+    /// makes the relay store this key.
+    pub fn auth(
         &self,
+        nonce: &[u8; 32],
         challenge: &[u8; 32],
-        channel_binding: &[u8],
-        proof: &[u8; 32],
-    ) -> bool {
-        ct_eq(&self.proof(challenge, channel_binding), proof)
+        binding: &[u8],
+        invite: Option<&str>,
+    ) -> Result<RelayFrame> {
+        let key = self.signing_key();
+        let mut message = transcript(RELAY_PROTOCOL_VERSION, nonce, challenge, binding);
+        if let Some(code) = invite {
+            message.extend_from_slice(code.as_bytes());
+        }
+        let signature = key.sign(ACCESS_CONTEXT, &message)?;
+        let public = key.verifying_key();
+        Ok(match invite {
+            Some(code) => RelayFrame::Redeem {
+                code: code.to_string(),
+                public,
+                signature,
+            },
+            None => RelayFrame::Auth { public, signature },
+        })
     }
+}
+
+/// The relay's check of an [`RelayFrame::Auth`] or [`RelayFrame::Redeem`]: whether the
+/// signature over this connection's transcript is valid. Returns the key's verifier, which the
+/// relay then looks up (or stores, for a redeemed invitation).
+pub fn verify_access(
+    frame: &RelayFrame,
+    nonce: &[u8; 32],
+    challenge: &[u8; 32],
+    binding: &[u8],
+) -> Result<AccessVerifier> {
+    let mut message = transcript(RELAY_PROTOCOL_VERSION, nonce, challenge, binding);
+    let (public, signature) = match frame {
+        RelayFrame::Auth { public, signature } => (public, signature),
+        RelayFrame::Redeem {
+            code,
+            public,
+            signature,
+        } => {
+            message.extend_from_slice(code.as_bytes());
+            (public, signature)
+        }
+        _ => return Err(Error::State),
+    };
+    public.verify(ACCESS_CONTEXT, &message, signature)?;
+    Ok(access_verifier(public))
+}
+
+/// The key behind one address at one relay: the seed of a hybrid signing key (Ed25519 +
+/// ML-DSA-87). The address is the hash of the public half ([`address_of`]), and the relay
+/// registers it only with a signature by this key over the connection's transcript
+/// ([`AddressKey::register`], [`verify_register`]). The device keeps one key per relay.
+#[derive(Clone)]
+pub struct AddressKey(Zeroizing<[u8; 32]>);
+
+impl fmt::Debug for AddressKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "AddressKey({})", self.address())
+    }
+}
+
+impl PartialEq for AddressKey {
+    fn eq(&self, other: &Self) -> bool {
+        ct_eq(self.0.as_ref(), other.0.as_ref())
+    }
+}
+
+impl Eq for AddressKey {}
+
+const ADDRESS_CODE_PREFIX: &str = "PRA1-";
+/// Signature context of a registration.
+const REGISTER_CONTEXT: &[u8] = b"patina-relay register v1";
+
+/// The address of an address key's public half: the first 16 bytes of
+/// SHA3-256(`"patina-relay address v1"` ‖ public key).
+pub fn address_of(public: &VerifyingKey) -> RelayAddress {
+    let mut input = b"patina-relay address v1".to_vec();
+    input.extend_from_slice(public.as_bytes());
+    let h = sha3_256(&input);
+    let mut a = [0u8; 16];
+    a.copy_from_slice(&h[..16]);
+    RelayAddress(a)
+}
+
+impl AddressKey {
+    /// A fresh random key (one per relay).
+    pub fn generate() -> Result<Self> {
+        Ok(Self(random_array::<32>()?))
+    }
+
+    /// The key of raw bytes.
+    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
+        Self(Zeroizing::new(*bytes))
+    }
+
+    /// The raw bytes (for the keyring only).
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    fn signing_key(&self) -> SigningKey {
+        derive_signing_key(b"patina-relay address key v1", &self.0)
+    }
+
+    /// The public half.
+    pub fn public(&self) -> VerifyingKey {
+        self.signing_key().verifying_key()
+    }
+
+    /// The address this key owns.
+    pub fn address(&self) -> RelayAddress {
+        address_of(&self.public())
+    }
+
+    /// The text form: `PRA1-` and 52 base32 characters in groups of 4.
+    pub fn to_code(&self) -> Zeroizing<String> {
+        seed_code(ADDRESS_CODE_PREFIX, &self.0)
+    }
+
+    /// Parses [`AddressKey::to_code`] (case and hyphens do not matter).
+    pub fn from_code(code: &str) -> Option<Self> {
+        parse_seed_code(ADDRESS_CODE_PREFIX, code).map(Self)
+    }
+
+    /// The registration of this key's address on this connection: the address, the public
+    /// key and a signature over the transcript and the address.
+    pub fn register(
+        &self,
+        nonce: &[u8; 32],
+        challenge: &[u8; 32],
+        binding: &[u8],
+    ) -> Result<RelayFrame> {
+        let key = self.signing_key();
+        let public = key.verifying_key();
+        let address = address_of(&public);
+        let mut message = transcript(RELAY_PROTOCOL_VERSION, nonce, challenge, binding);
+        message.extend_from_slice(&address.0);
+        let signature = key.sign(REGISTER_CONTEXT, &message)?;
+        Ok(RelayFrame::Register {
+            address,
+            public,
+            signature,
+        })
+    }
+}
+
+/// The relay's check of a [`RelayFrame::Register`]: the address is the hash of the public key
+/// and the signature over this connection's transcript and the address is valid. Returns the
+/// address.
+pub fn verify_register(
+    frame: &RelayFrame,
+    nonce: &[u8; 32],
+    challenge: &[u8; 32],
+    binding: &[u8],
+) -> Result<RelayAddress> {
+    let RelayFrame::Register {
+        address,
+        public,
+        signature,
+    } = frame
+    else {
+        return Err(Error::State);
+    };
+    if address_of(public) != *address {
+        return Err(Error::BadSignature);
+    }
+    let mut message = transcript(RELAY_PROTOCOL_VERSION, nonce, challenge, binding);
+    message.extend_from_slice(&address.0);
+    public.verify(REGISTER_CONTEXT, &message, signature)?;
+    Ok(*address)
+}
+
+/// The relay's hello: its identity key (what devices pin) signs the transcript.
+pub fn relay_hello(
+    identity: &SigningKey,
+    nonce: &[u8; 32],
+    binding: &[u8],
+) -> Result<(RelayFrame, [u8; 32])> {
+    let challenge = *random_array::<32>()?;
+    let message = transcript(RELAY_PROTOCOL_VERSION, nonce, &challenge, binding);
+    let frame = RelayFrame::Hello {
+        version: RELAY_PROTOCOL_VERSION,
+        challenge,
+        bound: !binding.is_empty(),
+        identity: identity.verifying_key(),
+        signature: identity.sign(HELLO_CONTEXT, &message)?,
+    };
+    Ok((frame, challenge))
+}
+
+/// The device's check of the relay hello: right version, the pinned relay key, a valid
+/// signature over this connection's transcript, and a channel binding exactly when the device
+/// expects one (`binding` non-empty: the relay terminates TLS itself). Returns the challenge.
+pub fn verify_hello(
+    frame: &RelayFrame,
+    pinned: &VerifyingKey,
+    nonce: &[u8; 32],
+    binding: &[u8],
+) -> Result<[u8; 32]> {
+    let RelayFrame::Hello {
+        version,
+        challenge,
+        bound,
+        identity,
+        signature,
+    } = frame
+    else {
+        return Err(Error::State);
+    };
+    if *version != RELAY_PROTOCOL_VERSION {
+        return Err(Error::UnsupportedVersion(*version));
+    }
+    if *bound == binding.is_empty() || !ct_eq(identity.as_bytes(), pinned.as_bytes()) {
+        return Err(Error::BadSignature);
+    }
+    let message = transcript(*version, nonce, challenge, binding);
+    identity.verify(HELLO_CONTEXT, &message, signature)?;
+    Ok(*challenge)
 }
 
 /// Why a relay refused something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum RelayError {
-    /// Unknown access key or wrong proof.
+    /// Unknown access key, wrong proof (of access or of an address key), or an unknown or
+    /// used-up invitation.
     AccessDenied = 1,
     /// Too many failed attempts; try again later.
     Throttled = 2,
@@ -172,7 +453,7 @@ pub enum RelayError {
     NotRegistered = 4,
     /// The address is registered by another connection.
     AddressInUse = 5,
-    /// A frame the relay does not understand.
+    /// A frame the relay does not understand, or one not allowed in this state.
     Malformed = 6,
     /// The relay protocol version is not supported.
     UnsupportedVersion = 7,
@@ -193,27 +474,62 @@ impl RelayError {
     }
 }
 
+/// Longest invitation code in [`RelayFrame::Redeem`].
+pub const MAX_INVITE_LEN: usize = 64;
+
 /// A frame between a device and a relay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayFrame {
-    /// Relay → device, first frame: protocol version and a fresh challenge.
+    /// Device → relay, first frame: protocol version and a fresh nonce.
+    ClientHello {
+        /// The relay protocol version.
+        version: u8,
+        /// 32 random bytes, so the relay's signature is fresh.
+        nonce: [u8; 32],
+    },
+    /// Relay → device: version, a fresh challenge, and the relay's identity with its signature
+    /// (see [`relay_hello`], [`verify_hello`]).
     Hello {
         /// The relay protocol version.
         version: u8,
         /// 32 random bytes for the access proof.
         challenge: [u8; 32],
+        /// Whether the signature covers a TLS channel binding.
+        bound: bool,
+        /// The relay's identity key, which the device pins.
+        identity: VerifyingKey,
+        /// The relay's signature over the transcript.
+        signature: Signature,
     },
-    /// Device → relay: which access key, and the proof (see [`AccessKey::proof`]).
+    /// Device → relay: an access key's public half and its signature over the transcript.
     Auth {
-        /// The key's identifier.
-        key: AccessKeyId,
-        /// The proof.
-        proof: [u8; 32],
+        /// The public key; the relay looks up its verifier.
+        public: VerifyingKey,
+        /// The signature.
+        signature: Signature,
+    },
+    /// Device → relay: redeem an invitation code for this (new) access key.
+    Redeem {
+        /// The invitation code as typed.
+        code: String,
+        /// The new access key's public half.
+        public: VerifyingKey,
+        /// Its signature over the transcript and the code.
+        signature: Signature,
     },
     /// Relay → device: access granted.
     AuthOk,
-    /// Device → relay: deliver frames for this address to this connection.
-    Register(RelayAddress),
+    /// Device → relay: deliver frames for this address to this connection. The address must be
+    /// the hash of `public`, and `signature` covers the transcript and the address (see
+    /// [`AddressKey::register`], [`verify_register`]).
+    Register {
+        /// The address.
+        address: RelayAddress,
+        /// The address key's public half.
+        public: VerifyingKey,
+        /// Its signature over the transcript and the address.
+        signature: Signature,
+    },
     /// Device → relay: stop delivering frames for this address.
     Unregister(RelayAddress),
     /// Device → relay: forward `payload` (a link frame) from one of my addresses to `to`.
@@ -240,6 +556,11 @@ pub enum RelayFrame {
     Pong(u64),
     /// Relay → device: a refusal.
     Error(RelayError),
+    /// Relay → device: the address is registered on this connection.
+    Registered(RelayAddress),
+    /// Relay → device: nobody holds this address right now (the frame was dropped); a cue to
+    /// try another relay.
+    Unreachable(RelayAddress),
 }
 
 impl RelayFrame {
@@ -247,17 +568,35 @@ impl RelayFrame {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
         match self {
-            RelayFrame::Hello { version, challenge } => {
-                w.u8(1).u8(*version).raw(challenge);
+            RelayFrame::Hello {
+                version,
+                challenge,
+                bound,
+                identity,
+                signature,
+            } => {
+                w.u8(1)
+                    .u8(*version)
+                    .raw(challenge)
+                    .u8(u8::from(*bound))
+                    .raw(identity.as_bytes())
+                    .raw(signature.as_bytes());
             }
-            RelayFrame::Auth { key, proof } => {
-                w.u8(2).raw(&key.0).raw(proof);
+            RelayFrame::Auth { public, signature } => {
+                w.u8(2).raw(public.as_bytes()).raw(signature.as_bytes());
             }
             RelayFrame::AuthOk => {
                 w.u8(3);
             }
-            RelayFrame::Register(a) => {
-                w.u8(4).raw(&a.0);
+            RelayFrame::Register {
+                address,
+                public,
+                signature,
+            } => {
+                w.u8(4)
+                    .raw(&address.0)
+                    .raw(public.as_bytes())
+                    .raw(signature.as_bytes());
             }
             RelayFrame::Unregister(a) => {
                 w.u8(5).raw(&a.0);
@@ -277,11 +616,30 @@ impl RelayFrame {
             RelayFrame::Error(e) => {
                 w.u8(10).u8(*e as u8);
             }
+            RelayFrame::ClientHello { version, nonce } => {
+                w.u8(11).u8(*version).raw(nonce);
+            }
+            RelayFrame::Redeem {
+                code,
+                public,
+                signature,
+            } => {
+                w.u8(12)
+                    .str(code)
+                    .raw(public.as_bytes())
+                    .raw(signature.as_bytes());
+            }
+            RelayFrame::Registered(a) => {
+                w.u8(13).raw(&a.0);
+            }
+            RelayFrame::Unreachable(a) => {
+                w.u8(14).raw(&a.0);
+            }
         }
         w.finish()
     }
 
-    /// Decodes one frame (without the stream length prefix); never panics.
+    /// Decodes a frame; strict: wrong lengths, unknown tags and trailing bytes are refused.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_RELAY_FRAME_LEN {
             return Err(Error::TooLarge);
@@ -289,17 +647,34 @@ impl RelayFrame {
         let mut r = Reader::new(bytes);
         let addr =
             |r: &mut Reader<'_>| -> Result<RelayAddress> { Ok(RelayAddress(r.array("address")?)) };
+        let public = |r: &mut Reader<'_>| -> Result<VerifyingKey> {
+            VerifyingKey::from_bytes(r.raw(HYBRID_PUBLIC_LEN, "public key")?)
+        };
+        let signature = |r: &mut Reader<'_>| -> Result<Signature> {
+            Signature::from_bytes(r.raw(HYBRID_SIG_LEN, "signature")?)
+        };
         let f = match r.u8("relay frame tag")? {
             1 => RelayFrame::Hello {
                 version: r.u8("version")?,
                 challenge: r.array("challenge")?,
+                bound: match r.u8("bound")? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Error::Malformed("bound")),
+                },
+                identity: public(&mut r)?,
+                signature: signature(&mut r)?,
             },
             2 => RelayFrame::Auth {
-                key: AccessKeyId(r.array("key id")?),
-                proof: r.array("proof")?,
+                public: public(&mut r)?,
+                signature: signature(&mut r)?,
             },
             3 => RelayFrame::AuthOk,
-            4 => RelayFrame::Register(addr(&mut r)?),
+            4 => RelayFrame::Register {
+                address: addr(&mut r)?,
+                public: public(&mut r)?,
+                signature: signature(&mut r)?,
+            },
             5 => RelayFrame::Unregister(addr(&mut r)?),
             6 => RelayFrame::Send {
                 from: addr(&mut r)?,
@@ -316,6 +691,17 @@ impl RelayFrame {
             10 => RelayFrame::Error(
                 RelayError::from_u8(r.u8("error")?).ok_or(Error::Malformed("relay error"))?,
             ),
+            11 => RelayFrame::ClientHello {
+                version: r.u8("version")?,
+                nonce: r.array("nonce")?,
+            },
+            12 => RelayFrame::Redeem {
+                code: r.str(MAX_INVITE_LEN, "invitation")?.to_string(),
+                public: public(&mut r)?,
+                signature: signature(&mut r)?,
+            },
+            13 => RelayFrame::Registered(addr(&mut r)?),
+            14 => RelayFrame::Unreachable(addr(&mut r)?),
             _ => return Err(Error::Malformed("relay frame tag")),
         };
         r.finish("relay frame")?;
@@ -380,19 +766,22 @@ mod tests {
 
     #[test]
     fn frames_round_trip_through_a_stream() {
-        let a = RelayAddress::random().unwrap();
+        let key = AccessKey::generate().unwrap();
+        let (hello, _) = relay_hello(&SigningKey::generate().unwrap(), &[1; 32], b"tls").unwrap();
+        let a_key = AddressKey::generate().unwrap();
+        let a = a_key.address();
         let b = RelayAddress::random().unwrap();
         let frames = vec![
-            RelayFrame::Hello {
+            RelayFrame::ClientHello {
                 version: 1,
-                challenge: [3; 32],
+                nonce: [4; 32],
             },
-            RelayFrame::Auth {
-                key: AccessKeyId([1; 8]),
-                proof: [2; 32],
-            },
+            hello,
+            key.auth(&[1; 32], &[2; 32], b"", None).unwrap(),
+            key.auth(&[1; 32], &[2; 32], b"", Some("abcd-efgh"))
+                .unwrap(),
             RelayFrame::AuthOk,
-            RelayFrame::Register(a),
+            a_key.register(&[1; 32], &[2; 32], b"tls").unwrap(),
             RelayFrame::Unregister(a),
             RelayFrame::Send {
                 from: a,
@@ -407,6 +796,8 @@ mod tests {
             RelayFrame::Ping(5),
             RelayFrame::Pong(5),
             RelayFrame::Error(RelayError::Throttled),
+            RelayFrame::Registered(a),
+            RelayFrame::Unreachable(b),
         ];
         let mut stream = Vec::new();
         for f in &frames {
@@ -436,16 +827,118 @@ mod tests {
         let code = k.to_code();
         let back = AccessKey::from_code(&code.to_lowercase()).unwrap();
         assert_eq!(back.id(), k.id());
+        assert_eq!(back.verifier(), k.verifier());
         assert!(AccessKey::from_code("PRK2-AAAA").is_none());
-        let p = k.proof(&[1; 32], b"binding");
-        assert!(k.verify_proof(&[1; 32], b"binding", &p));
-        assert!(!k.verify_proof(&[2; 32], b"binding", &p));
-        assert!(!k.verify_proof(&[1; 32], b"other", &p));
-        assert!(!AccessKey::generate()
-            .unwrap()
-            .verify_proof(&[1; 32], b"binding", &p));
+        let (nonce, challenge) = ([1; 32], [2; 32]);
+        let auth = k.auth(&nonce, &challenge, b"binding", None).unwrap();
+        assert_eq!(
+            verify_access(&auth, &nonce, &challenge, b"binding").unwrap(),
+            k.verifier()
+        );
+        // Another connection (challenge, nonce or channel binding) does not accept the proof.
+        assert!(verify_access(&auth, &nonce, &[3; 32], b"binding").is_err());
+        assert!(verify_access(&auth, &[9; 32], &challenge, b"binding").is_err());
+        assert!(verify_access(&auth, &nonce, &challenge, b"other").is_err());
+        // The proof never contains the secret.
+        let encoded = auth.encode();
+        assert!(!encoded.windows(32).any(|w| w == k.as_bytes()));
+        // A redeem signs the code too.
+        let redeem = k.auth(&nonce, &challenge, b"", Some("code-a")).unwrap();
+        let RelayFrame::Redeem {
+            public, signature, ..
+        } = redeem.clone()
+        else {
+            panic!()
+        };
+        let forged = RelayFrame::Redeem {
+            code: "code-b".into(),
+            public,
+            signature,
+        };
+        assert!(verify_access(&redeem, &nonce, &challenge, b"").is_ok());
+        assert!(verify_access(&forged, &nonce, &challenge, b"").is_err());
         let addr = RelayAddress::random().unwrap();
         assert_eq!(RelayAddress::parse(&addr.to_string()), Some(addr));
         assert_ne!(RelayAddress::random().unwrap(), addr);
+    }
+
+    #[test]
+    fn the_relay_hello_proves_the_pinned_identity_on_this_connection() {
+        let relay = SigningKey::generate().unwrap();
+        let pinned = relay.verifying_key();
+        let nonce = [7; 32];
+        let (hello, challenge) = relay_hello(&relay, &nonce, b"exporter").unwrap();
+        assert_eq!(
+            verify_hello(&hello, &pinned, &nonce, b"exporter").unwrap(),
+            challenge
+        );
+        // Another nonce (a replayed hello), another channel (a man in the middle), a missing
+        // or unexpected binding, another relay: refused.
+        assert!(verify_hello(&hello, &pinned, &[8; 32], b"exporter").is_err());
+        assert!(verify_hello(&hello, &pinned, &nonce, b"other").is_err());
+        assert!(verify_hello(&hello, &pinned, &nonce, b"").is_err());
+        let other = SigningKey::generate().unwrap().verifying_key();
+        assert!(verify_hello(&hello, &other, &nonce, b"exporter").is_err());
+        let (unbound, _) = relay_hello(&relay, &nonce, b"").unwrap();
+        assert!(verify_hello(&unbound, &pinned, &nonce, b"").is_ok());
+        assert!(verify_hello(&unbound, &pinned, &nonce, b"exporter").is_err());
+    }
+
+    #[test]
+    fn an_address_is_registered_only_with_its_key() {
+        let k = AddressKey::generate().unwrap();
+        let back = AddressKey::from_code(&k.to_code().to_lowercase()).unwrap();
+        assert_eq!(back, k);
+        assert_eq!(back.address(), k.address());
+        assert_eq!(address_of(&k.public()), k.address());
+        assert!(AddressKey::from_code(k.to_code().replace("PRA1", "PRK1").as_str()).is_none());
+        assert_ne!(AddressKey::generate().unwrap().address(), k.address());
+
+        let (nonce, challenge) = ([1; 32], [2; 32]);
+        let reg = k.register(&nonce, &challenge, b"binding").unwrap();
+        assert_eq!(
+            verify_register(&reg, &nonce, &challenge, b"binding").unwrap(),
+            k.address()
+        );
+        // Another connection does not accept the registration (no replay).
+        assert!(verify_register(&reg, &nonce, &[3; 32], b"binding").is_err());
+        assert!(verify_register(&reg, &[9; 32], &challenge, b"binding").is_err());
+        assert!(verify_register(&reg, &nonce, &challenge, b"other").is_err());
+        // The secret is not in the frame.
+        assert!(!reg.encode().windows(32).any(|w| w == k.as_bytes()));
+
+        // A hijack: another key's valid signature for someone else's address.
+        let thief = AddressKey::generate().unwrap();
+        let RelayFrame::Register {
+            public, signature, ..
+        } = thief.register(&nonce, &challenge, b"binding").unwrap()
+        else {
+            panic!()
+        };
+        let claim = RelayFrame::Register {
+            address: k.address(),
+            public,
+            signature,
+        };
+        assert!(verify_register(&claim, &nonce, &challenge, b"binding").is_err());
+        // The owner's public key with the thief's signature.
+        let RelayFrame::Register {
+            signature: thief_sig,
+            ..
+        } = thief.register(&nonce, &challenge, b"binding").unwrap()
+        else {
+            panic!()
+        };
+        let forged = RelayFrame::Register {
+            address: k.address(),
+            public: k.public(),
+            signature: thief_sig,
+        };
+        assert!(verify_register(&forged, &nonce, &challenge, b"binding").is_err());
+        // An access proof is no registration (other context and message).
+        let access = AccessKey::from_bytes(k.as_bytes())
+            .auth(&nonce, &challenge, b"binding", None)
+            .unwrap();
+        assert!(verify_register(&access, &nonce, &challenge, b"binding").is_err());
     }
 }

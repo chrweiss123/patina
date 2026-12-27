@@ -1,9 +1,241 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! patina-relay: forwards end-to-end encrypted frames between paired Patina devices.
-//!
-//! This is the stub of the workspace set-up; the relay itself is built on top of the
-//! `patina-link` crate (framing, relay envelopes).
+//! The `patina-relay` program: run the relay, and manage its identity, invitations and access
+//! keys. See `docs/relay.md`.
 
-fn main() {
-    println!("patina-relay {}", env!("CARGO_PKG_VERSION"));
+use patina_relay::config::{Config, Mode};
+use patina_relay::identity::{Identity, IDENTITY_FILE};
+use patina_relay::server::{self, Relay};
+use patina_relay::store::Store;
+use patina_relay::{codes, log};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+const USAGE: &str = "\
+usage: patina-relay [--config FILE] [COMMAND]
+
+commands:
+  serve                     run the relay (the default)
+  init                      create the state folder and the identity key
+  fingerprint               print the identity fingerprint clients pin
+  invite [--name NAME] [--valid DURATION] [--uses N]
+                            create an invitation code (default: 24h, one use)
+  key new ID                create an access key for the config file
+  keys                      list access keys
+  revoke ID                 revoke a redeemed access key (ends its connections)
+
+The config file defaults to /etc/patina-relay/relay.toml or $PATINA_RELAY_CONFIG.
+Durations: 90s, 30m, 24h, 7d.";
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1).collect()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("patina-relay: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(mut args: Vec<String>) -> Result<(), String> {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--version") {
+        println!("patina-relay {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let mut config_path = std::env::var_os("PATINA_RELAY_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/patina-relay/relay.toml"));
+    if let Some(i) = args.iter().position(|a| a == "--config") {
+        if i + 1 >= args.len() {
+            return Err("--config needs a file".into());
+        }
+        config_path = PathBuf::from(args.remove(i + 1));
+        args.remove(i);
+    }
+    let config = Config::load(&config_path)?;
+    let command = if args.is_empty() {
+        "serve".to_string()
+    } else {
+        args.remove(0)
+    };
+    match (command.as_str(), args.as_slice()) {
+        ("serve", []) => serve(config),
+        ("init", []) => init(&config),
+        ("fingerprint", []) => {
+            println!("{}", load_identity(&config.state_dir)?.fingerprint());
+            Ok(())
+        }
+        ("invite", rest) => invite(&config, rest),
+        ("key", [new, id]) if new == "new" => new_key(id),
+        ("keys", []) => list_keys(&config),
+        ("revoke", [id]) => {
+            if Store::open(&config.state_dir)?.revoke(id)? {
+                println!("revoked {id}; its connections end within seconds");
+                Ok(())
+            } else if config.access_keys.iter().any(|k| &k.id == id) {
+                Err(format!(
+                    "{id} is listed in the config file: remove it there and restart"
+                ))
+            } else {
+                Err(format!("no access key {id}"))
+            }
+        }
+        _ => Err(format!("unknown command\n{USAGE}")),
+    }
+}
+
+fn load_identity(dir: &Path) -> Result<Identity, String> {
+    let path = dir.join(IDENTITY_FILE);
+    let bytes = zeroize::Zeroizing::new(
+        std::fs::read(&path)
+            .map_err(|e| format!("{}: {e} (run `patina-relay init` first)", path.display()))?,
+    );
+    Identity::from_file(&bytes)
+}
+
+fn init(config: &Config) -> Result<(), String> {
+    let store = Store::open(&config.state_dir)?;
+    let path = store.dir().join(IDENTITY_FILE);
+    if path.exists() {
+        println!(
+            "identity exists: {}",
+            load_identity(store.dir())?.fingerprint()
+        );
+        return Ok(());
+    }
+    let identity = Identity::generate()?;
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.write_all(&identity.to_file())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("identity created: {}", identity.fingerprint());
+    Ok(())
+}
+
+fn parse_duration(text: &str) -> Option<u64> {
+    let (number, unit) = text.split_at(text.find(|c: char| !c.is_ascii_digit())?);
+    let n: u64 = number.parse().ok()?;
+    let factor = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    n.checked_mul(factor).filter(|&s| s > 0)
+}
+
+fn invite(config: &Config, mut rest: &[String]) -> Result<(), String> {
+    let (mut name, mut valid, mut uses) = ("device".to_string(), 86_400, 1u32);
+    while let [flag, value, tail @ ..] = rest {
+        match flag.as_str() {
+            "--name" => name = value.clone(),
+            "--valid" => valid = parse_duration(value).ok_or("bad --valid")?,
+            "--uses" => uses = value.parse().map_err(|_| "bad --uses")?,
+            _ => return Err(format!("unknown option {flag}")),
+        }
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return Err(format!("unknown option {}", rest[0]));
+    }
+    let identity = load_identity(&config.state_dir)?;
+    let code = Store::open(&config.state_dir)?.invite(&name, valid, uses)?;
+    let mode = match config.listen.mode {
+        Mode::Tls => "tls",
+        Mode::Wss => "wss",
+        Mode::Ws => "proxy",
+    };
+    println!("invitation code: {}", code.as_str());
+    println!("relay fingerprint: {}", identity.fingerprint());
+    println!(
+        "valid for {} uses until {}",
+        uses,
+        log::utc(patina_relay::store::now() + valid)
+    );
+    if let Some(public) = &config.public_address {
+        println!(
+            "for Patina: patina-relay://{public}?mode={mode}&fp={}&code={}",
+            identity.fingerprint().replace(':', ""),
+            code.as_str()
+        );
+    }
+    Ok(())
+}
+
+fn new_key(id: &str) -> Result<(), String> {
+    if !codes::valid_id(id) {
+        return Err("ids: 1 to 32 letters, digits, '-', '_' or '.'".into());
+    }
+    let key = patina_link::AccessKey::generate().map_err(|e| format!("random: {e:?}"))?;
+    println!(
+        "access key for the device (shown once, not stored here): {}",
+        key.to_code().as_str()
+    );
+    println!(
+        "add to the config file (not a secret):\n\n[[access_keys]]\nid = \"{id}\"\nverifier = \"{}\"",
+        codes::hex(&key.verifier())
+    );
+    Ok(())
+}
+
+fn list_keys(config: &Config) -> Result<(), String> {
+    for key in &config.access_keys {
+        println!("{}\tconfig", key.id);
+    }
+    let data = Store::open(&config.state_dir)?.read()?;
+    for key in data.keys {
+        println!("{}\tinvitation, since {}", key.id, log::utc(key.created));
+    }
+    println!("{} open invitation(s)", data.invites.len());
+    Ok(())
+}
+
+fn serve(config: Config) -> Result<(), String> {
+    let identity = load_identity(&config.state_dir)?;
+    let store = Store::open(&config.state_dir)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("runtime: {e}"))?;
+    runtime.block_on(async move {
+        let listener = server::bind(&config.listen)
+            .map_err(|e| format!("cannot listen on {}: {e}", config.listen.address))?;
+        let relay = Arc::new(Relay::new(config, identity, store, log::stderr())?);
+        let shutdown = async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("SIGTERM handler");
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        };
+        relay.serve(listener, shutdown).await;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn durations() {
+        assert_eq!(super::parse_duration("90s"), Some(90));
+        assert_eq!(super::parse_duration("24h"), Some(86_400));
+        assert_eq!(super::parse_duration("7d"), Some(604_800));
+        assert_eq!(super::parse_duration("0h"), None);
+        assert_eq!(super::parse_duration("5"), None);
+        assert_eq!(super::parse_duration("h"), None);
+    }
 }

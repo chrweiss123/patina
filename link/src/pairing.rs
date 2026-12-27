@@ -41,7 +41,7 @@ use crate::primitives::{
     hkdf_expand, hkdf_extract, hkdf_key, open, random_array, seal, sha3_256, sha512_parts, Key,
     HASH_LEN, TAG_LEN,
 };
-use crate::relay::RelayAddress;
+use crate::relay::{AddressKey, RelayAddress};
 use crate::sign::{Signature, HYBRID_SIG_LEN};
 use crate::suite::{negotiate, Suite, PROTOCOL_VERSION, SUPPORTED_SUITES};
 use crate::wire::{Reader, Writer};
@@ -61,6 +61,8 @@ const MAX_SUITES: usize = 16;
 pub struct PairingInvite {
     /// The responder's temporary address for this pairing.
     pub rendezvous: RelayAddress,
+    /// The key that owns [`PairingInvite::rendezvous`] (see [`PairingInvite::rendezvous_key`]).
+    rendezvous_key: Option<AddressKey>,
     secret: Zeroizing<Vec<u8>>,
     short: Option<u64>,
     /// The responder's fingerprint (QR invites only).
@@ -75,13 +77,12 @@ impl fmt::Debug for PairingInvite {
     }
 }
 
-fn short_rendezvous(id: u64) -> RelayAddress {
-    let mut input = b"patina-link pairing rendezvous".to_vec();
+/// The rendezvous key of a typed invite: derived from the 20-bit rendezvous id alone (never
+/// from the secret), so both sides know it and the address reveals nothing about the secret.
+fn short_rendezvous(id: u64) -> AddressKey {
+    let mut input = b"patina-link pairing rendezvous key v1".to_vec();
     input.extend_from_slice(&id.to_be_bytes());
-    let h = sha3_256(&input);
-    let mut a = [0u8; 16];
-    a.copy_from_slice(&h[..16]);
-    RelayAddress(a)
+    AddressKey::from_bytes(&sha3_256(&input))
 }
 
 impl PairingInvite {
@@ -96,8 +97,10 @@ impl PairingInvite {
     fn from_short_bits(bits: u64) -> Self {
         let id = bits >> SHORT_SECRET_BITS;
         let secret = bits & ((1 << SHORT_SECRET_BITS) - 1);
+        let key = short_rendezvous(id);
         Self {
-            rendezvous: short_rendezvous(id),
+            rendezvous: key.address(),
+            rendezvous_key: Some(key),
             secret: Zeroizing::new(secret.to_be_bytes()[3..].to_vec()),
             short: Some(bits),
             responder: None,
@@ -114,13 +117,23 @@ impl PairingInvite {
         {
             return Err(Error::TooLarge);
         }
+        let key = AddressKey::generate()?;
         Ok(Self {
-            rendezvous: RelayAddress::random()?,
+            rendezvous: key.address(),
+            rendezvous_key: Some(key),
             secret: Zeroizing::new(random_array::<QR_SECRET_LEN>()?.to_vec()),
             short: None,
             responder: Some(responder),
             relay_hint,
         })
+    }
+
+    /// The key the responder registers [`PairingInvite::rendezvous`] with at a relay (see
+    /// [`AddressKey::register`]). A typed invite derives it from its rendezvous id, so both
+    /// sides have it; a QR invite has a random one that only the device that made the invite
+    /// knows (`None` after parsing a QR code).
+    pub fn rendezvous_key(&self) -> Option<&AddressKey> {
+        self.rendezvous_key.as_ref()
     }
 
     /// The typed form (`None` for QR invites).
@@ -177,6 +190,7 @@ impl PairingInvite {
             r.finish("pairing code")?;
             return Ok(Self {
                 rendezvous,
+                rendezvous_key: None,
                 secret,
                 short: None,
                 responder,

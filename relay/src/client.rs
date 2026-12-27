@@ -1,0 +1,600 @@
+//! A blocking client of the relay, for Patina and the tests. It runs the outer layer only: TLS
+//! (or WebSocket behind a reverse proxy), the check of the pinned relay identity, the access
+//! key, addresses and frames. What travels in `send` payloads is the caller's business (sealed
+//! link frames).
+//!
+//! The order matters: the access key leaves the device only after the relay proved its pinned
+//! identity, and in the modes where the relay terminates TLS that proof is bound to this TLS
+//! connection, so nobody in between can collect access keys.
+
+use crate::identity;
+use crate::tls;
+use patina_link::relay::{
+    self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, RELAY_PROTOCOL_VERSION,
+};
+use patina_link::{AccessKey, AddressKey};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
+use std::io::{self, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+use tungstenite::protocol::WebSocketConfig;
+use tungstenite::{Message, WebSocket};
+
+/// How the relay is reached.
+#[derive(Debug, Clone)]
+pub enum Mode {
+    /// TLS terminated by the relay, length-prefixed frames.
+    Tls,
+    /// TLS terminated by the relay, WebSocket inside; `path` of the WebSocket URL.
+    Wss { path: String },
+    /// A reverse proxy with a public certificate in front (checked against `roots`), WebSocket
+    /// inside. The relay hello cannot be bound to that TLS connection; it is still signed.
+    Proxy {
+        path: String,
+        roots: Arc<rustls::RootCertStore>,
+    },
+    /// Plain WebSocket without TLS: only for a relay on the same machine (tests).
+    PlainWs { path: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub host: String,
+    pub port: u16,
+    pub mode: Mode,
+    /// The fingerprint the relay must show (`identity::fingerprint`), from the invitation.
+    pub fingerprint: String,
+    /// Offer only hybrid post-quantum key exchanges in TLS.
+    pub pq_only: bool,
+    pub timeout: Duration,
+}
+
+/// What the client learnt about the connection, for the status display.
+#[derive(Debug, Clone)]
+pub struct Info {
+    /// The negotiated TLS key exchange group (`None` for plain WebSocket).
+    pub group: Option<String>,
+    /// Whether that group is a hybrid post-quantum one.
+    pub pq: bool,
+    /// Whether the relay's identity proof is bound to this TLS connection.
+    pub bound: bool,
+    pub fingerprint: String,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Io(io::Error),
+    Tls(String),
+    /// The relay showed another identity than the pinned one, or its proof failed.
+    Identity,
+    /// The relay refused (unknown key, limit, taken address, version).
+    Refused(RelayError),
+    /// The relay sent something that is not protocol version 1.
+    Protocol,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Tls(e) => write!(f, "TLS: {e}"),
+            Error::Identity => write!(f, "the relay's identity does not match the pinned one"),
+            Error::Refused(r) => write!(f, "the relay refused: {r:?}"),
+            Error::Protocol => write!(f, "the relay broke the protocol"),
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+/// Accepts the relay's throwaway certificate but checks that the TLS handshake was signed with
+/// its key; who the relay is, the exporter-bound identity proof decides.
+#[derive(Debug)]
+struct ThrowawayCert(Arc<rustls::crypto::CryptoProvider>);
+
+impl ServerCertVerifier for ThrowawayCert {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("TLS 1.2 is not offered".into()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// The client TLS config: TLS 1.3, 256-bit suites, the hybrid groups first (only them with
+/// `pq_only`).
+pub fn client_config(mode: &Mode, pq_only: bool) -> Result<Arc<ClientConfig>, Error> {
+    let tls_err = |e: rustls::Error| Error::Tls(e.to_string());
+    let provider = Arc::new(tls::provider(tls::groups(pq_only)));
+    let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(tls_err)?;
+    let config = match mode {
+        Mode::Proxy { roots, .. } => builder.with_root_certificates(Arc::clone(roots)),
+        _ => builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(ThrowawayCert(provider))),
+    }
+    .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+enum Stream {
+    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+    Plain(TcpStream),
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Stream::Tls(s) => s.read(buf),
+            Stream::Plain(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Stream::Tls(s) => s.write(buf),
+            Stream::Plain(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Stream::Tls(s) => s.flush(),
+            Stream::Plain(s) => s.flush(),
+        }
+    }
+}
+
+enum Frames {
+    /// The decoder keeps a partly received frame across read timeouts.
+    Prefixed(Stream, StreamDecoder),
+    Ws(Box<WebSocket<Stream>>),
+}
+
+pub struct Client {
+    frames: Frames,
+    tcp: TcpStream,
+    pub info: Info,
+    nonce: [u8; 32],
+    challenge: [u8; 32],
+    binding: Vec<u8>,
+}
+
+fn ws_err(e: tungstenite::Error) -> Error {
+    match e {
+        tungstenite::Error::Io(e) => Error::Io(e),
+        other => Error::Io(io::Error::other(other.to_string())),
+    }
+}
+
+impl Client {
+    /// Connects and checks the relay's identity; the access key is not sent yet.
+    pub fn connect(options: &Options) -> Result<Self, Error> {
+        Self::open(options, true)
+    }
+
+    /// First contact with a relay added by hand: connects like [`Client::connect`] but does not
+    /// compare the fingerprint with `options.fingerprint`. The hello signature is still checked
+    /// against the key the relay shows (and the TLS channel binding). Sends nothing else and
+    /// closes; the caller shows `info.fingerprint` to the user to confirm before pinning it.
+    /// (A relay registered from a `patina-relay://` invitation needs no probe: the invitation
+    /// carries the fingerprint.)
+    pub fn probe(options: &Options) -> Result<Info, Error> {
+        let client = Self::open(options, false)?;
+        let info = client.info.clone();
+        client.close();
+        Ok(info)
+    }
+
+    fn open(options: &Options, check_pin: bool) -> Result<Self, Error> {
+        let mut last = io::Error::new(io::ErrorKind::NotFound, "no address");
+        let mut tcp = None;
+        for addr in (options.host.as_str(), options.port).to_socket_addrs()? {
+            match TcpStream::connect_timeout(&addr, options.timeout) {
+                Ok(stream) => {
+                    tcp = Some(stream);
+                    break;
+                }
+                Err(e) => last = e,
+            }
+        }
+        let tcp = tcp.ok_or(last)?;
+        tcp.set_read_timeout(Some(options.timeout))?;
+        tcp.set_write_timeout(Some(options.timeout))?;
+        tcp.set_nodelay(true)?;
+        let control = tcp.try_clone()?;
+        let (stream, exporter, group) = match &options.mode {
+            Mode::PlainWs { .. } => (Stream::Plain(tcp), None, None),
+            mode => {
+                let name = ServerName::try_from(options.host.clone())
+                    .map_err(|e| Error::Tls(e.to_string()))?;
+                let mut conn = ClientConnection::new(client_config(mode, options.pq_only)?, name)
+                    .map_err(|e| Error::Tls(e.to_string()))?;
+                let mut tcp = tcp;
+                while conn.is_handshaking() {
+                    conn.complete_io(&mut tcp)
+                        .map_err(|e| Error::Tls(e.to_string()))?;
+                }
+                let group = conn.negotiated_key_exchange_group().map(|g| g.name());
+                let exporter = match mode {
+                    Mode::Proxy { .. } => None,
+                    _ => Some(
+                        conn.export_keying_material(
+                            [0u8; tls::EXPORTER_LEN],
+                            tls::EXPORTER_LABEL,
+                            None,
+                        )
+                        .map_err(|e| Error::Tls(e.to_string()))?,
+                    ),
+                };
+                (
+                    Stream::Tls(Box::new(StreamOwned::new(conn, tcp))),
+                    exporter,
+                    group,
+                )
+            }
+        };
+        let frames = match &options.mode {
+            Mode::Tls => Frames::Prefixed(stream, StreamDecoder::new()),
+            Mode::Wss { path } | Mode::Proxy { path, .. } | Mode::PlainWs { path } => {
+                let scheme = if matches!(options.mode, Mode::PlainWs { .. }) {
+                    "ws"
+                } else {
+                    "wss"
+                };
+                let url = format!("{scheme}://{}:{}{path}", options.host, options.port);
+                let mut config = WebSocketConfig::default();
+                config.max_message_size = Some(16 << 20);
+                let (ws, _) = tungstenite::client::client_with_config(url, stream, Some(config))
+                    .map_err(|e| Error::Io(io::Error::other(e.to_string())))?;
+                Frames::Ws(Box::new(ws))
+            }
+        };
+        let nonce = *crate::codes::random::<32>();
+        let mut client = Client {
+            frames,
+            tcp: control,
+            info: Info {
+                pq: group.is_some_and(tls::is_pq),
+                group: group.map(tls::group_name),
+                bound: exporter.is_some(),
+                fingerprint: String::new(),
+            },
+            nonce,
+            challenge: [0; 32],
+            binding: exporter.map(|e| e.to_vec()).unwrap_or_default(),
+        };
+        client.send_frame(&RelayFrame::ClientHello {
+            version: RELAY_PROTOCOL_VERSION,
+            nonce,
+        })?;
+        let hello = client.recv()?;
+        let RelayFrame::Hello { identity, .. } = &hello else {
+            return Err(Error::Protocol);
+        };
+        let fingerprint = identity::fingerprint(identity);
+        // A fingerprint is public; compared in constant time anyway, it costs nothing.
+        let pinned =
+            subtle::ConstantTimeEq::ct_eq(fingerprint.as_bytes(), options.fingerprint.as_bytes());
+        if check_pin && !bool::from(pinned) {
+            return Err(Error::Identity);
+        }
+        client.challenge = link::verify_hello(&hello, identity, &nonce, &client.binding)
+            .map_err(|_| Error::Identity)?;
+        client.info.fingerprint = fingerprint;
+        Ok(client)
+    }
+
+    /// Sends any relay frame (the methods below cover the usual ones).
+    pub fn send_frame(&mut self, frame: &RelayFrame) -> Result<(), Error> {
+        let frame = frame.encode();
+        match &mut self.frames {
+            Frames::Prefixed(s, _) => {
+                let len = u32::try_from(frame.len()).map_err(|_| Error::Protocol)?;
+                s.write_all(&len.to_be_bytes())?;
+                s.write_all(&frame)?;
+                s.flush()?;
+                Ok(())
+            }
+            Frames::Ws(ws) => ws.send(Message::Binary(frame.into())).map_err(ws_err),
+        }
+    }
+
+    /// The next frame from the relay (`Deliver`, `Unreachable`, `Pong`, ...); a refusal is an
+    /// error. Waits up to the read timeout.
+    ///
+    /// Resumable: when the read timeout strikes in the middle of a frame, the error is
+    /// `Io(WouldBlock or TimedOut)` and the bytes received so far are kept for the next call.
+    pub fn recv(&mut self) -> Result<RelayFrame, Error> {
+        let frame = match &mut self.frames {
+            Frames::Prefixed(s, decoder) => loop {
+                match decoder.next_frame() {
+                    Ok(Some(frame)) => break Decoded::Frame(frame),
+                    Ok(None) => {}
+                    Err(_) => return Err(Error::Protocol),
+                }
+                let mut buf = [0u8; 16 * 1024];
+                match s.read(&mut buf) {
+                    Ok(0) => return Err(Error::Io(io::ErrorKind::UnexpectedEof.into())),
+                    Ok(n) => decoder.push(&buf[..n]),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(Error::Io(e)),
+                }
+            },
+            Frames::Ws(ws) => loop {
+                match ws.read().map_err(ws_err)? {
+                    Message::Binary(data) => break Decoded::Bytes(data.to_vec()),
+                    Message::Close(_) => {
+                        return Err(Error::Io(io::ErrorKind::ConnectionAborted.into()))
+                    }
+                    _ => continue,
+                }
+            },
+        };
+        let frame = match frame {
+            Decoded::Frame(f) => f,
+            Decoded::Bytes(b) => RelayFrame::decode(&b).map_err(|_| Error::Protocol)?,
+        };
+        match frame {
+            RelayFrame::Error(reason) => Err(Error::Refused(reason)),
+            frame => Ok(frame),
+        }
+    }
+
+    fn expect_auth_ok(&mut self) -> Result<(), Error> {
+        match self.recv()? {
+            RelayFrame::AuthOk => Ok(()),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    /// Uses the relay with an access key: signs this connection's transcript.
+    pub fn auth(&mut self, key: &AccessKey) -> Result<(), Error> {
+        let frame = key
+            .auth(&self.nonce, &self.challenge, &self.binding, None)
+            .map_err(|_| Error::Protocol)?;
+        self.send_frame(&frame)?;
+        self.expect_auth_ok()
+    }
+
+    /// Redeems an invitation code with a new access key made here (it never leaves the device;
+    /// keep it in the keyring). The connection is usable right away.
+    pub fn redeem(&mut self, code: &str) -> Result<AccessKey, Error> {
+        let key = AccessKey::generate().map_err(|_| Error::Protocol)?;
+        let frame = key
+            .auth(
+                &self.nonce,
+                &self.challenge,
+                &self.binding,
+                Some(code.trim()),
+            )
+            .map_err(|_| Error::Protocol)?;
+        self.send_frame(&frame)?;
+        self.expect_auth_ok()?;
+        Ok(key)
+    }
+
+    /// Registers the address of `key` (one [`AddressKey`] per relay, kept in the keyring) on
+    /// this connection: signs this connection's transcript and the address. Returns the address.
+    pub fn register(&mut self, key: &AddressKey) -> Result<RelayAddress, Error> {
+        let frame = key
+            .register(&self.nonce, &self.challenge, &self.binding)
+            .map_err(|_| Error::Protocol)?;
+        let RelayFrame::Register { address, .. } = frame else {
+            return Err(Error::Protocol);
+        };
+        self.send_frame(&frame)?;
+        match self.recv()? {
+            RelayFrame::Registered(a) if a == address => Ok(address),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    pub fn unregister(&mut self, addr: &RelayAddress) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Unregister(*addr))
+    }
+
+    /// Passes a sealed link frame from one of our addresses to `to`.
+    pub fn send(
+        &mut self,
+        from: &RelayAddress,
+        to: &RelayAddress,
+        payload: &[u8],
+    ) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Send {
+            from: *from,
+            to: *to,
+            payload: payload.to_vec(),
+        })
+    }
+
+    pub fn ping(&mut self, n: u64) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Ping(n))
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.tcp.set_read_timeout(timeout)
+    }
+
+    pub fn close(mut self) {
+        if let Frames::Ws(ws) = &mut self.frames {
+            let _ = ws.close(None);
+            let _ = ws.flush();
+        }
+        let _ = self.tcp.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// A received frame: already decoded (stream) or still bytes (WebSocket).
+enum Decoded {
+    Frame(RelayFrame),
+    Bytes(Vec<u8>),
+}
+
+/// How an invitation says to reach the relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InviteMode {
+    /// [`Mode::Tls`].
+    Tls,
+    /// [`Mode::Wss`] with `path`.
+    Wss,
+    /// [`Mode::Proxy`] with `path` (the caller adds the root certificates).
+    Proxy,
+}
+
+/// What `patina-relay invite` prints for Patina:
+/// `patina-relay://HOST[:PORT][/PATH]?mode=tls|wss|proxy&fp=FINGERPRINT&code=CODE`.
+/// Redeeming it pins the fingerprint it carries, so no trust on first use is needed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub mode: InviteMode,
+    /// In the form of [`identity::fingerprint`].
+    pub fingerprint: String,
+    pub code: String,
+}
+
+impl Invitation {
+    /// Parses an invitation link; `None` when anything is missing or malformed.
+    pub fn parse(text: &str) -> Option<Self> {
+        let rest = text.trim().strip_prefix("patina-relay://")?;
+        let (location, query) = rest.split_once('?')?;
+        let (authority, path) = match location.find('/') {
+            Some(i) => (&location[..i], location[i..].to_string()),
+            None => (location, "/".to_string()),
+        };
+        let (mut mode, mut fingerprint, mut code) = (None, None, None);
+        for pair in query.split('&') {
+            match pair.split_once('=')? {
+                ("mode", "tls") => mode = Some(InviteMode::Tls),
+                ("mode", "wss") => mode = Some(InviteMode::Wss),
+                ("mode", "proxy") => mode = Some(InviteMode::Proxy),
+                ("fp", v) => fingerprint = normalize_fingerprint(v),
+                ("code", v) => code = crate::codes::invite_hash(v).map(|_| v.to_string()),
+                _ => return None,
+            }
+        }
+        let mode = mode?;
+        let default_port = if mode == InviteMode::Proxy { 443 } else { 7443 };
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) if !h.ends_with(':') && !p.contains(']') => (h, p.parse().ok()?),
+            _ => (authority, default_port),
+        };
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let host_ok = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b':');
+        let path_ok = path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/-_.~".contains(&b));
+        let (fingerprint, code) = (fingerprint?, code?);
+        (host_ok && path_ok && port != 0).then(|| Invitation {
+            host: host.to_string(),
+            port,
+            path,
+            mode,
+            fingerprint,
+            code,
+        })
+    }
+}
+
+/// A fingerprint given as 64 hex digits, with or without colons, in the form of
+/// [`identity::fingerprint`].
+pub fn normalize_fingerprint(text: &str) -> Option<String> {
+    let hex: String = text
+        .chars()
+        .filter(|c| *c != ':')
+        .collect::<String>()
+        .to_lowercase();
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| {
+        (0..16)
+            .map(|i| &hex[i * 4..i * 4 + 4])
+            .collect::<Vec<_>>()
+            .join(":")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invitation_links_parse_strictly() {
+        let fp = "ab12".repeat(16);
+        let code = "abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789";
+        let link = format!("patina-relay://relay.example.org:7443?mode=tls&fp={fp}&code={code}");
+        let inv = Invitation::parse(&link).unwrap();
+        assert_eq!(
+            (inv.host.as_str(), inv.port, inv.mode.clone()),
+            ("relay.example.org", 7443, InviteMode::Tls)
+        );
+        assert_eq!(inv.fingerprint, normalize_fingerprint(&fp).unwrap());
+        assert_eq!(inv.code, code);
+        let proxy = Invitation::parse(&format!(
+            "patina-relay://relay.example.org/patina?mode=proxy&fp={fp}&code={code}"
+        ))
+        .unwrap();
+        assert_eq!((proxy.port, proxy.path.as_str()), (443, "/patina"));
+        let v6 = Invitation::parse(&format!(
+            "patina-relay://[fd00::1]:7000?mode=wss&fp={fp}&code={code}"
+        ))
+        .unwrap();
+        assert_eq!((v6.host.as_str(), v6.port), ("fd00::1", 7000));
+        for bad in [
+            format!("https://relay?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://relay?mode=tls&fp=ab12&code={code}"),
+            format!("patina-relay://relay?mode=tls&fp={fp}&code=short"),
+            format!("patina-relay://relay?mode=udp&fp={fp}&code={code}"),
+            format!("patina-relay://re lay?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://relay;rm?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://relay?mode=tls&fp={fp}"),
+        ] {
+            assert_eq!(Invitation::parse(&bad), None, "{bad}");
+        }
+    }
+}
