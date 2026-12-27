@@ -9,7 +9,10 @@
 
 use crate::identity;
 use crate::tls;
-use crate::wire::{self, Addr, Down, Up};
+use patina_link::relay::{
+    self as link, RelayAddress, RelayError, RelayFrame, MAX_RELAY_FRAME_LEN, RELAY_PROTOCOL_VERSION,
+};
+use patina_link::AccessKey;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
@@ -19,7 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
-use zeroize::Zeroizing;
 
 /// How the relay is reached.
 #[derive(Debug, Clone)]
@@ -69,7 +71,7 @@ pub enum Error {
     /// The relay showed another identity than the pinned one, or its proof failed.
     Identity,
     /// The relay refused (unknown key, limit, taken address, version).
-    Refused(wire::Refusal),
+    Refused(RelayError),
     /// The relay sent something that is not protocol version 1.
     Protocol,
 }
@@ -193,9 +195,9 @@ pub struct Client {
     frames: Frames,
     tcp: TcpStream,
     pub info: Info,
-    /// The relay's limits, known after `auth` or `redeem`.
-    pub max_frame: u32,
-    pub max_addresses: u16,
+    nonce: [u8; 32],
+    challenge: [u8; 32],
+    binding: Vec<u8>,
 }
 
 fn ws_err(e: tungstenite::Error) -> Error {
@@ -271,6 +273,7 @@ impl Client {
                 Frames::Ws(Box::new(ws))
             }
         };
+        let nonce = *crate::codes::random::<32>();
         let mut client = Client {
             frames,
             tcp: control,
@@ -280,44 +283,34 @@ impl Client {
                 bound: exporter.is_some(),
                 fingerprint: String::new(),
             },
-            max_frame: 0,
-            max_addresses: 0,
+            nonce,
+            challenge: [0; 32],
+            binding: exporter.map(|e| e.to_vec()).unwrap_or_default(),
         };
-        let nonce = *crate::codes::random::<{ wire::NONCE_LEN }>();
-        client.send_up(&Up::Hello {
-            version: wire::VERSION,
+        client.send_frame(&RelayFrame::ClientHello {
+            version: RELAY_PROTOCOL_VERSION,
             nonce,
         })?;
-        let Down::Hello {
-            version,
-            nonce: relay_nonce,
-            bound,
-            identity: public,
-            signature,
-        } = client.recv_down()?
-        else {
+        let hello = client.recv()?;
+        let RelayFrame::Hello { identity, .. } = &hello else {
             return Err(Error::Protocol);
         };
-        let transcript =
-            wire::hello_transcript(&nonce, &relay_nonce, exporter.as_ref().map(|e| &e[..]));
-        let fingerprint = identity::fingerprint(&public);
-        // Compared in constant time like every secret-dependent check, though a fingerprint is
-        // public: it costs nothing.
+        let fingerprint = identity::fingerprint(identity);
+        // A fingerprint is public; compared in constant time anyway, it costs nothing.
         let pinned =
             subtle::ConstantTimeEq::ct_eq(fingerprint.as_bytes(), options.fingerprint.as_bytes());
-        if version != wire::VERSION
-            || bound != exporter.is_some()
-            || !bool::from(pinned)
-            || !identity::verify(&public, &transcript, &signature)
-        {
+        if !bool::from(pinned) {
             return Err(Error::Identity);
         }
+        client.challenge = link::verify_hello(&hello, identity, &nonce, &client.binding)
+            .map_err(|_| Error::Identity)?;
         client.info.fingerprint = fingerprint;
         Ok(client)
     }
 
-    fn send_up(&mut self, up: &Up) -> Result<(), Error> {
-        let frame = up.encode();
+    /// Sends any relay frame (the methods below cover the usual ones).
+    pub fn send_frame(&mut self, frame: &RelayFrame) -> Result<(), Error> {
+        let frame = frame.encode();
         match &mut self.frames {
             Frames::Prefixed(s) => {
                 let len = u32::try_from(frame.len()).map_err(|_| Error::Protocol)?;
@@ -330,13 +323,15 @@ impl Client {
         }
     }
 
-    fn recv_down(&mut self) -> Result<Down, Error> {
+    /// The next frame from the relay (`Deliver`, `Unreachable`, `Pong`, ...); a refusal is an
+    /// error. Waits up to the read timeout.
+    pub fn recv(&mut self) -> Result<RelayFrame, Error> {
         let frame = match &mut self.frames {
             Frames::Prefixed(s) => {
                 let mut len = [0u8; 4];
                 s.read_exact(&mut len)?;
                 let len = u32::from_be_bytes(len) as usize;
-                if len > 16 << 20 {
+                if len > MAX_RELAY_FRAME_LEN {
                     return Err(Error::Protocol);
                 }
                 let mut frame = vec![0u8; len];
@@ -353,84 +348,74 @@ impl Client {
                 }
             },
         };
-        let down = Down::decode(&frame).ok_or(Error::Protocol)?;
-        if let Down::Refused { reason } = down {
-            return Err(Error::Refused(reason));
+        match RelayFrame::decode(&frame).map_err(|_| Error::Protocol)? {
+            RelayFrame::Error(reason) => Err(Error::Refused(reason)),
+            frame => Ok(frame),
         }
-        Ok(down)
     }
 
-    /// Uses the relay with an access key (the raw 32 bytes of `codes::parse_access_key`).
-    pub fn auth(&mut self, key: &[u8]) -> Result<(), Error> {
-        self.send_up(&Up::Auth {
-            key: Zeroizing::new(key.to_vec()),
-        })?;
-        match self.recv_down()? {
-            Down::AuthOk {
-                max_frame,
-                max_addresses,
-            } => {
-                self.max_frame = max_frame;
-                self.max_addresses = max_addresses;
-                Ok(())
-            }
+    fn expect_auth_ok(&mut self) -> Result<(), Error> {
+        match self.recv()? {
+            RelayFrame::AuthOk => Ok(()),
             _ => Err(Error::Protocol),
         }
     }
 
-    /// Redeems an invitation code; returns the new access key (text, to keep in the keyring)
-    /// and its id. The connection is usable right away.
-    pub fn redeem(&mut self, code: &str) -> Result<(Zeroizing<String>, String), Error> {
-        self.send_up(&Up::Redeem {
-            code: Zeroizing::new(code.to_string()),
-        })?;
-        match self.recv_down()? {
-            Down::Redeemed {
-                key,
-                id,
-                max_frame,
-                max_addresses,
-            } => {
-                self.max_frame = max_frame;
-                self.max_addresses = max_addresses;
-                Ok((key, id))
-            }
+    /// Uses the relay with an access key: signs this connection's transcript.
+    pub fn auth(&mut self, key: &AccessKey) -> Result<(), Error> {
+        let frame = key
+            .auth(&self.nonce, &self.challenge, &self.binding, None)
+            .map_err(|_| Error::Protocol)?;
+        self.send_frame(&frame)?;
+        self.expect_auth_ok()
+    }
+
+    /// Redeems an invitation code with a new access key made here (it never leaves the device;
+    /// keep it in the keyring). The connection is usable right away.
+    pub fn redeem(&mut self, code: &str) -> Result<AccessKey, Error> {
+        let key = AccessKey::generate().map_err(|_| Error::Protocol)?;
+        let frame = key
+            .auth(
+                &self.nonce,
+                &self.challenge,
+                &self.binding,
+                Some(code.trim()),
+            )
+            .map_err(|_| Error::Protocol)?;
+        self.send_frame(&frame)?;
+        self.expect_auth_ok()?;
+        Ok(key)
+    }
+
+    /// Registers `addr` (a fresh `RelayAddress::random()` per relay) on this connection.
+    pub fn register(&mut self, addr: &RelayAddress) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Register(*addr))?;
+        match self.recv()? {
+            RelayFrame::Registered(a) if a == *addr => Ok(()),
             _ => Err(Error::Protocol),
         }
     }
 
-    /// Claims the address of `secret` (pick a fresh random secret per relay and pairing).
-    pub fn register(&mut self, secret: &[u8; 32]) -> Result<Addr, Error> {
-        self.send_up(&Up::Register {
-            secret: Zeroizing::new(*secret),
-        })?;
-        match self.recv_down()? {
-            Down::Registered { addr } if addr == wire::address_of(secret) => Ok(addr),
-            _ => Err(Error::Protocol),
-        }
+    pub fn unregister(&mut self, addr: &RelayAddress) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Unregister(*addr))
     }
 
-    pub fn unregister(&mut self, addr: &Addr) -> Result<(), Error> {
-        self.send_up(&Up::Unregister { addr: *addr })
-    }
-
-    /// Passes a sealed frame from one of our addresses to `to`.
-    pub fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), Error> {
-        self.send_up(&Up::Send {
+    /// Passes a sealed link frame from one of our addresses to `to`.
+    pub fn send(
+        &mut self,
+        from: &RelayAddress,
+        to: &RelayAddress,
+        payload: &[u8],
+    ) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Send {
             from: *from,
             to: *to,
             payload: payload.to_vec(),
         })
     }
 
-    pub fn ping(&mut self, data: [u8; 8]) -> Result<(), Error> {
-        self.send_up(&Up::Ping { data })
-    }
-
-    /// The next message from the relay (`Deliver`, `Unreachable`, `Pong`); a refusal is an
-    /// error. Waits up to the read timeout.
-    pub fn recv(&mut self) -> Result<Down, Error> {
-        self.recv_down()
+    pub fn ping(&mut self, n: u64) -> Result<(), Error> {
+        self.send_frame(&RelayFrame::Ping(n))
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {

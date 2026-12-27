@@ -2,6 +2,7 @@
 //! relay never writes it. Everything the relay writes (invitations, redeemed access keys, the
 //! identity key) lives in the state folder named here (see `store.rs`).
 
+use patina_link::relay::MAX_RELAY_FRAME_LEN;
 use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -53,9 +54,6 @@ pub struct Limits {
     pub max_connections_per_ip: usize,
     #[serde(default = "d_addresses")]
     pub max_addresses_per_connection: usize,
-    /// Largest frame in bytes (payload plus the relay header).
-    #[serde(default = "d_frame")]
-    pub max_frame_bytes: usize,
     /// Bytes per second an access key may send, over all its connections.
     #[serde(default = "d_bandwidth")]
     pub bandwidth_per_key: u64,
@@ -76,13 +74,13 @@ impl Default for Limits {
     }
 }
 
-/// An access key the operator listed by hand (`patina-relay key new <id>` prints the line).
+/// An access key the operator listed by hand (`patina-relay key new <id>` prints the entry).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessKeyEntry {
     pub id: String,
-    /// SHA-384 of the key, hex.
-    pub sha384: String,
+    /// The key's verifier (SHA3-256 of its public half), hex. Not a secret.
+    pub verifier: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -120,11 +118,10 @@ impl Config {
 
     fn validate(&self) -> Result<(), String> {
         let l = &self.limits;
-        if l.max_frame_bytes < 1024 || l.max_frame_bytes > 16 << 20 {
-            return Err("limits.max_frame_bytes must be between 1024 and 16 MiB".into());
-        }
-        if l.bandwidth_per_key < l.max_frame_bytes as u64 {
-            return Err("limits.bandwidth_per_key must be at least max_frame_bytes".into());
+        if l.bandwidth_per_key < MAX_RELAY_FRAME_LEN as u64 {
+            return Err(format!(
+                "limits.bandwidth_per_key must be at least {MAX_RELAY_FRAME_LEN} (one frame)"
+            ));
         }
         if [
             l.max_connections,
@@ -149,8 +146,10 @@ impl Config {
             );
         }
         for key in &self.access_keys {
-            if crate::codes::parse_hash(&key.sha384).is_none() || !crate::codes::valid_id(&key.id) {
-                return Err(format!("access key {:?}: bad id or sha384", key.id));
+            if crate::codes::parse_hex::<32>(&key.verifier).is_none()
+                || !crate::codes::valid_id(&key.id)
+            {
+                return Err(format!("access key {:?}: bad id or verifier", key.id));
             }
         }
         Ok(())
@@ -174,9 +173,6 @@ fn d_per_ip() -> usize {
 }
 fn d_addresses() -> usize {
     64
-}
-fn d_frame() -> usize {
-    64 * 1024
 }
 fn d_bandwidth() -> u64 {
     8 << 20
@@ -204,7 +200,7 @@ mod tests {
             Config::parse("state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n").unwrap();
         assert_eq!(c.listen.mode, Mode::Tls);
         assert!(c.listen.pq_only);
-        assert_eq!(c.limits.max_frame_bytes, 64 * 1024);
+        assert_eq!(c.limits.bandwidth_per_key, 8 << 20);
     }
 
     #[test]
@@ -223,7 +219,7 @@ mod tests {
         let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n";
         assert!(Config::parse(&format!("{base}colour = 1\n")).is_err());
         assert!(Config::parse(&format!(
-            "{base}[[access_keys]]\nid = \"pc\"\nsha384 = \"abc\"\n"
+            "{base}[[access_keys]]\nid = \"pc\"\nverifier = \"abc\"\n"
         ))
         .is_err());
     }

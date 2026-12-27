@@ -18,4 +18,3 @@ pub mod store;
 pub mod tls;
 #[cfg(feature = "server")]
 pub mod transport;
-pub mod wire;

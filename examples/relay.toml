@@ -33,9 +33,7 @@ max_connections = 512
 max_connections_per_key = 16
 max_connections_per_ip = 32
 max_addresses_per_connection = 64
-# Largest frame in bytes.
-max_frame_bytes = 65536
-# Bytes per second per access key, over all its connections.
+# Bytes per second per access key, over all its connections (at least 131136, one frame).
 bandwidth_per_key = 8388608
 handshake_timeout_secs = 10
 idle_timeout_secs = 300
@@ -43,8 +41,10 @@ idle_timeout_secs = 300
 brake_base_secs = 1
 brake_max_secs = 300
 
-# Access keys listed by hand; `patina-relay key new <id>` prints a key and its entry. Keys from
-# invitations (`patina-relay invite`) live in the state folder instead.
+# Access keys listed by hand; `patina-relay key new <id>` prints a key for the device and its
+# entry here. The verifier is a hash of the key's public half, not a secret: this file grants
+# nobody access when it leaks. Keys from invitations (`patina-relay invite`) live in the state
+# folder instead.
 # [[access_keys]]
 # id = "laptop"
-# sha384 = "…"
+# verifier = "…"

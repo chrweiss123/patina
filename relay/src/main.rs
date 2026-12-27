@@ -116,7 +116,7 @@ fn init(config: &Config) -> Result<(), String> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    file.write_all(&identity.to_file()?)
+    file.write_all(&identity.to_file())
         .and_then(|()| file.sync_all())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     println!("identity created: {}", identity.fingerprint());
@@ -178,11 +178,14 @@ fn new_key(id: &str) -> Result<(), String> {
     if !codes::valid_id(id) {
         return Err("ids: 1 to 32 letters, digits, '-', '_' or '.'".into());
     }
-    let (text, hash) = codes::new_access_key();
-    println!("access key for the device (shown once): {}", text.as_str());
+    let key = patina_link::AccessKey::generate().map_err(|e| format!("random: {e:?}"))?;
     println!(
-        "add to the config file:\n\n[[access_keys]]\nid = \"{id}\"\nsha384 = \"{}\"",
-        codes::hex(&hash)
+        "access key for the device (shown once, not stored here): {}",
+        key.to_code().as_str()
+    );
+    println!(
+        "add to the config file (not a secret):\n\n[[access_keys]]\nid = \"{id}\"\nverifier = \"{}\"",
+        codes::hex(&key.verifier())
     );
     Ok(())
 }

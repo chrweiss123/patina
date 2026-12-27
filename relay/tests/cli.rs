@@ -49,7 +49,7 @@ fn init_invite_keys_and_revoke() {
 
     let (ok, text) = run(&config, &["key", "new", "pc"]);
     assert!(
-        ok && text.contains("[[access_keys]]\nid = \"pc\"\nsha384 = \""),
+        ok && text.contains("[[access_keys]]\nid = \"pc\"\nverifier = \""),
         "{text}"
     );
     let (ok, _) = run(&config, &["key", "new", "bad id"]);

@@ -6,14 +6,17 @@
 //! secret the device picked for this relay alone, and payloads are end-to-end encrypted link
 //! frames that are passed on untouched.
 
-use crate::codes::{self, Hash};
+use crate::codes;
 use crate::config::{Config, Listen, Mode};
 use crate::identity::Identity;
 use crate::limits::{Brake, Bucket, Counter};
 use crate::log::{stamp, Sink};
 use crate::store::Store;
 use crate::transport::{self, FrameReader, FrameWriter};
-use crate::wire::{self, Addr, Down, Refusal, Up};
+use patina_link::relay::{
+    self as link, AccessVerifier, RelayAddress as Addr, RelayError, RelayFrame,
+    MAX_RELAY_FRAME_LEN, RELAY_PROTOCOL_VERSION,
+};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -44,15 +47,15 @@ struct Route {
 }
 
 struct Session {
-    key: Hash,
+    key: AccessVerifier,
     revoke: watch::Sender<bool>,
 }
 
 struct State {
     total: usize,
     per_ip: Counter<IpAddr>,
-    per_key: Counter<Hash>,
-    buckets: HashMap<Hash, Bucket>,
+    per_key: Counter<AccessVerifier>,
+    buckets: HashMap<AccessVerifier, Bucket>,
     brake: Brake,
     routes: HashMap<Addr, Route>,
     sessions: HashMap<u64, Session>,
@@ -71,7 +74,7 @@ pub struct Snapshot {
 struct Slot<'a> {
     relay: &'a Relay,
     ip: Option<IpAddr>,
-    key: Option<Hash>,
+    key: Option<AccessVerifier>,
 }
 
 impl Drop for Slot<'_> {
@@ -163,18 +166,18 @@ impl Relay {
 
     /// Every valid access key: the config's and the redeemed ones in the store; `None` when the
     /// store cannot be read (nobody gets in then, and nobody is thrown out).
-    fn key_ids(&self) -> Option<Vec<(Hash, String)>> {
-        let mut keys: Vec<(Hash, String)> = self
+    fn key_ids(&self) -> Option<Vec<(AccessVerifier, String)>> {
+        let mut keys: Vec<(AccessVerifier, String)> = self
             .config
             .access_keys
             .iter()
-            .filter_map(|k| Some((codes::parse_hash(&k.sha384)?, k.id.clone())))
+            .filter_map(|k| Some((codes::parse_hex(&k.verifier)?, k.id.clone())))
             .collect();
         match self.store.read() {
             Ok(data) => keys.extend(
                 data.keys
                     .into_iter()
-                    .filter_map(|k| Some((codes::parse_hash(&k.sha384)?, k.id))),
+                    .filter_map(|k| Some((codes::parse_hex(&k.verifier)?, k.id))),
             ),
             Err(e) => {
                 self.log(&format!("store unreadable: {e}"));
@@ -224,7 +227,7 @@ impl Relay {
         loop {
             sleep(SWEEP).await;
             let Some(keys) = self.key_ids() else { continue };
-            let valid: HashSet<Hash> = keys.into_iter().map(|(h, _)| h).collect();
+            let valid: HashSet<AccessVerifier> = keys.into_iter().map(|(h, _)| h).collect();
             let state = self.state.lock().unwrap();
             for session in state.sessions.values() {
                 if !valid.contains(&session.key) {
@@ -268,7 +271,7 @@ impl Relay {
                 listen.mode,
                 self.tls.clone(),
                 &listen.trusted_proxies,
-                l.max_frame_bytes,
+                MAX_RELAY_FRAME_LEN,
             ),
         )
         .await;
@@ -298,100 +301,58 @@ impl Relay {
         self.session(reader, writer, key, &id).await;
     }
 
-    /// Hello, relay hello, then an access key or an invitation. `Some` with the key's hash and
-    /// id when the client may use the relay.
+    /// Client hello, relay hello, then an access proof or an invitation. `Some` with the key's
+    /// verifier and id when the client may use the relay.
     async fn open(
         &self,
         reader: &mut FrameReader,
         writer: &mut FrameWriter,
         exporter: Option<[u8; crate::tls::EXPORTER_LEN]>,
         ip: IpAddr,
-    ) -> Option<(Hash, String)> {
-        let max = self.config.limits.max_frame_bytes;
-        let Some(Up::Hello { version, nonce }) = Up::decode(&reader.next(max).await.ok()?) else {
+    ) -> Option<(AccessVerifier, String)> {
+        let refuse = |e: RelayError| RelayFrame::Error(e).encode();
+        let frame = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
+        let RelayFrame::ClientHello { version, nonce } = frame else {
             return None;
         };
-        if version != wire::VERSION {
-            let _ = writer
-                .send(
-                    Down::Refused {
-                        reason: Refusal::Version,
-                    }
-                    .encode(),
-                )
-                .await;
+        if version != RELAY_PROTOCOL_VERSION {
+            let _ = writer.send(refuse(RelayError::UnsupportedVersion)).await;
             return None;
         }
-        let relay_nonce = *codes::random::<{ wire::NONCE_LEN }>();
-        let transcript =
-            wire::hello_transcript(&nonce, &relay_nonce, exporter.as_ref().map(|e| &e[..]));
-        let hello = Down::Hello {
-            version: wire::VERSION,
-            nonce: relay_nonce,
-            bound: exporter.is_some(),
-            identity: self.identity.public(),
-            signature: self.identity.sign(&transcript),
-        };
+        let binding: &[u8] = exporter.as_ref().map_or(&[], |e| &e[..]);
+        let (hello, challenge) = link::relay_hello(self.identity.key(), &nonce, binding).ok()?;
         writer.send(hello.encode()).await.ok()?;
 
-        let max_frame = u32::try_from(max).unwrap_or(u32::MAX);
-        let max_addresses =
-            u16::try_from(self.config.limits.max_addresses_per_connection).unwrap_or(u16::MAX);
-        let (found, reply) = match Up::decode(&reader.next(max).await.ok()?)? {
-            Up::Auth { key } => {
-                let hash = codes::access_key_hash(&key);
+        let proof = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
+        if !matches!(proof, RelayFrame::Auth { .. } | RelayFrame::Redeem { .. }) {
+            return None;
+        }
+        // A bad signature counts as a failed attempt like an unknown key.
+        let verifier = link::verify_access(&proof, &nonce, &challenge, binding).ok();
+        let found = match (&proof, verifier) {
+            (RelayFrame::Auth { .. }, Some(verifier)) => {
                 let keys = self.key_ids().unwrap_or_default();
-                let found = codes::find(&hash, keys.iter().map(|(h, id)| (h, id.clone())))
-                    .map(|id| (hash, id));
-                let reply = Down::AuthOk {
-                    max_frame,
-                    max_addresses,
-                };
-                (found, reply)
+                codes::find(&verifier, keys.iter().map(|(h, id)| (h, id.clone())))
+                    .map(|id| (verifier, id))
             }
-            Up::Redeem { code } => {
-                let redeemed = match codes::invite_hash(&code) {
-                    Some(hash) => self.store.redeem(&hash).unwrap_or_else(|e| {
+            (RelayFrame::Redeem { code, .. }, Some(verifier)) => codes::invite_hash(code)
+                .and_then(|hash| {
+                    self.store.redeem(&hash, &verifier).unwrap_or_else(|e| {
                         self.log(&format!("store: {e}"));
                         None
-                    }),
-                    None => None,
-                };
-                match redeemed {
-                    Some((key, id)) => {
-                        let raw = codes::parse_access_key(&key)?;
-                        self.log(&format!("invitation redeemed key={id}"));
-                        let found = Some((codes::access_key_hash(&raw), id.clone()));
-                        let reply = Down::Redeemed {
-                            key,
-                            id,
-                            max_frame,
-                            max_addresses,
-                        };
-                        (found, reply)
-                    }
-                    None => (
-                        None,
-                        Down::Refused {
-                            reason: Refusal::Denied,
-                        },
-                    ),
-                }
-            }
-            _ => return None,
+                    })
+                })
+                .map(|id| {
+                    self.log(&format!("invitation redeemed key={id}"));
+                    (verifier, id)
+                }),
+            _ => None,
         };
-        let Some((hash, id)) = found else {
+        let Some((verifier, id)) = found else {
             let wait = self.state.lock().unwrap().brake.fail(ip, Instant::now());
             self.log("access denied");
             sleep(wait).await;
-            let _ = writer
-                .send(
-                    Down::Refused {
-                        reason: Refusal::Denied,
-                    }
-                    .encode(),
-                )
-                .await;
+            let _ = writer.send(refuse(RelayError::AccessDenied)).await;
             return None;
         };
         let admitted = {
@@ -399,29 +360,28 @@ impl Relay {
             state.brake.succeed(ip);
             state
                 .per_key
-                .try_add(&hash, self.config.limits.max_connections_per_key)
+                .try_add(&verifier, self.config.limits.max_connections_per_key)
         };
         if !admitted {
-            let _ = writer
-                .send(
-                    Down::Refused {
-                        reason: Refusal::Limit,
-                    }
-                    .encode(),
-                )
-                .await;
+            let _ = writer.send(refuse(RelayError::LimitReached)).await;
             return None;
         }
-        if writer.send(reply.encode()).await.is_err() {
-            self.state.lock().unwrap().per_key.remove(&hash);
+        if writer.send(RelayFrame::AuthOk.encode()).await.is_err() {
+            self.state.lock().unwrap().per_key.remove(&verifier);
             return None;
         }
-        Some((hash, id))
+        Some((verifier, id))
     }
 
-    async fn session(&self, mut reader: FrameReader, mut writer: FrameWriter, key: Hash, id: &str) {
+    async fn session(
+        &self,
+        mut reader: FrameReader,
+        mut writer: FrameWriter,
+        key: AccessVerifier,
+        id: &str,
+    ) {
         let limits = &self.config.limits;
-        let max = limits.max_frame_bytes;
+        let max = MAX_RELAY_FRAME_LEN;
         let idle = Duration::from_secs(limits.idle_timeout_secs);
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(QUEUE);
         let (revoke, mut revoked) = watch::channel(false);
@@ -469,7 +429,7 @@ impl Relay {
                     if !wait.is_zero() {
                         sleep(wait).await;
                     }
-                    match Up::decode(&frame).map(|up| self.handle(up, conn, &tx, &mut mine)) {
+                    match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &tx, &mut mine)) {
                         Some(Step::Reply(reply)) => reply,
                         Some(Step::Forward { target, frame, to }) => {
                             // Keep draining our own queue while waiting for the receiver's, so
@@ -482,11 +442,11 @@ impl Relay {
                             loop {
                                 tokio::select! {
                                     sent = &mut send => {
-                                        if sent.is_err() { reply = Some(Down::Unreachable { to }) }
+                                        if sent.is_err() { reply = Some(RelayFrame::Unreachable(to)) }
                                         break;
                                     }
                                     _ = &mut give_up => {
-                                        reply = Some(Down::Unreachable { to });
+                                        reply = Some(RelayFrame::Unreachable(to));
                                         break;
                                     }
                                     Some(out) = rx.recv() => {
@@ -497,17 +457,12 @@ impl Relay {
                             }
                             reply
                         }
-                        None => Some(Down::Refused { reason: Refusal::Protocol }),
+                        None => Some(RelayFrame::Error(RelayError::Malformed)),
                     }
                 }
             };
             if let Some(reply) = reply {
-                let fatal = matches!(
-                    reply,
-                    Down::Refused {
-                        reason: Refusal::Protocol
-                    }
-                );
+                let fatal = matches!(reply, RelayFrame::Error(RelayError::Malformed));
                 let frame = reply.encode();
                 bytes_out += frame.len() as u64;
                 if writer.send(frame).await.is_err() || fatal {
@@ -535,27 +490,23 @@ impl Relay {
     /// One message of an open session: the answer to send back, or a frame to pass on.
     fn handle(
         &self,
-        up: Up,
+        frame: RelayFrame,
         conn: u64,
         tx: &mpsc::Sender<Vec<u8>>,
         mine: &mut HashSet<Addr>,
     ) -> Step {
-        Step::Reply(match up {
-            Up::Register { secret } => {
-                let addr = wire::address_of(&secret);
+        let refuse = |e| Step::Reply(Some(RelayFrame::Error(e)));
+        Step::Reply(match frame {
+            RelayFrame::Register(addr) => {
                 if mine.contains(&addr) {
-                    return Step::Reply(Some(Down::Registered { addr }));
+                    return Step::Reply(Some(RelayFrame::Registered(addr)));
                 }
                 if mine.len() >= self.config.limits.max_addresses_per_connection {
-                    return Step::Reply(Some(Down::Refused {
-                        reason: Refusal::Limit,
-                    }));
+                    return refuse(RelayError::LimitReached);
                 }
                 let mut state = self.state.lock().unwrap();
                 if state.routes.contains_key(&addr) {
-                    return Step::Reply(Some(Down::Refused {
-                        reason: Refusal::Taken,
-                    }));
+                    return refuse(RelayError::AddressInUse);
                 }
                 state.routes.insert(
                     addr,
@@ -565,19 +516,17 @@ impl Relay {
                     },
                 );
                 mine.insert(addr);
-                Some(Down::Registered { addr })
+                Some(RelayFrame::Registered(addr))
             }
-            Up::Unregister { addr } => {
+            RelayFrame::Unregister(addr) => {
                 if mine.remove(&addr) {
                     self.state.lock().unwrap().routes.remove(&addr);
                 }
                 None
             }
-            Up::Send { from, to, payload } => {
+            RelayFrame::Send { from, to, payload } => {
                 if !mine.contains(&from) {
-                    return Step::Reply(Some(Down::Refused {
-                        reason: Refusal::Protocol,
-                    }));
+                    return refuse(RelayError::NotRegistered);
                 }
                 let target = self
                     .state
@@ -587,21 +536,20 @@ impl Relay {
                     .get(&to)
                     .map(|r| r.tx.clone());
                 let Some(target) = target else {
-                    return Step::Reply(Some(Down::Unreachable { to }));
+                    return Step::Reply(Some(RelayFrame::Unreachable(to)));
                 };
-                let frame = Down::Deliver { from, to, payload }.encode();
+                let frame = RelayFrame::Deliver { from, to, payload }.encode();
                 return Step::Forward { target, frame, to };
             }
-            Up::Ping { data } => Some(Down::Pong { data }),
-            Up::Hello { .. } | Up::Auth { .. } | Up::Redeem { .. } => Some(Down::Refused {
-                reason: Refusal::Protocol,
-            }),
+            RelayFrame::Ping(n) => Some(RelayFrame::Pong(n)),
+            RelayFrame::Pong(_) => None,
+            _ => Some(RelayFrame::Error(RelayError::Malformed)),
         })
     }
 }
 
 enum Step {
-    Reply(Option<Down>),
+    Reply(Option<RelayFrame>),
     Forward {
         target: mpsc::Sender<Vec<u8>>,
         frame: Vec<u8>,

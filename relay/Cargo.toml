@@ -1,9 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-relay"
-version = "2.0.0-beta.1"
+version = "2.0.0-alpha.4"
 edition = "2021"
 rust-version = "1.90"
-description = "Patina relay – forwards end-to-end encrypted frames between random addresses"
+description = "The relay of Patina: forwards end-to-end encrypted traffic between paired devices"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/patina"
 publish = false
@@ -19,6 +20,8 @@ name = "patina-relay"
 required-features = ["server"]
 
 [dependencies]
+# The relay protocol (frames, addresses, access keys, the relay identity).
+patina-link = { path = "../link" }
 # One async runtime for many idle connections; already in the tree of Patina.
 tokio = { optional = true, version = "1.55", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal", "fs"] }
 # TLS 1.3 only, with the aws-lc-rs provider: the only rustls provider with the hybrid
@@ -41,3 +44,6 @@ libc = { version = "0.2", optional = true }
 # The blocking WebSocket client (client.rs).
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
+
+[lints]
+workspace = true

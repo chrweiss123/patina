@@ -105,6 +105,7 @@ for writing plugins.
 - [Compatibility](compatibility.md): TERM and terminfo, tested programs, deliberate deviations
 - [Keyboard operation](keyboard-operation.md), accessibility
 - [Security](security.md): what Patina does to keep you safe; see also [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md)
+- [Protocol of remote access](protocol.md): the end-to-end protocol of remote access and live sharing, for review
 - [Building](building.md): from source, tests
 
 ## Help

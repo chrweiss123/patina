@@ -16,7 +16,7 @@
 FROM docker.io/library/rust:1.93.1-bookworm AS build
 WORKDIR /src
 COPY . .
-RUN CARGO_TARGET_DIR=/target cargo build --release --locked --manifest-path relay/Cargo.toml \
+RUN CARGO_TARGET_DIR=/target cargo build --release --locked -p patina-relay \
     && install -D -m 0755 /target/release/patina-relay /out/usr/local/bin/patina-relay \
     && install -d -m 0700 /out/var/lib/patina-relay /out/etc/patina-relay
 

@@ -1,6 +1,7 @@
 //! The only file the relay writes while it runs: `store.json` in the state folder. It holds
-//! open invitations and the access keys redeemed from them, both only as SHA-384 hashes, with
-//! expiry times and ids. No addresses, no client addresses, no traffic.
+//! open invitations (SHA-384 of the code) and the access keys redeemed from them (their
+//! verifiers: a hash of the public half; the secret stays on the device), with expiry times and
+//! ids. No addresses, no client addresses, no traffic.
 //!
 //! The `invite`, `revoke` and `keys` commands change the same file while the relay runs; a lock
 //! file serialises them, and every change is written to a temporary file and renamed into place
@@ -29,7 +30,8 @@ pub struct Invite {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StoredKey {
     pub id: String,
-    pub sha384: String,
+    /// SHA3-256 of the key's public half (`patina_link::relay::AccessVerifier`), hex.
+    pub verifier: String,
     pub created: u64,
 }
 
@@ -53,7 +55,7 @@ pub struct Store {
 }
 
 /// Held while the store is read and changed; released on drop.
-struct Locked(#[allow(dead_code)] File);
+struct Locked(#[allow(dead_code, reason = "held only for its lock")] File);
 
 impl Store {
     /// The store in `dir`, which is created (0700) when missing.
@@ -162,18 +164,15 @@ impl Store {
         Ok(code)
     }
 
-    /// Redeems a typed invitation code: a new access key (text, id), or `None` when the code is
-    /// unknown, used up or expired.
-    pub fn redeem(
-        &self,
-        hash: &Hash,
-    ) -> Result<Option<(zeroize::Zeroizing<String>, String)>, String> {
+    /// Redeems a typed invitation code for the access key with `verifier`: its new id, or
+    /// `None` when the code is unknown, used up or expired.
+    pub fn redeem(&self, hash: &Hash, verifier: &[u8; 32]) -> Result<Option<String>, String> {
         self.update(|data| {
             let parsed: Vec<(Hash, usize)> = data
                 .invites
                 .iter()
                 .enumerate()
-                .filter_map(|(i, inv)| Some((codes::parse_hash(&inv.sha384)?, i)))
+                .filter_map(|(i, inv)| Some((codes::parse_hex(&inv.sha384)?, i)))
                 .collect();
             let index = codes::find(hash, parsed.iter().map(|(h, i)| (h, *i)))?;
             let invite = &mut data.invites[index];
@@ -185,13 +184,13 @@ impl Store {
                 id = format!("{base}-{n}");
                 n += 1;
             }
-            let (text, key_hash) = codes::new_access_key();
+            data.keys.retain(|k| k.verifier != codes::hex(verifier));
             data.keys.push(StoredKey {
                 id: id.clone(),
-                sha384: codes::hex(&key_hash),
+                verifier: codes::hex(verifier),
                 created: now(),
             });
-            Some((text, id))
+            Some(id)
         })
     }
 
@@ -227,11 +226,10 @@ mod tests {
         let text = fs::read_to_string(store.path()).unwrap();
         assert!(!text.contains(code.as_str()));
         let hash = codes::invite_hash(&code).unwrap();
-        let (key, id) = store.redeem(&hash).unwrap().unwrap();
+        let id = store.redeem(&hash, &[7; 32]).unwrap().unwrap();
         assert_eq!(id, "laptop");
-        let text = fs::read_to_string(store.path()).unwrap();
-        assert!(!text.contains(&key[5..]));
-        assert!(store.redeem(&hash).unwrap().is_none());
+        assert!(store.redeem(&hash, &[8; 32]).unwrap().is_none());
+        assert_eq!(store.read().unwrap().keys[0].verifier, codes::hex(&[7; 32]));
         assert!(store.read().unwrap().invites.is_empty());
         let mode = fs::metadata(store.path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
@@ -249,7 +247,7 @@ mod tests {
             .update(|d| d.invites.iter_mut().for_each(|i| i.expires = 1))
             .unwrap();
         assert!(store
-            .redeem(&codes::invite_hash(&code).unwrap())
+            .redeem(&codes::invite_hash(&code).unwrap(), &[1; 32])
             .unwrap()
             .is_none());
         fs::remove_dir_all(dir).unwrap();
@@ -260,8 +258,8 @@ mod tests {
         let dir = temp();
         let store = Store::open(&dir).unwrap();
         let hash = codes::invite_hash(&store.invite("pc", 3600, 2).unwrap()).unwrap();
-        let first = store.redeem(&hash).unwrap().unwrap().1;
-        let second = store.redeem(&hash).unwrap().unwrap().1;
+        let first = store.redeem(&hash, &[1; 32]).unwrap().unwrap();
+        let second = store.redeem(&hash, &[2; 32]).unwrap().unwrap();
         assert_eq!((first.as_str(), second.as_str()), ("pc", "pc-2"));
         fs::remove_dir_all(dir).unwrap();
     }

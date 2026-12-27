@@ -1,8 +1,9 @@
-//! Random values and their text forms: access keys, invitation codes, hashes.
+//! Random values and their text forms: invitation codes, hashes, hex.
 //!
-//! Access keys and invitation codes are 256 and 160 random bits, so a plain SHA-384 (with a
-//! label per kind) is enough to store them: nobody can search such a space, a slow password
-//! hash would add nothing. Only the hashes ever reach the disk.
+//! Invitation codes are 160 random bits, so a plain SHA-384 (with a label) is enough to store
+//! them: nobody can search such a space, a slow password hash would add nothing. Only the
+//! hashes ever reach the disk. Access keys are `patina_link::AccessKey`; the relay stores only
+//! their verifiers (a hash of the public key).
 
 use aws_lc_rs::digest;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -12,8 +13,6 @@ use zeroize::Zeroizing;
 pub const HASH_LEN: usize = 48;
 pub type Hash = [u8; HASH_LEN];
 
-const ACCESS_KEY_PREFIX: &str = "prk1-";
-const KEY_LABEL: &[u8] = b"patina-relay access key v1\0";
 const INVITE_LABEL: &[u8] = b"patina-relay invitation v1\0";
 
 pub fn random<const N: usize>() -> Zeroizing<[u8; N]> {
@@ -45,7 +44,8 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-pub fn parse_hash(text: &str) -> Option<Hash> {
+/// A hash or verifier of `N` bytes from its hex form.
+pub fn parse_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     unhex(text)?.try_into().ok()
 }
 
@@ -55,23 +55,6 @@ pub fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-}
-
-/// A new access key: its text (shown once) and its hash (stored).
-pub fn new_access_key() -> (Zeroizing<String>, Hash) {
-    let raw = random::<32>();
-    let text = Zeroizing::new(format!("{ACCESS_KEY_PREFIX}{}", hex(raw.as_ref())));
-    (text, sha384(KEY_LABEL, raw.as_ref()))
-}
-
-pub fn access_key_hash(raw: &[u8]) -> Hash {
-    sha384(KEY_LABEL, raw)
-}
-
-/// The raw 32 bytes of an access key given as text.
-pub fn parse_access_key(text: &str) -> Option<Zeroizing<Vec<u8>>> {
-    let raw = Zeroizing::new(unhex(text.trim().strip_prefix(ACCESS_KEY_PREFIX)?)?);
-    (raw.len() == 32).then_some(raw)
 }
 
 const BASE32: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
@@ -111,7 +94,10 @@ pub fn invite_hash(typed: &str) -> Option<Hash> {
 }
 
 /// Whether `hash` is one of `known`, comparing every entry in constant time.
-pub fn find<'a, T>(hash: &Hash, known: impl IntoIterator<Item = (&'a Hash, T)>) -> Option<T> {
+pub fn find<'a, const N: usize, T>(
+    hash: &[u8; N],
+    known: impl IntoIterator<Item = (&'a [u8; N], T)>,
+) -> Option<T> {
     let mut found = None;
     for (candidate, value) in known {
         if bool::from(candidate.ct_eq(hash)) && found.is_none() {
@@ -133,15 +119,6 @@ mod tests {
             "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
              8086072ba1e7cc2358baeca134c825a7"
         );
-    }
-
-    #[test]
-    fn access_keys_round_trip_and_hash_to_what_was_stored() {
-        let (text, hash) = new_access_key();
-        let raw = parse_access_key(&text).unwrap();
-        assert_eq!(access_key_hash(&raw), hash);
-        assert!(parse_access_key("prk1-00").is_none());
-        assert!(parse_access_key(&text[5..]).is_none());
     }
 
     #[test]

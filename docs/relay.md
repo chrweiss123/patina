@@ -15,8 +15,9 @@ the devices are and stores nothing about them. Patina has no preset relay: you r
 | Random 32-byte addresses and which of them exchange frames | Which address belongs to which device on another relay: each device picks fresh addresses per relay |
 
 The log holds only time, access key id and data volume. On disk the relay keeps its config
-(read-only), its identity key, and in `store.json` the open invitations and redeemed access keys
-as SHA-384 hashes. Nothing else is written.
+(read-only), its identity key, and in `store.json` the open invitations (SHA-384 of the code) and
+the verifiers of redeemed access keys (a hash of the key's public half; the secret stays on the
+device). Nothing else is written.
 
 ## Quick start
 
@@ -33,13 +34,17 @@ another key is refused before the access key leaves the device.
 ## Access: invitations and access keys
 
 Access keys belong to the relay, not to devices: a device has a separate random access key for
-every relay, so relays cannot link it by its key.
+every relay, so relays cannot link it by its key. An access key is the seed of a signing key;
+the device proves it by signing the connection, the relay knows only a hash of the public half
+(the *verifier*). Neither a leaked config nor a fake relay yields a usable key.
 
 - **Invitation**: `patina-relay invite --name laptop [--valid 24h] [--uses 1]` prints a one-time
   code, the relay fingerprint and, with `public_address` set, a `patina-relay://…` line to paste
-  into Patina. Patina redeems the code for an access key, which it keeps in the keyring.
-- **Access keys in the config**: `patina-relay key new pc` prints a key for the device and a
-  `[[access_keys]]` entry (id and SHA-384) for `relay.toml`. Restart to apply.
+  into Patina. Patina makes a new access key, keeps it in the keyring and redeems the code with
+  it; the relay stores the key's verifier under the name `laptop`.
+- **Access keys in the config**: `patina-relay key new pc` prints a key for the device
+  (`PRK1-…`, shown once) and a `[[access_keys]]` entry (id and verifier, not secret) for
+  `relay.toml`. Restart to apply.
 - `patina-relay keys` lists the keys; `patina-relay revoke <id>` removes a redeemed key and ends
   its connections within two seconds. Keys in the config are removed by editing the config.
 
@@ -132,26 +137,17 @@ key or invitation) brake the client address: the answer comes only after a wait 
 each failure (`brake_base_secs` up to `brake_max_secs`), and for as long again the address gets
 no answer at all.
 
-## Protocol (outer layer, version 1)
+## Protocol (outer layer)
 
-Frames have a 4-byte length in front (mode `tls`) or are one binary WebSocket message.
-
-1. Client → `Hello` (version, 32-byte nonce).
-2. Relay → `Hello` (its nonce, its hybrid Ed25519 + ML-DSA-87 identity key, a signature over a
-   label, the version, both nonces and, when the relay terminates TLS, a 64-byte TLS exporter
-   value `EXPORTER-patina-relay-hello`). The client checks the pinned fingerprint (SHA-384 of the
-   key) and both signature halves; with TLS by the relay it requires the exporter binding.
-3. Client → `Auth` (access key) or `Redeem` (invitation code); relay → `AuthOk` / `Redeemed`
-   (the new access key) or `Refused`.
-4. Client → `Register` (a 32-byte secret): the relay answers with the address, the first 32 bytes
-   of SHA-384 over a label and the secret. Only the holder of the secret receives at an address;
-   peers know only the address.
-5. `Send` (from, to, sealed payload) → the relay delivers `Deliver` to the holder of `to`, or
-   answers `Unreachable`. `Ping`/`Pong` keep the connection alive.
-
-The payloads are link frames, encrypted end to end between the devices (see
-[protocol](protocol.md)); the relay never opens them. Patina uses the blocking client in
-`relay/src/client.rs` (crate `patina-relay` without default features).
+Specified in [protocol](protocol.md#addressing-and-the-relay), implemented in
+`link/src/relay.rs`. In short: frames have a 4-byte length in front (mode `tls`) or are one
+binary WebSocket message. The device sends a nonce; the relay answers with a challenge and
+signs both and the TLS exporter value with its pinned identity key; the device checks the
+fingerprint and the signature, then signs the same with its access key (or redeems an
+invitation). Then it registers random 16-byte addresses and sends sealed link frames to the
+addresses of its peers; the relay delivers them or answers *unreachable*. Frames are at most
+128 KiB plus the envelope. Patina uses the blocking client in `relay/src/client.rs` (crate
+`patina-relay` without default features).
 
 ## Limits of the relay
 
