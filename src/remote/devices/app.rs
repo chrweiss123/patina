@@ -293,16 +293,22 @@ impl App {
             }
             Request::Matches { name, grant } => {
                 let record = self.remote_devices.job.take().and_then(|job| job.confirm());
-                let result = match record {
-                    Some(record) => registry
-                        .store_pairing(&record, &name, grant)
-                        .map(|()| fill(tr("Paired with “{name}”."), &[("name", &name)])),
-                    None => Err(tr("The pairing is no longer there; start again.").to_owned()),
-                };
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.remote_devices.pairing = page::Pairing::default();
                 }
-                return Task::done(Message::RemoteDevices(Msg::Done(result)));
+                let Some(record) = record else {
+                    let why = tr("The pairing is no longer there; start again.").to_owned();
+                    return Task::done(Message::RemoteDevices(Msg::Done(Err(why))));
+                };
+                // The keyring (D-Bus, perhaps an unlock prompt): a background thread.
+                Task::perform(
+                    crate::updater::blocking(move || {
+                        registry
+                            .store_pairing(&record, &name, grant)
+                            .map(|()| fill(tr("Paired with “{name}”."), &[("name", &name)]))
+                    }),
+                    done,
+                )
             }
             Request::CancelPairing => {
                 if let Some(job) = self.remote_devices.job.take() {
@@ -517,9 +523,9 @@ mod tests {
                 expires_at: None,
             },
         });
-        let listed = registry.list();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].name, "Laptop");
-        assert!(registry.lookup(&identities()[1].fingerprint()).is_some());
+        // The pair secret goes into the keyring on a background task, never on the UI
+        // thread (the keyring may have to be unlocked first).
+        assert!(registry.list().is_empty());
+        assert!(app.remote_devices.job.is_none());
     }
 }

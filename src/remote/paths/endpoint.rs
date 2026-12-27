@@ -70,6 +70,8 @@ pub trait Service: Send {
     fn poll(&mut self) -> Vec<(u32, Vec<u8>)>;
     /// A session ended (closed by the peer, revoked, expired, emergency stop).
     fn closed(&mut self, session: u32);
+    /// The rights of a session's connection were narrowed (it stays open).
+    fn rights_changed(&mut self, _session: u32, _rights: Rights) {}
 }
 
 /// What the caller has to do after [`Endpoint::handle`].
@@ -96,6 +98,11 @@ pub enum Action {
     },
     Closed {
         session: u32,
+    },
+    /// The rights of an open session were narrowed: tell the service.
+    Rights {
+        session: u32,
+        rights: Rights,
     },
 }
 
@@ -540,6 +547,10 @@ impl Endpoint {
                             &Control::RightsChanged { rights, expires_at },
                             now,
                         ));
+                        actions.push(Action::Rights {
+                            session: index,
+                            rights,
+                        });
                     }
                 }
             }
@@ -707,6 +718,7 @@ pub fn run(
                         }
                     }
                     Action::Closed { session } => service.closed(session),
+                    Action::Rights { session, rights } => service.rights_changed(session, rights),
                 }
             }
             queue = next;
@@ -1012,7 +1024,13 @@ pub(crate) mod tests {
                 },
             )
             .unwrap();
-        let got = received(&mut session, &ep.commands(Instant::now()));
+        let actions = ep.commands(Instant::now());
+        // The service hears it too (a kept shell stops showing its output without VIEW).
+        assert!(actions.contains(&Action::Rights {
+            session: ep.sessions()[0].0,
+            rights: Rights::VIEW
+        }));
+        let got = received(&mut session, &actions);
         assert_eq!(
             got,
             [control(Control::RightsChanged {

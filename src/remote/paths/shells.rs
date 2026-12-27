@@ -431,6 +431,15 @@ impl Service for ShellService {
             a.let_go();
         }
     }
+
+    fn rights_changed(&mut self, session: u32, rights: Rights) {
+        // Without the right to watch, no more output: the shell is let go (as on attach).
+        if !rights.contains(Rights::VIEW) {
+            if let Some(a) = self.sessions.get_mut(&session).and_then(Option::take) {
+                a.let_go();
+            }
+        }
+    }
 }
 
 impl Drop for ShellService {
@@ -553,6 +562,25 @@ mod tests {
             panic!()
         };
         assert!(list.iter().any(|s| s.0 == id), "{list:?}");
+        assert_eq!(
+            ask(
+                &mut service,
+                ShellMsg::Attach {
+                    id,
+                    cols: 80,
+                    rows: 24
+                },
+                all
+            ),
+            Some(ShellMsg::Attached { id })
+        );
+        // The right to watch taken away: the shell is let go at once, no more output.
+        service.rights_changed(1, Rights::ALL.without(Rights::VIEW));
+        assert!(matches!(service.sessions.get(&1), Some(None)));
+        assert_eq!(
+            ask(&mut service, ShellMsg::Input(b"x".to_vec()), all),
+            Some(ShellMsg::Refused(Refusal::Unknown))
+        );
         assert_eq!(
             ask(
                 &mut service,

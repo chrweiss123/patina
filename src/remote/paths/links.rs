@@ -192,6 +192,10 @@ impl Service for Mux {
         }
         self.shells.closed(session);
     }
+
+    fn rights_changed(&mut self, session: u32, rights: Rights) {
+        self.shells.rights_changed(session, rights);
+    }
 }
 
 /// The sharing's `Links` on Patina's paths.

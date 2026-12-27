@@ -30,6 +30,8 @@ pub const UNCONFIRMED: Duration = Duration::from_secs(30);
 const MAX_CONNECTIONS: usize = 32;
 /// Unconfirmed closes from one address within [`BRAKE_WINDOW`] before it is refused.
 const BRAKE_AFTER: usize = 8;
+/// Most addresses the brake remembers.
+const MAX_SOURCES: usize = 4096;
 const BRAKE_WINDOW: Duration = Duration::from_secs(60);
 /// How often the accept loops look whether they should stop.
 const POLL: Duration = Duration::from_millis(50);
@@ -87,10 +89,9 @@ impl Direct {
         let mut failed = Vec::new();
         for addr in listen {
             // Port 0 only in tests (the system picks one); the settings never save it.
-            if addr.ip().is_unspecified()
-                || addr.ip().is_multicast()
-                || (addr.port() == 0 && !cfg!(test))
-            {
+            // Canonical: `::ffff:0.0.0.0` is 0.0.0.0 (every IPv4 interface).
+            let ip = addr.ip().to_canonical();
+            if ip.is_unspecified() || ip.is_multicast() || (addr.port() == 0 && !cfg!(test)) {
                 failed.push((
                     *addr,
                     io::Error::new(io::ErrorKind::InvalidInput, "not a concrete address"),
@@ -212,22 +213,37 @@ fn close(shared: &Shared, conn: u64) {
     if let Some(c) = removed {
         let _ = c.stream.shutdown(Shutdown::Both);
         if !c.confirmed && !shared.stop.load(Ordering::SeqCst) {
-            shared
-                .failures
-                .lock()
-                .unwrap()
-                .entry(c.peer.ip())
-                .or_default()
-                .push(Instant::now());
+            failed(shared, c.peer.ip());
         }
     }
 }
 
+/// Counts an unconfirmed close against `ip`; at most [`MAX_SOURCES`] addresses are kept.
+fn failed(shared: &Shared, ip: IpAddr) {
+    let mut failures = shared.failures.lock().unwrap();
+    if !failures.contains_key(&ip) && failures.len() >= MAX_SOURCES {
+        failures.retain(|_, list| {
+            list.retain(|t| t.elapsed() < BRAKE_WINDOW);
+            !list.is_empty()
+        });
+        if failures.len() >= MAX_SOURCES {
+            return;
+        }
+    }
+    failures.entry(ip).or_default().push(Instant::now());
+}
+
 fn braked(shared: &Shared, ip: IpAddr) -> bool {
     let mut failures = shared.failures.lock().unwrap();
-    let list = failures.entry(ip).or_default();
+    let Some(list) = failures.get_mut(&ip) else {
+        return false;
+    };
     list.retain(|t| t.elapsed() < BRAKE_WINDOW);
-    list.len() >= BRAKE_AFTER
+    let braked = list.len() >= BRAKE_AFTER;
+    if list.is_empty() {
+        failures.remove(&ip);
+    }
+    braked
 }
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, sink: mpsc::Sender<Inbound>) {
@@ -360,11 +376,13 @@ mod tests {
                 "127.0.0.1:0".parse().unwrap(),
                 "0.0.0.0:0".parse().unwrap(),
                 "[::]:0".parse().unwrap(),
+                // The IPv4-mapped form of 0.0.0.0 listens on every IPv4 interface too.
+                "[::ffff:0.0.0.0]:0".parse().unwrap(),
             ],
             sink,
         );
         assert_eq!(direct.bound().len(), 1);
-        assert_eq!(failed.len(), 2);
+        assert_eq!(failed.len(), 3);
         let port = direct.bound()[0].port();
         // The approved address answers the TCP handshake; another loopback address of the
         // same machine (another "interface") does not.
@@ -407,6 +425,17 @@ mod tests {
         );
         direct.stop();
         other.stop();
+    }
+
+    #[test]
+    fn the_brake_memory_stays_bounded_under_changing_addresses() {
+        let shared = Shared::default();
+        for n in 0..(MAX_SOURCES as u32 * 3) {
+            let ip = IpAddr::V6(std::net::Ipv6Addr::from(u128::from(n) + 1));
+            assert!(!braked(&shared, ip));
+            failed(&shared, ip);
+        }
+        assert!(shared.failures.lock().unwrap().len() <= MAX_SOURCES);
     }
 
     #[test]

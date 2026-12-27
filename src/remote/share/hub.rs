@@ -312,6 +312,8 @@ pub struct Offer {
 
 /// Longest shown title (characters).
 const MAX_SHOWN_TITLE: usize = 80;
+/// Most offers waiting from one connection; more are declined without asking anybody.
+const MAX_OFFERS: usize = 8;
 
 #[derive(Default)]
 pub struct Hub {
@@ -606,6 +608,10 @@ impl Hub {
                 .iter()
                 .any(|v| v.conn == conn && v.share == share)
         {
+            return;
+        }
+        if self.offers.iter().filter(|o| o.conn == conn).count() >= MAX_OFFERS {
+            env.send(conn, &ShareMsg::Decline { share });
             return;
         }
         let title = crate::cleantext::one_line_max(title, MAX_SHOWN_TITLE);
@@ -1386,6 +1392,24 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_flood_of_offers_from_one_device_is_bounded() {
+        let mut w = World::new();
+        w.links.open(&fingerprint(1));
+        let mut notices = 0;
+        for share in 0..1000 {
+            let title = "x".repeat(200);
+            let effects = w.from(1, ShareMsg::Offer { share, title });
+            notices += effects
+                .iter()
+                .filter(|e| matches!(e, Effect::Notice(_)))
+                .count();
+        }
+        assert_eq!(w.hub.offers.len(), MAX_OFFERS);
+        assert_eq!(notices, MAX_OFFERS);
+        assert!(w.devices.log.len() <= MAX_OFFERS, "{}", w.devices.log.len());
     }
 
     #[test]

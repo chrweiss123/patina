@@ -24,8 +24,22 @@ struct Pending {
     job: Job,
     /// The guest's end (Unix seconds).
     until: u64,
-    paired: Option<Fingerprint>,
-    failed: Option<String>,
+    /// Stored (the guest's fingerprint) or failed; set by the background thread that writes
+    /// the pair secret into the keyring.
+    outcome: Arc<Mutex<Option<Result<Fingerprint, String>>>>,
+}
+
+impl Pending {
+    fn outcome(&self) -> Option<Result<Fingerprint, String>> {
+        self.outcome
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn set(&self, outcome: Result<Fingerprint, String>) {
+        *self.outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
+    }
 }
 
 /// [`Devices`] on the registry.
@@ -100,8 +114,7 @@ impl Devices for RegistryDevices {
             Pending {
                 job,
                 until,
-                paired: None,
-                failed: None,
+                outcome: Arc::default(),
             },
         );
         Ok(GuestInvite {
@@ -114,11 +127,10 @@ impl Devices for RegistryDevices {
         let Some(pending) = self.invites.get(&id) else {
             return InviteState::Failed(tr("The code is no longer valid.").to_owned());
         };
-        if let Some(peer) = pending.paired {
-            return InviteState::Paired(peer);
-        }
-        if let Some(why) = &pending.failed {
-            return InviteState::Failed(why.clone());
+        match pending.outcome() {
+            Some(Ok(peer)) => return InviteState::Paired(peer),
+            Some(Err(why)) => return InviteState::Failed(why),
+            None => {}
         }
         match pending.job.phase() {
             Phase::Waiting => InviteState::Waiting,
@@ -134,7 +146,9 @@ impl Devices for RegistryDevices {
         if !matches {
             pending.job.abort();
             self.registry.pairing_aborted("the digits differed");
-            pending.failed = Some(tr("The digits differed: the code is used up.").to_owned());
+            pending.set(Err(
+                tr("The digits differed: the code is used up.").to_owned()
+            ));
             return Ok(());
         }
         let record = pending
@@ -148,17 +162,20 @@ impl Devices for RegistryDevices {
             expires_at: Some(pending.until),
         };
         let name = format!("{} {id}", tr("Guest"));
-        if let Err(why) = self.registry.store_pairing(&record, &name, grant) {
-            pending.failed = Some(why.clone());
-            return Err(why);
-        }
-        pending.paired = Some(record.peer.fingerprint());
+        // The keyring (D-Bus, perhaps an unlock prompt) never on the UI thread.
+        let (registry, outcome) = (self.registry.clone(), pending.outcome.clone());
+        std::thread::spawn(move || {
+            let stored = registry
+                .store_pairing(&record, &name, grant)
+                .map(|()| record.peer.fingerprint());
+            *outcome.lock().unwrap_or_else(|p| p.into_inner()) = Some(stored);
+        });
         Ok(())
     }
 
     fn cancel_invite(&mut self, id: u64) {
         if let Some(pending) = self.invites.remove(&id) {
-            if pending.paired.is_none() {
+            if !matches!(pending.outcome(), Some(Ok(_))) {
                 pending.job.abort();
             }
         }
@@ -227,9 +244,86 @@ impl ConnectionControl for ShareControl {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use patina_link::PairSecret;
+    use zeroize::Zeroizing;
+
     use super::*;
+    use crate::plugin::secret::SecretError;
     use crate::remote::devices::access::tests::{pair, registry};
     use crate::remote::devices::access::AccessGate;
+    use crate::remote::devices::book::tests::identities;
+    use crate::remote::devices::keys::{MemoryVault, Vault};
+    use crate::remote::devices::pairing::memory::{Meeting, Shared};
+    use crate::remote::devices::policy::DeviceRules;
+    use crate::remote::paths::endpoint::tests::copy;
+    use crate::remote::paths::pool::tests::wait_for;
+
+    /// A keyring that takes its time to store a pair secret (as with an unlock prompt).
+    struct SlowVault(MemoryVault);
+
+    impl Vault for SlowVault {
+        fn identity(&self, ask: bool) -> Result<Option<Zeroizing<Vec<u8>>>, SecretError> {
+            self.0.identity(ask)
+        }
+        fn set_identity(&self, secret: &[u8]) -> Result<(), SecretError> {
+            self.0.set_identity(secret)
+        }
+        fn pair_secret(
+            &self,
+            fingerprint: &Fingerprint,
+            ask: bool,
+        ) -> Result<Option<PairSecret>, SecretError> {
+            self.0.pair_secret(fingerprint, ask)
+        }
+        fn set_pair_secret(
+            &self,
+            fingerprint: &Fingerprint,
+            name: &str,
+            secret: &PairSecret,
+        ) -> Result<(), SecretError> {
+            std::thread::sleep(Duration::from_millis(1500));
+            self.0.set_pair_secret(fingerprint, name, secret)
+        }
+        fn delete_pair_secret(&self, fingerprint: &Fingerprint) -> Result<(), SecretError> {
+            self.0.delete_pair_secret(fingerprint)
+        }
+    }
+
+    #[test]
+    fn confirming_a_guest_code_does_not_wait_for_the_keyring() {
+        let registry = Registry::open(
+            None,
+            Arc::new(SlowVault(MemoryVault::default())),
+            DeviceRules::unrestricted(),
+            None,
+            &mut Vec::new(),
+        );
+        registry.install_identity(copy(0)).unwrap();
+        let mut devices = RegistryDevices::new(registry.clone());
+        let meeting = Arc::new(Meeting::default());
+        devices.set_rendezvous(Some(Arc::new(Shared(meeting.clone()))));
+        let invite = devices
+            .invite_guest(crate::clock::now_secs() + 3600)
+            .unwrap();
+        let _guest =
+            Job::enter(Arc::new(copy(1)), Arc::new(Shared(meeting)), &invite.code).unwrap();
+        wait_for("digits", || {
+            matches!(devices.invite_state(invite.id), InviteState::Compare(_))
+        });
+        let started = Instant::now();
+        devices.confirm_invite(invite.id, true).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "the UI thread waited for the keyring"
+        );
+        let guest = identities()[1].fingerprint();
+        wait_for("paired", || {
+            devices.invite_state(invite.id) == InviteState::Paired(guest)
+        });
+        assert!(registry.lookup(&guest).is_some());
+    }
 
     #[test]
     fn the_registry_decides_ends_guests_and_logs_shares() {
