@@ -49,6 +49,12 @@ pub const ENTRY_COST: usize = 32;
 const MAX_FILE: u64 = (MAX_TOTAL as u64) * 6 + (64 << 10);
 /// How long after the first change the file is written (the changes until then go with it).
 pub const DEBOUNCE: Duration = Duration::from_millis(500);
+/// How long after a failed write the file is written again (tests: at once after the pause).
+const RETRY: Duration = if cfg!(test) {
+    DEBOUNCE
+} else {
+    Duration::from_secs(10)
+};
 
 // What the host functions return for the plugin (the SDK has the same numbers). A get or a
 // list of the keys returns the place of its result (`ptr << 32 | len`, never negative), the
@@ -244,6 +250,8 @@ struct Inner {
     scheduled: bool,
     /// The plugin was told once in the log that its store is full.
     full_logged: bool,
+    /// The last write failed (said once in the log until a write works again).
+    write_failed: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -262,6 +270,7 @@ impl Store {
                 dirty: false,
                 scheduled: false,
                 full_logged: false,
+                write_failed: false,
             }),
             removed: Mutex::new(false),
         }
@@ -349,6 +358,11 @@ impl Store {
     /// Notes a change and schedules the write of the file (once until it is written).
     fn changed(self: &Arc<Self>, inner: &mut Inner) {
         inner.dirty = true;
+        self.schedule(inner, DEBOUNCE);
+    }
+
+    /// Writes the file after `delay` on a thread of its own, unless that is scheduled already.
+    fn schedule(self: &Arc<Self>, inner: &mut Inner, delay: Duration) {
         if inner.scheduled || self.path.is_none() {
             return;
         }
@@ -357,7 +371,7 @@ impl Store {
         let spawned = std::thread::Builder::new()
             .name("patina-plugin-store".into())
             .spawn(move || {
-                std::thread::sleep(DEBOUNCE);
+                std::thread::sleep(delay);
                 store.flush();
             });
         if spawned.is_err() {
@@ -367,14 +381,23 @@ impl Store {
     }
 
     /// Writes the file now if anything changed since it was last written (and the store is
-    /// not removed).
-    pub fn flush(&self) {
+    /// not removed); a write that fails is tried again after [`RETRY`].
+    pub fn flush(self: &Arc<Self>) {
+        if !self.write_out() {
+            let mut inner = lock(&self.inner);
+            self.schedule(&mut inner, RETRY);
+        }
+    }
+
+    /// [`Store::flush`] without trying again: false when the write failed (the store stays
+    /// changed).
+    fn write_out(&self) -> bool {
         let Some(path) = &self.path else {
-            return;
+            return true;
         };
         let removed = lock(&self.removed);
         if *removed {
-            return;
+            return true;
         }
         let bytes = {
             let mut inner = lock(&self.inner);
@@ -385,17 +408,27 @@ impl Store {
                     inner.dirty = false;
                     bytes
                 }
-                _ => return,
+                _ => return true,
             }
         };
-        if let Err(error) = write(path, &bytes) {
-            log::warn!(
-                target: "patina::plugins",
-                "plugins: the store of {} could not be written: {error}",
-                self.name
-            );
-            // Written again with the next change, or when Patina quits.
-            lock(&self.inner).dirty = true;
+        let result = write(path, &bytes);
+        let mut inner = lock(&self.inner);
+        match result {
+            Ok(()) => {
+                inner.write_failed = false;
+                true
+            }
+            Err(error) => {
+                if !std::mem::replace(&mut inner.write_failed, true) {
+                    log::warn!(
+                        target: "patina::plugins",
+                        "plugins: the store of {} could not be written: {error}; it is tried again",
+                        self.name
+                    );
+                }
+                inner.dirty = true;
+                false
+            }
         }
     }
 
@@ -447,6 +480,14 @@ impl Store {
                 Ok(Entries::default())
             }
         }
+    }
+}
+
+impl Drop for Store {
+    /// The last handle goes (the plugin was turned off or updated): what is not yet written is
+    /// (a scheduled write holds a handle, so this is only left after a thread could not start).
+    fn drop(&mut self) {
+        self.write_out();
     }
 }
 
@@ -831,6 +872,28 @@ mod tests {
         flush_all();
         let entries = parse(&fs::read(file(data.path())).unwrap()).unwrap();
         assert_eq!(entries.get("b"), Some("2"));
+    }
+
+    /// A write that fails (the disk full, the folder blocked) is tried again later, not only
+    /// with the next change or when Patina quits.
+    #[test]
+    fn a_failed_write_is_tried_again() {
+        let data = TempDir::new();
+        let store = open(data.path(), "failing", MAX_TOTAL);
+        store.set(b"a", b"1".to_vec()).unwrap();
+        // A file where the folder `plugin-data` belongs (before the pause is over): the write
+        // fails.
+        fs::write(data.path().join(DIR), b"x").unwrap();
+        let path = dir(data.path(), "failing").join(FILE);
+        std::thread::sleep(DEBOUNCE * 2);
+        fs::remove_file(data.path().join(DIR)).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while fs::symlink_metadata(&path).is_err() {
+            assert!(std::time::Instant::now() < deadline, "never written");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let entries = parse(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.get("a"), Some("1"));
     }
 
     #[test]
