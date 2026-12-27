@@ -281,6 +281,13 @@ mod tests {
         read: Duration::from_millis(700),
         total: Duration::from_secs(4),
     };
+    /// The timeouts of the tests that are not about timeouts: a TLS handshake of a debug build
+    /// on a busy machine (many tests at once) can take longer than `SHORT`'s read timeout.
+    const ROOMY: Timeouts = Timeouts {
+        connect: Duration::from_secs(10),
+        read: Duration::from_secs(10),
+        total: Duration::from_secs(20),
+    };
 
     fn host(server: &Server) -> HostEntry {
         parse_host_entry(&format!("localhost:{}", server.port())).unwrap()
@@ -298,6 +305,11 @@ mod tests {
     }
 
     fn fetch(server: &Server, path: &str) -> Result<Fetched, FetchError> {
+        Net::for_tests(server.ca(), ROOMY).fetch(&plan_for(server, path), None, ROOMY.total)
+    }
+
+    /// `fetch` with the client's short timeouts (for `/slow`).
+    fn fetch_short(server: &Server, path: &str) -> Result<Fetched, FetchError> {
         Net::for_tests(server.ca(), SHORT).fetch(&plan_for(server, path), None, SHORT.total)
     }
 
@@ -327,11 +339,11 @@ mod tests {
         assert_eq!(header("cookie"), None);
         assert_eq!(header("accept-encoding"), None, "no compression");
         // A POST with its body; a status of the server is a response, not an error.
-        let net = Net::for_tests(server.ca(), SHORT);
+        let net = Net::for_tests(server.ca(), ROOMY);
         let mut post = plan_for(&server, "/echo");
         post.method = Method::Post;
         post.body = Some("{\"q\":1}".into());
-        let echoed = net.fetch(&post, None, SHORT.total).unwrap();
+        let echoed = net.fetch(&post, None, ROOMY.total).unwrap();
         assert_eq!(echoed.body, b"{\"q\":1}");
         let seen = server.seen();
         assert_eq!(
@@ -339,7 +351,7 @@ mod tests {
             ("POST", &b"{\"q\":1}"[..])
         );
         let failed = net
-            .fetch(&plan_for(&server, "/status/500"), None, SHORT.total)
+            .fetch(&plan_for(&server, "/status/500"), None, ROOMY.total)
             .unwrap();
         assert_eq!((failed.status, failed.body.as_slice()), (500, &b"oops"[..]));
         // The token header goes only where it is given.
@@ -347,7 +359,7 @@ mod tests {
             .fetch(
                 &plan_for(&server, "/echo-auth"),
                 Some(("authorization", "Bearer tok3n")),
-                SHORT.total,
+                ROOMY.total,
             )
             .unwrap();
         assert_eq!(with.body, b"Bearer tok3n");
@@ -362,7 +374,7 @@ mod tests {
         assert!(untrusted.seen().is_empty() && other.seen().is_empty());
         // Plain HTTP never leaves Patina.
         let server = Server::start(Leaf::Trusted);
-        let net = Net::for_tests(server.ca(), SHORT);
+        let net = Net::for_tests(server.ca(), ROOMY);
         let plain = net
             .agent
             .get(format!("http://localhost:{}/ok", server.port()))
@@ -379,7 +391,7 @@ mod tests {
         assert_eq!(moved.location, b"https://other.invalid/x");
         assert_eq!(server.seen().len(), 1, "the redirect was not followed");
         assert_eq!(fetch(&server, "/big"), Err(FetchError::TooLarge));
-        assert_eq!(fetch(&server, "/slow"), Err(FetchError::Timeout));
+        assert_eq!(fetch_short(&server, "/slow"), Err(FetchError::Timeout));
         // A port where nobody listens.
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = closed.local_addr().unwrap().port();
@@ -391,9 +403,9 @@ mod tests {
             ..RawRequest::default()
         };
         let plan = net::plan(&approved, &request, &[]).unwrap();
-        let net = Net::for_tests(server.ca(), SHORT);
+        let net = Net::for_tests(server.ca(), ROOMY);
         assert_eq!(
-            net.fetch(&plan, None, SHORT.total),
+            net.fetch(&plan, None, ROOMY.total),
             Err(FetchError::Connect)
         );
     }
@@ -459,7 +471,7 @@ mod tests {
             token: false,
             requests: Mutex::new(Vec::new()),
         };
-        let net = Net::for_tests(server.ca(), SHORT);
+        let net = Net::for_tests(server.ca(), ROOMY);
         let answer = exchange::run(job(&server), &plugin, Some(&net), None).unwrap();
         assert!(String::from_utf8(answer).unwrap().contains("done"));
         let requests = plugin.requests.lock().unwrap();
@@ -503,7 +515,7 @@ mod tests {
                 slot: "alarm-feed".into(),
             },
         )];
-        let net = Net::for_tests(server.ca(), SHORT);
+        let net = Net::for_tests(server.ca(), ROOMY);
         let ran = exchange::execute(job, &plugin, Some(&net), Some(&store), None);
         assert!(ran.result.is_ok() && ran.notes.is_empty());
         let seen = server.seen();
@@ -609,7 +621,7 @@ mod tests {
         let long = Transfer::v3(16, Some(1), Some(3));
         assert_eq!(fetch_v3(&server, "/slow", long).unwrap().body, b"late");
         // API 2 keeps the client's timeouts.
-        assert_eq!(fetch(&server, "/slow"), Err(FetchError::Timeout));
+        assert_eq!(fetch_short(&server, "/slow"), Err(FetchError::Timeout));
     }
 
     /// Asks for `/huge` and keeps the `fetched` request it gets.
@@ -654,7 +666,7 @@ mod tests {
         job.request = api::request_json(&Call::Refresh, 3, Lang::En);
         job.transfer = Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
         job.budget = net::exchange_budget(3);
-        let net = Net::for_tests(server.ca(), SHORT);
+        let net = Net::for_tests(server.ca(), ROOMY);
         exchange::run(job, &plugin, Some(&net), None).unwrap();
         let fetched = plugin.fetched.lock().unwrap().take().unwrap();
         let json: serde_json::Value = serde_json::from_slice(&fetched).unwrap();

@@ -1541,7 +1541,7 @@ mod tests {
     #[test]
     fn a_burst_of_marks_through_a_real_pty_is_recorded_completely() {
         // 1500 commands printed as fast as the shell can, all marks in a few reads.
-        let script = "i=0; while [ $i -lt 1500 ]; do printf '\\033]133;A\\007$ \\033]133;B\\007c\\r\\n\\033]133;C\\007o\\r\\n\\033]133;D;0\\007'; i=$((i+1)); done; echo burst-finished; sleep 5";
+        let script = "i=0; while [ $i -lt 1500 ]; do printf '\\033]133;A\\007$ \\033]133;B\\007c\\r\\n\\033]133;C\\007o\\r\\n\\033]133;D;0\\007'; i=$((i+1)); done; echo burst-finished; read -r _";
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let shell = Shell::new(
             crate::test_env::sh(),
@@ -1561,17 +1561,32 @@ mod tests {
             TermOptions::default(),
         )
         .unwrap();
-        let started = Instant::now();
-        // The shell stays alive a little longer: marks of a shell that has ended are only
-        // recorded when the terminal happens to be free (nothing is left to show anyway).
-        wait_until(&session, "the end of the burst", |s| {
-            s.visible_text().contains("burst-finished")
-                && blocks::lock(s.blocks())
-                    .iter()
-                    .last()
-                    .is_some_and(|b| b.id == 1500 && b.state() == State::Finished)
-        });
-        let _ = started;
+        // The shell stays alive until the session goes: marks of a shell that has ended are
+        // only recorded when the terminal happens to be free (nothing is left to show anyway).
+        // The shell and the PTY reader take turns for every command: on a busy machine each
+        // turn waits for a CPU, so the burst may take long, but it must not stall.
+        let mut progress = (0, Instant::now());
+        loop {
+            let last = blocks::lock(session.blocks())
+                .iter()
+                .last()
+                .map(|b| (b.id, b.state()));
+            if session.visible_text().contains("burst-finished")
+                && last == Some((1500, State::Finished))
+            {
+                break;
+            }
+            let id = last.map_or(0, |(id, _)| id);
+            if id > progress.0 {
+                progress = (id, Instant::now());
+            }
+            assert!(
+                progress.1.elapsed() < Duration::from_secs(15),
+                "the burst stalled at block {id}; screen:\n{}",
+                session.visible_text()
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
         let mut guard = blocks::lock(session.blocks());
         // 3000 lines fit into the history: every block stays (they go with the scrollback).
         assert_eq!(guard.len(), 1500);

@@ -127,8 +127,11 @@ impl Server {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
+                    // A thread per connection: a request the client gave up on (`/slow`) must
+                    // not hold up the next one.
                     if let Ok(stream) = stream {
-                        serve(stream, &config, &seen, &files);
+                        let (config, seen, files) = (config.clone(), seen.clone(), files.clone());
+                        std::thread::spawn(move || serve(stream, &config, &seen, &files));
                     }
                 }
             })

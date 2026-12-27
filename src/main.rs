@@ -37,6 +37,7 @@ mod conformance;
 mod connection;
 mod conntype;
 mod copyfmt;
+mod cpu_time;
 mod crashlog;
 mod divider;
 mod dnd;
@@ -3400,7 +3401,7 @@ impl App {
         // A program that ended in the foreground may have left its modes on; an ssh
         // connection that ended leaves no remote `user@host` in the header.
         if pane.watch_foreground() {
-            pane.prompt.forget_label();
+            pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
         // A pane of a host shows images only with the setting for ssh panes
@@ -10535,7 +10536,7 @@ impl Pane {
     }
 
     /// Follows the program in the foreground of a shell pane at each wake-up (one `tcgetpgrp`;
-    /// the command line is read once when a program comes to the front). When it has ended
+    /// the command line is read until it shows an ssh/tsh connection). When it has ended
     /// and the shell is back, a pane without the shell integration's prompt marks gets the
     /// mouse, focus, cursor and screen modes the program left behind reset, and its kitty
     /// keyboard flags (with the marks the shell's prompt does it, see `shell_modes.rs`; the
@@ -10546,7 +10547,10 @@ impl Pane {
             return false;
         }
         match (self.session.shell_in_front(), self.foreground) {
-            (Some(false), None) => {
+            // Looked at again until it is a connection: the first look may come before the
+            // program runs (the shell's child between fork and exec still reads as the shell)
+            // or while a wrapper (`env`, a script) has yet to start ssh.
+            (Some(false), None | Some(false)) => {
                 self.foreground = Some(self.foreground_connection().is_some());
                 false
             }
@@ -13712,16 +13716,14 @@ mod tests {
             SearchMsg::Input("zzz-no-such-text".into()),
         ));
         assert!(!app.search_pending(), "an open search alone needs no timer");
-        // Output right after a scan waits for the pause.
-        let due = app
-            .focused_mut()
-            .search
-            .as_mut()
-            .unwrap()
-            .output(Instant::now() - Duration::from_secs(1));
+        // Output right after a scan waits for the pause. The scan of the input took as long as
+        // the machine let it (its cost lengthens the pause): one that took no time ends now.
+        let search = app.focused_mut().search.as_mut().unwrap();
+        search.hold_scans_until(Instant::now());
+        let due = search.output(Instant::now());
         assert!(!due);
         assert!(app.search_pending());
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(crate::search::MIN_GAP + Duration::from_millis(50));
         let _ = app.update(Message::SearchTick);
         assert!(!app.search_pending());
     }
@@ -16374,9 +16376,14 @@ mod tests {
         second.save_session();
         let _ = second.update(Message::Housekeeping);
         assert_eq!(std::fs::read(&file).unwrap(), saved);
-        // Once the first one has ended, the next window owns the session again.
+        // Once the first one has ended, the next window owns the session again (a child another
+        // test forks in this moment holds a copy of the lock until it runs its program).
         drop(first_lock);
-        assert_eq!(claim_session(Some(file.clone())).0, Some(file));
+        let until = Instant::now() + Duration::from_secs(10);
+        while claim_session(Some(file.clone())).0.is_none() {
+            assert!(Instant::now() < until, "the session stays taken");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -16427,8 +16434,7 @@ mod tests {
         let _ = app.update(Message::QuitSignal);
         assert!(app.w.pending_close.is_none(), "no question");
         assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
-        assert!(recorder::wait_for_writers(Duration::from_secs(10)));
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.lines().any(|line| line.ends_with(" | signal-42")),
             "{text}"
@@ -19166,6 +19172,20 @@ mod tests {
             .clone()
     }
 
+    /// The recording at `path` once its writer has written the end line (at most 10 s).
+    /// Not `recorder::wait_for_writers`: that waits for every writer of the process, those of
+    /// the recordings other tests run at the same time too.
+    fn ended_recording(path: &Path) -> String {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if text.contains("# Ended: ") || Instant::now() >= end {
+                return text;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn log_files(dir: &Path) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("docs").join("patina-protokolle"))
             .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
@@ -19295,7 +19315,7 @@ mod tests {
             app.notices
         );
 
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.starts_with("# Patina evidence log 1\n# Started: 20"),
             "{text}"
@@ -19448,9 +19468,7 @@ mod tests {
             "{:?}",
             app.notices
         );
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
         assert_eq!(lines_of(&app, id), lines);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -19466,7 +19484,7 @@ mod tests {
         let path = recording_path(&app, second);
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::ClosePane)));
         assert!(app.pane_by_id(second).is_none());
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.trim_end()
                 .lines()
@@ -19490,9 +19508,7 @@ mod tests {
         let path = recording_path(&app, third);
         let _ = app.update(Message::Term(third, TermEvent::Exit(Some(0))));
         assert!(app.pane_by_id(third).is_none());
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
 
         // A whole tab.
         app.new_tab();
@@ -19500,17 +19516,13 @@ mod tests {
         let _ = app.start_recording(in_tab);
         let path = recording_path(&app, in_tab);
         let _ = app.close_tab(1);
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
         assert!(app.pane_by_id(first).is_some());
         // Quitting finishes what still runs.
         let _ = app.start_recording(first);
         let path = recording_path(&app, first);
         let _ = app.update(Message::CloseRequested);
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -19552,7 +19564,7 @@ mod tests {
             !app.pane_by_id(id).unwrap().session.is_recording(),
             "the recording ended with the process"
         );
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.starts_with("# Patina evidence log 1\n# Started: ")
                 && text.contains("\n# Pane: admin@web01\n"),
@@ -19706,12 +19718,11 @@ mod tests {
         enter(&mut app);
         assert!(wait_for(&app, "window-last-42"), "{}", screen(&app));
         let _ = app.update(Message::CloseRequested);
-        assert!(recorder::wait_for_writers(Duration::from_secs(10)));
         for (path, needle) in [
             (closing_path, "pane-last-42"),
             (kept_path, "window-last-42"),
         ] {
-            let text = std::fs::read_to_string(&path).unwrap();
+            let text = ended_recording(&path);
             assert!(
                 text.lines()
                     .any(|line| line.ends_with(&format!(" | {needle}"))),

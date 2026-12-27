@@ -54,6 +54,7 @@ mod patina {
     pub mod connection;
     pub mod conntype;
     pub mod copyfmt;
+    pub mod cpu_time;
     pub mod crashlog;
     pub mod divider;
     pub mod editor;

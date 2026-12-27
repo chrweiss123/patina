@@ -2661,7 +2661,7 @@ mod tests {
         .unwrap();
 
         session.write(b"seq 1 100; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        assert!(wait_for(&session, "\ndone\n$"));
         assert!(!session.visible_text().contains("\n50\n"));
 
         // Scroll back 50 lines: line 50 (history) must become visible, the end must not.
@@ -2899,7 +2899,7 @@ mod tests {
         assert_eq!(session.selection_text(), None);
         assert!(!session.has_selection());
         session.write(b"seq 1 30; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        assert!(wait_for(&session, "\ndone\n$"));
 
         session.select_all();
         assert!(
@@ -2996,7 +2996,9 @@ mod tests {
         let session =
             Session::new(6, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         session.write(b"seq 1 300; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        // The output's line: the echo of the typed line can come before the shell's first
+        // prompt, so "done" right before a prompt may also be the command itself.
+        assert!(wait_for(&session, "\ndone\n$"));
         assert_eq!(session.term.lock().history_size(), 100);
 
         session.set_options(TermOptions {

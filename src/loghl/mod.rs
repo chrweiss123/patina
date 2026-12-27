@@ -238,7 +238,7 @@ pub fn bold(look: Look) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use crate::cpu_time::CpuInstant;
 
     use super::*;
     use crate::search::tests::{feed, term_with_history};
@@ -306,7 +306,8 @@ mod tests {
 
     /// A rough measure, not a benchmark: 10,000 rows of typical log lines, scanned once and
     /// then from the cache, with an IOC list of 100,000 entries. The numbers are printed
-    /// (`cargo test loghl -- --nocapture`); the bound is loose so slow test machines pass.
+    /// (`cargo test loghl -- --nocapture`); the bound is loose so slow test machines pass, and
+    /// it is CPU time, so a busy machine does not count.
     #[test]
     fn ten_thousand_rows_are_scanned_quickly() {
         let iocs = IocSet::new((0..100_000).map(|n| format!("host{n}.evil.example")));
@@ -328,18 +329,18 @@ mod tests {
         let grid = term.grid();
         let lines = -(grid.history_size() as i32)..term.screen_lines() as i32;
         let count = lines.len();
-        let started = Instant::now();
+        let started = CpuInstant::now();
         let spans: usize = lines.clone().map(|line| lit.spans(grid, line).len()).sum();
         let cold = started.elapsed();
         assert!(spans >= 5 * 9_000, "{spans} spans");
         // More rows than the cache holds: the warm pass takes the newest 8,000.
         let newest = lines.end - 8_000..lines.end;
         newest.clone().for_each(|line| drop(lit.spans(grid, line)));
-        let started = Instant::now();
+        let started = CpuInstant::now();
         let again: usize = newest.map(|line| lit.spans(grid, line).len()).sum();
         let warm = started.elapsed();
         assert!(again >= 5 * 7_000);
-        let started = Instant::now();
+        let started = CpuInstant::now();
         for _ in 0..100 {
             lit.rows(&term);
         }
