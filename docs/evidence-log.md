@@ -43,6 +43,10 @@ is only written locally, and nothing of it goes anywhere unless you export it.
   nothing is written. When a remote host echoes the input after a line that
   asks for a password (`Password:`, `[sudo] password for ...:`, `Enter
   passphrase ...:`), the rest of that line is left out and a note says so.
+- Old content shown again is not written: the screen of a [tmux](tmux.md)
+  pane as it was when Patina attached, and the kept output of a
+  [persistent session](persistent-sessions.md) when it comes back. Only what
+  comes after it is new output.
 - Very long lines are split into pieces of 8 KiB.
 - Secrets that are shown on the screen (a `cat` of a key file, a token in
   output) are in the log. Keep the files private, as they are by default.

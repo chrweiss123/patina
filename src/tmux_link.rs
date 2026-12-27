@@ -23,7 +23,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -321,6 +321,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Where a pane's output goes.
 struct Feed {
     stream: Arc<UnixStream>,
+    /// The captured screen adds its length here before it is written (see `PaneFeed`).
+    restored: Arc<AtomicUsize>,
     /// Its capture arrived: output is written from now on (earlier output is in the capture).
     live: bool,
     info: tmux_cm::CaptureInfo,
@@ -434,12 +436,13 @@ impl Link {
         &self.sender
     }
 
-    /// Output of `pane` goes into `stream` once its capture has arrived (see `capture`).
-    pub fn add_feed(&self, pane: u32, stream: Arc<UnixStream>) {
+    /// Output of `pane` goes into `feed` once its capture has arrived (see `capture`).
+    pub fn add_feed(&self, pane: u32, feed: PaneFeed) {
         lock(&self.feeds).insert(
             pane,
             Feed {
-                stream,
+                stream: feed.stream,
+                restored: feed.restored,
                 live: false,
                 info: tmux_cm::CaptureInfo::default(),
             },
@@ -799,15 +802,18 @@ impl Reader {
                     let mut feeds = lock(&self.feeds);
                     feeds.get_mut(&pane).map(|feed| {
                         feed.live = true;
-                        (feed.stream.clone(), feed.info)
+                        (feed.stream.clone(), feed.restored.clone(), feed.info)
                     })
                 };
-                if let Some((stream, info)) = target {
+                if let Some((stream, restored, info)) = target {
                     let screen = if ok {
                         tmux_cm::initial_screen(&lines, &info)
                     } else {
                         tmux_cm::initial_screen(&[], &info)
                     };
+                    // Old content: shown, never recorded as new output (live output for this
+                    // pane only follows it, from this thread).
+                    restored.fetch_add(screen.len(), Ordering::AcqRel);
                     if (&*stream).write_all(&screen).is_err() {
                         lock(&self.feeds).remove(&pane);
                     }
@@ -823,9 +829,19 @@ impl Reader {
     }
 }
 
+/// Where a tmux pane's output is written (for `Link::add_feed`).
+#[derive(Clone)]
+pub struct PaneFeed {
+    stream: Arc<UnixStream>,
+    /// Restored content about to be written adds its length here first (see
+    /// `session::VirtualPort`).
+    restored: Arc<AtomicUsize>,
+}
+
 /// The input side of one tmux pane.
 pub struct PanePort {
     feed: Arc<UnixStream>,
+    restored: Arc<AtomicUsize>,
     input: Arc<Mutex<Option<Sender>>>,
     /// Closed when the port goes: the session's event loop ends (see `Session::virtual_pane`).
     _end: UnixStream,
@@ -836,7 +852,12 @@ impl PanePort {
     /// input comes out; `end`: closing it ends the session's event loop) and starts
     /// "tmux-input", which sends what the session's input writes to tmux pane `pane` through
     /// the attached link (nothing while detached). The thread ends with the session.
-    pub fn bind(peer: UnixStream, end: UnixStream, pane: u32) -> io::Result<Self> {
+    pub fn bind(
+        peer: UnixStream,
+        end: UnixStream,
+        restored: Arc<AtomicUsize>,
+        pane: u32,
+    ) -> io::Result<Self> {
         let feed = Arc::new(peer);
         let input: Arc<Mutex<Option<Sender>>> = Arc::new(Mutex::new(None));
         let reader = feed.clone();
@@ -864,6 +885,7 @@ impl PanePort {
             })?;
         Ok(Self {
             feed,
+            restored,
             input,
             _end: end,
         })
@@ -880,8 +902,11 @@ impl PanePort {
     }
 
     /// Where the pane's output is written (for `Link::add_feed`).
-    pub fn feed(&self) -> Arc<UnixStream> {
-        self.feed.clone()
+    pub fn feed(&self) -> PaneFeed {
+        PaneFeed {
+            stream: self.feed.clone(),
+            restored: self.restored.clone(),
+        }
     }
 }
 
@@ -1139,7 +1164,7 @@ done
         }
         let (ours, peer) = UnixStream::pair().unwrap();
         let (_end_ours, end) = UnixStream::pair().unwrap();
-        let port = PanePort::bind(peer, end, 1).unwrap();
+        let port = PanePort::bind(peer, end, Arc::default(), 1).unwrap();
         port.attach(link.sender());
         link.add_feed(1, port.feed());
         link.sender().send(TmuxCommand::ListPanes);
@@ -1265,7 +1290,7 @@ done
         }
         let (ours, peer) = UnixStream::pair().unwrap();
         let (_end_ours, end) = UnixStream::pair().unwrap();
-        let port = PanePort::bind(peer, end, 1).unwrap();
+        let port = PanePort::bind(peer, end, Arc::default(), 1).unwrap();
         port.attach(&sender);
         let paste: Vec<u8> = (0..3usize << 20)
             .map(|i| u8::try_from(i % 251).unwrap())
@@ -1453,7 +1478,7 @@ done
         let sender = Sender::new(lines);
         let (ours, peer) = UnixStream::pair().unwrap();
         let (end_ours, end) = UnixStream::pair().unwrap();
-        let port = PanePort::bind(peer, end, 3).unwrap();
+        let port = PanePort::bind(peer, end, Arc::default(), 3).unwrap();
         (&ours).write_all(b"x").unwrap();
         thread::sleep(Duration::from_millis(100));
         assert!(received.try_recv().is_err());

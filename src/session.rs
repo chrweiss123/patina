@@ -388,6 +388,9 @@ pub struct Session {
 pub struct VirtualPort {
     pub peer: UnixStream,
     pub end: UnixStream,
+    /// Restored old content about to be written to `peer` adds its length here first: it is
+    /// shown but never recorded (see `TapReader`).
+    pub restored: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// `Io::child_pid` of a session without a local process (`Session::virtual_pane`): `/proc`
@@ -667,6 +670,7 @@ impl Session {
             new_term(id, size, tx, options);
         let (ours, peer) = UnixStream::pair()?;
         let (our_end, end) = UnixStream::pair()?;
+        let restored = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         images.set_cell(cell.0, cell.1);
         let blocks = blocks::shared();
         blocks::lock(&blocks).set_scrollback(scrollback_lines);
@@ -676,7 +680,7 @@ impl Session {
         let wake = listener.clone();
         let loop_end = LoopEnd::new(loop_ended.clone(), move || wake.send_event(Event::Wakeup));
         let tap = TapPty::new(
-            PtyBackend::Virtual(VirtualEnd::new(ours, our_end)?),
+            PtyBackend::Virtual(VirtualEnd::new(ours, our_end, restored.clone())?),
             term.clone(),
             blocks.clone(),
             images.clone(),
@@ -707,7 +711,14 @@ impl Session {
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         };
-        Ok((session, VirtualPort { peer, end }))
+        Ok((
+            session,
+            VirtualPort {
+                peer,
+                end,
+                restored,
+            },
+        ))
     }
 
     /// Whether this is a session without a process (`virtual_pane`).

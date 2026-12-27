@@ -56,7 +56,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -121,6 +121,11 @@ pub trait Sink {
     fn finish_decode(&mut self, place: bool) -> bool;
     /// Forget the image being decoded (the child has ended).
     fn abandon_decode(&mut self);
+    /// The bytes read now are a held shell's kept output being replayed (see
+    /// `persist_client.rs`): old output, never recorded.
+    fn replaying(&self) -> bool {
+        false
+    }
     /// A program reported its progress (`OSC 9;4`, see `progress.rs`). It needs no place in
     /// the terminal, so it is no cut: it is handed on as soon as it is scanned.
     fn progress(&mut self, _update: crate::progress::Update) {}
@@ -166,6 +171,9 @@ pub struct TapReader<R, S> {
     exited: bool,
     /// Where the bytes handed out are copied to while the pane is recorded (see `recorder.rs`).
     recorder: Option<Arc<recorder::Slot>>,
+    /// How many of the next bytes read are restored old content (a tmux pane's screen captured
+    /// at attach, see `tmux_link.rs`): never copied to the recorder.
+    restored: Option<Arc<AtomicUsize>>,
     /// When the core ends the open synchronized update on its own (see `next_mark`).
     sync_deadline: Option<Instant>,
     /// The PTY had nothing more to read since the update was last begun.
@@ -194,6 +202,7 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             decode_place: false,
             exited: false,
             recorder: None,
+            restored: None,
             sync_deadline: None,
             drained: false,
             dropped: Vec::new(),
@@ -212,6 +221,22 @@ impl<R: Read, S: Sink> TapReader<R, S> {
     pub fn with_recorder(mut self, slot: Arc<recorder::Slot>) -> Self {
         self.recorder = Some(slot);
         self
+    }
+
+    /// Counts restored bytes off `restored` (see the field) as they are read.
+    pub fn with_restored(mut self, restored: Option<Arc<AtomicUsize>>) -> Self {
+        self.restored = restored;
+        self
+    }
+
+    /// How many of the `len` bytes just read are restored content (taken off the count).
+    fn take_restored(&self, len: usize) -> usize {
+        self.restored.as_ref().map_or(0, |left| {
+            left.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                Some(n - n.min(len))
+            })
+            .map_or(0, |n| n.min(len))
+        })
     }
 
     /// The child process has ended. The event loop now reads what is left in a single
@@ -320,9 +345,14 @@ impl<R: Read, S: Sink> TapReader<R, S> {
 impl<R: Read, S: Sink> Read for TapReader<R, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let result = self.read_tapped(buf);
-        if let (Ok((len, false)), Some(slot)) = (&result, &self.recorder) {
-            // Exactly the bytes the program sent, in order (not the ones the reader added).
-            slot.feed(&buf[..*len]);
+        if let Ok((len, false)) = &result {
+            // Old content shown again (a tmux pane's captured screen, a kept shell's replay)
+            // is no new output: it is never recorded.
+            let restored = self.take_restored(*len);
+            if let Some(slot) = self.recorder.as_ref().filter(|_| !self.sink.replaying()) {
+                // Exactly the bytes the program sent, in order (not the ones the reader added).
+                slot.feed(&buf[restored..*len]);
+            }
         }
         result.map(|(len, _)| len)
     }
@@ -603,7 +633,8 @@ impl PtySink {
     /// Hands a recorded mark on to a running recording (the terminal is locked by the caller:
     /// lock order terminal, then blocks).
     fn forward_mark(&self, mark: Mark) {
-        if !self.recorder.is_active() {
+        // Marks of replayed output are as old as the output.
+        if !self.recorder.is_active() || self.listener.replaying() {
             return;
         }
         let typed = if mark == Mark::OutputStart {
@@ -636,6 +667,10 @@ impl PtySink {
 }
 
 impl Sink for PtySink {
+    fn replaying(&self) -> bool {
+        self.listener.replaying()
+    }
+
     fn resolve(&mut self, found: Found, at: Instant, _place: bool) {
         match found {
             Found::Mark(mark) => {
@@ -766,16 +801,19 @@ pub enum PtyBackend {
 pub struct VirtualEnd {
     file: File,
     end: UnixStream,
+    /// How many of the next bytes in `file` are restored old content (see `TapReader`).
+    restored: Arc<AtomicUsize>,
 }
 
 impl VirtualEnd {
     /// `file` and `end` are made nonblocking here.
-    pub fn new(file: UnixStream, end: UnixStream) -> io::Result<Self> {
+    pub fn new(file: UnixStream, end: UnixStream, restored: Arc<AtomicUsize>) -> io::Result<Self> {
         file.set_nonblocking(true)?;
         end.set_nonblocking(true)?;
         Ok(Self {
             file: File::from(std::os::fd::OwnedFd::from(file)),
             end,
+            restored,
         })
     }
 }
@@ -915,6 +953,10 @@ impl TapPty {
             let _ = (&decoder_wake).write(&[1]);
         });
         let registration = Arc::new(Mutex::new(Registration::default()));
+        let restored = match &pty {
+            PtyBackend::Virtual(end) => Some(end.restored.clone()),
+            _ => None,
+        };
         let sink = PtySink {
             term,
             blocks,
@@ -931,7 +973,8 @@ impl TapPty {
             pty,
             reader: TapReader::new(source, sink)
                 .with_scanner(scanner)
-                .with_recorder(recorder),
+                .with_recorder(recorder)
+                .with_restored(restored),
             writer,
             wake,
             registration,
@@ -1074,11 +1117,16 @@ mod tests {
         decode_waits_left: usize,
         /// Times the reader waited for the terminal.
         waits: usize,
+        /// What the reads bring now is a kept shell's replayed output.
+        replaying: bool,
     }
 
     struct TestSink(Rc<RefCell<World>>);
 
     impl Sink for TestSink {
+        fn replaying(&self) -> bool {
+            self.0.borrow().replaying
+        }
         fn resolve(&mut self, found: Found, _at: Instant, place: bool) {
             let mut world = self.0.borrow_mut();
             assert!(
@@ -1517,6 +1565,68 @@ mod tests {
                 "chunk {chunk}"
             );
         }
+    }
+
+    /// A tmux pane's captured screen and a kept shell's replay are shown, but they are old
+    /// output: a running recording gets only what comes after them.
+    #[test]
+    fn restored_and_replayed_output_is_shown_but_never_recorded() {
+        let old: &[u8] = b"\x1bc\x1b[3Jold command\r\nold output\r\n";
+        let live: &[u8] = b"new output\r\n";
+        let stream = [old, live].concat();
+        let recorded = |restored: usize, replay: bool, chunk: usize| {
+            let world = Rc::new(RefCell::new(World::default()));
+            let slot = recorder::Slot::new(|| {});
+            let buffer = Buffer::default();
+            let recording = recorder::start(
+                &slot,
+                Box::new(buffer.clone()),
+                crate::evidence::format::Header::default(),
+                false,
+            )
+            .unwrap();
+            let count = Arc::new(AtomicUsize::new(restored));
+            let first = if replay { old } else { &stream[..] };
+            let pipe = Pipe(first.chunks(chunk).map(<[u8]>::to_vec).collect());
+            let mut reader = TapReader::new(pipe, TestSink(world.clone()))
+                .with_recorder(slot.clone())
+                .with_restored(Some(count.clone()));
+            let drain = |reader: &mut TapReader<Pipe, TestSink>| {
+                for _ in 0..10_000 {
+                    if reader.inner.0.is_empty() && !world.borrow().wake_requested {
+                        break;
+                    }
+                    pass(reader, &world, 1);
+                }
+            };
+            world.borrow_mut().replaying = replay;
+            drain(&mut reader);
+            if replay {
+                world.borrow_mut().replaying = false;
+                reader
+                    .inner
+                    .0
+                    .extend(live.chunks(chunk).map(<[u8]>::to_vec));
+                drain(&mut reader);
+            }
+            assert_eq!(world.borrow().parsed, stream, "shown unchanged");
+            assert_eq!(count.load(Ordering::Acquire), 0);
+            assert_eq!(recording.stop(), None);
+            buffer.records()
+        };
+        for chunk in [1, 7, stream.len()] {
+            assert_eq!(
+                recorded(old.len(), false, chunk),
+                ["| new output"],
+                "chunk {chunk}"
+            );
+            assert_eq!(recorded(0, true, chunk), ["| new output"], "chunk {chunk}");
+        }
+        // Without either, everything is recorded.
+        assert_eq!(
+            recorded(0, false, 5),
+            ["| old command", "| old output", "| new output"]
+        );
     }
 
     #[test]

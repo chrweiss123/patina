@@ -675,7 +675,12 @@ impl App {
             self.tx.clone(),
             self.fx.options.clone(),
         )
-        .and_then(|(session, port)| Ok((session, PanePort::bind(port.peer, port.end, pane)?)));
+        .and_then(|(session, port)| {
+            Ok((
+                session,
+                PanePort::bind(port.peer, port.end, port.restored, pane)?,
+            ))
+        });
         let (session, port) = match made {
             Ok(made) => made,
             Err(err) => {
@@ -1793,6 +1798,48 @@ touch "$D/stop"
         let _ = app.run_command(Command::ToggleRecording);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("evidence-ok"), "{text}");
+    }
+
+    /// An evidence log started on its own for the host (`auto_hosts`) as the tmux tabs are
+    /// made gets what the panes print from then on, never the old screen captured at attach.
+    #[test]
+    fn an_automatic_evidence_log_leaves_the_captured_screen_out() {
+        let dir = TempDir::for_programs();
+        two_windows(&dir);
+        let mut app = host_app(fake_tmux(&dir));
+        app.recording_env = crate::recorder::Env {
+            home: Some(dir.join("home")),
+            xdg_config_home: Some(dir.join("config")),
+            xdg_documents_dir: Some(dir.join("docs")),
+        };
+        app.settings.recording.auto_hosts = "web01".to_owned();
+        let _ = app.run_command(Command::TmuxConnect);
+        pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
+        let id = app
+            .w
+            .tabs
+            .iter()
+            .filter(|tab| tab.tmux.is_some())
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .find(|pane| pane.tmux.is_some_and(|r| r.pane == 1))
+            .map(|pane| pane.id)
+            .expect("the pane of %1");
+        let path = app
+            .pane_by_id(id)
+            .and_then(|pane| pane.recording.as_ref())
+            .map(|recording| recording.path.clone())
+            .expect("recorded from the start");
+        pump_until(&mut app, "the captured content", |app| {
+            screen_has(app, id, "hello from tmux")
+        });
+        push(&dir, "%output %1 evidence-ok\\015\\012\n");
+        pump_until(&mut app, "the output", |app| {
+            screen_has(app, id, "evidence-ok")
+        });
+        let _ = app.stop_recording(id);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("evidence-ok"), "{text}");
+        assert!(!text.contains("hello from tmux"), "{text}");
     }
 
     #[test]
