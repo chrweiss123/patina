@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 
 mod file;
 pub mod display;
+pub mod form;
 mod hidden;
 pub mod limits;
 mod rules;

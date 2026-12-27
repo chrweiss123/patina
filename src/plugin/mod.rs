@@ -18,6 +18,11 @@ pub mod channels;
 pub mod display;
 pub mod exchange;
 pub mod file;
+#[allow(
+    dead_code,
+    reason = "shortcut: the plugin panels (stage 4) embed the forms; drop this allow then"
+)]
+pub mod form;
 pub mod install;
 pub mod limits;
 pub mod manifest;

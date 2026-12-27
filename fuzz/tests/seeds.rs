@@ -307,6 +307,11 @@ fn plugin_settings() {
 }
 
 #[test]
+fn plugin_form() {
+    run("plugin_form", patina_fuzz::plugin_form);
+}
+
+#[test]
 fn evidence_log() {
     run("evidence_log", patina_fuzz::evidence_log);
 }
