@@ -40,7 +40,7 @@ changes anything on remote hosts.
 | `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |
 | `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.6.0 |
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
-| `<name>.patina-export` | where you save it | an export | `format = 1` to `4` | yes | – | 0.9.0 |
+| `<name>.patina-export` | where you save it | an export | `format = 1` to `5` | yes | – | 0.9.0 |
 | `<label>-<time>.log` | recording folder | an evidence log (never rewritten) | first line `# Patina evidence log 1` | yes | no | 0.13.0 |
 | `session.json` (+ `session.json.lock`) | state | windows, tabs, panes, folders of the last session | `"version": 1` | internal | no | 0.4.0 |
 | `host-history.json` | state | recently used hosts | `"version": 1` | internal | no | 0.5.0 |
@@ -129,7 +129,7 @@ exported.
 | 0.12.0 | `tunnels.toml`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`, `origin.toml`, `repos/<id>/state.toml`, export format 3 |
 | 0.13.0 | `input-history.json`; evidence logs (`# Patina evidence log 1`) replace the plain output logs, which are still read, never rewritten |
 | 1.0.0 | format version lines in every TOML file Patina writes; `.format-<N>.bak` backups; `running` and `recovery.json` for the restore offer after a crash |
-| 2.0.0 | `workspaces.toml`, export format 4 |
+| 2.0.0 | `workspaces.toml`, export format 4; `vpn.toml`, export format 5 |
 
 Every change from 0.4.0 to 1.0 added keys or files; nothing was renamed or removed, so every
 older file is read in full. The test files in `testdata/formats/` hold what each version wrote
@@ -140,8 +140,8 @@ and are read by the tests of every build.
 These formats stay readable and writable by every 1.x version: `config.toml` (with the ids it
 uses: shortcut actions, context menu entries, colour scheme ids, extras, meter items, redaction
 categories), `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`,
-`workspaces.toml` (from 2.0), `broadcast-selections.json`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
-`themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 4), evidence logs
+`workspaces.toml` and `vpn.toml` (from 2.0), `broadcast-selections.json`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
+`themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
 (format 1 and the older plain logs), the keyring entries, and the plugin formats of the plugin
 documentation. The command line options (`--toggle`, `--plugin-tool`, `--check-plugin` and the
 others in [Installation](install.md)) are stable too.

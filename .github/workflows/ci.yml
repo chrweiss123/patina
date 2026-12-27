@@ -1077,6 +1077,9 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The AppArmor profile of the pane VPN (packaging/apparmor), kept as a conffile.
+          test -f /etc/apparmor.d/patina
+          dpkg-query -W -f='${Conffiles}' patina | grep -q /etc/apparmor.d/patina
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi

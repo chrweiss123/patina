@@ -112,6 +112,7 @@ fn current() -> Current {
             version: "1.0.0".into(),
             hash: 0,
         }],
+        vpn: Vec::new(),
     }
 }
 

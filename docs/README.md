@@ -31,6 +31,7 @@ for writing plugins.
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
+- [VPN for a pane](vpn.md): one pane's shell reaches the network only through a WireGuard tunnel
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click

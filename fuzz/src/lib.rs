@@ -132,6 +132,7 @@ mod patina {
     pub mod settings_transfer;
     pub mod settings_tunnels;
     pub mod settings_ui;
+    pub mod settings_vpn;
     pub mod settings_workspaces;
     pub mod sftp;
     pub mod shell_modes;

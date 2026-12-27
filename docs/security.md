@@ -16,10 +16,15 @@
   for plugin repositories (HTTPS, signed lists; only when you press Fetch or
   Check, install or update from one, or turn on the daily check), for requests
   of plugins to servers you approved one by one (HTTPS only, see
-  [Plugins](plugins.md)) and for the SSH connections and tunnels you start; no
-  telemetry. Patina never sends screen contents
+  [Plugins](plugins.md)) and for the SSH connections, tunnels and
+  [pane VPNs](vpn.md) you start; no telemetry. Patina never sends screen contents
   anywhere by itself; a plugin with screen reading and network access could,
   which is why it is marked as powerful.
+- A [VPN for a pane](vpn.md) runs that pane's shell in a user and network
+  namespace of its own, without root: only the tunnel's routes, no way out while
+  it is down, its own DNS only inside the namespace. Its keys are only in the
+  keyring, never in a file, a log or an export; commands in a `.conf` file are
+  never run.
 - The configuration, session, host list and history files have mode 600 in
   directories with mode 700 and are written atomically. They are read
   defensively (size limits, no code is ever executed from them).
