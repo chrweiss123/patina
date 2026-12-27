@@ -93,15 +93,29 @@ struct Kept {
     /// options (see `sshmux.rs`).
     #[serde(default)]
     shared: Vec<u64>,
+    /// Per tab of `snapshot`: the names of the layouts it was opened from or saved as (the
+    /// start layout's tabs stay out of the session file, see `App::save_session`).
+    #[serde(default)]
+    layouts: Vec<Vec<String>>,
+}
+
+/// What comes back of a kept layout (see `Kept::checked`).
+struct Checked {
+    snapshot: Snapshot,
+    held: Option<HeldMap>,
+    shared: Vec<u64>,
+    /// Per tab of `snapshot` (empty when they do not fit it).
+    layouts: Vec<Vec<String>>,
 }
 
 impl Kept {
     /// The layout as the session file would give it, and the ids only if they fit it.
-    fn checked(self) -> Option<(Snapshot, Option<HeldMap>, Vec<u64>)> {
+    fn checked(self) -> Option<Checked> {
         let Kept {
             snapshot,
             held,
             shared,
+            layouts,
         } = self;
         let clean = session_state::sanitize(snapshot.clone())?;
         // Anything cut or changed: the leaves no longer match their ids (the shells then come
@@ -113,7 +127,17 @@ impl Kept {
                 .iter()
                 .zip(&held)
                 .all(|(tab, ids)| tab.layout.leaf_count() == ids.len());
-        Some((clean, fits.then_some(held), shared))
+        let layouts = if fits && layouts.len() == clean.tabs.len() {
+            layouts
+        } else {
+            Vec::new()
+        };
+        Some(Checked {
+            snapshot: clean,
+            held: fits.then_some(held),
+            shared,
+            layouts,
+        })
     }
 }
 
@@ -270,13 +294,25 @@ impl App {
         {
             return;
         }
-        let held = self
+        let tabs: Vec<&Tab> = self
             .window_keys()
             .into_iter()
             .filter_map(|key| self.win(key))
             // As in the snapshot: tmux tabs are tmux's to keep (they never hold a shell here).
             .flat_map(|win| win.tabs.iter().filter(|tab| tab.tmux.is_none()))
-            .map(Self::held_ids)
+            .collect();
+        let held = tabs.iter().map(|tab| Self::held_ids(tab)).collect();
+        let layouts = tabs
+            .iter()
+            .map(|tab| {
+                tab.layouts
+                    .iter()
+                    .filter_map(|id| {
+                        let index = self.settings.layouts.index_of(*id)?;
+                        Some(self.settings.layouts.list[index].name.clone())
+                    })
+                    .collect()
+            })
             .collect();
         let mut shared: Vec<u64> = self
             .all_panes()
@@ -288,6 +324,7 @@ impl App {
             snapshot: self.snapshot(),
             held,
             shared,
+            layouts,
         };
         let Ok(json) = serde_json::to_vec(&kept) else {
             return;
@@ -365,11 +402,30 @@ impl App {
             .and_then(|json| serde_json::from_slice::<Kept>(&json).ok())
             .and_then(Kept::checked);
         let mut windows = Task::none();
-        if let Some((snapshot, held, shared)) = kept {
+        if let Some(Checked {
+            snapshot,
+            held,
+            shared,
+            layouts,
+        }) = kept
+        {
             self.persist.held_map = held;
             self.persist.shared = shared.into_iter().collect();
             let first = self.w.tabs.len();
             let restored = self.restore_tabs(&snapshot, size);
+            // The tabs keep their layout marks (the layouts of this start, by name).
+            for (offset, index) in restored.iter().enumerate() {
+                let ids: Vec<_> = layouts
+                    .get(*index)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| self.settings.layouts.get(name))
+                    .map(|layout| layout.id)
+                    .collect();
+                if let Some(tab) = self.w.tabs.get_mut(first + offset) {
+                    tab.layouts = ids;
+                }
+            }
             self.persist.held_map = None;
             self.persist.shared.clear();
             self.persist.next = None;
@@ -538,9 +594,14 @@ pub(crate) mod tests {
 
         /// A Patina that owns the session, with the setting `on`.
         fn app(&self, on: bool) -> App {
-            SOCKET.with(|socket| *socket.borrow_mut() = Some(self.socket.clone()));
             let mut settings = config::Settings::default();
             settings.general.persistent_sessions = on;
+            self.app_with(settings)
+        }
+
+        /// A Patina that owns the session, with `settings`.
+        fn app_with(&self, settings: config::Settings) -> App {
+            SOCKET.with(|socket| *socket.borrow_mut() = Some(self.socket.clone()));
             let (app, _) = App::with_settings(
                 Some(crate::test_env::shell()),
                 Some(self.state.join("session.json")),
@@ -869,6 +930,41 @@ pub(crate) mod tests {
         let _ = app.close_confirm_message(CloseMsg::Confirm);
         crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
         eventually("every kept shell ends", || setup.held().is_empty());
+        drop(app);
+    }
+
+    /// The tabs of the start layout come back from the service with their mark: with "Both"
+    /// they stay out of the session file (else the next start without kept shells would open
+    /// them twice).
+    #[test]
+    fn start_layout_tabs_keep_their_mark_when_kept_shells_come_back() {
+        let setup = Setup::new();
+        let mut first = setup.app(true);
+        let layout =
+            crate::layouts::SavedLayout::from_snapshot("Desk".to_owned(), &first.snapshot())
+                .unwrap();
+        let id = layout.id;
+        first.settings.layouts.add(layout).unwrap();
+        first.settings.layouts.start = "Desk".to_owned();
+        first.settings.general.on_start = config::OnStart::Both;
+        first.mark_layout_tabs(0, id);
+        first.new_tab();
+        first.persist_push_layout();
+        first.persist.answer = Some(Answer::Keep);
+        first.persist_release_all();
+        let settings = first.settings.clone();
+        drop(first);
+        let mut app = setup.app_with(settings);
+        assert!(app.persist.reattached);
+        assert_eq!(app.w.tabs.len(), 2);
+        assert_eq!(app.w.tabs[0].layouts, [id]);
+        assert!(app.w.tabs[1].layouts.is_empty());
+        app.save_session();
+        let file = setup.state.join("session.json");
+        let saved = session_state::load(&file)
+            .or_else(|| session_state::load(&crate::recovery::recovery_file(&file)))
+            .expect("a saved session");
+        assert_eq!(saved.tabs.len(), 1, "only the tab of its own");
         drop(app);
     }
 
