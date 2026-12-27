@@ -806,6 +806,36 @@ mod tests {
     }
 
     #[test]
+    fn an_api_3_request_may_set_its_timeouts_within_bounds() {
+        let base = Transfer::v3(DEFAULT_RESPONSE_MIB, None, None);
+        assert_eq!((base.connect, base.total), (CONNECT_V3, REQUEST_TOTAL_V3));
+        let mut request = get("https://a.example/");
+        assert_eq!(base.with_request(&request), Some(base));
+        request.timeout = Some(300);
+        request.connect_timeout = Some(1);
+        let own = base.with_request(&request).unwrap();
+        assert_eq!(
+            (own.connect, own.total, own.max_body, own.gzip),
+            (
+                Duration::from_secs(1),
+                Duration::from_secs(300),
+                16 << 20,
+                true
+            )
+        );
+        for (timeout, connect) in [(Some(0), None), (Some(301), None), (None, Some(0))] {
+            request.timeout = timeout;
+            request.connect_timeout = connect;
+            assert_eq!(base.with_request(&request), None, "{timeout:?} {connect:?}");
+        }
+        assert_eq!(Transfer::default(), Transfer::V2);
+        assert_eq!(Transfer::V2.max_body, MAX_BODY);
+        assert!(!Transfer::V2.gzip);
+        assert_eq!(exchange_budget(2), EXCHANGE_BUDGET);
+        assert_eq!(exchange_budget(3), EXCHANGE_BUDGET_V3);
+    }
+
+    #[test]
     fn scrubbing_removes_every_copy_of_the_token() {
         assert_eq!(
             scrub("a tok3n b tok3ntok3n", "tok3n"),

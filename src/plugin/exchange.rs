@@ -1107,6 +1107,51 @@ mod tests {
     }
 
     #[test]
+    fn api_3_requests_bring_their_timeouts_and_get_large_answers() {
+        let ask = serde_json::json!({"fetch": [
+            {"id": "long", "url": "https://alarms.example.com/a", "timeout": 120,
+             "connect_timeout": 20},
+            {"id": "odd", "url": "https://alarms.example.com/b", "timeout": 0}
+        ]})
+        .to_string();
+        let big = "x".repeat(net::MAX_BODY * 4);
+        let answer = big.clone();
+        let server = Server::new(move |_| ok(&answer));
+        let plugin = Script::new(&[&ask, DONE]);
+        let mut v3 = job(&["alarms.example.com"]);
+        v3.api = 3;
+        v3.request = api::request_json(&Call::Refresh, 3, Lang::En);
+        v3.transfer = net::Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
+        v3.budget = net::exchange_budget(3);
+        assert!(run(v3, &plugin, Some(&server), None).is_ok());
+        {
+            let seen = server.seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "the one out of range is refused");
+            let (plan, limit, _) = &seen[0];
+            assert_eq!(plan.transfer.total, Duration::from_secs(120));
+            assert_eq!(plan.transfer.connect, Duration::from_secs(20));
+            assert_eq!(plan.transfer.max_body, 16 << 20);
+            assert!(plan.transfer.gzip);
+            assert!(*limit <= Duration::from_secs(120) && *limit > Duration::from_secs(100));
+        }
+        let responses = &plugin.requests()[1]["responses"];
+        assert_eq!(responses[0]["body"], serde_json::json!(big));
+        assert_eq!(responses[1]["error"], "refused");
+        // API 2: the fields mean nothing, the limits stay.
+        let plugin = Script::new(&[&ask, DONE]);
+        assert!(run(job(&["alarms.example.com"]), &plugin, Some(&server), None).is_ok());
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[1..]
+            .iter()
+            .all(|(plan, limit, _)| plan.transfer == net::Transfer::V2
+                && *limit == net::REQUEST_TOTAL));
+        let responses = &plugin.requests()[1]["responses"];
+        assert_eq!(responses[0]["error"], "too-large");
+        assert_eq!(responses[1]["error"], "too-large");
+    }
+
+    #[test]
     fn the_budget_bounds_every_request() {
         let ask = fetch(&["https://alarms.example.com/a"], None);
         let server = Server::new(|_| ok("{}"));

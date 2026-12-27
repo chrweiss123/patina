@@ -132,6 +132,40 @@ pub fn echo_wasm() -> Vec<u8> {
     .expect("valid test module")
 }
 
+/// Held by tests that measure the resident memory of the process and by those that move many
+/// MiB (API 3 answers), so the one does not see the other's memory.
+pub static LARGE_MEMORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A module whose `patina_alloc` grows the memory as needed, and whose `patina_call` first
+/// asks for `factor` times the request's size more (as a parser would) and answers with the
+/// request's last byte.
+pub fn growing_wasm(factor: i32) -> Vec<u8> {
+    wat::parse_str(format!(
+        r#"(module
+            (memory (export "memory") 1)
+            (global $next (mut i32) (i32.const 1024))
+            (func $alloc (export "patina_alloc") (param $len i32) (result i32)
+                (local $p i32) (local $end i32)
+                (local.set $p (global.get $next))
+                (local.set $end (i32.add (local.get $p) (local.get $len)))
+                (global.set $next (local.get $end))
+                (if (i32.gt_u (local.get $end) (i32.mul (memory.size) (i32.const 65536)))
+                    (then (if (i32.eq (memory.grow (i32.sub
+                            (i32.add (i32.shr_u (local.get $end) (i32.const 16)) (i32.const 1))
+                            (memory.size))) (i32.const -1))
+                        (then unreachable))))
+                (local.get $p))
+            (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                (drop (call $alloc (i32.mul (local.get $len) (i32.const {factor}))))
+                (i64.or
+                    (i64.shl (i64.extend_i32_u
+                        (i32.sub (i32.add (local.get $ptr) (local.get $len)) (i32.const 1)))
+                        (i64.const 32))
+                    (i64.const 1))))"#
+    ))
+    .expect("valid test module")
+}
+
 /// An installed, enabled plugin `name` (unsigned, in no real folder) asking for `rights` (ids),
 /// all of them granted, with these commands (ids): for tests of the app glue and stress tests.
 pub fn installed(name: &str, rights: &[&str], commands: &[&str]) -> super::install::Installed {

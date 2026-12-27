@@ -533,40 +533,13 @@ mod tests {
         );
     }
 
-    /// A module whose `patina_alloc` grows the memory as needed, and whose `patina_call` first
-    /// asks for `factor` times the request's size more (as a parser would) and answers with the
-    /// request's last byte.
-    fn growing(factor: i32) -> Vec<u8> {
-        wat::parse_str(format!(
-            r#"(module
-                (memory (export "memory") 1)
-                (global $next (mut i32) (i32.const 1024))
-                (func $alloc (export "patina_alloc") (param $len i32) (result i32)
-                    (local $p i32) (local $end i32)
-                    (local.set $p (global.get $next))
-                    (local.set $end (i32.add (local.get $p) (local.get $len)))
-                    (global.set $next (local.get $end))
-                    (if (i32.gt_u (local.get $end) (i32.mul (memory.size) (i32.const 65536)))
-                        (then (if (i32.eq (memory.grow (i32.sub
-                                (i32.add (i32.shr_u (local.get $end) (i32.const 16)) (i32.const 1))
-                                (memory.size))) (i32.const -1))
-                            (then unreachable))))
-                    (local.get $p))
-                (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
-                    (drop (call $alloc (i32.mul (local.get $len) (i32.const {factor}))))
-                    (i64.or
-                        (i64.shl (i64.extend_i32_u
-                            (i32.sub (i32.add (local.get $ptr) (local.get $len)) (i32.const 1)))
-                            (i64.const 32))
-                        (i64.const 1))))"#
-        ))
-        .unwrap()
-    }
-
     #[test]
     fn a_large_api_3_request_gets_the_memory_to_parse_it() {
+        let _large = fixtures::LARGE_MEMORY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let runtime = Runtime::start().unwrap();
-        runtime.load("p", growing(4), T).unwrap();
+        runtime.load("p", fixtures::growing_wasm(4), T).unwrap();
         // A 16 MiB answer in a `fetched` request, with room for its JSON around it.
         let mut input = vec![b'x'; (16 << 20) + (64 << 10)];
         *input.last_mut().unwrap() = b'!';
@@ -576,7 +549,7 @@ mod tests {
             runtime.call("p", vec![b'y'; crate::plugin::api::MAX_INPUT], T),
             Ok(b"y".to_vec())
         );
-        runtime.load("big", growing(128), T).unwrap();
+        runtime.load("big", fixtures::growing_wasm(128), T).unwrap();
         assert!(matches!(
             runtime.call("big", vec![b'z'; crate::plugin::api::MAX_INPUT], T),
             Err(CallError::Trap(_))
@@ -951,6 +924,9 @@ mod tests {
 
     #[test]
     fn many_calls_do_not_grow_memory() {
+        let _large = fixtures::LARGE_MEMORY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let runtime = loaded(fixtures::echo_wasm());
         let input = vec![b'y'; 4096];
         for _ in 0..200 {

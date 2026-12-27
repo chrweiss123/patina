@@ -1316,6 +1316,51 @@ hosts = ["alarms.example.com", "x.test:8443"]
     }
 
     #[test]
+    fn api_three_may_ask_for_larger_answers_and_its_own_timeouts() {
+        let v3 = SOURCE.replace("api = 2", "api = 3");
+        assert_eq!(
+            parse(&v3).unwrap().transfer,
+            net::Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None)
+        );
+        assert_eq!(parse(&v3).unwrap().transfer.max_body, 16 << 20);
+        assert_eq!(parse(SOURCE).unwrap().transfer, net::Transfer::V2, "API 2");
+        assert_eq!(parse(GOOD).unwrap().transfer, net::Transfer::V2, "API 1");
+        let with = |keys: &str| parse(&format!("{v3}{keys}\n"));
+        let manifest = with("max_response_mib = 64\ntimeout = 300\nconnect_timeout = 1").unwrap();
+        assert_eq!(
+            manifest.transfer,
+            net::Transfer {
+                max_body: 64 << 20,
+                gzip: true,
+                connect: std::time::Duration::from_secs(1),
+                total: std::time::Duration::from_secs(300),
+            }
+        );
+        assert_eq!(
+            with("max_response_mib = 1").unwrap().transfer.max_body,
+            1 << 20
+        );
+        for (keys, key) in [
+            ("max_response_mib = 65", "network.max_response_mib"),
+            ("max_response_mib = 0", "network.max_response_mib"),
+            ("max_response_mib = \"64\"", "network.max_response_mib"),
+            ("timeout = 0", "network.timeout"),
+            ("timeout = 301", "network.timeout"),
+            ("connect_timeout = -1", "network.connect_timeout"),
+        ] {
+            assert_eq!(with(keys), Err(ManifestError::Invalid(key)), "{keys}");
+        }
+        // Before API 3 the keys refuse the manifest.
+        for keys in [
+            "max_response_mib = 16",
+            "timeout = 30",
+            "connect_timeout = 5",
+        ] {
+            assert!(parse(&format!("{SOURCE}{keys}\n")).is_err(), "{keys}");
+        }
+    }
+
+    #[test]
     fn anything_wrong_in_the_network_parts_refuses_the_manifest() {
         let hosts = "hosts = [\"alarms.example.com\", \"x.test:8443\"]";
         let nine: Vec<String> = (0..9).map(|i| format!("\"h{i}.example\"")).collect();
