@@ -249,6 +249,8 @@ pub fn key_ok(key: &str) -> bool {
 pub enum Refusal {
     Url,
     Password,
+    /// A user name in an https URL.
+    UserInfo,
     Branch,
     Name,
 }
@@ -258,6 +260,7 @@ impl Refusal {
         match self {
             Refusal::Url => tr("Use an https:// or ssh:// URL, user@host:path, a file:// URL or an absolute path."),
             Refusal::Password => tr("The URL must not contain a password: git asks your credential helper or ssh agent."),
+            Refusal::UserInfo => tr("An https URL must not contain a user name or password: set up a git credential helper (git config credential.helper)."),
             Refusal::Branch => tr("The branch name is not valid."),
             Refusal::Name => tr("Give the library a name."),
         }
@@ -288,11 +291,11 @@ pub fn check_url(url: &str) -> Result<(), Refusal> {
         if host.is_empty() || host.starts_with('-') {
             return Err(Refusal::Url);
         }
-        if authority
-            .rsplit_once('@')
-            .is_some_and(|(user, _)| user.contains(':'))
-        {
-            return Err(Refusal::Password);
+        match authority.rsplit_once('@') {
+            Some((user, _)) if user.contains(':') => return Err(Refusal::Password),
+            // A token often stands where the user name is: the credential helper knows it.
+            Some(_) if lower.starts_with("https://") => return Err(Refusal::UserInfo),
+            _ => {}
         }
         return Ok(());
     }
@@ -419,6 +422,14 @@ mod tests {
             check_url("https://bob:secret@git.example.com/x.git"),
             Err(Refusal::Password)
         );
+        // No user name in an https URL either (a token often stands there).
+        for url in [
+            "https://ghp_token@github.com/team/x.git",
+            "HTTPS://bob@git.example.com/x.git",
+        ] {
+            assert_eq!(check_url(url), Err(Refusal::UserInfo), "{url}");
+        }
+        assert!(Refusal::UserInfo.message().contains("credential helper"));
         for url in [
             "",
             "-uhelp",

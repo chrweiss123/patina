@@ -14,7 +14,8 @@ own items without asking.
     (connect once with `ssh` or `git` in a terminal). Patina runs ssh in batch
     mode: it never asks for a passphrase or a host key on a hidden terminal.
   - **https**: your git credential helper (`git config credential.helper`)
-    answers. A URL with a password in it is refused.
+    answers. A URL with a user name or password (or a token in their place)
+    in it is refused.
   - **A shared folder**: an absolute path or `file:///…` to a bare repository.
 - Your git name and e-mail address (`git config --global user.name` / `user.email`)
   for publishing: commits carry them.

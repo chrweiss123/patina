@@ -16,6 +16,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nutze eine https://- oder ssh://-URL, benutzer@host:pfad, eine file://-URL oder einen absoluten Pfad.",
     ),
     (
+        "An https URL must not contain a user name or password: set up a git credential helper (git config credential.helper).",
+        "Eine https-URL darf keinen Benutzernamen und kein Passwort enthalten: Richte einen git-Credential-Helper ein (git config credential.helper).",
+    ),
+    (
         "The URL must not contain a password: git asks your credential helper or ssh agent.",
         "Die URL darf kein Passwort enthalten: git fragt deinen Credential-Helper oder ssh-Agenten.",
     ),
