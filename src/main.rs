@@ -61,6 +61,7 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod jobs;
 mod kbd_guard;
 mod keyhelp;
 mod keymap;
@@ -790,6 +791,8 @@ struct Win {
     palette: Option<palette::State>,
     /// The open "Search in all panes" card, otherwise `None`.
     all_search: Option<allsearch::State>,
+    /// The open job overview, otherwise `None`.
+    jobs: Option<jobs::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
     /// The open overview of failed connections, otherwise `None`.
@@ -1185,6 +1188,8 @@ enum Message {
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
     AllSearch(allsearch::Msg),
+    /// Message from the job overview (and its timer).
+    Jobs(jobs::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
     /// The pause after typing in "Search in all panes" is over (the search's number).
@@ -2956,6 +2961,7 @@ impl App {
         self.finish_tab_rename(true);
         self.w.palette = None;
         self.w.all_search = None;
+        self.w.jobs = None;
         self.w.picker = None;
     }
 
@@ -3580,6 +3586,7 @@ impl App {
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
+            Message::Jobs(message) => return self.jobs_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Failures(message) => return self.failures_message(message),
@@ -3910,6 +3917,7 @@ impl App {
         match action {
             Action::Search => return self.open_search(),
             Action::SearchAllPanes => return self.toggle_all_search(),
+            Action::JobOverview => return self.toggle_jobs(),
             Action::RenamePane => return self.open_rename(),
             Action::RenameTab => return self.open_tab_rename(self.tab().id),
             Action::CloseTab => return self.close_tabs_checked(vec![self.tab().id]),
@@ -6237,6 +6245,9 @@ impl App {
                     .map(Message::AllSearch),
             );
         }
+        if let Some(card) = &win.jobs {
+            layers.push(card.view(appear(anim::Key::Jobs)).map(Message::Jobs));
+        }
         if let Some(card) = &win.whats_new {
             layers.push(
                 card.view(appear(anim::Key::WhatsNew), card.focus.shown())
@@ -6552,6 +6563,9 @@ impl App {
         subscriptions.push(self.plugin_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
+        }
+        if self.windows().any(|win| win.jobs.is_some()) {
+            subscriptions.push(Subscription::run(jobs::ticks));
         }
         // The visual bell and "Focus follows the mouse" tick only while they wait for time.
         if self.bell_flashing(Instant::now()) {

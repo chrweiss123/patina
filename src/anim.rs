@@ -111,6 +111,8 @@ pub enum Key {
     Palette,
     /// The "Search in all panes" card.
     AllSearch,
+    /// The job overview.
+    Jobs,
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
