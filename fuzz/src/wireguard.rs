@@ -32,7 +32,11 @@ pub fn wireguard_conf(data: &[u8]) {
     for key in std::iter::once(&imported.secrets.private_key)
         .chain(imported.secrets.preshared.iter().flatten())
     {
-        assert!(!written.contains(&vpn::key_to_base64(key)));
+        let text = vpn::key_to_base64(key);
+        // A secret key that equals a peer's public key is in the file as that public key.
+        if profile.peers.iter().all(|peer| peer.public_key != text) {
+            assert!(!written.contains(&text));
+        }
     }
     let again = file::parse(&written);
     assert_eq!(again.dropped, 0, "{written}");

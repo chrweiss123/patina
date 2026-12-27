@@ -462,7 +462,12 @@ pub fn plugin_output(data: &[u8]) {
                 }
             }
             Output::Actions(actions) => {
-                assert!(actions.len() <= api::MAX_ACTIONS);
+                let most = if plugin_api >= 3 {
+                    api::MAX_ACTIONS_V3
+                } else {
+                    api::MAX_ACTIONS
+                };
+                assert!(actions.len() <= most);
                 for action in &actions {
                     match action {
                         Action::Send { text, .. } => {

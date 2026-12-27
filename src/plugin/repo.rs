@@ -635,7 +635,7 @@ fn parse_entry(entry: &Object) -> Result<IndexEntry, &'static str> {
     let description_de = text_member(entry, "description_de", manifest::MAX_DESCRIPTION)?;
     let author = required_text(entry, "author", manifest::MAX_AUTHOR)?;
     let api = match entry.get("api").and_then(serde_json::Value::as_u64) {
-        Some(api @ 1..=2) => api as u32,
+        Some(api) if (1..=u64::from(manifest::API)).contains(&api) => api as u32,
         _ => return Err("api"),
     };
     let mut rights = Vec::new();
@@ -1735,6 +1735,18 @@ mod tests {
     }
 
     #[test]
+    fn entries_of_every_known_api_are_listed() {
+        for api in 1..=manifest::API {
+            let bytes = index_with(|plugin| {
+                plugin.insert("api".to_owned(), serde_json::json!(api));
+            });
+            let index = parse_index(&bytes).unwrap();
+            assert_eq!((index.entries.len(), index.skipped), (1, 0), "api {api}");
+            assert_eq!(index.entries[0].api, api);
+        }
+    }
+
+    #[test]
     fn broken_entries_are_skipped_and_counted() {
         use serde_json::json;
         let cases: Vec<(&str, serde_json::Value)> = vec![
@@ -1748,7 +1760,8 @@ mod tests {
             ("title_de", json!(null)),
             ("description", json!("line\nbreak")),
             ("author", json!(" padded ")),
-            ("api", json!(3)),
+            ("api", json!(manifest::API + 1)),
+            ("api", json!(0)),
             ("api", json!("2")),
             ("rights", json!(["network", "network"])),
             ("rights", json!("network")),
