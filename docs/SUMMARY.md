@@ -13,6 +13,7 @@
 - [Panes and tabs](panes-and-tabs.md)
 - [Windows](windows.md)
 - [Saved layouts](layouts.md)
+- [Workspaces](workspaces.md)
 - [Session](session.md)
 - [Persistent sessions](persistent-sessions.md)
 - [Mouse](mouse.md)

@@ -2466,7 +2466,10 @@ mod tests {
         // The active one is marked and can be left.
         let active = Snapshot {
             workspaces: WorkspacesInfo {
-                list: vec![("Lab".into(), "empty".into()), ("b\u{202e}x".into(), String::new())],
+                list: vec![
+                    ("Lab".into(), "empty".into()),
+                    ("b\u{202e}x".into(), String::new()),
+                ],
                 active: Some("lab".into()),
             },
             ..snapshot(&keymap)
@@ -2474,7 +2477,10 @@ mod tests {
         let found = rows(&active);
         assert_eq!(found[0].hint.as_deref(), Some("empty · active"));
         assert_eq!(found[1].title, "Switch to workspace: bx");
-        assert_eq!(found[1].command, Command::SwitchWorkspace("b\u{202e}x".into()));
+        assert_eq!(
+            found[1].command,
+            Command::SwitchWorkspace("b\u{202e}x".into())
+        );
         assert_eq!(found[2].title, "Leave workspace “lab”");
         assert_eq!(found[2].command, Command::LeaveWorkspace);
         // The shortcut opens the list of workspaces; it is an action with its chord.

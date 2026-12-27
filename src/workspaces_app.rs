@@ -17,7 +17,7 @@ use crate::cleantext::same_name;
 use crate::hosts::lists::{HostList, ListHost, ListUser};
 use crate::i18n::{count_text, fill, tr};
 use crate::workspaces::{self, Workspace};
-use crate::{config, hosts, hostdialog, layouts, settings_ui, settings_workspaces, App, Message};
+use crate::{config, hostdialog, hosts, layouts, settings_ui, settings_workspaces, App, Message};
 
 /// Reads `workspaces.toml` next to the config file (none without one: tests) into `settings` at
 /// start; what is wrong with it becomes `notices`. The path to save to and watch.
@@ -124,9 +124,8 @@ impl App {
         if self.settings.workspaces.list.is_empty() {
             self.w.menu = None;
             self.open_settings();
-            return self.settings_message(settings_ui::Message::Select(
-                settings_ui::Category::Layouts,
-            ));
+            return self
+                .settings_message(settings_ui::Message::Select(settings_ui::Category::Layouts));
         }
         self.open_palette(Some(crate::palette_entries::Kind::Workspace))
     }
