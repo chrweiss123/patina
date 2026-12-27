@@ -4510,6 +4510,11 @@ mod tests {
                 r#"{"actions":[{"notice":{"text":"Hello from my first plugin","level":"info","secs":5}}]}"#,
                 false,
             ),
+            (
+                include_str!("../examples/plugins/alarm-list/manifest.toml"),
+                r#"{"actions":[{"header":{"text":"2 critical","level":"error","icon":"bell","click":{"panel":"alarms"}}}],"timers":[{"name":"poll","every_secs":60}]}"#,
+                false,
+            ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
             assert_eq!(parsed.api, 3, "the examples show the current API");
@@ -5507,6 +5512,137 @@ mod tests {
         );
         assert_eq!(notes, [Note::SecretMissing]);
         assert_eq!(server.seen().len(), 2, "nothing sent without the token");
+    }
+
+    /// The example plugin alarm-list (API 3) as built from examples/plugins: the start call
+    /// fetches about a megabyte of alarms (gzip, with the token), keeps them in the plugin's store,
+    /// sets the header element and announces the critical alarms once; its sidebar shows all of
+    /// them from the store. Run by the CI job Tests, which builds the module.
+    #[test]
+    #[ignore = "needs alarm_list.wasm in PATINA_EXAMPLES_WASM (CI job Tests)"]
+    fn plugin_example_alarm_list_end_to_end() {
+        use crate::plugin::secret::{self, MemoryStore, SecretStore, Token};
+        use crate::test_https::{Leaf, Server, ALARM_LIST};
+        let dir = std::env::var_os("PATINA_EXAMPLES_WASM")
+            .map(std::path::PathBuf::from)
+            .expect("PATINA_EXAMPLES_WASM: the folder with the built example plugins");
+        let wasm = std::fs::read(dir.join("alarm_list.wasm")).expect("alarm_list.wasm");
+        let manifest = include_str!("../examples/plugins/alarm-list/manifest.toml");
+        let runtime = Runtime::start().unwrap();
+        let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
+        runtime
+            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 3, Some(kv.clone()))
+            .unwrap();
+        let server = Server::start(Leaf::Trusted);
+        let timeouts = crate::updater::Timeouts {
+            connect: Duration::from_secs(5),
+            read: Duration::from_secs(10),
+            total: Duration::from_secs(20),
+        };
+        let fetcher = Arc::new(ToLocal {
+            net: crate::plugin_net::Net::for_tests(server.ca(), timeouts),
+            host: crate::plugin::net::parse_host_entry(&format!("localhost:{}", server.port()))
+                .unwrap(),
+            asked: Mutex::new(Vec::new()),
+        });
+        let tokens = Arc::new(MemoryStore::default());
+        tokens
+            .set(
+                "alarm-list",
+                &secret::key_attr(None),
+                "API token",
+                &Token::new("tok3n-list").unwrap(),
+            )
+            .unwrap();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with_fetcher(
+            vec![fixtures::installed_from(manifest)],
+            Arc::new(runtime.clone()),
+            fetcher.clone(),
+        );
+        app.plugins.set_store(tokens.clone());
+        let run = |app: &App, call: &Call| {
+            let job = app.plugin_job("alarm-list", call).unwrap();
+            let ran = exchange::execute(
+                job,
+                &runtime,
+                Some(&*fetcher),
+                Some(&*tokens),
+                app.plugins.log.as_ref(),
+            );
+            assert!(ran.notes.is_empty(), "{:?}", ran.notes);
+            ran.result.expect("an answer")
+        };
+        // The start call: one request with the token, the answer came compressed.
+        let answer = String::from_utf8(run(&app, &Call::Start)).unwrap();
+        assert_eq!(
+            *fetcher.asked.lock().unwrap(),
+            ["https://alarms.example.com/api/v2/alarms"]
+        );
+        let seen = server.seen();
+        let header = |name: &str| {
+            seen[0]
+                .headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            header("authorization").as_deref(),
+            Some("Bearer tok3n-list")
+        );
+        assert!(header("accept-encoding").is_some_and(|value| value.contains("gzip")));
+        assert!(crate::test_https::alarm_list().len() > 1_000_000);
+        // Header, notice and timer; Patina takes all of it.
+        let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        let quarter = ALARM_LIST / 4;
+        assert_eq!(
+            parsed["actions"][0]["header"]["text"],
+            format!("{quarter} critical · {quarter} major")
+        );
+        assert!(parsed["actions"][1]["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{quarter} new critical alarms: host-")));
+        assert_eq!(
+            parsed["timers"][0],
+            serde_json::json!({"name": "poll", "every_secs": 60})
+        );
+        reply_of(&mut app, "alarm-list", Kind::Timer, &answer);
+        assert_eq!(
+            app.w
+                .plugin_items
+                .iter()
+                .map(|item| item.text.as_str())
+                .collect::<Vec<_>>(),
+            [format!("{quarter} critical · {quarter} major")],
+            "the header element is set"
+        );
+        assert!(app.w.toast.is_some(), "the notice shows");
+        // The store holds the list and the critical alarms seen.
+        assert!(kv.get(b"cache").unwrap().unwrap().len() > 500_000);
+        assert!(kv.get(b"seen").unwrap().is_some());
+        // The sidebar opens from the store: every alarm in one table, grouped and valid.
+        let panel = Call::Panel {
+            panel: "alarms".to_owned(),
+            event: crate::plugin::ui::Event::Open,
+        };
+        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel))
+            .expect("a valid sidebar")
+            .tree
+            .expect("a tree");
+        let table = tree.table("alarms").expect("the table");
+        assert_eq!(table.rows.len(), ALARM_LIST);
+        assert_eq!(server.seen().len(), 1, "the sidebar did not ask the server");
+        // The next start: the same alarms are not announced again.
+        let again: serde_json::Value = serde_json::from_slice(&run(&app, &Call::Start)).unwrap();
+        assert_eq!(again["actions"].as_array().unwrap().len(), 1);
+        // The token never reaches the plugin or the log.
+        assert!(!answer.contains("tok3n"));
+        assert!(app
+            .plugin_log()
+            .iter()
+            .all(|entry| !format!("{entry:?}").contains("tok3n")));
     }
 
     #[test]

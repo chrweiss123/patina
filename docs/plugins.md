@@ -334,12 +334,13 @@ once.
 
 ## Writing plugins
 
-[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has five example plugins (a host
+[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has six example plugins (a host
 source that also suggests a rule; a palette command that sends the selection to the next pane; and, for
 plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
 token and publishes them in a channel, `alarm-hint`, which reads that
-channel and shows a hint in the header, and `github`, see below), a small Rust SDK and `pack.sh`. In
-short:
+channel and shows a hint in the header, and `github`, see below; for plugin API 3, `alarm-list`, a
+template for real plugins with a sidebar table, a filter editor, a poll timer and the store), a small
+Rust SDK and `pack.sh`. In short:
 
 ```sh
 cd examples/plugins

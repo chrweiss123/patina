@@ -19,6 +19,7 @@ build):
 | `alarm-feed/`     | fetches the open alarms from a server on its own timer with an API token and publishes them in a channel; remembers the alarms it has seen in its store and announces new ones with a notice and a desktop notification; settings fields for the path, the severity, the hosts and the interval (API 3; rights `network`, `channel.publish`, `notify`) |
 | `alarm-hint/`     | reads that channel: its own header element coloured by the worst alarm, and the hosts with alarms in quick connect with a badge; settings fields for when it shows (API 3; rights `channel.read`, `status`, `hosts`) |
 | `github/`         | the pull request and CI status of the focused pane's branch from api.github.com in its own header element, with an optional token (API 3; rights `status`, `palette`, `network`, `pane.git`) |
+| `alarm-list/`     | a template for real plugins of API 3: the open alarms of a server in a sidebar table with a filter editor, a poll timer, the store, a header element, notices, export and import (rights `network`, `panel`, `status`, `palette`; see its README) |
 | `pack.sh`         | packs (and optionally signs) a plugin into a `.patina-plugin` file |
 
 ## Build
@@ -30,7 +31,7 @@ cargo test                      # the handlers, natively
 ```
 
 The modules are in `target/wasm32-unknown-unknown/release/` (`hosts_list.wasm`,
-`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`, `github.wasm`). The release profile keeps them small (`opt-level = "s"`,
+`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`, `github.wasm`, `alarm_list.wasm`). The release profile keeps them small (`opt-level = "s"`,
 LTO, `panic = "abort"`, stripped).
 
 ## Pack, sign, check

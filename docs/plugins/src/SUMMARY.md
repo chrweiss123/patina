@@ -46,9 +46,10 @@
 - [The example plugins](examples/index.md)
   - [hosts-list: a host source](examples/hosts-list.md)
   - [send-selection: a palette command](examples/send-selection.md)
-  - [alarm-feed: network and a channel](examples/alarm-feed.md)
+  - [alarm-feed: a timer, network, a channel and the store](examples/alarm-feed.md)
   - [alarm-hint: reading a channel](examples/alarm-hint.md)
   - [github: the pane's Git repository](examples/github.md)
+  - [alarm-list: a template for a real plugin](examples/alarm-list.md)
 
 # Appendix
 

@@ -7,7 +7,7 @@ or key in the message. `patina --check-plugin` shows the same message.
 ## A complete example
 
 ```toml
-api = 2                                   # plugin API version: 1, 2 or 3
+api = 3                                   # plugin API version: 1, 2 or 3
 name = "alarm-feed"                       # id and folder name
 version = "0.2.0"
 title = "Alarm feed"                      # optional, default: name

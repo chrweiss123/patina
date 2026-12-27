@@ -21,6 +21,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "alarm-list"
+version = "0.1.0"
+dependencies = [
+ "patina-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "github"
 version = "0.1.0"
 dependencies = [

@@ -10,7 +10,8 @@
 //! `/api/v1/alarms` (the open alarms as the example plugin alarm-feed reads them), `/huge`
 //! (16 MiB of JSON text, the API 3 default limit), `/huge-plus` (one byte more), `/gzip`
 //! (gzip-compressed JSON), `/gzip-bomb` (a few KiB that unpack to 17 MiB), `/brotli` (an
-//! encoding nobody asked for).
+//! encoding nobody asked for), `/api/v2/alarms` (the open alarms as the example plugin alarm-list
+//! reads them: [`ALARM_LIST`] alarms, about 1 MB of JSON, gzip-compressed).
 //!
 //! Files set with [`Server::set_file`] (the plugin repository tests) are served before these
 //! paths: a status with its body; for a 3xx the body is the `Location`.
@@ -314,8 +315,36 @@ fn route_answer(route: &str, body: Vec<u8>, auth: String) -> (&'static str, &'st
             "Content-Type: application/json\r\n",
             br#"{"alarms":[{"host":"cam-7.example.org"},{"host":"db-1.example.org"}]}"#.to_vec(),
         ),
+        // The open alarms as the example plugin alarm-list reads them, compressed.
+        "/api/v2/alarms" => ("200 OK", GZIP, gzip(&alarm_list())),
         _ => ("404 Not Found", "", Vec::new()),
     }
+}
+
+/// The number of alarms of `/api/v2/alarms`: a quarter of them of each severity.
+pub const ALARM_LIST: usize = 4000;
+
+/// The JSON of `/api/v2/alarms`, about 1 MB: the size of a real alarm system's answer.
+pub fn alarm_list() -> Vec<u8> {
+    const SEVERITIES: [&str; 4] = ["critical", "major", "minor", "info"];
+    const SOURCES: [&str; 4] = ["disk", "backup", "nginx", "cron"];
+    let alarms: Vec<String> = (0..ALARM_LIST)
+        .map(|index| {
+            format!(
+                r#"{{"id":"a-{index}","host":"host-{:04}.example.com","severity":"{}","source":"{}","text":"Check {index} failed: the last three probes timed out, see the runbook of the service for the next steps","since":{},"acknowledged":false,"tags":["rack-{}","team-ops"]}}"#,
+                index % 500,
+                SEVERITIES[index % 4],
+                SOURCES[index % 4],
+                1_767_200_000 + index,
+                index % 40
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"total":{ALARM_LIST},"alarms":[{}]}}"#,
+        alarms.join(",")
+    )
+    .into_bytes()
 }
 
 /// The size of `/huge`: the API 3 default answer limit.

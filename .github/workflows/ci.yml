@@ -89,23 +89,26 @@ jobs:
           RUSTFLAGS: -D warnings
           PATINA_TEST_KEYRING: required
         run: cargo test --locked -- --test-threads=1
-      # The example plugins alarm-feed and alarm-hint, built from examples/plugins (a workspace
-      # of its own, small), for the end-to-end test below; Patina's test binary is reused.
-      - name: Build the example plugins alarm-feed and alarm-hint
+      # The example plugins alarm-feed, alarm-hint and alarm-list, built from examples/plugins (a
+      # workspace of its own, small), for the end-to-end tests below; Patina's test binary is
+      # reused.
+      - name: Build the example plugins alarm-feed, alarm-hint and alarm-list
         working-directory: examples/plugins
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo build --release --locked --target wasm32-unknown-unknown -p alarm-feed -p alarm-hint
-      - name: Run the end-to-end test with the real example plugins
+          cargo build --release --locked --target wasm32-unknown-unknown -p alarm-feed -p alarm-hint -p alarm-list
+      - name: Run the end-to-end tests with the real example plugins
         env:
           RUSTFLAGS: -D warnings
           PATINA_EXAMPLES_WASM: ${{ github.workspace }}/examples/plugins/target/wasm32-unknown-unknown/release
         shell: bash
         run: |
-          # Exactly this one test; a renamed test must not pass as "0 tests".
-          cargo test --locked plugin_app::tests::plugin_examples_end_to_end -- \
-            --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/e2e.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
+          # Exactly these tests, one by one; a renamed test must not pass as "0 tests".
+          for test in plugin_examples_end_to_end plugin_example_alarm_list_end_to_end; do
+            cargo test --locked "plugin_app::tests::$test" -- \
+              --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/e2e.log"
+            grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
+          done
 
   test-arch-de:
     name: Tests (German, bash as /bin/sh)
@@ -489,11 +492,12 @@ jobs:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
     # examples, then the plugins built for WebAssembly, packed with `patina --plugin-tool` of the
-    # build job (hosts-list, alarm-feed and github signed with a throwaway key, the others
-    # unsigned; one with pack.sh, which stays for authors) and checked end to end (--check-plugin
-    # never sends a request). A plugin repository of all five is built, signed and verified with
-    # the tool, and a changed file must fail its check. The raw examples (manifest and module) go
-    # to the release job, which builds the official repository from them with the release key.
+    # build job (hosts-list, alarm-feed, github and alarm-list signed with a throwaway key, the
+    # others unsigned; one with pack.sh, which stays for authors) and checked end to end
+    # (--check-plugin never sends a request). A plugin repository of all six is built, signed and
+    # verified with the tool, and a changed file must fail its check. The raw examples (manifest
+    # and module) go to the release job, which builds the official repository from them with the
+    # release key.
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages'))
     needs: build
     runs-on: ubuntu-latest
@@ -554,6 +558,8 @@ jobs:
             out/alarm-hint.patina-plugin
           "$patina" --plugin-tool pack github "$release/github.wasm" \
             out/github.patina-plugin "${sign[@]}"
+          "$patina" --plugin-tool pack alarm-list "$release/alarm_list.wasm" \
+            out/alarm-list.patina-plugin "${sign[@]}"
           ls -la out
           for file in out/*.patina-plugin; do
             "$patina" --check-plugin "$file"
@@ -567,7 +573,7 @@ jobs:
           sign=(--key "$keys/repo.key" --pub "$keys/repo.pub")
           release=target/wasm32-unknown-unknown/release
           mkdir -p raw repo/files
-          for name in hosts-list send-selection alarm-feed alarm-hint github; do
+          for name in hosts-list send-selection alarm-feed alarm-hint github alarm-list; do
             module="$release/${name//-/_}.wasm"
             version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$name/manifest.toml" | head -n 1)
             [ -n "$version" ] || { echo "::error::$name has no plain version"; exit 1; }
