@@ -9,8 +9,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{count} host entries", "{count} Host-Einträge"),
     ("1 snippet", "1 Snippet"),
     ("{count} snippets", "{count} Snippets"),
-    ("1 variable", "1 Variable"),
-    ("{count} variables", "{count} Variablen"),
     ("empty", "leer"),
     (
         "Another workspace already has this name.",
