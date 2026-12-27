@@ -3,3 +3,4 @@
 //! (`link/`, specified in `docs/protocol.md`).
 pub mod devices;
 pub mod paths;
+pub mod share;

@@ -68,6 +68,8 @@ pub enum Message {
     AskAi(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
+    /// "Share pane…" (or the pane's share, while it is shared) in the remote access panel.
+    Share(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -201,6 +203,8 @@ pub struct State {
     /// The clicked pane and whether it has a VPN ("Turn off VPN for this pane"); without one
     /// only while VPN profiles exist and are allowed ("VPN for this pane…").
     pub vpn: Option<(PaneId, bool)>,
+    /// The clicked pane and whether it is shared, while sharing is allowed ("Share pane…").
+    pub share: Option<(PaneId, bool)>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -229,6 +233,7 @@ impl State {
             reset: None,
             watch: None,
             vpn: None,
+            share: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -500,6 +505,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with VPN profiles, in a local shell"),
     ),
     def(
+        "share",
+        "Share pane",
+        Place::Pane,
+        Elsewhere::Palette("share:pane"),
+        Some("Only while the system policy allows sharing"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -654,6 +666,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::AskAi(_) => Some("ask_ai"),
         Message::AiLevel(_) => Some("ai_level"),
         Message::Vpn(_) => Some("vpn"),
+        Message::Share(_) => Some("share"),
     }
 }
 
@@ -879,6 +892,17 @@ pub fn extras(state: &State) -> Vec<Extra> {
             },
             glyph: Glyph::Lock,
             message: Message::Vpn(pane),
+        });
+    }
+    if let (Some((pane, shared)), false) = (state.share, state.block_only) {
+        extras.push(Extra {
+            label: if shared {
+                "Shared pane…"
+            } else {
+                "Share pane…"
+            },
+            glyph: Glyph::Broadcast,
+            message: Message::Share(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {

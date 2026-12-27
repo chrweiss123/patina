@@ -85,6 +85,11 @@ pub enum Event {
         side: Side,
         why: &'static str,
     },
+    /// Live sharing: a share, a viewer, a typing release or its end (a fixed English sentence
+    /// of `remote/share/hub.rs` with names and titles, never a code).
+    Sharing {
+        text: String,
+    },
 }
 
 fn rights_ids(rights: Rights) -> String {
@@ -201,6 +206,10 @@ impl Event {
                 "remote access: {} connection with {} ended: {why}",
                 side(*s),
                 who.shown()
+            ),
+            Event::Sharing { text } => format!(
+                "remote access: sharing: {}",
+                crate::cleantext::one_line_max(text, 300)
             ),
         };
         crate::cleantext::one_line(&text)

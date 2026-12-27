@@ -98,6 +98,11 @@ impl State {
         self.rendezvous = rendezvous;
     }
 
+    /// Where pairings meet (the sharing's guest codes use it too).
+    pub(crate) fn rendezvous(&self) -> Option<Arc<dyn Rendezvous>> {
+        self.rendezvous.clone()
+    }
+
     fn ticking(&self) -> bool {
         self.job.is_some()
             || self.asked.is_some()

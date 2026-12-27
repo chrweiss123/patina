@@ -52,6 +52,7 @@ mod de_layouts;
 mod de_levels;
 mod de_link_devices;
 mod de_link_paths;
+mod de_link_share;
 mod de_links;
 mod de_loghl;
 mod de_menu_settings;
@@ -99,7 +100,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 88] = [
+const TABLES: [&[(&str, &str)]; 89] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -183,6 +184,7 @@ const TABLES: [&[(&str, &str)]; 88] = [
     de_vpn::ENTRIES,
     de_link_devices::ENTRIES,
     de_link_paths::ENTRIES,
+    de_link_share::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
@@ -726,6 +728,12 @@ pub(crate) mod tests {
             include_str!("plugin/timer.rs"),
             include_str!("plugin/form.rs"),
             include_str!("plugin_form_view.rs"),
+            include_str!("remote/share/app.rs"),
+            include_str!("remote/share/hub.rs"),
+            include_str!("remote/share/status.rs"),
+            include_str!("remote/share/policy.rs"),
+            include_str!("remote/share/settings.rs"),
+            include_str!("remote/share/registry.rs"),
         ] {
             assert_translated(source);
         }

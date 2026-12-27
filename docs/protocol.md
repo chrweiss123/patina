@@ -293,7 +293,13 @@ Only the target device decides (end to end); the relay never sees grants.
 |---|---|---|
 | Own | none | view, type, existing sessions, new sessions, files – as set at pairing |
 | Trusted | every connection | view and type, only in sessions shared with it |
-| Guest | always | view only, time-limited, one-time code |
+| Guest | always | view; type only once the sharer released it for that share session – time-limited, one-time code |
+
+A guest's right to type is only a ceiling: it never takes effect by itself. The sharer releases
+typing for one guest in one share session, explicitly, and withdraws it again with one click;
+it is never on by default and ends with the share session, the guest's time, the screen lock,
+idle time and the emergency stop. Every key and paste frame is checked against the
+connection's current rights and that release.
 
 Rights can be narrowed within a level at any time; the stored rights are always clamped to the
 level, and a grant past its end (or a guest grant without an end) gives nothing. Control
@@ -307,6 +313,16 @@ messages inside a session (tags 0x01–0x1F; 0x20–0x3F are reserved for sessio
 | 0x03 | AccessDecision | rights u8 (empty = refused), optional end u64 |
 | 0x04 | RightsChanged | rights u8, optional end u64 – takes effect immediately |
 | 0x05 | Revoked | – the session closes |
+
+## Live sharing
+
+The tags 0x20–0x28 carry live sharing (`src/remote/share/proto.rs`, the table in
+[Live sharing](sharing.md#the-messages)): the sharer offers a pane, sends its screen as rows
+already masked by presentation mode (never raw PTY bytes), and allows or withdraws typing per
+viewer; the viewer accepts, declines, leaves, and sends keys and pastes, which the sharer takes
+only while it allows that viewer to type and the connection's current rights hold the right
+to type (checked for every frame). The same limits and rules apply as everywhere here: lengths
+checked before allocation, trailing bytes refused, an unknown tag in the range is an error.
 
 ## Error handling
 

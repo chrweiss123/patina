@@ -68,7 +68,8 @@ pub struct RemoteEnd {
 
 impl RemoteEnd {
     /// Starts the remote end with the user's `paths` under `rules`, letting in whom `registry`
-    /// lets in. `attended`: someone can confirm devices (the window).
+    /// lets in. `attended`: someone can confirm devices (the window). `pq_only`: relays whose
+    /// TLS has no post-quantum group are refused (the setting or policy `outer_pq_only`).
     #[allow(
         clippy::too_many_arguments,
         reason = "every part is passed in, so tests can replace each"
@@ -79,6 +80,7 @@ impl RemoteEnd {
         registry: Registry,
         service: Box<dyn Service>,
         attended: bool,
+        pq_only: bool,
         connector: Arc<dyn Connector>,
         store: Arc<dyn AccessStore>,
     ) -> Result<RemoteEnd, NotStarted> {
@@ -109,7 +111,7 @@ impl RemoteEnd {
         let pool = (!relays.is_empty()).then(|| {
             Pool::start(Setup {
                 relays,
-                pq_only: paths.pq_only || rules.pq_only,
+                pq_only,
                 connector,
                 store,
                 sink: sink.clone(),
@@ -296,12 +298,18 @@ fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
     }
     // Never ask the keyring to unlock: nobody is there to answer.
     registry.unlock(false).map_err(|_| NotStarted::NoIdentity)?;
+    // The user's choice from config.toml (on by default), or the policy's.
+    let pq_only = policy.sharing.outer_pq_only
+        || crate::config::config_path()
+            .map(|p| crate::config::load_from(&p).settings.sharing.outer_pq_only)
+            .unwrap_or(true);
     RemoteEnd::start(
         paths,
         &policy.remote,
         registry,
         Box::new(super::shells::ShellService::new(socket.to_owned())),
         false,
+        pq_only,
         Arc::new(super::relay::RelayConnector),
         keyring(),
     )
@@ -363,6 +371,7 @@ mod tests {
                 target(TrustLevel::Own),
                 Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
                 false,
+                true,
                 Arc::new(super::super::relay::RelayConnector),
                 keyring(),
             )
@@ -391,6 +400,7 @@ mod tests {
             crate::remote::devices::access::tests::registry(),
             Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
             false,
+            true,
             Arc::new(super::super::relay::RelayConnector),
             keyring(),
         );
@@ -436,6 +446,7 @@ mod tests {
             target(TrustLevel::Own),
             Box::new(ShellService::new(socket)),
             false,
+            true,
             Arc::new(super::super::relay::RelayConnector),
             keyring(),
         )

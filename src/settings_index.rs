@@ -478,16 +478,18 @@ pub const ENTRIES: &[Entry] = &[
     .keywords(&["erreichbar", "reachable"]),
     row(Remote, Some("Reachability"), "Also while Patina is closed")
         .keywords(&["daemon", "dienst"]),
-    row(Remote, Some("Reachability"), "Only post-quantum relays").keywords(&[
-        "pq",
-        "post-quanten",
-        "ml-kem",
-    ]),
     row(Remote, Some("Reachability"), "Direct path (LAN, WireGuard)").keywords(&[
         "lan",
         "wireguard",
         "direktweg",
     ]),
+    // Remote access: live sharing
+    part(Remote, "Sharing").keywords(&["teilen", "share", "live"]),
+    row(Remote, Some("Sharing"), "Hint for these hosts"),
+    row(Remote, Some("Sharing"), "Hint for panes with a VPN"),
+    row(Remote, Some("Sharing"), "Guests may watch for"),
+    row(Remote, Some("Sharing"), "Guests stop watching after").keywords(&["idle", "leerlauf"]),
+    row(Remote, Some("Sharing"), "Outer layer post-quantum only").keywords(&["pq", "tls"]),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),

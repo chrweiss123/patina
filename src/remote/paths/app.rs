@@ -46,7 +46,7 @@ pub(crate) struct State {
     file: Option<PathBuf>,
     end: Option<RemoteEnd>,
     /// What the running remote end was started with (a change restarts it).
-    started: Option<(Paths, RemoteRules)>,
+    started: Option<(Paths, RemoteRules, bool)>,
     lock: Option<WindowLock>,
     connector: Arc<dyn Connector>,
     store: Arc<dyn AccessStore>,
@@ -192,6 +192,12 @@ fn redeem(
 }
 
 impl App {
+    /// Relays whose TLS has no post-quantum group are refused: the sharing's setting
+    /// "Outer layer post-quantum only" (on by default) or the policy's `outer_pq_only`.
+    pub(crate) fn remote_pq_only(&self) -> bool {
+        self.settings.sharing.outer_pq_only || crate::policy::current().sharing.outer_pq_only
+    }
+
     pub(crate) fn remote_paths_subscription(&self) -> Subscription<Message> {
         if self.remote_paths.configured(&rules()) || self.remote_paths.end.is_some() {
             Subscription::run(ticks)
@@ -266,9 +272,10 @@ impl App {
     /// Starts, restarts or stops the window's remote end, and keeps the pairing rendezvous.
     fn remote_paths_tick(&mut self) -> Task<Message> {
         let rules = rules();
+        let pq_only = self.remote_pq_only();
         let registry = self.remote_devices.registry().clone();
         let state = &mut self.remote_paths;
-        let pq_only = state.paths.pq_only || rules.pq_only;
+        let pq_only = pq_only;
         // The pairing meets on the allowed relays.
         let relays = allowed(&state.paths, &rules);
         let names: Vec<String> = relays.iter().map(|r| r.name.clone()).collect();
@@ -287,7 +294,7 @@ impl App {
         }
         let state = &mut self.remote_paths;
         let wanted = state.configured(&rules) && registry.identity().is_some();
-        let current = Some((state.paths.clone(), rules.clone()));
+        let current = Some((state.paths.clone(), rules.clone(), pq_only));
         if state.end.is_some() && (!wanted || state.started != current) {
             if let Some(end) = state.end.take() {
                 end.stop();
@@ -297,7 +304,7 @@ impl App {
         }
         if wanted && state.end.is_none() && Instant::now() >= state.next_try {
             state.next_try = Instant::now() + RETRY;
-            state.status = Some(match start_window_end(state, &rules, registry) {
+            state.status = Some(match start_window_end(state, &rules, pq_only, registry) {
                 Ok(()) => (
                     tr("Remote access is running in this window.").to_owned(),
                     false,
@@ -314,6 +321,7 @@ impl App {
     /// The page shows the relays, the switches and the paths to the paired devices.
     pub(crate) fn remote_paths_refresh(&mut self) {
         let rules = rules();
+        let pq_only = self.remote_pq_only();
         let registry = self.remote_devices.registry().clone();
         let state = &self.remote_paths;
         let Some(dialog) = &mut self.settings_dialog else {
@@ -372,8 +380,7 @@ impl App {
         page.devices = devices;
         page.reachable = state.paths.reachable;
         page.while_closed = state.paths.while_closed;
-        page.pq_only = state.paths.pq_only;
-        page.pq_locked = rules.pq_only;
+        page.pq_only = pq_only;
         page.direct = state.paths.direct.enabled;
         page.direct_locked = rules.check_direct().is_err();
         if page.listen.is_empty() {
@@ -394,8 +401,8 @@ impl App {
     /// A request of the "Relays" sections.
     pub(crate) fn remote_paths_request(&mut self, request: Request) -> Task<Message> {
         let rules = rules();
+        let pq_only = self.remote_pq_only();
         let state = &mut self.remote_paths;
-        let pq_only = state.paths.pq_only || rules.pq_only;
         let mut changed = false;
         let task = match request {
             Request::AddInvite(line) => {
@@ -523,7 +530,6 @@ impl App {
                 match toggle {
                     Toggle::Reachable => state.paths.reachable = on,
                     Toggle::WhileClosed => state.paths.while_closed = on,
-                    Toggle::PqOnly => state.paths.pq_only = on,
                     Toggle::Direct => state.paths.direct.enabled = on,
                 }
                 changed = true;
@@ -572,6 +578,7 @@ impl App {
 fn start_window_end(
     state: &mut State,
     rules: &RemoteRules,
+    pq_only: bool,
     registry: crate::remote::devices::access::Registry,
 ) -> Result<(), NotStarted> {
     if state.lock.is_none() {
@@ -591,6 +598,7 @@ fn start_window_end(
         registry,
         Box::new(ShellService::new(socket)),
         true,
+        pq_only,
         Arc::clone(&state.connector),
         Arc::clone(&state.store),
     )?;
@@ -598,7 +606,7 @@ fn start_window_end(
         log::warn!("direct path: cannot listen on {addr}: {why}");
     }
     state.end = Some(end);
-    state.started = Some((state.paths.clone(), rules.clone()));
+    state.started = Some((state.paths.clone(), rules.clone(), pq_only));
     Ok(())
 }
 

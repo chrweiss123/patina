@@ -10,8 +10,10 @@
 //! relays = ["ab12…", "relay.corp.example"]   # only relays with these fingerprints or hosts
 //! forbidden_relays = ["relay.other.example"] # never these
 //! direct_path = false                # forbid the direct path (LAN, WireGuard)
-//! pq_only = true                     # the outer layer only with a hybrid post-quantum group
 //! ```
+//!
+//! Whether the outer layer must be post-quantum is the sharing's key `outer_pq_only` of the
+//! same table (`remote/share/policy.rs`); it holds for every relay connection.
 //!
 //! Preset relays appear in every user's relay list and cannot be edited or removed there; the
 //! user still needs an access key for them (an invitation). A value Patina does not understand
@@ -36,8 +38,6 @@ pub struct RemoteRules {
     /// Relays never used (fingerprints or hosts).
     pub forbidden: Vec<String>,
     pub direct_path: bool,
-    /// The outer layer must have a hybrid post-quantum group, whatever the user chose.
-    pub pq_only: bool,
 }
 
 /// Why the policy refuses something.
@@ -94,7 +94,6 @@ impl RemoteRules {
             relays: None,
             forbidden: Vec::new(),
             direct_path: true,
-            pq_only: false,
         }
     }
 
@@ -105,7 +104,6 @@ impl RemoteRules {
             relays: Some(Vec::new()),
             forbidden: Vec::new(),
             direct_path: false,
-            pq_only: true,
         }
     }
 
@@ -157,7 +155,6 @@ impl RemoteRules {
         match (key, value) {
             ("enabled", Value::Bool(on)) => self.enabled = on,
             ("direct_path", Value::Bool(on)) => self.direct_path = on,
-            ("pq_only", Value::Bool(on)) => self.pq_only = on,
             ("relays", Value::Array(list)) if list.iter().all(entry_ok) => self.relays = Some(list),
             ("forbidden_relays", Value::Array(list)) if list.iter().all(entry_ok) => {
                 self.forbidden = list
@@ -178,7 +175,6 @@ impl RemoteRules {
         match key {
             "enabled" => self.enabled = false,
             "direct_path" => self.direct_path = false,
-            "pq_only" => self.pq_only = true,
             "relays" => self.relays = Some(Vec::new()),
             // A forbidden list that cannot be read: no relay at all.
             "forbidden_relays" => self.relays = Some(Vec::new()),
@@ -209,12 +205,6 @@ impl RemoteRules {
             rows.push((tr("Preset relays").to_owned(), names.join(", ")));
         }
         rows.push((tr("Direct path").to_owned(), allowed(self.direct_path)));
-        if self.pq_only {
-            rows.push((
-                tr("Outer layer").to_owned(),
-                tr("Only post-quantum").to_owned(),
-            ));
-        }
         rows
     }
 }
@@ -234,8 +224,7 @@ mod tests {
              preset_relays = [\"office=patina-relay://relay.corp.example:7443?mode=tls&fp={OTHER}\"]\n\
              relays = [\"{FP}\"]\n\
              forbidden_relays = [\"bad.example\"]\n\
-             direct_path = false\n\
-             pq_only = true\n"
+             direct_path = false\n"
         );
         let parsed = parse(&text);
         assert_eq!(parsed.problems, []);
@@ -254,7 +243,6 @@ mod tests {
         bad.host = "BAD.example".into();
         assert_eq!(rules.check_relay(&bad), Err(Refusal::Relay));
         assert_eq!(rules.check_direct(), Err(Refusal::Direct));
-        assert!(rules.pq_only);
         // The preset relay comes first and wins over a user relay of the same name.
         let user = vec![relay("office"), relay("home")];
         let names: Vec<_> = rules
@@ -270,7 +258,7 @@ mod tests {
             ]
         );
         assert!(rules.is_preset("office"));
-        assert!(rules.summary().len() >= 6);
+        assert!(rules.summary().len() >= 5);
     }
 
     #[test]

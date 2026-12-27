@@ -15,7 +15,7 @@ use super::relays::Mode;
 use crate::i18n::{fill, tr};
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field, field_button, locked_switch, muted, note_hint,
-    path_row, policy_hint, section, segmented_of, setting, switch_with,
+    path_row, section, segmented_of, setting, switch_with,
 };
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
@@ -36,8 +36,6 @@ pub enum Toggle {
     Reachable,
     /// … also while no window is open (the session service).
     WhileClosed,
-    /// Only relays whose outer layer is post-quantum.
-    PqOnly,
     /// The direct path (LAN, WireGuard).
     Direct,
 }
@@ -130,9 +128,9 @@ pub struct State {
     pub devices: Vec<DeviceRow>,
     pub reachable: bool,
     pub while_closed: bool,
+    /// Relays without a post-quantum outer layer are refused (the sharing's setting or the
+    /// policy's `outer_pq_only`).
     pub pq_only: bool,
-    /// The policy requires post-quantum relays.
-    pub pq_locked: bool,
     pub direct: bool,
     /// The policy forbids the direct path.
     pub direct_locked: bool,
@@ -337,6 +335,14 @@ fn relays(state: &State) -> Element<'_, Message> {
             tr("The system policy allows only the relays it sets.").to_owned(),
         ));
     }
+    rows.push(muted(
+        if state.pq_only {
+            tr("Relays without a post-quantum key exchange in TLS are refused, and the access key is never sent to them (“Outer layer post-quantum only” under Sharing).")
+        } else {
+            tr("Relays without a post-quantum key exchange in TLS are allowed (“Outer layer post-quantum only” under Sharing is off).")
+        }
+        .to_owned(),
+    ));
     if state.relays.is_empty() {
         rows.push(muted(tr("No relays yet.").to_owned()));
     }
@@ -574,17 +580,6 @@ fn reachability(state: &State) -> Element<'_, Message> {
         state.while_closed,
         state.off || !state.reachable,
         Toggle::WhileClosed,
-    ));
-    rows.push(switch_row(
-        tr("Only post-quantum relays"),
-        if state.pq_locked {
-            policy_hint()
-        } else {
-            tr("Refuses a relay whose TLS connection has no post-quantum key exchange; the access key is never sent to it.").to_owned()
-        },
-        state.pq_only || state.pq_locked,
-        state.pq_locked,
-        Toggle::PqOnly,
     ));
     rows.push(switch_row(
         tr("Direct path (LAN, WireGuard)"),

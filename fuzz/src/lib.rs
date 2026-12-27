@@ -127,6 +127,15 @@ mod patina {
             pub mod policy;
             pub mod qr;
         }
+        // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
+        pub mod share {
+            pub mod command;
+            pub mod hub;
+            pub mod policy;
+            pub mod proto;
+            pub mod screen;
+            pub mod settings;
+        }
     }
     pub mod recovery;
     pub mod render_mode;
@@ -225,6 +234,7 @@ mod search_indexes;
 mod serial_files;
 mod sessions;
 mod sftp_replies;
+mod share;
 mod stream;
 mod table_view;
 mod tmux;
@@ -261,6 +271,7 @@ pub use search_indexes::search_index;
 pub use serial_files::serial_profile;
 pub use sessions::session_protocol;
 pub use sftp_replies::sftp_replies;
+pub use share::share_messages;
 pub use stream::terminal;
 pub use table_view::table_parser;
 pub use tmux::tmux_control;

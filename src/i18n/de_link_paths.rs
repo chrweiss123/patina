@@ -172,10 +172,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The session service keeps the kept shells reachable for your own devices while no window is open. Trusted devices and guests need a window, since someone has to allow them.",
         "Der Sitzungsdienst hält die gehaltenen Shells für deine eigenen Geräte erreichbar, solange kein Fenster offen ist. Vertraute Geräte und Gäste brauchen ein Fenster, weil jemand sie zulassen muss.",
     ),
-    ("Only post-quantum relays", "Nur Post-Quanten-Relays"),
     (
-        "Refuses a relay whose TLS connection has no post-quantum key exchange; the access key is never sent to it.",
-        "Lehnt ein Relay ab, dessen TLS-Verbindung keinen Post-Quanten-Schlüsselaustausch hat; der Zugangsschlüssel wird ihm nie geschickt.",
+        "Relays without a post-quantum key exchange in TLS are refused, and the access key is never sent to them (“Outer layer post-quantum only” under Sharing).",
+        "Relays ohne Post-Quanten-Schlüsselaustausch in TLS werden abgelehnt, und der Zugangsschlüssel wird ihnen nie geschickt („Äußere Schicht nur post-quanten-sicher“ unter Teilen).",
+    ),
+    (
+        "Relays without a post-quantum key exchange in TLS are allowed (“Outer layer post-quantum only” under Sharing is off).",
+        "Relays ohne Post-Quanten-Schlüsselaustausch in TLS sind erlaubt („Äußere Schicht nur post-quanten-sicher“ unter Teilen ist aus).",
     ),
     ("Direct path (LAN, WireGuard)", "Direktweg (LAN, WireGuard)"),
     (
@@ -212,6 +215,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Forbidden relays", "Verbotene Relays"),
     ("Preset relays", "Vorgegebene Relays"),
     ("Direct path", "Direktweg"),
-    ("Outer layer", "Äußere Schicht"),
-    ("Only post-quantum", "Nur Post-Quanten"),
 ];

@@ -45,6 +45,9 @@ pub enum Panel {
     Search,
     /// A plugin's sidebar (see `plugin_panel_app.rs`; which one is in `Win::plugin_panel`).
     Plugin,
+    /// Remote access: shares, watched panes, connections and the emergency stop (see
+    /// `remote/share/app.rs`).
+    Remote,
 }
 
 /// The slot of one window.
@@ -181,6 +184,7 @@ impl App {
             Panel::Agent => self.agent_panel(win),
             Panel::Search => self.search_panel(win),
             Panel::Plugin => self.plugin_panel_view(win),
+            Panel::Remote => self.share_panel(win),
         };
         Some(frame(content, win.sidebar.focused))
     }
@@ -203,6 +207,7 @@ impl App {
             Panel::Agent => return self.agent_opened(),
             Panel::Search => return self.search_opened(),
             Panel::Plugin => return self.plugin_panel_opened(),
+            Panel::Remote => {}
         }
         crate::focus::release_text()
     }
@@ -249,6 +254,7 @@ impl App {
             Panel::Agent => None,
             Panel::Search => self.semsearch_key(key, modifiers),
             Panel::Plugin => self.plugin_panel_key(key, modifiers),
+            Panel::Remote => None,
         };
         if let Some(task) = handled {
             return Some(task);

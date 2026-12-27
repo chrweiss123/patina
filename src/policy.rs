@@ -268,7 +268,10 @@ pub struct Policy {
     // Remote access
     /// `[remote]`: remote access, its relays and the direct path (`remote::paths`).
     pub remote: RemoteRules,
-    /// `[remote]` too: the highest trust level of paired devices, the longest guest access.
+    /// `[remote]`, the sharing keys: whether panes may be shared, with guests, of flagged hosts
+    /// (see `remote/share/policy.rs`).
+    pub sharing: crate::remote::share::policy::SharePolicy,
+    /// `[remote]`: the highest trust level of paired devices, the longest guest access.
     pub remote_devices: DeviceRules,
 }
 
@@ -439,6 +442,7 @@ impl Policy {
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
             remote: RemoteRules::unrestricted(),
+            sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
             remote_devices: DeviceRules::unrestricted(),
         }
     }
@@ -467,6 +471,7 @@ impl Policy {
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
             remote: RemoteRules::strictest(),
+            sharing: crate::remote::share::policy::SharePolicy::strictest(),
             remote_devices: DeviceRules::strictest(),
         }
     }
@@ -774,6 +779,7 @@ impl Policy {
         rows.extend(self.ai_level_summary());
         // Pane VPN
         rows.extend(self.vpn.summary());
+        rows.extend(self.sharing.summary());
         // Remote access
         rows.extend(self.remote.summary());
         rows.extend(self.remote_devices.summary());
@@ -1253,7 +1259,8 @@ impl Reader {
             (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
             // Remote access
             (Table::Remote, key) => {
-                return self.policy.remote_devices.make_strictest(key)
+                return self.policy.sharing.make_strictest(key)
+                    || self.policy.remote_devices.make_strictest(key)
                     || self.policy.remote.make_strictest(key)
             }
             _ => return false,
@@ -1400,12 +1407,10 @@ impl Reader {
             (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
             // Remote access
             (Table::Remote, key, value) => {
-                // The devices' keys first, then the paths' (one table, two owners).
-                if self.policy.remote_devices.apply(key, value.clone()) {
-                    true
-                } else {
-                    self.policy.remote.apply(key, value)
-                }
+                // One table, three owners: the sharing's keys, the devices', the paths'.
+                self.policy.sharing.apply(key, value.clone())
+                    || self.policy.remote_devices.apply(key, value.clone())
+                    || self.policy.remote.apply(key, value)
             }
             _ => false,
         };
@@ -2250,6 +2255,7 @@ mod tests {
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
                 remote: RemoteRules::unrestricted(),
+                sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
                 remote_devices: DeviceRules::unrestricted(),
             }
         );

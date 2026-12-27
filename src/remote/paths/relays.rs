@@ -8,7 +8,6 @@
 //! version = 1
 //! reachable = false           # paired devices may reach this one (the remote end runs)
 //! while_closed = false        # also while the window is closed (in the session service)
-//! pq_only = true              # the outer layer (TLS) only with a hybrid post-quantum group
 //!
 //! [[relay]]
 //! name = "home"
@@ -166,8 +165,6 @@ pub struct Paths {
     pub relays: Vec<Relay>,
     pub devices: Vec<DeviceRoute>,
     pub direct: Direct,
-    /// Refuse relays whose outer layer has no hybrid post-quantum group.
-    pub pq_only: bool,
     /// Paired devices may reach this device (off by default).
     pub reachable: bool,
     /// ... also while the window is closed: the session service is the remote end then.
@@ -180,7 +177,6 @@ impl Default for Paths {
             relays: Vec::new(),
             devices: Vec::new(),
             direct: Direct::default(),
-            pq_only: true,
             reachable: false,
             while_closed: false,
         }
@@ -383,10 +379,6 @@ fn top_pair(parsed: &mut Parsed, key: &str, value: Value) -> bool {
             }
             true
         }
-        ("pq_only", Value::Bool(on)) => {
-            parsed.paths.pq_only = on;
-            true
-        }
         ("reachable", Value::Bool(on)) => {
             parsed.paths.reachable = on;
             true
@@ -505,7 +497,6 @@ pub fn serialize(paths: &Paths) -> String {
     let mut out = formats::header_with_version(HEADER, Format::Relays);
     out.push_str(&format!("reachable = {}\n", paths.reachable));
     out.push_str(&format!("while_closed = {}\n", paths.while_closed));
-    out.push_str(&format!("pq_only = {}\n", paths.pq_only));
     for r in paths.relays.iter().take(MAX_RELAYS) {
         out.push_str("\n[[relay]]\n");
         out.push_str(&format!("name = {}\n", config::quote(&r.name)));
@@ -657,7 +648,6 @@ pub(crate) mod tests {
                 "[fd00::2]:7450".parse().unwrap(),
             ],
         };
-        paths.pq_only = false;
         paths.reachable = true;
         paths.while_closed = true;
         let text = serialize(&paths);
@@ -674,12 +664,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nothing_is_preset_and_pq_only_is_the_default() {
+    fn nothing_is_preset_and_nothing_is_reachable_by_default() {
         let parsed = parse("");
         assert!(parsed.paths.relays.is_empty());
         assert!(!parsed.paths.direct.enabled);
         assert!(parsed.paths.direct.listen.is_empty());
-        assert!(parsed.paths.pq_only);
         assert!(!parsed.paths.reachable && !parsed.paths.while_closed);
     }
 

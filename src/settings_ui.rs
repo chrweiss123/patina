@@ -474,6 +474,8 @@ pub enum Message {
     Tunnels(settings_tunnels::Msg),
     /// A message of the "VPN" page.
     Vpn(settings_vpn::Msg),
+    /// A message of the "Sharing" section of the "Remote access" page.
+    Sharing(crate::remote::share::settings::Msg),
     /// A message of the "Remote access" page (its devices sections).
     RemoteDevices(crate::remote::devices::page::Msg),
     /// A message of the "Remote access" page (its relay sections).
@@ -609,6 +611,7 @@ pub struct State {
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     pub vpn: settings_vpn::State,
+    pub sharing: crate::remote::share::settings::State,
     /// The devices sections of the "Remote access" page (what the application shows).
     pub remote_devices: crate::remote::devices::page::State,
     /// The relay sections of the "Remote access" page.
@@ -660,6 +663,7 @@ impl State {
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
+            sharing: crate::remote::share::settings::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
             remote_paths: crate::remote::paths::page::State::default(),
             reveal: None,
@@ -693,6 +697,7 @@ impl State {
         step(&mut out, current, |s| self.tunnels.flush(s));
         step(&mut out, current, |s| self.meter.flush(s));
         step(&mut out, current, |s| self.extras.flush(s));
+        step(&mut out, current, |s| self.sharing.flush(s));
         step(&mut out, current, |s| self.commit_ui_scale(s));
         out
     }
@@ -861,6 +866,10 @@ impl State {
             }
             Message::Meter(msg) => self
                 .meter
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Sharing(msg) => self
+                .sharing
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::Extras(msg) => self
@@ -1370,6 +1379,10 @@ impl State {
             Category::Vpn => settings_vpn::view(&self.vpn),
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
+                sections.push(crate::remote::share::settings::sharing_section(
+                    &self.sharing,
+                    settings,
+                ));
                 sections.extend(crate::remote::paths::page::sections(&self.remote_paths));
                 crate::settings_pages::page(sections)
             }

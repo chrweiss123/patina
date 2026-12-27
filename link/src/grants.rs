@@ -6,7 +6,11 @@
 //! |---------|----------------------------|-------------------------------------------------|
 //! | Own     | none                       | as set at pairing (any of the five rights)      |
 //! | Trusted | every connection           | view / type only in shared sessions             |
-//! | Guest   | always                     | view only, time-limited, one-time code          |
+//! | Guest   | always                     | view; type only once released, time-limited     |
+//!
+//! A guest's right to type is a ceiling, never active by itself: the sharer releases it for one
+//! share session and withdraws it again with one click (the sharing enforces this; it is never
+//! on by default).
 //!
 //! Rights can be narrowed within a level at any time; [`Grant::effective`] clamps whatever is
 //! stored to what the level allows, so a stored grant can never exceed its level.
@@ -18,7 +22,8 @@ use crate::wire::{Reader, Writer};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum TrustLevel {
-    /// A guest: one-time code, view only, always confirmed, time-limited.
+    /// A guest: one-time code, always confirmed, time-limited; watches, and types only where
+    /// the sharer released it.
     Guest = 1,
     /// A trusted device: every connection is confirmed on the target.
     Trusted = 2,
@@ -42,7 +47,8 @@ impl TrustLevel {
         match self {
             TrustLevel::Own => Rights::ALL,
             TrustLevel::Trusted => Rights::VIEW.union(Rights::TYPE),
-            TrustLevel::Guest => Rights::VIEW,
+            // TYPE only ever takes effect after the sharer's explicit release (sharing).
+            TrustLevel::Guest => Rights::VIEW.union(Rights::TYPE),
         }
     }
 
@@ -265,7 +271,8 @@ mod tests {
             expires_at: Some(100),
             ..all
         };
-        assert_eq!(guest.effective(99), Rights::VIEW);
+        // At most view and type; typing still needs the sharer's release (sharing).
+        assert_eq!(guest.effective(99), Rights::VIEW.union(Rights::TYPE));
         assert_eq!(guest.effective(100), Rights::NONE);
         assert_eq!(
             Grant {
