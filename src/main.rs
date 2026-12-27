@@ -37,6 +37,7 @@ mod conformance;
 mod connection;
 mod conntype;
 mod copyfmt;
+mod cpu_time;
 mod crashlog;
 mod divider;
 mod dnd;
