@@ -538,6 +538,7 @@ mod tests {
             ("ai/docs_app.rs", include_str!("ai/docs_app.rs")),
             ("ai/agent/app.rs", include_str!("ai/agent/app.rs")),
             ("settings_ai.rs", include_str!("settings_ai.rs")),
+            ("semsearch_app.rs", include_str!("semsearch_app.rs")),
         ];
         for (name, source) in sources {
             // Only the code, not the tests at the end of the file.

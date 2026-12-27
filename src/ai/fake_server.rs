@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tests: a fake AI server on 127.0.0.1 (a port of the system's choosing), never the real
 //! network. It speaks just enough of both APIs, streamed: Ollama (`POST /api/chat` as lines of
-//! JSON, `GET /api/tags`) and OpenAI (`POST /v1/chat/completions` as server-sent events,
-//! `GET /v1/models`), and a BookStack wiki's `POST /api/pages` for the upload of documents.
-//! One thread answers one connection at a time; dropping the server stops it.
+//! JSON, `GET /api/tags`, `POST /api/embed` with a [`vector`] per input) and OpenAI
+//! (`POST /v1/chat/completions` as server-sent events, `GET /v1/models`), and a BookStack
+//! wiki's `POST /api/pages` for the upload of documents. One thread answers one connection at
+//! a time; dropping the server stops it.
 //!
 //! The answer is [`Server::set_reply`]'s text, sent in pieces of a few characters. With
 //! [`Server::hold`] the server sends the first piece and then waits until released (or the
@@ -41,6 +42,26 @@ struct Shared {
     connections: AtomicUsize,
     hold: AtomicBool,
     stop: AtomicBool,
+}
+
+/// The length of the fake embeddings.
+pub const DIMS: usize = 16;
+
+/// The fake embedding of `text`: its words (lower case, split at what is not a letter or
+/// digit) counted into [`DIMS`] buckets by a fixed hash, so texts that share words are close.
+pub fn vector(text: &str) -> Vec<f32> {
+    let mut vector = vec![0.0; DIMS];
+    for word in text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        let hash = word.bytes().fold(2_166_136_261_u32, |hash, b| {
+            (hash ^ u32::from(b)).wrapping_mul(16_777_619)
+        });
+        vector[hash as usize % DIMS] += 1.0;
+    }
+    vector
 }
 
 pub struct Server {
@@ -177,6 +198,22 @@ fn answer(mut stream: TcpStream, state: &Shared) {
                 serde_json::json!({"data": [{"id": "gpt-test"}, {"id": "gpt-mini"}]}),
             )],
         ),
+        ("POST", "/api/embed") => {
+            let body: serde_json::Value = serde_json::from_str(&seen.body).unwrap_or_default();
+            let embeddings: Vec<Vec<f32>> = body["input"]
+                .as_array()
+                .map(|inputs| {
+                    inputs
+                        .iter()
+                        .map(|input| vector(input.as_str().unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (
+                "application/json",
+                vec![json(serde_json::json!({"embeddings": embeddings}))],
+            )
+        }
         ("POST", "/api/chat") => {
             let mut lines: Vec<String> = pieces
                 .iter()

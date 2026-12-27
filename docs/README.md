@@ -54,6 +54,7 @@ for writing plugins.
 - [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
 - [Documentation from command blocks](ai-docs.md): a runbook or wiki article written by the AI assistant from the blocks you tick, saved, copied or uploaded to BookStack
 - [AI agent](ai-agent.md): a task worked on in steps, reading one chosen folder and proposing read-only commands that run only after approval
+- [Semantic search](semantic-search.md): questions in plain words over the input history, evidence logs and case files, with embeddings from Ollama on this computer, off by default
 
 ## Logs
 

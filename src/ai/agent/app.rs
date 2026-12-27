@@ -364,7 +364,7 @@ impl App {
         state.cancel = None;
         let (answer, cut) = match result {
             Ok(Answer::Text { text: answer, cut }) => (answer, cut),
-            Ok(Answer::Models(_)) => {
+            Ok(Answer::Models(_) | Answer::Embeddings(_)) => {
                 *reply = ReplyState::Failed(
                     tr("The AI provider's answer could not be read.").to_owned(),
                 );

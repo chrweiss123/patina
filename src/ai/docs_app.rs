@@ -349,7 +349,7 @@ impl App {
                             state.set_note(tr("The answer was too long and is cut off."), true);
                         }
                     }
-                    Ok(Answer::Models(_)) => {
+                    Ok(Answer::Models(_) | Answer::Embeddings(_)) => {
                         state.stage = Stage::Choose;
                         state.set_note(AiError::BadReply.message(), true);
                     }

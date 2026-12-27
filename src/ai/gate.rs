@@ -5,16 +5,17 @@
 //! (`ai::client::execute`) takes nothing else: no request can reach a provider without passing
 //! here. Today it enforces the system policy (`[ai] enabled`), the master switch and the
 //! approved targets (the provider must be in the settings, approved for its URL as it is now,
-//! and that URL must be HTTPS or plain HTTP to this computer), and logs that a request passed.
+//! and that URL must be HTTPS or plain HTTP to this computer), keeps embeddings (the semantic
+//! search) on an Ollama server on this computer, and logs that a request passed.
 //!
 //! The classification rules (`levels.rs`) are enforced here too, and nowhere else: the policy's
 //! list of providers, the levels (a chat whose data is classified above the provider's level is
 //! refused; [`Request::level`] comes back as the level that counted) and redaction (every text
 //! of the request rewritten before it leaves, [`Approved::redacted`] counts the places).
 
-use super::client::ChatMessage;
+use super::client::{ChatMessage, Role};
 use super::levels::Rules;
-use super::provider::{check_url, Config, Endpoint, Provider, UrlError};
+use super::provider::{check_url, is_loopback, Config, Endpoint, Kind, Provider, UrlError};
 use crate::i18n::{fill, tr};
 
 /// What a request is for.
@@ -30,6 +31,9 @@ pub enum Purpose {
     /// A step of the AI agent (`ai/agent/`): the task, excerpts of the chosen folder's
     /// files and the output of commands the user approved.
     Agent,
+    /// Embeddings for the semantic search: the texts go to the provider, vectors come back.
+    /// Only to an Ollama server on this computer (see [`check_and_prepare`]).
+    Embed,
 }
 
 impl Purpose {
@@ -40,6 +44,7 @@ impl Purpose {
             Purpose::Models => "models",
             Purpose::Docs => "docs",
             Purpose::Agent => "agent",
+            Purpose::Embed => "embed",
         }
     }
 }
@@ -65,6 +70,22 @@ impl Request {
             provider,
             purpose: Purpose::Chat,
             messages,
+            level: None,
+        }
+    }
+
+    /// The embeddings of `texts` (one user message each) from `provider`.
+    pub fn embed(provider: Provider, texts: Vec<String>) -> Request {
+        Request {
+            provider,
+            purpose: Purpose::Embed,
+            messages: texts
+                .into_iter()
+                .map(|content| ChatMessage {
+                    role: Role::User,
+                    content,
+                })
+                .collect(),
             level: None,
         }
     }
@@ -134,6 +155,8 @@ pub enum Refused {
     ProviderNotAllowed,
     /// The data is classified above the provider's level (both level names).
     Level { data: String, provider: String },
+    /// Embeddings only go to an Ollama server on this computer.
+    NotLocal,
 }
 
 impl Refused {
@@ -161,6 +184,9 @@ impl Refused {
                 tr("Not sent: the data is classified “{data}”, this provider may only get data up to “{provider}”."),
                 &[("data", data), ("provider", provider)],
             ),
+            Refused::NotLocal => {
+                tr("The semantic search only uses an Ollama server on this computer.").to_owned()
+            }
         }
     }
 }
@@ -169,7 +195,8 @@ impl Refused {
 /// sends nothing of the user's): what the request log shows, refused or not.
 pub fn level_of(context: &Context<'_>, request: &Request) -> Option<String> {
     let rules = &context.rules;
-    (rules.on() && request.purpose == Purpose::Chat)
+    // Everything but the model list sends the user's data.
+    (rules.on() && request.purpose != Purpose::Models)
         .then(|| rules.name(rules.data_rank(request.level.as_deref())))
 }
 
@@ -194,6 +221,13 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
     let endpoint = check_url(&current.url).map_err(Refused::Url)?;
     if !current.is_approved() {
         return Err(Refused::NotApproved);
+    }
+    // The texts of the search index (history, evidence logs, case files) never leave this
+    // computer.
+    if request.purpose == Purpose::Embed
+        && (current.kind != Kind::Ollama || !is_loopback(&endpoint.host))
+    {
+        return Err(Refused::NotLocal);
     }
     let rules = &context.rules;
     if !rules.provider_allowed(
@@ -247,7 +281,6 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::provider::Kind;
 
     fn config(url: &str, approved: Option<&str>) -> Config {
         Config {
@@ -390,6 +423,22 @@ mod tests {
             let unclassified = check_and_prepare(&context, chat_of(&config, None));
             assert_eq!(unclassified.is_ok(), *provider == "secret", "{provider}");
         }
+        // Documentation, agent steps and embeddings carry data too: the same rule.
+        let low = levelled(&config, Some("internal"));
+        for purpose in [Purpose::Docs, Purpose::Agent] {
+            let mut request = chat_of(&config, Some("secret"));
+            request.purpose = purpose;
+            assert_eq!(
+                check_and_prepare(&low, request).unwrap_err(),
+                refused("secret", "internal"),
+                "{purpose:?}"
+            );
+        }
+        let embed = Request::embed(config.providers[0].clone(), vec!["ls".into()]);
+        assert_eq!(
+            check_and_prepare(&low, embed).unwrap_err(),
+            refused("secret", "internal")
+        );
         // A provider without a level gets only the lowest level's data.
         let context = levelled(&config, None);
         assert!(check_and_prepare(&context, chat_of(&config, Some("public"))).is_ok());
@@ -461,5 +510,29 @@ mod tests {
                 Refused::ProviderNotAllowed
             );
         }
+    }
+
+    #[test]
+    fn embeddings_only_go_to_an_ollama_server_on_this_computer() {
+        let embed = |config: &Config| {
+            let context = Context {
+                policy_allows: true,
+                agent_allowed: true,
+                config,
+                rules: Rules::default(),
+            };
+            let request = Request::embed(config.providers[0].clone(), vec!["ls".into()]);
+            check_and_prepare(&context, request).map(|approved| approved.request().purpose)
+        };
+        let local = "http://localhost:11434";
+        assert_eq!(embed(&config(local, Some(local))), Ok(Purpose::Embed));
+        let remote = "https://ollama.example.org";
+        assert_eq!(embed(&config(remote, Some(remote))), Err(Refused::NotLocal));
+        let mut openai = config(local, Some(local));
+        openai.providers[0].kind = Kind::OpenAi;
+        assert_eq!(embed(&openai), Err(Refused::NotLocal));
+        // Chats may still go to the approved remote server.
+        let remote_config = config(remote, Some(remote));
+        assert!(ask(&remote_config, true).is_ok());
     }
 }

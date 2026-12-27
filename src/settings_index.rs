@@ -542,6 +542,10 @@ pub const ENTRIES: &[Entry] = &[
     ),
     part(Ai, "Redaction"),
     row(Ai, Some("Redaction"), "Redact before sending"),
+    part(Ai, "Semantic search").keywords(&["embedding", "index", "suche", "semantisch"]),
+    row(Ai, Some("Semantic search"), "Use the semantic search"),
+    row(Ai, Some("Semantic search"), "Embedding model"),
+    row(Ai, Some("Semantic search"), "Search index"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),

@@ -147,7 +147,10 @@ mod runbooks_app;
 mod schemes;
 mod scrollback_io;
 mod search;
+mod search_index;
 mod selection_text;
+mod semsearch;
+mod semsearch_app;
 mod session;
 mod session_state;
 mod settings_ai;
@@ -164,6 +167,7 @@ mod settings_plugins;
 mod settings_policy;
 mod settings_profiles;
 mod settings_rules;
+mod settings_search;
 mod settings_selections;
 mod settings_snippets;
 mod settings_transfer;
@@ -817,6 +821,8 @@ struct Win {
     docs: Option<Box<ai::docs_card::State>>,
     /// The AI agent of the window (see `ai/agent/`).
     agent: ai::agent::State,
+    /// The semantic search panel of the window (see `semsearch_app.rs`).
+    search: semsearch_app::Panel,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1089,6 +1095,8 @@ struct App {
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
     ai: ai::Ai,
+    /// The semantic search's index (see `semsearch_app.rs`).
+    semsearch: semsearch_app::Shared,
 }
 
 /// The state the animations were last started from.
@@ -1845,6 +1853,7 @@ impl App {
             mux: sshmux_app::State::new(),
             tmux: tmux_app::Tmux::default(),
             ai,
+            semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -4622,6 +4631,7 @@ impl App {
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
@@ -9493,6 +9503,7 @@ impl App {
             Command::AiLog => self.ai_show_log(),
             Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
+            Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),

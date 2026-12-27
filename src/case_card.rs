@@ -36,6 +36,18 @@ pub struct Open {
     pub case: Arc<Case>,
 }
 
+/// Where entry `seq` is in the timeline the card shows (0 at the top, 1 at the bottom).
+pub fn entry_offset(case: &Case, seq: u64) -> Option<f32> {
+    let skip = case.entries.len().saturating_sub(MAX_ROWS);
+    let shown = &case.entries[skip..];
+    let at = shown.iter().position(|entry| entry.seq == seq)?;
+    Some(if shown.len() > 1 {
+        at as f32 / (shown.len() - 1) as f32
+    } else {
+        0.0
+    })
+}
+
 /// The palette's case entries (see `case_app.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
@@ -120,6 +132,8 @@ pub struct State {
     pub compared: Option<String>,
     pub scroll_id: Id,
     pub focus: focus::Ring,
+    /// The entry (its `seq`) a search result opened the card at: marked and scrolled to.
+    pub focus_entry: Option<u64>,
 }
 
 pub fn id_field() -> Id {
@@ -154,6 +168,7 @@ impl State {
             compared: None,
             scroll_id: Id::unique(),
             focus: focus::Ring::default(),
+            focus_entry: None,
         }
     }
 
@@ -285,13 +300,13 @@ pub fn entry_summary(entry: &Entry) -> String {
     parts.join(" · ")
 }
 
-fn entry_row<'a>(entry: &Entry) -> Element<'a, Msg> {
+fn entry_row<'a>(entry: &Entry, marked: bool) -> Element<'a, Msg> {
     let t = theme::tokens();
     row![
         text(format!("{}", entry.seq))
             .size(dim::font_small())
             .font(fonts::TERMINAL_FONT)
-            .color(t.text_weak)
+            .color(if marked { t.copper_text } else { t.text_weak })
             .width(Length::Fixed(dim::scaled(36.0))),
         text(utc_text(entry.at))
             .size(dim::font_small())
@@ -528,7 +543,13 @@ fn case_view<'a>(state: &'a State, open: &'a Open, height: f32) -> Element<'a, M
         check = check.push(overlay::hint(compared.clone()));
     }
     let skip = case.entries.len().saturating_sub(MAX_ROWS);
-    let rows = column(case.entries.iter().skip(skip).map(entry_row)).spacing(dim::space_xs());
+    let rows = column(
+        case.entries
+            .iter()
+            .skip(skip)
+            .map(|entry| entry_row(entry, state.focus_entry == Some(entry.seq))),
+    )
+    .spacing(dim::space_xs());
     let timeline = scrolled(rows.into(), state, height);
     let add = case.intact().then_some(Msg::AddNote);
     let note = row![

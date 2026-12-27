@@ -768,7 +768,7 @@ impl App {
                     let close = self.close_evidence_logs();
                     let near = self.focused().id;
                     let title = fill(tr("Log: {name}"), &[("name", name)]);
-                    if self.open_text_in_pane(near, &title, text, Viewed::Log) {
+                    if self.open_text_in_pane(near, &title, text, Viewed::Log, None) {
                         log::info!("evidence log opened in a new pane");
                     }
                     return close;

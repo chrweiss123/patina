@@ -41,6 +41,8 @@ pub enum Panel {
     Ai,
     /// The AI agent (see `ai/agent/app.rs`).
     Agent,
+    /// The semantic search (see `semsearch_app.rs`).
+    Search,
 }
 
 /// The slot of one window.
@@ -75,6 +77,8 @@ pub enum Msg {
     Ai(crate::ai::chat_app::Msg),
     /// A message of the AI agent.
     Agent(crate::ai::agent::app::Msg),
+    /// A message of the semantic search (also the answers of its work).
+    Search(crate::semsearch_app::Msg),
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -171,6 +175,7 @@ impl App {
             Panel::Files => self.files_panel(win),
             Panel::Ai => self.ai_panel(win),
             Panel::Agent => self.agent_panel(win),
+            Panel::Search => self.search_panel(win),
         };
         Some(frame(content, win.sidebar.focused))
     }
@@ -191,6 +196,7 @@ impl App {
             Panel::Files => self.files_opened(),
             Panel::Ai => return self.ai_opened(),
             Panel::Agent => return self.agent_opened(),
+            Panel::Search => return self.search_opened(),
         }
         crate::focus::release_text()
     }
@@ -213,6 +219,7 @@ impl App {
             Msg::Files(message) => return self.files_message(message),
             Msg::Ai(message) => return self.ai_message(message),
             Msg::Agent(message) => return self.agent_message(message),
+            Msg::Search(message) => return self.search_message(message),
         }
         Task::none()
     }
@@ -233,6 +240,7 @@ impl App {
             Panel::Files => self.files_key(key, modifiers),
             Panel::Ai => self.ai_key(key, modifiers),
             Panel::Agent => None,
+            Panel::Search => self.semsearch_key(key, modifiers),
         };
         if let Some(task) = handled {
             return Some(task);

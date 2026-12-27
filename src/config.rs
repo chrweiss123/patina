@@ -92,6 +92,8 @@ pub struct Settings {
     pub presentation: Presentation,
     /// The input editor under the terminal (see `editor/`).
     pub editor: EditorSettings,
+    /// The semantic search (see `semsearch_app.rs`).
+    pub search: SearchSettings,
     /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
     pub dropdown: Dropdown,
     /// The performance meter in the header bar (see `meter/`).
@@ -277,6 +279,31 @@ impl Default for EditorSettings {
             history: HistoryMode::File,
             history_max: 1000,
             suggestions: true,
+        }
+    }
+}
+
+/// The embedding model the semantic search asks for by default.
+pub const DEFAULT_SEARCH_MODEL: &str = "nomic-embed-text";
+
+/// The semantic search (see `semsearch_app.rs`): off by default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchSettings {
+    /// On: the history, evidence logs and case files are indexed (embeddings from a local
+    /// Ollama of the AI assistant's providers) and can be searched.
+    pub enabled: bool,
+    /// The AI provider (its id) that makes the embeddings; empty: the first that may.
+    pub provider: String,
+    /// The embedding model.
+    pub model: String,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: String::new(),
+            model: DEFAULT_SEARCH_MODEL.to_owned(),
         }
     }
 }
@@ -1448,6 +1475,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "recording"
                         | "presentation"
                         | "editor"
+                        | "search"
                         | "dropdown"
                         | "meter"
                         | "extras"
@@ -1901,6 +1929,24 @@ impl Reader<'_> {
             }
             ("editor", "suggestions") => {
                 self.out.editor.suggestions = self.boolean(&name, &value, base.editor.suggestions);
+                true
+            }
+            ("search", "enabled") => {
+                self.out.search.enabled = self.boolean(&name, &value, base.search.enabled);
+                true
+            }
+            ("search", "provider") => {
+                self.out.search.provider = self.text(&name, &value, &base.search.provider);
+                true
+            }
+            ("search", "model") => {
+                let model = self.text(&name, &value, &base.search.model);
+                self.out.search.model = if crate::ai::provider::valid_model(&model) {
+                    model
+                } else {
+                    self.invalid(&name);
+                    base.search.model.clone()
+                };
                 true
             }
             ("dropdown", "height") => {
@@ -2923,6 +2969,12 @@ pub fn serialize(settings: &Settings) -> String {
             .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1)
     ));
     out.push_str(&format!("suggestions = {}\n\n", editor.suggestions));
+
+    let search = &settings.search;
+    out.push_str("[search]\n");
+    out.push_str(&format!("enabled = {}\n", search.enabled));
+    out.push_str(&format!("provider = {}\n", quote(&search.provider)));
+    out.push_str(&format!("model = {}\n\n", quote(&search.model)));
 
     let dropdown = settings.dropdown.clone().clamped();
     out.push_str("[dropdown]\n");

@@ -222,6 +222,9 @@ pub enum Command {
     AiDocs,
     /// "AI agent": its panel.
     AiAgent,
+    /// The semantic search's panel, or the question whether to delete its index (see
+    /// `semsearch_app.rs`).
+    Search(crate::semsearch::Cmd),
 }
 
 /// One line of the palette.
@@ -627,6 +630,22 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         None,
         Command::AiAgent,
+    ));
+    entries.push(bilingual_entry(
+        "search:open".to_owned(),
+        Kind::Action,
+        "Semantic search…",
+        None,
+        None,
+        Command::Search(crate::semsearch::Cmd::Open),
+    ));
+    entries.push(bilingual_entry(
+        "search:delete".to_owned(),
+        Kind::Action,
+        "Delete search index…",
+        None,
+        None,
+        Command::Search(crate::semsearch::Cmd::DeleteIndex),
     ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);

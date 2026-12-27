@@ -117,8 +117,8 @@ places were redacted; the chat itself keeps what you typed and attached.
 ## Request log
 
 Every request is logged, also refused ones: the time (UTC), provider, model, level (`-`
-while classification levels are off), purpose (`chat`, `models`, `docs` or `agent`), bytes
-sent and received, and the result (`ok`,
+while classification levels are off), purpose (`chat`, `models`, `docs`, `agent`, or `embed`
+for the [semantic search](semantic-search.md)), bytes sent and received, and the result (`ok`,
 `cancelled`, `refused`, `keyring` or an error such as `unreachable`, `timeout`, `tls`,
 `error-status`). Never what was sent or answered. The palette entry
 **AI request log** shows it in the sidebar.

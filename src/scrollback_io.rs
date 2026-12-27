@@ -136,6 +136,17 @@ pub fn program_name(program: &str) -> String {
     )
 }
 
+/// `+<line>` for a viewer known to start at that line with it (less and the usual terminal
+/// editors); `None` for any other, which then starts at the top.
+pub fn line_arg(program: &str, line: usize) -> Option<String> {
+    const TAKE_LINE: [&str; 12] = [
+        "less", "vi", "vim", "nvim", "view", "nano", "emacs", "mg", "micro", "kak", "joe", "ne",
+    ];
+    TAKE_LINE
+        .contains(&program_name(program).as_str())
+        .then(|| format!("+{}", line.max(1)))
+}
+
 /// The viewer's program and arguments with `file` (absolute) as the last argument.
 pub fn viewer_argv(
     editor: Option<&str>,
@@ -378,6 +389,14 @@ mod tests {
     use crate::search::tests::term_with_history;
     use crate::test_dir::TempDir;
     use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
+
+    #[test]
+    fn only_viewers_known_to_take_a_line_get_one() {
+        assert_eq!(line_arg("/usr/bin/less", 12), Some("+12".into()));
+        assert_eq!(line_arg("nvim", 0), Some("+1".into()));
+        assert_eq!(line_arg("/usr/bin/code", 12), None);
+        assert_eq!(line_arg("hx", 12), None);
+    }
 
     #[test]
     fn the_text_joins_wrapped_rows_blanks_hidden_cells_and_drops_the_blank_end() {

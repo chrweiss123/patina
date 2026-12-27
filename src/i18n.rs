@@ -67,6 +67,7 @@ mod de_rule_editor;
 mod de_rules;
 mod de_runbooks;
 mod de_schemes;
+mod de_search;
 mod de_sessions;
 mod de_settings;
 mod de_sharing;
@@ -84,11 +85,12 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 73] = [
+const TABLES: [&[(&str, &str)]; 74] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
     de_levels::ENTRIES,
+    de_search::ENTRIES,
     de_allsearch::ENTRIES,
     de_alpha2_fixes::ENTRIES,
     de_loghl::ENTRIES,
@@ -653,6 +655,8 @@ pub(crate) mod tests {
             include_str!("ai/levels.rs"),
             include_str!("ai/levels_app.rs"),
             include_str!("settings_ai_levels.rs"),
+            include_str!("semsearch_app.rs"),
+            include_str!("settings_search.rs"),
         ] {
             assert_translated(source);
         }

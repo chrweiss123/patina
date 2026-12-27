@@ -31,6 +31,9 @@
 //!   `App::ai_request_counted` also says how many places redaction replaced.
 //! - **Commands in answers** (`extract.rs`): [`extract::commands`], with limits (fuzz target
 //!   `ai_reply`).
+//! - **Embeddings** ([`gate::Purpose::Embed`], [`client::Answer::Embeddings`]): only to an
+//!   approved Ollama on this computer (the gate refuses any other provider); used by the
+//!   semantic search (`semsearch_app.rs`).
 //! - **The chat panel** (`chat_app.rs`): the sidebar panel, its messages ([`chat_app::Msg`]) and
 //!   the entry points (block menu, selection menu, palette, shortcut).
 //! - **Documentation from blocks** (`docs.rs`, `docs_card.rs`, `docs_app.rs`): a runbook or a
