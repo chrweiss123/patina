@@ -418,7 +418,6 @@ impl Blocks {
     }
 
     /// The blocks, oldest first.
-    #[cfg(any(test, fuzzing))]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Block> {
         self.list.iter()
     }

@@ -289,6 +289,8 @@ pub enum Scope {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The card "Documentation from command blocks".
+    Docs,
     /// The card of watch mode.
     Watch,
     /// The card "Case file".

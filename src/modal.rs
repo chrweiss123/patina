@@ -39,6 +39,8 @@ pub(crate) enum Modal {
     Table,
     /// The card "Case file".
     Case,
+    /// The card "Documentation from command blocks".
+    Docs,
     /// The "Open hosts" dialog.
     HostDialog,
     /// The snippet card (placeholders).
@@ -67,7 +69,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 24] = [
+    pub(crate) const KEY_ORDER: [Modal; 25] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -80,6 +82,7 @@ impl Modal {
         Modal::EvidenceLogs,
         Modal::Table,
         Modal::Case,
+        Modal::Docs,
         Modal::HostDialog,
         Modal::SnippetCard,
         Modal::Watch,
@@ -96,7 +99,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 24] = [
+    pub(crate) const FIELD_ORDER: [Modal; 25] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -109,6 +112,7 @@ impl Modal {
         Modal::EvidenceLogs,
         Modal::Table,
         Modal::Case,
+        Modal::Docs,
         Modal::HostDialog,
         Modal::SnippetCard,
         Modal::Watch,
@@ -159,6 +163,7 @@ impl Modal {
             Modal::EvidenceLogs => anim::Key::EvidenceLogs,
             Modal::Table => anim::Key::Table,
             Modal::Case => anim::Key::Case,
+            Modal::Docs => anim::Key::Docs,
             Modal::HostDialog => anim::Key::HostDialog,
             Modal::SnippetCard => anim::Key::SnippetCard,
             Modal::Watch => anim::Key::Watch,
@@ -192,6 +197,7 @@ impl App {
             Modal::EvidenceLogs => w.evidence_logs.is_some(),
             Modal::Table => w.table.is_some(),
             Modal::Case => w.case_card.is_some(),
+            Modal::Docs => w.docs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
             Modal::Watch => w.watch_card.is_some(),
@@ -292,6 +298,9 @@ impl App {
                 }
             }
             Modal::Table => self.table_key(key, modifiers),
+            // Its fields and editor take the keys; Escape (which they capture) still takes back
+            // a question or closes it.
+            Modal::Docs => self.docs_key(key, modifiers, captured),
             Modal::Case => self.case_key(key, modifiers),
             // Its fields take the keys; Escape (which a text field captures) still cancels.
             Modal::HostDialog if captured => {

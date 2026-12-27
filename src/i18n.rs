@@ -25,6 +25,7 @@ mod de_connection;
 mod de_core;
 mod de_crash;
 mod de_display;
+mod de_docs;
 mod de_dropdown;
 mod de_editor;
 mod de_evidence;
@@ -81,8 +82,9 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 70] = [
+const TABLES: [&[(&str, &str)]; 71] = [
     de_ai::ENTRIES,
+    de_docs::ENTRIES,
     de_allsearch::ENTRIES,
     de_alpha2_fixes::ENTRIES,
     de_loghl::ENTRIES,
@@ -637,6 +639,10 @@ pub(crate) mod tests {
             include_str!("ai/keys.rs"),
             include_str!("ai/log.rs"),
             include_str!("ai/provider.rs"),
+            include_str!("ai/docs.rs"),
+            include_str!("ai/docs_card.rs"),
+            include_str!("ai/docs_app.rs"),
+            include_str!("ai/upload.rs"),
         ] {
             assert_translated(source);
         }

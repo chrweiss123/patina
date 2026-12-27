@@ -325,6 +325,38 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::Case => open_case(app, variant),
+        Modal::Docs => {
+            use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
+            if variant > 2 {
+                return None;
+            }
+            let _ = app.update(crate::Message::Docs(Msg::Open(Some(target))));
+            let _ = app.update(crate::Message::Docs(Msg::ShowSent(true)));
+            let card = app.w.docs.as_deref_mut().expect("open");
+            card.title = SAMPLE.into();
+            match variant {
+                0 => {}
+                1 => {
+                    card.set_result(&format!("# Log in to {SAMPLE}\n\n```sh\nssh {SAMPLE}\n"));
+                    card.path = format!("/home/alice/{SAMPLE}.md");
+                    card.setup = Some(Setup {
+                        url: "https://db-prod-7.example.net".into(),
+                        book: "7".into(),
+                        token_id: "alice".into(),
+                        ..Setup::default()
+                    });
+                    card.ask = Some(Ask::Upload {
+                        base: "https://db-prod-7.example.net".into(),
+                        title: SAMPLE.into(),
+                    });
+                }
+                _ => {
+                    card.stage = Stage::Waiting(format!("# Log in to {SAMPLE}"));
+                    card.provider = "alice".into();
+                }
+            }
+            Some(true)
+        }
         Modal::HostDialog => {
             let list = crate::hosts::lists::HostList {
                 name: "alice".into(),

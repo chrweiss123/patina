@@ -22,6 +22,9 @@ pub enum Purpose {
     Chat,
     /// The list of the provider's models (nothing of the user's is sent).
     Models,
+    /// Documentation (a runbook or a wiki article) written from command blocks the user chose
+    /// (see `docs_app.rs`); sent and answered like a chat.
+    Docs,
 }
 
 impl Purpose {
@@ -30,6 +33,7 @@ impl Purpose {
         match self {
             Purpose::Chat => "chat",
             Purpose::Models => "models",
+            Purpose::Docs => "docs",
         }
     }
 }

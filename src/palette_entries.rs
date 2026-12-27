@@ -218,6 +218,8 @@ pub enum Command {
     StopWatch,
     /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
     AiLog,
+    /// The card that writes documentation from the focused pane's blocks (`ai/docs_app.rs`).
+    AiDocs,
 }
 
 /// One line of the palette.
@@ -607,6 +609,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         None,
         Command::AiLog,
+    ));
+    entries.push(bilingual_entry(
+        "ai:docs".to_owned(),
+        Kind::Action,
+        "Create documentation from blocks…",
+        None,
+        None,
+        Command::AiDocs,
     ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);

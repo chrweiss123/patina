@@ -292,7 +292,7 @@ impl App {
 
     /// Runs `job` on a thread; its messages come back as they are produced.
     #[cfg(not(test))]
-    fn ai_job(&mut self, job: Job) -> Task<Message> {
+    pub(super) fn ai_job(&mut self, job: Job) -> Task<Message> {
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
             job(&mut |message| {
@@ -304,14 +304,14 @@ impl App {
 
     /// Tests: the job waits for the test to run it.
     #[cfg(test)]
-    fn ai_job(&mut self, job: Job) -> Task<Message> {
+    pub(super) fn ai_job(&mut self, job: Job) -> Task<Message> {
         self.ai.jobs.push(job);
         Task::none()
     }
 
     /// The provider that answers in the window's chat: the chosen one while it is approved,
     /// else the first approved one.
-    fn ai_provider(&self, state: &State) -> Option<&Provider> {
+    pub(super) fn ai_provider(&self, state: &State) -> Option<&Provider> {
         let config = &self.ai.config;
         state
             .provider
@@ -690,6 +690,11 @@ impl App {
                 panel_message(Msg::ShowLog(!state.show_log)),
             ),
             sidebar::header_button(Glyph::Plus, tr("New chat"), panel_message(Msg::NewChat)),
+            sidebar::header_button(
+                Glyph::Pencil,
+                tr("Create documentation from blocks…"),
+                Message::Docs(super::docs_card::Msg::Open(None)),
+            ),
             sidebar::header_button(
                 Glyph::Gear,
                 tr("AI settings"),

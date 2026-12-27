@@ -102,6 +102,8 @@ pub enum BlockOp {
     OpenTable,
     /// The AI chat with the block attached (see `ai/chat_app.rs`).
     AskAi,
+    /// The card that writes documentation from the pane's blocks (see `ai/docs_app.rs`).
+    Docs,
 }
 
 impl BlockOp {
@@ -120,6 +122,7 @@ impl BlockOp {
             BlockOp::CreateRule => "block.create_rule",
             BlockOp::OpenTable => "block.open_table",
             BlockOp::AskAi => "block.ask_ai",
+            BlockOp::Docs => "block.docs",
         }
     }
 }
@@ -556,6 +559,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Elsewhere::Palette("block:ask_ai"),
         Some("Only with the AI assistant set up"),
     ),
+    def(
+        "block.docs",
+        "Create documentation from blocks…",
+        Place::Block,
+        Elsewhere::Palette("ai:docs"),
+        Some("Only with the AI assistant set up"),
+    ),
 ];
 
 /// The most entries [`Hidden`] can hold (one bit each).
@@ -701,6 +711,12 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 "Ask AI about this block",
                 Glyph::Sparkle,
                 BlockOp::AskAi,
+                state.setup.ai,
+            ),
+            (
+                "Create documentation from blocks…",
+                Glyph::Sparkle,
+                BlockOp::Docs,
                 state.setup.ai,
             ),
         ] {

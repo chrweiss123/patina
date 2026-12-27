@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The optional upload of a document to a BookStack wiki (`POST /api/pages`), off until the user
+//! sets up a target in the documentation card and approves its address.
+//!
+//! The target is kept in `wiki.toml` next to the config file (mode 0600): its URL, the URL the
+//! user approved, and the book the pages go to. The API token (`id:secret`) is in the system
+//! keyring in the slot [`SLOT`], never in a file or a log. Like the AI providers, the address
+//! must be HTTPS, or plain HTTP to this computer ([`provider::check_url`]); a target whose URL
+//! changed after it was approved gets nothing. Only [`check`] makes the [`Ready`] target that
+//! [`send`] takes, and the card asks before every upload, showing the target and the title.
+//!
+//! Confluence is not supported: its API wants its own storage format, not Markdown.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::provider::{self, Endpoint, UrlError};
+use crate::config::{parse_line, Line, Value as TomlValue};
+use crate::i18n::{fill, tr};
+use crate::plugin::secret::{SecretError, SecretStore, Token};
+use crate::updater::Timeouts;
+
+/// The file of the target, next to the config file.
+pub const FILE_NAME: &str = "wiki.toml";
+/// The keyring slot of the BookStack token (plugin names have no `:`).
+pub const SLOT: &str = "docs:bookstack";
+/// The key attribute of the token's item.
+pub const KEY_ATTR: &str = "bookstack-token";
+/// The largest `wiki.toml` read.
+const MAX_FILE: u64 = 16 << 10;
+/// The most of an answer read.
+const MAX_ANSWER: u64 = 256 << 10;
+/// The longest error text shown.
+const MAX_ERROR_CHARS: usize = 200;
+
+const TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(10),
+    read: Duration::from_secs(30),
+    total: Duration::from_secs(60),
+};
+
+/// `wiki.toml` next to `config_file`.
+pub fn path_beside(config_file: &Path) -> PathBuf {
+    config_file.with_file_name(FILE_NAME)
+}
+
+/// A BookStack instance and the book new pages go to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Target {
+    /// The address of the wiki (`https://wiki.example.org`).
+    pub url: String,
+    /// The URL the user approved (uploads only go there while it is `url`).
+    pub approved: Option<String>,
+    /// The id of the book (BookStack shows it in the book's API listing).
+    pub book_id: u64,
+}
+
+impl Target {
+    pub fn is_approved(&self) -> bool {
+        self.approved.as_deref() == Some(self.url.as_str())
+    }
+}
+
+/// Reads `wiki.toml` (missing: no target).
+pub fn load(path: &Path) -> Option<Target> {
+    let bytes = crate::config::read_capped_to(path, MAX_FILE).ok()?;
+    if bytes.len() as u64 > MAX_FILE {
+        return None;
+    }
+    parse(&String::from_utf8_lossy(&bytes))
+}
+
+/// The target in the text of `wiki.toml`, if it has a complete one.
+pub fn parse(text: &str) -> Option<Target> {
+    let mut target = Target::default();
+    let mut in_table = false;
+    for line in text.lines() {
+        match parse_line(line) {
+            Some(Line::Table(name)) => in_table = name == "bookstack",
+            Some(Line::Pair(key, value)) if in_table => match (key.as_str(), value) {
+                ("url", TomlValue::Str(url)) if url.len() <= provider::MAX_URL => {
+                    target.url = url.trim().to_owned();
+                }
+                ("approved", TomlValue::Str(url)) if url.len() <= provider::MAX_URL => {
+                    target.approved = Some(url);
+                }
+                ("book_id", TomlValue::Int(id)) if id > 0 => target.book_id = id as u64,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    (!target.url.is_empty() && target.book_id > 0).then_some(target)
+}
+
+pub fn serialize(target: &Target) -> String {
+    let mut out = String::from(
+        "# The wiki that documentation from command blocks may be uploaded to (see the\n\
+         # documentation, \"Documentation from command blocks\"). The token is never kept here,\n\
+         # only in the system keyring.\n\n[bookstack]\n",
+    );
+    out += &format!("url = {}\n", crate::config::quote(&target.url));
+    if let Some(approved) = &target.approved {
+        out += &format!("approved = {}\n", crate::config::quote(approved));
+    }
+    out += &format!("book_id = {}\n", target.book_id);
+    out
+}
+
+/// Writes `wiki.toml` (0600).
+pub fn save(path: &Path, target: &Target) -> std::io::Result<()> {
+    use std::io::Write;
+    let text = serialize(target);
+    crate::config::write_atomic(path, |file| file.write_all(text.as_bytes()))
+}
+
+/// The token in the keyring.
+pub fn token(store: &dyn SecretStore) -> Result<Option<Token>, SecretError> {
+    store.get(SLOT, KEY_ATTR)
+}
+
+/// The token of BookStack from its two parts (`id:secret`); `None` if one is empty or holds a
+/// character no header takes.
+pub fn make_token(id: &str, secret: &str) -> Option<Token> {
+    let (id, secret) = (id.trim(), secret.trim());
+    if id.is_empty() || secret.is_empty() || id.contains(':') {
+        return None;
+    }
+    Token::new(&format!("{id}:{secret}"))
+}
+
+pub fn set_token(store: &dyn SecretStore, token: &Token) -> Result<(), SecretError> {
+    store.set(
+        SLOT,
+        KEY_ATTR,
+        "Patina wiki upload: BookStack API token",
+        token,
+    )
+}
+
+pub fn delete_token(store: &dyn SecretStore) -> Result<(), SecretError> {
+    store.delete(SLOT)
+}
+
+/// A target uploads may go to (only [`check`] makes one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ready {
+    endpoint: Endpoint,
+    book_id: u64,
+}
+
+impl Ready {
+    /// The address shown in the question before an upload.
+    pub fn base(&self) -> &str {
+        &self.endpoint.base
+    }
+}
+
+/// Why nothing may be uploaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotReady {
+    /// No target set up.
+    None,
+    /// The target's URL is not the approved one.
+    NotApproved,
+    Url(UrlError),
+}
+
+impl NotReady {
+    pub fn message(&self) -> String {
+        match self {
+            NotReady::None => tr("No wiki is set up for uploads.").to_owned(),
+            NotReady::NotApproved => {
+                tr("The wiki's address is not approved; save it again to approve it.").to_owned()
+            }
+            NotReady::Url(error) => fill(tr("Not sent: {reason}"), &[("reason", error.message())]),
+        }
+    }
+}
+
+/// The target as uploads may use it: set up, its URL approved, HTTPS (or HTTP to this computer).
+pub fn check(target: Option<&Target>) -> Result<Ready, NotReady> {
+    let target = target.ok_or(NotReady::None)?;
+    let endpoint = provider::check_url(&target.url).map_err(NotReady::Url)?;
+    if !target.is_approved() {
+        return Err(NotReady::NotApproved);
+    }
+    Ok(Ready {
+        endpoint,
+        book_id: target.book_id,
+    })
+}
+
+/// The JSON body of a new page.
+pub fn page_body(book_id: u64, title: &str, markdown: &str) -> String {
+    json!({ "book_id": book_id, "name": title, "markdown": markdown }).to_string()
+}
+
+/// Creates the page `title` with `markdown` in the target's book; the answer is the page's
+/// address (or its id), the error a sentence. Blocking: on a background thread.
+pub fn send(ready: &Ready, token: &Token, title: &str, markdown: &str) -> Result<String, String> {
+    let url = format!("{}/api/pages", ready.endpoint.base);
+    let body = page_body(ready.book_id, title, markdown);
+    let auth = format!("Token {}", token.expose());
+    let result = super::client::agent(ready.endpoint.secure, TIMEOUTS)
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("Authorization", &auth)
+        .send(body.as_bytes());
+    let mut response = result.map_err(|error| {
+        fill(
+            tr("The wiki could not be reached: {error}"),
+            &[("error", &shown(&error.to_string(), token))],
+        )
+    })?;
+    let status = response.status().as_u16();
+    let mut answer = Vec::new();
+    let _ = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_ANSWER)
+        .reader()
+        .take(MAX_ANSWER)
+        .read_to_end(&mut answer);
+    let value = serde_json::from_slice::<Value>(&answer).ok();
+    if !(200..300).contains(&status) {
+        let text = value
+            .as_ref()
+            .and_then(|value| value.get("error"))
+            .and_then(|error| error.get("message").or(Some(error)))
+            .and_then(Value::as_str)
+            .map(|text| shown(text, token))
+            .unwrap_or_default();
+        return Err(if text.is_empty() {
+            fill(
+                tr("The wiki answered with error {status}."),
+                &[("status", &status.to_string())],
+            )
+        } else {
+            fill(
+                tr("The wiki answered with error {status}: {text}"),
+                &[("status", &status.to_string()), ("text", &text)],
+            )
+        });
+    }
+    let value = value.unwrap_or(Value::Null);
+    let slug = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|slug| valid_slug(slug))
+    };
+    if let (Some(book), Some(page)) = (slug("book_slug"), slug("slug")) {
+        return Ok(format!("{}/books/{book}/page/{page}", ready.endpoint.base));
+    }
+    match value.get("id").and_then(Value::as_u64) {
+        Some(id) => Ok(fill(tr("page {id}"), &[("id", &id.to_string())])),
+        None => Ok(tr("a new page").to_owned()),
+    }
+}
+
+/// A slug of BookStack as it may go into the address shown.
+fn valid_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 200
+        && slug
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// A text from the wiki or the transport, on one line, without the token.
+fn shown(text: &str, token: &Token) -> String {
+    let text = text.replace(token.expose(), "***");
+    crate::cleantext::one_line_max(&text, MAX_ERROR_CHARS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::secret::MemoryStore;
+
+    #[test]
+    fn the_target_file_round_trips_without_the_token() {
+        let target = Target {
+            url: "https://wiki.example.org".into(),
+            approved: Some("https://wiki.example.org".into()),
+            book_id: 7,
+        };
+        let text = serialize(&target);
+        assert_eq!(parse(&text), Some(target.clone()));
+        assert!(!text.contains("token ="));
+        assert_eq!(parse("[bookstack]\nurl = \"https://w\"\n"), None, "no book");
+        assert_eq!(
+            parse("url = \"https://w\"\nbook_id = 1\n"),
+            None,
+            "outside the table"
+        );
+        let dir = crate::test_dir::TempDir::new();
+        let path = path_beside(&dir.join("config.toml"));
+        save(&path, &target).unwrap();
+        assert_eq!(load(&path), Some(target));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn only_an_approved_secure_or_local_target_is_ready() {
+        let mut target = Target {
+            url: "https://wiki.example.org/".into(),
+            approved: None,
+            book_id: 3,
+        };
+        assert_eq!(check(None), Err(NotReady::None));
+        assert_eq!(check(Some(&target)), Err(NotReady::NotApproved));
+        target.approved = Some(target.url.clone());
+        let ready = check(Some(&target)).expect("ready");
+        assert_eq!(ready.base(), "https://wiki.example.org");
+        target.url = "http://wiki.example.org".into();
+        target.approved = Some(target.url.clone());
+        assert_eq!(
+            check(Some(&target)),
+            Err(NotReady::Url(UrlError::PlainHttp))
+        );
+        target.url = "http://127.0.0.1:8080".into();
+        assert_eq!(check(Some(&target)), Err(NotReady::NotApproved));
+        target.approved = Some(target.url.clone());
+        assert!(check(Some(&target)).is_ok(), "plain HTTP to this computer");
+    }
+
+    #[test]
+    fn the_token_joins_its_parts_and_lives_in_its_own_slot() {
+        assert!(make_token("id", "").is_none());
+        assert!(make_token("a:b", "c").is_none());
+        assert!(make_token("id", "with space").is_none());
+        let token = make_token(" abc ", "s3cret").expect("a token");
+        assert_eq!(token.expose(), "abc:s3cret");
+        let store = MemoryStore::default();
+        set_token(&store, &token).unwrap();
+        assert_eq!(self::token(&store), Ok(Some(token)));
+        assert!(store.kept("ai:docs").is_empty());
+        delete_token(&store).unwrap();
+        assert_eq!(self::token(&store), Ok(None));
+    }
+
+    #[test]
+    fn the_page_body_carries_book_title_and_markdown() {
+        let body: Value = serde_json::from_str(&page_body(4, "T \"q\"", "# T\n")).unwrap();
+        assert_eq!(body["book_id"], 4);
+        assert_eq!(body["name"], "T \"q\"");
+        assert_eq!(body["markdown"], "# T\n");
+        assert!(valid_slug("restart-nginx_2"));
+        assert!(!valid_slug("a/b") && !valid_slug(""));
+    }
+}

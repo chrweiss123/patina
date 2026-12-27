@@ -812,6 +812,8 @@ struct Win {
     files: files_app::State,
     /// The AI chat of the window (see `ai/chat_app.rs`).
     ai: ai::chat_app::State,
+    /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
+    docs: Option<Box<ai::docs_card::State>>,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1203,6 +1205,8 @@ enum Message {
     Evidence(evidence_app::Event),
     /// The table view of a command block's output (see `table_app.rs`).
     Table(table_card::Msg),
+    /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
+    Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
     Case(case_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
@@ -3906,6 +3910,7 @@ impl App {
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
             Message::Table(message) => return self.table_message(message),
+            Message::Docs(message) => return self.docs_message(message),
             Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
@@ -4032,6 +4037,7 @@ impl App {
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::OpenTable => self.open_table(target),
             menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
+            menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -6489,6 +6495,9 @@ impl App {
         }
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
+        }
+        if let Some(card) = self.docs_layer(win, appear(anim::Key::Docs)) {
+            layers.push(card);
         }
         if let Some(card) = &win.case_card {
             layers.push(
@@ -9477,6 +9486,7 @@ impl App {
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
             Command::AiLog => self.ai_show_log(),
+            Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),

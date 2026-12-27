@@ -29,7 +29,7 @@ pub struct Entry {
     pub model: String,
     /// The classification level of what was sent; "-" while there are no levels.
     pub level: String,
-    /// `chat` or `models` (see `gate::Purpose::id`).
+    /// `chat`, `models` or `docs` (see `gate::Purpose::id`).
     pub purpose: String,
     pub sent: u64,
     pub received: u64,

@@ -535,6 +535,7 @@ mod tests {
             ("watch_app.rs", include_str!("watch_app.rs")),
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
             ("ai/chat_app.rs", include_str!("ai/chat_app.rs")),
+            ("ai/docs_app.rs", include_str!("ai/docs_app.rs")),
             ("settings_ai.rs", include_str!("settings_ai.rs")),
         ];
         for (name, source) in sources {

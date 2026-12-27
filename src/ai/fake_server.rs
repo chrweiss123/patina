@@ -2,7 +2,8 @@
 //! Tests: a fake AI server on 127.0.0.1 (a port of the system's choosing), never the real
 //! network. It speaks just enough of both APIs, streamed: Ollama (`POST /api/chat` as lines of
 //! JSON, `GET /api/tags`) and OpenAI (`POST /v1/chat/completions` as server-sent events,
-//! `GET /v1/models`). One thread answers one connection at a time; dropping the server stops it.
+//! `GET /v1/models`), and a BookStack wiki's `POST /api/pages` for the upload of documents.
+//! One thread answers one connection at a time; dropping the server stops it.
 //!
 //! The answer is [`Server::set_reply`]'s text, sent in pieces of a few characters. With
 //! [`Server::hold`] the server sends the first piece and then waits until released (or the
@@ -200,6 +201,13 @@ fn answer(mut stream: TcpStream, state: &Shared) {
             lines.push("data: [DONE]\n\n".into());
             ("text/event-stream", lines)
         }
+        // A BookStack wiki's new page (the upload of `docs_app.rs`).
+        ("POST", "/api/pages") => (
+            "application/json",
+            vec![json(
+                serde_json::json!({"id": 42, "slug": "restart-nginx", "book_slug": "ops"}),
+            )],
+        ),
         _ => {
             let _ = stream.write_all(
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
