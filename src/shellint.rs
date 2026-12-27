@@ -1541,7 +1541,7 @@ mod tests {
     #[test]
     fn a_burst_of_marks_through_a_real_pty_is_recorded_completely() {
         // 1500 commands printed as fast as the shell can, all marks in a few reads.
-        let script = "i=0; while [ $i -lt 1500 ]; do printf '\\033]133;A\\007$ \\033]133;B\\007c\\r\\n\\033]133;C\\007o\\r\\n\\033]133;D;0\\007'; i=$((i+1)); done; echo burst-finished; sleep 5";
+        let script = "i=0; while [ $i -lt 1500 ]; do printf '\\033]133;A\\007$ \\033]133;B\\007c\\r\\n\\033]133;C\\007o\\r\\n\\033]133;D;0\\007'; i=$((i+1)); done; echo burst-finished; read -r _";
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let shell = Shell::new(
             crate::test_env::sh(),
@@ -1561,8 +1561,8 @@ mod tests {
             TermOptions::default(),
         )
         .unwrap();
-        // The shell stays alive a little longer: marks of a shell that has ended are only
-        // recorded when the terminal happens to be free (nothing is left to show anyway).
+        // The shell stays alive until the session goes: marks of a shell that has ended are
+        // only recorded when the terminal happens to be free (nothing is left to show anyway).
         // The shell and the PTY reader take turns for every command: on a busy machine each
         // turn waits for a CPU, so the burst may take long, but it must not stall.
         let mut progress = (0, Instant::now());
