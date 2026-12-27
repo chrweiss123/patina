@@ -731,7 +731,13 @@ mod tests {
     fn ask(app: &mut App, command: &str, silent: bool) {
         type_text(app, command);
         enter(app);
-        wait_for_line(app, |line| line.starts_with("Password:"));
+        // At the cursor: the prompt of an earlier `ask` may still be on the screen.
+        wait_until("the prompt at the cursor", || {
+            app.focused()
+                .session
+                .editor_look()
+                .is_some_and(|look| look.cursor_row.starts_with("Password:"))
+        });
         if silent {
             wait_until("echo off", || app.focused().session.echo_hidden());
         }
