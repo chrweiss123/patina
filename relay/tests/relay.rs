@@ -761,6 +761,25 @@ fn a_revoked_key_ends_its_connections() {
     assert!(started.elapsed() < Duration::from_secs(8));
 }
 
+/// A client that redeemed an invitation named `name` and gives up writing after a second.
+fn impatient(relay: &TestRelay, name: &str) -> Client {
+    let code = relay.store().invite(name, 3600, 1).unwrap();
+    let mut options = relay.options(tls());
+    options.timeout = Duration::from_secs(1);
+    let mut client = Client::connect(&options).unwrap();
+    client.redeem(&code).unwrap();
+    client
+}
+
+/// Sends large frames from `from` to `to` until the relay stops taking them.
+fn flood(client: &mut Client, from: &RelayAddress, to: &RelayAddress) {
+    for _ in 0..200 {
+        if client.send(from, to, &[0u8; 120_000]).is_err() {
+            break;
+        }
+    }
+}
+
 #[test]
 fn a_revoked_key_ends_its_connections_also_when_they_stop_reading() {
     let relay = start("tls", "", "[limits]\nbandwidth_per_key = 104857600\n");
@@ -769,17 +788,35 @@ fn a_revoked_key_ends_its_connections_also_when_they_stop_reading() {
     phone.redeem(&code).unwrap();
     let to = phone.register(&AddressKey::generate().unwrap()).unwrap();
     // Another device floods the phone, which reads nothing: the relay's writes to it stall.
-    let (mut other, _) = relay.joined(tls());
+    let mut other = impatient(&relay, "dev");
     let from = other.register(&AddressKey::generate().unwrap()).unwrap();
-    for _ in 0..80 {
-        if other.send(&from, &to, &[0u8; 120_000]).is_err() {
-            break;
-        }
-    }
+    flood(&mut other, &from, &to);
     std::thread::sleep(Duration::from_secs(1));
     assert!(relay.store().revoke("phone").unwrap());
     wait_until(|| relay.relay.snapshot().key_ids == ["dev"]);
     drop(phone);
+}
+
+#[test]
+fn a_revoked_key_ends_its_connections_also_while_a_receiver_is_slow() {
+    let relay = start("tls", "", "[limits]\nbandwidth_per_key = 104857600\n");
+    // A receiver that reads nothing: frames for it wait in the relay.
+    let (mut slow, _) = relay.joined(tls());
+    let to = slow.register(&AddressKey::generate().unwrap()).unwrap();
+    let mut phone = impatient(&relay, "phone");
+    let from = phone.register(&AddressKey::generate().unwrap()).unwrap();
+    flood(&mut phone, &from, &to);
+    std::thread::sleep(Duration::from_secs(1));
+    // The phone's frames wait for the receiver; its revocation still ends it at once.
+    assert!(relay.store().revoke("phone").unwrap());
+    let started = Instant::now();
+    wait_until(|| relay.relay.snapshot().key_ids == ["dev"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    drop((phone, slow));
 }
 
 /// Every file below `dir`, relative.

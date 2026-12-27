@@ -415,7 +415,7 @@ impl Relay {
         let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
         let mut mine: HashSet<Addr> = HashSet::new();
         let mut last = Instant::now();
-        loop {
+        'session: loop {
             let reply = tokio::select! {
                 _ = revoked.changed() => break,
                 _ = tokio::time::sleep_until((last + idle).into()) => break,
@@ -467,9 +467,11 @@ impl Relay {
                                         reply = Some(RelayFrame::Unreachable(to));
                                         break;
                                     }
+                                    // A revocation does not wait for a slow receiver.
+                                    _ = revoked.changed() => break 'session,
                                     Some(out) = rx.recv() => {
                                         bytes_out += out.len() as u64;
-                                        if !send_unless_revoked(&mut writer, out, &mut revoked).await { break }
+                                        if !send_unless_revoked(&mut writer, out, &mut revoked).await { break 'session }
                                     }
                                 }
                             }
