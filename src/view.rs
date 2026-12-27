@@ -1019,7 +1019,14 @@ impl TerminalView<'_> {
             lines,
             offset,
         } = modes;
-        let owns = mouse_report::program_owns_mouse(mode, state.shift, offset, self.running);
+        // A selection Patina started (with Shift) stays Patina's until the button is released,
+        // also once Shift is let go.
+        let owns = mouse_report::program_owns_mouse(
+            mode,
+            state.shift || state.dragging,
+            offset,
+            self.running,
+        );
         let modifiers = self.modifiers(state);
         match event {
             mouse::Event::ButtonPressed(button) if owns => {
@@ -3642,6 +3649,54 @@ mod tests {
             at(95.0, 5.0)
         ))
         .is_none());
+    }
+
+    #[test]
+    fn a_selection_started_with_shift_stays_one_when_shift_is_let_go() {
+        let pane = pane_with("\x1b[?1003h\x1b[?1006h");
+        let mut state = state();
+        state.shift = true;
+        let result = mouse_event(
+            &pane,
+            &mut state,
+            true,
+            press(mouse::Button::Left),
+            at(45.0, 61.0),
+        );
+        assert!(matches!(
+            result,
+            Some((Some(ViewEvent::Select(Selecting::Start { .. })), true))
+        ));
+        // Shift goes before the button: the drag still selects and nothing reaches the program.
+        state.shift = false;
+        let result = mouse_event(&pane, &mut state, true, moved(at(95.0, 5.0)), at(95.0, 5.0));
+        assert!(
+            matches!(
+                result,
+                Some((Some(ViewEvent::Select(Selecting::Update { .. })), _))
+            ),
+            "{result:?}"
+        );
+        let result = mouse_event(
+            &pane,
+            &mut state,
+            true,
+            release(mouse::Button::Left),
+            at(95.0, 5.0),
+        );
+        assert!(
+            matches!(result, Some((Some(ViewEvent::Select(Selecting::End)), _))),
+            "{result:?}"
+        );
+        // After the release the program has the mouse again.
+        assert!(written(mouse_event(
+            &pane,
+            &mut state,
+            true,
+            moved(at(45.0, 61.0)),
+            at(45.0, 61.0)
+        ))
+        .is_some());
     }
 
     #[test]

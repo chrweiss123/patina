@@ -117,6 +117,8 @@ pub enum Command {
     SaveScrollback,
     /// Open the focused pane's scrollback in a new pane with `$EDITOR` (or `less`).
     ViewScrollback,
+    /// Put the focused pane's terminal modes back to the shell's state (see `shell_modes.rs`).
+    ResetTerminal,
     /// Scroll the focused pane to its bookmark with this number.
     JumpBookmark(u64),
     /// Remove all bookmarks of the focused pane.
@@ -527,6 +529,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     scrollback(snapshot, &mut entries);
+    entries.push(bilingual_entry(
+        "terminal:reset".to_owned(),
+        Kind::Action,
+        "Reset terminal",
+        None,
+        None,
+        Command::ResetTerminal,
+    ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     evidence_logs(&mut entries);

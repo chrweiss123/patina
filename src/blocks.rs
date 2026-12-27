@@ -325,6 +325,9 @@ pub struct Blocks {
     /// comes (`D`, or the next prompt) and is reported with its exit code and duration, so the
     /// done notice does not get lost. Its positions mean nothing any more.
     detached: Option<Block>,
+    /// The modes the shell had at its last prompt end, while it was in the foreground (see
+    /// `shell_modes.rs`): what a reset brings back.
+    shell_modes: Option<TermMode>,
 }
 
 impl Default for Blocks {
@@ -340,6 +343,7 @@ impl Default for Blocks {
             max_blocks: MAX_BLOCKS,
             submitted: None,
             detached: None,
+            shell_modes: None,
         }
     }
 }
@@ -450,6 +454,17 @@ impl Blocks {
     }
 
     /// The command of the newest block while it runs (a marked one: read from the grid at
+    /// The modes the shell had at its last prompt end (see `shell_modes.rs`), if one was seen
+    /// while the shell was in the foreground.
+    pub fn shell_modes(&self) -> Option<TermMode> {
+        self.shell_modes
+    }
+
+    /// Notes the modes the shell has at its prompt's end.
+    pub fn set_shell_modes(&mut self, modes: TermMode) {
+        self.shell_modes = Some(modes);
+    }
+
     /// `C`), for the evidence log.
     pub fn running_typed(&self) -> Option<Typed> {
         self.list

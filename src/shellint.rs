@@ -1463,6 +1463,81 @@ mod tests {
         assert!(!wanted(false, false));
     }
 
+    /// A session running `script` with `sh -c`.
+    fn script_session(script: &str) -> Session {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let shell = Shell::new(
+            crate::test_env::sh(),
+            vec!["-c".to_owned(), script.to_owned()],
+        );
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        Session::new(
+            1,
+            Some(shell),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_shells_next_prompt_resets_the_modes_a_program_left_behind() {
+        use alacritty_terminal::term::TermMode;
+        // The shell's first prompt has bracketed paste on; then something switches on what an
+        // ssh connection cut with `~.` leaves behind; then the shell's next prompt.
+        let script = "printf '\\033[?2004h\\033]133;A\\007$ \\033]133;B\\007'; \
+            printf '\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1006h\\033[?1004h\\033[?25l\\033[?1h\\033=\\033[?2004l\\033[>1u'; \
+            printf '\\033]133;A\\007$ \\033]133;B\\007prompt-two'; sleep 5";
+        let session = script_session(script);
+        wait_until(&session, "the second prompt", |s| {
+            s.visible_text().contains("prompt-two")
+        });
+        let mode = *session.term.lock().mode();
+        assert!(
+            !mode.intersects(
+                TermMode::ALT_SCREEN
+                    | TermMode::MOUSE_MODE
+                    | TermMode::SGR_MOUSE
+                    | TermMode::FOCUS_IN_OUT
+                    | TermMode::APP_CURSOR
+                    | TermMode::APP_KEYPAD
+                    | TermMode::KITTY_KEYBOARD_PROTOCOL
+            ),
+            "{mode:?}"
+        );
+        assert!(mode.contains(TermMode::SHOW_CURSOR), "{mode:?}");
+        assert!(
+            mode.contains(TermMode::BRACKETED_PASTE),
+            "as the shell had it at its prompt: {mode:?}"
+        );
+        // The second prompt went to the main screen, behind the first one.
+        assert!(session.visible_text().contains("$ prompt-two"));
+    }
+
+    #[test]
+    fn a_prompt_mark_from_a_program_in_the_foreground_resets_nothing() {
+        use alacritty_terminal::term::TermMode;
+        // With job control the inner shell is the foreground group, not the session's shell:
+        // its mark is what a remote shell sends through ssh.
+        let script = "set -m; sh -c \"printf '\\033[?1000h\\033]133;A\\007$ \\033]133;B\\007inner-done'; sleep 3\"; sleep 5";
+        let session = script_session(script);
+        wait_until(&session, "the inner prompt", |s| {
+            s.visible_text().contains("inner-done")
+        });
+        assert!(
+            session.shell_in_front() == Some(false),
+            "the inner shell is in front"
+        );
+        let mode = *session.term.lock().mode();
+        assert!(mode.contains(TermMode::MOUSE_REPORT_CLICK), "{mode:?}");
+    }
+
     #[test]
     fn a_burst_of_marks_through_a_real_pty_is_recorded_completely() {
         // 1500 commands printed as fast as the shell can, all marks in a few reads.
