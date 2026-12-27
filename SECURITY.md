@@ -712,8 +712,8 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   rows and 100 columns, and refuse JSON nested deeper than 32 levels before the
   parser runs (fuzz target `table_parser`). Control and invisible characters
   are removed from every cell. The data stays in memory while the view is
-  open; nothing is written or sent. CSV copies are not protected against
-  spreadsheet formula injection.
+  open; nothing is written or sent. The CSV copy puts a `'` before cells a
+  spreadsheet would run as a formula (`csv_formula_guard`, on by default).
 - **Case files.** Case files (`<recording folder>/cases/*.jsonl`, see
   [docs](docs/case-file.md)) contain commands and their output as shown on
   screen and may contain secrets; they are stored unredacted in a folder with
@@ -727,24 +727,33 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   chain does not check. Case files are treated as untrusted input: line
   length, file size, entry count and every value are bounded and validated
   before use (fuzz target `case_file`). Redaction applies to exports only; the
-  hashes in an export always refer to the unredacted file.
+  hashes in an export always refer to the unredacted file. Appending holds an
+  exclusive `flock` on the case file and checking a shared one, so two Patina
+  processes cannot chain onto the same entry; the card shows the entry count
+  and head hash to note elsewhere and compares a noted head with the file.
 
 ## Comfort features (2.0)
 
-- **Presentation mode.** Presentation mode
-  ([docs](docs/presentation-mode.md)) reduces accidental disclosure on a
-  shared screen: Patina masks IP addresses, host and user names, tokens,
-  passwords, private keys, e-mail addresses and the user's own patterns in the
-  terminal text, in its own titles, in the table view and in everything copied
-  from the terminal. Detection uses the evidence log's redaction patterns on
-  the linear regex engine with a time limit per line; a line that cannot be
-  searched in time is masked whole (fail closed). The masking is display-only:
-  programs in the panes, the shell, logs, recordings, case files and saved
-  files keep the real data, plugins reading the screen get the real text, and
-  other Patina windows (host picker, host cockpit, broadcast selection,
-  evidence viewer, job overview, watch history, case card) and other
-  applications are not masked. Detection is pattern-based and can miss secrets
-  in unusual shapes. It is no access control. Masked values are never logged.
+- **Presentation mode.** Presentation mode ([docs](docs/presentation-mode.md))
+  reduces accidental disclosure on a shared screen: Patina masks IP addresses,
+  host and user names, tokens, passwords, private keys, e-mail addresses and the
+  user's own patterns in the terminal text, in every text of its own interface
+  (cards, panels, lists, menus, notices, pane headers, titles, the window title,
+  desktop notifications) and in everything copied from the terminal. All
+  interface texts are built with one set of text widgets that mask while the
+  mode is on; a test keeps the toolkit's own text widgets out of the code and
+  another renders every card and panel with sample data. An input field that
+  holds a find shows its value as dots; multi-line editors draw finds invisible.
+  Detection uses the evidence log's redaction patterns on the linear regex
+  engine with a time limit per line; a line that cannot be searched in time is
+  masked whole (fail closed). The masking is display-only: programs in the
+  panes, the shell, logs, recordings, case files and saved files keep the real
+  data, and plugins reading the screen get the real text. Not masked: images
+  (terminal graphics, the file browser's image preview), short host or user
+  names Patina does not know, a value cut at the edge of a shortened text,
+  desktop dialogs and other applications. Detection is pattern-based and can
+  miss secrets in unusual shapes. It is no access control. Masked values are
+  never logged.
 - **Workspaces.** Workspaces (`workspaces.toml`, mode 0600) hold only names,
   host entries and plain-text environment variables, never secrets. Variables
   are checked like those of profiles and are handed to new local shells
@@ -779,11 +788,14 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   port of a host only when the user asks for it (or, with `hosts.auto_check`,
   off by default, to the first 20 hosts shown), sends nothing and closes it at
   once. Hosts behind ProxyJump/ProxyCommand and Teleport hosts are not checked
-  directly. Address and port are resolved with `ssh -G` (no connection, no
-  shell; it evaluates the user's ssh configuration including `Match exec`, as
-  ssh does). `~/.ssh/config` is never written; tags are stored in
-  `host-tags.txt` (0600) beside the config file. Connect uses the host
-  picker's validated argument vector, never a shell.
+  directly. Address and port come from Patina's own reading of
+  `~/.ssh/config` and `/etc/ssh/ssh_config`; where that cannot be sure (a
+  `Match` block, `CanonicalizeHostname`, unknown `%` tokens, an unresolvable
+  `Include`), the host is not checked and `ssh -G` (which evaluates
+  `Match exec` and so runs commands) runs only when the user clicks "Resolve
+  with ssh -G" for that one host. `~/.ssh/config` is never written; tags are
+  stored in `host-tags.txt` (0600) beside the config file. Connect uses the
+  host picker's validated argument vector, never a shell.
 
 - **File browser (SFTP).** The file browser ([docs](docs/file-browser.md))
   reaches a host only when the user opens it, with `ssh -s … sftp` started

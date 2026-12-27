@@ -8,6 +8,26 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [Unreleased]
+
+### Changed
+
+- Host cockpit: the reachability check reads `~/.ssh/config` and `/etc/ssh/ssh_config` itself (`HostName` with `%h`, `Port`, `ProxyJump`, `ProxyCommand`, `Host` patterns, `Include`) and no longer runs `ssh -G` when the panel opens, reads the hosts or checks them automatically. Where Patina cannot tell for sure (a `Match` block that may set the address, `CanonicalizeHostname`, other `%` tokens, an `Include` it cannot resolve), the host shows "not checked · needs ssh -G" and offers **Resolve with ssh -G** for that one host only.
+- Runbooks: the default shortcut is now **Ctrl+Shift+Alt+B** (`toggle_runbooks`); Ctrl+Shift+Alt+R is GNOME's screen recording.
+- Case file: the card shows the entry count and the head hash with **Copy head hash**, and compares a noted head hash (and count) with the file as it is now: matches, the noted entries are unchanged and the file has more since, or does not match (with where).
+- Presentation mode: an input field holding something to mask shows its value as dots, and multi-line editors draw it invisible. Host aliases and users from `~/.ssh/config`, hosts loaded by the picker or cockpit, and tunnel hosts are now known to the masking.
+
+### Fixed
+
+- Presentation mode now masks every surface of Patina, not only the terminal, the titles and the table view: host picker, host cockpit, job overview, watch card and history, case file card, file browser, SSH tunnel list, evidence logs, comparison of broadcast outputs, failed-connection overview, broadcast selection and menu, search in all panes, command palette, settings, questions, menus, pane headers, connection/watch/tunnel bars, input line, notices and banners; also the link and host pills over the terminal, a dragged pane's label and desktop notifications.
+- Case file: two Patina processes adding to the same case could chain onto the same entry. Adding now holds an exclusive `flock` on the case file and checking a shared one; after 2 seconds Patina says "the case file is in use by another Patina" and adds nothing.
+
+### Security
+
+- Host cockpit: opening the panel or the automatic check no longer runs `ssh -G`, which evaluates `Match exec` lines and so runs their commands.
+- Table view: **Copy as CSV** defuses spreadsheet formulas (CSV injection). A cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`; plain numbers stay. New setting `[terminal] csv_formula_guard`, on by default (Settings → Terminal → Advanced).
+- Presentation mode: all interface texts go through masking text widgets. A source check keeps the toolkit's own text widgets out of the code, and a test renders every card, dialog, panel, bar and menu with sample data and checks that nothing of it shows. Long texts are masked before they are shortened.
+
 ## [2.0.0-alpha.2] - 2026-12-27
 
 ### Highlights
