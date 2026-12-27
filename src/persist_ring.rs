@@ -18,6 +18,9 @@ const LINE_LOOKAHEAD: usize = 4096;
 pub struct Ring {
     buf: VecDeque<u8>,
     cap: usize,
+    /// Bytes were dropped: while nothing is kept, the next output must not start with the
+    /// continuation bytes of a character whose start went.
+    cut: bool,
 }
 
 impl Ring {
@@ -25,10 +28,13 @@ impl Ring {
         Self {
             buf: VecDeque::new(),
             cap,
+            cut: false,
         }
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
+        // A cut that left nothing (its line ended right at the end) starts the next output.
+        let fresh = self.cut && self.buf.is_empty();
         let huge = bytes.len() > self.cap;
         let bytes = if huge {
             self.buf.clear();
@@ -40,7 +46,10 @@ impl Ring {
         self.buf.drain(..over);
         self.buf.extend(bytes);
         if huge || over > 0 {
+            self.cut = true;
             self.trim_front();
+        } else if fresh {
+            self.skip_continuation();
         }
     }
 
@@ -50,6 +59,11 @@ impl Ring {
         if let Some(at) = self.buf.range(..window).position(|&byte| byte == b'\n') {
             self.buf.drain(..=at);
         }
+        self.skip_continuation();
+    }
+
+    /// Drops UTF-8 continuation bytes at the front.
+    fn skip_continuation(&mut self) {
         let continuation = self
             .buf
             .iter()
@@ -113,6 +127,23 @@ mod tests {
         assert!(kept.len() <= 8);
         assert!(!(0x80..=0xBF).contains(&kept[0]));
         assert!(std::str::from_utf8(&kept).is_ok());
+    }
+
+    #[test]
+    fn output_after_a_cut_that_left_nothing_starts_at_a_character() {
+        let mut ring = Ring::new(8);
+        ring.push(b"abcdefgh");
+        // One more byte: the cut line ends at the very end, so nothing is kept.
+        ring.push(b"\n");
+        assert!(ring.is_empty());
+        // Continuation bytes now (also in a later piece) are not kept at the front.
+        ring.push(b"\x80");
+        ring.push(b"\xA4y\xC3\xA4");
+        assert_eq!(ring.to_vec(), "y\u{e4}".as_bytes());
+        // A ring that never dropped anything keeps what it gets.
+        let mut whole = Ring::new(8);
+        whole.push(b"\x80z");
+        assert_eq!(whole.to_vec(), b"\x80z");
     }
 
     #[test]
