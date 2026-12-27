@@ -484,3 +484,217 @@ fn a_request_can_be_cancelled_and_closing_the_card_drops_its_answer() {
     run_jobs(&mut app);
     assert!(app.w.docs.is_none());
 }
+
+#[test]
+fn an_xhtml_file_gets_the_storage_format_of_confluence() {
+    let server = Server::start();
+    server.set_reply("# Article\n\n<b>Text</b> & `code`\n");
+    let dir = TempDir::new();
+    let (mut app, _) = app_with(&server, dir.path());
+    finished_block(&app, "ls", "a\r\n", 0);
+    ui(&mut app, Msg::Open(None));
+    ui(&mut app, Msg::Kind(Kind::Wiki));
+    ui(&mut app, Msg::Generate);
+    run_jobs(&mut app);
+    let path = dir.join("article.xhtml");
+    ui(&mut app, Msg::Path(path.display().to_string()));
+    ui(&mut app, Msg::SaveFile);
+    let expected = "<h1>Article</h1>\n<p>&lt;b&gt;Text&lt;/b&gt; &amp; <code>code</code></p>\n";
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Written over after asking, again as storage format.
+    std::fs::write(&path, "mine").unwrap();
+    ui(&mut app, Msg::SaveFile);
+    assert_eq!(card(&app).ask, Some(Ask::Overwrite(path.clone())));
+    ui(&mut app, Msg::Confirm);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    assert_eq!(server.seen().len(), 1, "saving uses no network");
+}
+
+fn cf(app: &mut App, message: Cf) {
+    ui(app, Msg::Confluence(message));
+}
+
+/// The Confluence setup with `url`, space `OPS` under page 12, and the credential if `email`
+/// or `token` is not empty; approved.
+fn set_up_confluence(app: &mut App, url: &str, email: &str, token: &str) {
+    cf(app, Cf::Setup(true));
+    cf(app, Cf::Url(url.into()));
+    cf(app, Cf::Space("OPS".into()));
+    cf(app, Cf::Parent("12".into()));
+    cf(app, Cf::Email(email.into()));
+    cf(app, Cf::Token(SecretText::new(token.into())));
+    cf(app, Cf::Save);
+    assert_eq!(
+        card(app).ask,
+        Some(Ask::ConfluenceApprove(url.trim_end_matches('/').into()))
+    );
+    let _ = app.view();
+    ui(app, Msg::Confirm);
+    run_jobs(app);
+}
+
+use crate::ai::confluence_upload as cu;
+use crate::ai::docs_confluence::Cf;
+
+#[test]
+fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format() {
+    let server = Server::start();
+    server.set_reply("# Restart nginx\n\n```sh\nsudo systemctl restart nginx\n```\n");
+    let dir = TempDir::new();
+    let (mut app, store) = app_with(&server, dir.path());
+    finished_block(&app, "uptime", "up\r\n", 0);
+    ui(&mut app, Msg::Open(None));
+    ui(&mut app, Msg::Generate);
+    run_jobs(&mut app);
+    // Not set up: no question.
+    cf(&mut app, Cf::Upload);
+    assert!(card(&app).ask.is_none());
+    // Plain HTTP to another computer, a bad space and a bad e-mail are refused; nothing saved.
+    cf(&mut app, Cf::Setup(true));
+    let _ = app.view();
+    cf(&mut app, Cf::Url("http://confluence.example.org".into()));
+    cf(&mut app, Cf::Space("OPS".into()));
+    cf(&mut app, Cf::Save);
+    assert!(card(&app).ask.is_none());
+    cf(&mut app, Cf::Url(server.url()));
+    cf(&mut app, Cf::Space("".into()));
+    cf(&mut app, Cf::Save);
+    assert!(card(&app).ask.is_none());
+    cf(&mut app, Cf::Space("OPS".into()));
+    cf(&mut app, Cf::Email("not-an-address".into()));
+    cf(&mut app, Cf::Token(SecretText::new(SECRET.into())));
+    cf(&mut app, Cf::Save);
+    assert!(card(&app).ask.is_none());
+    let file = dir.join("patina").join(cu::FILE_NAME);
+    assert!(!file.exists(), "nothing saved before the approval");
+    // Escape takes the setup back.
+    let _ = app.docs_key(&Key::Named(Named::Escape), Modifiers::empty(), false);
+    assert!(card(&app).confluence_setup.is_none());
+    // Cloud: e-mail and API token, sent as Basic.
+    set_up_confluence(
+        &mut app,
+        &format!("{}/", server.url()),
+        "ops@example.org",
+        SECRET,
+    );
+    let text = std::fs::read_to_string(&file).expect("saved");
+    assert!(text.contains(&format!("approved = \"{}\"", server.url())));
+    assert!(text.contains("space = \"OPS\"") && text.contains("parent = 12"));
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(store.kept(cu::SLOT).len(), 1);
+    assert!(
+        store.kept(upload::SLOT).is_empty(),
+        "BookStack's slot untouched"
+    );
+    // The upload asks first, with the site, the space and the title.
+    cf(&mut app, Cf::Upload);
+    assert_eq!(
+        card(&app).ask,
+        Some(Ask::ConfluenceUpload {
+            base: server.url(),
+            space: "OPS".into(),
+            title: "Restart nginx".into()
+        })
+    );
+    let _ = app.view();
+    ui(&mut app, Msg::Dismiss);
+    run_jobs(&mut app);
+    assert_eq!(server.seen().len(), 1, "no upload without the yes");
+    cf(&mut app, Cf::Upload);
+    ui(&mut app, Msg::Confirm);
+    run_jobs(&mut app);
+    let seen = server.seen();
+    assert_eq!(seen.len(), 2);
+    let page = &seen[1];
+    assert_eq!(
+        (page.method.as_str(), page.path.as_str()),
+        ("POST", "/rest/api/content")
+    );
+    let basic = format!(
+        "Basic {}",
+        crate::plugin::file::encode_base64(format!("ops@example.org:{SECRET}").as_bytes())
+    );
+    assert_eq!(page.header("authorization"), Some(basic.as_str()));
+    let body: serde_json::Value = serde_json::from_str(&page.body).unwrap();
+    assert_eq!(body["title"], "Restart nginx");
+    assert_eq!(body["space"]["key"], "OPS");
+    assert_eq!(body["ancestors"][0]["id"], 12);
+    let storage = body["body"]["storage"]["value"].as_str().unwrap();
+    assert!(storage.starts_with("<h1>Restart nginx</h1>"), "{storage}");
+    assert!(storage.contains("<ac:parameter ac:name=\"language\">bash</ac:parameter>"));
+    let note = card(&app).note.clone().expect("a note");
+    assert!(!note.error, "{}", note.text);
+    // The page's address on the approved site, not the one the answer names.
+    assert!(
+        note.text.contains(&format!(
+            "{}/spaces/OPS/pages/98765/Restart+nginx",
+            server.url()
+        )),
+        "{}",
+        note.text
+    );
+    assert!(!note.text.contains("elsewhere"));
+    // Data Center: a personal access token as Bearer replaces it.
+    set_up_confluence(&mut app, &server.url(), "", "pat-4711");
+    cf(&mut app, Cf::Upload);
+    ui(&mut app, Msg::Confirm);
+    run_jobs(&mut app);
+    assert_eq!(
+        server.seen()[2].header("authorization"),
+        Some("Bearer pat-4711")
+    );
+    // The credential is in no file of the config folder and no log.
+    assert!(files_with(dir.path(), SECRET).is_empty());
+    assert!(files_with(dir.path(), "pat-4711").is_empty());
+    // Removing the upload removes the file and the credential.
+    cf(&mut app, Cf::Remove);
+    run_jobs(&mut app);
+    assert!(!file.exists());
+    assert!(store.kept(cu::SLOT).is_empty());
+    assert!(card(&app).confluence.is_none());
+}
+
+#[test]
+fn the_confluence_token_only_goes_to_the_address_it_was_saved_for() {
+    use crate::plugin::secret::{SecretStore, Token};
+    let server = Server::start();
+    server.set_reply("# Notes\n\nText.\n");
+    let site = Server::start();
+    let dir = TempDir::new();
+    let (mut app, store) = app_with(&server, dir.path());
+    finished_block(&app, "uptime", "up\r\n", 0);
+    ui(&mut app, Msg::Open(None));
+    ui(&mut app, Msg::Generate);
+    run_jobs(&mut app);
+    set_up_confluence(&mut app, "https://confluence.example.org", "", "pat-1");
+    assert_eq!(store.kept(cu::SLOT).len(), 1);
+    // Another address without a token: the old one is dropped.
+    set_up_confluence(&mut app, &site.url(), "", "");
+    assert!(store.kept(cu::SLOT).is_empty(), "the token is dropped");
+    // A token left over without its address is never sent.
+    let old = Token::new("pat-1").unwrap();
+    store.set(cu::SLOT, cu::KEY_ATTR, "old", &old).unwrap();
+    cf(&mut app, Cf::Upload);
+    ui(&mut app, Msg::Confirm);
+    run_jobs(&mut app);
+    assert_eq!(site.connections(), 0, "nothing is sent");
+    let note = card(&app).note.clone().expect("a note");
+    assert!(note.error && note.text.contains("again"), "{}", note.text);
+    // The card opened again finds the target in its file.
+    ui(&mut app, Msg::Close);
+    ui(&mut app, Msg::Open(None));
+    assert_eq!(
+        card(&app)
+            .confluence
+            .as_ref()
+            .map(|target| target.space.as_str()),
+        Some("OPS")
+    );
+}

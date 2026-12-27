@@ -56,19 +56,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Runbook name", "Name des Runbooks"),
     ("Save as runbook", "Als Runbook speichern"),
-    (
-        "Path of a Markdown file, e.g. ~/docs/restart.md",
-        "Pfad einer Markdown-Datei, z. B. ~/docs/restart.md",
-    ),
     ("Save as file", "Als Datei speichern"),
     ("Copied.", "Kopiert."),
     ("Documentation", "Dokumentation"),
     ("Type a name first.", "Gib zuerst einen Namen ein."),
     ("This name cannot be a file name.", "Dieser Name kann kein Dateiname sein."),
-    (
-        "The file must end in .md or .markdown.",
-        "Die Datei muss auf .md oder .markdown enden.",
-    ),
     (
         "Type a full path (starting with / or ~/).",
         "Gib einen vollständigen Pfad ein (beginnend mit / oder ~/).",

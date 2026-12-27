@@ -355,3 +355,8 @@ fn runbook_parser() {
 fn sftp_replies() {
     run("sftp_replies", patina_fuzz::sftp_replies);
 }
+
+#[test]
+fn confluence_storage() {
+    run("confluence_storage", patina_fuzz::confluence_storage);
+}

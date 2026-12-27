@@ -397,9 +397,11 @@ fn table(lines: &[String], start: usize, depth: usize, out: &mut String) -> usiz
     let columns = cells(&lines[start]).len();
     let row = |cells: Vec<String>, tag: &str, out: &mut String| {
         out.push_str("<tr>");
-        for index in 0..columns {
+        // Cut at the header's width but never filled up: a wide header over many short rows
+        // would make the output grow with their product.
+        for cell in cells.iter().take(columns) {
             let _ = write!(out, "<{tag}>");
-            inline(cells.get(index).map_or("", String::as_str), depth, out);
+            inline(cell, depth, out);
             let _ = write!(out, "</{tag}>");
         }
         out.push_str("</tr>");
@@ -842,7 +844,7 @@ pub fn check(xml: &str) -> Result<(), String> {
             .any(|e| s.starts_with(e))
     };
     let char_ok = |c: char| {
-        !((c as u32) < 0x20 && !matches!(c, '\t' | '\n')) && c != '\u{fffe}' && c != '\u{ffff}'
+        (matches!(c, '\t' | '\n') || (c as u32) >= 0x20) && c != '\u{fffe}' && c != '\u{ffff}'
     };
     let text_ok = |text: &str| -> Result<(), String> {
         for (index, c) in text.char_indices() {
@@ -1015,9 +1017,10 @@ mod tests {
             "<table><tbody><tr><th>Host</th><th>Port</th></tr><tr><td>web</td><td>443</td></tr>\
              <tr><td>a | b</td><td><code>x|y</code></td></tr></tbody></table>\n<p>after</p>\n"
         );
-        // Short rows are filled, long ones cut; a delimiter row of another width is no table.
-        assert!(s("a|b\n-|-\n1|\n1|2|3")
-            .contains("<tr><td>1</td><td></td></tr><tr><td>1</td><td>2</td></tr>"));
+        // Long rows are cut, short ones stay short; a delimiter row of another width is no table.
+        assert!(
+            s("a|b\n-|-\n1|\n1|2|3").contains("<tr><td>1</td></tr><tr><td>1</td><td>2</td></tr>")
+        );
         assert!(!s("a|b\n---\n").contains("<table>"));
     }
 
@@ -1077,6 +1080,10 @@ mod tests {
         s(&long);
         let nested = "- ".repeat(5_000) + "x";
         s(&nested);
+        // A wide header over many short rows stays small.
+        let wide = "a|".repeat(2_000) + "\n" + &"-|".repeat(2_000) + "\n" + &"|\n".repeat(2_000);
+        let out = s(&wide);
+        assert!(out.starts_with("<table>") && out.len() < 100_000);
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 

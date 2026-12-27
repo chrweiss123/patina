@@ -27,6 +27,7 @@
 mod patina {
     pub mod ai {
         pub mod client;
+        pub mod confluence;
         pub mod extract;
         pub mod gate;
         pub mod levels;
@@ -193,6 +194,7 @@ mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
 mod case_files;
+mod confluence_pages;
 mod editor_input;
 mod evidence_files;
 mod export;
@@ -222,6 +224,7 @@ pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;
+pub use confluence_pages::confluence_storage;
 pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;

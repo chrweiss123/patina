@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The card "Documentation from command blocks": the blocks of a pane to tick, what is sent with
 //! its size, then the AI's answer in an editor with its ways out (save as a runbook or as any
-//! Markdown file, copy, upload to a wiki). The logic is `docs.rs`, the application's side
-//! `docs_app.rs`.
+//! Markdown or Confluence file, copy, upload to BookStack or Confluence). The logic is `docs.rs`,
+//! the application's side `docs_app.rs`, the Confluence upload's form `docs_confluence.rs`.
 //!
 //! The card goes through three stages: choosing the blocks, waiting for the answer (streamed,
 //! cancellable), and the result. Questions (overwrite a file, upload a page, approve a wiki's
@@ -24,7 +24,9 @@ use iced::widget::{button, column, container, responsive, row, scrollable, text_
 use iced::{Element, Length, Task};
 
 use super::chat_app::Event;
+use super::confluence_upload as cu;
 use super::docs::{self, Entry, Kind};
+use super::docs_confluence::{self, Cf};
 use super::upload::Target;
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::i18n::{count_text, fill, tr};
@@ -86,6 +88,8 @@ pub enum Msg {
     Uploaded(Result<String, String>),
     /// The keyring saved or removed the token (the error as a sentence).
     TokenSaved(Result<(), String>),
+    /// The Confluence upload (`docs_confluence.rs`).
+    Confluence(Cf),
     Close,
 }
 
@@ -107,6 +111,14 @@ pub enum Ask {
     Upload { base: String, title: String },
     /// Approve `url` as the wiki uploads go to?
     Approve(String),
+    /// Upload the page `title` to the space `space` of the Confluence site at `base`?
+    ConfluenceUpload {
+        base: String,
+        space: String,
+        title: String,
+    },
+    /// Approve `url` as the Confluence site uploads go to?
+    ConfluenceApprove(String),
 }
 
 /// The fields of the wiki setup.
@@ -145,6 +157,9 @@ pub struct State {
     /// The wiki uploads go to (`wiki.toml`).
     pub target: Option<Target>,
     pub setup: Option<Setup>,
+    /// The Confluence site uploads go to (`confluence.toml`).
+    pub confluence: Option<cu::Target>,
+    pub confluence_setup: Option<docs_confluence::Setup>,
     /// An upload is under way.
     pub uploading: bool,
     /// The provider writing, for the waiting stage (`name/model`).
@@ -177,6 +192,8 @@ impl State {
             note: None,
             target,
             setup: None,
+            confluence: None,
+            confluence_setup: None,
             uploading: false,
             provider: String::new(),
             gen: 0,
@@ -234,6 +251,8 @@ impl State {
                 Msg::Dismiss
             } else if self.setup.is_some() {
                 Msg::Setup(false)
+            } else if self.confluence_setup.is_some() {
+                Msg::Confluence(Cf::Setup(false))
             } else {
                 Msg::Close
             };
@@ -269,7 +288,11 @@ fn button_for<'a>(label: &str, kind: ButtonKind, message: Option<Msg>) -> Elemen
     )
 }
 
-fn small_button<'a>(label: &str, kind: ButtonKind, message: Option<Msg>) -> Element<'a, Msg> {
+pub(super) fn small_button<'a>(
+    label: &str,
+    kind: ButtonKind,
+    message: Option<Msg>,
+) -> Element<'a, Msg> {
     focus::control(
         overlay::compact_action(label.to_owned(), kind, message.clone()),
         Spec::press(message),
@@ -277,7 +300,7 @@ fn small_button<'a>(label: &str, kind: ButtonKind, message: Option<Msg>) -> Elem
     )
 }
 
-fn field<'a>(
+pub(super) fn field<'a>(
     placeholder: &str,
     value: &str,
     id: &'static str,
@@ -580,7 +603,7 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
     body = body.push(
         row![
             field(
-                tr("Path of a Markdown file, e.g. ~/docs/restart.md"),
+                tr("Path of a file: .md for Markdown, .xhtml for Confluence"),
                 &state.path,
                 "docs-path",
                 Msg::Path
@@ -594,9 +617,10 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
         .spacing(dim::space_s())
         .align_y(iced::Alignment::Center),
     );
-    match &state.setup {
-        Some(setup) => body = body.push(setup_form(setup)),
-        None => {
+    match (&state.setup, &state.confluence_setup) {
+        (Some(setup), _) => body = body.push(setup_form(setup)),
+        (None, Some(setup)) => body = body.push(docs_confluence::form(setup)),
+        (None, None) => {
             let mut wiki = row![]
                 .spacing(dim::space_s())
                 .align_y(iced::Alignment::Center);
@@ -615,6 +639,22 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
                 },
                 ButtonKind::Ghost,
                 Some(Msg::Setup(true)),
+            ));
+            if state.confluence.is_some() {
+                wiki = wiki.push(small_button(
+                    tr("Upload to Confluence…"),
+                    ButtonKind::Secondary,
+                    (!state.uploading).then_some(Msg::Confluence(Cf::Upload)),
+                ));
+            }
+            wiki = wiki.push(small_button(
+                if state.confluence.is_some() {
+                    tr("Confluence settings…")
+                } else {
+                    tr("Set up Confluence upload…")
+                },
+                ButtonKind::Ghost,
+                Some(Msg::Confluence(Cf::Setup(true))),
             ));
             if state.uploading {
                 wiki = wiki.push(overlay::hint(tr("Uploading…")));
@@ -645,6 +685,20 @@ fn question(ask: &Ask) -> Element<'_, Msg> {
         Ask::Approve(url) => (
             fill(
                 tr("Approve {url} as the wiki for uploads? Only pages you upload yourself go there, each after asking."),
+                &[("url", url)],
+            ),
+            tr("Approve and save"),
+        ),
+        Ask::ConfluenceUpload { base, space, title } => (
+            fill(
+                tr("Upload the page “{title}” to the space {space} of Confluence at {url}?"),
+                &[("title", title), ("space", space), ("url", base)],
+            ),
+            tr("Upload"),
+        ),
+        Ask::ConfluenceApprove(url) => (
+            fill(
+                tr("Approve {url} as the Confluence site for uploads? Only pages you upload yourself go there, each after asking."),
                 &[("url", url)],
             ),
             tr("Approve and save"),
