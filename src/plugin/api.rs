@@ -740,6 +740,15 @@ struct RawFetchAnswer {
     snippets: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     actions: Option<serde::de::IgnoredAny>,
+    // API 3 (an API 2 answer with one of them asks for its requests as before).
+    #[serde(default)]
+    timers: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    panel: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    file: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    rules: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -803,7 +812,16 @@ pub fn parse_fetch(bytes: &[u8], api: u32) -> Result<Option<Fetch>, OutputError>
     let Some(fetch) = raw.fetch else {
         return Ok(None);
     };
-    if raw.error.is_some() || raw.hosts.is_some() || raw.snippets.is_some() || raw.actions.is_some()
+    let api3 = api >= 3
+        && (raw.timers.is_some()
+            || raw.panel.is_some()
+            || raw.file.is_some()
+            || raw.rules.is_some());
+    if raw.error.is_some()
+        || raw.hosts.is_some()
+        || raw.snippets.is_some()
+        || raw.actions.is_some()
+        || api3
     {
         return Err(invalid(
             "an answer that asks for requests may hold nothing else",
@@ -1885,6 +1903,22 @@ mod tests {
             assert!(
                 matches!(parse_fetch(bad.as_bytes(), 2), Err(OutputError::Invalid(_))),
                 "{bad}"
+            );
+        }
+        // API 3: neither the members it adds nor `rules` stand next to `fetch`; an API 2 answer
+        // with them asks for its requests as before.
+        for field in ["timers", "panel", "file", "rules"] {
+            let answer = format!(r#"{{"fetch":[{request}],"{field}":[]}}"#);
+            assert!(
+                matches!(
+                    parse_fetch(answer.as_bytes(), 3),
+                    Err(OutputError::Invalid(_))
+                ),
+                "{answer}"
+            );
+            assert!(
+                parse_fetch(answer.as_bytes(), 2).unwrap().is_some(),
+                "{answer}"
             );
         }
     }
