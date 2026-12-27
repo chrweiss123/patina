@@ -41,7 +41,7 @@ Comfort and organisation
 - [x] Presentation mode (configurable masking)
 - [x] Job overview
 - [x] Git info for local folders, GitHub via plugin
-- File browser (local and SFTP)
+- [x] File browser (local and SFTP)
 - Team library via Git
 - [x] Host cockpit
 

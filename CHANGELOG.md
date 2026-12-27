@@ -8,7 +8,14 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
-## [Unreleased]
+## [2.0.0-alpha.2] - 2026-12-27
+
+### Highlights
+
+- Analysis: runbooks with confirmed steps, watch mode with change highlighting, log highlighting with your own IOC lists, CSV and JSON output as tables, and case files with a tamper-evident hash chain.
+- Comfort: workspaces, presentation mode for screen sharing, a job overview, Git info in local panes with an official GitHub plugin, a file browser over SFTP and a host cockpit.
+- Also in Patina 1.0.1: programs that end without cleaning up no longer leave their modes behind, and "Reset terminal" sets a pane back.
+- This is an alpha version for testing: not signed with the release key and not in the package repositories.
 
 ### Added
 
@@ -24,7 +31,8 @@ nothing is fetched from the network.
 - Official plugin **GitHub**: pull request and CI status of the active pane's branch in the header, from api.github.com; works without a token for public repositories, with a token from the keyring for private ones.
 - Plugin right `pane.git` (API 2): the Git branch and remote (host and path) of the active pane for plugins; SDK 0.5 with `Request::git`.
 - Host cockpit (**Ctrl+Shift+Alt+H**): every host from host lists, `~/.ssh/config`, history, Teleport and plugins in the sidebar, with tags, a search over names, users, sources and `#tags`, a reachability check (TCP connect to the ssh port, only on click; `hosts.auto_check`, off by default, checks the first hosts automatically) and Connect. See `docs/host-cockpit.md`.
-- Keyboard shortcuts: **Ctrl+Shift+Alt+R** (`toggle_runbooks`), **Ctrl+Shift+Alt+C** (`open_case`), **Ctrl+Shift+Alt+W** (`switch_workspace`), **Ctrl+Shift+Alt+P** (`toggle_presentation`), **Ctrl+Shift+Alt+J** (`job_overview`) and **Ctrl+Shift+Alt+H** (`toggle_host_cockpit`) are the defaults of the new actions. A configuration that gives them to another action keeps them. GNOME keeps Ctrl+Shift+Alt+R for its screen recording; there the palette entry remains.
+- File browser in the sidebar (**Ctrl+Shift+Alt+F**): folders of this computer and of the ssh hosts of open panes over SFTP, riding on the shared ssh connection. It previews text and PNG images; downloads and uploads show progress; "cd here" types `cd '<folder>'` into the pane's input without pressing Enter; rename and delete ask first. See `docs/file-browser.md`.
+- Keyboard shortcuts: **Ctrl+Shift+Alt+R** (`toggle_runbooks`), **Ctrl+Shift+Alt+C** (`open_case`), **Ctrl+Shift+Alt+W** (`switch_workspace`), **Ctrl+Shift+Alt+P** (`toggle_presentation`), **Ctrl+Shift+Alt+J** (`job_overview`), **Ctrl+Shift+Alt+H** (`toggle_host_cockpit`) and **Ctrl+Shift+Alt+F** (`toggle_files`) are the defaults of the new actions. A configuration that gives them to another action keeps them. GNOME keeps Ctrl+Shift+Alt+R for its screen recording; there the palette entry remains.
 
 ### Security
 
@@ -39,6 +47,7 @@ nothing is fetched from the network.
 - The Git info runs only three fixed read-only git commands (`status`, `log -1`, `config --get-regexp`) without a shell, with `--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0`, `core.fsmonitor=false`, a time limit and an output cap, and never for host panes; a test checks every command against a read-only list and that a repository stays byte-identical.
 - The plugin right `pane.git` is off at install, never passes user names or passwords from a remote's address, and every hand-over is in the action log.
 - The host cockpit only reads `~/.ssh/config`. Tags live in Patina's own `host-tags.txt` (mode 600), read with a size limit and never rewritten while it has lines Patina cannot read. Connect uses the picker's validated argv path, never a shell. The reachability check connects only to the chosen host's ssh port (address and port from `ssh -G`, argv only), sends nothing and closes at once.
+- The file browser treats everything an SFTP server sends as untrusted: fixed limits on packet size, handle and name length, entry count and preview and image size; replies to the wrong request are refused; unusable names are never acted on (fuzz target `sftp_replies`). ssh runs without a shell and with `BatchMode=yes`. Downloads never replace a file without asking, are written privately (0600) and atomically, and never follow a link at the target.
 
 ## [2.0.0-alpha.1] - 2026-12-27
 

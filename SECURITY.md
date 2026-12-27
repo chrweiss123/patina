@@ -14,7 +14,7 @@ or built.
 
 | Version       | Supported |
 |---------------|-----------|
-| 2.0.0-alpha.1 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
+| 2.0.0-alpha.2 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
 | 1.0.x         | yes       |
 | < 1.0         | no        |
 
@@ -784,6 +784,23 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   ssh does). `~/.ssh/config` is never written; tags are stored in
   `host-tags.txt` (0600) beside the config file. Connect uses the host
   picker's validated argument vector, never a shell.
+
+- **File browser (SFTP).** The file browser ([docs](docs/file-browser.md))
+  reaches a host only when the user opens it, with `ssh -s … sftp` started
+  without a shell. Host and user are checked as for every host pane. It uses
+  the host's shared connection when Patina shares one; otherwise the user's key
+  or agent, with `BatchMode=yes`, so ssh never asks for a password or host key.
+  Every reply of the server is checked against fixed limits (256 KiB per
+  packet, 4096 bytes per name, 5000 entries per folder, 64 KiB text and 1 MiB /
+  2048 px image previews) before it is used. A reply to another request is
+  refused, and names that are not a single plain path component are never
+  shown or acted on. Nothing on a host changes unless the user uploads,
+  renames or deletes; rename, delete and replacing an existing file always ask
+  first, and delete never recurses. Downloads go into a new private file
+  (0600, `O_EXCL`, `O_NOFOLLOW`) and get their name only when complete; an
+  existing name is replaced only after a yes, and a link at that name is
+  replaced itself, never followed. "cd here" only types the command; it never
+  presses Enter. The parser is covered by the fuzz target `sftp_replies`.
 
 ## Other protections
 

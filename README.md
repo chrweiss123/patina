@@ -177,6 +177,14 @@ A short tour: [First steps](docs/getting-started.md). More in
   – [Shared ssh connections](docs/ssh-sharing.md)
 - **tmux integration** (2.0 alpha): tmux windows on an SSH host as tabs, its
   panes as panes – [tmux](docs/tmux.md)
+- **Analysis** (2.0 alpha): [runbooks](docs/runbooks.md) with confirmed
+  steps, [watch mode](docs/watch-mode.md), [log highlighting](docs/log-highlighting.md)
+  with IOC lists, [tables](docs/table-view.md) for CSV and JSON output and
+  [case files](docs/case-file.md) with a hash chain
+- **Comfort** (2.0 alpha): [workspaces](docs/workspaces.md),
+  [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
+  [Git info](docs/git-info.md) with a GitHub plugin, a
+  [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
   `user@host` highlighted – [Command blocks](docs/command-blocks.md),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)

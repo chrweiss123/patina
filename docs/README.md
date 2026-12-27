@@ -34,6 +34,7 @@ for writing plugins.
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
+- [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
 
 ## Broadcast
 
