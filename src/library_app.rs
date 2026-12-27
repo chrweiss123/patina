@@ -846,14 +846,29 @@ impl App {
         let Some(review) = self.library.review.take() else {
             return;
         };
-        let Some(outcome) = merge::resolve(&review.plan, &review.choices) else {
-            self.library.review = Some(review);
-            return;
-        };
         let Some(library) = self.library.library(&review.id).cloned() else {
             return;
         };
         let mut local = self.library_local();
+        let (mine, names) = self.library_mine(&local, &library, &review.theirs);
+        if mine != review.mine {
+            // An item here changed since the fetch: compare again, the user checks once more.
+            let plan = merge::plan(&library.base(), &mine, &review.theirs);
+            let text = tr("Your items changed since the fetch: check the changes again.");
+            self.library_status(&review.id, text.to_owned(), false);
+            self.library.review = Some(Review {
+                mine,
+                names,
+                plan,
+                choices: BTreeMap::new(),
+                ..review
+            });
+            return;
+        }
+        let Some(outcome) = merge::resolve(&review.plan, &review.choices) else {
+            self.library.review = Some(review);
+            return;
+        };
         let paths: BTreeSet<&String> = review
             .theirs
             .keys()

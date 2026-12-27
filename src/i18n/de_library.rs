@@ -75,6 +75,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Fetched: check the changes below and apply them.",
         "Abgerufen: Prüfe die Änderungen unten und übernimm sie.",
     ),
+    (
+        "Your items changed since the fetch: check the changes again.",
+        "Deine Einträge haben sich seit dem Abrufen geändert: Prüfe die Änderungen erneut.",
+    ),
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),

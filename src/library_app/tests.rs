@@ -540,3 +540,36 @@ fn a_runbook_here_that_cannot_be_read_is_never_written_over() {
         "# Restart\n"
     );
 }
+
+#[test]
+fn an_edit_made_while_the_review_waits_is_never_overwritten() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    a.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    a.settings.snippets.list[0].text = "df -hT".into();
+    publish(&mut a, &id_a);
+    // B's fetch lists the change; before B applies it, B edits the snippet.
+    assert!(fetch(&mut b, &id_b));
+    assert_eq!(b.library.review.as_ref().unwrap().plan.incoming.len(), 1);
+    b.settings.snippets.list[0].text = "df -i".into();
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(snippet_text(&b, "Disk").as_deref(), Some("df -i"));
+    // It is a conflict now, waiting for B's choice.
+    let review = b.library.review.as_ref().expect("the review waits");
+    assert_eq!(review.plan.conflicts.len(), 1);
+    assert!(review.plan.incoming.is_empty());
+}
