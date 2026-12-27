@@ -825,8 +825,10 @@ mod tests {
     fn a_bad_value_of_the_file_goes_once_its_field_is_typed_in() {
         let text = "[[tunnel]]\nname = \"db\"\nkind = \"Local\"\nhost = \"h\"\nlisten = 70000\n\
                     target = \"t\"\ntarget_port = 5432\ncolour = \"red\"\n";
-        let mut settings = Settings::default();
-        settings.tunnels = crate::tunnels::file::parse(text).set;
+        let mut settings = Settings {
+            tunnels: crate::tunnels::file::parse(text).set,
+            ..Settings::default()
+        };
         assert_eq!(settings.tunnels.list[0].problem, Some(Problem::BadKind));
         let mut state = State::new();
         state.open(&settings);
