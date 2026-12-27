@@ -34,7 +34,7 @@ max_connections_per_key = 16
 max_connections_per_ip = 32
 max_addresses_per_connection = 64
 # Largest frame in bytes.
-max_frame_bytes = 262144
+max_frame_bytes = 65536
 # Bytes per second per access key, over all its connections.
 bandwidth_per_key = 8388608
 handshake_timeout_secs = 10

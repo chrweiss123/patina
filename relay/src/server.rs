@@ -24,7 +24,7 @@ use tokio::time::{sleep, timeout};
 
 /// Frames queued for one connection; a receiver that does not drain them within
 /// [`DELIVER_WAIT`] counts as gone for that frame.
-const QUEUE: usize = 64;
+const QUEUE: usize = 16;
 const DELIVER_WAIT: Duration = Duration::from_secs(10);
 /// How often revoked access keys are looked for in the store.
 const SWEEP: Duration = Duration::from_secs(2);
@@ -144,8 +144,8 @@ impl Relay {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        let ids = self.key_ids().unwrap_or_default();
         let state = self.state.lock().unwrap();
-        let ids = self.key_ids();
         let mut key_ids: Vec<String> = state
             .sessions
             .values()
@@ -161,8 +161,9 @@ impl Relay {
         }
     }
 
-    /// Every valid access key: the config's and the redeemed ones in the store.
-    fn key_ids(&self) -> Vec<(Hash, String)> {
+    /// Every valid access key: the config's and the redeemed ones in the store; `None` when the
+    /// store cannot be read (nobody gets in then, and nobody is thrown out).
+    fn key_ids(&self) -> Option<Vec<(Hash, String)>> {
         let mut keys: Vec<(Hash, String)> = self
             .config
             .access_keys
@@ -175,9 +176,12 @@ impl Relay {
                     .into_iter()
                     .filter_map(|k| Some((codes::parse_hash(&k.sha384)?, k.id))),
             ),
-            Err(e) => self.log(&format!("store unreadable: {e}")),
+            Err(e) => {
+                self.log(&format!("store unreadable: {e}"));
+                return None;
+            }
         }
-        keys
+        Some(keys)
     }
 
     /// Accepts connections until `shutdown` resolves.
@@ -219,7 +223,8 @@ impl Relay {
     async fn sweep(self: Arc<Self>) {
         loop {
             sleep(SWEEP).await;
-            let valid: HashSet<Hash> = self.key_ids().into_iter().map(|(h, _)| h).collect();
+            let Some(keys) = self.key_ids() else { continue };
+            let valid: HashSet<Hash> = keys.into_iter().map(|(h, _)| h).collect();
             let state = self.state.lock().unwrap();
             for session in state.sessions.values() {
                 if !valid.contains(&session.key) {
@@ -241,11 +246,16 @@ impl Relay {
             {
                 return;
             }
+            // Counted per address right away, so half-open handshakes cannot pile up; behind a
+            // proxy only once the real client address is known.
+            if !behind_proxy && !state.per_ip.try_add(&peer, l.max_connections_per_ip) {
+                return;
+            }
             state.total += 1;
         }
         let mut slot = Slot {
             relay: &self,
-            ip: None,
+            ip: (!behind_proxy).then_some(peer),
             key: None,
         };
         let handshake = Duration::from_secs(l.handshake_timeout_secs);
@@ -264,15 +274,15 @@ impl Relay {
         .await;
         let Ok(Ok(setup)) = setup else { return };
         let ip = setup.client_ip;
-        {
+        if behind_proxy {
             let mut state = self.state.lock().unwrap();
             if state.brake.braked(ip, Instant::now())
                 || !state.per_ip.try_add(&ip, l.max_connections_per_ip)
             {
                 return;
             }
+            slot.ip = Some(ip);
         }
-        slot.ip = Some(ip);
         let (mut reader, mut writer) = (setup.reader, setup.writer);
         let remaining = deadline.saturating_duration_since(Instant::now());
         let opened = timeout(
@@ -330,7 +340,7 @@ impl Relay {
         let (found, reply) = match Up::decode(&reader.next(max).await.ok()?)? {
             Up::Auth { key } => {
                 let hash = codes::access_key_hash(&key);
-                let keys = self.key_ids();
+                let keys = self.key_ids().unwrap_or_default();
                 let found = codes::find(&hash, keys.iter().map(|(h, id)| (h, id.clone())))
                     .map(|id| (hash, id));
                 let reply = Down::AuthOk {

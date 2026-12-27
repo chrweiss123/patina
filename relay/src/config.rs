@@ -176,7 +176,7 @@ fn d_addresses() -> usize {
     64
 }
 fn d_frame() -> usize {
-    256 * 1024
+    64 * 1024
 }
 fn d_bandwidth() -> u64 {
     8 << 20
@@ -204,7 +204,7 @@ mod tests {
             Config::parse("state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n").unwrap();
         assert_eq!(c.listen.mode, Mode::Tls);
         assert!(c.listen.pq_only);
-        assert_eq!(c.limits.max_frame_bytes, 256 * 1024);
+        assert_eq!(c.limits.max_frame_bytes, 64 * 1024);
     }
 
     #[test]

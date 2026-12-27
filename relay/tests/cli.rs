@@ -1,0 +1,62 @@
+//! The commands of the program, run as a user would.
+
+use std::path::Path;
+use std::process::Command;
+
+fn run(config: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_patina-relay"))
+        .arg("--config")
+        .arg(config)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+#[test]
+fn init_invite_keys_and_revoke() {
+    let dir = std::env::temp_dir().join(format!("patina-relay-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("relay.toml");
+    std::fs::write(
+        &config,
+        "state_dir = \"state\"\npublic_address = \"relay.example.org:7443\"\n\
+         [listen]\naddress = \"127.0.0.1:7443\"\n",
+    )
+    .unwrap();
+
+    let (ok, text) = run(&config, &["invite"]);
+    assert!(
+        !ok && text.contains("run `patina-relay init` first"),
+        "{text}"
+    );
+    let (ok, text) = run(&config, &["init"]);
+    assert!(ok && text.starts_with("identity created: "), "{text}");
+    let (_, fingerprint) = run(&config, &["fingerprint"]);
+    let (ok, text) = run(&config, &["init"]);
+    assert!(ok && text.contains(fingerprint.trim()), "{text}");
+
+    let (ok, text) = run(&config, &["invite", "--name", "laptop", "--valid", "2h"]);
+    assert!(ok, "{text}");
+    assert!(text.contains("for Patina: patina-relay://relay.example.org:7443?mode=tls&fp="));
+    let (_, keys) = run(&config, &["keys"]);
+    assert!(keys.contains("1 open invitation(s)"), "{keys}");
+
+    let (ok, text) = run(&config, &["key", "new", "pc"]);
+    assert!(
+        ok && text.contains("[[access_keys]]\nid = \"pc\"\nsha384 = \""),
+        "{text}"
+    );
+    let (ok, _) = run(&config, &["key", "new", "bad id"]);
+    assert!(!ok);
+    let (ok, text) = run(&config, &["revoke", "nobody"]);
+    assert!(!ok && text.contains("no access key nobody"));
+    let (ok, _) = run(&config, &["--frobnicate"]);
+    assert!(!ok);
+    std::fs::remove_dir_all(dir).unwrap();
+}
