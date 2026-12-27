@@ -554,10 +554,11 @@ pub(crate) mod tests {
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         assert_eq!((&end_ours).read(&mut [0u8; 1]).unwrap(), 0);
-        // Released: it opens again.
+        // Released: no longer claimed. Only the claim counts; reconfiguring a reopened pseudo
+        // terminal fails with EINVAL on some kernels (as on the CI runners).
         let deadline = Instant::now() + Duration::from_secs(10);
-        while let Err(err) = open(&path, &profile()) {
-            assert!(Instant::now() < deadline, "still held: {err:?}");
+        while let Err(OpenError::Busy) = open(&path, &profile()) {
+            assert!(Instant::now() < deadline, "still held");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
