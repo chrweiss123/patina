@@ -556,8 +556,8 @@ pub(crate) mod tests {
         assert_eq!((&end_ours).read(&mut [0u8; 1]).unwrap(), 0);
         // Released: it opens again.
         let deadline = Instant::now() + Duration::from_secs(10);
-        while open(&path, &profile()).is_err() {
-            assert!(Instant::now() < deadline, "still held");
+        while let Err(err) = open(&path, &profile()) {
+            assert!(Instant::now() < deadline, "still held: {err:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
