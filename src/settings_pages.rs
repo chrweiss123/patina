@@ -1974,7 +1974,7 @@ fn ui_scale_stepper<'a>(percent: u32, typed: Option<&str>, invalid: bool) -> Ele
     )
 }
 
-fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
+pub(crate) fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
     let t = theme::tokens();
     let (hovered, opened) = match status {
         pick_list::Status::Active => (false, false),
@@ -2000,7 +2000,7 @@ fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
     }
 }
 
-fn pick_menu_style(_: &iced::Theme) -> iced::overlay::menu::Style {
+pub(crate) fn pick_menu_style(_: &iced::Theme) -> iced::overlay::menu::Style {
     let t = theme::tokens();
     iced::overlay::menu::Style {
         background: Background::Color(t.card),

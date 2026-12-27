@@ -119,6 +119,11 @@ mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
+#[allow(
+    dead_code,
+    reason = "shortcut: the plugin panels (stage 4) embed the forms; drop this allow then"
+)]
+mod plugin_form_view;
 mod plugin_net;
 mod plugin_rt;
 mod plugin_tool;
