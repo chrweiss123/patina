@@ -62,10 +62,10 @@ root key            SLH-DSA-SHA2-256s (FIPS 205)        long-lived, its hash is 
 | Purpose | Algorithm | Implementation |
 |---|---|---|
 | Key exchange | ML-KEM-1024 + FrodoKEM-1344-SHAKE + X25519, all three in every exchange, combined with the n-component KEM combiner of Giacon–Heuer–Poettering (below) | libcrux-ml-kem, libcrux-curve25519 (formally verified, HACL*/hax); RustCrypto `frodo-kem` (no verified implementation exists; checked against all official KATs) |
-| Device signatures | Ed25519 + ML-DSA-87 (composite, both must verify) | libcrux-ed25519, libcrux-ml-dsa (verified) |
+| Device signatures | Ed25519 + ML-DSA-87 (composite, both must verify) | libcrux-ed25519 (formally verified, HACL*), libcrux-ml-dsa (arithmetic, NTT and encoding formally verified) |
 | Root signatures | SLH-DSA-SHA2-256s | RustCrypto `slh-dsa` (no verified implementation exists yet) |
-| AEAD | ChaCha20-Poly1305 (RFC 8439), 256-bit keys | libcrux-chacha20poly1305 (verified) |
-| Hash / KDF | SHA-512, HKDF-SHA-512 (RFC 5869), SHA3-256, SHAKE256 | libcrux-sha2, libcrux-hkdf, libcrux-sha3 (verified) |
+| AEAD | ChaCha20-Poly1305 (RFC 8439), 256-bit keys | libcrux-chacha20poly1305 (formally verified, HACL*) |
+| Hash / KDF | SHA-512, HKDF-SHA-512 (RFC 5869), SHA3-256, SHAKE256 | libcrux-sha2, libcrux-hkdf (formally verified, HACL*), libcrux-sha3 (not yet verified) |
 | Pairing PAKE | CPace, suite CPACE-RISTR255-SHA512 (draft-irtf-cfrg-cpace-21) | own implementation of the draft over curve25519-dalek's ristretto255, checked against the draft's test vectors |
 
 ### Hybrid KEM

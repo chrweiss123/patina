@@ -1,3 +1,8 @@
 [build]
 # Keep system load low
 jobs = 2
+
+[env]
+# Always build the AWS-LC that Cargo.lock pins (relay TLS): never link a system AWS-LC that
+# aws-lc-sys would otherwise pick up through OPENSSL_DIR or pkg-config.
+AWS_LC_SYS_USE_SYSTEM = { value = "0", force = true }
