@@ -489,6 +489,9 @@ struct Missing {
     emphasis: [Option<usize>; 4],
     /// The end of a bracket search that found no link: an opening bracket before it fails too.
     bracket: Option<usize>,
+    /// Where the address of a destination that made no link ended: an address (not in `<>`)
+    /// that starts before it ends there too and fails the same way.
+    destination: Option<usize>,
 }
 
 fn emphasis_slot(c: char, len: usize) -> usize {
@@ -568,10 +571,14 @@ fn closer(chars: &[char], from: usize, c: char, len: usize) -> Option<usize> {
 }
 
 /// A link's destination after `](` at `at`: the address and the position after `)`.
-fn destination(chars: &[char], at: usize) -> Option<(String, usize)> {
+fn destination(chars: &[char], at: usize, missing: &mut Missing) -> Option<(String, usize)> {
+    let bare = chars.get(at) != Some(&'<');
+    if bare && missing.destination.is_some_and(|end| at <= end) {
+        return None;
+    }
     let mut i = at;
     let mut url = String::new();
-    if chars.get(i) == Some(&'<') {
+    if !bare {
         i += 1;
         while let Some(&c) = chars.get(i) {
             match c {
@@ -594,6 +601,16 @@ fn destination(chars: &[char], at: usize) -> Option<(String, usize)> {
             i += 1;
         }
     }
+    let end = i;
+    let found = title_and_close(chars, i).map(|after| (url, after));
+    if bare && found.is_none() {
+        missing.destination = Some(end);
+    }
+    found
+}
+
+/// The position after the `)` that ends a destination, from `at` after its address.
+fn title_and_close(chars: &[char], mut i: usize) -> Option<usize> {
     while chars.get(i).is_some_and(|c| c.is_whitespace()) {
         i += 1;
     }
@@ -605,7 +622,7 @@ fn destination(chars: &[char], at: usize) -> Option<(String, usize)> {
             i += 1;
         }
     }
-    (chars.get(i) == Some(&')')).then_some((url, i + 1))
+    (chars.get(i) == Some(&')')).then_some(i + 1)
 }
 
 /// A link target that may be written as one: an absolute `http`, `https` or `mailto` address
@@ -778,7 +795,7 @@ fn link(
         }
     };
     let found = (chars.get(close + 1) == Some(&'('))
-        .then(|| destination(chars, close + 2))
+        .then(|| destination(chars, close + 2, missing))
         .flatten();
     match found {
         Some((url, after)) => Some(((at + 1, close), url, after)),
@@ -1086,6 +1103,15 @@ mod tests {
         let out = s(&wide);
         assert!(out.starts_with("<table>") && out.len() < 100_000);
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn many_links_without_an_end_stay_quick() {
+        // Each `[a](` starts an address that runs to the end of the text without a `)`.
+        let start = crate::cpu_time::CpuInstant::now();
+        let out = s(&"[a](".repeat(30_000));
+        assert!(out.starts_with("<p>[a]("), "{}", &out[..40]);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]
