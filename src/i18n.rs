@@ -26,6 +26,7 @@ mod de_dropdown;
 mod de_editor;
 mod de_evidence;
 mod de_extras;
+mod de_files;
 mod de_fixes;
 mod de_formats;
 mod de_groups;
@@ -73,7 +74,7 @@ mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 62] = [
+const TABLES: [&[(&str, &str)]; 63] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -98,6 +99,7 @@ const TABLES: [&[(&str, &str)]; 62] = [
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
     de_runbooks::ENTRIES,
+    de_files::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
     de_case::ENTRIES,
@@ -598,6 +600,9 @@ pub(crate) mod tests {
             include_str!("runbook_card.rs"),
             include_str!("runbooks_app.rs"),
             include_str!("sidebar.rs"),
+            include_str!("sftp.rs"),
+            include_str!("files.rs"),
+            include_str!("files_app.rs"),
         ] {
             assert_translated(source);
         }

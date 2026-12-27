@@ -1,0 +1,835 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The work of the file browser (the panel is `files_app.rs`): listing a folder, a preview,
+//! renaming and deleting, on this computer or over SFTP (`sftp.rs`) on an ssh host, and the
+//! copies between the two (download, upload).
+//!
+//! A host is reached with `ssh -s … sftp` started without a shell: host and user come from
+//! `Launch::command` (validated again), the options in front are Patina's shared-connection
+//! options when the host's panes share one (`sshmux.rs`), so the file browser rides on that
+//! connection, and `BatchMode=yes`, so ssh never asks for a password or a host key here: without
+//! a shared connection, a key or an agent the connection simply fails.
+//!
+//! Downloads never replace a file without `replace` (the user said yes): the copy goes into a
+//! new private file (0600, `O_EXCL`, `O_NOFOLLOW`) beside the target, which is then linked to the
+//! target name (refused when that name exists, a link included) or, with `replace`, renamed over
+//! it (which replaces a link itself, never what it points to). Uploads create the remote file
+//! with `O_EXCL` unless `replace`.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::connection::Launch;
+use crate::graphics::decode::{self, Rgba};
+use crate::graphics::Limits;
+use crate::hosts::{self, Connect};
+use crate::i18n::{fill, tr};
+use crate::sftp::{self, Client, MAX_LISTING};
+pub use crate::sftp::{Entry, Kind, Listing};
+
+/// Most bytes of a text preview.
+pub const PREVIEW_TEXT: u64 = 64 * 1024;
+/// Largest image file previewed.
+pub const PREVIEW_IMAGE: u64 = 1024 * 1024;
+/// Longest side of a previewed image, in pixels.
+const IMAGE_SIDE: u32 = 2048;
+/// What is kept of ssh's error output.
+const MAX_STDERR: u64 = 4096;
+/// Options for the ssh of the file browser: no terminal, never a question (password, host
+/// key), give up on a host that does not answer.
+const SSH_OPTIONS: [&str; 7] = [
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=15",
+    "-o",
+    "ServerAliveInterval=15",
+];
+
+type Sftp = Client<Box<dyn Read + Send>, Box<dyn Write + Send>>;
+
+/// A running SFTP connection: the client and the ssh process, ended when dropped.
+pub struct Session {
+    client: Sftp,
+    child: Option<Child>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Session {
+    /// A session over `reader` and `writer` (tests: the fake server).
+    #[cfg(test)]
+    pub fn over(
+        reader: Box<dyn Read + Send>,
+        writer: Box<dyn Write + Send>,
+    ) -> Result<Session, String> {
+        let client = Client::start(reader, writer).map_err(|err| err.text())?;
+        Ok(Session {
+            client,
+            child: None,
+        })
+    }
+}
+
+/// A session shared by the panel and the work on threads. Whether it broke is kept beside
+/// the lock, so the panel never waits for a copy that holds it.
+#[derive(Clone)]
+pub struct Shared {
+    session: Arc<Mutex<Session>>,
+    broken: Arc<AtomicBool>,
+}
+
+impl Shared {
+    pub fn new(session: Session) -> Self {
+        Shared {
+            session: Arc::new(Mutex::new(session)),
+            broken: Arc::default(),
+        }
+    }
+
+    /// The connection broke or the server broke the protocol: it is not used again.
+    pub fn broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+    }
+
+    /// Runs `work` on the client (waiting for other work on it); a broken connection marks it.
+    fn run<T>(&self, work: impl FnOnce(&mut Sftp) -> Result<T, sftp::Error>) -> Result<T, String> {
+        let mut session = self
+            .session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        work(&mut session.client).map_err(|err| {
+            if matches!(err, sftp::Error::Io(_) | sftp::Error::Malformed) {
+                self.broken.store(true, Ordering::Relaxed);
+            }
+            err.text()
+        })
+    }
+
+    /// The login folder.
+    pub fn home(&self) -> Result<String, String> {
+        self.run(|client| client.realpath("."))
+    }
+}
+
+/// `ssh <sharing> -T -o BatchMode=yes … -s [-l user] -- host sftp`, built from
+/// `launch.command()` (host and user validated again). Only ssh hosts.
+pub fn argv(launch: &Launch, sharing: &[String]) -> Result<(String, Vec<String>), String> {
+    if launch.connect != Connect::Ssh {
+        return Err(tr("The file browser works with ssh hosts only.").to_owned());
+    }
+    let (program, rest) = launch.command()?;
+    let mut args: Vec<String> = sharing.to_vec();
+    args.extend(SSH_OPTIONS.iter().map(|option| (*option).to_owned()));
+    args.push("-s".to_owned());
+    args.extend(rest);
+    args.push("sftp".to_owned());
+    Ok((program, args))
+}
+
+/// Starts `program args` (no shell, its own process group) and says hello over SFTP. Its
+/// error output says why when that fails.
+pub fn connect(program: &str, args: &[String]) -> Result<Session, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|err| {
+            fill(
+                tr("ssh could not be started: {error}"),
+                &[("error", &hosts::printable(&err.to_string()))],
+            )
+        })?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(tr("ssh gave no usable answer.").to_owned());
+    };
+    // The start of ssh's error output; the rest is read and dropped so ssh never blocks.
+    let errors = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut stderr = stderr;
+        let _ = (&mut stderr).take(MAX_STDERR).read_to_end(&mut kept);
+        let _ = io::copy(&mut stderr, &mut io::sink());
+        kept
+    });
+    match Client::start(
+        Box::new(stdout) as Box<dyn Read + Send>,
+        Box::new(stdin) as Box<dyn Write + Send>,
+    ) {
+        Ok(client) => Ok(Session {
+            client,
+            child: Some(child),
+        }),
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let said = errors.join().unwrap_or_default();
+            let said = String::from_utf8_lossy(&said);
+            let line = said.lines().rev().find(|line| !line.trim().is_empty());
+            Err(match line {
+                Some(line) => fill(
+                    tr("No SFTP connection: {reason}"),
+                    &[("reason", &hosts::printable(line))],
+                ),
+                None => tr("No SFTP connection: the host does not offer SFTP.").to_owned(),
+            })
+        }
+    }
+}
+
+/// Where the browser works.
+#[derive(Clone)]
+pub enum Fs {
+    Local,
+    Remote(Shared),
+}
+
+/// What a preview shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// The start of a text file (cleaned: no control or hidden characters but line breaks and
+    /// tabs); `truncated`: there is more.
+    Text { text: String, truncated: bool },
+    /// A PNG image.
+    Image(Rgba),
+    /// Neither text nor a PNG image.
+    Binary,
+    /// An image too large for a preview.
+    TooLarge,
+}
+
+impl Fs {
+    /// The entries of the folder `dir`.
+    pub fn list(&self, dir: &str) -> Result<Listing, String> {
+        match self {
+            Fs::Remote(session) => session.run(|client| client.list(dir)),
+            Fs::Local => list_local(Path::new(dir)).map_err(|err| io_text(&err)),
+        }
+    }
+
+    /// The first `limit` bytes of the file `path`, and whether there is more.
+    fn head(&self, path: &str, limit: u64) -> Result<(Vec<u8>, bool), String> {
+        let mut data = Vec::new();
+        match self {
+            Fs::Remote(session) => {
+                let (_, more) =
+                    session.run(|client| client.read(path, &mut data, limit, &mut |_| {}))?;
+                Ok((data, more))
+            }
+            Fs::Local => {
+                let file = open_local(Path::new(path)).map_err(|err| io_text(&err))?;
+                file.take(limit + 1)
+                    .read_to_end(&mut data)
+                    .map_err(|err| io_text(&err))?;
+                let more = data.len() as u64 > limit;
+                data.truncate(limit as usize);
+                Ok((data, more))
+            }
+        }
+    }
+
+    /// The preview of the file `path`: a PNG image up to [`PREVIEW_IMAGE`] bytes and
+    /// `IMAGE_SIDE` pixels, else the start of a text, else nothing.
+    pub fn preview(&self, path: &str) -> Result<Preview, String> {
+        let (data, more) = self.head(path, PREVIEW_TEXT)?;
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            let (data, more) = if more {
+                self.head(path, PREVIEW_IMAGE)?
+            } else {
+                (data, false)
+            };
+            if more {
+                return Ok(Preview::TooLarge);
+            }
+            return Ok(image(&data));
+        }
+        Ok(text_preview(&data, more))
+    }
+
+    /// Renames `name` in the folder `dir` to `new` (never over an existing name).
+    pub fn rename(&self, dir: &str, name: &str, new: &str) -> Result<(), String> {
+        let (from, to) = (join(dir, name), join(dir, new));
+        match self {
+            Fs::Remote(session) => session.run(|client| client.rename(&from, &to)),
+            Fs::Local => {
+                // shortcut: checked, then renamed (a name made in between is replaced); upgrade
+                // to renameat2(RENAME_NOREPLACE) if that ever matters on this computer.
+                if fs::symlink_metadata(&to).is_ok() {
+                    return Err(tr("That name exists already.").to_owned());
+                }
+                fs::rename(&from, &to).map_err(|err| io_text(&err))
+            }
+        }
+    }
+
+    /// Deletes `path`: a file or link, or an empty folder (nothing is deleted recursively).
+    pub fn delete(&self, path: &str, kind: Kind) -> Result<(), String> {
+        let dir = kind == Kind::Dir;
+        match self {
+            Fs::Remote(session) => session.run(|client| client.remove(path, dir)),
+            Fs::Local if dir => fs::remove_dir(path).map_err(|err| io_text(&err)),
+            Fs::Local => fs::remove_file(path).map_err(|err| io_text(&err)),
+        }
+    }
+}
+
+/// The entries of a local folder (links as links, not followed).
+fn list_local(dir: &Path) -> io::Result<Listing> {
+    let mut listing = Listing::default();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(meta) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        let kind = if meta.is_dir() {
+            Kind::Dir
+        } else if meta.is_file() {
+            Kind::File
+        } else if meta.file_type().is_symlink() {
+            Kind::Link
+        } else {
+            Kind::Other
+        };
+        let size = (kind == Kind::File).then(|| meta.len());
+        if !listing.push(entry.file_name().as_encoded_bytes(), kind, size) {
+            break;
+        }
+    }
+    debug_assert!(listing.entries.len() <= MAX_LISTING);
+    listing.sort();
+    Ok(listing)
+}
+
+/// Opens a local file for reading, never through a link.
+fn open_local(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+fn image(data: &[u8]) -> Preview {
+    let limits = Limits {
+        max_side: IMAGE_SIDE,
+        max_pixels: u64::from(IMAGE_SIDE) * u64::from(IMAGE_SIDE),
+        png_alloc: 32 << 20,
+        ..Limits::DEFAULT
+    };
+    match decode::png(data, &limits) {
+        Ok(rgba) => Preview::Image(rgba),
+        Err(decode::Error::TooBig) => Preview::TooLarge,
+        Err(decode::Error::Invalid) => Preview::Binary,
+    }
+}
+
+/// The start of a file as text: binary (a NUL byte) gives nothing; control and hidden
+/// characters but line breaks and tabs become U+FFFD, carriage returns go.
+pub fn text_preview(data: &[u8], more: bool) -> Preview {
+    if data.contains(&0) {
+        return Preview::Binary;
+    }
+    let text = String::from_utf8_lossy(data)
+        .chars()
+        .filter(|&c| c != '\r')
+        .map(|c| match c {
+            '\n' | '\t' => c,
+            c if crate::cleantext::is_hidden(c) => '\u{fffd}',
+            c => c,
+        })
+        .collect();
+    Preview::Text {
+        text,
+        truncated: more,
+    }
+}
+
+/// How a copy ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Copied {
+    /// This many bytes were copied.
+    Done(u64),
+    /// The target name exists and `replace` was not given: nothing was changed.
+    Exists,
+}
+
+/// Copies the remote file `remote` into the local folder `dir` as `name` (see the module docs).
+pub fn download(
+    session: &Shared,
+    remote: &str,
+    dir: &Path,
+    name: &str,
+    replace: bool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Copied, String> {
+    if !sftp::valid_name(name) || name.chars().any(crate::cleantext::is_hidden) {
+        return Err(tr("This name cannot be used on this computer.").to_owned());
+    }
+    let target = dir.join(name);
+    if !replace && fs::symlink_metadata(&target).is_ok() {
+        return Ok(Copied::Exists);
+    }
+    let (temp, mut file) = temp_file(dir, name).map_err(|err| io_text(&err))?;
+    let copied = session.run(|client| client.read(remote, &mut file, u64::MAX, progress));
+    let finished = copied.and_then(|(bytes, _)| {
+        file.sync_all().map_err(|err| io_text(&err))?;
+        drop(file);
+        place(&temp, &target, replace).map(|placed| {
+            if placed {
+                Copied::Done(bytes)
+            } else {
+                Copied::Exists
+            }
+        })
+    });
+    let _ = fs::remove_file(&temp);
+    finished
+}
+
+/// A new private file beside the target: `.<name>.<pid>-<n>.part`, 0600, never through a link.
+fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
+    let short: String = name.chars().take(100).collect();
+    for n in 0..100u32 {
+        let temp = dir.join(format!(".{short}.{}-{n}.part", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&temp)
+        {
+            Ok(file) => return Ok((temp, file)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::from(io::ErrorKind::AlreadyExists))
+}
+
+/// Puts the finished copy `temp` at `target`: renamed over it with `replace`, else linked
+/// (`Ok(false)`: the name exists now). A folder that has no hard links gets a new file copied
+/// from `temp` instead, still never over an existing name.
+fn place(temp: &Path, target: &Path, replace: bool) -> Result<bool, String> {
+    if replace {
+        return fs::rename(temp, target)
+            .map(|()| true)
+            .map_err(|err| io_text(&err));
+    }
+    match fs::hard_link(temp, target) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(_) => {
+            let mut out = match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(target)
+            {
+                Ok(out) => out,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+                Err(err) => return Err(io_text(&err)),
+            };
+            let copied = open_local(temp)
+                .and_then(|mut input| io::copy(&mut input, &mut out))
+                .and_then(|_| out.sync_all());
+            if let Err(err) = copied {
+                let _ = fs::remove_file(target);
+                return Err(io_text(&err));
+            }
+            Ok(true)
+        }
+    }
+}
+
+/// Copies the local file `local` into the remote folder `dir` as `name` (see the module docs).
+pub fn upload(
+    session: &Shared,
+    local: &Path,
+    dir: &str,
+    name: &str,
+    replace: bool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Copied, String> {
+    let mut input = open_local(local).map_err(|err| io_text(&err))?;
+    let meta = input.metadata().map_err(|err| io_text(&err))?;
+    if !meta.is_file() {
+        return Err(tr("Only files can be copied.").to_owned());
+    }
+    let target = join(dir, name);
+    match session.run(|client| client.write(&target, &mut input, replace, progress)) {
+        Ok(bytes) => Ok(Copied::Done(bytes)),
+        // A new file was refused: is the name taken?
+        Err(error) if !replace && !session.broken() => {
+            match session.run(|client| client.stat(&target, false)) {
+                Ok(_) => Ok(Copied::Exists),
+                Err(_) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `dir/name` with one slash.
+pub fn join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// The folder above `dir` (`/` stays `/`).
+pub fn parent(dir: &str) -> String {
+    let trimmed = dir.trim_end_matches('/');
+    match trimmed.rfind('/') {
+        Some(0) | None => "/".to_owned(),
+        Some(end) => trimmed[..end].to_owned(),
+    }
+}
+
+/// `path` as one word for a POSIX shell: in single quotes, a single quote as `'\''`.
+pub fn quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
+/// `cd '<path>'` for the input of a pane; `None` when the path has a control or hidden
+/// character (a line break in it would run the command).
+pub fn cd_command(path: &str) -> Option<String> {
+    if path.chars().any(crate::cleantext::is_hidden) {
+        return None;
+    }
+    Some(format!("cd {}", quote(path)))
+}
+
+/// Why `name` cannot be a new name (`None`: it can): one path component, no control or hidden
+/// characters.
+pub fn new_name_problem(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        return Some(tr("Type a name."));
+    }
+    if !sftp::valid_name(name) || name.chars().any(crate::cleantext::is_hidden) {
+        return Some(tr("A name cannot contain a slash or control characters."));
+    }
+    None
+}
+
+/// The text of a local file error.
+fn io_text(err: &io::Error) -> String {
+    match err.kind() {
+        io::ErrorKind::NotFound => tr("No such file or folder.").to_owned(),
+        io::ErrorKind::PermissionDenied => tr("Permission denied.").to_owned(),
+        _ if err.raw_os_error() == Some(libc::ELOOP) => {
+            tr("This is a link; it is not followed.").to_owned()
+        }
+        _ => hosts::printable(&err.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::MetadataExt;
+
+    use super::*;
+    use crate::test_dir::TempDir;
+
+    /// A file that only its owner may read or write.
+    fn private_file(path: &Path) -> bool {
+        fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o077 == 0)
+    }
+
+    fn remote(root: &Path) -> Shared {
+        let (reader, writer) = sftp::fake::start(root);
+        Shared::new(Session::over(reader, writer).expect("hello"))
+    }
+
+    #[test]
+    fn the_ssh_command_has_no_shell_and_validated_names() {
+        let launch = Launch {
+            host: "web01".into(),
+            user: Some("admin".into()),
+            connect: Connect::Ssh,
+        };
+        let sharing = vec!["-o".to_owned(), "ControlMaster=auto".to_owned()];
+        let (program, args) = argv(&launch, &sharing).unwrap();
+        assert_eq!(program, "ssh");
+        assert_eq!(
+            args,
+            [
+                "-o",
+                "ControlMaster=auto",
+                "-T",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=15",
+                "-o",
+                "ServerAliveInterval=15",
+                "-s",
+                "-l",
+                "admin",
+                "--",
+                "web01",
+                "sftp"
+            ]
+        );
+        let bad = Launch {
+            host: "-oProxyCommand=x".into(),
+            ..launch.clone()
+        };
+        assert!(argv(&bad, &[]).is_err());
+        let tsh = Launch {
+            connect: Connect::Tsh,
+            ..launch
+        };
+        assert!(argv(&tsh, &[]).is_err());
+    }
+
+    #[test]
+    fn a_failed_connection_says_why_and_leaves_no_process() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::for_programs();
+        // A stand-in for ssh: complains like ssh without a key and ends.
+        let fake = dir.join("ssh");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\necho 'debug noise' >&2\necho 'admin@web01: Permission denied (publickey).' >&2\nexit 255\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let error = connect(&fake.display().to_string(), &["-s".into()])
+            .err()
+            .expect("no SFTP");
+        assert_eq!(
+            error,
+            "No SFTP connection: admin@web01: Permission denied (publickey)."
+        );
+        // A program that is not there.
+        let missing = dir.join("missing").display().to_string();
+        assert!(connect(&missing, &[]).is_err());
+    }
+
+    #[test]
+    fn paths_and_the_cd_command() {
+        assert_eq!(join("/", "a"), "/a");
+        assert_eq!(join("/x", "a"), "/x/a");
+        assert_eq!(parent("/x/y"), "/x");
+        assert_eq!(parent("/x/"), "/");
+        assert_eq!(parent("/"), "/");
+        assert_eq!(
+            cd_command("/tmp/it's here").unwrap(),
+            r"cd '/tmp/it'\''s here'"
+        );
+        assert_eq!(cd_command("/a/$(rm -rf ~)").unwrap(), "cd '/a/$(rm -rf ~)'");
+        assert_eq!(cd_command("/a\nrm -rf ~"), None);
+        assert_eq!(cd_command("/a\u{202e}b"), None);
+        assert!(new_name_problem("ok.txt").is_none());
+        for bad in ["", " ", "a/b", "..", ".", "a\nb", "a\0"] {
+            assert!(new_name_problem(bad).is_some(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn previews_are_bounded_and_clean() {
+        assert_eq!(
+            text_preview(b"a\x1b[31mb\r\n\tc", false),
+            Preview::Text {
+                text: "a\u{fffd}[31mb\n\tc".into(),
+                truncated: false
+            }
+        );
+        assert_eq!(text_preview(b"bin\0ary", false), Preview::Binary);
+        let dir = TempDir::sub("files-preview");
+        std::fs::write(dir.join("big.txt"), vec![b'a'; 100_000]).unwrap();
+        let local = Fs::Local;
+        match local
+            .preview(&dir.join("big.txt").display().to_string())
+            .unwrap()
+        {
+            Preview::Text { text, truncated } => {
+                assert_eq!(text.len() as u64, PREVIEW_TEXT);
+                assert!(truncated);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A PNG: decoded; one claiming a huge size is refused before decoding.
+        let png = crate::graphics::decode::tests::encode_png(
+            3,
+            2,
+            png::ColorType::Rgba,
+            png::BitDepth::Eight,
+            &[200; 24],
+        );
+        std::fs::write(dir.join("p.png"), &png).unwrap();
+        let shared = remote(dir.path());
+        match Fs::Remote(shared).preview("/p.png").unwrap() {
+            Preview::Image(rgba) => assert_eq!((rgba.width, rgba.height), (3, 2)),
+            other => panic!("{other:?}"),
+        }
+        let mut huge = b"\x89PNG\r\n\x1a\n".to_vec();
+        huge.resize(PREVIEW_IMAGE as usize + 10, 0);
+        std::fs::write(dir.join("huge.png"), &huge).unwrap();
+        assert_eq!(
+            local.preview(&dir.join("huge.png").display().to_string()),
+            Ok(Preview::TooLarge)
+        );
+        // A link is never followed for a local preview.
+        std::os::unix::fs::symlink(dir.join("big.txt"), dir.join("link")).unwrap();
+        assert!(local
+            .preview(&dir.join("link").display().to_string())
+            .is_err());
+    }
+
+    #[test]
+    fn a_download_is_private_atomic_and_never_replaces_without_asking() {
+        let host = TempDir::sub("files-host");
+        let here = TempDir::sub("files-here");
+        std::fs::write(host.join("report.txt"), b"remote data").unwrap();
+        let shared = remote(host.path());
+        let mut seen = 0;
+        let copied = download(
+            &shared,
+            "/report.txt",
+            here.path(),
+            "report.txt",
+            false,
+            &mut |n| seen = n,
+        );
+        assert_eq!(copied, Ok(Copied::Done(11)));
+        assert_eq!(seen, 11);
+        let target = here.join("report.txt");
+        assert_eq!(std::fs::read(&target).unwrap(), b"remote data");
+        assert!(private_file(&target));
+        // Again: the existing file is kept until the user says yes.
+        std::fs::write(&target, b"mine").unwrap();
+        assert_eq!(
+            download(
+                &shared,
+                "/report.txt",
+                here.path(),
+                "report.txt",
+                false,
+                &mut |_| {}
+            ),
+            Ok(Copied::Exists)
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"mine");
+        // A link at the target name is not followed: with replace the link itself goes.
+        let elsewhere = here.join("elsewhere");
+        std::fs::write(&elsewhere, b"keep").unwrap();
+        std::fs::remove_file(&target).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &target).unwrap();
+        assert_eq!(
+            download(
+                &shared,
+                "/report.txt",
+                here.path(),
+                "report.txt",
+                false,
+                &mut |_| {}
+            ),
+            Ok(Copied::Exists)
+        );
+        assert_eq!(
+            download(
+                &shared,
+                "/report.txt",
+                here.path(),
+                "report.txt",
+                true,
+                &mut |_| {}
+            ),
+            Ok(Copied::Done(11))
+        );
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"keep");
+        assert!(private_file(&target));
+        // No temporary files are left, also after a failed copy.
+        assert!(download(
+            &shared,
+            "/missing",
+            here.path(),
+            "missing",
+            false,
+            &mut |_| {}
+        )
+        .is_err());
+        let left: Vec<_> = std::fs::read_dir(here.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
+            .collect();
+        assert!(left.is_empty());
+        // Names that are not one plain component are refused.
+        assert!(download(
+            &shared,
+            "/report.txt",
+            here.path(),
+            "../x",
+            false,
+            &mut |_| {}
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn an_upload_asks_before_it_replaces() {
+        let host = TempDir::sub("files-up-host");
+        let here = TempDir::sub("files-up-here");
+        std::fs::write(here.join("a.txt"), b"local").unwrap();
+        std::fs::write(host.join("a.txt"), b"theirs").unwrap();
+        let shared = remote(host.path());
+        assert_eq!(
+            upload(
+                &shared,
+                &here.join("a.txt"),
+                "/",
+                "a.txt",
+                false,
+                &mut |_| {}
+            ),
+            Ok(Copied::Exists)
+        );
+        assert_eq!(std::fs::read(host.join("a.txt")).unwrap(), b"theirs");
+        assert_eq!(
+            upload(
+                &shared,
+                &here.join("a.txt"),
+                "/",
+                "a.txt",
+                true,
+                &mut |_| {}
+            ),
+            Ok(Copied::Done(5))
+        );
+        assert_eq!(std::fs::read(host.join("a.txt")).unwrap(), b"local");
+        assert_eq!(
+            upload(
+                &shared,
+                &here.join("a.txt"),
+                "/",
+                "b.txt",
+                false,
+                &mut |_| {}
+            ),
+            Ok(Copied::Done(5))
+        );
+    }
+}

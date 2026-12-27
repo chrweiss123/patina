@@ -32,6 +32,8 @@ const WIDTH: f32 = 340.0;
 pub enum Panel {
     /// The runbooks (see `runbooks_app.rs`).
     Runbooks,
+    /// The file browser (see `files_app.rs`).
+    Files,
 }
 
 /// The slot of one window.
@@ -58,6 +60,8 @@ pub enum Msg {
     Focus,
     /// A message of the runbooks panel.
     Runbooks(crate::runbooks_app::Msg),
+    /// A message of the file browser.
+    Files(crate::files_app::Msg),
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -150,6 +154,7 @@ impl App {
     pub(crate) fn sidebar_view<'a>(&'a self, win: &'a Win) -> Option<Element<'a, Message>> {
         let content = match win.sidebar.open? {
             Panel::Runbooks => self.runbooks_panel(win),
+            Panel::Files => self.files_panel(win),
         };
         Some(frame(content, win.sidebar.focused))
     }
@@ -166,6 +171,7 @@ impl App {
         self.w.input_line_focused = false;
         match panel {
             Panel::Runbooks => self.runbooks_opened(),
+            Panel::Files => self.files_opened(),
         }
         crate::focus::release_text()
     }
@@ -184,6 +190,7 @@ impl App {
                 }
             }
             Msg::Runbooks(message) => return self.runbooks_message(message),
+            Msg::Files(message) => return self.files_message(message),
         }
         Task::none()
     }
@@ -200,6 +207,7 @@ impl App {
         let panel = self.w.sidebar.open.filter(|_| self.w.sidebar.focused)?;
         let handled = match panel {
             Panel::Runbooks => self.runbooks_key(key, modifiers),
+            Panel::Files => self.files_key(key, modifiers),
         };
         if let Some(task) = handled {
             return Some(task);

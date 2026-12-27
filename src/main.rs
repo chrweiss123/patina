@@ -46,6 +46,8 @@ mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
+mod files;
+mod files_app;
 mod focus;
 mod fonts;
 mod formats;
@@ -152,6 +154,7 @@ mod settings_snippets;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
+mod sftp;
 mod shell_modes;
 mod shellint;
 mod sidebar;
@@ -784,6 +787,7 @@ struct Win {
     /// The sidebar at the right edge (see `sidebar.rs`) and its runbooks panel.
     sidebar: sidebar::Slot,
     runbooks: runbooks_app::State,
+    files: files_app::State,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -4017,6 +4021,7 @@ impl App {
             Action::OpenCase => return self.open_case_card(None),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
+            Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
