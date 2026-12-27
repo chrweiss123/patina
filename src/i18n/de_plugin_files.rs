@@ -83,4 +83,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Saving…", "Speichere …"),
     ("Enter saves, Esc cancels.", "Enter speichert, Esc bricht ab."),
     ("Enter opens, Esc cancels.", "Enter öffnet, Esc bricht ab."),
+    (
+        "Plugin “{plugin}” was replaced while its file dialog was open: nothing was handed over to it.",
+        "Plugin „{plugin}“ wurde ersetzt, während sein Dateidialog offen war: Ihm wurde nichts übergeben.",
+    ),
 ];

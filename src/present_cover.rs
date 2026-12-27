@@ -453,6 +453,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             };
             let mut dialog = crate::plugin_app::file::Dialog::new(
                 "demo",
+                Default::default(),
                 "Demo",
                 None,
                 Request { ask, state: None },

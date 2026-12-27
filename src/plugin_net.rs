@@ -239,8 +239,8 @@ fn timed<B>(
     }
 }
 
-/// A body of `encoding` unpacked: gzip (at most `max` bytes of it), or as it came without an
-/// encoding. Any other encoding was not asked for: a failure.
+/// A body of `encoding` unpacked: gzip, every member (at most `max` bytes in all), or as it came
+/// without an encoding. Any other encoding was not asked for: a failure.
 fn decoded(encoding: &[u8], body: Vec<u8>, max: usize) -> Result<Vec<u8>, FetchError> {
     let encoding = String::from_utf8_lossy(encoding)
         .trim()
@@ -249,7 +249,7 @@ fn decoded(encoding: &[u8], body: Vec<u8>, max: usize) -> Result<Vec<u8>, FetchE
         "" | "identity" => Ok(body),
         "gzip" | "x-gzip" => {
             let mut out = Vec::new();
-            flate2::read::GzDecoder::new(body.as_slice())
+            flate2::read::MultiGzDecoder::new(body.as_slice())
                 .take(max as u64 + 1)
                 .read_to_end(&mut out)
                 .map_err(|_| FetchError::Failed)?;
@@ -578,6 +578,25 @@ mod tests {
             .iter()
             .any(|(name, _)| name == "accept-encoding"));
         assert_eq!(fetch(&server, "/huge"), Err(FetchError::TooLarge));
+    }
+
+    #[test]
+    fn every_member_of_a_gzip_answer_is_unpacked_within_the_limit() {
+        use std::io::Write;
+        let member = |data: &[u8]| {
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(data).unwrap();
+            encoder.finish().unwrap()
+        };
+        let mut body = member(b"first,");
+        body.extend(member(b"second"));
+        assert_eq!(
+            decoded(b"gzip", body.clone(), 100).unwrap(),
+            b"first,second"
+        );
+        // The limit holds for all members together.
+        assert_eq!(decoded(b"gzip", body, 11), Err(FetchError::TooLarge));
     }
 
     #[test]
