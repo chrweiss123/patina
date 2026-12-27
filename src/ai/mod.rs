@@ -48,6 +48,8 @@
 pub mod agent;
 pub mod chat_app;
 pub mod client;
+pub mod confluence;
+pub mod confluence_upload;
 pub mod context;
 pub mod docs;
 pub mod docs_app;
