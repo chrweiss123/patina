@@ -2,19 +2,22 @@
 //! The relay credentials in the system keyring (the Secret Service, as for plugin tokens and VPN
 //! keys, see `keyring.rs`): one item per relay identity with this device's access key for that
 //! relay (the seed of a signing key, `patina_link::AccessKey`; the relay knows only a hash of its
-//! public half) and this device's random address there.
+//! public half) and this device's address key there (`patina_link::AddressKey`: the address is
+//! the hash of its public half, and the relay registers it only with a signature by it).
 //!
 //! Both are per relay and separate from the device identity: a relay never sees a device key,
 //! and two relays never see the same access key or address, so they cannot link the device.
-//! A new address is a new random one ([`Credentials::new_address`]).
+//! A new address is a new random key ([`Credentials::new_address`]).
 //!
 //! Reads for the background (the session service while the window is closed) never ask to
 //! unlock the keyring; reads that follow a click may.
 
 use std::collections::HashMap;
 
+use patina_link::AddressKey;
 use zeroize::Zeroizing;
 
+use super::relays::Addr;
 use crate::keyring::{store_error, Keyring};
 use crate::plugin::secret::SecretError;
 
@@ -35,8 +38,8 @@ fn attributes(relay: &RelayFingerprint) -> HashMap<&str, &str> {
 pub struct Credentials {
     /// The access key in its text form (`patina_link::AccessKey::to_code`).
     pub access_key: Zeroizing<String>,
-    /// This device's random address at the relay.
-    pub address: [u8; 16],
+    /// The key of this device's address at the relay.
+    pub address_key: AddressKey,
 }
 
 impl std::fmt::Debug for Credentials {
@@ -45,62 +48,56 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
-/// A fresh random address (as `patina_link::RelayAddress::random`).
-pub fn random_address() -> [u8; 16] {
-    let mut out = [0u8; 16];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut out)
-        .expect("the system random generator failed");
-    out
+/// A fresh random address key.
+fn new_address_key() -> AddressKey {
+    AddressKey::generate().expect("the system random generator failed")
 }
 
 impl Credentials {
-    /// Credentials with a fresh random address.
+    /// Credentials with a fresh address key.
     pub fn new(access_key: Zeroizing<String>) -> Self {
         Self {
             access_key,
-            address: random_address(),
+            address_key: new_address_key(),
         }
     }
 
-    /// A new random address at the same relay (the old one is given up).
+    /// The address at the relay (always derived from the key).
+    pub fn address(&self) -> Addr {
+        self.address_key.address().0
+    }
+
+    /// A new address at the same relay (the old one is given up).
     pub fn new_address(&mut self) {
-        self.address = random_address();
+        self.address_key = new_address_key();
     }
 
     /// The text kept in the keyring.
     fn to_text(&self) -> Zeroizing<String> {
-        let mut text = Zeroizing::new(String::with_capacity(160));
+        let mut text = Zeroizing::new(String::with_capacity(200));
         text.push_str("key=");
         text.push_str(&self.access_key);
-        text.push_str("\naddress=");
-        for b in self.address.iter() {
-            text.push_str(&format!("{b:02x}"));
-        }
+        text.push_str("\naddress_key=");
+        text.push_str(&self.address_key.to_code());
         text.push('\n');
         text
     }
 
     fn from_text(text: &str) -> Option<Self> {
         let mut key = None;
-        let mut secret = None;
+        let mut address_key = None;
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("key", v)) if !v.is_empty() && v.len() <= 256 => {
                     key = Some(Zeroizing::new(v.to_owned()))
                 }
-                Some(("address", v)) if v.len() == 32 && v.is_ascii() => {
-                    let mut out = [0u8; 16];
-                    for (i, b) in out.iter_mut().enumerate() {
-                        *b = u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).ok()?;
-                    }
-                    secret = Some(out);
-                }
+                Some(("address_key", v)) => address_key = Some(AddressKey::from_code(v)?),
                 _ => return None,
             }
         }
         Some(Self {
             access_key: key?,
-            address: secret?,
+            address_key: address_key?,
         })
     }
 }
@@ -223,16 +220,22 @@ mod tests {
     use super::*;
     use crate::remote::paths::relays::tests::FP;
 
+    fn hex(a: &Addr) -> String {
+        a.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     #[test]
     fn credentials_round_trip_and_addresses_are_fresh() {
         let mut c = Credentials::new(Zeroizing::new("prk1-00ff".into()));
         let text = c.to_text();
         let back = Credentials::from_text(&text).unwrap();
         assert_eq!(*back.access_key, "prk1-00ff");
-        assert_eq!(back.address, c.address);
-        let old = c.address;
+        assert_eq!(back.address_key, c.address_key);
+        assert_eq!(back.address(), c.address_key.address().0);
+        let old = c.address();
         c.new_address();
-        assert_ne!(old, c.address);
+        assert_ne!(old, c.address());
+        assert!(!text.contains(&hex(&old)), "the address itself is not kept");
         assert!(Credentials::from_text("key=a\nother=b\n").is_none());
         assert!(Credentials::from_text("key=a\n").is_none());
         assert_eq!(format!("{c:?}"), "Credentials(..)");
@@ -251,7 +254,7 @@ mod tests {
         keyring.set(&relay, &c).unwrap();
         let back = keyring.get(&relay, false).unwrap().unwrap();
         assert_eq!(*back.access_key, "prk1-abcd");
-        assert_eq!(back.address, c.address);
+        assert_eq!(back.address_key, c.address_key);
         keyring.delete(&relay).unwrap();
         assert!(keyring.get(&relay, true).unwrap().is_none());
     }

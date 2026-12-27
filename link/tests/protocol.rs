@@ -337,6 +337,11 @@ fn pairing_with_a_short_code() {
     let invite = PairingInvite::new_short().unwrap();
     let code = invite.short_code().unwrap();
     assert_eq!(code.len(), 14);
+    // The rendezvous address belongs to a key both sides derive from the code.
+    let key = invite.rendezvous_key().unwrap();
+    assert_eq!(key.address(), invite.rendezvous);
+    let parsed = PairingInvite::parse(&code).unwrap();
+    assert_eq!(parsed.rendezvous_key(), Some(key));
     let (a, b) = pair(&code.to_lowercase(), invite).unwrap();
     assert_eq!(a.peer, *bob().public());
     assert_eq!(b.peer, *alice().public());
@@ -351,6 +356,13 @@ fn pairing_with_a_qr_code_checks_the_fingerprint() {
     let qr = invite.qr_payload();
     let parsed = PairingInvite::parse(&qr).unwrap();
     assert_eq!(parsed.relay_hint.as_deref(), Some("home relay"));
+    // Only the device that made the QR code holds the key of its rendezvous address.
+    assert_eq!(parsed.rendezvous, invite.rendezvous);
+    assert_eq!(
+        invite.rendezvous_key().unwrap().address(),
+        invite.rendezvous
+    );
+    assert!(parsed.rendezvous_key().is_none());
     let (a, b) = pair(&qr, invite.clone()).unwrap();
     assert_eq!(a.sas, b.sas);
     // A QR code naming another device is refused even with the right secret.

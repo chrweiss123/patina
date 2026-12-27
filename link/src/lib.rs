@@ -42,7 +42,9 @@ pub use grants::{Control, Grant, Rights, TrustLevel};
 pub use handshake::{Initiator, InitiatorDone, KnownPeer, PairSecret, Responder};
 pub use identity::{DeviceIdentity, Fingerprint, PublicIdentity};
 pub use pairing::{PairingInitiator, PairingInvite, PairingRecord, PairingResponder, Sas};
-pub use relay::{AccessKey, AccessKeyId, RelayAddress, RelayError, RelayFrame, StreamDecoder};
+pub use relay::{
+    AccessKey, AccessKeyId, AddressKey, RelayAddress, RelayError, RelayFrame, StreamDecoder,
+};
 pub use session::{Incoming, Limits, Role, Session, SessionInfo};
 pub use suite::{Suite, PROTOCOL_VERSION};
 

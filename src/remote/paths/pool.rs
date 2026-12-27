@@ -344,9 +344,8 @@ impl Job {
         if self.pq_only && !link.outer().pq {
             return Err(LinkError::NotPq);
         }
-        let address = credentials.address;
+        let address = link.register(&credentials.address_key)?;
         drop(credentials);
-        link.register(&address)?;
         self.shared
             .addresses
             .lock()
@@ -492,10 +491,12 @@ pub(crate) mod tests {
             &self.outer
         }
 
-        fn register(&mut self, addr: &Addr) -> Result<(), LinkError> {
+        fn register(&mut self, key: &patina_link::AddressKey) -> Result<Addr, LinkError> {
             self.alive()?;
+            // What the relay sees: the address and the public half of its key.
+            let addr = key.address().0;
             self.net.record(&self.relay, addr.to_vec());
-            let addr = *addr;
+            self.net.record(&self.relay, key.public().as_bytes().to_vec());
             self.net
                 .relays
                 .lock()
@@ -506,7 +507,7 @@ pub(crate) mod tests {
                 .entry(addr)
                 .or_default();
             self.mine = Some(addr);
-            Ok(())
+            Ok(addr)
         }
 
         fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError> {

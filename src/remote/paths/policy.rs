@@ -285,8 +285,9 @@ mod tests {
     #[test]
     fn values_that_are_not_understood_are_as_strict_as_possible() {
         let parsed = parse("[remote]\nrelays = [\"not a host\"]\nmax_trust_level = \"own\"\n");
-        // The devices' key of the same table is theirs, not a problem.
-        assert_eq!(parsed.problems, []);
+        // Only the relay list is a problem: the devices' key of the same table is theirs.
+        assert_eq!(parsed.problems.len(), 1);
+        assert!(format!("{:?}", parsed.problems[0]).contains("\"relays\""));
         let odd = parsed.policy.remote;
         assert_eq!(odd.relays, Some(Vec::new()));
         assert!(odd.enabled);

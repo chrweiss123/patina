@@ -123,7 +123,7 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
         .unwrap();
     // Different devices, different keys and addresses.
     assert_ne!(*pc.access_key, *laptop.access_key);
-    assert_ne!(pc.address, laptop.address);
+    assert_ne!(pc.address(), laptop.address());
     let mut a = RelayConnector
         .connect(&entry, true, &pc.access_key)
         .unwrap();
@@ -133,9 +133,9 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     // The outer layer: the strongest hybrid group, bound to this connection.
     assert!(a.outer().pq && a.outer().bound);
     assert_eq!(a.outer().group.as_deref(), Some("secp384r1MLKEM1024"));
-    a.register(&pc.address).unwrap();
-    b.register(&laptop.address).unwrap();
-    a.send(&pc.address, &laptop.address, b"sealed").unwrap();
+    assert_eq!(a.register(&pc.address_key).unwrap(), pc.address());
+    b.register(&laptop.address_key).unwrap();
+    a.send(&pc.address(), &laptop.address(), b"sealed").unwrap();
     let got = loop {
         if let Some(e) = b.recv(Duration::from_millis(50)).unwrap() {
             break e;
@@ -144,13 +144,13 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     assert_eq!(
         got,
         Event::Deliver {
-            from: pc.address,
-            to: laptop.address,
+            from: pc.address(),
+            to: laptop.address(),
             payload: b"sealed".to_vec()
         }
     );
     // Nobody at that address: the relay says so.
-    a.send(&pc.address, &[1; 16], b"x").unwrap();
+    a.send(&pc.address(), &[1; 16], b"x").unwrap();
     let got = loop {
         if let Some(e) = a.recv(Duration::from_millis(50)).unwrap() {
             break e;
@@ -199,7 +199,7 @@ fn websocket_mode_works_too() {
     let c = store.get(&entry.fingerprint, false).unwrap().unwrap();
     let mut link = RelayConnector.connect(&entry, true, &c.access_key).unwrap();
     assert!(link.outer().pq);
-    link.register(&c.address).unwrap();
+    link.register(&c.address_key).unwrap();
     link.ping().unwrap();
     let got = loop {
         if let Some(e) = link.recv(Duration::from_millis(50)).unwrap() {
@@ -334,7 +334,7 @@ fn serve_classical(mut tcp: TcpStream, config: Arc<rustls::ServerConfig>, identi
     while let Some(frame) = read(&mut s) {
         match frame {
             RelayFrame::Auth { .. } => write(&mut s, RelayFrame::AuthOk),
-            RelayFrame::Register(a) => write(&mut s, RelayFrame::Registered(a)),
+            RelayFrame::Register { address, .. } => write(&mut s, RelayFrame::Registered(address)),
             _ => {}
         }
     }
@@ -370,5 +370,5 @@ fn only_post_quantum_refuses_a_relay_without_a_hybrid_group() {
             bound: true
         }
     );
-    link.register(&[3; 16]).unwrap();
+    link.register(&patina_link::AddressKey::generate().unwrap()).unwrap();
 }
