@@ -13,7 +13,8 @@
 //! anything (`find` without `-exec` or `-delete`, `sort` without `-o`, `journalctl` and
 //! `systemctl` only to read and with `--no-pager`, `ip` only to show, `ss` only with its
 //! listing flags). GNU long options may be abbreviated, so a forbidden long option is
-//! refused in every abbreviation too.
+//! refused in every abbreviation too. The programs whose options are checked get no unquoted
+//! glob (`*`, `?`, `[`): the shell would expand it to words the check never saw.
 //!
 //! The same check holds for every pane, local or on an ssh host, before the approval dialog
 //! opens and again right before the command is written to the pane.
@@ -54,6 +55,20 @@ const PROGRAMS: [&str; 30] = [
     "wc",
     "whoami",
     "zcat",
+];
+
+/// The programs whose arguments [`check_program`] checks (the others only read, whatever
+/// they get).
+const CHECKED: [&str; 9] = [
+    "find",
+    "sort",
+    "uniq",
+    "date",
+    "hostname",
+    "journalctl",
+    "systemctl",
+    "ip",
+    "ss",
 ];
 
 /// The longest line checked (longer ones are refused).
@@ -176,12 +191,14 @@ pub fn check(line: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A word as the shell passes it on: its text without the quotes, and whether any part of it
-/// was quoted (a quoted word is never an assignment).
+/// A word as the shell passes it on: its text without the quotes, whether any part of it
+/// was quoted (a quoted word is never an assignment), and whether it holds an unquoted glob
+/// character (`*`, `?`, `[`: the shell may make it several words, or one that starts with `-`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Word {
     text: String,
     quoted: bool,
+    glob: bool,
 }
 
 /// The line as lists (`;`, `&&`, `||`) of pipelines (`|`) of commands (words).
@@ -204,6 +221,7 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                 let current = word.get_or_insert(Word {
                     text: String::new(),
                     quoted: true,
+                    glob: false,
                 });
                 current.quoted = true;
                 loop {
@@ -218,6 +236,7 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                 let current = word.get_or_insert(Word {
                     text: String::new(),
                     quoted: true,
+                    glob: false,
                 });
                 current.quoted = true;
                 loop {
@@ -258,13 +277,15 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                     lists.push(std::mem::take(&mut pipeline));
                 }
             }
-            c => word
-                .get_or_insert(Word {
+            c => {
+                let current = word.get_or_insert(Word {
                     text: String::new(),
                     quoted: false,
-                })
-                .text
-                .push(c),
+                    glob: false,
+                });
+                current.glob |= matches!(c, '*' | '?' | '[');
+                current.text.push(c);
+            }
         }
     }
     end_word(&mut word, &mut command);
@@ -307,6 +328,12 @@ fn check_command(words: &[Word]) -> Result<(), Refusal> {
     }
     if !PROGRAMS.contains(&program) {
         return Err(Refusal::NotListed(program.to_owned()));
+    }
+    // The options and operands of these programs are checked: a glob would expand to others.
+    if CHECKED.contains(&program) {
+        if let Some(word) = words[1..].iter().find(|word| word.glob) {
+            return Err(option(program, &word.text));
+        }
     }
     let args: Vec<&str> = words[1..].iter().map(|word| word.text.as_str()).collect();
     check_program(program, &args)
@@ -753,6 +780,30 @@ mod tests {
         // Quotes around a program change nothing.
         assert_eq!(check("'rm' x"), Err(Refusal::NotListed("rm".into())));
         assert!(check("\"find\" . -delete").is_err());
+    }
+
+    #[test]
+    fn globs_never_reach_a_program_whose_arguments_are_checked() {
+        // The shell expands `*.log` to several words, or to a file named `-delete`: what the
+        // check saw is not what runs (`uniq a.log b.log` writes b.log).
+        for line in [
+            "uniq *.log",
+            "uniq -c app.?og",
+            "find * -name x",
+            "sort *",
+            "sort [a-z]*",
+            "date *",
+            "systemctl --no-pager status *",
+            "journalctl --no-pager *",
+            "ip link show *",
+        ] {
+            assert!(!passes(line), "{line}");
+        }
+        // Quoted, a glob is text; programs that only read may still get one.
+        assert_eq!(check("find . -name '*.log'"), Ok(()));
+        assert_eq!(check("uniq -c 'a*.log'"), Ok(()));
+        assert_eq!(check("grep -c error *.log"), Ok(()));
+        assert_eq!(check("ls -la /var/log/*.gz"), Ok(()));
     }
 
     #[test]
