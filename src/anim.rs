@@ -140,6 +140,8 @@ pub enum Key {
     Watch,
     /// The confirmation before a runbook step runs.
     RunbookCard,
+    /// The card of an upload of dropped files.
+    DropCard,
     /// The card that chooses the panes of a broadcast.
     BroadcastPick,
     /// A card of the broadcast ("Save selection…").

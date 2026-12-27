@@ -365,6 +365,44 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::Case => open_case(app, variant),
+        Modal::DropCard => {
+            use crate::dnd_app::{Card, Item, Outcome, Stage};
+            let stage = match variant {
+                0 => Stage::Ready,
+                1 => Stage::Uploading,
+                2 => Stage::Asking,
+                _ => return None,
+            };
+            let item = |name: String, outcome| Item {
+                upload: crate::dnd::Upload {
+                    path: format!("/home/alice/{name}").into(),
+                    name,
+                    size: 1234,
+                },
+                outcome,
+            };
+            let mut card = Card::sample(
+                pane,
+                crate::connection::Launch {
+                    host: "db-prod-7.example.net".into(),
+                    user: Some("alice".into()),
+                    connect: crate::hosts::Connect::Ssh,
+                },
+                vec![
+                    item(format!("{SAMPLE}.log"), None),
+                    item(format!("{SAMPLE}.txt"), Some(Outcome::Exists)),
+                    item(
+                        format!("notes {SAMPLE}"),
+                        Some(Outcome::Failed(format!("no space on {SAMPLE}"))),
+                    ),
+                ],
+                stage,
+            );
+            card.folder = format!("/srv/{SAMPLE}");
+            card.error = Some(format!("cannot reach {SAMPLE}"));
+            app.w.dnd.card = Some(card);
+            Some(true)
+        }
         Modal::Docs => {
             use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
             if variant > 2 {

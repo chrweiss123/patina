@@ -49,6 +49,8 @@ pub(crate) enum Modal {
     Watch,
     /// The confirmation before a runbook step runs.
     RunbookCard,
+    /// The card of an upload of dropped files.
+    DropCard,
     /// A broadcast card.
     BroadcastCard,
     /// Click mode of the broadcast selection.
@@ -69,7 +71,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 25] = [
+    pub(crate) const KEY_ORDER: [Modal; 26] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -87,6 +89,7 @@ impl Modal {
         Modal::SnippetCard,
         Modal::Watch,
         Modal::RunbookCard,
+        Modal::DropCard,
         Modal::BroadcastCard,
         Modal::ClickMode,
         Modal::Picker,
@@ -99,7 +102,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 25] = [
+    pub(crate) const FIELD_ORDER: [Modal; 26] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -117,6 +120,7 @@ impl Modal {
         Modal::SnippetCard,
         Modal::Watch,
         Modal::RunbookCard,
+        Modal::DropCard,
         Modal::BroadcastCard,
         Modal::Picker,
         Modal::BroadcastPick,
@@ -168,6 +172,7 @@ impl Modal {
             Modal::SnippetCard => anim::Key::SnippetCard,
             Modal::Watch => anim::Key::Watch,
             Modal::RunbookCard => anim::Key::RunbookCard,
+            Modal::DropCard => anim::Key::DropCard,
             Modal::BroadcastCard => anim::Key::BroadcastCard,
             Modal::ClickMode => return None,
             Modal::Picker => anim::Key::Picker,
@@ -202,6 +207,7 @@ impl App {
             Modal::SnippetCard => w.snippet_card.is_some(),
             Modal::Watch => w.watch_card.is_some(),
             Modal::RunbookCard => w.runbooks.card.is_some(),
+            Modal::DropCard => w.dnd.card.is_some(),
             Modal::BroadcastCard => w.broadcast_card.is_some(),
             Modal::ClickMode => self.pick_click.is_some(),
             Modal::Picker => w.picker.is_some(),
@@ -323,6 +329,8 @@ impl App {
             // Ctrl+Enter runs, Escape cancels (also from a field); Enter presses the button
             // with the focus (Cancel at first).
             Modal::RunbookCard => self.runbook_card_key(key, modifiers, captured),
+            // Escape cancels (also from its field), Ctrl+Enter uploads or replaces.
+            Modal::DropCard => self.dnd_key(key, modifiers, captured),
             // Escape cancels, Tab moves between its fields.
             Modal::BroadcastCard => self.broadcast_card_key(key, modifiers),
             // Enter applies, Escape cancels, the tabs can be switched; no key reaches a shell.

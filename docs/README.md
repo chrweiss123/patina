@@ -35,6 +35,7 @@ for writing plugins.
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
 - [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
+- [Drag and drop](drag-and-drop.md): a dropped file types its path into a local pane or uploads to an ssh host
 
 ## Broadcast
 

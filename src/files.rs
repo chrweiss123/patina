@@ -123,6 +123,12 @@ impl Shared {
     pub fn home(&self) -> Result<String, String> {
         self.run(|client| client.realpath("."))
     }
+
+    /// Whether `path` is a folder (a link to one counts).
+    pub fn is_folder(&self, path: &str) -> Result<bool, String> {
+        self.run(|client| client.stat(path, true))
+            .map(|attrs| attrs.kind() == Kind::Dir)
+    }
 }
 
 /// `ssh <sharing> -T -o BatchMode=yes … -s [-l user] -- host sftp`, built from
@@ -469,13 +475,61 @@ pub fn upload(
     replace: bool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Copied, String> {
-    let mut input = open_local(local).map_err(|err| io_text(&err))?;
+    upload_until(
+        session,
+        local,
+        dir,
+        name,
+        replace,
+        progress,
+        &AtomicBool::new(false),
+    )
+}
+
+/// Reads `inner` until `stop` is set, then ends as if the file ended: the SFTP file is closed
+/// cleanly and the connection stays usable.
+struct Stoppable<'a, R> {
+    inner: R,
+    stop: &'a AtomicBool,
+}
+
+impl<R: Read> Read for Stoppable<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
+        self.inner.read(buf)
+    }
+}
+
+/// [`upload`] that ends early once `stop` is set (a drop's upload, see `dnd_app.rs`). A file
+/// this call created (never `replace`) is removed again then; a replaced file stays as far as
+/// the copy got. Either way the answer is an error that says so.
+pub fn upload_until(
+    session: &Shared,
+    local: &Path,
+    dir: &str,
+    name: &str,
+    replace: bool,
+    progress: &mut dyn FnMut(u64),
+    stop: &AtomicBool,
+) -> Result<Copied, String> {
+    let input = open_local(local).map_err(|err| io_text(&err))?;
     let meta = input.metadata().map_err(|err| io_text(&err))?;
     if !meta.is_file() {
         return Err(tr("Only files can be copied.").to_owned());
     }
+    let mut input = Stoppable { inner: input, stop };
     let target = join(dir, name);
     match session.run(|client| client.write(&target, &mut input, replace, progress)) {
+        Ok(_) if stop.load(Ordering::Relaxed) => {
+            if replace {
+                return Err(tr("Cancelled: the file on the host is incomplete.").to_owned());
+            }
+            // Created with O_EXCL by this call: nobody else's file.
+            let _ = session.run(|client| client.remove(&target, false));
+            Err(tr("Cancelled: the incomplete file was removed from the host.").to_owned())
+        }
         Ok(bytes) => Ok(Copied::Done(bytes)),
         // A new file was refused: is the name taken?
         Err(error) if !replace && !session.broken() => {
@@ -831,5 +885,45 @@ mod tests {
             ),
             Ok(Copied::Done(5))
         );
+    }
+
+    #[test]
+    fn a_stopped_upload_removes_only_the_file_it_created() {
+        let host = TempDir::sub("files-stop-host");
+        let here = TempDir::sub("files-stop-here");
+        // Several chunks, so the stop comes in the middle.
+        std::fs::write(here.join("big.bin"), vec![7u8; 1 << 20]).unwrap();
+        std::fs::write(host.join("old.bin"), b"theirs").unwrap();
+        let shared = remote(host.path());
+        let stop = AtomicBool::new(false);
+        let stopped = upload_until(
+            &shared,
+            &here.join("big.bin"),
+            "/",
+            "big.bin",
+            false,
+            &mut |_| stop.store(true, Ordering::Relaxed),
+            &stop,
+        );
+        assert!(stopped.is_err_and(|error| error.contains("removed")));
+        assert!(!host.join("big.bin").exists(), "the partial file is gone");
+        // A replaced file stays as far as it got (it was the user's choice to replace it).
+        let stop = AtomicBool::new(false);
+        let stopped = upload_until(
+            &shared,
+            &here.join("big.bin"),
+            "/",
+            "old.bin",
+            true,
+            &mut |_| stop.store(true, Ordering::Relaxed),
+            &stop,
+        );
+        assert!(stopped.is_err_and(|error| error.contains("incomplete")));
+        assert!(host.join("old.bin").exists());
+        // The connection is still good.
+        assert!(!shared.broken());
+        assert_eq!(shared.is_folder("/"), Ok(true));
+        assert_eq!(shared.is_folder("/old.bin"), Ok(false));
+        assert!(shared.is_folder("/missing").is_err());
     }
 }

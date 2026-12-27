@@ -50,6 +50,7 @@
 - [Documentation from command blocks](ai-docs.md)
 - [AI agent](ai-agent.md)
 - [Semantic search](semantic-search.md)
+- [Drag and drop](drag-and-drop.md)
 - [Profiles](profiles.md)
 
 # Logs
