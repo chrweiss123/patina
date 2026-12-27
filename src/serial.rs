@@ -188,8 +188,8 @@ impl Profile {
 }
 
 /// Whether `device` may be opened as a serial console: an absolute path of at most
-/// [`MAX_DEVICE_CHARS`] characters from `A-Z a-z 0-9 . _ - : + @ /`, without empty, `.` or `..`
-/// parts, that is `/dev/tty<name>`, `/dev/rfcomm<name>` or below `/dev/serial/` (the stable
+/// [`MAX_DEVICE_CHARS`] characters from `A-Z a-z 0-9 . _ - : + @ /`, without empty or `.` parts
+/// and without `..` anywhere (not even inside a name), that is `/dev/tty<name>`, `/dev/rfcomm<name>` or below `/dev/serial/` (the stable
 /// `by-id` and `by-path` links). Other devices (disks, the terminals of others in `/dev/pts/`)
 /// are never opened from a profile.
 pub fn valid_device(device: &str) -> bool {
@@ -200,9 +200,8 @@ pub fn valid_device(device: &str) -> bool {
         && device.bytes().all(|b| {
             b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':' | b'+' | b'@' | b'/')
         });
-    let parts_ok = rest
-        .split('/')
-        .all(|part| !part.is_empty() && part != "." && part != "..");
+    let parts_ok =
+        !rest.contains("..") && rest.split('/').all(|part| !part.is_empty() && part != ".");
     let place_ok = match rest.split_once('/') {
         None => {
             (rest.len() > 3 && rest.starts_with("tty"))
@@ -598,6 +597,7 @@ mod tests {
             "/dev/pts/3",
             "/dev/../etc/passwd",
             "/dev/serial/../sda",
+            "/dev/serial/by-id/usb-F...T",
             "/dev/serial/by-id/",
             "/dev/serial//x",
             "/dev/ttyUSB0 ",
