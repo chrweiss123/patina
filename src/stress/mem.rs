@@ -306,7 +306,9 @@ mod tests {
             .arg("5")
             .spawn()
             .unwrap();
-        assert!(Mem::sample().children > now.children);
+        // Other tests of this process start and reap children at the same time, so the count
+        // need not grow between two samples; while ours runs it is at least one.
+        assert!(Mem::sample().children >= 1);
         child.kill().unwrap();
         child.wait().unwrap();
         trim();
