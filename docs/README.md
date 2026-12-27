@@ -32,6 +32,7 @@ for writing plugins.
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
 - [VPN for a pane](vpn.md): one pane's shell reaches the network only through a WireGuard tunnel
+- [Relay (patina-relay)](relay.md): run your own relay for remote access and live sharing; what its operator can see
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes

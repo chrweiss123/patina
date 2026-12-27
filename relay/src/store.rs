@@ -59,6 +59,18 @@ impl Store {
     /// The store in `dir`, which is created (0700) when missing.
     pub fn open(dir: &Path) -> Result<Self, String> {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        // A command run by another user (root, say) would leave files the relay cannot read.
+        let owner = std::os::unix::fs::MetadataExt::uid(
+            &fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
+        );
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        if owner != me {
+            return Err(format!(
+                "{} belongs to user {owner}: run patina-relay as that user",
+                dir.display()
+            ));
+        }
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("cannot protect {}: {e}", dir.display()))?;
         Ok(Self {

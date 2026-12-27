@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Example systemd unit of patina-relay (docs/relay.md). Copy to /etc/systemd/system/, put the
+# config in /etc/patina-relay/relay.toml (state_dir = "/var/lib/patina-relay"), then:
+#   useradd --system --home-dir /var/lib/patina-relay --shell /usr/sbin/nologin patina-relay
+#   systemctl daemon-reload && systemctl enable --now patina-relay
+#   runuser -u patina-relay -- patina-relay --config /etc/patina-relay/relay.toml invite --name laptop
+# The commands that change the state folder run as the service's user, so the relay can still
+# read and write what they wrote.
+[Unit]
+Description=Patina relay (forwards end-to-end encrypted frames)
+Documentation=https://github.com/chrweiss123/patina/blob/main/docs/relay.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=/usr/local/bin/patina-relay --config /etc/patina-relay/relay.toml init
+ExecStart=/usr/local/bin/patina-relay --config /etc/patina-relay/relay.toml serve
+Restart=on-failure
+User=patina-relay
+Group=patina-relay
+StateDirectory=patina-relay
+StateDirectoryMode=0700
+UMask=0077
+
+# Nothing but its state folder is writable; no privileges, no devices, no other users' files.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+# Ports below 1024 need this; leave it out for 7443.
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
+# CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

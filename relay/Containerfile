@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The container of patina-relay (docs/relay.md). Build from the repository root:
+#
+#   podman build -f relay/Containerfile -t patina-relay .
+#
+# Run it without root, with a read-only root file system, no capabilities and the shipped
+# seccomp profile; only the state folder is writable:
+#
+#   podman run -d --name patina-relay --read-only --cap-drop=all \
+#     --security-opt=no-new-privileges --security-opt seccomp=relay/seccomp.json \
+#     -v ./relay.toml:/etc/patina-relay/relay.toml:ro \
+#     -v patina-relay-state:/var/lib/patina-relay \
+#     -p 7443:7443 patina-relay
+#   podman exec patina-relay patina-relay init     # once: the identity key
+#   podman exec patina-relay patina-relay invite --name laptop
+
+FROM docker.io/library/rust:1.93.1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p patina-relay \
+    && install -D -m 0755 target/release/patina-relay /out/usr/local/bin/patina-relay \
+    && install -d -m 0700 /out/var/lib/patina-relay /out/etc/patina-relay
+
+# glibc and libgcc only, no shell, no package manager; user 65532 ("nonroot").
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=build /out/usr/local/bin/patina-relay /usr/local/bin/patina-relay
+COPY --from=build --chown=65532:65532 /out/var/lib/patina-relay /var/lib/patina-relay
+COPY --from=build --chown=65532:65532 /out/etc/patina-relay /etc/patina-relay
+USER 65532:65532
+ENV PATINA_RELAY_CONFIG=/etc/patina-relay/relay.toml
+VOLUME ["/var/lib/patina-relay"]
+EXPOSE 7443
+ENTRYPOINT ["/usr/local/bin/patina-relay"]
+CMD ["serve"]

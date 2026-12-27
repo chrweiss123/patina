@@ -571,3 +571,14 @@ fn the_relay_holds_and_logs_no_plaintext_identities_or_addresses() {
     let store = std::fs::read_to_string(relay.dir.join("state/store.json")).unwrap();
     assert!(!store.contains(&key_a[5..]) && !store.contains(&codes::hex(&addr_a)));
 }
+
+#[test]
+fn the_example_config_is_valid() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/relay.toml"
+    ))
+    .unwrap();
+    let config = Config::parse(&text).unwrap();
+    assert!(config.listen.pq_only);
+}
