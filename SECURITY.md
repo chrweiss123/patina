@@ -915,7 +915,9 @@ CI runs on every push to `main`, every pull request and every release tag:
   rustup-init, appimagetool) are pinned by version and checked against a
   SHA-256 checksum; the Rust toolchains (stable and the nightly used for
   fuzzing) are pinned by version and installed with rustup, cargo-fuzz by
-  version from crates.io. Tag builds use no cache.
+  version from crates.io. What a tag build releases (binary, packages,
+  example plugins, documentation) is built without a cache, checked by
+  `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
   its signature.
