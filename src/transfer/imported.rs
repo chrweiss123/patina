@@ -59,6 +59,8 @@ pub struct Imported {
     pub plugins: Option<Vec<PluginImport>>,
     /// The SSH tunnels (each with its problem, if any; none starts by itself).
     pub tunnels: Option<crate::tunnels::TunnelSet>,
+    /// The workspaces (an export holds no environment variables, a backup does).
+    pub workspaces: Option<crate::workspaces::Workspaces>,
     /// Hints from reading the areas (translated).
     pub notices: BTreeMap<Area, Vec<String>>,
     /// Areas of the file that cannot be imported at all, with the reason (translated).
@@ -93,6 +95,7 @@ impl Imported {
             themes: None,
             plugins: None,
             tunnels: None,
+            workspaces: None,
             notices: BTreeMap::new(),
             problems: BTreeMap::new(),
         };
@@ -209,6 +212,13 @@ impl Imported {
                 }
                 self.tunnels = Some(parsed.set);
             }
+            Area::Workspaces => {
+                let parsed = crate::workspaces::parse(&text);
+                for notice in parsed.notices() {
+                    self.notice(area, notice);
+                }
+                self.workspaces = Some(parsed.workspaces);
+            }
             // Never one file.
             Area::Themes | Area::Plugins => {}
         }
@@ -267,7 +277,8 @@ mod tests {
             ("broken".into(), "this is no theme\n".into()),
         ];
         let imported = Imported::from_bundle(bundle);
-        assert_eq!(imported.areas().count(), 9);
+        assert_eq!(imported.areas().count(), 10);
+        assert_eq!(imported.workspaces.as_ref().unwrap().list[0].name, "Lab");
         assert_eq!(
             imported.settings.as_deref(),
             Some("[general]\nlanguage = \"de\"\n")

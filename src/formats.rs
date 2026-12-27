@@ -229,7 +229,7 @@ pub const SPECS: &[Spec] = &[
         Kind::Export,
         "<name>.patina-export",
         "format",
-        3,
+        4,
         3,
         true,
         false,
@@ -262,7 +262,7 @@ pub const SPECS: &[Spec] = &[
         1,
         false,
         false,
-    ),    // Workspaces (2.0.0): new with a version line, so a file without one is version 1.
+    ), // Workspaces (2.0.0): new with a version line, so a file without one is version 1.
     spec_of(
         Kind::Workspaces,
         "workspaces.toml",
@@ -593,7 +593,7 @@ mod tests {
         ] {
             assert_eq!(spec(kind).unmarked, 0, "{kind:?}");
         }
-        assert_eq!(spec(Kind::Export).current, 3);
+        assert_eq!(spec(Kind::Export).current, 4);
         assert_eq!(spec(Kind::PluginSettings).key, "format_version");
         assert!(!spec(Kind::RepoState).backup);
         assert!(!spec(Kind::Session).stable);
@@ -609,8 +609,8 @@ mod tests {
         assert_eq!(check(Kind::Hosts, 0), Check::Invalid);
         assert_eq!(check(Kind::Hosts, -1), Check::Invalid);
         assert_eq!(check(Kind::Hosts, i64::MIN), Check::Invalid);
-        assert_eq!(check(Kind::Export, 3), Check::Ok(3));
-        assert_eq!(check(Kind::Export, 4), Check::Newer(4));
+        assert_eq!(check(Kind::Export, 4), Check::Ok(4));
+        assert_eq!(check(Kind::Export, 5), Check::Newer(5));
     }
 
     #[test]

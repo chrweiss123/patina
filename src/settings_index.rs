@@ -341,6 +341,9 @@ pub const ENTRIES: &[Entry] = &[
     part(Layouts, "When Patina starts"),
     row(Layouts, Some("When Patina starts"), "On start").keywords(&["start layout"]),
     part(Layouts, "Saved layouts"),
+    part(Layouts, "Workspaces").keywords(&["workspace", "environment", "variables", "env"]),
+    row(Layouts, None, "Name").within("In each workspace"),
+    row(Layouts, None, "Layout").within("In each workspace"),
     // Hosts & Broadcast
     whole(Hosts),
     part(Hosts, "Groups"),

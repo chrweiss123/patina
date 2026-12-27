@@ -580,6 +580,7 @@ pub(crate) mod tests {
             include_str!("group.rs"),
             include_str!("workspaces.rs"),
             include_str!("workspaces_app.rs"),
+            include_str!("settings_workspaces.rs"),
         ] {
             assert_translated(source);
         }

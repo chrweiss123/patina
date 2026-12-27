@@ -89,5 +89,72 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Datei der Arbeitsbereiche wurde auf der Festplatte geändert und neu geladen. Bitte wiederhole deine Änderung.",
     ),
     // -- settings section (settings_workspaces.rs)
+    ("Workspace", "Arbeitsbereich"),
+    ("Workspaces", "Arbeitsbereiche"),
+    ("New workspace", "Neuer Arbeitsbereich"),
+    ("Delete this workspace?", "Diesen Arbeitsbereich löschen?"),
+    ("Workspace “{name}”", "Arbeitsbereich „{name}“"),
+    ("e.g. Lab", "z. B. Labor"),
+    ("In each workspace", "In jedem Arbeitsbereich"),
+    (
+        "No workspaces yet. Add one here or use “Save current as workspace…” in the command palette (Ctrl+Shift+P).",
+        "Noch keine Arbeitsbereiche. Lege hier einen an oder nutze „Aktuelles als Arbeitsbereich speichern …“ in der Befehlspalette (Strg+Umschalt+P).",
+    ),
+    (
+        "A workspace opens its layout next to the tabs there are, puts its hosts into the “Open hosts” dialog (nothing connects before you press Open), offers only its snippets and gives new local shells its environment variables. Switch with Ctrl+Shift+Alt+W.",
+        "Ein Arbeitsbereich öffnet sein Layout neben den vorhandenen Tabs, trägt seine Hosts in den Dialog „Hosts öffnen“ ein (nichts verbindet sich, bevor du auf Öffnen drückst), bietet nur seine Snippets an und gibt neuen lokalen Shells seine Umgebungsvariablen. Wechseln mit Strg+Umschalt+Alt+W.",
+    ),
+    (
+        "The list is applied once every line is valid.",
+        "Die Liste wird übernommen, sobald jede Zeile gültig ist.",
+    ),
+    (
+        "Its tabs open next to the ones there are when you switch to the workspace.",
+        "Seine Tabs öffnen sich neben den vorhandenen, wenn du zum Arbeitsbereich wechselst.",
+    ),
+    (
+        "One host or user@host per line. They fill the “Open hosts” dialog; nothing connects before you press Open.",
+        "Ein Host oder benutzer@host pro Zeile. Sie füllen den Dialog „Hosts öffnen“; nichts verbindet sich, bevor du auf Öffnen drückst.",
+    ),
+    (
+        "One host list name per line; their hosts join the ones above.",
+        "Ein Hostlisten-Name pro Zeile; ihre Hosts kommen zu den obigen hinzu.",
+    ),
+    (
+        "One snippet name per line: only these are offered while the workspace is active. Empty: all snippets.",
+        "Ein Snippet-Name pro Zeile: Nur diese werden angeboten, solange der Arbeitsbereich aktiv ist. Leer: alle Snippets.",
+    ),
+    (
+        "1 snippet named here does not exist.",
+        "1 hier genanntes Snippet gibt es nicht.",
+    ),
+    (
+        "{count} snippets named here do not exist.",
+        "{count} hier genannte Snippets gibt es nicht.",
+    ),
+    (
+        "One NAME=value per line, for new local shells started while the workspace is active. Plain text: do not store secrets here.",
+        "Ein NAME=Wert pro Zeile, für neue lokale Shells, die gestartet werden, solange der Arbeitsbereich aktiv ist. Klartext: Speichere hier keine Geheimnisse.",
+    ),
     // -- export and import (transfer/)
+    (
+        "1 workspace names host lists marked “Only on this device” or their hosts and is left out.",
+        "1 Arbeitsbereich nennt Hostlisten mit „Nur auf diesem Gerät“ oder deren Hosts und wird weggelassen.",
+    ),
+    (
+        "{count} workspaces name host lists marked “Only on this device” or their hosts and are left out.",
+        "{count} Arbeitsbereiche nennen Hostlisten mit „Nur auf diesem Gerät“ oder deren Hosts und werden weggelassen.",
+    ),
+    (
+        "1 workspace does not fit and is left out.",
+        "1 Arbeitsbereich passt nicht mehr hinein und wird weggelassen.",
+    ),
+    (
+        "{count} workspaces do not fit and are left out.",
+        "{count} Arbeitsbereiche passen nicht mehr hinein und werden weggelassen.",
+    ),
+    (
+        "Environment variables of workspaces are not exported; local ones are kept.",
+        "Umgebungsvariablen von Arbeitsbereichen werden nicht exportiert; die lokalen bleiben erhalten.",
+    ),
 ];

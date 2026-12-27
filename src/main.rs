@@ -144,6 +144,7 @@ mod settings_snippets;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
+mod settings_workspaces;
 mod shellint;
 mod snippet_card;
 mod snippet_scope;

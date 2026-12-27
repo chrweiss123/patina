@@ -1,0 +1,23 @@
+# Patina workspaces. Switch with Ctrl+Shift+Alt+W or "Switch workspace…" in the command palette.
+version = 1
+
+[[workspace]]
+name = "Lab west"
+layout = "Ops"
+hosts = [
+    "web1",
+    "root@db.lab",
+]
+host_lists = [
+    "Lab hosts",
+]
+snippets = [
+    "Disk usage",
+]
+env = [
+    "KUBECONFIG=/home/me/.kube/lab",
+    "STAGE=a=b c",
+]
+
+[[workspace]]
+name = "Empty"

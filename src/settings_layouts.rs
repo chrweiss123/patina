@@ -207,7 +207,12 @@ fn action_button<'a>(
     button_of(tr(label), kind, on_press.map(msg))
 }
 
-pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+/// The page; `more`: the sections that follow (the workspaces, see `settings_workspaces.rs`).
+pub fn view<'a>(
+    state: &'a State,
+    settings: &'a Settings,
+    more: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let mut sections = vec![
         start_section(settings),
         list_section(state, &settings.layouts),
@@ -221,6 +226,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     }) {
         sections.push(editor_section(state, &settings.layouts, index, layout));
     }
+    sections.extend(more);
     page(sections)
 }
 
@@ -566,7 +572,7 @@ mod tests {
         settings.layouts.start = "Gone".into();
         assert!(settings.layouts.start_layout().is_none());
         // Builds with the hint (the text itself is checked by the i18n tables).
-        let _ = view(&State::new(), &settings);
+        let _ = view(&State::new(), &settings, Vec::new());
     }
 
     fn state() -> UiState {
@@ -680,14 +686,14 @@ mod tests {
                             for selected in [None, Some(0), Some(1)] {
                                 state.open(&settings);
                                 state.selected = selected;
-                                let _ = view(&state, &settings);
+                                let _ = view(&state, &settings, Vec::new());
                             }
                             // With a problem showing and the confirmation open; with an empty list.
                             state.selected = Some(0);
                             let _ = state.update(Msg::Name("play".into()), &settings);
                             state.confirm_delete = true;
-                            let _ = view(&state, &settings);
-                            let _ = view(&State::new(), &Settings::default());
+                            let _ = view(&state, &settings, Vec::new());
+                            let _ = view(&State::new(), &Settings::default(), Vec::new());
                         }
                     });
                 }

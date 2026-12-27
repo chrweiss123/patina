@@ -49,6 +49,7 @@ use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
 use crate::settings_tunnels;
+use crate::settings_workspaces;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 use crate::update_check::ManualCheck;
@@ -437,6 +438,8 @@ pub enum Message {
     Snippets(settings_snippets::Msg),
     /// A message of the "Layouts" page.
     Layouts(settings_layouts::Msg),
+    /// A message of the "Workspaces" section on the "Layouts" page.
+    Workspaces(settings_workspaces::Msg),
     /// A message of the "Performance meter" page.
     Meter(settings_meter::Msg),
     /// A message of the "Extras" page.
@@ -523,6 +526,8 @@ pub struct State {
     pub snippets: settings_snippets::State,
     /// State of the "Layouts" page (the selected layout, its name being edited).
     pub layouts: settings_layouts::State,
+    /// State of the "Workspaces" section on the "Layouts" page.
+    pub workspaces: settings_workspaces::State,
     /// State of the "Performance meter" page (text being edited, what the machine has).
     pub meter: settings_meter::State,
     /// State of the "Extras" page (the word separators being typed).
@@ -575,6 +580,7 @@ impl State {
             profiles: settings_profiles::State::new(),
             snippets: settings_snippets::State::new(),
             layouts: settings_layouts::State::new(),
+            workspaces: settings_workspaces::State::new(),
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
             rules: settings_rules::State::default(),
@@ -609,6 +615,7 @@ impl State {
         step(&mut out, current, |s| self.profiles.flush(s));
         step(&mut out, current, |s| self.snippets.flush(s));
         step(&mut out, current, |s| self.layouts.flush(s));
+        step(&mut out, current, |s| self.workspaces.flush(s));
         step(&mut out, current, |s| self.tunnels.flush(s));
         step(&mut out, current, |s| self.meter.flush(s));
         step(&mut out, current, |s| self.extras.flush(s));
@@ -706,7 +713,10 @@ impl State {
                         }
                         Category::Profiles => self.profiles.open(base),
                         Category::Snippets => self.snippets.open(base),
-                        Category::Layouts => self.layouts.open(base),
+                        Category::Layouts => {
+                            self.layouts.open(base);
+                            self.workspaces.open(base);
+                        }
                         Category::Tunnels => self.tunnels.open(base),
                         Category::Meter => self.meter.open(base),
                         Category::Extras => self.extras.open(),
@@ -754,6 +764,15 @@ impl State {
                 let count = applied.as_ref().unwrap_or(current).layouts.list.len();
                 if (self.layouts.selected, count) != before {
                     self.reveal = self.layouts.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
+            Message::Workspaces(msg) => {
+                let before = (self.workspaces.selected, current.workspaces.list.len());
+                let applied = self.workspaces.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).workspaces.list.len();
+                if (self.workspaces.selected, count) != before {
+                    self.reveal = self.workspaces.reveal(count);
                 }
                 applied.map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -924,6 +943,7 @@ impl State {
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
         self.layouts.settings_reloaded(settings);
+        self.workspaces.settings_reloaded(settings);
         self.tunnels.settings_reloaded(settings);
         self.meter.settings_reloaded(settings);
         self.extras.settings_reloaded();
@@ -942,6 +962,7 @@ impl State {
             self.profiles.subscription().map(Message::Profiles),
             self.snippets.subscription().map(Message::Snippets),
             self.layouts.subscription().map(Message::Layouts),
+            self.workspaces.subscription().map(Message::Workspaces),
             self.tunnels.subscription().map(Message::Tunnels),
             self.meter.subscription().map(Message::Meter),
             self.extras.subscription().map(Message::Extras),
@@ -1229,7 +1250,11 @@ impl State {
             Category::Meter => settings_meter::view(&self.meter, settings),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
-            Category::Layouts => settings_layouts::view(&self.layouts, settings),
+            Category::Layouts => settings_layouts::view(
+                &self.layouts,
+                settings,
+                settings_workspaces::view(&self.workspaces, settings),
+            ),
             // One "Advanced" block for the hosts and the broadcast sections, at the end.
             Category::Hosts => column![
                 settings_hosts::view_main(&self.hosts, settings),
@@ -2628,6 +2653,7 @@ mod tests {
             Category::Profiles => Some(Message::Profiles(settings_profiles::Msg::Add)),
             Category::Snippets => Some(Message::Snippets(settings_snippets::Msg::Add)),
             Category::Tunnels => Some(Message::Tunnels(settings_tunnels::Msg::Add)),
+            Category::Layouts => Some(Message::Workspaces(settings_workspaces::Msg::Add)),
             _ => None,
         };
         match add.map(|add| state.update(add, settings, &Keymap::default())) {

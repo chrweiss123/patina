@@ -157,10 +157,7 @@ fn text_ok(name: &str, max: usize) -> bool {
 pub fn host_entry_ok(entry: &str) -> bool {
     let host = ListHost::from_entry(entry);
     crate::hosts::validate_host(&host.host)
-        && host
-            .user
-            .as_deref()
-            .is_none_or(crate::hosts::validate_user)
+        && host.user.as_deref().is_none_or(crate::hosts::validate_user)
 }
 
 /// Why an entry of the hosts, host lists or snippets of a workspace is not usable.
@@ -516,7 +513,11 @@ fn finish(raw: &mut Option<Raw>, parsed: &mut Parsed, names: &mut HashSet<String
 }
 
 /// An array of entries, each checked by `ok`.
-fn items(value: Option<Value>, ok: impl Fn(&str) -> bool, fault: Fault) -> Result<Vec<String>, Fault> {
+fn items(
+    value: Option<Value>,
+    ok: impl Fn(&str) -> bool,
+    fault: Fault,
+) -> Result<Vec<String>, Fault> {
     let items = match value {
         None => return Ok(Vec::new()),
         Some(Value::Array(items)) => items,
@@ -688,11 +689,7 @@ pub fn save(
         |old| {
             let parsed = parse(old);
             parsed.lossy()
-                || config::has_own_comments(
-                    old,
-                    &serialize_capped(&parsed.workspaces).0,
-                    &HEADER,
-                )
+                || config::has_own_comments(old, &serialize_capped(&parsed.workspaces).0, &HEADER)
         },
         |file| std::io::Write::write_all(file, text.as_bytes()),
     )?;
@@ -793,7 +790,7 @@ colour = \"red\"
         assert_eq!(notices.len(), 3, "{notices:?}");
         // Counts and kinds only: no name, host or value.
         for text in notices.iter().chain(std::iter::once(&parsed.log_line())) {
-            for secret in ["LD_PRELOAD", "ProxyCommand", "Bad", "red", "x.so"] {
+            for secret in ["LD_PRELOAD", "ProxyCommand", "Bad", "colour", "x.so"] {
                 assert!(!text.contains(secret), "{text}");
             }
         }
@@ -809,7 +806,10 @@ colour = \"red\"
         assert_eq!(parsed.workspaces.list.len(), MAX_WORKSPACES);
         assert!(parsed.lossy());
         let many: Vec<String> = (0..=MAX_ITEMS).map(|i| format!("\"h{i}\"")).collect();
-        let text = format!("[[workspace]]\nname = \"W\"\nhosts = [{}]\n", many.join(", "));
+        let text = format!(
+            "[[workspace]]\nname = \"W\"\nhosts = [{}]\n",
+            many.join(", ")
+        );
         assert!(parse(&text).workspaces.list.is_empty());
         let env: Vec<String> = (0..=MAX_ENV_VARS).map(|i| format!("\"V{i}=x\"")).collect();
         let text = format!("[[workspace]]\nname = \"W\"\nenv = [{}]\n", env.join(", "));
@@ -837,10 +837,7 @@ colour = \"red\"
         let (text, omitted) = serialize_capped(&big);
         assert!(omitted > 0);
         assert!(text.len() as u64 <= MAX_FILE_BYTES);
-        assert_eq!(
-            parse(&text).workspaces.list.len(),
-            MAX_WORKSPACES - omitted
-        );
+        assert_eq!(parse(&text).workspaces.list.len(), MAX_WORKSPACES - omitted);
     }
 
     #[test]
@@ -862,7 +859,10 @@ colour = \"red\"
         let (pairs, problems) = profiles::env_from_text("A_1=x\n_B=\n9C=x\nPATINA_X=1\nNOEQ");
         assert_eq!(
             pairs,
-            [("A_1".to_owned(), "x".to_owned()), ("_B".into(), String::new())]
+            [
+                ("A_1".to_owned(), "x".to_owned()),
+                ("_B".into(), String::new())
+            ]
         );
         assert_eq!(problems.iter().map(|p| p.0).collect::<Vec<_>>(), [3, 4, 5]);
         // The file takes the same rules: a value with a control character is refused.
@@ -890,7 +890,10 @@ colour = \"red\"
         assert_eq!(workspaces.add(sample()), Some(0));
         assert_eq!(workspaces.add(sample()), Some(1));
         assert_eq!(workspaces.list[1].name, "Lab \"west\" ä 2");
-        assert_eq!(workspaces.rename(1, "lab \"WEST\" ä"), Err(NameProblem::Taken));
+        assert_eq!(
+            workspaces.rename(1, "lab \"WEST\" ä"),
+            Err(NameProblem::Taken)
+        );
         assert_eq!(workspaces.rename(1, " \u{7} "), Err(NameProblem::Empty));
         assert_eq!(workspaces.rename(1, "Other"), Ok(()));
         assert!(workspaces.get("other").is_some());
