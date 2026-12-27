@@ -169,13 +169,9 @@ fn read_secret(serial: u64, send: bool, store: &dyn PasswordStore, id: &str) -> 
 
 /// This machine's name.
 fn hostname() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: `gethostname` writes at most `buffer.len()` bytes into the buffer it is given.
-    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
-        return None;
-    }
-    let end = buffer.iter().position(|&b| b == 0)?;
-    std::str::from_utf8(&buffer[..end]).ok().map(str::to_owned)
+    Some(crate::snippet_scope::local_hostname())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }
 
 impl App {
@@ -207,25 +203,30 @@ impl App {
         }
     }
 
-    /// The password prompt the focused pane `id` waits at, and what it asks for; `None`
-    /// when it waits at none (or Patina cannot tell for whom).
+    /// The password prompt the focused pane `id` waits at and what it asks for; `None` when it
+    /// waits at none (or Patina cannot tell for whom), or when the PTY thread holds the
+    /// terminal (see [`App::password_look_busy`]).
     fn password_spot(&self, id: PaneId) -> Option<(Spot, Target)> {
+        self.password_look_busy(id).flatten()
+    }
+
+    /// [`App::password_spot`] that tells a busy terminal (`None`) from no prompt
+    /// (`Some(None)`). Never waits for the PTY thread: it runs after every wake-up.
+    fn password_look_busy(&self, id: PaneId) -> Option<Option<(Spot, Target)>> {
         let pane = self.focused();
-        if pane.id != id
-            || !pane.status.is_running()
-            || pane.tmux.is_some()
-            || pane
-                .session
-                .mode()
-                .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
-        {
-            return None;
+        if pane.id != id || !pane.status.is_running() || pane.tmux.is_some() {
+            return Some(None);
         }
-        let row = pane.session.cursor_row_text();
-        let prompt = password::parse(&row)?;
+        let look = pane.session.editor_look()?;
+        if look.full_screen {
+            return Some(None);
+        }
+        let Some(prompt) = password::parse(&look.cursor_row) else {
+            return Some(None);
+        };
         let line = {
             use alacritty_terminal::grid::Dimensions;
-            let term = pane.session.term.lock();
+            let term = pane.session.term.try_lock_unfair()?;
             let history = i64::try_from(term.history_size()).unwrap_or(i64::MAX);
             history + i64::from(term.grid().cursor.point.line.0)
         };
@@ -240,8 +241,11 @@ impl App {
             connection,
             hostname: hostname(),
         };
-        let target = password::target(&prompt, &facts)?;
-        Some((Spot { row, line }, target))
+        let spot = Spot {
+            row: look.cursor_row,
+            line,
+        };
+        Some(password::target(&prompt, &facts).map(|target| (spot, target)))
     }
 
     /// New output in pane `id`: an offer for a password prompt that came, gone with the prompt.
@@ -249,7 +253,10 @@ impl App {
         if self.focused().id != id {
             return Task::none();
         }
-        let spot = self.password_spot(id);
+        // The PTY thread holds the terminal: the next wake-up looks again.
+        let Some(spot) = self.password_look_busy(id) else {
+            return Task::none();
+        };
         let offer = self.passwords.offer.as_ref();
         match spot {
             Some((spot, _)) if offer.is_some_and(|o| o.pane == id && o.spot == spot) => {
