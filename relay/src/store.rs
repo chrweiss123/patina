@@ -11,7 +11,7 @@ use crate::codes::{self, Hash};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const STORE_FILE: &str = "store.json";
@@ -58,13 +58,25 @@ pub struct Store {
 struct Locked(#[allow(dead_code, reason = "held only for its lock")] File);
 
 impl Store {
-    /// The store in `dir`, which is created (0700) when missing.
+    /// The store in `dir`, which is created (0700) when missing. An existing folder is never
+    /// changed: it must belong to this user and have mode 0700, else it is refused.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("cannot create {}: {e}", dir.display()))
+            }
+            _ => {}
+        }
+        let meta = fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !meta.is_dir() {
+            return Err(format!("{} is not a folder", dir.display()));
+        }
         // A command run by another user (root, say) would leave files the relay cannot read.
-        let owner = std::os::unix::fs::MetadataExt::uid(
-            &fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
-        );
+        let owner = std::os::unix::fs::MetadataExt::uid(&meta);
         // SAFETY: geteuid has no preconditions and cannot fail.
         let me = unsafe { libc::geteuid() };
         if owner != me {
@@ -73,8 +85,14 @@ impl Store {
                 dir.display()
             ));
         }
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("cannot protect {}: {e}", dir.display()))?;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode != 0o700 {
+            return Err(format!(
+                "{} has mode {mode:o}, it must be 0700 (only this user): chmod 700 it, or name \
+                 a new folder",
+                dir.display()
+            ));
+        }
         Ok(Self {
             dir: dir.to_path_buf(),
         })
@@ -213,14 +231,28 @@ impl Store {
 mod tests {
     use super::*;
 
+    /// A fresh path for a state folder (not created: `Store::open` makes it).
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        std::env::temp_dir().join(format!(
             "patina-relay-store-{}-{}",
             std::process::id(),
             codes::hex(codes::random::<6>().as_ref())
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        ))
+    }
+
+    #[test]
+    fn a_new_folder_is_private_and_an_existing_one_is_never_changed() {
+        let dir = temp();
+        Store::open(&dir).unwrap();
+        let mode = |d: &Path| fs::metadata(d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        Store::open(&dir).unwrap();
+        // Readable by others: refused and left as it is (it may be a folder like /var/lib).
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = Store::open(&dir).err().unwrap();
+        assert!(err.contains("0700"), "{err}");
+        assert_eq!(mode(&dir), 0o755);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -55,8 +55,11 @@ the device proves it by signing the connection, the relay knows only a hash of t
 - `patina-relay keys` lists the keys; `patina-relay revoke <id>` removes a redeemed key and ends
   its connections within two seconds. Keys in the config are removed by editing the config.
 
-Run these commands as the relay's user (`runuser -u patina-relay -- …`, `podman exec …`); the
-relay refuses a state folder that belongs to someone else.
+Run these commands as the relay's user (`runuser -u patina-relay -- …`, `podman exec …`). The
+relay creates a missing state folder with mode 0700 and never changes an existing one: it refuses
+a folder that belongs to someone else or that others may read (mode other than 0700). systemd's
+`StateDirectoryMode=0700` and the container image already set it up that way; a folder made by
+hand needs `chmod 700`.
 
 ## Three ways to run it
 
