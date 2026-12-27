@@ -8,7 +8,8 @@
 //!
 //! - `GIT_TERMINAL_PROMPT=0`: git never asks on a terminal Patina does not show (it fails
 //!   instead, and the page says why);
-//! - ssh in batch mode (`ssh -o BatchMode=yes`) unless the user set `GIT_SSH_COMMAND` or
+//! - ssh in batch mode (`ssh -o BatchMode=yes`, or the `core.sshCommand` of the user's global
+//!   or system git config with `-o BatchMode=yes`) unless the user set `GIT_SSH_COMMAND` or
 //!   `GIT_SSH` themselves: no passphrase or host key question on a hidden terminal;
 //! - a fixed set of `-c` options of Patina's own: no hooks (`core.hooksPath=/dev/null`), no
 //!   fsmonitor, no `ext::` transport, objects checked on fetch; nothing from the repository's
@@ -189,7 +190,7 @@ impl Git {
         repo: Option<&Path>,
         args: &[OsString],
         input: Option<Vec<u8>>,
-        env: &[(&str, &Path)],
+        env: &[(&str, &std::ffi::OsStr)],
         timeout: Duration,
     ) -> Result<Vec<u8>, GitError> {
         let mut command = self.command(repo);
@@ -271,6 +272,31 @@ impl Git {
         Err(GitError::Failed(last_lines(&err)))
     }
 
+    /// The ssh command for a call that reaches the network when the user has no `GIT_SSH` or
+    /// `GIT_SSH_COMMAND` but a `core.sshCommand` in the global or system git config: that
+    /// command in batch mode (git runs it; Patina never does).
+    fn ssh_env(&self) -> SshEnv {
+        let user_set =
+            std::env::var_os("GIT_SSH_COMMAND").is_some() || std::env::var_os("GIT_SSH").is_some();
+        if user_set {
+            return SshEnv(None);
+        }
+        for scope in ["--global", "--system"] {
+            let args: Vec<OsString> = ["config", scope, "--get", "core.sshCommand"]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            let Ok(out) = self.run(None, &args, None, &[], LOCAL_TIMEOUT) else {
+                continue;
+            };
+            let value = String::from_utf8_lossy(&out).trim().to_owned();
+            if !value.is_empty() {
+                return SshEnv(Some(OsString::from(format!("{value} -o BatchMode=yes"))));
+            }
+        }
+        SshEnv(None)
+    }
+
     fn local(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         self.run(Some(repo), &args, None, &[], LOCAL_TIMEOUT)
@@ -311,7 +337,8 @@ impl Git {
         .map(OsString::from)
         .chain([OsString::from(refspec)])
         .collect();
-        match self.run(Some(repo), &args, None, &[], NET_TIMEOUT) {
+        let ssh = self.ssh_env();
+        match self.run(Some(repo), &args, None, &ssh.as_env(), NET_TIMEOUT) {
             Ok(_) => {}
             Err(GitError::Failed(lines)) if lines.contains("couldn't find remote ref") => {
                 return Ok(None);
@@ -436,7 +463,7 @@ impl Git {
         message: &str,
     ) -> Result<String, GitError> {
         let index = work.join("index");
-        let index_env = [("GIT_INDEX_FILE", index.as_path())];
+        let index_env = [("GIT_INDEX_FILE", index.as_os_str())];
         let os = |args: &[&str]| -> Vec<OsString> { args.iter().map(OsString::from).collect() };
         match parent {
             Some(parent) => {
@@ -534,10 +561,23 @@ impl Git {
         check_hex(&commit)?;
         let refspec = format!("{commit}:refs/heads/{branch}");
         let push: Vec<OsString> = os(&["push", "-q", "--no-verify", "origin", "--", &refspec]);
-        self.run(Some(repo), &push, None, &[], NET_TIMEOUT)?;
+        let ssh = self.ssh_env();
+        self.run(Some(repo), &push, None, &ssh.as_env(), NET_TIMEOUT)?;
         // The remote branch is where the push put it.
         self.local(repo, &["update-ref", "--", &remote_ref(branch), &commit])?;
         Ok(commit)
+    }
+}
+
+/// `GIT_SSH_COMMAND` for a network call (`None`: the default of [`Git::command`]).
+struct SshEnv(Option<OsString>);
+
+impl SshEnv {
+    fn as_env(&self) -> Vec<(&'static str, &std::ffi::OsStr)> {
+        self.0
+            .iter()
+            .map(|command| ("GIT_SSH_COMMAND", command.as_os_str()))
+            .collect()
     }
 }
 
@@ -719,5 +759,57 @@ pub(crate) mod tests {
             "fatal: one fatal: two"
         );
         assert!(GitError::Rejected.message().contains("fetch"));
+    }
+}
+
+#[cfg(test)]
+mod ssh_tests {
+    use super::tests::{no_git, remote};
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_users_core_ssh_command_is_used_in_batch_mode() {
+        if no_git() || std::env::var_os("GIT_SSH_COMMAND").is_some() {
+            return;
+        }
+        let dir = crate::test_dir::TempDir::new();
+        let log = dir.path().join("log");
+        // Two fake ssh programs that only write down how they were called: the user's own
+        // (in core.sshCommand) and a plain `ssh` first in PATH.
+        let fake = |name: &str, path: &Path| {
+            let script = format!(
+                "#!/bin/sh\necho \"{name} $*\" >> '{}'\nexit 1\n",
+                log.display()
+            );
+            std::fs::write(path, script).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        fake("plain", &bin.join("ssh"));
+        let mine = dir.path().join("my-ssh");
+        fake("mine", &mine);
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(
+            home.join(".gitconfig"),
+            format!("[core]\n\tsshCommand = {}\n", mine.display()),
+        )
+        .unwrap();
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let git = Git::with_env(&[
+            ("HOME", home.to_str().unwrap()),
+            ("XDG_CONFIG_HOME", home.to_str().unwrap()),
+            ("PATH", &path),
+        ]);
+        let _ = remote(dir.path());
+        let repo = dir.path().join("clone.git");
+        git.init(&repo, "ssh://git.example.invalid/team/library.git", "main")
+            .unwrap();
+        assert!(git.fetch(&repo, "main").is_err());
+        let called = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(called.starts_with("mine "), "{called}");
+        assert!(called.contains("BatchMode=yes"), "{called}");
     }
 }

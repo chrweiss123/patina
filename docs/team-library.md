@@ -12,7 +12,9 @@ own items without asking.
   - **ssh** (`git@host:team/library.git`, `ssh://…`): your key must be in the
     ssh agent (or have no passphrase) and the server's host key must be known
     (connect once with `ssh` or `git` in a terminal). Patina runs ssh in batch
-    mode: it never asks for a passphrase or a host key on a hidden terminal.
+    mode: it never asks for a passphrase or a host key on a hidden terminal. A
+    `core.sshCommand` in your global git config (for example `ssh -i ~/.ssh/team`)
+    is used, with `-o BatchMode=yes` added.
   - **https**: your git credential helper (`git config credential.helper`)
     answers. A URL with a user name or password (or a token in their place)
     in it is refused.
