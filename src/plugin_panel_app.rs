@@ -137,6 +137,10 @@ impl Open {
             }
             state.plugin_sort = table.sort;
             state.plugin_selected = table.selected.clone();
+            // Without its field a filter could be neither seen nor cleared.
+            if !table.search {
+                state.filter.clear();
+            }
             if state
                 .selected
                 .as_deref()

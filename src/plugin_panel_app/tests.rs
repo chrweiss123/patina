@@ -257,6 +257,18 @@ fn sorting_filtering_and_groups_stay_across_new_trees() {
     assert_eq!(state.filter, "db-0004");
     assert!(state.collapsed.contains("Minor"));
     assert_eq!(state.sort.map(|sort| sort.descending), Some(true));
+    // The same table without its filter field: no filter the user could no longer see or clear.
+    let mut quiet = tree(12);
+    quiet["panel"][1]["search"] = json!(false);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &quiet);
+    let state = &open(&app).tables["alarms"];
+    assert_eq!(state.filter, "");
+    assert_eq!(
+        state.lines.len(),
+        8,
+        "every row but those of the folded group"
+    );
 }
 
 #[test]
