@@ -69,9 +69,22 @@ fn message(msg: Msg) -> Message {
     Message::Plugin(super::Msg::File(msg))
 }
 
+/// Which installed version of a plugin asked: its version, install time and signing key.
+pub(crate) type Version = (String, u64, Option<String>);
+
+fn version_of(installed: &crate::plugin::install::Installed) -> Version {
+    (
+        installed.manifest.version.clone(),
+        installed.grants.installed,
+        installed.key.clone(),
+    )
+}
+
 /// The open dialog.
 pub(crate) struct Dialog {
     pub(crate) plugin: String,
+    /// The installed version that asked: only it gets the outcome.
+    version: Version,
     /// The plugin's title (shown as the dialog's origin).
     pub(crate) title: String,
     /// The pane that was active when the command started (for what the answer types).
@@ -89,13 +102,20 @@ pub(crate) struct Dialog {
 }
 
 impl Dialog {
-    pub(crate) fn new(plugin: &str, title: &str, pane: Option<PaneId>, request: Request) -> Self {
+    pub(crate) fn new(
+        plugin: &str,
+        version: Version,
+        title: &str,
+        pane: Option<PaneId>,
+        request: Request,
+    ) -> Self {
         let typed = match &request.ask {
             Ask::Save { name, .. } => format!("~/{name}"),
             Ask::Open { .. } => "~/".to_owned(),
         };
         Self {
             plugin: plugin.to_owned(),
+            version,
             title: title.to_owned(),
             pane,
             request: Arc::new(request),
@@ -184,10 +204,10 @@ impl App {
         pane: Option<PaneId>,
         request: Request,
     ) -> Task<Message> {
-        let Some(title) = self
+        let Some((title, version)) = self
             .plugins
             .find(name)
-            .map(|plugin| plugin.title().to_owned())
+            .map(|plugin| (plugin.title().to_owned(), version_of(&plugin.installed)))
         else {
             return Task::none();
         };
@@ -197,7 +217,7 @@ impl App {
             log::info!("plugins: {name} asked for a file while a file dialog was open");
             return Task::none();
         }
-        self.w.plugin_file = Some(Dialog::new(name, &title, pane, request));
+        self.w.plugin_file = Some(Dialog::new(name, version, &title, pane, request));
         Task::batch([
             iced::widget::operation::focus(iced::widget::Id::from(PATH_FIELD)),
             iced::widget::operation::move_cursor_to_end(iced::widget::Id::from(PATH_FIELD)),
@@ -308,6 +328,12 @@ impl App {
             self.w.plugin_file = None;
             return Task::none();
         }
+        if !self.plugin_file_same_version() {
+            return self.plugin_file_replaced();
+        }
+        let Some(dialog) = &mut self.w.plugin_file else {
+            return Task::none();
+        };
         let path = match file::chosen_path(&dialog.typed, crate::envpath::home().as_deref()) {
             Ok(path) => path,
             Err(error) => {
@@ -359,6 +385,12 @@ impl App {
             return Task::none();
         }
         dialog.working = false;
+        if result.is_ok() && !self.plugin_file_same_version() {
+            return self.plugin_file_replaced();
+        }
+        let Some(dialog) = &mut self.w.plugin_file else {
+            return Task::none();
+        };
         match result {
             Ok(outcome) => {
                 let (name, pane, request) =
@@ -384,6 +416,32 @@ impl App {
         }
     }
 
+    /// Whether the plugin of the open dialog is still the installed version that asked.
+    fn plugin_file_same_version(&self) -> bool {
+        self.w.plugin_file.as_ref().is_some_and(|dialog| {
+            self.plugins
+                .find(&dialog.plugin)
+                .is_some_and(|plugin| version_of(&plugin.installed) == dialog.version)
+        })
+    }
+
+    /// The plugin of the open dialog was replaced by another version: the dialog closes, nothing
+    /// is handed over, and the user hears so.
+    fn plugin_file_replaced(&mut self) -> Task<Message> {
+        let Some(dialog) = self.w.plugin_file.take() else {
+            return Task::none();
+        };
+        log::info!(
+            "plugins: {} was replaced while its file dialog was open; nothing was handed over",
+            dialog.plugin
+        );
+        self.add_notice(fill(
+            tr("Plugin “{plugin}” was replaced while its file dialog was open: nothing was handed over to it."),
+            &[("plugin", &dialog.title)],
+        ));
+        Task::none()
+    }
+
     /// Escape or "Cancel": the dialog closes and the plugin hears that nothing happened.
     fn plugin_file_cancel(&mut self) -> Task<Message> {
         // A write or read under way finishes first (it is short).
@@ -393,6 +451,16 @@ impl App {
             .as_ref()
             .is_none_or(|dialog| dialog.working)
         {
+            return Task::none();
+        }
+        if !self.plugin_file_same_version() {
+            // Nothing happened, and another version would not know what it is about.
+            if let Some(dialog) = self.w.plugin_file.take() {
+                log::info!(
+                    "plugins: {} was replaced while its file dialog was open; the cancel is not handed over",
+                    dialog.plugin
+                );
+            }
             return Task::none();
         }
         let Some(dialog) = self.w.plugin_file.take() else {
@@ -935,9 +1003,54 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_replaced_meanwhile_gets_nothing() {
+        let dir = TempDir::new();
+        let mut app = demo_app(FILES);
+        reply(
+            &mut app,
+            Kind::Command,
+            r#"{"file":{"save":{"name":"a.json","text":"x"}}}"#,
+        );
+        // Another version took its place before Save: nothing is written or handed over.
+        app.plugins.list[0].installed.manifest.version = "2.0.0".into();
+        send(
+            &mut app,
+            Msg::Path(dir.0.join("a.json").display().to_string()),
+        );
+        send(&mut app, Msg::Confirm);
+        assert!(app.w.plugin_file.is_none());
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+        assert!(files_log(&app).is_empty());
+        assert!(
+            app.notices.iter().any(|notice| notice.contains("demo")),
+            "{:?}",
+            app.notices
+        );
+        // Replaced while the file was read: the content goes nowhere.
+        app.notices.clear();
+        reply(&mut app, Kind::Command, r#"{"file":{"open":{}}}"#);
+        let generation = {
+            let dialog = app.w.plugin_file.as_mut().expect("a dialog");
+            dialog.working = true;
+            dialog.generation
+        };
+        app.plugins.list[0].installed.grants.installed += 1;
+        let outcome = Outcome::Opened {
+            name: "a.json".into(),
+            content: b"secret".to_vec(),
+        };
+        let _ = app.plugin_file_done(generation, &Ok(outcome));
+        assert!(app.w.plugin_file.is_none());
+        assert!(files_log(&app).is_empty());
+        assert!(!app.plugins.list[0].busy, "no file call");
+        assert!(!app.notices.is_empty());
+    }
+
+    #[test]
     fn picking_an_entry_fills_the_path() {
         let mut dialog = Dialog::new(
             "demo",
+            Version::default(),
             "Demo",
             None,
             Request {
