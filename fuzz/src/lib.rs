@@ -125,12 +125,12 @@ mod patina {
     pub mod search_index;
     pub mod selection_text;
     pub mod semsearch;
+    pub mod serial;
+    pub mod serial_port;
     pub mod session;
     pub mod session_state;
     pub mod settings_ai;
     pub mod settings_ai_levels;
-    pub mod serial;
-    pub mod serial_port;
     pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
