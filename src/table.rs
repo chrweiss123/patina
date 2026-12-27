@@ -236,7 +236,8 @@ fn from_json(json: Json) -> Option<Model> {
                 Json::Object(entries) => entries,
                 _ => Vec::new(),
             });
-            Some(object_table(Format::JsonArray, objects))
+            // Objects without keys give no columns: not a table.
+            Some(object_table(Format::JsonArray, objects)).filter(|model| !model.columns.is_empty())
         }
         Json::Array(ref items) if !items.is_empty() => Some(tree(&json)),
         Json::Object(ref entries) if !entries.is_empty() => Some(tree(&json)),
@@ -263,7 +264,8 @@ fn json_lines(text: &str) -> Option<Model> {
     }
     let mut model = object_table(Format::JsonLines, objects.into_iter());
     model.cut |= cut;
-    Some(model)
+    // Objects without keys give no columns: not a table.
+    Some(model).filter(|model| !model.columns.is_empty())
 }
 
 /// Objects as rows: the columns are their keys in the order they first appear.
@@ -797,6 +799,12 @@ mod tests {
                 vec!["db", "5432", "", "", "null"]
             ]
         );
+    }
+
+    #[test]
+    fn objects_without_keys_are_no_table() {
+        assert!(parse("{}\n{}\n\n").is_none());
+        assert!(parse("[{}, {}]").is_none());
     }
 
     #[test]
