@@ -272,6 +272,8 @@ impl Source {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub name: String,
+    /// The manifest's API (from 3 on, screen reading and publishing add up to "powerful").
+    pub api: u32,
     pub title: String,
     pub version: String,
     pub author: String,
@@ -351,7 +353,7 @@ pub enum TokenStatus {
 
 impl Row {
     fn powerful(&self) -> bool {
-        plugin::powerful(&allowed_rights(&self.granted))
+        plugin::powerful(self.api, &allowed_rights(&self.granted))
     }
 
     /// The token named by `setting` (`None`: the `[secret]` one).
@@ -381,6 +383,8 @@ impl Row {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewInfo {
     pub name: String,
+    /// The manifest's API.
+    pub api: u32,
     pub title: String,
     pub version: String,
     pub author: String,
@@ -1316,7 +1320,7 @@ fn read_rows<'a>(
 }
 
 /// Why the rights together make a plugin powerful.
-fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
+fn powerful_hints<'a>(api: u32, rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
     let rights = &allowed_rights(rights);
     let mut rows = Vec::new();
     if !rights.contains(&Right::ScreenRead) {
@@ -1331,6 +1335,12 @@ fn powerful_hints<'a>(rights: &BTreeSet<Right>) -> Vec<Element<'a, Message>> {
     if rights.contains(&Right::Network) {
         rows.push(error_hint(
             tr("With screen reading and network access on, this plugin can send what a pane shows to its servers.")
+                .to_owned(),
+        ));
+    }
+    if api >= 3 && rights.contains(&Right::ChannelPublish) {
+        rows.push(error_hint(
+            tr("With screen reading and publishing on, what this plugin reads from a pane can reach its channels through its store.")
                 .to_owned(),
         ));
     }
@@ -1526,7 +1536,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         .font(fonts::UI_SEMIBOLD)]
     .spacing(dim::space_m())
     .align_y(Alignment::Center);
-    if plugin::powerful(&granted) {
+    if plugin::powerful(review.api, &granted) {
         head = head.push(powerful_pill());
     }
     let mut rows: Vec<Element<'a, Message>> = vec![head.into()];
@@ -1613,7 +1623,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
         state.review_reads(),
         |channel, on| msg(Msg::ReviewRead(channel, on)),
     ));
-    rows.extend(powerful_hints(&granted));
+    rows.extend(powerful_hints(review.api, &granted));
     let (label, kind) = match (&review.trust, review.trust.is_danger()) {
         (Trust::Changed { .. }, _) => (tr("Install with new key"), ButtonKind::Danger),
         (_, true) => (tr("Install anyway"), ButtonKind::Danger),
@@ -1753,7 +1763,7 @@ fn rights_section(row: &Row) -> Element<'_, Message> {
         &row.approved_reads,
         move |channel, on| msg(Msg::Read(name.clone(), channel, on)),
     ));
-    rows.extend(powerful_hints(&row.granted));
+    rows.extend(powerful_hints(row.api, &row.granted));
     section(
         Some(tr("What it may do")),
         vec![column(rows).spacing(dim::space_m()).into()],
@@ -2033,6 +2043,7 @@ mod tests {
     fn review(trust: Trust) -> ReviewInfo {
         ReviewInfo {
             name: "demo".into(),
+            api: 2,
             title: "Demo".into(),
             version: "1.0.0".into(),
             author: "Jane".into(),
@@ -2062,6 +2073,7 @@ mod tests {
     fn row(name: &str) -> Row {
         Row {
             name: name.into(),
+            api: 2,
             title: name.to_uppercase(),
             version: "0.1.0".into(),
             author: "Jane".into(),
@@ -2162,7 +2174,7 @@ mod tests {
         let _ = state.update(Msg::ReviewRight(Right::ScreenRead, true));
         let effective = state.review_effective();
         assert!(effective.contains(&Right::Network));
-        assert!(plugin::powerful(&effective), "screen and network");
+        assert!(plugin::powerful(2, &effective), "screen and network");
         assert_eq!(
             state.update(Msg::ReviewInstall),
             Some(Request::Install {

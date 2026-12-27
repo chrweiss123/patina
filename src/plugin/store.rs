@@ -16,7 +16,8 @@
 //! per plugin (a policy may lower it), keys of at most [`MAX_KEY`] bytes. A store file that
 //! cannot be read is set aside (renamed, never deleted) and the plugin starts with an empty
 //! store; a file of a newer format is left alone and the store is unavailable. Removing the
-//! plugin removes its store; updates keep it; an export never contains it.
+//! plugin removes its store; updates keep it (not one from another publisher); an export never
+//! contains it.
 //!
 //! Plain Rust (the fuzz crate compiles it: `parse` and `serialize`).
 
@@ -48,6 +49,12 @@ pub const ENTRY_COST: usize = 32;
 const MAX_FILE: u64 = (MAX_TOTAL as u64) * 6 + (64 << 10);
 /// How long after the first change the file is written (the changes until then go with it).
 pub const DEBOUNCE: Duration = Duration::from_millis(500);
+/// How long after a failed write the file is written again (tests: at once after the pause).
+const RETRY: Duration = if cfg!(test) {
+    DEBOUNCE
+} else {
+    Duration::from_secs(10)
+};
 
 // What the host functions return for the plugin (the SDK has the same numbers). A get or a
 // list of the keys returns the place of its result (`ptr << 32 | len`, never negative), the
@@ -243,6 +250,8 @@ struct Inner {
     scheduled: bool,
     /// The plugin was told once in the log that its store is full.
     full_logged: bool,
+    /// The last write failed (said once in the log until a write works again).
+    write_failed: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -261,6 +270,7 @@ impl Store {
                 dirty: false,
                 scheduled: false,
                 full_logged: false,
+                write_failed: false,
             }),
             removed: Mutex::new(false),
         }
@@ -348,6 +358,11 @@ impl Store {
     /// Notes a change and schedules the write of the file (once until it is written).
     fn changed(self: &Arc<Self>, inner: &mut Inner) {
         inner.dirty = true;
+        self.schedule(inner, DEBOUNCE);
+    }
+
+    /// Writes the file after `delay` on a thread of its own, unless that is scheduled already.
+    fn schedule(self: &Arc<Self>, inner: &mut Inner, delay: Duration) {
         if inner.scheduled || self.path.is_none() {
             return;
         }
@@ -356,7 +371,7 @@ impl Store {
         let spawned = std::thread::Builder::new()
             .name("patina-plugin-store".into())
             .spawn(move || {
-                std::thread::sleep(DEBOUNCE);
+                std::thread::sleep(delay);
                 store.flush();
             });
         if spawned.is_err() {
@@ -366,14 +381,23 @@ impl Store {
     }
 
     /// Writes the file now if anything changed since it was last written (and the store is
-    /// not removed).
-    pub fn flush(&self) {
+    /// not removed); a write that fails is tried again after [`RETRY`].
+    pub fn flush(self: &Arc<Self>) {
+        if !self.write_out() {
+            let mut inner = lock(&self.inner);
+            self.schedule(&mut inner, RETRY);
+        }
+    }
+
+    /// [`Store::flush`] without trying again: false when the write failed (the store stays
+    /// changed).
+    fn write_out(&self) -> bool {
         let Some(path) = &self.path else {
-            return;
+            return true;
         };
         let removed = lock(&self.removed);
         if *removed {
-            return;
+            return true;
         }
         let bytes = {
             let mut inner = lock(&self.inner);
@@ -384,17 +408,27 @@ impl Store {
                     inner.dirty = false;
                     bytes
                 }
-                _ => return,
+                _ => return true,
             }
         };
-        if let Err(error) = write(path, &bytes) {
-            log::warn!(
-                target: "patina::plugins",
-                "plugins: the store of {} could not be written: {error}",
-                self.name
-            );
-            // Written again with the next change, or when Patina quits.
-            lock(&self.inner).dirty = true;
+        let result = write(path, &bytes);
+        let mut inner = lock(&self.inner);
+        match result {
+            Ok(()) => {
+                inner.write_failed = false;
+                true
+            }
+            Err(error) => {
+                if !std::mem::replace(&mut inner.write_failed, true) {
+                    log::warn!(
+                        target: "patina::plugins",
+                        "plugins: the store of {} could not be written: {error}; it is tried again",
+                        self.name
+                    );
+                }
+                inner.dirty = true;
+                false
+            }
         }
     }
 
@@ -446,6 +480,14 @@ impl Store {
                 Ok(Entries::default())
             }
         }
+    }
+}
+
+impl Drop for Store {
+    /// The last handle goes (the plugin was turned off or updated): what is not yet written is
+    /// (a scheduled write holds a handle, so this is only left after a thread could not start).
+    fn drop(&mut self) {
+        self.write_out();
     }
 }
 
@@ -509,7 +551,9 @@ impl Txn {
             .visible_len(key)?
             .map_or(0, |len| key.len() + len + ENTRY_COST);
         let new = cost(key, &value);
-        let after = used - old + new;
+        // Another call may have committed since `used` was counted (two runtimes during a
+        // reload): never below zero.
+        let after = used.saturating_sub(old) + new;
         if new > old && after > limit {
             self.store.note_full(used);
             return Err(StoreError::Full);
@@ -527,7 +571,7 @@ impl Txn {
             return Ok(false);
         };
         self.changes.insert(key.to_owned(), None);
-        self.used = Some(used - (key.len() + len + ENTRY_COST));
+        self.used = Some(used.saturating_sub(key.len() + len + ENTRY_COST));
         Ok(true)
     }
 
@@ -624,10 +668,17 @@ fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-/// Renames an unreadable store file to `store.json.corrupt-<seconds>` (a link is renamed, not
-/// followed); its new path.
+/// Renames an unreadable store file to `store.json.corrupt-<seconds>` (`-<seconds>-<n>` when
+/// that is taken: an earlier one is never replaced; a link is renamed, not followed); its new
+/// path.
 fn set_aside(path: &Path) -> Option<PathBuf> {
-    let aside = path.with_file_name(format!("{FILE}.corrupt-{}", crate::clock::now_secs()));
+    let base = format!("{FILE}.corrupt-{}", crate::clock::now_secs());
+    let aside = (0..1000)
+        .map(|n| match n {
+            0 => path.with_file_name(&base),
+            n => path.with_file_name(format!("{base}-{n}")),
+        })
+        .find(|aside| fs::symlink_metadata(aside).is_err())?;
     fs::rename(path, &aside).ok().map(|()| aside)
 }
 
@@ -830,6 +881,28 @@ mod tests {
         assert_eq!(entries.get("b"), Some("2"));
     }
 
+    /// A write that fails (the disk full, the folder blocked) is tried again later, not only
+    /// with the next change or when Patina quits.
+    #[test]
+    fn a_failed_write_is_tried_again() {
+        let data = TempDir::new();
+        let store = open(data.path(), "failing", MAX_TOTAL);
+        store.set(b"a", b"1".to_vec()).unwrap();
+        // A file where the folder `plugin-data` belongs (before the pause is over): the write
+        // fails.
+        fs::write(data.path().join(DIR), b"x").unwrap();
+        let path = dir(data.path(), "failing").join(FILE);
+        std::thread::sleep(DEBOUNCE * 2);
+        fs::remove_file(data.path().join(DIR)).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while fs::symlink_metadata(&path).is_err() {
+            assert!(std::time::Instant::now() < deadline, "never written");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let entries = parse(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.get("a"), Some("1"));
+    }
+
     #[test]
     fn a_write_leaves_no_partial_file() {
         let data = TempDir::new();
@@ -880,6 +953,24 @@ mod tests {
             parse(&fs::read(&path).unwrap()).unwrap().get("a"),
             Some("1")
         );
+    }
+
+    /// Two broken files within one second are both kept.
+    #[test]
+    fn a_file_set_aside_never_replaces_an_earlier_one() {
+        let data = TempDir::new();
+        let path = file(data.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut kept = Vec::new();
+        for text in ["first", "second", "third"] {
+            fs::write(&path, text).unwrap();
+            kept.push(set_aside(&path).unwrap());
+        }
+        let texts: Vec<String> = kept
+            .iter()
+            .map(|aside| fs::read_to_string(aside).unwrap())
+            .collect();
+        assert_eq!(texts, ["first", "second", "third"]);
     }
 
     #[test]
@@ -977,6 +1068,22 @@ mod tests {
         assert_eq!(none.set(b"a", Vec::new()), Err(StoreError::Unavailable));
         assert_eq!(none.clear(), Err(StoreError::Unavailable));
         assert_eq!(none.keys(b""), Err(StoreError::Unavailable));
+    }
+
+    /// Two calls at once (a call of the runtime before a reload still runs while the new one
+    /// starts the plugin): what one commits is not in what the other counted.
+    #[test]
+    fn a_call_that_counted_before_another_committed_never_counts_below_zero() {
+        let store = Store::memory("demo", MAX_TOTAL);
+        let mut late = Txn::new(store.clone());
+        late.set(b"y", b"1".to_vec()).unwrap();
+        let mut early = Txn::new(store.clone());
+        early.set(b"x", vec![b'x'; 1000]).unwrap();
+        early.commit();
+        assert_eq!(late.delete(b"x"), Ok(true));
+        late.set(b"x", vec![b'x'; 10]).unwrap();
+        late.commit();
+        assert_eq!(store.get(b"x").unwrap().as_deref(), Some("xxxxxxxxxx"));
     }
 
     /// A plugin built with the SDK reads its codes: they must be these (the SDK's limits are

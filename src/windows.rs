@@ -675,6 +675,8 @@ impl App {
             self.stop_all_tunnels();
             self.tmux_kill_all();
             self.view_env.pending.delete_all();
+            // What plugins stored and is not yet written (as `quit` does).
+            crate::plugin::store::flush_all();
             return iced::exit();
         };
         // Tunnels belong to the application: the consoles of its tabs hide, the tunnels run on.

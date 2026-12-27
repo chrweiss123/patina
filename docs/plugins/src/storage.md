@@ -4,7 +4,8 @@ A plugin of API 3 has a key-value store of its own: text values under text keys 
 between calls and across restarts of Patina. Use it for what the user set up (filters, a
 selection), for a cache of the last list, or for what the plugin has seen already. It needs no
 right and asks the user nothing: every plugin of API 3 has one, and only that plugin can reach
-it.
+it. What one call stores, a later call reads: screen text a command got may stay there, so a
+plugin with `screen.read` and `channel.publish` is marked powerful ([Rights](rights.md#powerful-plugins)).
 
 ## In Rust
 
@@ -67,7 +68,9 @@ section `[plugins]`).
 ## Where it is
 
 `~/.local/share/patina/plugin-data/<plugin>/store.json` (folder mode 700, file mode 600,
-written atomically). Updates of the plugin keep the store; removing the plugin removes it.
+written atomically). Updates of the plugin keep the store (except an update from another
+publisher, a changed key or an unsigned file where a signed one was: it starts empty);
+removing the plugin removes it.
 An export of Patina's settings (Settings → Transfer) does not contain stores: plugin data
 stays on the machine.
 

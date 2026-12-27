@@ -93,6 +93,8 @@ pub(crate) enum Kind {
     Timer,
     /// A sidebar's call (see `plugin_panel_app.rs`; its answers take their own way).
     Panel,
+    /// A host source's call (`plugin::source`; its answers take their own way).
+    Hosts,
 }
 
 impl Kind {
@@ -104,6 +106,7 @@ impl Kind {
             Kind::RuleEvent => Right::RuleEvents,
             Kind::Rules => Right::RuleSuggest,
             Kind::Panel => Right::Panel,
+            Kind::Hosts => Right::Hosts,
         }
     }
 
@@ -124,6 +127,7 @@ impl Kind {
                 panel: String::new(),
                 event: plugin::ui::Event::Open,
             },
+            Kind::Hosts => Call::Hosts,
         }
     }
 }
@@ -486,6 +490,8 @@ pub(crate) struct Plugins {
     secrets: Arc<OnceLock<Arc<dyn SecretStore>>>,
     /// What exchanges left for the user to hear of (plugin, note), until it is shown.
     notes: Arc<Mutex<Vec<(String, Note)>>>,
+    /// How the host sources' calls ended, until they are counted.
+    host_outcomes: plugin::source::Outcomes,
     /// The notes shown in this session: each once per plugin (again after its token changed).
     notes_shown: BTreeSet<(String, Note)>,
     /// Where the tokens stand, by keyring slot (for the page).
@@ -776,11 +782,45 @@ impl App {
     }
 
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
+        self.plugin_host_outcomes();
         let task = self.plugin_message_inner(message);
         self.plugin_show_notes();
         self.plugin_page_refresh();
         self.sync_plugin_items(Instant::now());
         Task::batch([task, self.plugin_token_check()])
+    }
+
+    /// Counts how the host sources' calls ended, as for every other call of a plugin: a good
+    /// answer starts the count of failures again, the plugin's own failures suspend it.
+    pub(crate) fn plugin_host_outcomes(&mut self) {
+        let outcomes = std::mem::take(
+            &mut *self
+                .plugins
+                .host_outcomes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        for (name, outcome) in outcomes {
+            match outcome {
+                None => {
+                    if let Some(plugin) = self
+                        .plugins
+                        .find_mut(&name)
+                        .filter(|plugin| plugin.state == State::Running)
+                    {
+                        plugin.failures.record(false);
+                    }
+                }
+                Some((message, failure)) => {
+                    let failure = failure
+                        && self
+                            .plugins
+                            .find(&name)
+                            .is_some_and(|plugin| plugin.state == State::Running);
+                    let _ = self.plugin_failed(&name, Kind::Hosts, None, &message, failure);
+                }
+            }
+        }
     }
 
     /// Tells the user what the exchanges noted (each note once per plugin and session).
@@ -1315,7 +1355,8 @@ impl App {
                         self.plugins.log.clone(),
                     )
                     .reading(self.plugins.board.clone(), plugin.readable())
-                    .with_settings(plugin.fields.json.clone()),
+                    .with_settings(plugin.fields.json.clone())
+                    .with_outcomes(self.plugins.host_outcomes.clone()),
                 ) as Box<dyn hosts::HostSource>
             })
             .collect()
@@ -1350,7 +1391,10 @@ impl App {
                         plugin_title: plugin.title().to_owned(),
                         id: command.id.clone(),
                         title: command.title_in(lang).to_owned(),
-                        powerful: palette_entries::Powerful::of(&plugin.installed.grants.rights),
+                        powerful: palette_entries::Powerful::of(
+                            plugin.installed.manifest.api,
+                            &plugin.installed.grants.rights,
+                        ),
                         panel: false,
                     })
             })
@@ -1440,7 +1484,7 @@ impl App {
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
             Kind::Timer => plugin.timer_busy = false,
-            Kind::Snippets | Kind::Rules | Kind::Panel => {}
+            Kind::Snippets | Kind::Rules | Kind::Panel | Kind::Hosts => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -2177,6 +2221,7 @@ impl App {
                 let manifest = &plugin.installed.manifest;
                 settings_plugins::Row {
                     name: plugin.name().to_owned(),
+                    api: manifest.api,
                     title: plugin::shown(plugin.title(), plugin::manifest::MAX_TITLE),
                     version: manifest.version.clone(),
                     author: plugin::shown(&manifest.author, plugin::manifest::MAX_AUTHOR),
@@ -2238,6 +2283,7 @@ impl App {
             let manifest = &review.manifest;
             settings_plugins::ReviewInfo {
                 name: manifest.name.clone(),
+                api: manifest.api,
                 title: plugin::shown(manifest.title_in(lang), plugin::manifest::MAX_TITLE),
                 version: manifest.version.clone(),
                 author: plugin::shown(&manifest.author, plugin::manifest::MAX_AUTHOR),
@@ -3209,6 +3255,22 @@ fn install_plugin(
                 ));
             }
         }
+        // Nor what the plugin stored (as with the settings values: another publisher's file).
+        if matches!(
+            review.trust,
+            plugin::trust::Trust::Changed { .. }
+                | plugin::trust::Trust::Unsigned { was_signed: true }
+        ) {
+            if let Err(error) = plugin::store::remove(dir, name) {
+                log::warn!(
+                    "plugins: {name} not installed: its stored data could not be removed: {error}"
+                );
+                return Err(fill(
+                    tr("Plugin “{plugin}”: {error}"),
+                    &[("plugin", name), ("error", &error.to_string())],
+                ));
+            }
+        }
         Ok(())
     };
     install::commit_with(
@@ -3402,11 +3464,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             ));
         }
     }
-    if plugin::powerful(&manifest.rights) {
+    if plugin::powerful(manifest.api, &manifest.rights) {
         let what = if manifest.requests(Right::PaneSend) {
             "sends text"
-        } else {
+        } else if manifest.requests(Right::Network) {
             "may send what it read to its servers"
+        } else {
+            "may publish what it read in its channels (through its store)"
         };
         lines.push(format!(
             "note: reads the screen and {what} (a powerful plugin)"
@@ -4003,6 +4067,48 @@ mod tests {
         assert_eq!(app.focused().line.line(), "");
     }
 
+    /// A host source's call counts like every other call: its failures suspend the plugin, a
+    /// good answer starts the count again.
+    #[test]
+    fn failed_hosts_calls_count_towards_suspending_the_plugin() {
+        struct Answers(Mutex<Vec<Result<Vec<u8>, CallError>>>);
+        impl Caller for Answers {
+            fn call(&self, _: &str, _: Vec<u8>, _: Duration) -> Result<Vec<u8>, CallError> {
+                self.0.lock().unwrap().remove(0)
+            }
+        }
+        let trap = || Err(CallError::Trap("unreachable".into()));
+        let good = || Ok(br#"{"hosts":[]}"#.to_vec());
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![fixtures::installed("demo", &["hosts"], &[])],
+            Arc::new(Answers(Mutex::new(vec![
+                trap(),
+                trap(),
+                good(),
+                trap(),
+                trap(),
+                Err(CallError::Busy),
+                trap(),
+            ]))),
+        );
+        let load = |app: &mut App| {
+            let sources = app.plugin_host_sources();
+            let _ = sources[0].load();
+            let _ = app.update(Message::Plugin(Msg::Tick));
+        };
+        for _ in 0..6 {
+            load(&mut app);
+        }
+        assert_eq!(
+            app.plugins.list[0].state,
+            State::Running,
+            "reset, and Busy is no fault"
+        );
+        load(&mut app);
+        assert_eq!(app.plugins.list[0].state, State::Suspended);
+    }
+
     #[test]
     fn repeated_failures_suspend_the_plugin() {
         let mut app = app_with(&["palette"]);
@@ -4520,7 +4626,10 @@ mod tests {
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
             assert_eq!(parsed.api, 3, "the examples show the current API");
-            assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
+            assert_eq!(
+                crate::plugin::powerful(parsed.api, &parsed.rights),
+                powerful
+            );
             assert!(parsed.rights.iter().all(|right| right.available()));
             let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
             let (ok, lines) = check_report(&file, &runtime);
@@ -6266,8 +6375,12 @@ mod tests {
                 Powerful::SendsAndNetwork,
             ),
         ] {
-            assert_eq!(Powerful::of(&rights(list)), powerful, "{list:?}");
+            assert_eq!(Powerful::of(2, &rights(list)), powerful, "{list:?}");
         }
+        // API 3: publishing what the store kept from the screen.
+        let publish = rights(&[Right::ScreenRead, Right::ChannelPublish]);
+        assert_eq!(Powerful::of(2, &publish), Powerful::No);
+        assert_eq!(Powerful::of(3, &publish), Powerful::Channels);
         // Screen reading and an approved server: the command names that, not typing.
         let manifest = NET.replace("\"status\"", "\"screen.read\"");
         let mut app = crate::test_env::app();
@@ -6652,6 +6765,47 @@ mod tests {
         }
     }
 
+    /// What a plugin stored is not handed to a file of another publisher either.
+    #[test]
+    fn a_file_of_another_publisher_does_not_get_the_store() {
+        use crate::plugin::store;
+        use crate::plugin::trust::Trust;
+        let dir = crate::test_dir::TempDir::new();
+        let file = store::dir(dir.path(), "net").join(store::FILE);
+        let none = std::collections::BTreeSet::new();
+        for (trust, kept) in [
+            (Trust::Known { key: "K1".into() }, true),
+            (Trust::Unsigned { was_signed: false }, true),
+            (
+                Trust::Changed {
+                    old: "K1".into(),
+                    new: "K2".into(),
+                },
+                false,
+            ),
+            (Trust::Unsigned { was_signed: true }, false),
+        ] {
+            let kv = store::open(dir.path(), "net", store::MAX_TOTAL);
+            kv.set(b"seen", b"secret".to_vec()).unwrap();
+            kv.flush();
+            drop(kv);
+            let review = crate::plugin::install::Review {
+                trust: trust.clone(),
+                ..crate::plugin::install::inspect_bytes(
+                    &fixtures::unsigned(NET, &fixtures::echo_wasm()),
+                    std::path::Path::new("/x/net.patina-plugin"),
+                    dir.path(),
+                )
+                .unwrap()
+            };
+            let rights = std::collections::BTreeSet::new();
+            let installed =
+                super::install_plugin(&review, &rights, &none, &none, dir.path(), None, None);
+            assert_eq!(installed, Ok("net".to_owned()), "{trust:?}");
+            assert_eq!(file.exists(), kept, "{trust:?}");
+        }
+    }
+
     #[test]
     fn the_values_of_the_settings_fields_go_into_every_call_and_are_saved_checked() {
         use crate::plugin::settings::Value;
@@ -6914,5 +7068,16 @@ mod store_tests {
         assert!(std::fs::symlink_metadata(store::dir(dir.path(), "net")).is_err());
         let again = store::open(dir.path(), "net", store::MAX_TOTAL);
         assert_eq!(again.get(b"filters"), Ok(None));
+    }
+
+    #[test]
+    fn closing_the_last_window_writes_what_plugins_stored() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        let kv = store::open(dir.path(), "closing", store::MAX_TOTAL);
+        kv.set(b"k", b"v".to_vec()).unwrap();
+        // The last window: Patina ends, before the delayed write of the store would come.
+        let _ = app.drop_acting_window();
+        assert!(store::dir(dir.path(), "closing").join(store::FILE).exists());
     }
 }

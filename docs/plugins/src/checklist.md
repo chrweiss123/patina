@@ -7,7 +7,8 @@ this list before every release.
 
 - [ ] Ask only for the rights the plugin needs today. Every right is a switch the user has to
       understand.
-- [ ] Avoid **powerful** combinations (`screen.read` with `pane.send` or `network`) unless the
+- [ ] Avoid **powerful** combinations (`screen.read` with `pane.send` or `network`, with API 3
+      also with `channel.publish`) unless the
       plugin is pointless without them. Say in the description why you need them.
 - [ ] The plugin still answers sensibly when a right is switched off (a hint instead of a
       failure).

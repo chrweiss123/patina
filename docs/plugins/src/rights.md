@@ -164,8 +164,10 @@ screen text is involved).
 
 ## Powerful plugins
 
-A plugin with `screen.read` and `pane.send` (it can read a terminal and type into one), or with
-`screen.read` and `network` (it can send what it read to its servers), is marked **powerful**
+A plugin with `screen.read` and `pane.send` (it can read a terminal and type into one), with
+`screen.read` and `network` (it can send what it read to its servers), or with API 3 with
+`screen.read` and `channel.publish` (what a command read can stay in its
+[store](storage.md) until a background call publishes it), is marked **powerful**
 everywhere: in the review, on its tile and in its palette commands. Ask for this combination
 only if your plugin cannot work without it; many users will not grant it.
 

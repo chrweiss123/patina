@@ -318,11 +318,13 @@ pub enum Powerful {
     Network,
     /// Both.
     SendsAndNetwork,
+    /// API 3: it may read the screen and publish in its channels (through its store).
+    Channels,
 }
 
 impl Powerful {
-    /// From the rights the plugin was granted.
-    pub fn of(rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
+    /// From the rights the plugin of manifest API `api` was granted.
+    pub fn of(api: u32, rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
         use crate::plugin::Right;
         if !rights.contains(&Right::ScreenRead) {
             return Powerful::No;
@@ -334,6 +336,9 @@ impl Powerful {
             (true, true) => Powerful::SendsAndNetwork,
             (true, false) => Powerful::Sends,
             (false, true) => Powerful::Network,
+            (false, false) if api >= 3 && rights.contains(&Right::ChannelPublish) => {
+                Powerful::Channels
+            }
             (false, false) => Powerful::No,
         }
     }
@@ -1254,6 +1259,9 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                 Powerful::SendsAndNetwork => tr(
                     "Plugin: {plugin} · reads the screen, sends text and can send it to its servers",
                 ),
+                Powerful::Channels => {
+                    tr("Plugin: {plugin} · reads the screen and can publish it in its channels")
+                }
             },
             &[("plugin", &plugin)],
         );

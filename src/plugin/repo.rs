@@ -569,7 +569,7 @@ impl IndexEntry {
     }
 
     pub fn powerful(&self) -> bool {
-        super::powerful(&self.rights)
+        super::powerful(self.api, &self.rights)
     }
 }
 

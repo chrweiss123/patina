@@ -40,7 +40,8 @@ pub fn zone(unix: u64) -> Zone {
 
 /// The IANA name from the value of `TZ` (`Europe/Berlin`, `:Europe/Berlin` or a path into a
 /// `zoneinfo` folder) or, without `TZ`, from the target of `/etc/localtime`. `None` for a POSIX
-/// rule such as `CET-1CEST` or anything else that is no zone name.
+/// rule such as `CET-1CEST` or anything else that is no zone name. A `posix/` or `right/` in front
+/// is left out.
 pub fn name_of(tz: Option<&str>, localtime: Option<&str>) -> Option<String> {
     let from_path = |path: &str| {
         path.rsplit_once("zoneinfo/")
@@ -51,6 +52,11 @@ pub fn name_of(tz: Option<&str>, localtime: Option<&str>) -> Option<String> {
         Some(tz) if tz.starts_with('/') => from_path(tz)?,
         Some(tz) => tz.to_owned(),
     };
+    // `posix/` and `right/` (leap seconds) are variants of the zoneinfo folder, not zone names.
+    let name = ["posix/", "right/"]
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .map_or(name.clone(), str::to_owned);
     let valid = !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('/')
@@ -86,6 +92,16 @@ mod tests {
         );
         assert_eq!(name_of(Some("Etc/GMT+1"), None), some("Etc/GMT+1"));
         assert_eq!(name_of(Some("UTC"), None), some("UTC"));
+        // The variants of the zoneinfo folder (POSIX time, leap seconds) name the same zones.
+        assert_eq!(
+            name_of(None, Some("/usr/share/zoneinfo/posix/Europe/Berlin")),
+            some("Europe/Berlin")
+        );
+        assert_eq!(
+            name_of(Some("right/America/New_York"), None),
+            some("America/New_York")
+        );
+        assert_eq!(name_of(Some(":posix/UTC"), None), some("UTC"));
         for none in [
             name_of(Some("CET-1CEST"), None),
             name_of(Some("EST5EDT"), None),
