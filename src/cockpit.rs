@@ -9,7 +9,8 @@
 //! most [`MAX_TAG_CHARS`] letters, digits, `-`, `_` or `.`); a file with lines Patina cannot
 //! read is never rewritten, so nothing written by hand gets lost.
 //!
-//! The check opens a TCP connection to the host's ssh port and closes it at once (Patina has
+//! The check opens a TCP connection to the host's ssh port (a telnet host's telnet port; serial
+//! consoles and mosh hosts are not checked) and closes it at once (Patina has
 //! no ICMP ping: that needs privileges). The address and port are the ones ssh itself would
 //! use, read from the ssh configuration by Patina (`hosts::ssh_resolve`). `ssh -G` would print
 //! them too, but it evaluates `Match exec` and runs its commands: it runs only on an explicit
@@ -237,10 +238,23 @@ pub fn parse_ssh_g(output: &str) -> Option<Target> {
 }
 
 /// Why `host` cannot be checked at all: Teleport hosts are reached through the Teleport proxy
-/// only, and an invalid name is never passed on.
+/// only, serial consoles and mosh hosts not over TCP from here, and an invalid name is never
+/// passed on.
 fn not_checkable(host: &Host) -> Option<String> {
-    if host.connect == Connect::Tsh {
-        return Some(tr("Teleport hosts are reached through the proxy only.").to_owned());
+    match host.connect {
+        Connect::Tsh => {
+            return Some(tr("Teleport hosts are reached through the proxy only.").to_owned())
+        }
+        // Not reached over TCP from here: a device, or mosh's UDP after an ssh login.
+        Connect::Serial => {
+            return Some(tr("A serial console is not reached over the network.").to_owned())
+        }
+        Connect::Mosh => {
+            return Some(
+                tr("mosh hosts are not checked: mosh talks UDP after its ssh login.").to_owned(),
+            )
+        }
+        Connect::Ssh | Connect::Telnet(_) => {}
     }
     (!hosts::validate_host(&host.name)).then(|| tr("Not a valid host name.").to_owned())
 }
@@ -250,6 +264,14 @@ fn not_checkable(host: &Host) -> Option<String> {
 pub fn target(host: &Host, ssh: Option<&Path>) -> Result<Target, String> {
     if let Some(reason) = not_checkable(host) {
         return Err(reason);
+    }
+    // Telnet: the host name on its telnet port (ssh's configuration does not apply).
+    if let Connect::Telnet(port) = host.connect {
+        return Ok(Target {
+            host: host.name.clone(),
+            port,
+            proxied: false,
+        });
     }
     let plain = Target {
         host: host.name.clone(),
@@ -353,6 +375,14 @@ pub fn config_target(
 ) -> Result<Target, Check> {
     if let Some(reason) = not_checkable(host) {
         return Err(Check::NotPossible(reason));
+    }
+    // Telnet: the host name on its telnet port (ssh's configuration does not apply).
+    if let Connect::Telnet(port) = host.connect {
+        return Ok(Target {
+            host: host.name.clone(),
+            port,
+            proxied: false,
+        });
     }
     let Some((roots, homes)) = files else {
         return Ok(Target {

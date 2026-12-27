@@ -150,6 +150,11 @@ pub struct Picker {
     viewport: (f32, f32),
     /// The user's host notes, shown in the rows (not searched).
     notes: Arc<hosts::lists::Notes>,
+    /// Whether a connection type's program is installed (see `conntype::available`); tests
+    /// set their own.
+    available: fn(Connect) -> bool,
+    /// Why the typed `mosh://` or `telnet://` host is not offered: its program is missing.
+    missing: Option<String>,
 }
 
 /// Ids for the background loads.
@@ -178,6 +183,8 @@ impl Picker {
             last_click: None,
             viewport: (0.0, 10.0 * row_height()),
             notes: Arc::default(),
+            available: crate::conntype::available,
+            missing: None,
         };
         picker.refilter();
         picker
@@ -254,7 +261,16 @@ impl Picker {
 
     fn refilter(&mut self) {
         let all: &[Host] = self.hosts.as_deref().unwrap_or(&[]);
-        let typed = typed_host(&self.query, all);
+        let mut typed = typed_host(&self.query, all);
+        // mosh or telnet that is not installed is not offered: the hint says why.
+        self.missing = None;
+        if let Some(host) = typed
+            .as_ref()
+            .filter(|host| !(self.available)(host.connect))
+        {
+            self.missing = crate::conntype::require_with(host.connect, false).err();
+            typed = None;
+        }
         self.typed_row = typed.is_some();
         let matches = hosts::search(&self.query, all);
         self.rows = typed
@@ -385,8 +401,13 @@ pub fn group_name(hosts: &[Host]) -> String {
 
 /// The row offered for what was typed: `host` or `user@host` with a valid
 /// host (and user) name that no source knows (with that user). `None` otherwise.
+///
+/// Another connection type is typed in front: `mosh://[user@]host`, `telnet://[user@]host`
+/// with an optional `:port` (`telnet://[::1]:2323` for IPv6), `ssh://[user@]host`. Such a row
+/// is offered even for a known host (the type is what was asked for).
 pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
     let query = query.trim();
+    let (query, connect) = typed_connection(query)?;
     let (user, name) = match query.rsplit_once('@') {
         Some((user, name)) => (Some(user), name),
         None => (None, query),
@@ -397,7 +418,7 @@ pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
     let exists = known.iter().any(|host| {
         host.name.eq_ignore_ascii_case(name) && (user.is_none() || host.user.as_deref() == user)
     });
-    if exists {
+    if exists && connect.is_none() {
         return None;
     }
     Some(Host {
@@ -407,8 +428,35 @@ pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
             id: SOURCE_TYPED.to_owned(),
             label: tr("typed").to_owned(),
         },
-        connect: Connect::Ssh,
+        connect: connect.unwrap_or_default(),
     })
+}
+
+/// The typed text without its `scheme://` and the connection the scheme stands for (`None`:
+/// no scheme). A telnet port is cut off the end (`host:port`, `[v6]:port`). `None` for an
+/// unknown scheme or an invalid port.
+fn typed_connection(query: &str) -> Option<(&str, Option<Connect>)> {
+    let Some((scheme, rest)) = query.split_once("://") else {
+        return Some((query, None));
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "ssh" => Some((rest, Some(Connect::Ssh))),
+        "mosh" => Some((rest, Some(Connect::Mosh))),
+        "telnet" => {
+            // A port follows the last `:` after a `]`, or the only `:` of a name.
+            let split = match rest.rfind(']') {
+                Some(close) => rest[close..].find(':').map(|at| close + at),
+                None if rest.matches(':').count() == 1 => rest.find(':'),
+                None => None,
+            };
+            let Some(at) = split else {
+                return Some((rest, Some(Connect::Telnet(hosts::TELNET_PORT))));
+            };
+            let port = Connect::from_id(&format!("telnet:{}", &rest[at + 1..]))?;
+            Some((&rest[..at], Some(port)))
+        }
+        _ => None,
+    }
 }
 
 /// Loads the hosts of the enabled built-in sources. Blocks (files, `tsh` with
@@ -427,7 +475,8 @@ pub fn load(
         hosts::SOURCE_TELEPORT => teleport,
         _ => false,
     });
-    // Sources of plugins come after the built-in ones.
+    // The serial consoles (`serial.toml`), then the sources of plugins.
+    registry.register(Box::new(crate::serial::Source::new()));
     for source in extra {
         registry.register(source);
     }
@@ -557,7 +606,14 @@ impl Picker {
         let selected = self.is_selected(host);
         let typed = self.has_typed_row() && index == 0;
         let t = theme::tokens();
-        let name: Element<'_, Msg> = if typed {
+        let name: Element<'_, Msg> = if typed && host.connect != Connect::Ssh {
+            text(fill(
+                tr("Connect to {host} with {kind}"),
+                &[("host", &host.target()), ("kind", host.connect.kind())],
+            ))
+            .size(dim::font_ui())
+            .into()
+        } else if typed {
             text(fill(tr("Connect to {host}"), &[("host", &host.target())]))
                 .size(dim::font_ui())
                 .into()
@@ -596,9 +652,17 @@ impl Picker {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
         };
-        line = line
-            .push(iced::widget::space::horizontal())
-            .push(overlay::tag(source, source_kind(&host.source)));
+        line = line.push(iced::widget::space::horizontal());
+        // How the host is reached, when it is not ssh (a serial profile's source says it).
+        if !matches!(host.connect, Connect::Ssh | Connect::Serial) {
+            let kind = if host.connect.unencrypted() {
+                PillKind::Live
+            } else {
+                PillKind::Neutral
+            };
+            line = line.push(overlay::tag(host.connect.kind().to_owned(), kind));
+        }
+        line = line.push(overlay::tag(source, source_kind(&host.source)));
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
@@ -661,6 +725,9 @@ impl Picker {
         }
         for error in &self.errors {
             status.push(overlay::hint(error.clone()));
+        }
+        if let Some(missing) = &self.missing {
+            status.push(overlay::hint(missing.clone()));
         }
         if !self.user_ok() {
             status.push(overlay::hint_colored(tr("Invalid user name"), t.live_text));
@@ -984,6 +1051,52 @@ mod tests {
         ] {
             assert!(typed_host(bad, &[]).is_none(), "{bad:?}");
         }
+        // Other connection types are typed in front, also for known hosts.
+        picker.available = |_| true;
+        for (query, name, user, connect) in [
+            ("mosh://root@web01", "web01", Some("root"), Connect::Mosh),
+            ("telnet://sw01", "sw01", None, Connect::Telnet(23)),
+            (
+                "TELNET://admin@sw01:2001",
+                "sw01",
+                Some("admin"),
+                Connect::Telnet(2001),
+            ),
+            ("telnet://[::1]:2323", "[::1]", None, Connect::Telnet(2323)),
+            ("telnet://fe80::1", "fe80::1", None, Connect::Telnet(23)),
+            ("ssh://web01", "web01", None, Connect::Ssh),
+        ] {
+            picker.set_query(query.into());
+            assert!(picker.has_typed_row(), "{query}");
+            let row = &picker.rows()[0];
+            assert_eq!(
+                (row.name.as_str(), row.user.as_deref(), row.connect),
+                (name, user, connect),
+                "{query}"
+            );
+        }
+        for bad in [
+            "rsh://web01",
+            "telnet://sw01:0",
+            "telnet://sw01:99999",
+            "telnet://sw01:",
+            "telnet://-x",
+            "mosh://-oProxyCommand=x",
+            "mosh://a b",
+            "telnet://[::1]:x",
+        ] {
+            assert!(typed_host(bad, &[]).is_none(), "{bad:?}");
+        }
+        // mosh without its program: no row, and the hint says why.
+        picker.available = |connect| connect != Connect::Mosh;
+        picker.set_query("mosh://web01".into());
+        assert!(!picker.has_typed_row());
+        assert!(picker
+            .missing
+            .as_deref()
+            .is_some_and(|text| text.contains("mosh")));
+        picker.set_query("telnet://web01".into());
+        assert!(picker.has_typed_row() && picker.missing.is_none());
         // While loading, a typed host can be opened right away.
         let mut loading = Picker::new();
         loading.set_query("new-host".into());

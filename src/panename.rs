@@ -80,6 +80,9 @@ pub struct Strip<'a, M> {
     /// Started with a shared ssh connection and running: the "shared connection" pill (see
     /// `sshmux.rs`). It never adds a header row of its own: host panes have one anyway.
     pub shared: bool,
+    /// Connected (or about to connect) over telnet: the "Telnet – unencrypted" pill. Like
+    /// `shared`, it never adds a header row of its own: host panes have one anyway.
+    pub unencrypted: bool,
     /// The Git info of the pane's folder (see `git_app.rs`), shown after the `user@host`.
     pub git: Option<Element<'a, M>>,
 }
@@ -108,6 +111,7 @@ pub fn strip<'a, M: Clone + 'a>(
         copy_host,
         note,
         shared,
+        unencrypted,
         git,
     } = strip;
     let with_pills = live
@@ -115,7 +119,8 @@ pub fn strip<'a, M: Clone + 'a>(
         || recording.is_some()
         || maximised.is_some()
         || user_host.is_some()
-        || shared;
+        || shared
+        || unencrypted;
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
         Some(state) => Some(
@@ -172,6 +177,13 @@ pub fn strip<'a, M: Clone + 'a>(
         items.push(crate::tip::tip(
             crate::overlay::pill(tr("shared connection"), theme::PillKind::Neutral),
             tr("Further panes to this host use this ssh connection without logging in again. “Disconnect shared connection” ends it for all of them."),
+            crate::tip::Position::Bottom,
+        ));
+    }
+    if unencrypted {
+        items.push(crate::tip::tip(
+            crate::overlay::pill(tr("Telnet – unencrypted"), theme::PillKind::Live),
+            tr("Telnet sends everything in the clear, passwords included: anyone on the network path can read and change it. Use it only where nothing better is available."),
             crate::tip::Position::Bottom,
         ));
     }
@@ -286,6 +298,7 @@ mod tests {
                         copy_host,
                         note: Some("rack 4"),
                         shared: live,
+                        unencrypted: renaming,
                         git: live
                             .then(|| crate::git_app::header(&crate::git_info::GitInfo::default())),
                     },

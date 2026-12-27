@@ -35,6 +35,8 @@ for writing plugins.
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
+- [Connection types](connection-types.md): mosh and telnet (with its warning), per host or typed in the picker
+- [Serial consoles](serial-console.md): USB serial adapters and serial ports in a pane, without extra programs
 - [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
 - [Drag and drop](drag-and-drop.md): a dropped file types its path into a local pane or uploads to an ssh host
 

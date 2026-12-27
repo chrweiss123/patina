@@ -28,12 +28,13 @@ changes anything on remote hosts.
 | File | Folder | What it holds | Format version | Stable | Exported | Since |
 |---|---|---|---|---|---|---|
 | `config.toml` | config | settings, shortcuts, profiles | `version = 1` | yes | yes | 0.4.0 |
-| `hosts.toml` | config | host lists and host notes | `version = 1` | yes | yes | 0.5.0 |
+| `hosts.toml` | config | host lists, host notes and connection types | `version = 1` | yes | yes | 0.5.0 |
 | `snippets.toml` | config | snippets | `version = 1` | yes | yes | 0.6.0 |
 | `layouts.toml` | config | saved layouts | `version = 1` | yes | yes | 0.7.0 |
 | `rules.toml` | config | rules | `version = 1` | yes | yes | 0.11.0 |
 | `tunnels.toml` | config | SSH tunnels | `version = 1` | yes | yes | 0.12.0 |
 | `workspaces.toml` | config | workspaces (layout, hosts, snippets, environment) | `version = 1` | yes | yes | 2.0.0 |
+| `serial.toml` | config | serial consoles (device, speed, framing) | `version = 1` | yes | no | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
 | `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |

@@ -48,6 +48,20 @@ impl Launch {
     pub fn title(&self) -> String {
         self.host().target()
     }
+
+    /// The target as the connection bar shows it: with the warning for telnet, so the user sees
+    /// it before pressing Connect (a telnet pane never connects by itself, see
+    /// `App::spawn_member`).
+    pub fn bar_title(&self) -> String {
+        if self.connect.unencrypted() {
+            fill(
+                tr("{host} – Telnet, unencrypted"),
+                &[("host", &self.title())],
+            )
+        } else {
+            self.title()
+        }
+    }
 }
 
 /// State of a pane's connection.

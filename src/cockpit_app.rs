@@ -508,6 +508,12 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
         Some(Check::NeedsSshG(_)) => (tr("not checked · needs ssh -G").to_owned(), t.text_tertiary),
     };
     let mut detail = item.sources.clone();
+    // How the host is reached, when it is not ssh.
+    match host.connect {
+        hosts::Connect::Ssh => {}
+        hosts::Connect::Telnet(_) => detail = format!("{detail} · {}", tr("telnet, unencrypted")),
+        other => detail = format!("{detail} · {}", other.kind()),
+    }
     if !tags.is_empty() {
         let marked: Vec<String> = tags.iter().map(|tag| format!("#{tag}")).collect();
         detail = format!("{detail} · {}", marked.join(" "));

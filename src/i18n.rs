@@ -22,6 +22,7 @@ mod de_cockpit;
 mod de_comfort;
 mod de_compat;
 mod de_config;
+mod de_conn;
 mod de_connection;
 mod de_core;
 mod de_crash;
@@ -87,7 +88,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 76] = [
+const TABLES: [&[(&str, &str)]; 77] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -164,6 +165,7 @@ const TABLES: [&[(&str, &str)]; 76] = [
     de_git::ENTRIES,
     de_dnd::ENTRIES,
     de_password::ENTRIES,
+    de_conn::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,6 +666,11 @@ pub(crate) mod tests {
             include_str!("dnd.rs"),
             include_str!("dnd_app.rs"),
             include_str!("password_app.rs"),
+            include_str!("conntype.rs"),
+            include_str!("serial.rs"),
+            include_str!("serial_port.rs"),
+            include_str!("serial_app.rs"),
+            include_str!("settings_conn.rs"),
         ] {
             assert_translated(source);
         }

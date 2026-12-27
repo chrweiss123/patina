@@ -1139,6 +1139,7 @@ mod tests {
         let dir = TempDir::new();
         let hosts = dir.0.join("hosts.toml");
         let file = HostsFile {
+            connections: Vec::new(),
             lists: vec![
                 // The user mode and hosts with their own user travel with the list.
                 HostList {
