@@ -545,15 +545,20 @@ fn initial(
                 } else {
                     (true, false, Some(entry))
                 };
+                // What an entry leaves out has the item field's own value (as a new entry).
                 let values = if *single {
-                    vec![initial(&item[0].kind, inner, path, budget)?]
+                    vec![match inner {
+                        None => item[0].initial.clone(),
+                        inner => initial(&item[0].kind, inner, path, budget)?,
+                    }]
                 } else {
                     let object = inner.and_then(Json::as_object);
                     let mut values = Vec::with_capacity(item.len());
                     for field in item {
-                        let inner = object.and_then(|object| object.get(&field.id));
-                        let sub = join(path, &field.id);
-                        values.push(initial(&field.kind, inner, &sub, budget)?);
+                        values.push(match object.and_then(|object| object.get(&field.id)) {
+                            None => field.initial.clone(),
+                            inner => initial(&field.kind, inner, &join(path, &field.id), budget)?,
+                        });
                     }
                     values
                 };
@@ -1061,6 +1066,7 @@ mod tests {
                     {"id": "field", "type": "select", "options": ["source", "text"]}
                  ],
                  "value": [{"enabled": false, "invert": true, "value": {"pattern": "a", "field": "text"}}]},
+                {"id": "pairs", "type": "list", "fields": [{"id": "k", "type": "text", "value": "key"}], "value": [{}]},
                 {"id": "tags", "type": "list", "item": {"type": "text"}, "value": ["x", "y", "z"]}
             ]
         })
@@ -1102,7 +1108,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            kinds[9],
+            kinds[10],
             Kind::List {
                 single: true,
                 toggle: false,
@@ -1116,6 +1122,7 @@ mod tests {
                 "name": "", "limit": 1, "sound": true, "level": "low", "from": "",
                 "at": "08:30", "since": "",
                 "rules": [{"enabled": false, "invert": true, "value": {"pattern": "a", "field": "text"}}],
+                "pairs": [{"k": "key"}],
                 "tags": ["x", "y", "z"]
             })
         );
@@ -1224,7 +1231,7 @@ mod tests {
         state.update(&first, FormMsg::Edit(vec![1], "mine".into()));
         state.update(&first, FormMsg::Select(vec![4], 1));
         state.update(&first, FormMsg::Edit(vec![8, 0, 0], "typed".into()));
-        state.update(&first, FormMsg::Add(vec![9]));
+        state.update(&first, FormMsg::Add(vec![10]));
         // The plugin sends the tree again: a new field in front, the options reordered, the
         // switch with another value, the tags field now a switch.
         tree["fields"]
@@ -1233,7 +1240,7 @@ mod tests {
             .insert(0, json!({"id": "new", "type": "text", "value": "n"}));
         tree["fields"][5]["options"] = json!([{"value": "high"}, "low", "mid"]);
         tree["fields"][4]["value"] = json!(false);
-        tree["fields"][10] = json!({"id": "tags", "type": "switch"});
+        tree["fields"][11] = json!({"id": "tags", "type": "switch"});
         let second = parse(&tree).unwrap();
         state.refresh(&second);
         let values = state.values_json(&second);
@@ -1445,7 +1452,7 @@ mod tests {
                             vec![8],
                             vec![8, 0],
                             vec![8, 0, 1],
-                            vec![9, 2, 0],
+                            vec![10, 2, 0],
                         ] {
                             for message in [
                                 FormMsg::Edit(path.clone(), "1".into()),

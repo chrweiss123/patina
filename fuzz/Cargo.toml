@@ -265,6 +265,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_form"
+path = "fuzz_targets/plugin_form.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin_output"
 path = "fuzz_targets/plugin_output.rs"
 test = false
