@@ -28,8 +28,9 @@ where
     kept
 }
 
-/// The clipboard text: one name per line, no line break after the last one (pasted into a
-/// shell, it runs nothing by itself).
+/// The clipboard text: one name per line, no line break after the last one (a single name
+/// pasted into a shell runs nothing by itself; the line breaks between several act as Enter
+/// where the shell takes no bracketed paste, see `docs/broadcast.md`).
 pub fn clipboard_text(names: &[String]) -> String {
     names.join("\n")
 }
