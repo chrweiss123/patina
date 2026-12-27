@@ -7,6 +7,9 @@ use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+/// The longest time a limit may name.
+const MAX_SECS: u64 = 365 * 86_400;
+
 /// How clients reach the relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -136,6 +139,20 @@ impl Config {
         {
             return Err("limits must not be 0".into());
         }
+        // Far larger times overflow the relay's clock arithmetic (and panic it).
+        if [
+            l.handshake_timeout_secs,
+            l.idle_timeout_secs,
+            l.brake_base_secs,
+            l.brake_max_secs,
+        ]
+        .iter()
+        .any(|&secs| secs > MAX_SECS)
+        {
+            return Err(format!(
+                "limits: times must not exceed {MAX_SECS} seconds (a year)"
+            ));
+        }
         if self.listen.mode == Mode::Ws
             && !self.listen.address.ip().is_loopback()
             && !self.listen.allow_plain_remote
@@ -213,6 +230,25 @@ mod tests {
             "{base}address = \"10.0.0.2:80\"\nallow_plain_remote = true\n"
         ))
         .is_ok());
+    }
+
+    #[test]
+    fn times_beyond_a_year_are_refused() {
+        // Such times overflowed the clock arithmetic of the relay and panicked it (a huge
+        // brake_base_secs during the brake left its state poisoned for every later connection).
+        let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n[limits]\n";
+        for key in [
+            "handshake_timeout_secs",
+            "idle_timeout_secs",
+            "brake_base_secs",
+            "brake_max_secs",
+        ] {
+            assert!(Config::parse(&format!("{base}{key} = 31536000\n")).is_ok());
+            assert!(
+                Config::parse(&format!("{base}{key} = 18446744073709551615\n")).is_err(),
+                "{key}"
+            );
+        }
     }
 
     #[test]
