@@ -489,11 +489,11 @@ jobs:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
     # examples, then the plugins built for WebAssembly, packed with `patina --plugin-tool` of the
-    # build job (hosts-list and alarm-feed signed with a throwaway key, the others unsigned; one
-    # with pack.sh, which stays for authors) and checked end to end (--check-plugin never sends a
-    # request). A plugin repository of all four is built, signed and verified with the tool, and
-    # a changed file must fail its check. The raw examples (manifest and module) go to the
-    # release job, which builds the official repository from them with the release key.
+    # build job (hosts-list, alarm-feed and github signed with a throwaway key, the others
+    # unsigned; one with pack.sh, which stays for authors) and checked end to end (--check-plugin
+    # never sends a request). A plugin repository of all five is built, signed and verified with
+    # the tool, and a changed file must fail its check. The raw examples (manifest and module) go
+    # to the release job, which builds the official repository from them with the release key.
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages'))
     needs: build
     runs-on: ubuntu-latest
@@ -552,6 +552,8 @@ jobs:
             out/alarm-feed.patina-plugin "${sign[@]}"
           "$patina" --plugin-tool pack alarm-hint "$release/alarm_hint.wasm" \
             out/alarm-hint.patina-plugin
+          "$patina" --plugin-tool pack github "$release/github.wasm" \
+            out/github.patina-plugin "${sign[@]}"
           ls -la out
           for file in out/*.patina-plugin; do
             "$patina" --check-plugin "$file"
@@ -565,7 +567,7 @@ jobs:
           sign=(--key "$keys/repo.key" --pub "$keys/repo.pub")
           release=target/wasm32-unknown-unknown/release
           mkdir -p raw repo/files
-          for name in hosts-list send-selection alarm-feed alarm-hint; do
+          for name in hosts-list send-selection alarm-feed alarm-hint github; do
             module="$release/${name//-/_}.wasm"
             version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$name/manifest.toml" | head -n 1)
             [ -n "$version" ] || { echo "::error::$name has no plain version"; exit 1; }

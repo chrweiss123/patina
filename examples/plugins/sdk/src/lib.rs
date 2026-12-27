@@ -25,7 +25,9 @@
 //! get their events (right `rule.events`) and suggest rules ([`RuleSuggestion`], right
 //! `rule.suggest`). A plugin can have settings fields the user fills in (`[[setting]]` in the
 //! manifest): every request carries their values ([`Request::setting_text`] and its siblings),
-//! and a request can carry the token of a secret field ([`Fetch::secret_named`]).
+//! and a request can carry the token of a secret field ([`Fetch::secret_named`]). With the right
+//! `pane.git` (Patina 2.0) requests carry the Git repository of the focused pane
+//! ([`Request::git`]).
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -89,6 +91,46 @@ pub struct Request {
     /// secret fields). See [`Request::setting_text`] and its siblings.
     #[serde(default)]
     pub settings: BTreeMap<String, serde_json::Value>,
+    /// The Git repository of the focused pane's folder, only in `command`, `status` and
+    /// `refresh` calls of a plugin with the right `pane.git` (API 2, Patina 2.0). Missing
+    /// without the right, for a remote (ssh) pane, outside a repository, or when the user
+    /// switched Patina's Git info off.
+    #[serde(default)]
+    pub git: Option<PaneGit>,
+}
+
+/// The Git repository of the focused pane (right `pane.git`), as Patina read it with read-only
+/// git commands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PaneGit {
+    /// The local branch; missing when HEAD is detached.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// The name of the upstream branch on its remote, without the remote's name (`feature/x`,
+    /// not `origin/feature/x`); missing without an upstream.
+    #[serde(default)]
+    pub upstream: Option<String>,
+    /// The remote of the upstream (else `origin`); missing when there is none or its URL is not
+    /// one Patina understands. Never carries credentials.
+    #[serde(default)]
+    pub remote: Option<GitRemote>,
+}
+
+/// Where a remote is: `github.com` and `owner/repo` for `git@github.com:owner/repo.git`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct GitRemote {
+    /// The server: a lowercase DNS name, without port and user.
+    pub host: String,
+    /// The repository path, without leading or trailing `/` and without `.git`.
+    pub path: String,
+}
+
+impl PaneGit {
+    /// The branch on the remote: the upstream, else the local branch (`None`: detached HEAD
+    /// without an upstream).
+    pub fn remote_branch(&self) -> Option<&str> {
+        self.upstream.as_deref().or(self.branch.as_deref())
+    }
 }
 
 /// What one of the user's rules hands the plugin (a `rule_event` call). The answer may only show
@@ -791,6 +833,34 @@ mod tests {
             run(r#"{"api":2,"call":"rule_event","lang":"en"}"#),
             serde_json::json!({})
         );
+    }
+
+    #[test]
+    fn the_git_repository_of_the_pane_is_read() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"status","lang":"en","git":{"branch":"feature/x",
+                "upstream":"feature/y","remote":{"host":"github.com","path":"owner/repo"}}}"#,
+        )
+        .unwrap();
+        let git = request.git.as_ref().unwrap();
+        assert_eq!(git.branch.as_deref(), Some("feature/x"));
+        assert_eq!(git.remote_branch(), Some("feature/y"));
+        assert_eq!(
+            git.remote,
+            Some(GitRemote {
+                host: "github.com".into(),
+                path: "owner/repo".into()
+            })
+        );
+        // A detached HEAD without upstream and remote.
+        let detached: PaneGit = serde_json::from_str("{}").unwrap();
+        assert_eq!(detached, PaneGit::default());
+        assert_eq!(detached.remote_branch(), None);
+        let branch_only: PaneGit = serde_json::from_str(r#"{"branch":"main"}"#).unwrap();
+        assert_eq!(branch_only.remote_branch(), Some("main"));
+        // Without the right (or an older Patina): nothing.
+        let old: Request = serde_json::from_str(r#"{"api":2,"call":"status"}"#).unwrap();
+        assert_eq!(old.git, None);
     }
 
     #[test]

@@ -12,6 +12,8 @@ this list before every release.
 - [ ] The plugin still answers sensibly when a right is switched off (a hint instead of a
       failure).
 - [ ] `[network]` lists only the servers you really contact; no "just in case" entries.
+- [ ] With `pane.git` and `network`, say in the description where the repository path and the
+      branch go; send them only to the server that needs them.
 
 ## Input
 
