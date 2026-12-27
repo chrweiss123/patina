@@ -120,6 +120,7 @@ mod portal;
 mod present;
 mod present_app;
 mod present_menu;
+mod present_settings;
 mod profile_menu;
 mod profiles;
 mod progress;

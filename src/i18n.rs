@@ -613,6 +613,7 @@ pub(crate) mod tests {
             include_str!("jobs.rs"),
             include_str!("present_app.rs"),
             include_str!("present_menu.rs"),
+            include_str!("present_settings.rs"),
             include_str!("titlebar.rs"),
             include_str!("workspaces.rs"),
             include_str!("workspaces_app.rs"),

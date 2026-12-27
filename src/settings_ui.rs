@@ -341,7 +341,7 @@ impl Change {
             }
             Change::RecordingRedactPatterns(value) => settings.recording.redact_patterns = value,
             Change::PresentationMask(category, on) => {
-                settings.presentation.mask = crate::present_app::ticked(
+                settings.presentation.mask = crate::present_settings::ticked(
                     std::mem::take(&mut settings.presentation.mask),
                     category,
                     on,

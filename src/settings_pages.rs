@@ -2121,7 +2121,7 @@ pub fn terminal<'a>(
         ),
         section(
             Some(tr("Presentation mode")),
-            crate::present_app::settings_rows(settings, keymap),
+            crate::present_settings::settings_rows(settings, keymap),
         ),
         advanced(Category::Terminal, terminal_changed(settings), || {
             vec![

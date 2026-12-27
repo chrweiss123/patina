@@ -54,6 +54,7 @@ mod patina {
     pub mod focus;
     pub mod fonts;
     pub mod formats;
+    pub mod git_info;
     pub mod graphics;
     pub mod group;
     pub mod guard;
@@ -97,6 +98,8 @@ mod patina {
     pub mod plugin;
     pub mod policy;
     pub mod portal;
+    pub mod present;
+    pub mod present_settings;
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;
