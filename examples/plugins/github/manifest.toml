@@ -2,9 +2,9 @@
 # from https://api.github.com. Patina tells it the repository of the pane's folder (right
 # "pane.git": branch, upstream and remote, never anything else of the repository). Without a
 # token it works for public repositories: GitHub allows 60 requests an hour without one, and a
-# status call every 3 minutes makes at most 2 (40 an hour). A token (fine-grained, read-only
-# "Pull requests" and "Checks", or a classic one with "repo" for private repositories) stays in
-# the system keyring; Patina adds it to the requests, the plugin never sees it. The command
+# status call every 3 minutes makes at most 2 (40 an hour). A token (read-only access to the
+# repository's pull requests and checks is enough; a classic one needs "repo" for private
+# repositories) stays in the system keyring; Patina adds it to the requests, the plugin never sees it. The command
 # "GitHub: PR and CI status" asks at once.
 api = 2
 name = "github"

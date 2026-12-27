@@ -84,9 +84,9 @@ in both languages, without a server.
 
 Without a token the plugin works for public repositories, within GitHub's 60 requests an hour
 per address (shared with everything else on that address). With a token it also sees private
-repositories and gets 5000 requests an hour. Create a fine-grained token with read access to
-"Pull requests" and "Checks" of the repositories you want (or a classic token with `repo` for
-private repositories) and enter it on the plugin's page. Patina keeps it in the system keyring
+repositories and gets 5000 requests an hour. Create a read-only token for the repositories you
+want (it needs to read their pull requests and checks; a classic token needs `repo` for private
+repositories) and enter it on the plugin's page. Patina keeps it in the system keyring
 and sends it only to `api.github.com`; the plugin never sees it.
 
 ## Limits

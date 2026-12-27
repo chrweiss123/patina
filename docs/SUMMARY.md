@@ -33,6 +33,7 @@
 # Commands and the shell
 
 - [Command blocks](command-blocks.md)
+- [Git info](git-info.md)
 - [Input editor](input-editor.md)
 - [Notifications](notifications.md)
 - [Rules](rules.md)

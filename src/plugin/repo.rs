@@ -844,9 +844,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The oldest Patina a plugin from a repository needs: [`MIN_PATINA`] (repositories exist since
-/// then); a later manifest feature raises it here.
-pub fn min_patina(_manifest: &Manifest) -> (u64, u64, u64) {
-    MIN_PATINA
+/// then); a later manifest feature raises it here: the right `pane.git` came with 2.0.0.
+pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
+    if manifest.requests(super::Right::PaneGit) {
+        (2, 0, 0)
+    } else {
+        MIN_PATINA
+    }
 }
 
 /// The verified archive, its key line and its manifest.
@@ -1368,6 +1372,21 @@ mod tests {
         assert!(RepoUrl::parse(OFFICIAL_URL).is_ok());
         assert_eq!(RepoUrl::parse(OFFICIAL_URL).unwrap().as_str(), OFFICIAL_URL);
         assert!(running_version() >= MIN_PATINA);
+    }
+
+    #[test]
+    fn the_right_pane_git_needs_patina_2() {
+        let plain = super::super::fixtures::manifest("plain", &["status"], &[])
+            .replace("api = 1", "api = 2");
+        let git = super::super::fixtures::manifest("git", &["status", "pane.git"], &[])
+            .replace("api = 1", "api = 2");
+        let plain = manifest::parse(&plain).unwrap();
+        let git = manifest::parse(&git).unwrap();
+        assert_eq!(min_patina(&plain), MIN_PATINA);
+        assert_eq!(min_patina(&git), (2, 0, 0));
+        // An API 1 manifest cannot ask for it.
+        let old = super::super::fixtures::manifest("old", &["pane.git"], &[]);
+        assert!(manifest::parse(&old).is_err());
     }
 
     #[test]

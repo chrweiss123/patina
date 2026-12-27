@@ -67,6 +67,9 @@ pub enum Right {
     /// Rules it suggests; each one needs the user's acceptance and never runs without asking
     /// (API 2).
     RuleSuggest,
+    /// The Git branch and remote of the focused pane's folder in its `command`, `status` and
+    /// `refresh` calls (API 2, Patina 2.0; see `git_info.rs`).
+    PaneGit,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -74,7 +77,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 13] = [
+    pub const ALL: [Right; 14] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -86,6 +89,7 @@ impl Right {
         Right::ChannelRead,
         Right::RuleEvents,
         Right::RuleSuggest,
+        Right::PaneGit,
         Right::Files,
         Right::Programs,
     ];
@@ -104,6 +108,7 @@ impl Right {
             Right::ChannelRead => "channel.read",
             Right::RuleEvents => "rule.events",
             Right::RuleSuggest => "rule.suggest",
+            Right::PaneGit => "pane.git",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -124,7 +129,11 @@ impl Right {
     pub fn sensitive(self) -> bool {
         matches!(
             self,
-            Right::ScreenRead | Right::PaneSend | Right::Network | Right::RuleEvents
+            Right::ScreenRead
+                | Right::PaneSend
+                | Right::Network
+                | Right::RuleEvents
+                | Right::PaneGit
         )
     }
 
@@ -147,6 +156,7 @@ impl Right {
             Right::ChannelRead => tr("Read data of other plugins"),
             Right::RuleEvents => tr("Receive events of your rules"),
             Right::RuleSuggest => tr("Suggest rules"),
+            Right::PaneGit => tr("Git branch and remote of the active pane"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -166,6 +176,7 @@ impl Right {
             Right::ChannelRead => tr("Reads"),
             Right::RuleEvents => tr("Rule events"),
             Right::RuleSuggest => tr("Rule ideas"),
+            Right::PaneGit => tr("Git"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }
@@ -323,6 +334,9 @@ mod tests {
         assert!(Right::ChannelPublish.granted_by_default());
         assert!(Right::ChannelRead.granted_by_default());
         assert_eq!(Right::from_id("channel.read"), Some(Right::ChannelRead));
+        // The pane's repository and branch can go to a server with `network`: off at first.
+        assert_eq!(Right::from_id("pane.git"), Some(Right::PaneGit));
+        assert!(Right::PaneGit.available() && !Right::PaneGit.granted_by_default());
     }
 
     #[test]
@@ -332,6 +346,7 @@ mod tests {
         assert!(!powerful(&[Right::ScreenRead, Right::Palette]));
         assert!(!powerful(&[Right::PaneSend, Right::Network]));
         assert!(!powerful(&[Right::PaneSend]));
+        assert!(!powerful(&[Right::PaneGit, Right::Network]));
     }
 
     #[test]

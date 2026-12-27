@@ -1158,6 +1158,7 @@ impl App {
                 .collect()
         };
         let settings = plugin.fields.json.clone();
+        let git = self.plugin_pane_git(plugin, call);
         Some(Job {
             plugin: name.to_owned(),
             api,
@@ -1167,12 +1168,13 @@ impl App {
                 Call::Command { id, .. } => Some(id.clone()),
                 _ => None,
             },
-            request: api::request_fitted_with(
+            request: api::request_fitted_git(
                 call,
                 manifest.api,
                 lang,
                 channels,
                 settings.as_deref(),
+                git.as_ref(),
             ),
             timeout: CALL_TIMEOUT,
             hosts,
@@ -1182,6 +1184,25 @@ impl App {
             secrets,
             settings,
         })
+    }
+
+    /// The Git repository of the focused pane for `plugin`'s `call`: only with the right
+    /// `pane.git` (API 2), in `command`, `status` and `refresh` calls, and only what the Git info
+    /// found for a local pane (nothing while it is switched off). Each hand-over is in the
+    /// action log.
+    fn plugin_pane_git(&self, plugin: &Plugin, call: &Call) -> Option<api::PaneGit> {
+        if plugin.installed.manifest.api < 2
+            || !plugin.may(Right::PaneGit)
+            || !matches!(call, Call::Command { .. } | Call::Status | Call::Refresh)
+            || !self.settings.terminal.git_info
+        {
+            return None;
+        }
+        let pane = self.focused();
+        let git = api::PaneGit::of(pane.git_info()?);
+        self.plugins
+            .record(plugin.name(), Right::PaneGit, Some(pane.id), Outcome::Ok);
+        Some(git)
     }
 
     /// The host sources of the running plugins with the right `hosts` (quick connect).

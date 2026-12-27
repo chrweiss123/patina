@@ -225,6 +225,40 @@ struct Request<'a> {
     rule_event: Option<RuleEventJson<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<&'a SettingsJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git: Option<&'a PaneGit>,
+}
+
+/// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
+/// 2): the local branch, the upstream's branch name on its remote and that remote's host and
+/// path. Never a user, a password or a port of the remote's address (see `git_info.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PaneGit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<GitRemote>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GitRemote {
+    pub host: String,
+    pub path: String,
+}
+
+impl PaneGit {
+    pub fn of(info: &crate::git_info::GitInfo) -> Self {
+        PaneGit {
+            branch: info.branch.clone(),
+            upstream: info.upstream.as_ref().and(info.remote_branch.clone()),
+            remote: info.remote.as_ref().map(|remote| GitRemote {
+                host: remote.host.clone(),
+                path: remote.path.clone(),
+            }),
+        }
+    }
 }
 
 /// A [`RuleEvent`] as the plugin reads it.
@@ -326,6 +360,19 @@ pub fn request_json_full(
     channels: &Channels,
     settings: Option<&SettingsJson>,
 ) -> Vec<u8> {
+    request_json_git(call, api, lang, channels, settings, None)
+}
+
+/// [`request_json_full`] with the focused pane's Git repository for a plugin with `pane.git`:
+/// only API 2 plugins get it, and only in `command`, `status` and `refresh` calls.
+pub fn request_json_git(
+    call: &Call,
+    api: u32,
+    lang: Lang,
+    channels: &Channels,
+    settings: Option<&SettingsJson>,
+    git: Option<&PaneGit>,
+) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
         Call::Fetched { command, .. } => (command.as_deref(), None),
@@ -398,6 +445,9 @@ pub fn request_json_full(
             _ => None,
         },
         settings: settings.filter(|values| api >= 2 && !values.is_empty()),
+        git: git.filter(|_| {
+            api >= 2 && matches!(call, Call::Command { .. } | Call::Status | Call::Refresh)
+        }),
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -420,7 +470,20 @@ pub fn request_fitted_with(
     channels: Channels,
     settings: Option<&SettingsJson>,
 ) -> Vec<u8> {
-    fit(call, api, lang, channels, settings, MAX_INPUT)
+    fit(call, api, lang, channels, (settings, None), MAX_INPUT)
+}
+
+/// [`request_fitted_with`] with the focused pane's Git repository (see [`request_json_git`]);
+/// it is never left out (it is small).
+pub fn request_fitted_git(
+    call: &Call,
+    api: u32,
+    lang: Lang,
+    channels: Channels,
+    settings: Option<&SettingsJson>,
+    git: Option<&PaneGit>,
+) -> Vec<u8> {
+    fit(call, api, lang, channels, (settings, git), MAX_INPUT)
 }
 
 fn fit(
@@ -428,12 +491,12 @@ fn fit(
     api: u32,
     lang: Lang,
     mut channels: Channels,
-    settings: Option<&SettingsJson>,
+    (settings, git): (Option<&SettingsJson>, Option<&PaneGit>),
     limit: usize,
 ) -> Vec<u8> {
     let mut call = std::borrow::Cow::Borrowed(call);
     loop {
-        let request = request_json_full(&call, api, lang, &channels, settings);
+        let request = request_json_git(&call, api, lang, &channels, settings, git);
         if request.len() <= limit {
             return request;
         }
@@ -1308,6 +1371,65 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_git_goes_only_into_command_status_and_refresh_calls_of_api_2() {
+        let info = crate::git_info::GitInfo {
+            branch: Some("work".into()),
+            upstream: Some("origin/feature/x".into()),
+            remote_branch: Some("feature/x".into()),
+            remote: crate::git_info::parse_remote("https://me:secret@github.com/owner/repo.git"),
+            changed: 3,
+            ..Default::default()
+        };
+        let git = PaneGit::of(&info);
+        let json = |call: &Call, api: u32| -> serde_json::Value {
+            serde_json::from_slice(&request_fitted_git(
+                call,
+                api,
+                Lang::En,
+                Channels::new(),
+                None,
+                Some(&git),
+            ))
+            .unwrap()
+        };
+        let want = serde_json::json!({"branch": "work", "upstream": "feature/x",
+            "remote": {"host": "github.com", "path": "owner/repo"}});
+        for call in [Call::Status, Call::Refresh, command()] {
+            assert_eq!(json(&call, 2)["git"], want, "{call:?}");
+            assert!(json(&call, 1).get("git").is_none());
+        }
+        let fetched = Call::Fetched {
+            origin: FetchFor::Status,
+            command: None,
+            state: None,
+            responses: Vec::new(),
+        };
+        for call in [Call::Hosts, Call::Snippets, Call::Rules, fetched] {
+            assert!(json(&call, 2).get("git").is_none(), "{call:?}");
+        }
+        // Never the password of the remote's address; without an upstream no upstream name.
+        assert!(!String::from_utf8(request_json_git(
+            &Call::Status,
+            2,
+            Lang::En,
+            &Channels::new(),
+            None,
+            Some(&git)
+        ))
+        .unwrap()
+        .contains("secret"));
+        let alone = PaneGit::of(&crate::git_info::GitInfo {
+            upstream: None,
+            ..info
+        });
+        assert_eq!(alone.upstream, None);
+        assert_eq!(
+            serde_json::to_value(PaneGit::default()).unwrap(),
+            serde_json::json!({})
+        );
+    }
+
+    #[test]
     fn fetch_answers_are_read_and_checked() {
         let answer = r#"{"fetch":[
             {"id":"alarms","url":"https://alarms.example.com/a?x=1",
@@ -1549,13 +1671,13 @@ mod tests {
             2,
             Lang::En,
             list.clone(),
-            None,
+            (None, None),
             all.len() - 1,
         );
         let json: serde_json::Value = serde_json::from_slice(&fitted).unwrap();
         assert!(json["channels"].get("a.big").is_none());
         assert!(json["channels"].get("a.small").is_some());
-        let bare = fit(&Call::Status, 2, Lang::En, list.clone(), None, 10);
+        let bare = fit(&Call::Status, 2, Lang::En, list.clone(), (None, None), 10);
         assert_eq!(
             bare,
             request_json(&Call::Status, 2, Lang::En),
@@ -1586,7 +1708,7 @@ mod tests {
         assert_eq!(screen, "\\".repeat(MAX_SCREEN));
         assert_eq!(selection, "\"".repeat(MAX_SCREEN / 2));
         // With nothing left to cut, the loop ends.
-        let bare = fit(&call, 1, Lang::En, Channels::new(), None, 10);
+        let bare = fit(&call, 1, Lang::En, Channels::new(), (None, None), 10);
         let json: serde_json::Value = serde_json::from_slice(&bare).unwrap();
         assert_eq!(json["screen"], "");
         assert_eq!(json["selection"], "");
