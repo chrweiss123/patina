@@ -98,15 +98,26 @@ impl App {
     /// A typed key for the shells: `legacy` is its classic encoding (if it has one), `stroke`
     /// the key itself. See the module description.
     pub(crate) fn write_key(&mut self, legacy: Option<Vec<u8>>, stroke: Stroke) -> Task<Message> {
+        let targets = self.input_targets(Origin::Typed(self.focused().id));
+        self.write_key_to(&targets, legacy, stroke)
+    }
+
+    /// [`App::write_key`] to the given panes (those of the broadcast that get the key itself,
+    /// see `App::type_word_key`).
+    pub(crate) fn write_key_to(
+        &mut self,
+        targets: &[PaneId],
+        legacy: Option<Vec<u8>>,
+        stroke: Stroke,
+    ) -> Task<Message> {
         let source = self.focused().id;
         let origin = Origin::Typed(source);
-        let targets = self.input_targets(origin);
-        if !self.kitty_targets(&targets) {
+        if !self.kitty_targets(targets) {
             // No program asked for the protocol: exactly the way of every other key.
-            return match legacy {
-                Some(bytes) => self.write_input(bytes),
-                None => Task::none(),
-            };
+            if let Some(bytes) = legacy {
+                self.send_input_to(targets, &bytes, origin);
+            }
+            return Task::none();
         }
         if self.w.pending_run.is_some() {
             return Task::none();
@@ -117,18 +128,18 @@ impl App {
         // the panes that get its classic bytes; a program that gets the layout's own key did
         // not submit its line, so the key is no Enter for the guard there.
         let guarded = if remapped(&stroke) {
-            self.legacy_targets(&targets, &stroke)
+            self.legacy_targets(targets, &stroke)
         } else {
-            targets.clone()
+            targets.to_vec()
         };
-        if self.held_elsewhere(&targets)
+        if self.held_elsewhere(targets)
             || (!legacy.is_empty()
                 && !guarded.is_empty()
                 && self.guard_hold(&guarded, &legacy, origin))
         {
             return Task::none();
         }
-        let reached = self.deliver_with(&targets, &legacy, origin, Some(&stroke));
+        let reached = self.deliver_with(targets, &legacy, origin, Some(&stroke));
         if stroke.kind == Kind::Press && !reached.is_empty() {
             self.note_key_down(&stroke, reached);
         }
