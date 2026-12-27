@@ -661,3 +661,32 @@ fn stop_kills_a_command_that_ignores_sigterm_and_spares_anything_else() {
     ui(&mut app, Msg::Grace { pane, group });
     assert!(app.focused().status.is_running());
 }
+
+#[test]
+fn stop_types_ctrl_c_into_a_pane_on_an_ssh_host() {
+    let server = Server::start();
+    server.set_reply("Done.");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    ui(&mut app, Msg::Open);
+    ui(&mut app, Msg::Folder(String::new()));
+    ui(&mut app, Msg::Input("check".into()));
+    ui(&mut app, Msg::Submit);
+    run_once(&mut app);
+    let run = app.w.agent.run.as_mut().unwrap();
+    // As if the pane were an ssh connection (whose local foreground must not be ended).
+    run.remote = true;
+    run.steps.push(Step::Proposal(Proposal {
+        command: "tail -f /var/log/syslog".into(),
+        verdict: Ok(()),
+        state: ProposalState::Ran { output: None },
+    }));
+    let _ = app.focused().session.take_sent();
+    ui(&mut app, Msg::Stop);
+    assert_eq!(
+        last_note(&app),
+        "Stopped: Ctrl+C was sent to the running command."
+    );
+    assert_eq!(app.focused().session.take_sent(), b"\x03");
+    assert!(app.focused().status.is_running());
+}
