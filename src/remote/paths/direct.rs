@@ -489,7 +489,7 @@ mod tests {
         // IPv4 counts per address, also in its IPv6-mapped form.
         let v4: IpAddr = "192.0.2.1".parse().unwrap();
         let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
-        let four = vec![(v4, false); MAX_UNCONFIRMED_PER_NET];
+        let four = [(v4, false); MAX_UNCONFIRMED_PER_NET];
         assert!(!room(four.iter().copied(), mapped));
         assert!(room(four.iter().copied(), "192.0.2.2".parse().unwrap()));
     }
