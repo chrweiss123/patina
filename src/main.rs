@@ -145,8 +145,12 @@ mod schemes;
 mod scrollback_io;
 mod search;
 mod selection_text;
+mod serial;
+mod serial_app;
+mod serial_port;
 mod session;
 mod session_state;
+mod settings_conn;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
@@ -6061,6 +6065,10 @@ impl App {
                     copy_host: Some(Message::CopyPromptHost(id)),
                     note: pane.note.as_deref(),
                     shared: pane.shared && pane.status.is_running(),
+                    unencrypted: pane
+                        .launch
+                        .as_ref()
+                        .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                 },
                 move |msg| Message::Rename(id, msg),
@@ -6100,7 +6108,7 @@ impl App {
                 connection::bar(
                     id,
                     pane.status,
-                    &self.present_text(launch.title()),
+                    &self.present_text(launch.bar_title()),
                     ctx.connect_all,
                     bar_width,
                 )
@@ -7768,7 +7776,13 @@ impl App {
             .filter(|user| !user.is_empty());
         let mut members = Vec::new();
         let mut rejected = 0;
+        // mosh or telnet that is not installed: its hint, once.
+        let mut missing = None;
         for host in &chosen {
+            if let Err(hint) = conntype::require(host.connect) {
+                missing = Some(hint);
+                continue;
+            }
             // The login actually passed: the override, else the host's own user
             // (a user from `~/.ssh/config` is left to ssh, see `hosts::command`).
             let login = match user {
@@ -7803,6 +7817,9 @@ impl App {
         }
         if rejected > 0 {
             self.add_notice(skipped_hosts_text(rejected));
+        }
+        if let Some(hint) = missing {
+            self.add_notice(hint);
         }
         if members.len() == 1 {
             if let Some(member) = members.pop() {
@@ -7855,6 +7872,19 @@ impl App {
             pane.note = self.note_for(member.host.as_deref());
             pane.host = member.host;
             self.connect_after_stop(pane.id);
+            return Some(pane);
+        }
+        // Telnet waits for the user's Connect (it is unencrypted); a serial console connects
+        // through `connect_pane` too (see `serial_app.rs`).
+        if let Some(launch) = member.launch.clone().filter(|launch| {
+            launch.connect.unencrypted() || launch.connect == hosts::Connect::Serial
+        }) {
+            let serial = launch.connect == hosts::Connect::Serial;
+            let mut pane = self.spawn_disconnected(size, launch, Some(member.title))?;
+            pane.live = member.live;
+            if serial {
+                self.connect_after_stop(pane.id);
+            }
             return Some(pane);
         }
         let (program, shared) = match &member.launch {
@@ -8779,35 +8809,40 @@ impl App {
             return Task::none();
         }
         let mut shared = false;
-        let started = launch.command().and_then(|(program, args)| {
-            let (program, sharing) = self.host_shell(&launch, program, args);
-            shared = sharing;
-            let (cell, tx, options) = (
-                cell_pixels(self.metrics),
-                self.tx.clone(),
-                self.fx.options.clone(),
-            );
-            // With persistent sessions the connection runs in the session service too.
-            let held = self.persist_link().and_then(|link| {
-                Session::start_held(
-                    id,
-                    Some(program.clone()),
-                    None,
-                    size,
-                    cell,
-                    tx.clone(),
-                    options.clone(),
-                    &[],
-                    &link,
-                )
-                .map_err(|err| self.persist_start_failed(&err))
-                .ok()
-            });
-            match held {
-                Some(session) => Ok(session),
-                None => Session::new(id, Some(program), None, size, cell, tx, options),
-            }
-            .map_err(|err| hosts::printable(&err.to_string()))
+        // A serial console opens its device (`serial_app.rs`); mosh and telnet need their program.
+        let serial = self.serial_session(id, &launch, size);
+        let command = || conntype::require(launch.connect).and_then(|()| launch.command());
+        let started = serial.unwrap_or_else(|| {
+            command().and_then(|(program, args)| {
+                let (program, sharing) = self.host_shell(&launch, program, args);
+                shared = sharing;
+                let (cell, tx, options) = (
+                    cell_pixels(self.metrics),
+                    self.tx.clone(),
+                    self.fx.options.clone(),
+                );
+                // With persistent sessions the connection runs in the session service too.
+                let held = self.persist_link().and_then(|link| {
+                    Session::start_held(
+                        id,
+                        Some(program.clone()),
+                        None,
+                        size,
+                        cell,
+                        tx.clone(),
+                        options.clone(),
+                        &[],
+                        &link,
+                    )
+                    .map_err(|err| self.persist_start_failed(&err))
+                    .ok()
+                });
+                match held {
+                    Some(session) => Ok(session),
+                    None => Session::new(id, Some(program), None, size, cell, tx, options),
+                }
+                .map_err(|err| hosts::printable(&err.to_string()))
+            })
         });
         let session = match started {
             Ok(session) => session,

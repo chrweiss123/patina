@@ -44,6 +44,7 @@ mod patina {
     pub mod compare;
     pub mod config;
     pub mod connection;
+    pub mod conntype;
     pub mod copyfmt;
     pub mod crashlog;
     pub mod divider;
@@ -113,8 +114,11 @@ mod patina {
     pub mod schemes;
     pub mod search;
     pub mod selection_text;
+    pub mod serial;
+    pub mod serial_port;
     pub mod session;
     pub mod session_state;
+    pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;

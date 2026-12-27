@@ -627,6 +627,10 @@ pub(crate) mod tests {
             include_str!("files.rs"),
             include_str!("files_app.rs"),
             include_str!("conntype.rs"),
+            include_str!("serial.rs"),
+            include_str!("serial_port.rs"),
+            include_str!("serial_app.rs"),
+            include_str!("settings_conn.rs"),
         ] {
             assert_translated(source);
         }

@@ -9,7 +9,8 @@
 //! most [`MAX_TAG_CHARS`] letters, digits, `-`, `_` or `.`); a file with lines Patina cannot
 //! read is never rewritten, so nothing written by hand gets lost.
 //!
-//! The check opens a TCP connection to the host's ssh port and closes it at once (Patina has
+//! The check opens a TCP connection to the host's ssh port (a telnet host's telnet port; serial
+//! consoles and mosh hosts are not checked) and closes it at once (Patina has
 //! no ICMP ping: that needs privileges). The address and port are the ones ssh itself would
 //! use: `ssh -G` prints them from the ssh configuration without connecting. Nothing is sent,
 //! no login is tried. It only ever runs when the user asks for it (or with the setting
@@ -242,11 +243,31 @@ pub fn parse_ssh_g(output: &str) -> Option<Target> {
 /// without connecting), else the name itself on port 22. Teleport hosts are not checked: they
 /// are reached through the Teleport proxy only.
 pub fn target(host: &Host, ssh: Option<&Path>) -> Result<Target, String> {
-    if host.connect == Connect::Tsh {
-        return Err(tr("Teleport hosts are reached through the proxy only.").to_owned());
+    match host.connect {
+        Connect::Tsh => {
+            return Err(tr("Teleport hosts are reached through the proxy only.").to_owned())
+        }
+        // Not reached over TCP from here: a device, or mosh's UDP after an ssh login.
+        Connect::Serial => {
+            return Err(tr("A serial console is not reached over the network.").to_owned())
+        }
+        Connect::Mosh => {
+            return Err(
+                tr("mosh hosts are not checked: mosh talks UDP after its ssh login.").to_owned(),
+            )
+        }
+        Connect::Ssh | Connect::Telnet(_) => {}
     }
     if !hosts::validate_host(&host.name) {
         return Err(tr("Not a valid host name.").to_owned());
+    }
+    // Telnet: the host name on its telnet port (ssh's configuration does not apply).
+    if let Connect::Telnet(port) = host.connect {
+        return Ok(Target {
+            host: host.name.clone(),
+            port,
+            proxied: false,
+        });
     }
     let plain = Target {
         host: host.name.clone(),

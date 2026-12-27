@@ -90,6 +90,8 @@ pub enum Msg {
     NotesRevert,
     /// The box of a long list of host lists was scrolled.
     ListsScrolled(listwindow::View),
+    /// The sections of connection types and serial consoles (`settings_conn.rs`).
+    Conn(crate::settings_conn::Msg),
 }
 
 /// The inline editor of one host list.
@@ -338,12 +340,15 @@ pub struct State {
     pub notes_notice: Option<String>,
     /// The notes a save just wrote, for the application to show (see `take_saved_notes`).
     saved_notes: Option<Vec<HostNote>>,
+    /// The connection types and serial consoles (`settings_conn.rs`).
+    pub conn: crate::settings_conn::Page,
 }
 
 impl State {
     /// State with the real files (`None` in tests).
     pub fn new() -> Self {
         let mut state = Self::with_paths(lists::default_path(), history::default_path());
+        state.conn = crate::settings_conn::Page::new();
         let env = crate::recorder::Env::from_process();
         state.default_folder = crate::recorder::default_folder(&env)
             .map(|path| crate::recorder::display_path(&path, env.home.as_deref()))
@@ -390,6 +395,7 @@ impl State {
             notes_error: None,
             notes_notice: None,
             saved_notes: None,
+            conn: crate::settings_conn::Page::with_path(None),
         }
     }
 
@@ -454,6 +460,7 @@ impl State {
             self.lists_error = self.lists_path.as_deref().and_then(lists::newer_notice_at);
         }
         self.notes_notice = None;
+        self.conn.open(self.lists_path.as_deref());
     }
 
     /// The notes the page wrote since the last call: the panes and the host picker show them.
@@ -758,6 +765,10 @@ impl State {
                 self.notes_notice = None;
                 None
             }
+            Msg::Conn(message) => {
+                self.conn.update(message, self.lists_path.as_deref());
+                None
+            }
         }
     }
 
@@ -956,14 +967,19 @@ fn action_button<'a>(
 /// The page without its "Advanced" block (the dialog adds that once, after the broadcast
 /// sections, so it is at the end of the whole page).
 pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    page(vec![
+    let mut sections = vec![
         groups(state, settings),
         sharing(state, settings),
         live_hosts(state),
         history_section(state),
         lists_section(state),
         notes_section(state),
-    ])
+    ];
+    sections.extend(crate::settings_conn::view(
+        &state.conn,
+        state.lists_path.is_some(),
+    ));
+    page(sections)
 }
 
 /// The sections of the page's "Advanced" block: the host sources, keeping ended connections

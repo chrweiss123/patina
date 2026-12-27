@@ -37,8 +37,13 @@ pub fn available(connect: Connect) -> bool {
 /// `Ok` when `connect` can start here (see [`available`]), else the hint for the user: which
 /// program is missing and how it is usually installed (text only; Patina runs nothing).
 pub fn require(connect: Connect) -> Result<(), String> {
+    require_with(connect, available(connect))
+}
+
+/// [`require`] with the answer of [`available`] already known.
+pub fn require_with(connect: Connect, available: bool) -> Result<(), String> {
     match needed_program(connect) {
-        Some(program) if !available(connect) => Err(missing_text(program)),
+        Some(program) if !available => Err(missing_text(program)),
         _ => Ok(()),
     }
 }
