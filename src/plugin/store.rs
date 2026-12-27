@@ -668,10 +668,17 @@ fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-/// Renames an unreadable store file to `store.json.corrupt-<seconds>` (a link is renamed, not
-/// followed); its new path.
+/// Renames an unreadable store file to `store.json.corrupt-<seconds>` (`-<seconds>-<n>` when
+/// that is taken: an earlier one is never replaced; a link is renamed, not followed); its new
+/// path.
 fn set_aside(path: &Path) -> Option<PathBuf> {
-    let aside = path.with_file_name(format!("{FILE}.corrupt-{}", crate::clock::now_secs()));
+    let base = format!("{FILE}.corrupt-{}", crate::clock::now_secs());
+    let aside = (0..1000)
+        .map(|n| match n {
+            0 => path.with_file_name(&base),
+            n => path.with_file_name(format!("{base}-{n}")),
+        })
+        .find(|aside| fs::symlink_metadata(aside).is_err())?;
     fs::rename(path, &aside).ok().map(|()| aside)
 }
 
@@ -946,6 +953,24 @@ mod tests {
             parse(&fs::read(&path).unwrap()).unwrap().get("a"),
             Some("1")
         );
+    }
+
+    /// Two broken files within one second are both kept.
+    #[test]
+    fn a_file_set_aside_never_replaces_an_earlier_one() {
+        let data = TempDir::new();
+        let path = file(data.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut kept = Vec::new();
+        for text in ["first", "second", "third"] {
+            fs::write(&path, text).unwrap();
+            kept.push(set_aside(&path).unwrap());
+        }
+        let texts: Vec<String> = kept
+            .iter()
+            .map(|aside| fs::read_to_string(aside).unwrap())
+            .collect();
+        assert_eq!(texts, ["first", "second", "third"]);
     }
 
     #[test]
