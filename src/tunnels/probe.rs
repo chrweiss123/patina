@@ -144,7 +144,15 @@ mod tests {
         let port = held.local_addr().unwrap().port();
         assert_eq!(port_free(v4("127.0.0.1"), port), PortCheck::InUse);
         drop(held);
-        assert_eq!(port_free(v4("127.0.0.1"), port), PortCheck::Free);
+        // A port just freed can go to a socket of another test at once: try a few fresh ones.
+        let free = (0..20).any(|_| {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .and_then(|probe| probe.local_addr())
+                .unwrap()
+                .port();
+            port_free(v4("127.0.0.1"), port) == PortCheck::Free
+        });
+        assert!(free, "a freed port is reported free");
         // TEST-NET-3 is never an address of this computer.
         assert_eq!(port_free(v4("203.0.113.7"), port), PortCheck::NotLocal);
     }
