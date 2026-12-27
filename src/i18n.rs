@@ -15,6 +15,7 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
+mod de_cockpit;
 mod de_comfort;
 mod de_compat;
 mod de_config;
@@ -73,7 +74,7 @@ mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 62] = [
+const TABLES: [&[(&str, &str)]; 63] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -98,6 +99,7 @@ const TABLES: [&[(&str, &str)]; 62] = [
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
     de_runbooks::ENTRIES,
+    de_cockpit::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
     de_case::ENTRIES,
@@ -598,6 +600,8 @@ pub(crate) mod tests {
             include_str!("runbook_card.rs"),
             include_str!("runbooks_app.rs"),
             include_str!("sidebar.rs"),
+            include_str!("cockpit.rs"),
+            include_str!("cockpit_app.rs"),
         ] {
             assert_translated(source);
         }

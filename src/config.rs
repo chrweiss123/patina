@@ -616,6 +616,9 @@ pub struct Hosts {
     /// Comma-separated host patterns that never share (as for live hosts, see
     /// `guard::is_live`). Empty: every host shares.
     pub share_except: String,
+    /// The host cockpit checks the first hosts it shows by itself when it reads them (see
+    /// `cockpit_app.rs`); off: only when the user asks.
+    pub auto_check: bool,
 }
 
 /// Typing into several panes at once, and the guard for live hosts.
@@ -831,6 +834,7 @@ impl Default for Hosts {
             share_connections: true,
             share_keep_seconds: DEFAULT_SHARE_KEEP_SECONDS,
             share_except: String::new(),
+            auto_check: false,
         }
     }
 }
@@ -1982,6 +1986,10 @@ impl Reader<'_> {
                 self.out.hosts.share_except = self.text(&name, &value, &base.hosts.share_except);
                 true
             }
+            ("hosts", "auto_check") => {
+                self.out.hosts.auto_check = self.boolean(&name, &value, base.hosts.auto_check);
+                true
+            }
             ("broadcast", "groups_default") => {
                 self.out.broadcast.groups_default =
                     self.boolean(&name, &value, base.broadcast.groups_default);
@@ -2935,7 +2943,8 @@ pub fn serialize(settings: &Settings) -> String {
             .share_keep_seconds
             .clamp(MIN_SHARE_KEEP_SECONDS, MAX_SHARE_KEEP_SECONDS)
     );
-    out += &format!("share_except = {}\n\n", quote(&hosts.share_except));
+    out += &format!("share_except = {}\n", quote(&hosts.share_except));
+    out += &format!("auto_check = {}\n\n", hosts.auto_check);
 
     let broadcast = &settings.broadcast;
     out.push_str("[broadcast]\n");
@@ -3894,6 +3903,7 @@ mod tests {
             share_connections: false,
             share_keep_seconds: 1800,
             share_except: "db-*, *.prod".to_owned(),
+            auto_check: true,
         };
         settings.extras = crate::extras::Extras {
             clean_paste: true,
@@ -4861,6 +4871,20 @@ mod tests {
         let mut settings = Settings::default();
         settings.hosts.share_keep_seconds = 99_999;
         assert!(serialize(&settings).contains("share_keep_seconds = 3600\n"));
+    }
+
+    #[test]
+    fn the_automatic_host_check_is_off_by_default_and_round_trips() {
+        assert!(!parse("").settings.hosts.auto_check);
+        let report = parse("[hosts]\nauto_check = true\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(report.settings.hosts.auto_check);
+        let text = serialize(&report.settings);
+        assert!(text.contains("auto_check = true\n"));
+        assert_eq!(parse(&text).settings.hosts, report.settings.hosts);
+        let report = parse("[hosts]\nauto_check = \"yes\"\n");
+        assert!(!report.settings.hosts.auto_check);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
     }
 
     #[test]

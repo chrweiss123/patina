@@ -20,6 +20,7 @@
 # SSH and hosts
 
 - [Hosts](hosts.md)
+- [Host cockpit](host-cockpit.md)
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md)
 - [SSH tunnels](tunnels.md)

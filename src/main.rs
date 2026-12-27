@@ -23,6 +23,8 @@ mod case_card;
 mod changelog;
 mod cleantext;
 mod clock;
+mod cockpit;
+mod cockpit_app;
 mod colors;
 mod comfort_app;
 mod compare;
@@ -784,6 +786,7 @@ struct Win {
     /// The sidebar at the right edge (see `sidebar.rs`) and its runbooks panel.
     sidebar: sidebar::Slot,
     runbooks: runbooks_app::State,
+    cockpit: cockpit_app::State,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -4017,6 +4020,7 @@ impl App {
             Action::OpenCase => return self.open_case_card(None),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
+            Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
