@@ -155,7 +155,7 @@ fn invite(config: &Config, mut rest: &[String]) -> Result<(), String> {
     let mode = match config.listen.mode {
         Mode::Tls => "tls",
         Mode::Wss => "wss",
-        Mode::Ws => "ws",
+        Mode::Ws => "proxy",
     };
     println!("invitation code: {}", code.as_str());
     println!("relay fingerprint: {}", identity.fingerprint());

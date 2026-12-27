@@ -5,7 +5,9 @@
 # only). Relative paths start at this file's folder.
 state_dir = "/var/lib/patina-relay"
 
-# Host name or address (with port) clients use; only printed into invitations.
+# Host name or address (with port) clients use; only printed into invitation links. Behind a
+# reverse proxy (mode ws) the proxy's host and path, e.g. "relay.example.org/patina"; IPv6
+# addresses in brackets.
 # public_address = "relay.example.org:7443"
 
 [listen]
