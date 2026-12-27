@@ -105,8 +105,8 @@ impl Merged {
     }
 }
 
-/// `current` with the entries of `file`: an entry with the same name is replaced in place, a new
-/// one is added at the end while there is room for it (at most `max`). Also returns how many
+/// `current` with the entries of `file`: an entry with the same name (exactly, else without
+/// case) is replaced in place, a new one is added at the end while there is room for it (at most `max`). Also returns how many
 /// did not fit.
 fn by_name<T: Clone>(
     current: &[T],
@@ -117,10 +117,12 @@ fn by_name<T: Clone>(
     let mut list = current.to_vec();
     let mut left_out = 0;
     for entry in file {
-        match list
-            .iter()
-            .position(|known| same_name(name(known), name(entry)))
-        {
+        // Exactly the name first: entries may differ only in case (VPN profiles).
+        let exact = list.iter().position(|known| name(known) == name(entry));
+        match exact.or_else(|| {
+            list.iter()
+                .position(|known| same_name(name(known), name(entry)))
+        }) {
             Some(index) => list[index] = entry.clone(),
             None if list.len() < max => list.push(entry.clone()),
             None => left_out += 1,
@@ -1074,6 +1076,18 @@ pub(crate) mod tests {
 
     fn only(area: Area, mode: Mode) -> BTreeMap<Area, Mode> {
         [(area, mode)].into_iter().collect()
+    }
+
+    /// Two entries whose names differ only in case (VPN profiles from `Office.conf` and
+    /// `office.conf`): an entry of the file replaces the one with exactly its name, not the
+    /// first one that matches without case.
+    #[test]
+    fn an_exact_name_is_replaced_before_one_that_differs_in_case() {
+        let current = [("Office", 1), ("office", 2), ("lab", 3)];
+        let file = [("office", 9), ("LAB", 8)];
+        let (list, left_out) = by_name(&current, &file, |entry| entry.0, 10);
+        assert_eq!(list, [("Office", 1), ("office", 9), ("LAB", 8)]);
+        assert_eq!(left_out, 0);
     }
 
     #[test]
