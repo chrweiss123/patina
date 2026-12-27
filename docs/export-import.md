@@ -61,6 +61,12 @@ area can be switched off, and imported with:
 * **Replace**: the area becomes what the file holds; for the own color
   schemes this removes the files the export does not have.
 
+A VPN profile that an import removes (with "Replace", or one whose name only
+differs in case with "Merge") also loses its keys in the keyring, and the page
+says for how many; a profile that stays keeps them. Going back to the saved
+state later brings such a profile back without keys: import its `.conf` file
+again.
+
 In both modes the settings of this computer keep their values, and host lists
 marked "Only on this device" stay, with their notes. An area the file holds
 but this computer cannot take (an unreadable `hosts.toml` or

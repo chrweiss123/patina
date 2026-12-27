@@ -200,6 +200,24 @@ pub struct Shown {
     handle: Option<image::Handle>,
 }
 
+impl Shown {
+    pub fn new(name: String, preview: Preview) -> Shown {
+        let handle = match &preview {
+            Preview::Image(rgba) => Some(image::Handle::from_rgba(
+                rgba.width,
+                rgba.height,
+                rgba.pixels.clone(),
+            )),
+            _ => None,
+        };
+        Shown {
+            name,
+            preview,
+            handle,
+        }
+    }
+}
+
 type Job = Box<dyn FnOnce(&mut dyn FnMut(u64)) -> Event + Send>;
 
 /// The panel's state in one window.
@@ -767,21 +785,7 @@ impl App {
                 name,
                 result,
             } if answered == gen => match result {
-                Ok(preview) => {
-                    let handle = match &preview {
-                        Preview::Image(rgba) => Some(image::Handle::from_rgba(
-                            rgba.width,
-                            rgba.height,
-                            rgba.pixels.clone(),
-                        )),
-                        _ => None,
-                    };
-                    self.w.files.preview = Some(Shown {
-                        name,
-                        preview,
-                        handle,
-                    });
-                }
+                Ok(preview) => self.w.files.preview = Some(Shown::new(name, preview)),
                 Err(error) => self.files_failed(error),
             },
             Event::Connected { .. } | Event::Listed { .. } | Event::Previewed { .. } => {}
@@ -1209,6 +1213,10 @@ fn rename_box<'a>(name: &'a str, typed: &'a str) -> Element<'a, Message> {
 
 fn preview_box(shown_preview: &Shown) -> Element<'_, Message> {
     let content: Element<'_, Message> = match (&shown_preview.preview, &shown_preview.handle) {
+        // Presentation mode: a picture can show as much as any text (the box stays).
+        (Preview::Image(_), Some(_)) if crate::present_view::generation().is_some() => {
+            overlay::hint(tr(crate::graphics::paint::HIDDEN_LABEL))
+        }
         (Preview::Image(_), Some(handle)) => image(handle.clone()).width(Length::Fill).into(),
         (
             Preview::Text {

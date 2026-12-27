@@ -376,6 +376,7 @@ impl App {
                 Task::none()
             }
             Msg::Imported(result) => {
+                let mut task = Task::none();
                 let (text, error) = match result.as_ref() {
                     Ok((profile, skipped)) => {
                         let mut text = fill(
@@ -392,7 +393,11 @@ impl App {
                         }
                         match self.vpn_store_profile(profile.clone()) {
                             Ok(()) => (text, false),
-                            Err(why) => (why, true),
+                            Err(why) => {
+                                // The keys are in the keyring, but no profile holds them.
+                                task = self.vpn_forget_keys(vec![profile.name.clone()]);
+                                (why, true)
+                            }
                         }
                     }
                     Err(why) => (why.clone(), true),
@@ -401,7 +406,7 @@ impl App {
                     dialog.vpn.finished(text, error);
                 }
                 self.vpn_page_refresh();
-                Task::none()
+                task
             }
             Msg::KeysLeft(why) => {
                 self.add_notice(fill(
@@ -602,16 +607,43 @@ impl App {
                 if error {
                     return Task::none();
                 }
-                let keys = self.vpn.keys.clone();
-                Task::perform(
-                    crate::updater::blocking(move || keys.delete(&name).map_err(|e| e.message())),
-                    |result| match result.and_then(|inner| inner) {
-                        Ok(()) => Message::Vpn(Msg::Tick),
-                        Err(why) => Message::Vpn(Msg::KeysLeft(why)),
-                    },
-                )
+                self.vpn_forget_keys(vec![name])
             }
         }
+    }
+
+    /// Takes `profiles`, already saved to `vpn.toml` (by an import of settings), as the VPN
+    /// profiles, and removes the keys of the profiles that are gone from the keyring: nothing
+    /// else could ever remove them. How many profiles are gone, and the task that removes them.
+    pub(crate) fn vpn_take_profiles(&mut self, profiles: &[Profile]) -> (usize, Task<Message>) {
+        let gone: Vec<String> = self
+            .vpn
+            .profiles
+            .iter()
+            .map(|profile| profile.name.clone())
+            .collect();
+        self.vpn.profiles = profiles.to_vec();
+        self.vpn_page_refresh();
+        let gone = orphaned(gone, &self.vpn.profiles);
+        (gone.len(), self.vpn_forget_keys(gone))
+    }
+
+    /// Removes the keys of the profiles `names` from the keyring, in the background (the keyring
+    /// may ask); a failure becomes a notice. The keys of a profile that is there are never
+    /// touched.
+    fn vpn_forget_keys(&self, names: Vec<String>) -> Task<Message> {
+        let names = orphaned(names, &self.vpn.profiles);
+        if names.is_empty() {
+            return Task::none();
+        }
+        let keys = self.vpn.keys.clone();
+        Task::perform(
+            crate::updater::blocking(move || forget(keys.as_ref(), &names)),
+            |result| match result.and_then(|inner| inner) {
+                Ok(()) => Message::Vpn(Msg::Tick),
+                Err(why) => Message::Vpn(Msg::KeysLeft(why)),
+            },
+        )
     }
 
     /// The "VPN" page shows the profiles as they are now, and why no VPN can start.
@@ -698,6 +730,30 @@ fn prepare(keys: &dyn KeyStore, profile: &Profile) -> Result<Config, String> {
     })
 }
 
+/// Of `names`, those no profile of `profiles` has. Names compare exactly, as the items of the
+/// keyring do (a profile "Office" never keeps the keys of "office" alive, nor the other way).
+fn orphaned(mut names: Vec<String>, profiles: &[Profile]) -> Vec<String> {
+    names.retain(|name| !profiles.iter().any(|profile| &profile.name == name));
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Removes the keys of `names` from `keys` (a background thread). Each is tried; the first
+/// error is the outcome.
+fn forget(keys: &dyn KeyStore, names: &[String]) -> Result<(), String> {
+    let mut outcome = Ok(());
+    for name in names {
+        if let Err(error) = keys.delete(name) {
+            log::warn!("the keys of a VPN profile stay in the keyring: {error:?}");
+            if outcome.is_ok() {
+                outcome = Err(error.message());
+            }
+        }
+    }
+    outcome
+}
+
 /// Reads a `.conf` file, checks it against the policy and puts its keys into the keyring (a
 /// background thread). The profile (named after the file) and how many keys were skipped.
 /// `names`: the profiles there are; with no room for one more, the keys are not stored (no
@@ -782,6 +838,94 @@ mod tests {
         let mut with_office = full.clone();
         with_office[0] = "office".to_owned();
         assert!(import(&store, &path, &with_office).is_ok());
+    }
+
+    fn named(name: &str) -> Profile {
+        Profile {
+            name: name.to_owned(),
+            ..crate::vpn::file::tests::sample()
+        }
+    }
+
+    /// Only the keys of names no profile has are removed; names compare exactly, like the
+    /// items of the keyring.
+    #[test]
+    fn only_keys_no_profile_holds_are_orphaned() {
+        let names = ["office", "Office", "lab", "lab", "home"].map(str::to_owned);
+        let now = [named("office"), named("home")];
+        assert_eq!(orphaned(names.to_vec(), &now), ["Office", "lab"]);
+        assert!(orphaned(Vec::new(), &now).is_empty());
+    }
+
+    /// An import of settings that replaces the VPN profiles: the keys of those that are gone
+    /// leave the keyring, those of the profiles that stay are kept (the fake Secret Service).
+    #[test]
+    fn an_import_that_removes_profiles_removes_their_keys() {
+        let mut app = quiet_app();
+        app.vpn.profiles = vec![named("office"), named("lab"), named("Home")];
+        let (gone, _task) = app.vpn_take_profiles(&[named("office"), named("home")]);
+        assert_eq!(gone, 2);
+        assert_eq!(app.vpn.profiles, [named("office"), named("home")]);
+        let (gone, _task) = app.vpn_take_profiles(&[named("office"), named("home")]);
+        assert_eq!(gone, 0, "nothing gone, nothing removed");
+
+        let Some(bus) = crate::keyring::tests::start(true) else {
+            return;
+        };
+        let keyring = crate::keyring::Keyring::at(&bus.address);
+        let secrets = crate::vpn::Secrets {
+            private_key: [5; 32],
+            preshared: vec![None],
+        };
+        for name in ["office", "lab", "Home", "home"] {
+            keyring.set(name, &secrets).unwrap();
+        }
+        let before = ["office", "lab", "Home"].map(str::to_owned).to_vec();
+        let gone = orphaned(before, &[named("office"), named("home")]);
+        forget(&keyring, &gone).unwrap();
+        assert_eq!(keyring.get("lab", 1), Ok(None));
+        assert_eq!(keyring.get("Home", 1), Ok(None));
+        assert_eq!(keyring.get("office", 1), Ok(Some(secrets.clone())));
+        assert_eq!(keyring.get("home", 1), Ok(Some(secrets)));
+    }
+
+    /// Each name is tried; the first failure is the outcome.
+    #[test]
+    fn forgetting_keys_tries_every_profile() {
+        struct Failing(crate::vpn::keys::MemoryStore);
+        impl KeyStore for Failing {
+            fn get(
+                &self,
+                profile: &str,
+                peers: usize,
+            ) -> Result<Option<crate::vpn::Secrets>, crate::plugin::secret::SecretError>
+            {
+                self.0.get(profile, peers)
+            }
+            fn set(
+                &self,
+                profile: &str,
+                secrets: &crate::vpn::Secrets,
+            ) -> Result<(), crate::plugin::secret::SecretError> {
+                self.0.set(profile, secrets)
+            }
+            fn delete(&self, profile: &str) -> Result<(), crate::plugin::secret::SecretError> {
+                if profile == "a" {
+                    return Err(crate::plugin::secret::SecretError::Locked);
+                }
+                self.0.delete(profile)
+            }
+        }
+        let store = Failing(crate::vpn::keys::MemoryStore::default());
+        let secrets = crate::vpn::Secrets {
+            private_key: [6; 32],
+            preshared: vec![None],
+        };
+        store.set("a", &secrets).unwrap();
+        store.set("b", &secrets).unwrap();
+        assert!(forget(&store, &["a".to_owned(), "b".to_owned()]).is_err());
+        assert_eq!(store.get("b", 1), Ok(None));
+        assert!(store.get("a", 1).unwrap().is_some());
     }
 
     #[test]

@@ -23,14 +23,14 @@
 mod blocks;
 mod bookmarks;
 mod broadcast;
-mod draw;
+pub(crate) mod draw;
 mod images;
 mod mem;
 mod meter;
 mod output;
 mod pane_limit;
 mod panes;
-mod payload;
+pub(crate) mod payload;
 mod plugins;
 mod resize;
 mod rules;

@@ -823,6 +823,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.dim,
                 self.ligatures,
                 &masked,
+                self.present.is_some(),
             );
             if let Some(Ok(mut marks)) = self.bookmarks.map(std::cell::RefCell::try_borrow_mut) {
                 let rows = marks.rows_in_view(&term);
@@ -1715,6 +1716,7 @@ fn paint(
     dim: f32,
     ligatures: bool,
     masked: &[Vec<std::ops::Range<usize>>],
+    images_hidden: bool,
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -1888,7 +1890,14 @@ fn paint(
     // Images over their cells (lock order: the terminal is held, then the images).
     if !image_runs.is_empty() {
         let cell = Size::new(metrics.width, metrics.height);
-        graphics::paint::draw(frame, &image_runs, &mut images.store(), cell, excluded);
+        graphics::paint::draw(
+            frame,
+            &image_runs,
+            &mut images.store(),
+            cell,
+            excluded,
+            images_hidden,
+        );
     }
     if !link_runs.runs.is_empty() {
         let t = theme::tokens();

@@ -54,6 +54,7 @@ mod de_links;
 mod de_loghl;
 mod de_menu_settings;
 mod de_meter;
+mod de_misc;
 mod de_notice;
 mod de_palette;
 mod de_panels;
@@ -97,7 +98,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 86] = [
+const TABLES: [&[(&str, &str)]; 87] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -184,6 +185,7 @@ const TABLES: [&[(&str, &str)]; 86] = [
     de_runtime::ENTRIES,
     de_trust::ENTRIES,
     de_panels::ENTRIES,
+    de_misc::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -670,6 +672,8 @@ pub(crate) mod tests {
             include_str!("sftp.rs"),
             include_str!("files.rs"),
             include_str!("files_app.rs"),
+            include_str!("graphics/paint.rs"),
+            include_str!("transfer_app.rs"),
             include_str!("settings_ai.rs"),
             include_str!("ai/chat_app.rs"),
             include_str!("ai/client.rs"),

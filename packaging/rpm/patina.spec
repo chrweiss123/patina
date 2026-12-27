@@ -36,6 +36,21 @@ panes. It runs natively on Wayland and falls back to X11 when needed.
 %install
 mkdir -p %{buildroot}
 cp -a %{stage_dir}/usr %{buildroot}/usr
+# The AppArmor profile that allows the user namespace of the pane VPN where AppArmor restricts
+# them (docs/vpn.md); loaded after installation when AppArmor runs, unloaded on removal.
+install -Dm644 %{stage_dir}/usr/share/doc/patina/apparmor/patina %{buildroot}/etc/apparmor.d/patina
+
+%post
+if command -v apparmor_parser >/dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+    # An older AppArmor without the rule (it restricts nothing then) is no error.
+    apparmor_parser -r -T -W /etc/apparmor.d/patina 2>/dev/null || :
+fi
+
+%preun
+if [ "$1" -eq 0 ] && command -v apparmor_parser >/dev/null 2>&1 \
+    && [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/patina ]; then
+    apparmor_parser -R /etc/apparmor.d/patina 2>/dev/null || :
+fi
 
 %files
 %license /usr/share/licenses/patina/LICENSE
@@ -46,6 +61,7 @@ cp -a %{stage_dir}/usr %{buildroot}/usr
 %doc /usr/share/doc/patina/SECURITY.md
 %doc /usr/share/doc/patina/policy.example.toml
 %doc /usr/share/doc/patina/patina.terminfo
+%doc /usr/share/doc/patina/apparmor/patina
 %doc /usr/share/doc/patina/LICENSE-DejaVu.txt
 %doc /usr/share/doc/patina/LICENSE-Inter.txt
 %doc /usr/share/doc/patina/LICENSE-JetBrainsMono.txt
@@ -53,6 +69,7 @@ cp -a %{stage_dir}/usr %{buildroot}/usr
 /usr/share/applications/io.github.chrweiss123.Patina.desktop
 /usr/share/icons/hicolor/*/apps/io.github.chrweiss123.Patina.*
 /usr/share/terminfo/p/patina
+%config(noreplace) /etc/apparmor.d/patina
 
 %changelog
 * %{build_date} chrweiss123 <119042134+chrweiss123@users.noreply.github.com> - %{pkg_version}-1

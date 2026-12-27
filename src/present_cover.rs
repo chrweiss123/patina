@@ -1240,3 +1240,75 @@ fn every_view_takes_its_text_widgets_from_here() {
     );
     assert!(direct_uses("crate::present_view::text(x); use iced::widget::text_editor;").is_empty());
 }
+
+/// A picture can show as much as any text: while the mode is on, the preview of an image in the
+/// file browser is a box with a label instead.
+#[test]
+fn presentation_mode_hides_the_image_preview_of_the_file_browser() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let (mut app, _) = app_with_sample();
+    let _ = app.toggle_sidebar(Panel::Files);
+    app.w.files.at = Some(crate::files_app::At {
+        launch: None,
+        dir: "/home/user".into(),
+    });
+    app.w.files.preview = Some(crate::files_app::Shown::new(
+        "photo.png".into(),
+        crate::files::Preview::Image(crate::graphics::decode::Rgba {
+            width: 2,
+            height: 2,
+            pixels: vec![200; 16],
+        }),
+    ));
+    let label = crate::graphics::paint::HIDDEN_LABEL;
+    assert!(crate::i18n::tests::has_german(label));
+    presenting(&mut app, false);
+    assert!(!shown(&app).iter().any(|text| text == label));
+    presenting(&mut app, true);
+    assert!(shown(&app).iter().any(|text| text == label));
+    presenting(&mut app, false);
+    assert!(!shown(&app).iter().any(|text| text == label));
+}
+
+/// The images in a pane (kitty graphics, Sixel) are drawn as a placeholder while the mode is
+/// on, also those that came before it was turned on; turned off, they show again.
+#[test]
+fn presentation_mode_hides_the_images_in_the_terminal() {
+    use std::time::{Duration, Instant};
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("image");
+    // One colour, 64 × 64 pixels: (200, 100, 50).
+    std::fs::write(&path, crate::stress::payload::kitty_zlib_image(1, 64, 64)).unwrap();
+    let shell = crate::Shell::new(
+        "/bin/sh".to_owned(),
+        vec![
+            "-c".to_owned(),
+            "cat \"$0\"; exec sleep 600".to_owned(),
+            path.display().to_string(),
+        ],
+    );
+    let mut app = App::with_shell(Some(shell)).0;
+    let mut painter = crate::stress::draw::Painter::new(Size::new(800.0, 600.0));
+    let mut image_pixels = |app: &App| {
+        app.focused().cache.clear();
+        painter
+            .raster(app)
+            .chunks_exact(4)
+            .filter(|pixel| {
+                pixel[0].abs_diff(200) <= 2
+                    && pixel[1].abs_diff(100) <= 2
+                    && pixel[2].abs_diff(50) <= 2
+            })
+            .count()
+    };
+    // The image is decoded on its own thread.
+    let until = Instant::now() + Duration::from_secs(10);
+    while image_pixels(&app) == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(image_pixels(&app) > 500, "the image is drawn");
+    presenting(&mut app, true);
+    assert_eq!(image_pixels(&app), 0, "the image shows while presenting");
+    presenting(&mut app, false);
+    assert!(image_pixels(&app) > 500, "the image is drawn again");
+}
