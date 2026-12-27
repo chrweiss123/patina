@@ -62,8 +62,8 @@ the form first. The system policy can forbid sharing such panes.
 
 The panel lists every remote connection with:
 
-- **End to end**: encrypted, and with which procedures (post-quantum: X25519 + ML-KEM-1024,
-  Ed25519 + ML-DSA-87, SLH-DSA, ChaCha20-Poly1305, HKDF-SHA-512).
+- **End to end**: encrypted, and every procedure of the session's suite as the session
+  names it (key exchange, signatures, encryption; see [Protocol of remote access](protocol.md)).
 - **Peer**: the device's name and fingerprint, verified at pairing.
 - **Path**: direct, or the relay's name.
 - **Outer layer**: the TLS between this device and the relay, and whether its key exchange is

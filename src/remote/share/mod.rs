@@ -9,14 +9,21 @@
 //! * [`lock`]: the screen lock (D-Bus), which ends guests.
 //! * [`registry`]: the device store and the control on the registry of `remote/devices`.
 //! * [`policy`], [`settings`]: the `[remote]` sharing keys and the `[sharing]` settings.
+//! * [`command`]: the messages and palette entries.
 //! * [`app`]: the application glue (menu, palette, panel, bar, read-only tab).
 
 // shortcut: the transport (paths: `Links`, `Hub::receive`, `Hub::closed`) is wired at
-// integration; until then the binary reaches only the `Unwired` stand-in for it, so its entry
-// points look unused outside the tests.
-#![cfg_attr(not(test), allow(dead_code))]
+// integration; remove this then.
+#![cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "the binary reaches only the `Unwired` stand-in for the transport until the connection layer is wired"
+    )
+)]
 
 pub mod app;
+pub mod command;
 pub mod hub;
 pub mod lock;
 pub mod policy;

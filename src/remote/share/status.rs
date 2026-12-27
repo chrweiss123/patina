@@ -114,7 +114,7 @@ pub fn question(deviation: Deviation) -> &'static str {
 mod tests {
     use super::super::hub::fake::{facts, FakeDevices, FakeLinks};
     use super::*;
-    use patina_link::{Rights, TrustLevel};
+    use patina_link::{Rights, Suite, TrustLevel};
 
     #[test]
     fn the_status_names_everything_and_turns_red_on_a_deviation() {
@@ -126,7 +126,8 @@ mod tests {
         let shown = statuses(&hub, &links, &devices);
         let first = &shown[0];
         assert_eq!(first.name, "dev1");
-        assert!(first.post_quantum.unwrap().contains("ML-KEM-1024"));
+        // Every algorithm of the suite, as the session names them.
+        assert_eq!(first.post_quantum, Some(Suite::HybridPq1.describe()));
         assert_eq!(first.fingerprint.len(), 16 * 4 + 15);
         assert_eq!(first.path, "Relay “home”");
         assert_eq!(first.outer, "TLS 1.3, X25519MLKEM768 (post-quantum)");

@@ -20,6 +20,7 @@ use iced::widget::{button, column, container, pane_grid, row, scrollable, space}
 use iced::{Element, Length, Task};
 use patina_link::{Fingerprint, Rights, TrustLevel};
 
+pub use super::command::Msg;
 use super::hub::{ConnId, Device, Devices, Effect, Env, Hub, InviteState, Links};
 use super::lock::Watcher;
 use super::registry::{RegistryDevices, ShareControl};
@@ -37,34 +38,6 @@ use crate::{App, Message, Pane, Win};
 const TICK: Duration = Duration::from_millis(50);
 /// Most bytes of a watched tab's input kept between two ticks (more is typing nobody needs).
 const MAX_PENDING_INPUT: usize = 64 * 1024;
-
-/// Messages of live sharing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Msg {
-    Tick,
-    /// "Share pane…" for this pane (the menu), or for the focused one (`None`: the palette).
-    Open(Option<PaneId>),
-    Choose(Fingerprint, bool),
-    Guest(bool),
-    Start,
-    CancelForm,
-    CopyCode(u32, u64),
-    /// The digits of a guest's pairing: they match (or not).
-    ConfirmInvite(u64, bool),
-    CancelInvite(u32, u64),
-    Typing(u32, ConnId, bool),
-    Remove(u32, ConnId),
-    End(u32),
-    /// "End sharing" in the bar of a shared pane.
-    EndPane(PaneId),
-    Accept(usize),
-    Decline(usize),
-    /// "Leave" for the watched pane in this tab pane.
-    Leave(PaneId),
-    Answer(usize, bool),
-    EmergencyStop,
-    ShowPanel,
-}
 
 /// The share form in the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,22 +164,6 @@ fn unix_now() -> u64 {
 
 fn share_msg(msg: Msg) -> Message {
     Message::Share(msg)
-}
-
-/// The palette's entries of live sharing (only while the policy allows sharing; the
-/// emergency stop always).
-pub fn palette_entries() -> Vec<(&'static str, &'static str, Msg)> {
-    let mut out = Vec::new();
-    if crate::policy::current().sharing.sharing {
-        out.push(("share:pane", "Share pane…", Msg::Open(None)));
-    }
-    out.push(("remote:panel", "Show remote access", Msg::ShowPanel));
-    out.push((
-        "remote:stop",
-        "Emergency stop: end all remote connections and shares",
-        Msg::EmergencyStop,
-    ));
-    out
 }
 
 impl App {

@@ -59,6 +59,7 @@ pub enum Outer {
 pub struct ConnectionFacts {
     /// The verified peer (its root key's fingerprint).
     pub peer: Fingerprint,
+    /// `Session::info().suite`: the status names its algorithms from it, never by itself.
     pub suite: Suite,
     pub path: PathKind,
     pub outer: Outer,
@@ -350,7 +351,10 @@ impl Hub {
 
     /// Shares `pane` with the paired devices `peers` and, with `guest_minutes`, makes a
     /// one-time code for a guest. A pane already shared gets the new viewers.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "what is shared, with whom and how, all from the form"
+    )]
     pub fn share(
         &mut self,
         pane: PaneId,

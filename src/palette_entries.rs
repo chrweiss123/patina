@@ -158,7 +158,7 @@ pub enum Command {
     VpnOff(PaneId),
     /// Live sharing and remote access: share the focused pane, the panel, the emergency stop
     /// (see `remote/share/app.rs`).
-    Remote(crate::remote::share::app::Msg),
+    Remote(crate::remote::share::command::Msg),
     /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
     TmuxConnect,
     /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
@@ -1409,7 +1409,7 @@ fn vpn(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 
 /// "Share pane…", "Show remote access" and the emergency stop (see `remote/share/app.rs`).
 fn remote(out: &mut Vec<PaletteEntry>) {
-    for (id, english, msg) in crate::remote::share::app::palette_entries() {
+    for (id, english, msg) in crate::remote::share::command::palette_entries() {
         out.push(bilingual_entry(
             id.to_owned(),
             Kind::Action,

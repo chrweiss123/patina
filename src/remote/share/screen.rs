@@ -92,7 +92,7 @@ pub fn snapshot<T>(term: &Term<T>, masker: Option<&Masker>) -> Snapshot {
         && mode.contains(TermMode::SHOW_CURSOR)
         && cursor.column.0 < cols
         && (cursor.line.0 as usize) < rows)
-        .then(|| (cursor.column.0 as u16, cursor.line.0 as u16));
+        .then_some((cursor.column.0 as u16, cursor.line.0 as u16));
     let mut modes = 0;
     if mode.contains(TermMode::APP_CURSOR) {
         modes |= proto::MODE_APP_CURSOR;

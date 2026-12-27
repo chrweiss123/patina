@@ -725,6 +725,7 @@ pub(crate) mod tests {
             include_str!("remote/share/status.rs"),
             include_str!("remote/share/policy.rs"),
             include_str!("remote/share/settings.rs"),
+            include_str!("remote/share/registry.rs"),
         ] {
             assert_translated(source);
         }

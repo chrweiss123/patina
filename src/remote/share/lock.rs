@@ -17,7 +17,7 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    #[cfg_attr(test, allow(dead_code))] // tests inject the flag, never D-Bus
+    #[cfg_attr(test, allow(dead_code, reason = "tests inject the flag, never D-Bus"))]
     pub fn start() -> Watcher {
         let locked = Arc::new(AtomicBool::new(false));
         let flag = locked.clone();
@@ -58,7 +58,7 @@ pub fn means_locked(interface: &str, member: &str, active: Option<bool>) -> bool
     }
 }
 
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(test, allow(dead_code, reason = "tests inject the flag, never D-Bus"))]
 async fn listen(locked: Arc<AtomicBool>) {
     use iced::futures::StreamExt;
 
