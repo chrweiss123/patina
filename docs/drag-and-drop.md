@@ -69,9 +69,8 @@ the window they open the plugin install or the import, never an upload.
 
 ## Security
 
-- Nothing is typed with Enter; a path is quoted for a POSIX shell (bash, zsh, dash; fish
-  reads a backslash inside single quotes differently) and refused when it has a control or
-  invisible character.
+- Nothing is typed with Enter; a path is quoted as one word for a POSIX shell (bash, zsh,
+  dash) and for fish, and refused when it has a control or invisible character.
 - Uploads create new files with `O_EXCL` (mode 0600 on the host); replacing needs a second
   answer, and a live host needs Ctrl+Enter or the red button.
 - ssh is started without a shell; host and user are checked as for every host pane.

@@ -168,6 +168,20 @@ fn read_secret(serial: u64, send: bool, store: &dyn PasswordStore, id: &str) -> 
     Message::Password(Msg::Fetched(serial, send, result))
 }
 
+/// Whether telnet shows the pane's lines: Patina opened it as a telnet connection, or telnet
+/// runs in its foreground. telnet sets echo off and line editing on when its server asks for it
+/// (`WILL ECHO` without `SGA`), so a prompt of the server looks like one of this machine.
+fn runs_telnet(pane: &crate::Pane) -> bool {
+    pane.launch
+        .as_ref()
+        .is_some_and(|launch| matches!(launch.connect, crate::hosts::Connect::Telnet(_)))
+        || pane.session.foreground_command().is_some_and(|argv| {
+            argv.first()
+                .and_then(|program| std::path::Path::new(program).file_name())
+                .is_some_and(|name| name == "telnet")
+        })
+}
+
 /// This machine's name.
 fn hostname() -> Option<String> {
     Some(crate::snippet_scope::local_hostname())
@@ -238,7 +252,7 @@ impl App {
                 .map(|seen| (seen.host, seen.user)),
         };
         let facts = password::Pane {
-            local: pane.session.echo_hidden(),
+            local: pane.session.echo_hidden() && !runs_telnet(pane),
             connection,
             hostname: hostname(),
         };
@@ -919,6 +933,71 @@ mod tests {
         );
         std::thread::sleep(Duration::from_millis(200));
         assert!(!app.focused().session.visible_text().contains(&hex(SECRET)));
+    }
+
+    #[test]
+    fn a_telnet_server_cannot_pass_its_prompt_off_as_one_of_this_machine() {
+        let dir = crate::test_dir::TempDir::sub("password-telnet");
+        let (mut app, store) = app_with_entry(&dir);
+        store.add(
+            "Bank",
+            &[("patina-host", "bank"), ("patina-user", "root")],
+            "other-secret",
+        );
+        // telnet turns echo off and keeps line editing on when its server asks for it (WILL
+        // ECHO without SGA): the terminal modes then look like those of a local sudo.
+        const CLAIM: &str =
+            "stty -echo; printf 'Password for root''@bank: '; read pw; stty echo; echo; echo answered";
+        let claim = |app: &mut App, command: &str| {
+            type_text(app, command);
+            enter(app);
+            wait_for_line(app, |line| line.starts_with("Password for root@bank:"));
+            wait_until("echo off", || app.focused().session.echo_hidden());
+        };
+        let answer_it = |app: &mut App| {
+            type_text(app, "x");
+            enter(app);
+            wait_for_line(app, |line| line == "answered");
+            type_text(app, "clear");
+            enter(app);
+            wait_until("cleared", || {
+                !app.focused().session.visible_text().contains("answered")
+            });
+        };
+        // A program of this machine that asks so is trusted with the host it names.
+        claim(&mut app, CLAIM);
+        look(&mut app, &store);
+        assert_eq!(choices(&app)[0].label, "Bank");
+        answer_it(&mut app);
+        look(&mut app, &store);
+        // A pane Patina opened as a telnet connection: the prompt is the server's.
+        app.focused_mut().launch = Some(crate::connection::Launch {
+            host: "sw01".to_owned(),
+            user: None,
+            connect: crate::hosts::Connect::Telnet(23),
+        });
+        claim(&mut app, CLAIM);
+        look(&mut app, &store);
+        assert_eq!(
+            phase(&app),
+            None,
+            "no offer for the host a telnet server names"
+        );
+        answer_it(&mut app);
+        // telnet started in a shell (a renamed bash stands in for it).
+        app.focused_mut().launch = None;
+        let bash = crate::envpath::find_in_path("bash", std::env::var_os("PATH").as_deref())
+            .expect("bash");
+        let fake = dir.join("telnet");
+        std::fs::copy(bash, &fake).unwrap();
+        claim(
+            &mut app,
+            &format!("\"{}\" --norc -c \"{CLAIM}\"", fake.display()),
+        );
+        look(&mut app, &store);
+        assert_eq!(phase(&app), None, "no offer inside a telnet run in a shell");
+        answer_it(&mut app);
+        assert_eq!(store.secrets_read.load(Ordering::SeqCst), 0);
     }
 
     #[test]

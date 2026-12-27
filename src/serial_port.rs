@@ -6,7 +6,9 @@
 //! `O_NONBLOCK` (the open does not wait for a carrier) and `O_CLOEXEC`, then claimed with
 //! `TIOCEXCL`: while Patina holds it, nobody else (but root) can open it, so two panes or a
 //! `screen` never read each other's bytes. It is set to raw mode with the profile's speed,
-//! framing and flow control (`CLOCAL`: modem lines are ignored), then made blocking again.
+//! framing and flow control (`CLOCAL`: modem lines are ignored). It stays non-blocking: the
+//! bridge waits in `poll`, and a write the device takes nothing of (flow control held by the far
+//! end) waits at most 30 seconds, or until the pane goes.
 //!
 //! The pane is a session without a process (`Session::virtual_pane`, as for tmux panes): one
 //! thread per console copies the device's bytes to the pane and the typed bytes to the device.
@@ -22,7 +24,9 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::hosts;
 use crate::i18n::{fill, tr};
@@ -215,13 +219,7 @@ pub fn open(device: &Path, profile: &Profile) -> Result<Device, OpenError> {
     }
     let device = Device(file);
     configure(device.file(), profile, speed)?;
-    // Blocking from now on: the bridge waits in `poll` and writes at the line's speed.
-    // SAFETY: fcntl on an fd we own.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    // SAFETY: as above.
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
-        return Err(OpenError::Other(io::Error::last_os_error()));
-    }
+    // Non-blocking stays: the bridge waits in `poll`, also for room to write (see `write_device`).
     Ok(device)
 }
 
@@ -319,8 +317,17 @@ pub fn bridge(device: Device, port: VirtualPort, device_name: String) -> io::Res
         .map(drop)
 }
 
+/// How long a write to the device may wait without a byte going out (the far end holds the
+/// flow control) before the bridge ends as for a lost device.
+const WRITE_STALL: Duration = Duration::from_secs(30);
+
 /// The copy loop: device to pane and pane to device, until one side goes away.
-pub fn copy(device: &File, peer: &std::os::unix::net::UnixStream) -> BridgeEnd {
+pub fn copy(device: &File, peer: &UnixStream) -> BridgeEnd {
+    copy_within(device, peer, WRITE_STALL)
+}
+
+/// [`copy`] with the longest wait for the device to take output.
+fn copy_within(device: &File, peer: &UnixStream, stall: Duration) -> BridgeEnd {
     let mut buffer = [0u8; 4096];
     loop {
         let mut fds = [
@@ -348,8 +355,8 @@ pub fn copy(device: &File, peer: &std::os::unix::net::UnixStream) -> BridgeEnd {
             match (&*peer).read(&mut buffer) {
                 Ok(0) => return BridgeEnd::PaneClosed,
                 Ok(count) => {
-                    if let Err(err) = (&*device).write_all(&buffer[..count]) {
-                        return BridgeEnd::DeviceGone(err.to_string());
+                    if let Err(end) = write_device(device, peer, &buffer[..count], stall) {
+                        return end;
                     }
                 }
                 Err(err) if retry(&err) => {}
@@ -371,6 +378,65 @@ pub fn copy(device: &File, peer: &std::os::unix::net::UnixStream) -> BridgeEnd {
     }
 }
 
+/// Writes all of `bytes` to the non-blocking `device`, waiting in `poll` while it takes nothing.
+/// Ends the bridge when the pane goes meanwhile, or when nothing went out for `stall`: a write
+/// never waits for good, so closing the pane always frees the device.
+fn write_device(
+    device: &File,
+    peer: &UnixStream,
+    mut bytes: &[u8],
+    stall: Duration,
+) -> Result<(), BridgeEnd> {
+    let mut since = Instant::now();
+    while !bytes.is_empty() {
+        match (&*device).write(bytes) {
+            Ok(0) => return Err(BridgeEnd::DeviceGone(tr("hang-up").to_owned())),
+            Ok(count) => {
+                bytes = &bytes[count..];
+                since = Instant::now();
+                continue;
+            }
+            Err(err) if retry(&err) => {}
+            Err(err) => return Err(BridgeEnd::DeviceGone(err.to_string())),
+        }
+        let left = stall.saturating_sub(since.elapsed());
+        if left.is_zero() {
+            return Err(BridgeEnd::DeviceGone(
+                tr("the device takes no output").to_owned(),
+            ));
+        }
+        let mut fds = [
+            libc::pollfd {
+                fd: device.as_raw_fd(),
+                events: libc::POLLOUT,
+                revents: 0,
+            },
+            // No events asked: a closed pane still reports POLLHUP.
+            libc::pollfd {
+                fd: peer.as_raw_fd(),
+                events: 0,
+                revents: 0,
+            },
+        ];
+        let wait = i32::try_from(left.as_millis()).unwrap_or(i32::MAX).max(1);
+        // SAFETY: `fds` is a valid array of two pollfd for the call.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, wait) };
+        if ready < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() != io::ErrorKind::Interrupted {
+                return Err(BridgeEnd::DeviceGone(err.to_string()));
+            }
+        }
+        if fds[1].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+            return Err(BridgeEnd::PaneClosed);
+        }
+        if fds[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+            return Err(BridgeEnd::DeviceGone(tr("hang-up").to_owned()));
+        }
+    }
+    Ok(())
+}
+
 fn retry(err: &io::Error) -> bool {
     matches!(
         err.kind(),
@@ -381,8 +447,6 @@ fn retry(err: &io::Error) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::os::unix::net::UnixStream;
-    use std::time::{Duration, Instant};
 
     /// A pseudo terminal standing in for a serial device: the master is "the device's far
     /// end", the slave's path is what Patina opens. The master is close-on-exec from the start
@@ -449,10 +513,10 @@ pub(crate) mod tests {
         assert_eq!(tio.c_lflag & (libc::ICANON | libc::ECHO), 0, "raw mode");
         // SAFETY: valid termios.
         assert_eq!(unsafe { libc::cfgetospeed(&tio) }, libc::B9600);
-        // Blocking again, and close-on-exec.
+        // Non-blocking (the bridge waits in poll, see `write_device`), and close-on-exec.
         // SAFETY: fcntl on a valid fd.
         let flags = unsafe { libc::fcntl(device.as_raw_fd(), libc::F_GETFL) };
-        assert_eq!(flags & libc::O_NONBLOCK, 0);
+        assert_ne!(flags & libc::O_NONBLOCK, 0);
         // SAFETY: as above.
         let fd_flags = unsafe { libc::fcntl(device.as_raw_fd(), libc::F_GETFD) };
         assert_ne!(fd_flags & libc::FD_CLOEXEC, 0);
@@ -561,6 +625,58 @@ pub(crate) mod tests {
             assert!(Instant::now() < deadline, "still held");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_device_that_takes_no_output_never_holds_the_bridge() {
+        // XOFF from the far end stops the output: a write to the device waits for an XON.
+        let start = |stall| {
+            let (mut master, path) = pty_pair();
+            let device = open(&path, &profile()).unwrap();
+            master.write_all(&[0x13]).unwrap();
+            // The XOFF takes effect a moment later: until then the device has room for output.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let mut fds = [libc::pollfd {
+                    fd: device.file().as_raw_fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                }];
+                // SAFETY: a valid array of one pollfd for the call.
+                unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) };
+                if fds[0].revents & libc::POLLOUT == 0 {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "output not stopped");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let (ours, peer) = UnixStream::pair().unwrap();
+            let (end_ours, end) = UnixStream::pair().unwrap();
+            std::thread::spawn(move || {
+                let end_of = copy_within(device.file(), &peer, stall);
+                drop(device);
+                drop(end);
+                end_of
+            });
+            (&ours).write_all(&[b'x'; 8192]).unwrap();
+            end_ours
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            (master, path, ours, end_ours)
+        };
+        // The pane goes while the write waits: the bridge ends and lets the device go.
+        let (_master, path, ours, end_ours) = start(Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(200));
+        drop(ours);
+        assert_eq!((&end_ours).read(&mut [0u8; 1]).unwrap(), 0, "bridge ended");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(OpenError::Busy) = open(&path, &profile()) {
+            assert!(Instant::now() < deadline, "still held");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The device takes nothing for the whole wait: the bridge ends as for a lost device.
+        let (_master, _path, _ours, end_ours) = start(Duration::from_millis(300));
+        assert_eq!((&end_ours).read(&mut [0u8; 1]).unwrap(), 0, "bridge ended");
     }
 
     #[test]

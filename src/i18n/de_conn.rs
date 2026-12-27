@@ -4,8 +4,8 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     (
-        "{program} is not installed on this computer. Install it with your package manager (for example “sudo pacman -S {program}” or “sudo apt install {program}”); Patina never installs anything.",
-        "{program} ist auf diesem Computer nicht installiert. Installiere es mit deiner Paketverwaltung (zum Beispiel „sudo pacman -S {program}“ oder „sudo apt install {program}“); Patina installiert nie etwas.",
+        "{program} is not installed on this computer. Install it with your package manager (for example “sudo pacman -S {pacman}” or “sudo apt install {program}”); Patina never installs anything.",
+        "{program} ist auf diesem Computer nicht installiert. Installiere es mit deiner Paketverwaltung (zum Beispiel „sudo pacman -S {pacman}“ oder „sudo apt install {program}“); Patina installiert nie etwas.",
     ),
     ("A serial console is not reached over the network.", "Eine serielle Konsole wird nicht über das Netz erreicht."),
     ("Connect to {host} with {kind}", "Mit {host} über {kind} verbinden"),
@@ -32,6 +32,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("expected a host name and a connection type", "Hostname und Verbindungsart erwartet"),
     ("expected a name and a device", "Name und Gerät erwartet"),
     ("hang-up", "Verbindung aufgelegt"),
+    ("the device takes no output", "das Gerät nimmt keine Ausgabe an"),
     ("invalid device (/dev/tty*, /dev/rfcomm* or a link in /dev/serial/)", "ungültiges Gerät (/dev/tty*, /dev/rfcomm* oder ein Link in /dev/serial/)"),
     ("invalid framing (data bits 5 to 8, stop bits 1 or 2)", "ungültiges Format (Datenbits 5 bis 8, Stoppbits 1 oder 2)"),
     ("invalid name (letters, digits, “.”, “-” and “_”, not starting with “-”)", "ungültiger Name (Buchstaben, Ziffern, „.“, „-“ und „_“, nicht mit „-“ am Anfang)"),

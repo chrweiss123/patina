@@ -243,6 +243,9 @@ impl Fs {
             }
             Fs::Local => {
                 let file = open_local(Path::new(path)).map_err(|err| io_text(&err))?;
+                if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+                    return Err(tr("No preview for this kind of file.").to_owned());
+                }
                 file.take(limit + 1)
                     .read_to_end(&mut data)
                     .map_err(|err| io_text(&err))?;
@@ -256,6 +259,13 @@ impl Fs {
     /// The preview of the file `path`: a PNG image up to [`PREVIEW_IMAGE`] bytes and
     /// `IMAGE_SIDE` pixels, else the start of a text, else nothing.
     pub fn preview(&self, path: &str) -> Result<Preview, String> {
+        if let Fs::Remote(session) = self {
+            // A FIFO or device on the host: its server would wait in the open for good and hold
+            // the connection (the lock of every later step).
+            if session.run(|client| client.stat(path, true))?.kind() != Kind::File {
+                return Err(tr("No preview for this kind of file.").to_owned());
+            }
+        }
         let (data, more) = self.head(path, PREVIEW_TEXT)?;
         if data.starts_with(b"\x89PNG\r\n\x1a\n") {
             let (data, more) = if more {
@@ -325,11 +335,12 @@ fn list_local(dir: &Path) -> io::Result<Listing> {
     Ok(listing)
 }
 
-/// Opens a local file for reading, never through a link.
+/// Opens a local file for reading, never through a link, and without waiting: a FIFO would
+/// block the open until a writer comes (callers check that it is a file).
 fn open_local(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
 }
 
@@ -560,9 +571,20 @@ pub fn parent(dir: &str) -> String {
     }
 }
 
-/// `path` as one word for a POSIX shell: in single quotes, a single quote as `'\''`.
+/// `path` as one word for a POSIX shell and for fish: in single quotes, a single quote as
+/// `'\''` and a backslash as `'\\'`, both outside the quotes (fish reads `\'` and `\\` inside
+/// single quotes as escapes, so a backslash there would let a quote end the word).
 pub fn quote(path: &str) -> String {
-    format!("'{}'", path.replace('\'', r"'\''"))
+    let mut out = String::from("'");
+    for c in path.chars() {
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// `cd '<path>'` for the input of a pane; `None` when the path has a control or hidden
@@ -682,6 +704,28 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_path_is_one_word_in_bash_and_fish() {
+        let path = r"/x\'; echo INJECTED; # a\\b \ $HOME `id` 'q'";
+        for (shell, flags) in [
+            ("bash", &["--norc", "-c"][..]),
+            ("fish", &["--no-config", "-c"][..]),
+        ] {
+            let Some(program) =
+                crate::envpath::find_in_path(shell, std::env::var_os("PATH").as_deref())
+            else {
+                continue;
+            };
+            let output = Command::new(program)
+                .args(flags)
+                .arg(format!("printf %s {}", quote(path)))
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), path, "{shell}");
+        }
+    }
+
+    #[test]
     fn paths_and_the_cd_command() {
         assert_eq!(join("/", "a"), "/a");
         assert_eq!(join("/x", "a"), "/x/a");
@@ -693,6 +737,11 @@ mod tests {
             r"cd '/tmp/it'\''s here'"
         );
         assert_eq!(cd_command("/a/$(rm -rf ~)").unwrap(), "cd '/a/$(rm -rf ~)'");
+        // A backslash before a quote would end the word in fish (`\'` is an escape there).
+        assert_eq!(
+            cd_command(r"/x\'; id; #").unwrap(),
+            r"cd '/x'\\''\''; id; #'"
+        );
         assert_eq!(cd_command("/a\nrm -rf ~"), None);
         assert_eq!(cd_command("/a\u{202e}b"), None);
         assert!(new_name_problem("ok.txt").is_none());
@@ -750,6 +799,26 @@ mod tests {
         assert!(local
             .preview(&dir.join("link").display().to_string())
             .is_err());
+        // A FIFO is refused at once (opening it the usual way waits for a writer forever).
+        let fifo = dir.join("fifo");
+        crate::config::make_fifo(&fifo);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo.display().to_string();
+        std::thread::spawn(move || tx.send(Fs::Local.preview(&path)).unwrap());
+        let answer = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the preview of a FIFO answers");
+        assert!(answer.is_err());
+        // On a host as well: the server would wait in the open and hold the connection.
+        let shared = remote(dir.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fs = Fs::Remote(shared.clone());
+        std::thread::spawn(move || tx.send(fs.preview("/fifo")).unwrap());
+        let answer = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the preview of a FIFO on a host answers");
+        assert!(answer.is_err());
+        assert!(Fs::Remote(shared).preview("/big.txt").is_ok());
     }
 
     #[test]

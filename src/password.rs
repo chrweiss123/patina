@@ -15,10 +15,11 @@
 //!   was written by a local `sudo`, `su` or `ssh`, so the host and user it names count. A row
 //!   without a host means the host of the pane's connection, else this machine.
 //! * A prompt on the far side of ssh (the local terminal modes cannot tell, see
-//!   `Session::echo_hidden`): the remote host wrote the row and could claim any name. Only the
-//!   host the pane is connected to counts (as Patina started it, or the ssh command line in
-//!   the foreground); a row naming another host gets no offer, and key passphrases (paths on
-//!   the far side) get none either.
+//!   `Session::echo_hidden`) or of telnet (whose server can switch the local echo off, see
+//!   `password_app::runs_telnet`): the remote host wrote the row and could claim any name.
+//!   Only the host the pane is connected to counts (as Patina started it, or the ssh command
+//!   line in the foreground); a row naming another host gets no offer, and key passphrases
+//!   (paths on the far side) get none either.
 //!
 //! The `user@host` of the prompt tracker (`userhost.rs`) is not used: any output can draw it.
 //!
@@ -113,7 +114,8 @@ pub fn parse(row: &str) -> Option<Prompt> {
     }
     let row = row.trim();
     let body = row.strip_suffix(':').unwrap_or(row).trim_end();
-    let lower = body.to_lowercase();
+    // ASCII only: the offsets found in `lower` cut `body`, so both must have the same bytes.
+    let lower = body.to_ascii_lowercase();
     let plain = |kind| Prompt {
         kind,
         user: None,
@@ -391,17 +393,27 @@ pub enum Refused {
     Control,
 }
 
-/// The secret if it may be typed: 1 to [`MAX_SECRET`] bytes without control characters.
+/// The secret if it may be typed: 1 to [`MAX_SECRET`] bytes without control characters (C0,
+/// DEL or C1).
 pub fn checked(secret: Secret) -> Result<Secret, Refused> {
     let bytes = secret.expose();
     if bytes.is_empty() {
         Err(Refused::Empty)
     } else if bytes.len() > MAX_SECRET {
         Err(Refused::TooLong)
-    } else if bytes.iter().any(|&b| b < 0x20 || b == 0x7f) {
+    } else if bytes.iter().any(|&b| b < 0x20 || b == 0x7f) || has_c1(bytes) {
         Err(Refused::Control)
     } else {
         Ok(secret)
+    }
+}
+
+/// Whether `bytes` hold a C1 control (U+0080..U+009F, such as CSI): as a character of UTF-8
+/// text, or as a single byte when the bytes are no UTF-8 (an 8-bit terminal reads them so).
+fn has_c1(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.chars().any(|c| ('\u{80}'..='\u{9f}').contains(&c)),
+        Err(_) => bytes.iter().any(|b| (0x80..=0x9f).contains(b)),
     }
 }
 
@@ -599,6 +611,23 @@ mod tests {
     }
 
     #[test]
+    fn letters_that_grow_when_lowercased_do_not_shift_the_cut() {
+        // `İ` and `Ⱥ` take one byte more in lower case: any output may draw such a row.
+        assert_eq!(
+            parse("İ passphrase for äb:"),
+            Some(prompt(Kind::Passphrase, None, None))
+        );
+        assert_eq!(
+            parse("ȺȺȺ Password for chris@db01:"),
+            Some(prompt(Kind::Other, Some("chris"), Some("db01")))
+        );
+        assert_eq!(
+            parse("ȺȺȺȺȺȺȺȺ Password for ab:"),
+            Some(prompt(Kind::Other, None, Some("ab")))
+        );
+    }
+
+    #[test]
     fn other_rows_are_no_prompt() {
         for row in [
             "",
@@ -791,6 +820,7 @@ mod tests {
     #[test]
     fn only_plain_secrets_are_typed_and_they_are_wiped() {
         assert!(checked(Secret::new(b"hunter2 x".to_vec())).is_ok());
+        assert!(checked(Secret::new("Grüße€".as_bytes().to_vec())).is_ok());
         assert_eq!(checked(Secret::new(Vec::new())).err(), Some(Refused::Empty));
         for bad in [
             &b"pw\nrm -rf ~\n"[..],
@@ -798,6 +828,10 @@ mod tests {
             b"\x03",
             b"pw\x15",
             b"pw\x7f",
+            // C1 controls (U+0080..U+009F; U+009B is CSI), and as single bytes outside UTF-8.
+            "pw\u{9b}31m".as_bytes(),
+            "\u{85}".as_bytes(),
+            b"pw\x9b",
         ] {
             assert_eq!(
                 checked(Secret::new(bad.to_vec())).err(),

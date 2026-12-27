@@ -3,9 +3,10 @@
 //! the text a drop types into a local pane, the files a drop uploads to a host, and the folder
 //! typed for that upload.
 //!
-//! A path is typed only as one POSIX shell word in single quotes (`files::quote`), and never
-//! when it holds a control or invisible character: a line break in it would run the command,
-//! a direction mark would make it read as another one. Nothing here presses Enter.
+//! A path is typed only as one shell word in single quotes (`files::quote`: POSIX shells and
+//! fish), and never when it holds a control or invisible character: a line break in it would
+//! run the command, a direction mark would make it read as another one. Nothing here presses
+//! Enter.
 
 use std::fs;
 use std::path::{Path, PathBuf};

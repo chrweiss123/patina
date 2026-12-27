@@ -186,8 +186,11 @@ the result card.
 ## Copy host names
 
 "Copy host names" puts host names into the clipboard, one per line, each once
-(case does not count), without a line break after the last one, so a paste
-into a shell runs nothing by itself:
+(case does not count), without a line break after the last one. A single name
+pasted into a shell runs nothing by itself; with several names, every line break
+but the last acts as Enter unless the shell takes bracketed paste (bash, zsh and
+fish do by default) or Patina asks first (a paste into several panes), so paste
+several names into a shell only where multi-line paste is confirmed:
 
 - in the tab menu (and "Copy host names" in the palette): the hosts of every
   pane of the tab, or of all tabs of its group in every window, also of ended
