@@ -62,9 +62,13 @@ use, in order, separated by commas. Empty: all relays, in the list's order.
 - A reachable device also holds a **contact address** per paired device, relay and day. Both
   devices of a pairing compute it from their pair secret, the relay's fingerprint and the UTC
   day; nobody else can compute or claim it. The relay therefore sees addresses that change
-  every day and differ at every relay. Around midnight UTC (one hour on each side) the
-  neighbouring day's address is held too, so clocks that differ by less than an hour still
-  meet. A blocked or removed device's contact addresses are given back to the relay within
+  every day and differ at every relay, so relays cannot link them to each other. One relay
+  can link the contact addresses it holds for a device, also across days: the device
+  registers them on its one connection there, with its access key and next to its random
+  address, and the relay sees which of its clients send to which address. Contact addresses
+  keep a device findable only for its paired devices; they do not hide it, or its pairings,
+  from a relay it uses. Around midnight UTC (one hour on each side) the neighbouring day's
+  address is held too, so clocks that differ by less than an hour still meet. A blocked or removed device's contact addresses are given back to the relay within
   30 seconds.
 - The calling device sends its handshake to the contact address from its own random address;
   the answer comes from the other device's random address. The handshake, the access request

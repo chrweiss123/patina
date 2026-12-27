@@ -208,6 +208,28 @@ An offer without an acceptable suite is refused, never answered with a weaker on
   (SECP384R1MLKEM1024 preferred, X25519MLKEM768), only 256-bit cipher suites, or a WebSocket over
   such TLS behind a reverse proxy. See [relay](relay.md).
 
+### Contact addresses
+
+A paired device that is reachable holds a **contact address** per pairing, relay and UTC day,
+where the other device finds it without a directory. Both devices derive its address key from
+their pair secret: `HKDF-SHA-512(salt = "patina contact address v1", ikm = pair secret,
+info = relay fingerprint ‖ responder fingerprint ‖ day)`, 32 bytes, the seed of an address key
+as above; `day` is the UTC day number (Unix seconds / 86400) as 8 bytes, big-endian. The
+responder registers it like any address (proving the key); the initiator sends its handshake
+there from its own random address, and the answer comes from the responder's random address.
+In the last and first hour of a UTC day the responder also holds the neighbouring day's address,
+so clocks that differ by less than an hour still meet. Blocking or removing a device gives its
+contact addresses back at the next refresh (within 30 seconds).
+
+Only the two devices of a pairing can compute or claim the address, and it differs per relay and
+per day, so **relays cannot link** a device's contact addresses to each other. **One relay can**:
+the device registers all of them on its one authenticated connection there (its access key, next
+to its stable random address), so that relay sees which contact addresses belong to the same
+device and how many pairings it serves, also across days, and like any relay it sees which of
+its clients send to which address. Contact addresses keep a device findable only for its paired
+devices and unlinkable across relays; they do not hide the device, or its pairings, from a relay
+it uses.
+
 Relay frames (device ↔ relay; on a byte stream each preceded by a `u32` length, in WebSocket
 mode one binary message each):
 
