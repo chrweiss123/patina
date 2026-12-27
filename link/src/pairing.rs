@@ -163,7 +163,8 @@ impl PairingInvite {
             let mut r = Reader::new(&bytes);
             let rendezvous = RelayAddress(r.array("rendezvous")?);
             let secret = r.bytes(64, "secret")?;
-            if secret.len() < 16 {
+            // At least the 40 bits of a typed code (a typed invite may be shown as a QR code too).
+            if secret.len() < 5 {
                 return Err(Error::Malformed("secret"));
             }
             let secret = Zeroizing::new(secret.to_vec());

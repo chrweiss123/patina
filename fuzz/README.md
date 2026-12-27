@@ -5,7 +5,7 @@ output, its own files and pasted or typed text. They run in CI (job `fuzz` in
 `.github/workflows/ci.yml`): about two minutes per target on every push, pull request
 and manual run, fifteen minutes per target in the weekly scheduled run.
 
-Targets (50):
+Targets (53):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -57,6 +57,9 @@ Targets (50):
 - `table_parser`: The output of a command block for the table view (first byte: the sort; with an odd first byte the first line is the filter): read as CSV/TSV, JSON array, JSON lines or JSON tree within the row, column, size and depth limits, every row has one cell per column and no hidden characters, filtering and sorting give an ordered subset, the CSV copy reads back to the same rows and the Markdown copy keeps one line per row and one separator per column
 - `runbook_parser`: Runbook Markdown files (`runbook.rs`), which may come from someone else: the step, text and title limits hold, every step is bounded and free of control and invisible characters other than tab and line break, the items show every step once and in order, and a step with values builds a command with each value as one quoted word (or a reason why not)
 - `sftp_replies`: What an SFTP server sends to the file browser (the server's side of the stream): packets over the size limit are never taken, replies that parse keep the handle, name and count limits and write back to the same reply, and the client keeps its promises on the same bytes: a listing within the entry limit with only plain one-component names in order, a read never more than asked for
+- `link_protocol`: The parsers of the end-to-end protocol of remote access (crate `patina-link`; first byte picks: frame header, relay frame, relay byte stream, control message, public identity, text forms of fingerprints, relay addresses and access keys): never panics, every decoder is canonical (what decodes encodes to the same bytes), random certificates never verify
+- `link_handshake`: The handshake state machine (first byte picks: arbitrary bytes as message 1, 2 or as a transport frame, or a real handshake whose message 1, 2, 3 or a transport frame is changed by position/value triples): an offer without the post-quantum suite is never accepted, no changed byte ever completes a handshake or decrypts, an unchanged handshake always completes, a frame is never accepted twice
+- `link_pairing`: Pairing (first byte picks: text as a pairing code, arbitrary bytes as P1 or P2, or a real pairing whose P1, P2 or P3 is changed): codes read back the same in both forms, no changed byte ever completes a pairing, an unchanged pairing gives both sides the same SAS and pair secret
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no
