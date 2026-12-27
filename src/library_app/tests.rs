@@ -500,3 +500,43 @@ fn plugin_data_another_library_holds_is_never_overwritten_unasked() {
     let review = b.library.review.as_ref().expect("a conflict waits");
     assert_eq!(review.plan.conflicts.len(), 1);
 }
+
+fn runbooks_of(app: &App) -> PathBuf {
+    app.config_file
+        .path
+        .as_deref()
+        .map(crate::runbook::folder_beside)
+        .unwrap()
+}
+
+#[test]
+fn a_runbook_here_that_cannot_be_read_is_never_written_over() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    std::fs::create_dir_all(runbooks_of(&a)).unwrap();
+    std::fs::write(runbooks_of(&a).join("restart.md"), "# Restart\n").unwrap();
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Runbook,
+        "restart.md".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    // B's own runbook of that name is larger than an item may be (Patina cannot read it).
+    let big = format!("# Mine\n{}", "x".repeat(layout::MAX_ITEM_BYTES));
+    std::fs::create_dir_all(runbooks_of(&b)).unwrap();
+    std::fs::write(runbooks_of(&b).join("restart.md"), &big).unwrap();
+    let _ = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    let kept = std::fs::read_to_string(runbooks_of(&b).join("restart.md")).unwrap();
+    assert!(kept == big, "B's own runbook was written over");
+    assert_eq!(
+        std::fs::read_to_string(runbooks_of(&b).join("restart-2.md")).unwrap(),
+        "# Restart\n"
+    );
+}

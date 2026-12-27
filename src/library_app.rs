@@ -426,7 +426,14 @@ impl Local {
                 1 => format!("{stem}.md"),
                 n => format!("{stem}-{n}.md"),
             })
-            .find(|candidate| !self.taken(Kind::Runbook, "", candidate))
+            .find(|candidate| {
+                // A file Patina cannot read (too large, not UTF-8) is still the user's.
+                let on_disk = !self.runbook_writes.contains_key(candidate)
+                    && self.runbooks.as_ref().is_some_and(|folder| {
+                        std::fs::symlink_metadata(folder.join(candidate)).is_ok()
+                    });
+                !on_disk && !self.taken(Kind::Runbook, "", candidate)
+            })
             .expect("a number is free")
     }
 }
