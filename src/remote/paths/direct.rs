@@ -91,8 +91,7 @@ impl Direct {
             // Port 0 only in tests (the system picks one); the settings never save it.
             // Canonical: `::ffff:0.0.0.0` is 0.0.0.0 (every IPv4 interface).
             let ip = addr.ip().to_canonical();
-            if ip.is_unspecified() || ip.is_multicast() || (addr.port() == 0 && !cfg!(test))
-            {
+            if ip.is_unspecified() || ip.is_multicast() || (addr.port() == 0 && !cfg!(test)) {
                 failed.push((
                     *addr,
                     io::Error::new(io::ErrorKind::InvalidInput, "not a concrete address"),

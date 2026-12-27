@@ -146,7 +146,9 @@ impl Devices for RegistryDevices {
         if !matches {
             pending.job.abort();
             self.registry.pairing_aborted("the digits differed");
-            pending.set(Err(tr("The digits differed: the code is used up.").to_owned()));
+            pending.set(Err(
+                tr("The digits differed: the code is used up.").to_owned()
+            ));
             return Ok(());
         }
         let record = pending
@@ -305,8 +307,8 @@ mod tests {
         let invite = devices
             .invite_guest(crate::clock::now_secs() + 3600)
             .unwrap();
-        let _guest = Job::enter(Arc::new(copy(1)), Arc::new(Shared(meeting)), &invite.code)
-            .unwrap();
+        let _guest =
+            Job::enter(Arc::new(copy(1)), Arc::new(Shared(meeting)), &invite.code).unwrap();
         wait_for("digits", || {
             matches!(devices.invite_state(invite.id), InviteState::Compare(_))
         });

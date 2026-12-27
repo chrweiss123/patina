@@ -48,6 +48,8 @@ pub(crate) struct State {
     pub(crate) paths: Paths,
     file: Option<PathBuf>,
     end: Option<RemoteEnd>,
+    /// A remote end that is stopping (the next one starts once it is gone).
+    stopping: Option<std::thread::JoinHandle<()>>,
     /// What the running remote end was started with (a change restarts it).
     started: Option<(Paths, RemoteRules, bool)>,
     lock: Option<WindowLock>,
@@ -119,6 +121,7 @@ impl State {
             paths,
             file,
             end: None,
+            stopping: None,
             started: None,
             lock: None,
             connector: Arc::new(RelayConnector),
@@ -319,14 +322,22 @@ impl App {
         if state.end.is_some() && (!wanted || state.started != current) {
             if let Some(end) = state.end.take() {
                 state.table.set_dialer(None);
-                end.stop();
+                // Never waited for on the UI thread (a relay may still be connecting).
+                state.stopping = end.halt();
                 // Its sessions are gone: the sharing learns it.
                 state.table.reset();
             }
             state.started = None;
             state.next_try = Instant::now();
         }
-        if wanted && state.end.is_none() && Instant::now() >= state.next_try {
+        if state.stopping.as_ref().is_some_and(|h| h.is_finished()) {
+            state.stopping = None;
+        }
+        if wanted
+            && state.end.is_none()
+            && state.stopping.is_none()
+            && Instant::now() >= state.next_try
+        {
             state.next_try = Instant::now() + RETRY;
             state.status = Some(match start_window_end(state, &rules, pq_only, registry) {
                 Ok(()) => (

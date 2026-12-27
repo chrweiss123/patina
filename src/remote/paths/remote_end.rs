@@ -169,6 +169,14 @@ impl RemoteEnd {
         self.shutdown();
     }
 
+    /// Tells the remote end to stop without waiting for it (the window: a relay that is still
+    /// connecting can take its timeout); the thread to look at before the next start, whose
+    /// direct path listens on the same addresses.
+    pub fn halt(mut self) -> Option<JoinHandle<()>> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.thread.take()
+    }
+
     fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
@@ -345,6 +353,7 @@ mod tests {
 
     use super::*;
     use crate::remote::devices::book::tests::identities;
+    use crate::remote::paths::client::{LinkError, OuterLayer};
     use crate::remote::paths::endpoint::tests::{laptop, target, timestamp};
     use crate::remote::paths::pool::tests::wait_for;
     use crate::remote::paths::relays::Direct as DirectSettings;
@@ -405,6 +414,70 @@ mod tests {
             keyring(),
         );
         assert_eq!(none.err(), Some(NotStarted::NoIdentity));
+    }
+
+    /// A relay that takes its time (an unreachable host: connecting waits for its timeout).
+    struct SlowRelay(Arc<AtomicBool>);
+
+    impl Connector for SlowRelay {
+        fn connect(
+            &self,
+            _: &crate::remote::paths::relays::Relay,
+            _: bool,
+            _: &str,
+        ) -> Result<Box<dyn crate::remote::paths::client::RelayLink>, LinkError> {
+            self.0.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_secs(3));
+            Err(LinkError::Io("timed out".into()))
+        }
+        fn redeem(
+            &self,
+            _: &crate::remote::paths::relays::Relay,
+            _: bool,
+            _: &str,
+        ) -> Result<(zeroize::Zeroizing<String>, OuterLayer), LinkError> {
+            Err(LinkError::Protocol)
+        }
+        fn probe(
+            &self,
+            _: &crate::remote::paths::relays::Relay,
+            _: bool,
+        ) -> Result<(crate::remote::paths::relays::RelayFingerprint, OuterLayer), LinkError>
+        {
+            Err(LinkError::Protocol)
+        }
+    }
+
+    #[test]
+    fn stopping_the_windows_remote_end_does_not_wait_for_a_relay_still_connecting() {
+        let (relays, store) = crate::remote::paths::pool::tests::relays_with_keys(&["home"]);
+        let paths = Paths {
+            relays,
+            ..Paths::default()
+        };
+        let entered = Arc::new(AtomicBool::new(false));
+        let end = RemoteEnd::start(
+            &paths,
+            &RemoteRules::unrestricted(),
+            target(TrustLevel::Own),
+            Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
+            true,
+            false,
+            Arc::new(SlowRelay(Arc::clone(&entered))),
+            store,
+        )
+        .unwrap();
+        wait_for("connecting", || entered.load(Ordering::SeqCst));
+        let started = Instant::now();
+        let stopping = end.halt();
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "the window waited {:?}",
+            started.elapsed()
+        );
+        wait_for("stopped", || {
+            stopping.as_ref().is_none_or(|h| h.is_finished())
+        });
     }
 
     /// One framed message on the direct path.
