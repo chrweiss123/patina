@@ -8,6 +8,53 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.0.0-alpha.4] - 2026-12-27
+
+### Highlights
+
+- Plugin API 3 for real plugins: sidebars with tables, filters, groups, details and forms, timers, a key-value store, the clock and time zone, answers of up to 64 MiB with gzip, notices, a header element and desktop notifications.
+- Plugins can save and open files through a dialog you confirm. Trusted sources (for example your company's repository) install and update without the rights review.
+- The install review pre-selects what a plugin asks for: one confirmation, no further questions. Plugins of API 1 and 2 keep working unchanged.
+- This is an alpha version for testing: not signed with the release key and not in the package repositories.
+
+### Added
+
+- Plugin sidebars (plugin API 3, right `panel`). Plugins describe lists, tables and editors as a tree of elements, and Patina draws them in its own style: tables with sortable columns, a filter field, foldable groups, badges and theme colours, a detail view and actions per row; text, properties, buttons and forms. A plugin can have several sidebars, each in the command palette; **Ctrl+Shift+Alt+G** shows the last one. Answers can open a pane to a host (the host-picker way, with live-host protection), put a line into the input editor without running it, run one of the plugin's commands, or show another sidebar. Tables with tens of thousands of rows stay smooth, because only the visible rows are laid out.
+- Plugin sidebars: the answer to a `panel` call may show notices, set the header element, send desktop notifications (right `notify`) and start, change or stop timers, like any other API 3 answer.
+- Plugin API 3: forms in plugin sidebars – text, number, switch, select, date/time and list fields (single values or small forms per entry, add/remove/reorder, an eye and an invert toggle per entry for filter editors), with checks, required fields, submit/cancel and `form_change`/`form_submit`/`form_cancel` events; values typed by the user survive when the plugin sends the form again. Drawn in Patina's own style, masked in presentation mode.
+- Plugin API 3: plugins start, change and stop named timers themselves (`timers` in an answer, `timer_min_interval` in the manifest, at least 1 s) and are called directly at each tick; a `start` call after loading; every request carries the current time (UTC, ms) and the local time zone (IANA name and offset).
+- Plugin API 3: a key-value store of each plugin's own: text values under text keys (up to 16 MiB per plugin, keys up to 1 KiB) that stay across calls and restarts. It needs no right and is reached through five host functions (`patina` module: get, set, delete, keys, clear). A call reads its own changes at once; they are kept only when the call ends without a trap, and written to disk shortly after, off the UI, atomically (folder 700, file 600). Updates keep the store, removing the plugin removes it, exports never contain it.
+- System policy `[plugins] store_mib` lowers the store limit, or turns stores off with 0.
+- Plugin API 3, network: answers of up to 16 MiB by default, and up to 64 MiB when the manifest asks for it (`[network] max_response_mib`, part of the network right confirmed at install). gzip answers are requested and unpacked. Timeouts can be set in the manifest (`timeout`, `connect_timeout`) and per request (1 to 300 seconds), and a whole call may take 10 minutes. Calls with a large request get memory (up to 1 GiB), computing budget and time in proportion, so plugins can parse such answers in the sandbox.
+- `patina --check-plugin` shows an API 3 plugin's answer limit and timeouts.
+- Plugin API 3: plugins can show notices at the bottom of the window (info, warning or error; their own duration; an optional button that runs one of the plugin's commands or opens one of its sidebars), always with the plugin's name.
+- Plugin API 3: each plugin with the right `status` can keep its own element in the header, with a longer text, an icon from Patina's set, a colour by level (ok, info, warning, error, neutral), a tooltip and a click.
+- Plugin API 3: the new right `notify` lets plugins send desktop notifications. They go the way of Patina's own, named with the plugin, and the right is confirmed once at install.
+- Plugin API 3: host entries of a plugin can carry a one-line subtitle and a severity badge (info, warning, critical, with an optional short label). Quick connect and the host cockpit show them, the cockpit's search finds hosts by them, and presentation mode masks them.
+- Plugin API 3: plugins can save a file or ask you to open one (for export and import). Patina shows its own dialog; only the file you confirm is written (always a new file, mode 600, never over an existing file or through a link) or read, and the plugin gets only that file's name and content, up to 64 MiB. Cancel tells the plugin. No extra right: your confirmation in the dialog is the permission.
+- Trusted plugin sources: mark a plugin repository (for example your company's) or a signing key as trusted in Settings → Plugins (one confirmation). Plugins from it install and update without the rights review: they get what they ask for, except what you switched off. Their rights stay on the tile, which shows "Trusted source", and each install is in the Activity log. "Stop trusting" is one click.
+- System policy `[plugins] trusted_sources`, `trusted_repos` and `trusted_keys` to forbid trusted sources or limit them to listed repositories and keys (default: open).
+- Plugin example **alarm-list** (API 3), a template for real plugins: the open alarms of a server in a sidebar table (sorting, filter field, groups by severity, badges, details, row actions "Open host" and "Command to input"), a filter editor form with rules that can be switched off and inverted, a poll timer, the key-value store for filters and alarms already seen, a header element with the counts, notices for new critical alarms, and export and import of the filters through the file dialog; Patina's tests run the built plugin against a local server with a megabyte of gzip alarms.
+- Plugin SDK: modules `panel`, `form` and `store` (JSON helpers and an in-memory store for tests); `Response::save_text`, `save_bytes`, `open_file` and `Call::File` / `FileResult`.
+- Plugin book: a part on API 3 with chapters on timers, the store, notices, the header element, sidebars, forms, files and the migration from API 2; user page "Plugin sidebars".
+- Fuzz targets `plugin_ui_tree`, `plugin_form` and `plugin_store`.
+
+### Changed
+
+- The install review now ticks every right, server and channel the plugin asks for, as far as the system policy allows: pressing Install is the one confirmation, and you can untick anything first. An update signed with the same key ticks its new rights and servers and keeps what you switched off. An update with another key, or unsigned where a signed version was, still starts with the low-risk rights and every server off. Up to 128 plugins can be installed (was 32).
+- Plugin files may be up to 32 MiB (was 8) and modules up to 16 MiB (was 4).
+- Plugin API 3: answers of up to 16 MiB (API 1/2: 256 KiB) and up to 120 network requests a minute (API 1/2: 10); every plugin call may use 128 MiB of memory (was 32 MiB) and more fuel, still ended after 2 seconds.
+- Errors of commands of API 3 plugins show as error notices. API 1 and 2 plugins are unchanged.
+- The plugin SDK `patina-plugin-sdk` 0.6 speaks plugin API 3; plugins built with it may keep `api = 2` in their manifest. `Response::with_actions` now adds to the answer's actions instead of replacing them.
+- The example plugins use plugin API 3. alarm-feed polls on its own timer (new setting `interval`), remembers the alarms it has seen in its store and announces new ones with a notice and a desktop notification; its channel names the highest severity. alarm-hint shows the open alarms in its own header element coloured by severity and gives their hosts a badge in quick connect. github shows its own header element coloured by the CI state and answers its command with a notice. hosts-list gives its hosts subtitles and a badge. send-selection uses a notice instead of a status hint (no right `status` any more).
+- The tutorial plugin of the plugin book uses API 3: a notice instead of a status hint and a one-time welcome from its `start` call and store.
+
+### Security
+
+- Plugin API 3, network: the answer limit holds for the compressed transfer and for the unpacked body, so a gzip bomb is stopped at the limit. Requests still go only to the manifest's approved servers over HTTPS, without redirects.
+- Plugin store: only modules of API 3 may import anything, and only the five store functions with their exact types. API 1 and 2 modules with imports are refused as before. A broken store file is set aside and the plugin starts empty; the store never reads or writes through a symbolic link.
+- Plugin file dialog: plugins cannot reach the file system. Reads take only regular files and never follow a link; writes never replace an existing file; in presentation mode the dialog's paths and names are masked.
+
 ## [2.0.0-alpha.3] - 2026-12-27
 
 ### Highlights

@@ -45,6 +45,10 @@ Comfort and organisation
 - [x] Git info for local folders, GitHub via plugin
 - [x] File browser (local and SFTP)
 - Team library via Git
+
+Plugins
+- [x] Plugin API v3: timers, a key-value store, the clock and time zone, answers of up to 64 MiB with gzip, notices, a header element, desktop notifications, host subtitles and badges, a save/open dialog, trusted plugin sources
+- [x] Plugin UI panels (pulled forward from after 2.0 into 2.0.0-alpha.4): declarative plugin sidebars with tables, filters, groups, details, row actions and forms
 - [x] Host cockpit
 
 ## Not planned for now

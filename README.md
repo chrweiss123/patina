@@ -48,7 +48,8 @@ English and German.
   minisign signature, the apt, dnf and pacman repositories are signed, and the
   updater installs nothing without a valid signature.
 - **Plugins in a sandbox.** Plugins run as WebAssembly without any access of
-  their own and only get the rights you grant, one by one.
+  their own and only get the rights you confirm once at install; they reach
+  only the servers their manifest names.
 - **A policy for companies.** Administrators can switch plugins off, limit
   their rights, servers and repositories, restrict SSH tunnels and control
   updates with `/etc/patina/policy.toml`.
@@ -243,7 +244,7 @@ All pages: the handbook in [docs/](docs/README.md), online at
 
 Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
-requests to servers you approved one by one, for plugin repositories (the
+requests to the servers you approved at install, for plugin repositories (the
 official one and those you or your administrator added: only when you press
 Fetch or Check, install or update from one, or turn on the daily check), and
 for the connections and tunnels you start; screen contents are never sent anywhere by Patina itself. Clipboard
@@ -254,7 +255,8 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 
 ## Plugins
 
-Plugins add palette commands, hosts, snippets, hints and rules; they run as
+Plugins add palette commands, hosts, snippets, hints, rules, sidebars with
+tables and forms, notices and header elements; they run as
 WebAssembly in a sandbox and only get the rights you grant. Install them from a
 file or from signed plugin repositories, such as the official one with the
 examples ([Plugins](docs/plugins.md)); to write your own, see the
