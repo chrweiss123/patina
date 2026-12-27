@@ -995,7 +995,8 @@ struct Choice<T> {
 
 impl<T> std::fmt::Display for Choice<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
+        // The list draws its own text, not a widget of `present_view`.
+        f.write_str(&crate::present_view::shown(&self.label))
     }
 }
 
@@ -2262,6 +2263,25 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
 mod tests {
     use super::*;
     use crate::config::GroupLayout;
+
+    #[test]
+    fn a_pick_list_shows_its_entries_masked_in_presentation_mode() {
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            Vec::new(),
+            Vec::new(),
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        let choice = Choice {
+            value: 0,
+            label: "Snippet · ssh admin@10.1.2.3".to_owned(),
+        };
+        let shown = choice.to_string();
+        crate::present_view::set(None);
+        assert!(!shown.contains("10.1.2.3"), "{shown}");
+        assert_eq!(choice.to_string(), choice.label);
+    }
 
     #[test]
     fn the_path_field_is_as_high_as_the_button_next_to_it() {
