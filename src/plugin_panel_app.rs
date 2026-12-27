@@ -284,7 +284,10 @@ impl App {
 
     /// Why sidebar `panel` of `plugin` cannot be shown now, if it cannot.
     fn plugin_panel_refusal(&self, plugin: &str, panel: &str) -> Option<String> {
-        let found = self.plugins.find(plugin)?;
+        // A plugin removed meanwhile: its call would never be made, nor answered.
+        let Some(found) = self.plugins.find(plugin) else {
+            return Some(tr("This plugin is not installed.").to_owned());
+        };
         let declared = found
             .installed
             .manifest

@@ -307,6 +307,26 @@ fn bad_trees_and_failures_show_why_and_never_break_the_sidebar() {
 }
 
 #[test]
+fn a_sidebar_of_a_removed_plugin_never_hangs_in_a_call() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    // Removed while its sidebar is shown: reading it again is refused, nothing waits.
+    app.plugins.list.clear();
+    let _ = app.update(panel_message(Msg::Reload));
+    assert_eq!(open(&app).calling, None);
+    assert!(open(&app).error.is_some());
+    let _ = app.view();
+    // Installed again: the sidebar is read again.
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert!(open(&app).calling.is_some());
+    assert_eq!(sent(&app).last(), Some(&Event::Open));
+    answer(&mut app, &tree(1));
+    assert!(open(&app).error.is_none());
+}
+
+#[test]
 fn a_host_opens_the_way_of_the_host_picker() {
     let dir = TempDir::sub("plugin-panel-host");
     let mut app = crate::test_env::app_with_config(&dir);
