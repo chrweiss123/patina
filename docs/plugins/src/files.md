@@ -30,8 +30,9 @@ Answer a command, a sidebar event the user started (see [Rules](#rules)) or a `f
 
 - `name`: the suggested file name; a plain name, no folder (no `/`, no control characters,
   not `.` or `..`).
-- `text` (UTF-8) or `base64` (any bytes): one of the two. At most 64 MiB; the answer limit of
-  the runtime applies as well.
+- `text` (UTF-8) or `base64` (any bytes): one of the two. The content travels in the answer, so
+  the answer limit of 16 MiB bounds it: about 16 MiB of plain text, about 12 MiB of bytes as
+  base64 (less for text with many characters JSON must escape).
 - `state`: optional, at most 64 KiB, comes back in the `file` call.
 
 The dialog suggests `~/<name>`; the user can change the folder and the name. Patina writes a new
@@ -46,8 +47,9 @@ dialog says the name is taken and the user picks another one.
 
 - `extensions`: what the user may pick, without the dot, letters and digits (case does not
   matter, at most 32). Missing or empty: any file.
-- `max_bytes`: the largest file the plugin takes (default and most: 64 MiB). The request limit
-  of the runtime applies as well; a file that does not fit is refused in the dialog.
+- `max_bytes`: the largest file the plugin takes (default and most: 64 MiB). The `file` call's
+  request may be as large as the file needs (base64 or escaped text included), and the call gets
+  memory and time in proportion; channels and Git are left out of it first if needed.
 - `binary`: `false` (default): the content comes as `text` and must be UTF-8; `true`: as
   `base64`.
 

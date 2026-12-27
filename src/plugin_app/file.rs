@@ -418,6 +418,24 @@ impl App {
         request: &Request,
         outcome: &Outcome,
     ) -> Result<Task<Message>, String> {
+        let Some(job) = self.plugin_file_request(name, request, outcome)? else {
+            return Ok(Task::none());
+        };
+        if let Some(plugin) = self.plugins.find_mut(name) {
+            plugin.busy = true;
+        }
+        Ok(self.run_plugin_job(name, Kind::Command, job, pane))
+    }
+
+    /// The job of the `file` call (`None`: the plugin no longer runs). Only API 3 plugins ask for
+    /// files, so the request may be as large as an API 3 request (an opened file of up to
+    /// `file::MAX_FILE`, base64 or JSON-escaped text included).
+    fn plugin_file_request(
+        &self,
+        name: &str,
+        request: &Request,
+        outcome: &Outcome,
+    ) -> Result<Option<crate::plugin::exchange::Job>, String> {
         let running = self
             .plugins
             .find(name)
@@ -427,15 +445,12 @@ impl App {
             context: None,
         };
         let Some(mut job) = self.plugin_job(name, &call).filter(|_| running) else {
-            return Ok(Task::none());
+            return Ok(None);
         };
         job.command = None;
-        job.request = file::request_json(&job.request, request, outcome, api::MAX_INPUT)
+        job.request = file::request_json(&job.request, request, outcome, api::MAX_INPUT_V3)
             .ok_or_else(|| tr("The file is too large for this plugin.").to_owned())?;
-        if let Some(plugin) = self.plugins.find_mut(name) {
-            plugin.busy = true;
-        }
-        Ok(self.run_plugin_job(name, Kind::Command, job, pane))
+        Ok(Some(job))
     }
 
     /// Keys while the dialog is open: Escape cancels (also from the field), Ctrl+Enter saves or
@@ -690,7 +705,7 @@ mod tests {
             context: None,
         };
         let job = app.plugin_job("demo", &call).expect("a job");
-        let bytes = file::request_json(&job.request, &request, outcome, api::MAX_INPUT).unwrap();
+        let bytes = file::request_json(&job.request, &request, outcome, api::MAX_INPUT_V3).unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -813,6 +828,42 @@ mod tests {
         send(&mut app, Msg::Path(chosen.display().to_string()));
         send(&mut app, Msg::Confirm);
         assert!(app.w.plugin_file.is_none());
+        assert_eq!(files_log(&app), [Logged::Ok]);
+    }
+
+    #[test]
+    fn a_file_of_five_mib_reaches_the_plugin() {
+        let dir = TempDir::new();
+        let chosen = dir.0.join("alarms.json");
+        let content = "a".repeat(5 << 20);
+        std::fs::write(&chosen, &content).unwrap();
+        let fake = Arc::new(Fake::default());
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(vec![fixtures::installed_from(FILES)], fake.clone());
+        reply(
+            &mut app,
+            Kind::Command,
+            r#"{"file":{"open":{"extensions":["json"]},"state":"s"}}"#,
+        );
+        // What the dialog hands to the plugin, through the exchange to the caller.
+        let request = app.w.plugin_file.as_ref().expect("the dialog").request.clone();
+        let outcome = file::open(&chosen, &["json".into()], file::MAX_FILE, false)
+            .map(|(name, content)| Outcome::Opened { name, content })
+            .unwrap();
+        let job = app
+            .plugin_file_request("demo", &request, &outcome)
+            .expect("fits the request limit")
+            .expect("a job");
+        let exchange = app.job_exchange("demo", job).expect("a caller");
+        iced::futures::executor::block_on(exchange).unwrap();
+        let calls = fake.calls.lock().unwrap().clone();
+        let sent: serde_json::Value = serde_json::from_str(calls.last().unwrap()).unwrap();
+        assert_eq!(sent["call"], "file");
+        assert_eq!(sent["file"]["text"].as_str().map(str::len), Some(5 << 20));
+        // The dialog itself gets there too.
+        send(&mut app, Msg::Path(chosen.display().to_string()));
+        send(&mut app, Msg::Confirm);
+        assert!(app.w.plugin_file.is_none(), "no error in the dialog");
         assert_eq!(files_log(&app), [Logged::Ok]);
     }
 

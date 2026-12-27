@@ -19,7 +19,7 @@ keeps the limits it always had.
 | memory per call | 128 MiB | 128 MiB, plus six times the request beyond 256 KiB, at most 1 GiB |
 | fuel per call | 2 billion (the time limit ends a call first) | 2 billion, plus 64 per byte of request beyond 256 KiB |
 | time per call | 2 seconds | 2 seconds, plus 0.1 seconds per 512 KiB of request beyond 256 KiB |
-| request | 256 KiB (largest channels left out first) | 256 KiB; a `fetched` request as large as its responses (up to 2 × 64 MiB) |
+| request | 256 KiB (largest channels left out first) | 256 KiB; a `fetched` request as large as its responses (up to 2 × 64 MiB), a `file` call as large as the opened file (up to 64 MiB) |
 | answer | 256 KiB | 16 MiB |
 | failures in a row before the plugin is suspended | 3 | 3 |
 | installed plugins | 128 | 128 |
@@ -139,7 +139,8 @@ Details: [Network](network.md) and [Network in API 3](network-v3.md).
 
 | What | Limit |
 |---|---|
-| a file to save or open | 64 MiB (and the answer or request limit) |
+| a file to open | 64 MiB |
+| a file to save | what fits in the 16 MiB answer (about 16 MiB of text, 12 MiB as base64) |
 | `state` | 64 KiB |
 | extensions of an open dialog | 32 |
 | dialogs | one per window at a time |

@@ -21,8 +21,9 @@ use serde::Deserialize;
 use super::api::OutputError;
 use crate::i18n::{fill, tr};
 
-/// The largest file a plugin may save or open (bytes). The answer and request limits of the
-/// runtime (`api::MAX_OUTPUT`, `api::MAX_INPUT`) apply on top.
+/// The largest file a plugin may open (bytes; the request of the `file` call may be as large as
+/// `api::MAX_INPUT_V3`). A file to save travels in an answer, so `api::MAX_OUTPUT_V3` (16 MiB of
+/// JSON, the content as text or base64 included) bounds it first.
 pub const MAX_FILE: usize = 64 << 20;
 /// The longest `state` a plugin gets back with the outcome (bytes).
 pub const MAX_STATE: usize = 64 << 10;
