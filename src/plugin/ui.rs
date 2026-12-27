@@ -494,6 +494,8 @@ pub fn parse_answer(bytes: &[u8]) -> Result<Answer, OutputError> {
     let Value::Object(mut object) = value else {
         return Err(bad(&root, "the answer is not a JSON object"));
     };
+    // `null` counts as left out, as in the answers of other calls.
+    object.retain(|_, value| !value.is_null());
     if let Some(error) = object.remove("error") {
         let text = error.as_str().map(|text| super::shown(text, 120));
         return Err(OutputError::Reported(match text {
@@ -1407,6 +1409,13 @@ mod tests {
             parse_answer(br#"{"error": "server down"}"#).err(),
             Some(OutputError::Reported("server down".into()))
         );
+        // `null` is a member left out, as in the answers of every other call (serializers of
+        // many languages write it for an empty optional field).
+        let answer =
+            parse_answer(br#"{"panel": [{"type": "divider"}], "actions": null, "error": null}"#)
+                .unwrap();
+        assert!(answer.tree.is_some() && answer.actions.is_empty());
+        assert!(parse_answer(br#"{"panel": null}"#).unwrap().tree.is_none());
     }
 
     #[test]
