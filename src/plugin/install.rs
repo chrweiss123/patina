@@ -392,8 +392,8 @@ pub fn commit_with(
     crate::logging::make_state_dir(&plugins).map_err(io_error)?;
     let target = plugins.join(name);
     if review.installed_version.is_none() && fs::symlink_metadata(&target).is_err() {
-        let (installed, _) = list(data_dir);
-        if installed.len() >= MAX_INSTALLED {
+        // Every plugin folder counts, also one that cannot be read now.
+        if folder_names(&plugins).len() >= MAX_INSTALLED {
             return Err(fill(
                 tr("At most {count} plugins can be installed."),
                 &[("count", &MAX_INSTALLED.to_string())],
@@ -605,11 +605,16 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
     }
     names.sort();
     if names.len() > MAX_INSTALLED {
-        problems.push(fill(
+        // Each plugin left out is named.
+        let limit = fill(
             tr("At most {count} plugins can be installed."),
             &[("count", &MAX_INSTALLED.to_string())],
-        ));
-        names.truncate(MAX_INSTALLED);
+        );
+        problems.extend(
+            names
+                .drain(MAX_INSTALLED..)
+                .map(|name| format!("{name}: {limit}")),
+        );
     }
     let mut installed = Vec::new();
     for name in names {
@@ -619,6 +624,19 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
         }
     }
     (installed, problems)
+}
+
+/// The names of the plugin folders in `plugins` (readable or not), without staging folders.
+fn folder_names(plugins: &Path) -> Vec<String> {
+    fs::read_dir(plugins)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| !name.starts_with('.') && valid_name(name))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// True if the process whose pid ends the staging folder `name` (`.tmp-<plugin>-<pid>`,
@@ -1159,6 +1177,36 @@ mod tests {
         fs::remove_file(listed[0].dir.join(GRANTS)).unwrap();
         let (listed, _) = list(&data);
         assert_eq!(listed[0].grants, Grants::default());
+    }
+
+    #[test]
+    fn every_plugin_folder_counts_against_the_limit_and_none_is_dropped_silently() {
+        let data = TempDir::missing("patina");
+        install(
+            &data,
+            &fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM),
+            &[],
+        )
+        .unwrap();
+        let plugins = plugins_dir(&data);
+        // Folders that cannot be read (no manifest, say from a newer Patina) still take a place.
+        for n in 1..MAX_INSTALLED {
+            fs::create_dir(plugins.join(format!("p{n:03}"))).unwrap();
+        }
+        let manifest = fixtures::manifest("zeta", &["palette"], &[]);
+        let error =
+            install(&data, &fixtures::unsigned(&manifest, fixtures::WASM), &[]).unwrap_err();
+        assert!(error.contains(&MAX_INSTALLED.to_string()), "{error}");
+        assert!(!plugins.join("zeta").exists());
+        // More folders than the limit (made by hand): the ones left out are named.
+        fs::create_dir(plugins.join("zz-last")).unwrap();
+        let (_, problems) = list(&data);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.starts_with("zz-last: ")),
+            "{problems:?}"
+        );
     }
 
     #[test]
