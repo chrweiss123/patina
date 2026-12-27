@@ -43,6 +43,8 @@ pub enum Panel {
     Agent,
     /// The semantic search (see `semsearch_app.rs`).
     Search,
+    /// A plugin's sidebar (see `plugin_panel_app.rs`; which one is in `Win::plugin_panel`).
+    Plugin,
 }
 
 /// The slot of one window.
@@ -79,6 +81,8 @@ pub enum Msg {
     Agent(crate::ai::agent::app::Msg),
     /// A message of the semantic search (also the answers of its work).
     Search(crate::semsearch_app::Msg),
+    /// A message of a plugin sidebar (also the plugin's answers).
+    PluginPanel(crate::plugin_panel_app::Msg),
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -176,6 +180,7 @@ impl App {
             Panel::Ai => self.ai_panel(win),
             Panel::Agent => self.agent_panel(win),
             Panel::Search => self.search_panel(win),
+            Panel::Plugin => self.plugin_panel_view(win),
         };
         Some(frame(content, win.sidebar.focused))
     }
@@ -197,6 +202,7 @@ impl App {
             Panel::Ai => return self.ai_opened(),
             Panel::Agent => return self.agent_opened(),
             Panel::Search => return self.search_opened(),
+            Panel::Plugin => return self.plugin_panel_opened(),
         }
         crate::focus::release_text()
     }
@@ -220,6 +226,7 @@ impl App {
             Msg::Ai(message) => return self.ai_message(message),
             Msg::Agent(message) => return self.agent_message(message),
             Msg::Search(message) => return self.search_message(message),
+            Msg::PluginPanel(message) => return self.plugin_panel_message(message),
         }
         Task::none()
     }
@@ -241,6 +248,7 @@ impl App {
             Panel::Ai => self.ai_key(key, modifiers),
             Panel::Agent => None,
             Panel::Search => self.semsearch_key(key, modifiers),
+            Panel::Plugin => self.plugin_panel_key(key, modifiers),
         };
         if let Some(task) = handled {
             return Some(task);

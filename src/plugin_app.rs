@@ -85,6 +85,8 @@ pub(crate) enum Kind {
     RuleEvent,
     /// The rules the plugin suggests (see `rules_suggest.rs`).
     Rules,
+    /// A sidebar's call (see `plugin_panel_app.rs`; its answers take their own way).
+    Panel,
 }
 
 impl Kind {
@@ -95,6 +97,7 @@ impl Kind {
             Kind::Status | Kind::Refresh => Right::Status,
             Kind::RuleEvent => Right::RuleEvents,
             Kind::Rules => Right::RuleSuggest,
+            Kind::Panel => Right::Panel,
         }
     }
 
@@ -110,6 +113,10 @@ impl Kind {
             Kind::Refresh => Call::Refresh,
             Kind::RuleEvent => Call::RuleEvent(Box::default()),
             Kind::Rules => Call::Rules,
+            Kind::Panel => Call::Panel {
+                panel: String::new(),
+                event: plugin::ui::Event::Open,
+            },
         }
     }
 }
@@ -251,7 +258,7 @@ pub(crate) enum State {
 pub(crate) struct Plugin {
     pub(crate) installed: Installed,
     pub(crate) state: State,
-    failures: Failures,
+    pub(crate) failures: Failures,
     sends: RateLimit,
     status: RateLimit,
     /// A command is running (one at a time per plugin).
@@ -507,7 +514,7 @@ impl Plugins {
         Self::default()
     }
 
-    fn find(&self, name: &str) -> Option<&Plugin> {
+    pub(crate) fn find(&self, name: &str) -> Option<&Plugin> {
         self.list.iter().find(|plugin| plugin.name() == name)
     }
 
@@ -521,7 +528,13 @@ impl Plugins {
         self.runtime.is_some() || self.caller.is_some()
     }
 
-    fn record(&self, plugin: &str, right: Right, pane: Option<PaneId>, outcome: Outcome) {
+    pub(crate) fn record(
+        &self,
+        plugin: &str,
+        right: Right,
+        pane: Option<PaneId>,
+        outcome: Outcome,
+    ) {
         self.record_count(plugin, right, pane, outcome, None);
     }
 
@@ -1072,29 +1085,49 @@ impl App {
     /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
     /// status or refresh call of an API 2 plugin runs as a fetch exchange.
     fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
-        let Some(caller) = self.plugins.caller.clone() else {
-            return Task::none();
-        };
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
             Call::Refresh => Kind::Refresh,
             Call::RuleEvent(_) => Kind::RuleEvent,
             Call::Rules => Kind::Rules,
+            Call::Panel { .. } => Kind::Panel,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
-        let Some(job) = self.plugin_job(name, &call) else {
+        let Some(exchange) = self.plugin_exchange(name, &call) else {
             return Task::none();
         };
+        let plugin = name.to_owned();
+        let load = self.plugins.generation;
+        Task::perform(exchange, move |result| {
+            Message::Plugin(Msg::Reply {
+                plugin: plugin.clone(),
+                load,
+                kind,
+                pane,
+                result,
+            })
+        })
+    }
+
+    /// The whole call of `call` to plugin `name` (with the requests its answers ask for) as
+    /// work for a background thread: its final answer, or why there is none. `None`: the
+    /// runtime or the plugin is gone.
+    pub(crate) fn plugin_exchange(
+        &self,
+        name: &str,
+        call: &Call,
+    ) -> Option<impl std::future::Future<Output = Result<Vec<u8>, CallError>> + Send + 'static>
+    {
+        let caller = self.plugins.caller.clone()?;
+        let job = self.plugin_job(name, call)?;
         let net = self.plugins.net.clone();
         let secrets = (!job.secrets.is_empty()).then(|| self.plugins.store());
         let notes = self.plugins.notes.clone();
         let log = self.plugins.log.clone();
-        let plugin = name.to_owned();
         let owner = name.to_owned();
-        let load = self.plugins.generation;
-        Task::perform(
+        Some(async move {
             updater::blocking(move || {
                 let fetcher = (!job.hosts.is_empty()).then(|| net.get_or_init(new_fetcher).clone());
                 let ran = exchange::execute(
@@ -1111,22 +1144,15 @@ impl App {
                         .extend(ran.notes.into_iter().map(|note| (owner.clone(), note)));
                 }
                 ran.result
-            }),
-            move |result| {
-                Message::Plugin(Msg::Reply {
-                    plugin: plugin.clone(),
-                    load,
-                    kind,
-                    pane,
-                    result: result.unwrap_or(Err(CallError::Crashed)),
-                })
-            },
-        )
+            })
+            .await
+            .unwrap_or(Err(CallError::Crashed))
+        })
     }
 
     /// The call of `call` to plugin `name` as a job for the exchange (a snippets call, or one of an
     /// API 1 plugin, is one call there).
-    fn plugin_job(&self, name: &str, call: &Call) -> Option<Job> {
+    pub(crate) fn plugin_job(&self, name: &str, call: &Call) -> Option<Job> {
         let plugin = self.plugins.find(name)?;
         let api = plugin.installed.manifest.api;
         let lang = crate::i18n::language();
@@ -1166,6 +1192,8 @@ impl App {
             origin,
             command: match call {
                 Call::Command { id, .. } => Some(id.clone()),
+                // A sidebar's `fetched` calls name the sidebar (`api::request_json_git`).
+                Call::Panel { panel, .. } => Some(panel.clone()),
                 _ => None,
             },
             request: api::request_fitted_git(
@@ -1260,8 +1288,10 @@ impl App {
                         id: command.id.clone(),
                         title: command.title_in(lang).to_owned(),
                         powerful: palette_entries::Powerful::of(&plugin.installed.grants.rights),
+                        panel: false,
                     })
             })
+            .chain(self.plugin_panel_entries())
             .collect()
     }
 
@@ -1346,7 +1376,7 @@ impl App {
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
-            Kind::Snippets | Kind::Rules => {}
+            Kind::Snippets | Kind::Rules | Kind::Panel => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -1384,7 +1414,7 @@ impl App {
 
     /// A call failed. A command tells the user why; repeated failures of the plugin itself (a
     /// trap, no fuel left, invalid answers) suspend it.
-    fn plugin_failed(
+    pub(crate) fn plugin_failed(
         &mut self,
         name: &str,
         kind: Kind,

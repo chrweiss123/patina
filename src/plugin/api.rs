@@ -67,6 +67,8 @@ pub enum FetchFor {
     Command,
     Status,
     Refresh,
+    /// A sidebar's call (API 3; see `ui.rs`).
+    Panel,
 }
 
 impl FetchFor {
@@ -75,6 +77,7 @@ impl FetchFor {
             FetchFor::Command => "command",
             FetchFor::Status => "status",
             FetchFor::Refresh => "refresh",
+            FetchFor::Panel => "panel",
         }
     }
 }
@@ -143,6 +146,12 @@ pub enum Call {
     RuleEvent(Box<RuleEvent>),
     /// The rules the plugin suggests (API 2, right `rule.suggest`), asked for once after loading.
     Rules,
+    /// What sidebar `panel` shows, after `event` (API 3, right `panel`; the answer is read by
+    /// `ui::parse_answer`).
+    Panel {
+        panel: String,
+        event: super::ui::Event,
+    },
 }
 
 impl Call {
@@ -156,6 +165,7 @@ impl Call {
             Call::Fetched { .. } => "fetched",
             Call::RuleEvent(_) => "rule_event",
             Call::Rules => "rules",
+            Call::Panel { .. } => "panel",
         }
     }
 
@@ -165,6 +175,7 @@ impl Call {
             Call::Command { .. } => Some(FetchFor::Command),
             Call::Status => Some(FetchFor::Status),
             Call::Refresh => Some(FetchFor::Refresh),
+            Call::Panel { .. } => Some(FetchFor::Panel),
             Call::Hosts
             | Call::Snippets
             | Call::Fetched { .. }
@@ -227,6 +238,10 @@ struct Request<'a> {
     settings: Option<&'a SettingsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     git: Option<&'a PaneGit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panel: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<serde_json::Value>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -375,7 +390,21 @@ pub fn request_json_git(
 ) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
+        // A sidebar's exchange carries the sidebar's id where a command's carries its own.
+        Call::Fetched {
+            origin: FetchFor::Panel,
+            ..
+        } => (None, None),
         Call::Fetched { command, .. } => (command.as_deref(), None),
+        _ => (None, None),
+    };
+    let (panel, event) = match call {
+        Call::Panel { panel, event } => (Some(panel.as_str()), Some(event.to_json())),
+        Call::Fetched {
+            origin: FetchFor::Panel,
+            command,
+            ..
+        } => (command.as_deref(), None),
         _ => (None, None),
     };
     let (origin, state, responses) = match call {
@@ -448,6 +477,8 @@ pub fn request_json_git(
         git: git.filter(|_| {
             api >= 2 && matches!(call, Call::Command { .. } | Call::Status | Call::Refresh)
         }),
+        panel: panel.filter(|_| api >= 3),
+        event: event.filter(|_| api >= 3),
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -842,7 +873,9 @@ pub fn parse_output(
                 dropped,
             })
         }
-        Call::Command { .. }
+        // A sidebar's answer is read by `ui::parse_answer`; here it holds no actions.
+        Call::Panel { .. }
+        | Call::Command { .. }
         | Call::Status
         | Call::Refresh
         | Call::Fetched { .. }

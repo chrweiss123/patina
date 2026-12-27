@@ -16,6 +16,7 @@ pub mod api;
 pub mod archive;
 pub mod channels;
 pub mod exchange;
+pub mod form;
 pub mod install;
 pub mod limits;
 pub mod manifest;
@@ -25,6 +26,7 @@ pub mod secret;
 pub mod settings;
 pub mod source;
 pub mod trust;
+pub mod ui;
 
 #[cfg(test)]
 pub mod fixtures;
@@ -70,6 +72,9 @@ pub enum Right {
     /// The Git branch and remote of the focused pane's folder in its `command`, `status` and
     /// `refresh` calls (API 2, Patina 2.0; see `git_info.rs`).
     PaneGit,
+    /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
+    /// `ui.rs`).
+    Panel,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -77,7 +82,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 14] = [
+    pub const ALL: [Right; 15] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -90,6 +95,7 @@ impl Right {
         Right::RuleEvents,
         Right::RuleSuggest,
         Right::PaneGit,
+        Right::Panel,
         Right::Files,
         Right::Programs,
     ];
@@ -109,6 +115,7 @@ impl Right {
             Right::RuleEvents => "rule.events",
             Right::RuleSuggest => "rule.suggest",
             Right::PaneGit => "pane.git",
+            Right::Panel => "panel",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -157,6 +164,7 @@ impl Right {
             Right::RuleEvents => tr("Receive events of your rules"),
             Right::RuleSuggest => tr("Suggest rules"),
             Right::PaneGit => tr("Git branch and remote of the active pane"),
+            Right::Panel => tr("Sidebars of its own"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -177,6 +185,7 @@ impl Right {
             Right::RuleEvents => tr("Rule events"),
             Right::RuleSuggest => tr("Rule ideas"),
             Right::PaneGit => tr("Git"),
+            Right::Panel => tr("Sidebars"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

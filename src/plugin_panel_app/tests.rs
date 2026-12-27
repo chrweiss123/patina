@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests of the plugin sidebars in the app.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::advanced::layout::Limits;
+use iced::advanced::renderer::Headless;
+use iced::advanced::widget::Tree as WidgetTree;
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::{Font, Pixels, Size};
+use serde_json::{json, Value};
+
+use super::{panel_message, Msg, Open};
+use crate::plugin::actlog::Outcome;
+use crate::plugin::api::{self, Call};
+use crate::plugin::ui::{Event, Line};
+use crate::plugin::{fixtures, CallError, Caller, Right};
+use crate::plugin_app::Plugins;
+use crate::sidebar::Panel;
+use crate::test_dir::TempDir;
+use crate::App;
+
+/// A plugin of API 3 with two sidebars and a command.
+const MANIFEST: &str = "api = 3\nname = \"alarms\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"panel\", \"palette\"]\n\n[[command]]\nid = \"sync\"\ntitle = \"Sync\"\n\n[[panel]]\nid = \"list\"\ntitle = \"Alarms\"\ntitle_de = \"Alarme\"\n\n[[panel]]\nid = \"filters\"\ntitle = \"Filters\"\n";
+
+/// Never answers by itself: the tests hand the answers in.
+struct Silent;
+
+impl Caller for Silent {
+    fn call(&self, _: &str, _: Vec<u8>, _: Duration) -> Result<Vec<u8>, CallError> {
+        Err(CallError::Busy)
+    }
+}
+
+fn app_with(manifest: &str) -> App {
+    let mut app = crate::test_env::app();
+    app.plugins = Plugins::with(vec![fixtures::installed_from(manifest)], Arc::new(Silent));
+    app
+}
+
+fn app() -> App {
+    app_with(MANIFEST)
+}
+
+fn open(app: &App) -> &Open {
+    app.w.plugin_panel.open.as_ref().expect("a sidebar is open")
+}
+
+/// Answers the call that runs with `answer`.
+fn answer(app: &mut App, answer: &Value) {
+    answer_bytes(app, Ok(serde_json::to_vec(answer).unwrap()));
+}
+
+fn answer_bytes(app: &mut App, result: Result<Vec<u8>, CallError>) {
+    let open = open(app);
+    let message = Msg::Answer {
+        call: open.calling.expect("a call runs"),
+        plugin: open.plugin.clone(),
+        panel: open.panel.clone(),
+        load: app.plugins.generation,
+        result: Arc::new(result),
+    };
+    let _ = app.update(panel_message(message));
+}
+
+fn table(rows: usize) -> Value {
+    let rows: Vec<Value> = (0..rows)
+        .map(|index| {
+            json!({
+                "key": format!("r{index}"),
+                "cells": [format!("db-{index:04}.example.com"), {"text": if index % 2 == 0 { "open" } else { "ack" }, "color": "danger", "badge": true}, index],
+                "color": if index % 5 == 0 { "warning" } else { "default" },
+                "group": if index % 2 == 0 { "Critical" } else { "Minor" },
+                "detail": [{"label": "Since", "value": "10:42"}],
+            })
+        })
+        .collect();
+    json!({
+        "type": "table", "id": "alarms", "search": true, "filter_events": true,
+        "columns": [{"id": "host", "title": "Host", "width": 3}, {"id": "state", "title": "State", "width": 2}, {"id": "n", "title": "#", "align": "right"}],
+        "actions": [{"id": "connect", "label": "Connect", "style": "primary"}, {"id": "ack", "label": "Acknowledge"}],
+        "rows": rows,
+    })
+}
+
+fn tree(rows: usize) -> Value {
+    json!({"panel": [
+        {"type": "row", "children": [{"type": "button", "id": "reload", "label": "Reload"}, {"type": "badges", "items": [{"text": "3 open", "color": "danger"}]}]},
+        table(rows),
+    ]})
+}
+
+fn sent(app: &App) -> Vec<Event> {
+    open(app).sent.clone()
+}
+
+#[test]
+fn the_palette_and_the_shortcut_open_the_sidebars_of_running_plugins() {
+    let mut app = app();
+    let entries = app.plugin_panel_entries();
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|entry| entry.panel && entry.plugin == "alarms"));
+    // In the palette next to the command.
+    assert_eq!(app.plugin_palette_commands().len(), 3);
+    let _ = app.toggle_plugin_panel("alarms", "list");
+    assert!(app.w.sidebar.shows(Panel::Plugin) && app.w.sidebar.focused);
+    assert_eq!(sent(&app), [Event::Open]);
+    // The shortcut hides it and shows the one shown last again.
+    let _ = app.plugin_panel_shortcut();
+    assert!(!app.w.sidebar.shows(Panel::Plugin));
+    let _ = app.plugin_panel_shortcut();
+    assert!(app.w.sidebar.shows(Panel::Plugin));
+    assert_eq!(open(&app).panel, "list");
+    // Without the right there is nothing to open.
+    let mut app = self::app();
+    for plugin in app.plugins.list.iter_mut() {
+        plugin.installed.grants.rights.remove(&Right::Panel);
+    }
+    assert!(app.plugin_panel_entries().is_empty());
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert!(!app.w.sidebar.shows(Panel::Plugin));
+    let _ = app.open_plugin_panel("alarms", "nope");
+    assert!(!app.w.sidebar.shows(Panel::Plugin));
+}
+
+#[test]
+fn the_request_names_the_sidebar_and_the_event() {
+    let call = Call::Panel {
+        panel: "list".into(),
+        event: Event::Click {
+            id: "reload".into(),
+        },
+    };
+    let request: Value =
+        serde_json::from_slice(&api::request_json(&call, 3, crate::i18n::Lang::En)).unwrap();
+    assert_eq!(request["call"], "panel");
+    assert_eq!(request["panel"], "list");
+    assert_eq!(request["event"], json!({"event": "click", "id": "reload"}));
+    // A `fetched` call of a sidebar names it as `panel`, not as a command.
+    let fetched = Call::Fetched {
+        origin: api::FetchFor::Panel,
+        command: Some("list".into()),
+        state: Some("s".into()),
+        responses: Vec::new(),
+    };
+    let request: Value =
+        serde_json::from_slice(&api::request_json(&fetched, 3, crate::i18n::Lang::En)).unwrap();
+    assert_eq!(request["for"], "panel");
+    assert_eq!(request["panel"], "list");
+    assert!(request.get("command").is_none());
+}
+
+#[test]
+fn events_wait_for_the_running_call_and_newer_ones_replace_older() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(20));
+    assert!(open(&app).tree.is_some() && open(&app).error.is_none());
+    let state = &open(&app).tables["alarms"];
+    // Two groups and their rows.
+    assert_eq!(state.lines.len(), 22);
+    let _ = app.update(panel_message(Msg::Click("reload".into())));
+    // A button the tree does not have is ignored.
+    let _ = app.update(panel_message(Msg::Click("nope".into())));
+    // While the click's call runs, three selections wait as one.
+    for row in ["r1", "r2", "r3"] {
+        let _ = app.update(panel_message(Msg::Select("alarms".into(), row.into())));
+    }
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r3".into(),
+        "ack".into(),
+    )));
+    // An action the row does not offer is ignored.
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r3".into(),
+        "delete".into(),
+    )));
+    assert_eq!(
+        sent(&app),
+        [
+            Event::Open,
+            Event::Click {
+                id: "reload".into()
+            }
+        ]
+    );
+    answer(&mut app, &json!({}));
+    answer(&mut app, &json!({}));
+    answer(&mut app, &json!({}));
+    assert_eq!(
+        sent(&app)[2..],
+        [
+            Event::Select {
+                table: "alarms".into(),
+                row: "r3".into()
+            },
+            Event::RowAction {
+                table: "alarms".into(),
+                row: "r3".into(),
+                action: "ack".into()
+            }
+        ]
+    );
+    assert!(open(&app).calling.is_none());
+    // An answer without a tree keeps the tree and the selection.
+    assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r3"));
+    // Every answer is in the action log.
+    let log = app.plugin_log();
+    assert!(
+        log.iter()
+            .filter(|entry| entry.right == Right::Panel)
+            .count()
+            >= 4
+    );
+}
+
+#[test]
+fn sorting_filtering_and_groups_stay_across_new_trees() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(10));
+    // Sort by the number column, then turn it round.
+    let _ = app.update(panel_message(Msg::Sort("alarms".into(), 2)));
+    let _ = app.update(panel_message(Msg::Sort("alarms".into(), 2)));
+    let lines = &open(&app).tables["alarms"].lines;
+    assert_eq!(lines[1], Line::Row(8));
+    // Fold a group.
+    let _ = app.update(panel_message(Msg::Group("alarms".into(), "Minor".into())));
+    assert_eq!(open(&app).tables["alarms"].lines.len(), 7);
+    // The filter narrows down at once; the plugin hears it after the pause.
+    let _ = app.update(panel_message(Msg::Filter(
+        "alarms".into(),
+        "db-0004".into(),
+    )));
+    assert_eq!(open(&app).tables["alarms"].lines.len(), 2);
+    let edit = open(&app).filter_edit;
+    let _ = app.update(panel_message(Msg::FilterDue("alarms".into(), edit - 1)));
+    assert_eq!(sent(&app).len(), 1, "an older edit is not sent");
+    let _ = app.update(panel_message(Msg::FilterDue("alarms".into(), edit)));
+    assert_eq!(
+        sent(&app).last(),
+        Some(&Event::Filter {
+            table: "alarms".into(),
+            text: "db-0004".into()
+        })
+    );
+    // A new tree keeps the order, the filter and the folded group.
+    answer(&mut app, &tree(12));
+    let state = &open(&app).tables["alarms"];
+    assert_eq!(state.filter, "db-0004");
+    assert!(state.collapsed.contains("Minor"));
+    assert_eq!(state.sort.map(|sort| sort.descending), Some(true));
+}
+
+#[test]
+fn keys_choose_rows_and_type_into_the_filter() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(6));
+    let press = |app: &mut App, key: Key, text: Option<&str>| {
+        let _ = app.update(crate::test_env::key_press(key, Modifiers::empty(), text));
+    };
+    press(&mut app, Key::Named(Named::ArrowDown), None);
+    assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r0"));
+    press(&mut app, Key::Named(Named::End), None);
+    assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r5"));
+    press(&mut app, Key::Character("x".into()), Some("x"));
+    assert_eq!(open(&app).tables["alarms"].filter, "x");
+}
+
+#[test]
+fn bad_trees_and_failures_show_why_and_never_break_the_sidebar() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &json!({"panel": [{"type": "marquee"}]}));
+    let error = open(&app).error.clone().unwrap_or_default();
+    assert!(error.contains("panel[0].type"), "{error}");
+    // The last good tree stays.
+    assert_eq!(open(&app).tables["alarms"].lines.len(), 5);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer_bytes(&mut app, Err(CallError::Timeout));
+    assert!(open(&app).error.is_some());
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &json!({"error": "server down"}));
+    assert_eq!(open(&app).error.as_deref(), Some("server down"));
+    let _ = app.view();
+    // Answers of an older call or another sidebar are dropped.
+    let _ = app.update(panel_message(Msg::Reload));
+    let calling = open(&app).calling.unwrap();
+    let _ = app.update(panel_message(Msg::Answer {
+        call: calling + 7,
+        plugin: "alarms".into(),
+        panel: "list".into(),
+        load: app.plugins.generation,
+        result: Arc::new(Ok(b"{}".to_vec())),
+    }));
+    assert_eq!(open(&app).calling, Some(calling));
+}
+
+#[test]
+fn a_host_opens_the_way_of_the_host_picker() {
+    let dir = TempDir::sub("plugin-panel-host");
+    let mut app = crate::test_env::app_with_config(&dir);
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
+    app.launch_program = Some(crate::Shell::new(
+        "sh".to_owned(),
+        vec!["-c".into(), "sleep 60".into()],
+    ));
+    let _ = app.open_plugin_panel("alarms", "list");
+    let panes = app.tab().panes.len();
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "db-1.example.com", "user": "ops"}}]}),
+    );
+    assert_eq!(app.tab().panes.len(), panes + 1);
+    let started = app.mux.started.borrow().last().cloned().unwrap_or_default();
+    assert_eq!(started[started.len() - 2..], ["--", "db-1.example.com"]);
+    assert!(started.contains(&"ops".to_owned()), "{started:?}");
+    assert!(!app.w.sidebar.focused, "the keyboard went to the new pane");
+    // A host that is not valid never reaches the picker's way: the whole answer is refused.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "-oProxyCommand=evil"}}]}),
+    );
+    assert_eq!(app.tab().panes.len(), panes + 1);
+    assert!(open(&app).error.is_some());
+}
+
+#[test]
+fn text_goes_into_the_input_editor_and_never_presses_enter() {
+    let mut app = app();
+    let pane = app.focused().id;
+    assert!(app.focused().editor.is_none());
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(
+        &mut app,
+        &json!({"actions": [{"input": {"text": "journalctl -u alarmd"}}]}),
+    );
+    let editor = app
+        .focused()
+        .editor
+        .as_ref()
+        .expect("the editor was switched on");
+    assert_eq!(editor.text(), "journalctl -u alarmd");
+    assert_eq!(app.focused().id, pane);
+    // A text with a line break (an Enter) is refused whole.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"actions": [{"input": {"text": "reboot\n"}}]}),
+    );
+    assert_eq!(
+        app.focused().editor.as_ref().unwrap().text(),
+        "journalctl -u alarmd"
+    );
+    // Another sidebar of its own; a command of its own runs with the command's rights.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
+    );
+    assert_eq!(open(&app).panel, "filters");
+    assert_eq!(sent(&app), [Event::Open]);
+}
+
+#[test]
+fn only_answers_to_what_the_user_did_run_commands() {
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Palette && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    let run = json!({"actions": [{"command": {"id": "sync"}}]});
+    // A selection is no request to run anything.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(&mut app, &run);
+    assert_eq!(refused(&app), 1);
+    // A button is.
+    let _ = app.update(panel_message(Msg::Click("reload".into())));
+    answer(&mut app, &run);
+    assert_eq!(refused(&app), 1);
+}
+
+/// Shows a sidebar whose every text holds `sample` (the presentation mode test).
+pub(crate) fn show_sample(app: &mut App, sample: &str) {
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
+    let _ = app.open_plugin_panel("alarms", "list");
+    let value = json!({"panel": [
+        {"type": "text", "text": format!("Alarms of {sample}"), "style": "title"},
+        {"type": "badges", "items": [sample]},
+        {"type": "properties", "items": [{"label": sample, "value": sample}]},
+        {"type": "section", "title": sample, "children": [{"type": "button", "id": "b", "label": sample}]},
+        {"type": "table", "id": "t", "search": true,
+            "columns": [{"id": "a", "title": sample}, {"id": "b", "title": "State"}],
+            "actions": [{"id": "x", "label": sample}],
+            "selected": "k",
+            "rows": [{"key": "k", "group": sample, "cells": [sample, {"text": sample, "badge": true}], "detail": [{"label": sample, "value": sample}]}]},
+    ]});
+    answer(app, &value);
+    let _ = app.update(panel_message(Msg::Filter("t".into(), format!("{sample} "))));
+    let _ = app.update(panel_message(Msg::Filter("t".into(), String::new())));
+}
+
+/// Lays out the whole window once.
+fn layout(app: &App, renderer: &iced::Renderer) {
+    let mut element = app.view();
+    let mut tree = WidgetTree::new(&element);
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let _ = element.as_widget_mut().layout(&mut tree, renderer, &limits);
+}
+
+#[test]
+fn a_table_of_2000_rows_stays_fluid() {
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        Font::DEFAULT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let start = Instant::now();
+    answer(&mut app, &tree(2_000));
+    let adopted = start.elapsed();
+    assert_eq!(open(&app).tables["alarms"].lines.len(), 2_002);
+    layout(&app, &renderer);
+    // A frame: the whole window built and laid out, the table showing only its visible rows.
+    let frames = 5;
+    let start = Instant::now();
+    for _ in 0..frames {
+        layout(&app, &renderer);
+    }
+    let frame = start.elapsed() / frames;
+    // Scrolling to the end and sorting again.
+    let start = Instant::now();
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 55_000, 700)));
+    layout(&app, &renderer);
+    let scrolled = start.elapsed();
+    let start = Instant::now();
+    let _ = app.update(panel_message(Msg::Sort("alarms".into(), 0)));
+    let sorted = start.elapsed();
+    let start = Instant::now();
+    let _ = app.update(panel_message(Msg::Filter("alarms".into(), "db-01".into())));
+    let filtered = start.elapsed();
+    eprintln!(
+        "2000 rows: answer read and arranged {adopted:?}, frame {frame:?}, scrolled frame {scrolled:?}, sort {sorted:?}, filter {filtered:?}"
+    );
+    // Generous bounds (a debug build on a busy machine); a frame that laid out every row
+    // would take far longer.
+    assert!(adopted < Duration::from_secs(5), "{adopted:?}");
+    assert!(frame < Duration::from_millis(500), "{frame:?}");
+    assert!(scrolled < Duration::from_millis(500), "{scrolled:?}");
+    assert!(sorted < Duration::from_millis(500), "{sorted:?}");
+    assert!(filtered < Duration::from_millis(500), "{filtered:?}");
+    // Only the rows in view are laid out.
+    let state = &open(&app).tables["alarms"];
+    let (first, last) = super::visible_range(state, state.lines.len(), super::line_height());
+    assert!(last - first < 100, "{first}..{last}");
+}

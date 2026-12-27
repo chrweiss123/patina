@@ -181,6 +181,8 @@ pub enum Command {
     InsertPluginSnippet { plugin: String, name: String },
     /// Run the command `command` of the plugin `plugin`.
     Plugin { plugin: String, command: String },
+    /// Show or hide the sidebar `panel` of the plugin `plugin`.
+    PluginPanel { plugin: String, panel: String },
     /// List the snippets meant for other panes too (dimmed), or hide them again.
     ShowHiddenSnippets(bool),
     /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
@@ -302,6 +304,8 @@ pub struct PluginCommandInfo {
     pub title: String,
     /// What makes the plugin powerful, if anything.
     pub powerful: Powerful,
+    /// One of its sidebars (API 3), not a command: the entry opens it.
+    pub panel: bool,
 }
 
 /// Why a plugin is powerful (its commands say so in the palette).
@@ -1224,6 +1228,22 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         let plugin = plain(&command.plugin_title);
+        if command.panel {
+            out.push(PaletteEntry {
+                dimmed: false,
+                id: format!("plugin-panel:{}:{}", command.plugin, command.id),
+                kind: Kind::Plugin,
+                title,
+                alt_title: None,
+                hint: Some(fill(tr("Plugin sidebar: {plugin}"), &[("plugin", &plugin)])),
+                shortcut: None,
+                command: Command::PluginPanel {
+                    plugin: command.plugin.clone(),
+                    panel: command.id.clone(),
+                },
+            });
+            continue;
+        }
         let hint = fill(
             match command.powerful {
                 Powerful::No => tr("Plugin: {plugin}"),
@@ -3037,6 +3057,7 @@ mod tests {
                 id: "go".into(),
                 title: "Go".into(),
                 powerful: Powerful::No,
+                panel: false,
             }],
             shared_connection: Some("root@web01".into()),
             watch: Some(false),
