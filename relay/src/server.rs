@@ -240,25 +240,27 @@ impl Relay {
     async fn connection(self: Arc<Self>, tcp: TcpStream, peer: IpAddr) {
         let l = &self.config.limits;
         let listen = &self.config.listen;
+        let peer = peer.to_canonical();
         let behind_proxy = listen.trusted_proxies.contains(&peer);
+        let peer_key = crate::limits::client_key(peer);
         {
             let mut state = self.state.lock().unwrap();
             // A braked address gets no answer at all; nor does anyone beyond the total limit.
-            if (!behind_proxy && state.brake.braked(peer, Instant::now()))
+            if (!behind_proxy && state.brake.braked(peer_key, Instant::now()))
                 || state.total >= l.max_connections
             {
                 return;
             }
             // Counted per address right away, so half-open handshakes cannot pile up; behind a
             // proxy only once the real client address is known.
-            if !behind_proxy && !state.per_ip.try_add(&peer, l.max_connections_per_ip) {
+            if !behind_proxy && !state.per_ip.try_add(&peer_key, l.max_connections_per_ip) {
                 return;
             }
             state.total += 1;
         }
         let mut slot = Slot {
             relay: &self,
-            ip: (!behind_proxy).then_some(peer),
+            ip: (!behind_proxy).then_some(peer_key),
             key: None,
         };
         let handshake = Duration::from_secs(l.handshake_timeout_secs);
@@ -277,7 +279,7 @@ impl Relay {
         )
         .await;
         let Ok(Ok(setup)) = setup else { return };
-        let ip = setup.client_ip;
+        let ip = crate::limits::client_key(setup.client_ip);
         if behind_proxy {
             let mut state = self.state.lock().unwrap();
             if state.brake.braked(ip, Instant::now())

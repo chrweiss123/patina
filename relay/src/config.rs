@@ -131,7 +131,11 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let config: Self = toml::from_str(text).map_err(|e| format!("config: {e}"))?;
+        let mut config: Self = toml::from_str(text).map_err(|e| format!("config: {e}"))?;
+        // `::ffff:a.b.c.d` is the IPv4 address a dual-stack socket reports as such.
+        for ip in &mut config.listen.trusted_proxies {
+            *ip = ip.to_canonical();
+        }
         config.validate()?;
         Ok(config)
     }

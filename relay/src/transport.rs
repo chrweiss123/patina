@@ -123,7 +123,15 @@ fn forwarded_for(req: &Request, header: ForwardedHeader) -> Option<IpAddr> {
         ForwardedHeader::XForwardedFor => headers.get_all("x-forwarded-for").iter().next_back()?,
         ForwardedHeader::XRealIp => headers.get_all("x-real-ip").iter().next_back()?,
     };
-    value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
+    let ip: IpAddr = value
+        .to_str()
+        .ok()?
+        .rsplit(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(ip.to_canonical())
 }
 
 impl FrameReader {

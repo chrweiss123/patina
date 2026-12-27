@@ -5,6 +5,16 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+/// What the brake and the per-address limits count a client by: its IPv4 address (also when
+/// written IPv4-mapped, `::ffff:a.b.c.d`), or its IPv6 /64, since one subscriber usually gets a
+/// whole /64.
+pub fn client_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
+        v4 => v4,
+    }
+}
+
 /// Exponential brake per client address: every failure doubles the wait (from `base` up to
 /// `max`). The failing connection gets its answer only after the wait, and for as long again
 /// the address gets no answer at all. A success clears it.
@@ -135,6 +145,19 @@ mod tests {
         assert!(!brake.braked(ip, t + Duration::from_secs(10)));
         brake.succeed(ip);
         assert_eq!(brake.fail(ip, t), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn clients_count_by_ipv4_address_or_ipv6_prefix() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(client_key(ip("::ffff:192.0.2.1")), ip("192.0.2.1"));
+        assert_eq!(client_key(ip("192.0.2.1")), ip("192.0.2.1"));
+        assert_eq!(client_key(ip("2001:db8:1:2:aaaa::1")), ip("2001:db8:1:2::"));
+        assert_eq!(
+            client_key(ip("2001:db8:1:2:ffff:ffff:ffff:ffff")),
+            client_key(ip("2001:db8:1:2::7"))
+        );
+        assert_ne!(client_key(ip("2001:db8:1:3::7")), ip("2001:db8:1:2::"));
     }
 
     #[test]

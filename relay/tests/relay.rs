@@ -539,6 +539,20 @@ fn a_trusted_proxy_names_the_client_address_for_the_brake() {
     assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
 }
 
+#[test]
+fn an_ipv4_mapped_trusted_proxy_is_the_same_address() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"::ffff:127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    assert!(fail_behind_proxy(&relay, &[(XFF, "::ffff:198.51.100.7")]));
+    wait_until(|| relay.logs().contains("access denied"));
+    // The proxy is trusted, and the braked client is 198.51.100.7 however it is written.
+    assert!(fail_behind_proxy(&relay, &[(XFF, "203.0.113.9")]));
+    assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
+}
+
 const XFF: &str = "x-forwarded-for";
 
 #[test]
