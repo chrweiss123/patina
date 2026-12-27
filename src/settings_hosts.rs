@@ -1872,6 +1872,7 @@ mod tests {
 
     fn only(lists: Vec<HostList>) -> lists::HostsFile {
         lists::HostsFile {
+            connections: Vec::new(),
             lists,
             notes: Vec::new(),
         }
@@ -2662,6 +2663,7 @@ mod tests {
         lists::save(
             &dir.0.join("hosts.toml"),
             &lists::HostsFile {
+                connections: Vec::new(),
                 lists: vec![list("A", Some("root"), &["a1", "admin@a2"]), b, {
                     let mut own = list("C", None, &["c1"]);
                     own.user = ListUser::Own;

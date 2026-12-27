@@ -925,6 +925,8 @@ fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
             .connect
             .as_deref()
             .map_or(Some(Connect::Ssh), Connect::from_id)
+            // Plugin hosts connect with ssh or tsh only (the other ids are Patina's own).
+            .filter(|connect| matches!(connect, Connect::Ssh | Connect::Tsh))
         else {
             continue;
         };

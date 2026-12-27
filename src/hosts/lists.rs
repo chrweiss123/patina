@@ -16,7 +16,18 @@
 //! [[note]]
 //! host = "dns-live-01"
 //! text = "Primary resolver – reboot only on Sundays"
+//!
+//! [[connection]]         # optional: how a host is reached (default: ssh)
+//! host = "sw01"
+//! type = "telnet"        # ssh, tsh, mosh, telnet or serial
+//! port = 2001            # telnet only (default 23)
+//! # serial = "usb0"      # serial only: the serial profile (default: the one named like the host)
 //! ```
+//!
+//! A connection belongs to a host name as a note does (and is cleaned the same way, see
+//! [`clean_connections`]); it applies to that host in every host list. The table came with
+//! 2.0.0-alpha.3 and adds nothing an older Patina must understand: it ignores the table (and
+//! backs the file up before it rewrites it).
 //!
 //! A list's user is [`ListUser`]: none (ssh decides), "own" (the local login name, looked up on
 //! the computer the list is opened on, so an exported list works elsewhere) or a given name.
@@ -187,11 +198,105 @@ pub struct HostNote {
     pub text: String,
 }
 
+/// How one host is reached (a `[[connection]]` table), as written in the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostConnection {
+    pub host: String,
+    /// `ssh`, `tsh`, `mosh`, `telnet` or `serial`.
+    pub kind: String,
+    /// The telnet port (`None`: 23).
+    pub port: Option<i64>,
+    /// The serial profile of a serial console (`None`: the profile named like the host).
+    pub serial: Option<String>,
+}
+
+impl HostConnection {
+    /// The connection it stands for; `None` for an unknown type, a port that is not a telnet
+    /// port, or a serial profile for anything but a serial console (or with an invalid name).
+    pub fn connect(&self) -> Option<Connect> {
+        if self.serial.is_some() && self.kind != "serial" {
+            return None;
+        }
+        if self
+            .serial
+            .as_deref()
+            .is_some_and(|name| !super::launch::validate_profile_name(name))
+        {
+            return None;
+        }
+        match (self.kind.as_str(), self.port) {
+            ("telnet", None) => Some(Connect::Telnet(super::TELNET_PORT)),
+            ("telnet", Some(port)) => u16::try_from(port)
+                .ok()
+                .filter(|port| *port > 0)
+                .map(Connect::Telnet),
+            (_, Some(_)) => None,
+            ("ssh" | "tsh" | "mosh" | "serial", None) => Connect::from_id(&self.kind),
+            _ => None,
+        }
+    }
+
+    /// The entry for `host` reached with `connect` (`serial`: a serial console's profile).
+    pub fn new(host: &str, connect: Connect, serial: Option<&str>) -> Self {
+        Self {
+            host: host.to_owned(),
+            kind: connect.kind().to_owned(),
+            port: match connect {
+                Connect::Telnet(port) if port != super::TELNET_PORT => Some(i64::from(port)),
+                _ => None,
+            },
+            serial: serial
+                .filter(|_| connect == Connect::Serial)
+                .map(str::to_owned),
+        }
+    }
+}
+
+/// The connections as Patina keeps them: a valid host name and a connection it knows (see
+/// [`HostConnection::connect`]); later entries for a host that has one and those beyond
+/// `MAX_NOTES` are dropped, as for notes. The order stays.
+pub fn clean_connections(connections: Vec<HostConnection>) -> Vec<HostConnection> {
+    let mut seen = std::collections::HashSet::new();
+    connections
+        .into_iter()
+        .filter(|entry| validate_host(&entry.host) && entry.connect().is_some())
+        .filter(|entry| seen.insert(note_key(&entry.host)))
+        .take(MAX_NOTES)
+        .collect()
+}
+
+/// The connections by host (see `note_key`): how each host of a list is reached.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Connections(std::collections::HashMap<String, HostConnection>);
+
+impl Connections {
+    pub fn new(connections: &[HostConnection]) -> Self {
+        let mut map = std::collections::HashMap::new();
+        for entry in clean_connections(connections.to_vec()) {
+            map.entry(note_key(&entry.host)).or_insert(entry);
+        }
+        Self(map)
+    }
+
+    /// The entry of `host` (a host name without a user), if it has one.
+    pub fn get(&self, host: &str) -> Option<&HostConnection> {
+        self.0.get(&note_key(host))
+    }
+
+    /// How `host` is reached: its entry's connection, else ssh.
+    pub fn connect(&self, host: &str) -> Connect {
+        self.get(host)
+            .and_then(HostConnection::connect)
+            .unwrap_or_default()
+    }
+}
+
 /// Everything `hosts.toml` holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostsFile {
     pub lists: Vec<HostList>,
     pub notes: Vec<HostNote>,
+    pub connections: Vec<HostConnection>,
 }
 
 /// A note text as Patina keeps it: one plain line (white space collapsed, control and
@@ -367,6 +472,7 @@ pub fn kept(file: HostsFile) -> HostsFile {
     HostsFile {
         lists: named_once(file.lists),
         notes: clean_notes(file.notes),
+        connections: clean_connections(file.connections),
     }
 }
 
@@ -388,6 +494,7 @@ fn loses(text: &str) -> bool {
     ignored > 0
         || kept.lists.len() != file.lists.len()
         || kept.notes != file.notes
+        || kept.connections != file.connections
         || config::has_own_comments(text, &serialize(&kept), &[HEADER])
 }
 
@@ -472,6 +579,17 @@ pub fn set_notes(path: &Path, notes: Vec<HostNote>) -> Result<Option<String>, St
     save(path, &file)
 }
 
+/// Replaces all connections (cleaned, see `clean_connections`); lists and notes stay. Refuses
+/// to touch a file that cannot be read. `Ok(Some(notice))`: the old file was backed up.
+pub fn set_connections(
+    path: &Path,
+    connections: Vec<HostConnection>,
+) -> Result<Option<String>, String> {
+    let mut file = load_file(path)?;
+    file.connections = clean_connections(connections);
+    save(path, &file)
+}
+
 /// All lists as hosts; each list is its own source (`SourceId::List(name)`).
 pub struct ListsSource {
     path: Option<PathBuf>,
@@ -505,7 +623,9 @@ impl HostSource for ListsSource {
         };
         let own = super::launch::own_user();
         let mut hosts = Vec::new();
-        for list in load(path)? {
+        let file = load_file(path)?;
+        let connections = Connections::new(&file.connections);
+        for list in file.lists {
             // The list's user for hosts without their own; an invalid one counts as none.
             let list_user = match list.user.resolve(own) {
                 Some(user) if !validate_user(user) => ListUser::Unset,
@@ -516,11 +636,12 @@ impl HostSource for ListsSource {
             };
             for entry in list.hosts.into_iter().filter(valid) {
                 let user = entry.login(&list_user, own).map(str::to_owned);
+                let connect = connections.connect(&entry.host);
                 hosts.push(Host {
                     user,
                     name: entry.host,
+                    connect,
                     source: SourceId::List(list.name.clone()),
-                    connect: Connect::Ssh,
                 });
             }
         }
@@ -563,6 +684,17 @@ pub fn serialize(file: &HostsFile) -> String {
         out.push_str("\n[[note]]\n");
         out.push_str(&format!("host = {}\n", quote(&note.host)));
         out.push_str(&format!("text = {}\n", quote(&note.text)));
+    }
+    for entry in &file.connections {
+        out.push_str("\n[[connection]]\n");
+        out.push_str(&format!("host = {}\n", quote(&entry.host)));
+        out.push_str(&format!("type = {}\n", quote(&entry.kind)));
+        if let Some(port) = entry.port {
+            out.push_str(&format!("port = {port}\n"));
+        }
+        if let Some(serial) = &entry.serial {
+            out.push_str(&format!("serial = {}\n", quote(serial)));
+        }
     }
     out
 }
@@ -622,6 +754,7 @@ enum Table {
     Root,
     List,
     Note,
+    Connection,
     Other,
 }
 
@@ -726,6 +859,7 @@ impl Parser {
                             users.push((None, false));
                         }
                         Table::Note => file.notes.push(HostNote::default()),
+                        Table::Connection => file.connections.push(HostConnection::default()),
                         Table::Other => self.ignored += 1,
                         Table::Root => {}
                     }
@@ -762,6 +896,19 @@ impl Parser {
                             ("host", Value::Str(host)) => note.host = host,
                             ("text", Value::Str(text)) => note.text = text,
                             ("host" | "text", _) => {
+                                return Err(self.error_at(value_line, tr("unexpected value type")))
+                            }
+                            _ => self.ignored += 1,
+                        }
+                    } else if let (Table::Connection, Some(entry)) =
+                        (&table, file.connections.last_mut())
+                    {
+                        match (key.as_str(), value) {
+                            ("host", Value::Str(host)) => entry.host = host,
+                            ("type", Value::Str(kind)) => entry.kind = kind,
+                            ("port", Value::Int(port)) => entry.port = Some(port),
+                            ("serial", Value::Str(name)) => entry.serial = Some(name),
+                            ("host" | "type" | "port" | "serial", _) => {
                                 return Err(self.error_at(value_line, tr("unexpected value type")))
                             }
                             _ => self.ignored += 1,
@@ -808,6 +955,7 @@ impl Parser {
         Ok(match (double, name.as_str()) {
             (true, "list") => Table::List,
             (true, "note") => Table::Note,
+            (true, "connection") => Table::Connection,
             _ => Table::Other,
         })
     }
@@ -958,6 +1106,7 @@ mod tests {
         HostsFile {
             lists,
             notes: Vec::new(),
+            connections: Vec::new(),
         }
     }
 
@@ -966,6 +1115,119 @@ mod tests {
             host: host.to_owned(),
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn connections_are_read_cleaned_written_and_applied() {
+        let text = "\
+[[list]]
+name = \"Lab\"
+hosts = [\"sw01\", \"root@m1\", \"web\", \"usb0\"]
+
+[[connection]]
+host = \"SW01\"
+type = \"telnet\"
+port = 2001
+
+[[connection]]
+host = \"m1\"
+type = \"mosh\"
+
+[[connection]]
+host = \"usb0\"
+type = \"serial\"
+serial = \"cisco-a\"
+
+[[connection]]
+host = \"sw01\"
+type = \"ssh\"
+
+[[connection]]
+host = \"bad\"
+type = \"rsh\"
+
+[[connection]]
+host = \"p\"
+type = \"mosh\"
+port = 22
+
+[[connection]]
+host = \"q\"
+type = \"telnet\"
+port = 70000
+
+[[connection]]
+host = \"r\"
+type = \"ssh\"
+serial = \"x\"
+";
+        let file = parse_file(text).unwrap();
+        assert_eq!(file.connections.len(), 8);
+        let kept = kept(file);
+        let hosts: Vec<&str> = kept.connections.iter().map(|c| c.host.as_str()).collect();
+        // The second entry for sw01 and the invalid ones are dropped.
+        assert_eq!(hosts, ["SW01", "m1", "usb0"]);
+        assert!(loses(text), "a rewrite drops entries: backed up first");
+        let connections = Connections::new(&kept.connections);
+        assert_eq!(connections.connect("sw01"), Connect::Telnet(2001));
+        assert_eq!(connections.connect("M1"), Connect::Mosh);
+        assert_eq!(connections.connect("usb0"), Connect::Serial);
+        assert_eq!(
+            connections.get("usb0").unwrap().serial.as_deref(),
+            Some("cisco-a")
+        );
+        assert_eq!(connections.connect("web"), Connect::Ssh);
+
+        // Round trip, and `new` writes what `connect` reads back.
+        let written = serialize(&kept);
+        assert_eq!(kept, parse_file(&written).unwrap());
+        assert!(!loses(&written));
+        for (connect, serial) in [
+            (Connect::Telnet(23), None),
+            (Connect::Telnet(2323), None),
+            (Connect::Mosh, None),
+            (Connect::Tsh, None),
+            (Connect::Serial, Some("usb0")),
+            (Connect::Serial, None),
+        ] {
+            let entry = HostConnection::new("h", connect, serial);
+            assert_eq!(entry.connect(), Some(connect), "{entry:?}");
+            assert_eq!(entry.serial.as_deref(), serial);
+        }
+        // A serial profile is only kept for a serial console.
+        assert_eq!(
+            HostConnection::new("h", Connect::Mosh, Some("x")).serial,
+            None
+        );
+
+        // The source gives each list host its connection.
+        let temp = TempDir::new();
+        let path = temp.0.join("hosts.toml");
+        std::fs::write(&path, &written).unwrap();
+        let hosts = ListsSource::with_path(path.clone()).load().unwrap();
+        let connect: Vec<(String, Connect)> =
+            hosts.into_iter().map(|h| (h.name, h.connect)).collect();
+        assert_eq!(
+            connect,
+            [
+                ("sw01".to_owned(), Connect::Telnet(2001)),
+                ("m1".to_owned(), Connect::Mosh),
+                ("web".to_owned(), Connect::Ssh),
+                ("usb0".to_owned(), Connect::Serial),
+            ]
+        );
+        // Setting them keeps lists and notes.
+        set_notes(&path, vec![note("web", "front")]).unwrap();
+        set_connections(&path, vec![HostConnection::new("web", Connect::Mosh, None)]).unwrap();
+        let file = load_file(&path).unwrap();
+        assert_eq!(file.lists.len(), 1);
+        assert_eq!(file.notes, [note("web", "front")]);
+        assert_eq!(
+            file.connections,
+            [HostConnection::new("web", Connect::Mosh, None)]
+        );
+        // A wrong value type is a syntax error, as for the other tables.
+        assert!(parse_file("[[connection]]\nport = \"23\"\n").is_err());
     }
 
     #[test]
@@ -1072,6 +1334,7 @@ hosts = [
                 _ => ListUser::Unset,
             };
             let file = HostsFile {
+                connections: Vec::new(),
                 lists: vec![HostList {
                     name,
                     user,

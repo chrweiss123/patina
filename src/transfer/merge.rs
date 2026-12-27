@@ -206,6 +206,12 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
             .filter(|note| !private.contains(&lists::note_key(&note.host)))
             .cloned()
             .collect(),
+        connections: file
+            .connections
+            .iter()
+            .filter(|entry| !private.contains(&lists::note_key(&entry.host)))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -253,6 +259,7 @@ pub fn backed_up_hosts(file: &HostsFile) -> HostsFile {
             .cloned()
             .collect(),
         notes: file.notes.clone(),
+        connections: file.connections.clone(),
     }
 }
 
@@ -745,6 +752,11 @@ fn merge_hosts(
         .notes
         .iter()
         .filter(|note| !private.contains(&lists::note_key(&note.host)));
+    // Connections (how a host is reached) go along with the notes, by the same rules.
+    let file_connections = file
+        .connections
+        .iter()
+        .filter(|entry| !private.contains(&lists::note_key(&entry.host)));
     match mode {
         Mode::Merge => HostsFile {
             lists: upsert_by(current.lists.clone(), incoming, |list| {
@@ -754,6 +766,11 @@ fn merge_hosts(
                 current.notes.clone(),
                 file_notes.cloned(),
                 |note| lists::note_key(&note.host),
+            )),
+            connections: lists::clean_connections(upsert_by(
+                current.connections.clone(),
+                file_connections.cloned(),
+                |entry| lists::note_key(&entry.host),
             )),
         },
         Mode::Replace => {
@@ -772,9 +789,17 @@ fn merge_hosts(
                 .cloned()
                 .collect();
             notes.extend(file_notes.cloned());
+            let mut connections: Vec<lists::HostConnection> = current
+                .connections
+                .iter()
+                .filter(|entry| private.contains(&lists::note_key(&entry.host)))
+                .cloned()
+                .collect();
+            connections.extend(file_connections.cloned());
             HostsFile {
                 lists: all,
                 notes: lists::clean_notes(notes),
+                connections: lists::clean_connections(connections),
             }
         }
     }
@@ -903,6 +928,7 @@ pub(crate) mod tests {
         Current {
             settings,
             hosts: HostsFile {
+                connections: Vec::new(),
                 lists: vec![
                     list("web", &["web1", "web2"], false),
                     list("lab", &["lab1", "web1"], true),
@@ -1491,6 +1517,7 @@ pub(crate) mod tests {
         assert_eq!(exported.notes, [note("web1", "front")]);
         // A host with its own user in a device-only list makes the host private.
         let file = HostsFile {
+            connections: Vec::new(),
             lists: vec![
                 list("web", &["web1"], false),
                 list("home", &["admin@NAS", "root@web1"], true),

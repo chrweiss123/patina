@@ -34,6 +34,7 @@ mod config;
 #[cfg(test)]
 mod conformance;
 mod connection;
+mod conntype;
 mod copyfmt;
 mod crashlog;
 mod divider;
