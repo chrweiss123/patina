@@ -174,11 +174,21 @@ impl Folder {
     /// The regular files below the folder (no hidden ones, no links followed), sorted.
     pub fn list(&self) -> Listing {
         let mut listing = Listing::default();
-        let Ok(top) = open_at(self.dir.as_fd(), c".", libc::O_DIRECTORY) else {
-            return listing;
-        };
-        let mut stack = vec![(top, PathBuf::new(), 0usize)];
-        while let Some((dir, relative, depth)) = stack.pop() {
+        // A folder still to walk: its parent (open), its name there, its path and level. It
+        // is opened only when its turn comes, so a wide folder never holds a descriptor per
+        // subfolder (the soft limit of open files is often 1024 for the whole of Patina).
+        let mut stack = vec![(
+            Arc::clone(&self.dir),
+            c".".to_owned(),
+            PathBuf::new(),
+            0usize,
+        )];
+        while let Some((parent, c_dir, relative, depth)) = stack.pop() {
+            // A link swapped in since it was looked at is refused (`O_NOFOLLOW`).
+            let Ok(dir) = open_at(parent.as_fd(), &c_dir, libc::O_DIRECTORY) else {
+                continue;
+            };
+            let dir = Arc::new(dir);
             for name in names(dir.as_fd()) {
                 if name.as_bytes().starts_with(b".") {
                     continue;
@@ -193,12 +203,7 @@ impl Folder {
                 let path = relative.join(&name);
                 match stat.st_mode & libc::S_IFMT {
                     libc::S_IFDIR if depth + 1 > MAX_DEPTH => listing.cut = true,
-                    libc::S_IFDIR => {
-                        // A link swapped in since is refused (`O_NOFOLLOW`).
-                        if let Ok(sub) = open_at(dir.as_fd(), &c_name, libc::O_DIRECTORY) {
-                            stack.push((sub, path, depth + 1));
-                        }
-                    }
+                    libc::S_IFDIR => stack.push((Arc::clone(&dir), c_name, path, depth + 1)),
                     libc::S_IFREG => {
                         if listing.files.len() >= MAX_ENTRIES {
                             listing.cut = true;
@@ -531,6 +536,41 @@ mod tests {
         // Control characters do not reach the model.
         fs::write(root.join("esc.log"), "a\x1b[31mb\n").unwrap();
         assert_eq!(folder.read("esc.log").unwrap().text, "a[31mb\n");
+    }
+
+    #[test]
+    fn a_wide_folder_is_listed_with_few_open_descriptors() {
+        // Alone: the lowered limit of open files holds for the whole process.
+        if !crate::test_env::alone(
+            "ai::agent::folder::tests::a_wide_folder_is_listed_with_few_open_descriptors",
+        ) {
+            return;
+        }
+        let dir = TempDir::new();
+        let root = dir.join("wide");
+        for index in 0..300 {
+            let sub = root.join(format!("d{index:03}"));
+            fs::create_dir_all(&sub).unwrap();
+            fs::write(sub.join("f.log"), "x\n").unwrap();
+        }
+        let folder = Folder::open(&root.to_string_lossy()).unwrap();
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit`/`setrlimit` only touch the `rlimit` given, which lives for the call.
+        unsafe {
+            libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit);
+            let lowered = libc::rlimit {
+                rlim_cur: 100.min(limit.rlim_max),
+                ..limit
+            };
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &lowered), 0);
+        }
+        let listing = folder.list();
+        // SAFETY: as above.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+        assert_eq!(listing.files.len(), 300, "every subfolder was opened");
     }
 
     #[test]
