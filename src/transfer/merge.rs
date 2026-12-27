@@ -65,6 +65,8 @@ pub struct Current {
     /// over these.
     pub blocked_themes: BTreeSet<String>,
     pub plugins: Vec<LocalPlugin>,
+    /// The VPN profiles of `vpn.toml`.
+    pub vpn: Vec<crate::vpn::Profile>,
 }
 
 /// What happens to the color scheme files.
@@ -87,6 +89,8 @@ pub struct Merged {
     pub themes: Option<ThemeChanges>,
     /// Plugins that are new or differ from the installed ones (each goes through the review).
     pub plugins: Vec<PluginImport>,
+    /// The VPN profiles when they are imported.
+    pub vpn: Option<Vec<crate::vpn::Profile>>,
     /// Hints of the merge (translated), by area.
     pub notices: BTreeMap<Area, Vec<String>>,
 }
@@ -628,6 +632,38 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
             left_out,
         );
     }
+    if let (Some(mode), Some(file)) = (chosen(Area::Vpn), &imported.vpn) {
+        // What the system policy refuses is not taken (it would not start anyway).
+        let rules = &crate::policy::current().vpn;
+        let allowed: Vec<crate::vpn::Profile> = file
+            .iter()
+            .filter(|profile| rules.check(profile).is_ok())
+            .cloned()
+            .collect();
+        let refused = file.len() - allowed.len();
+        let (list, left_out) = merge_list(
+            mode,
+            &current.vpn,
+            &allowed,
+            |profile| profile.name.as_str(),
+            crate::vpn::file::MAX_PROFILES,
+        );
+        merged.vpn = Some(list);
+        let mut notices = Vec::new();
+        notices.extend(count_notice(
+            "1 VPN profile does not fit and is left out.",
+            "{count} VPN profiles do not fit and are left out.",
+            left_out,
+        ));
+        notices.extend(count_notice(
+            "1 VPN profile is not allowed by the system policy and is left out.",
+            "{count} VPN profiles are not allowed by the system policy and are left out.",
+            refused,
+        ));
+        if !notices.is_empty() {
+            merged.notices.insert(Area::Vpn, notices);
+        }
+    }
     if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
         let (changes, notices) = merge_themes(file, current, mode);
         merged.themes = Some(changes);
@@ -933,6 +969,7 @@ pub(crate) mod tests {
                 version: "1.0.0".into(),
                 hash: 7,
             }],
+            vpn: Vec::new(),
         }
     }
 

@@ -29,6 +29,7 @@ use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
 use crate::tunnels::allowed::TunnelRules;
+use crate::vpn::allowed::VpnRules;
 
 /// Where the system policy is. Fixed: nothing changes it.
 pub const SYSTEM_PATH: &str = "/etc/patina/policy.toml";
@@ -219,6 +220,9 @@ pub struct Policy {
     // tmux integration
     /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
     pub tmux: bool,
+    // Pane VPN
+    /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
+    pub vpn: VpnRules,
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -269,6 +273,7 @@ impl Policy {
             persistent_sessions: true,
             connection_sharing: true,
             tmux: true,
+            vpn: VpnRules::unrestricted(),
         }
     }
 
@@ -291,6 +296,7 @@ impl Policy {
             persistent_sessions: false,
             connection_sharing: false,
             tmux: false,
+            vpn: VpnRules::strictest(),
         }
     }
 
@@ -543,6 +549,8 @@ impl Policy {
         ));
         // tmux integration
         rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
+        // Pane VPN
+        rows.extend(self.vpn.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -797,6 +805,8 @@ enum Table {
     Ssh,
     // tmux integration
     Tmux,
+    // Pane VPN
+    Vpn,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -910,6 +920,8 @@ impl Reader {
             (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
             // tmux integration
             (Table::Tmux, "enabled") => self.policy.tmux = false,
+            // Pane VPN
+            (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
             _ => return false,
         }
         true
@@ -1023,6 +1035,8 @@ impl Reader {
                 self.policy.tmux = on;
                 true
             }
+            // Pane VPN
+            (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1249,6 +1263,8 @@ pub fn parse(text: &str) -> Parsed {
                     "ssh" => Table::Ssh,
                     // tmux integration
                     "tmux" => Table::Tmux,
+                    // Pane VPN
+                    "vpn" => Table::Vpn,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1810,6 +1826,7 @@ mod tests {
                 persistent_sessions: true,
                 connection_sharing: true,
                 tmux: true,
+                vpn: VpnRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));

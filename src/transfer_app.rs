@@ -153,6 +153,7 @@ impl App {
             selections: self.selections.path.clone(),
             themes: self.themes_dir.path.clone(),
             data: self.plugins.data_dir.clone(),
+            vpn: self.vpn_file(),
         }
     }
 
@@ -267,6 +268,10 @@ impl App {
         }
         if applied.selections.is_some() {
             self.reload_selections();
+        }
+        if let Some(profiles) = &applied.vpn {
+            self.vpn.profiles.clone_from(profiles);
+            self.vpn_page_refresh();
         }
         let areas = area_names(&applied.areas);
         // Only plugins: nothing was backed up, there is no state to go back to.
@@ -462,9 +467,9 @@ mod tests {
         assert!(page(&app).may_export());
         assert!(file.exists() && !dir.0.join("other.patina-export").exists());
         let read = crate::transfer::bundle::read(&fs::read(&file).unwrap()).unwrap();
-        // There are no tunnels and no workspaces here: their areas are left out, in the format
-        // 0.11 reads.
-        assert_eq!(read.meta.areas.len(), Area::ALL.len() - 2);
+        // There are no tunnels, workspaces and VPN profiles here: their areas are left out, in
+        // the format 0.11 reads.
+        assert_eq!(read.meta.areas.len(), Area::ALL.len() - 3);
         assert!(!read.meta.areas.contains(&Area::Tunnels));
         assert!(!read.meta.areas.contains(&Area::Workspaces));
         assert_eq!(read.meta.format, 2);
@@ -483,6 +488,7 @@ mod tests {
             selections: None,
             themes: None,
             data: None,
+            vpn: None,
         };
         sources
             .settings
@@ -715,6 +721,7 @@ mod tests {
             backup: None,
             config_copy: None,
             notices: Vec::new(),
+            vpn: None,
         };
         let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
     }

@@ -94,6 +94,14 @@ connection_sharing = true
 # false: no "Connect with tmux": Patina starts no tmux connection to any host.
 enabled = true
 
+[vpn]
+# false: no "VPN for this pane" and no import of WireGuard profiles.
+enabled = true
+# Only profiles with these names may be imported and started (leave out: any name).
+# profiles = ["office"]
+# Only peers at these hosts (exact name or address, any port; leave out: any endpoint).
+# endpoints = ["vpn.corp.example"]
+
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
 #   key   the plugin's signing key: the line Patina shows under Settings → Plugins

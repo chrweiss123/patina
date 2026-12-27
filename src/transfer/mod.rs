@@ -37,6 +37,8 @@ pub enum Area {
     Plugins,
     Tunnels,
     Workspaces,
+    /// The WireGuard profiles of the pane VPN, never their keys (those stay in the keyring).
+    Vpn,
 }
 
 /// How an import treats an area.
@@ -64,7 +66,7 @@ pub struct AreaInfo {
 }
 
 /// Every area, in the order of `Area`, of the page and of the export file.
-pub static AREAS: [AreaInfo; 10] = [
+pub static AREAS: [AreaInfo; 11] = [
     AreaInfo {
         area: Area::Settings,
         id: "settings",
@@ -138,10 +140,17 @@ pub static AREAS: [AreaInfo; 10] = [
         file: Some(("workspaces.toml", crate::workspaces::MAX_FILE_BYTES)),
         replace: true,
     },
+    AreaInfo {
+        area: Area::Vpn,
+        id: "vpn",
+        label: "VPN profiles (without keys)",
+        file: Some(("vpn.toml", crate::vpn::file::MAX_FILE_BYTES)),
+        replace: true,
+    },
 ];
 
 impl Area {
-    pub const ALL: [Area; 10] = [
+    pub const ALL: [Area; 11] = [
         Area::Settings,
         Area::Snippets,
         Area::Rules,
@@ -152,6 +161,7 @@ impl Area {
         Area::Plugins,
         Area::Tunnels,
         Area::Workspaces,
+        Area::Vpn,
     ];
 
     pub fn info(self) -> &'static AreaInfo {

@@ -319,7 +319,7 @@ pub fn save(path: &Path, profiles: &[Profile]) -> Result<config::Saved, config::
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;

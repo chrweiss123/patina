@@ -53,6 +53,8 @@ pub enum Message {
     ToggleBookmark(PaneId, Option<i32>),
     /// "SSH tunnels…": the list of the tunnels (over the pane's host, if it has any).
     Tunnels(PaneId),
+    /// "VPN for this pane…" (the palette with the profiles) or "Turn off VPN for this pane".
+    Vpn(PaneId),
     /// "Disconnect shared connection": the shared ssh connection of the pane ends.
     DisconnectShared(PaneId),
     /// "Plugin commands…": the palette with only the commands of the running plugins.
@@ -185,6 +187,9 @@ pub struct State {
     pub reset: Option<PaneId>,
     /// The clicked pane and whether it has a running watch ("Watch command…" / "Stop watch").
     pub watch: Option<(PaneId, bool)>,
+    /// The clicked pane and whether it has a VPN ("Turn off VPN for this pane"); without one
+    /// only while VPN profiles exist and are allowed ("VPN for this pane…").
+    pub vpn: Option<(PaneId, bool)>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -212,6 +217,7 @@ impl State {
             shared: None,
             reset: None,
             watch: None,
+            vpn: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -458,6 +464,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only while a program runs"),
     ),
     def(
+        "vpn",
+        "VPN for this pane or turn it off",
+        Place::Pane,
+        Elsewhere::Palette("vpn:"),
+        Some("Only with VPN profiles, in a local shell"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -595,6 +608,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::PluginCommands => Some("plugin_commands"),
         Message::ResetTerminal(_) => Some("reset_terminal"),
         Message::Watch(_) => Some("watch"),
+        Message::Vpn(_) => Some("vpn"),
     }
 }
 
@@ -779,6 +793,17 @@ pub fn extras(state: &State) -> Vec<Extra> {
             },
             glyph: Glyph::Clock,
             message: Message::Watch(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.vpn, state.block_only) {
+        extras.push(Extra {
+            label: if active {
+                "Turn off VPN for this pane"
+            } else {
+                "VPN for this pane…"
+            },
+            glyph: Glyph::Lock,
+            message: Message::Vpn(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
@@ -1724,6 +1749,7 @@ mod tests {
             Message::Tunnels(1),
             Message::DisconnectShared(1),
             Message::PluginCommands,
+            Message::Vpn(1),
         ]);
         for message in messages {
             let id = extra_id(&message).expect("an id");

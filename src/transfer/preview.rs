@@ -291,6 +291,22 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 );
             }
         }
+        Area::Vpn => {
+            preview.notices.push(
+                tr("VPN keys are not exported: import the profile's .conf file on this computer to use it.")
+                    .to_owned(),
+            );
+            if let Some(profiles) = &merged.vpn {
+                diff_named(
+                    &current.vpn,
+                    profiles,
+                    |profile| profile.name.clone(),
+                    |profile| profile.name.as_str(),
+                    |_, _| None,
+                    preview,
+                );
+            }
+        }
         Area::Tunnels => {
             preview
                 .notices

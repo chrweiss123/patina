@@ -325,12 +325,8 @@ fn run(
                 continue;
             }
             let peer = &mut peers[index];
-            loop {
-                let (n, from) = match peer.socket.recv_from(&mut buffer) {
-                    Ok(got) => got,
-                    // Nothing more, or an ICMP error of an earlier send (port unreachable …).
-                    Err(_) => break,
-                };
+            // Until nothing more comes, or an ICMP error of an earlier send (port unreachable …).
+            while let Ok((n, from)) = peer.socket.recv_from(&mut buffer) {
                 let mut result = peer
                     .tunn
                     .decapsulate(Some(from.ip()), &buffer[..n], &mut out);

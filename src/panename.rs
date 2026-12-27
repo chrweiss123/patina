@@ -81,6 +81,8 @@ pub struct Strip<'a, M> {
     pub shared: bool,
     /// The Git info of the pane's folder (see `git_app.rs`), shown after the `user@host`.
     pub git: Option<Element<'a, M>>,
+    /// The pane's VPN pill ("VPN: office", see `vpn_app.rs`), shown first.
+    pub vpn: Option<Element<'a, M>>,
 }
 
 /// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
@@ -108,8 +110,10 @@ pub fn strip<'a, M: Clone + 'a>(
         note,
         shared,
         git,
+        vpn,
     } = strip;
-    let with_pills = live
+    let with_pills = vpn.is_some()
+        || live
         || broadcast.is_some()
         || recording.is_some()
         || maximised.is_some()
@@ -160,6 +164,7 @@ pub fn strip<'a, M: Clone + 'a>(
         (element, _, _) => element,
     };
     let mut items: Vec<Element<'a, M>> = Vec::new();
+    items.extend(vpn);
     items.extend(broadcast);
     if live {
         items.push(crate::guard::live_tag());
@@ -287,6 +292,7 @@ mod tests {
                         shared: live,
                         git: live
                             .then(|| crate::git_app::header(&crate::git_info::GitInfo::default())),
+                        vpn: None,
                     },
                     |_| 0,
                 );

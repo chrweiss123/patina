@@ -13,6 +13,7 @@
 //!
 //! No root, no system file is changed, nothing is installed.
 
+pub mod allowed;
 pub mod conf;
 #[cfg(not(fuzzing))]
 pub mod engine;

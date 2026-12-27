@@ -487,6 +487,8 @@ mod tests {
             ("case_app.rs", include_str!("case_app.rs")),
             ("watch_app.rs", include_str!("watch_app.rs")),
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
+            ("vpn_app.rs", include_str!("vpn_app.rs")),
+            ("settings_vpn.rs", include_str!("settings_vpn.rs")),
         ];
         for (name, source) in sources {
             // Only the code, not the tests at the end of the file.

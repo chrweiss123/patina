@@ -74,12 +74,13 @@ mod de_tmux;
 mod de_transfer;
 mod de_tunnels;
 mod de_updates;
+mod de_vpn;
 mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 68] = [
+const TABLES: [&[(&str, &str)]; 69] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -148,6 +149,7 @@ const TABLES: [&[(&str, &str)]; 68] = [
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
+    de_vpn::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,6 +626,12 @@ pub(crate) mod tests {
             include_str!("sftp.rs"),
             include_str!("files.rs"),
             include_str!("files_app.rs"),
+            include_str!("vpn_app.rs"),
+            include_str!("settings_vpn.rs"),
+            include_str!("vpn/allowed.rs"),
+            include_str!("vpn/conf.rs"),
+            include_str!("vpn/keys.rs"),
+            include_str!("vpn/ns.rs"),
         ] {
             assert_translated(source);
         }

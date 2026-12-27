@@ -34,6 +34,8 @@ pub struct Sources {
     pub themes: Option<PathBuf>,
     /// Patina's data folder with the installed plugins (`None`: none).
     pub data: Option<PathBuf>,
+    /// `vpn.toml` (`None`: no VPN profiles).
+    pub vpn: Option<PathBuf>,
 }
 
 /// An export, ready to be written.
@@ -89,6 +91,14 @@ fn gather(
     // The same for the workspaces (format 4).
     if export && settings.workspaces.list.is_empty() {
         areas.remove(&Area::Workspaces);
+    }
+    let vpn = match &sources.vpn {
+        Some(path) if areas.contains(&Area::Vpn) => vpn_profiles(path)?,
+        _ => Vec::new(),
+    };
+    // And for the VPN profiles (format 5).
+    if export && vpn.is_empty() {
+        areas.remove(&Area::Vpn);
     }
     let areas = &areas;
     let mut bundle = Bundle {
@@ -302,6 +312,12 @@ fn gather(
                     &mut notices,
                 );
             }
+            // Never the keys: they are in the keyring, not in the profiles.
+            Area::Vpn => {
+                bundle
+                    .texts
+                    .insert(*area, crate::vpn::file::serialize(&vpn));
+            }
         }
     }
     for (empty, area) in [
@@ -319,6 +335,18 @@ fn gather(
         notices,
         held_themes,
     })
+}
+
+/// The VPN profiles of `path` (none without the file); a file that cannot be read is an error.
+fn vpn_profiles(path: &Path) -> Result<Vec<crate::vpn::Profile>, String> {
+    crate::vpn::file::load(path)
+        .map(|parsed| parsed.map(|parsed| parsed.profiles).unwrap_or_default())
+        .map_err(|error| {
+            fill(
+                tr("Could not read {file}: {error}"),
+                &[("file", &shown(path)), ("error", &error.to_string())],
+            )
+        })
 }
 
 /// The color scheme files of `dir` that Patina can use (regular files named `<stem>.toml` in any
@@ -622,6 +650,8 @@ pub struct Applied {
     pub hosts: Option<HostsFile>,
     /// The saved broadcast selections as written.
     pub selections: Option<Vec<Selection>>,
+    /// The VPN profiles as written.
+    pub vpn: Option<Vec<crate::vpn::Profile>>,
     /// Color scheme files were written or removed.
     pub themes: bool,
     /// Plugins for the install review.
@@ -713,7 +743,21 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
             Vec::new()
         }
     };
+    let vpn = match &sources.vpn {
+        Some(path) => vpn_profiles(path).unwrap_or_else(|error| {
+            problems.insert(Area::Vpn, error);
+            Vec::new()
+        }),
+        None => {
+            problems.insert(
+                Area::Vpn,
+                tr("There is no file for VPN profiles here.").to_owned(),
+            );
+            Vec::new()
+        }
+    };
     let current = Current {
+        vpn,
         settings: sources.settings.clone(),
         hosts,
         selections,
@@ -923,7 +967,18 @@ pub fn apply(
             Err(error) => notices.push(error),
         }
     }
+    let mut vpn = None;
+    if let (Some(list), Some(path)) = (merged.vpn, &sources.vpn) {
+        match crate::vpn::file::save(path, &list) {
+            Ok(_) => vpn = Some(list),
+            Err(error) => notices.push(fill(
+                tr("The VPN profiles could not be saved: {error}"),
+                &[("error", &error.log_reason())],
+            )),
+        }
+    }
     Ok(Applied {
+        vpn,
         settings: merged.settings,
         hosts,
         selections,
@@ -1069,11 +1124,19 @@ mod tests {
             selections: None,
             themes: None,
             data: None,
+            vpn: None,
         }
     }
 
     fn all() -> BTreeSet<Area> {
         Area::ALL.into_iter().collect()
+    }
+
+    fn without_vpn() -> BTreeSet<Area> {
+        all()
+            .into_iter()
+            .filter(|area| *area != Area::Vpn)
+            .collect()
     }
 
     #[test]
@@ -1509,6 +1572,45 @@ mod tests {
         }
     }
 
+    /// VPN profiles travel without their keys (they stay in the keyring, see `vpn/keys.rs`);
+    /// an import merges them by name into `vpn.toml` (600). Without profiles the area is left out.
+    #[test]
+    fn vpn_profiles_travel_without_keys() {
+        let dir = TempDir::new();
+        let path = dir.0.join("vpn.toml");
+        let mut sources = sources();
+        sources.vpn = Some(path.clone());
+        let areas: BTreeSet<Area> = [Area::Settings, Area::Vpn].into_iter().collect();
+        assert!(!collect(&areas, &sources, 1)
+            .unwrap()
+            .bundle
+            .meta
+            .areas
+            .contains(&Area::Vpn));
+        let office = crate::vpn::file::tests::sample();
+        crate::vpn::file::save(&path, std::slice::from_ref(&office)).unwrap();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        assert_eq!(collected.bundle.meta.format, 5);
+        let text = &collected.bundle.texts[&Area::Vpn];
+        assert!(
+            text.contains("office") && !text.contains("private"),
+            "{text}"
+        );
+        // This device has another profile; the import adds "office" next to it.
+        let mut home = office.clone();
+        home.name = "home".into();
+        crate::vpn::file::save(&path, std::slice::from_ref(&home)).unwrap();
+        let imported = Imported::from_bundle(collected.bundle);
+        let choices = [(Area::Vpn, Mode::Merge)].into_iter().collect();
+        let backups = dir.0.join("backups");
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000).unwrap();
+        let written = crate::vpn::file::load(&path).unwrap().unwrap().profiles;
+        assert_eq!(applied.vpn.as_ref(), Some(&written));
+        let names: Vec<&str> = written.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["home", "office"]);
+        assert_eq!(mode(&path), 0o600);
+    }
+
     #[test]
     fn saved_broadcast_selections_travel_without_private_hosts() {
         let dir = TempDir::new();
@@ -1677,7 +1779,8 @@ mod tests {
         );
         assert!(collected.bundle.texts[&Area::Snippets].contains("df -h"));
         assert_eq!(collected.bundle.meta.created, 7);
-        assert_eq!(collected.bundle.meta.areas, all());
+        // There are no VPN profiles here: their area is left out.
+        assert_eq!(collected.bundle.meta.areas, without_vpn());
         assert!(collected.bundle.themes.is_empty() && collected.bundle.plugins.is_empty());
     }
 
@@ -1818,7 +1921,7 @@ mod tests {
         let notices = export(&all(), &sources(), &path, 5).unwrap();
         assert!(notices.is_empty());
         let read = bundle::read(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(read.meta.areas, all());
+        assert_eq!(read.meta.areas, without_vpn());
         let imported = Imported::from_bundle(read);
         assert_eq!(imported.snippets.unwrap().list[0].name, "Disk");
         assert!(imported.problems.is_empty());

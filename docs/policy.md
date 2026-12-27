@@ -154,3 +154,21 @@ enabled = true        # false: no "Connect with tmux"
   the integration off, never force it on.
 
 More in [tmux](tmux.md).
+
+## VPN for panes
+
+```toml
+[vpn]
+enabled = true                       # false: no VPN for any pane, no import
+profiles = ["office"]                # only profiles with these names
+endpoints = ["vpn.corp.example"]     # only peers at these hosts (exact, any port)
+```
+
+- With `enabled = false` the context menu and the palette offer no VPN, the
+  VPN settings page imports nothing and no tunnel starts.
+- `profiles` and `endpoints` are checked when a profile is imported and again
+  each time a tunnel starts. Leave them out to allow any.
+- A value that is not understood makes that setting as strict as possible (no
+  VPN, no profile, no endpoint).
+
+More in [VPN for a pane](vpn.md).
