@@ -283,7 +283,13 @@ mod tests {
             .map(|row| {
                 let mut text = String::new();
                 let mut cells = Vec::new();
-                push_row(grid, row as i32 - offset, grid.columns(), &mut text, &mut cells);
+                push_row(
+                    grid,
+                    row as i32 - offset,
+                    grid.columns(),
+                    &mut text,
+                    &mut cells,
+                );
                 let mut out = String::new();
                 for ((_, _, column), c) in cells.iter().zip(text.chars()) {
                     let masked = rows[row].iter().any(|range| range.contains(column));
@@ -300,12 +306,18 @@ mod tests {
         let cases = [
             ("ping 10.20.30.40", format!("ping {}", dots(11))),
             ("ssh db-live-1.example.com", format!("ssh {}", dots(21))),
-            ("alice@db-live-1 ~ $", format!("{}@{} ~ $", dots(5), dots(9))),
+            (
+                "alice@db-live-1 ~ $",
+                format!("{}@{} ~ $", dots(5), dots(9)),
+            ),
             (
                 "export GH=ghp_0123456789abcdefghijABCDEFGHIJ012345",
                 format!("export GH={}", dots(40)),
             ),
-            ("password=hunter2 rest", format!("password={} rest", dots(7))),
+            (
+                "password=hunter2 rest",
+                format!("password={} rest", dots(7)),
+            ),
             ("mail bob@example.org now", format!("mail {} now", dots(15))),
             ("see Projekt-42 here", format!("see {} here", dots(10))),
             ("nothing to see", "nothing to see".to_owned()),
@@ -340,7 +352,12 @@ mod tests {
         assert_eq!(masker.skipped(), 1);
         assert_eq!(masker.text("ok7 y"), format!("{} y", dots(3)));
         // Not ticked: not compiled, nothing reported.
-        let off = Masker::new(&[Category::Ip], &["(?=x)y".to_owned()], Vec::new(), Vec::new());
+        let off = Masker::new(
+            &[Category::Ip],
+            &["(?=x)y".to_owned()],
+            Vec::new(),
+            Vec::new(),
+        );
         assert_eq!(off.skipped(), 0);
     }
 
@@ -359,7 +376,11 @@ mod tests {
     fn rows_mask_cells_in_place_and_follow_wrapped_lines() {
         let masker = all();
         // 20 columns: the token wraps into the second row.
-        let term = term(20, 4, "x ghp_0123456789abcdefghijABCDEFGHIJ012345 y\r\nip 10.1.2.3 end");
+        let term = term(
+            20,
+            4,
+            "x ghp_0123456789abcdefghijABCDEFGHIJ012345 y\r\nip 10.1.2.3 end",
+        );
         let rows = shown(&masker, &term);
         assert_eq!(rows[0], format!("x {}", dots(18)));
         assert_eq!(rows[1], dots(20));

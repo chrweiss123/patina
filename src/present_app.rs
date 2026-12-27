@@ -48,6 +48,9 @@ pub(crate) struct State {
     copied: Cell<bool>,
     /// The open menu: its window and where it stands.
     pub(crate) menu: Option<(WinKey, Point)>,
+    /// Tests: what went to the clipboard or the primary selection.
+    #[cfg(test)]
+    copies: std::cell::RefCell<Vec<String>>,
 }
 
 /// `mask` with `category` ticked or not, in the order of `Category::ALL`.
@@ -117,14 +120,32 @@ impl App {
         }
     }
 
+    /// Puts terminal text into the clipboard (every copy of terminal text goes this way):
+    /// masked while the mode is on.
+    pub(crate) fn copy_to_clipboard(&self, text: String) -> Task<Message> {
+        let text = self.present_copy(text);
+        #[cfg(test)]
+        self.present.copies.borrow_mut().push(text.clone());
+        iced::clipboard::write(text)
+    }
+
+    /// Puts a selection into the primary selection (and the clipboard with copy-on-select,
+    /// see `terminal_settings::publish_selection`): masked while the mode is on.
+    pub(crate) fn copy_to_selection(&self, text: String, copy_on_select: bool) -> Task<Message> {
+        let text = self.present_copy(text);
+        #[cfg(test)]
+        self.present.copies.borrow_mut().push(text.clone());
+        crate::terminal_settings::publish_selection(text, copy_on_select)
+    }
+
     /// Switches presentation mode on or off.
     pub(crate) fn present_toggle(&mut self) -> Task<Message> {
         self.present.on = !self.present.on;
         if self.present.on {
             self.present.listed = listed_names(&crate::hosts::lists::saved());
             self.present_sync();
-            let mut notice = tr("Presentation mode is on: the screen and copies are masked.")
-                .to_owned();
+            let mut notice =
+                tr("Presentation mode is on: the screen and copies are masked.").to_owned();
             let skipped = self.present.masker.as_ref().map_or(0, Masker::skipped);
             if skipped > 0 {
                 notice.push(' ');
@@ -315,6 +336,7 @@ pub(crate) fn settings_rows<'a>(
 mod tests {
     use super::*;
     use crate::hosts::lists::ListHost;
+    use crate::i18n::tr;
 
     #[test]
     fn ticking_keeps_the_order_of_the_categories() {
@@ -337,6 +359,193 @@ mod tests {
         let (hosts, users) = listed_names(&lists);
         assert_eq!(hosts, vec!["web-1.example.com", "web-2"]);
         assert_eq!(users, vec!["deploy", "ops"]);
+    }
+
+    use crate::blocks;
+    use crate::menu::{BlockOp, BlockRef};
+    use crate::present::MASK;
+
+    const SECRET_LINE: &str = "ping 10.20.30.40 token=hunter2 bob@example.org";
+
+    /// An app with one pane that ran `echo` printing [`SECRET_LINE`] in a command block,
+    /// and the block's reference.
+    fn app_with_output() -> (App, BlockRef) {
+        let shell = crate::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = App::with_shell(Some(shell)).0;
+        let text =
+            blocks::tests::command_output("echo 10.20.30.40", &format!("{SECRET_LINE}\r\n"), 0);
+        blocks::tests::feed_session(&app.focused().session, &text);
+        blocks::tests::feed_session(&app.focused().session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+        let pane = app.focused().id;
+        let block = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .next()
+            .expect("a block")
+            .id;
+        app.settings.presentation.mask = Category::ALL.to_vec();
+        let _ = app.present_toggle();
+        (app, BlockRef { pane, block })
+    }
+
+    /// Asserts that a copy was made and none of the copies holds a secret of [`SECRET_LINE`].
+    fn assert_masked(app: &App, what: &str) {
+        let copies = app.present.copies.borrow();
+        assert!(!copies.is_empty(), "{what}: nothing copied");
+        for copy in copies.iter() {
+            for secret in ["10.20.30.40", "hunter2", "bob@example.org"] {
+                assert!(!copy.contains(secret), "{what}: {copy:?}");
+            }
+        }
+        assert!(copies.iter().any(|copy| copy.contains(MASK)), "{what}");
+    }
+
+    #[test]
+    fn presentation_mode_masks_the_display_and_every_copy() {
+        let (mut app, target) = app_with_output();
+        assert!(app.present.on);
+        // The display: the address in the grid is masked in place, the rest is not.
+        let masker = app.present_masker().expect("masking while on");
+        let row = output_line(&app) as usize;
+        let rows = masker.rows(&app.focused().session.term.lock());
+        assert_eq!(rows[row].first(), Some(&(5..16)));
+        // Patina's own interface: tab titles (and the window title through the same text).
+        app.w.tabs[0].name = Some("db 10.1.2.3".to_owned());
+        let labels = app.tab_labels(&app.w, std::time::Instant::now());
+        assert_eq!(
+            labels[0].title,
+            format!("db {}", MASK.to_string().repeat(8))
+        );
+        // Every copy path.
+        type Copy = fn(&mut App, BlockRef);
+        let copies: [(&str, Copy); 8] = [
+            ("copy of a block's output", |app, target| {
+                let _ = app.block_action(BlockOp::CopyOutput, target);
+            }),
+            ("copy of a block's command", |app, target| {
+                let _ = app.block_action(BlockOp::CopyCommand, target);
+            }),
+            ("copy of the whole block", |app, target| {
+                let _ = app.block_action(BlockOp::CopyBlock, target);
+            }),
+            ("copy of the block as Markdown", |app, target| {
+                let _ = app.block_action(BlockOp::CopyMarkdown, target);
+            }),
+            ("selection of a block's output", |app, target| {
+                let _ = app.block_action(BlockOp::SelectOutput, target);
+            }),
+            ("Select all (the whole output)", |app, _| {
+                let _ = app.select_all();
+            }),
+            ("Copy of the selection", |app, _| {
+                app.focused().session.select_all();
+                let _ = app.copy_selection();
+            }),
+            ("Copy as Markdown", |app, target| {
+                app.focused().session.select_all();
+                let _ = app.copy_markdown(target.pane);
+            }),
+        ];
+        for (what, copy) in copies {
+            app.present.copies.borrow_mut().clear();
+            copy(&mut app, target);
+            assert_masked(&app, what);
+        }
+        // A mouse selection (primary selection, with copy-on-select also the clipboard).
+        app.present.copies.borrow_mut().clear();
+        app.settings.terminal.copy_on_select = true;
+        select_with_the_mouse(&mut app, target.pane);
+        assert_masked(&app, "mouse selection");
+        // Copied host names.
+        app.present.copies.borrow_mut().clear();
+        let _ = app.copy_host_names(vec!["10.20.30.40".to_owned()]);
+        assert_masked(&app, "host names");
+        // The notice says the copy is masked.
+        app.present_sync();
+        let toast = app.w.toast.as_ref().map(|toast| toast.text.clone());
+        assert_eq!(
+            toast.as_deref(),
+            Some(tr("Copied masked: presentation mode is on."))
+        );
+        // Off: copies are as they were.
+        let _ = app.present_toggle();
+        app.present.copies.borrow_mut().clear();
+        let _ = app.block_action(BlockOp::CopyOutput, target);
+        assert!(app.present.copies.borrow()[0].contains("10.20.30.40"));
+        assert!(app.present_masker().is_none());
+    }
+
+    /// The screen line showing [`SECRET_LINE`].
+    fn output_line(app: &App) -> i32 {
+        use alacritty_terminal::grid::Dimensions;
+        let term = app.focused().session.term.lock();
+        (0..term.screen_lines() as i32)
+            .find(|&line| {
+                let row = &term.grid()[alacritty_terminal::index::Line(line)];
+                crate::session::row_text(row, term.columns(), false).starts_with("ping ")
+            })
+            .expect("the output row")
+    }
+
+    /// Drags a selection over the first row of the output with the mouse.
+    fn select_with_the_mouse(app: &mut App, pane: crate::session::PaneId) {
+        use crate::view::{Selecting, ViewEvent};
+        use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
+        use alacritty_terminal::selection::SelectionType;
+        let line = output_line(app);
+        let point = |column| GridPoint::new(Line(line), Column(column));
+        let steps = [
+            Selecting::Start {
+                kind: SelectionType::Simple,
+                point: point(0),
+                side: Side::Left,
+            },
+            Selecting::Update {
+                point: point(40),
+                side: Side::Right,
+            },
+            Selecting::End,
+        ];
+        for step in steps {
+            let _ = app.update(Message::View(pane, ViewEvent::Select(step)));
+        }
+    }
+
+    #[test]
+    fn every_copy_of_terminal_text_goes_through_the_masking() {
+        // A new copy path must use `copy_to_clipboard` / `copy_to_selection`. The exceptions:
+        // the input editor's own field (what the user types), the crash report's path, and
+        // the helpers themselves.
+        let allowed = [
+            ("present_app.rs", 1),
+            ("terminal_settings.rs", 1),
+            ("editor_app.rs", 1),
+            ("main.rs", 1),
+        ];
+        let sources = [
+            ("main.rs", include_str!("main.rs")),
+            ("extras_app.rs", include_str!("extras_app.rs")),
+            ("hostcopy_app.rs", include_str!("hostcopy_app.rs")),
+            ("evidence_app.rs", include_str!("evidence_app.rs")),
+            ("compare_app.rs", include_str!("compare_app.rs")),
+            ("blocks_app.rs", include_str!("blocks_app.rs")),
+            ("comfort_app.rs", include_str!("comfort_app.rs")),
+            ("editor_app.rs", include_str!("editor_app.rs")),
+            ("terminal_settings.rs", include_str!("terminal_settings.rs")),
+            ("present_app.rs", include_str!("present_app.rs")),
+        ];
+        for (name, source) in sources {
+            // Only the code, not the tests at the end of the file.
+            let code = source
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(source);
+            let writes = code.matches("iced::clipboard::write(").count();
+            let limit = allowed
+                .iter()
+                .find(|(file, _)| *file == name)
+                .map_or(0, |(_, count)| *count);
+            assert!(writes <= limit, "{name}: {writes} direct clipboard writes");
+        }
     }
 
     #[test]

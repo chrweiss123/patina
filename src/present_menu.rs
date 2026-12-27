@@ -59,7 +59,12 @@ fn width() -> f32 {
 }
 
 /// The menu at `position` (window coordinates) as a layer over the whole window.
-pub fn overlay<'a>(position: Point, on: bool, mask: &[Category], anim: f32) -> Element<'a, Message> {
+pub fn overlay<'a>(
+    position: Point,
+    on: bool,
+    mask: &[Category],
+    anim: f32,
+) -> Element<'a, Message> {
     let rows = rows(on, mask);
     let padding = dim::space_s();
     let height = rows.len() as f32 * dim::menu_row_height() + 2.0 * padding;
@@ -75,7 +80,9 @@ pub fn overlay<'a>(position: Point, on: bool, mask: &[Category], anim: f32) -> E
 }
 
 /// One row: a heading in the weak colour, or a button with a check box (or none) and the label.
-fn row_of<'a>((label, checked, choice): &(String, Option<bool>, Option<Choice>)) -> Element<'a, Message> {
+fn row_of<'a>(
+    (label, checked, choice): &(String, Option<bool>, Option<Choice>),
+) -> Element<'a, Message> {
     let t = theme::tokens();
     let Some(choice) = *choice else {
         return container(

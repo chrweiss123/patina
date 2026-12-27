@@ -326,7 +326,7 @@ impl Redactor {
     /// `line` does.
     pub(crate) fn ranges(&mut self, text: &str) -> Vec<Range<usize>> {
         match self.plan(text) {
-            Plan::Whole(_) => vec![0..text.len()],
+            Plan::Whole(_) => std::iter::once(0..text.len()).collect(),
             Plan::Spans(spans) => spans.into_iter().map(|(range, _)| range).collect(),
         }
     }

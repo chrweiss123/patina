@@ -44,6 +44,7 @@
 
 - [Evidence log](evidence-log.md)
 - [Bookmarks and the scrollback](recording.md)
+- [Presentation mode](presentation-mode.md)
 
 # Look and feel
 

@@ -3828,9 +3828,7 @@ impl App {
     /// cells only: nothing, the clipboard keeps what it has, as the greyed-out "Copy" says).
     fn copy_selection(&self) -> Task<Message> {
         match self.focused().session.copy_text(self.strip_prompts()) {
-            Some(text) if !text.trim().is_empty() => {
-                iced::clipboard::write(self.present_copy(text))
-            }
+            Some(text) if !text.trim().is_empty() => self.copy_to_clipboard(text),
             _ => Task::none(),
         }
     }
@@ -3842,9 +3840,7 @@ impl App {
         pane.session.select_all();
         pane.cache.clear();
         match pane.session.copy_text(self.strip_prompts()) {
-            Some(text) if !text.is_empty() => {
-                terminal_settings::publish_selection(self.present_copy(text), self.copy_on_select())
-            }
+            Some(text) if !text.is_empty() => self.copy_to_selection(text, self.copy_on_select()),
             _ => Task::none(),
         }
     }
@@ -3884,7 +3880,7 @@ impl App {
         };
         match op {
             menu::BlockOp::CopyCommand => match pane.session.block_command(target.block) {
-                Some(text) if !text.is_empty() => iced::clipboard::write(self.present_copy(text)),
+                Some(text) if !text.is_empty() => self.copy_to_clipboard(text),
                 _ => Task::none(),
             },
             menu::BlockOp::CopyOutput => match pane
@@ -3895,7 +3891,7 @@ impl App {
                     if cut {
                         self.add_notice(tr("The output is larger than 10 MB; only the first 10 MB were copied.").to_owned());
                     }
-                    iced::clipboard::write(self.present_copy(text))
+                    self.copy_to_clipboard(text)
                 }
                 None => Task::none(),
             },
@@ -3913,9 +3909,7 @@ impl App {
                 pane.cache.clear();
                 // Like a mouse selection: into the primary selection, Ctrl+Shift+C copies it.
                 match pane.session.copy_text(strip) {
-                    Some(text) => {
-                        terminal_settings::publish_selection(self.present_copy(text), copy_on_select)
-                    }
+                    Some(text) => self.copy_to_selection(text, copy_on_select),
                     None => Task::none(),
                 }
             }
@@ -5563,10 +5557,7 @@ impl App {
                     // Selected text lands in the primary selection as usual. Blank cells only
                     // replace nothing there (as "Copy" is greyed out for them).
                     Some(text) if !text.trim().is_empty() => {
-                        return terminal_settings::publish_selection(
-                            self.present_copy(text),
-                            copy_on_select,
-                        )
+                        return self.copy_to_selection(text, copy_on_select)
                     }
                     Some(_) => {}
                     // Plain click without dragging: clear the selection.
