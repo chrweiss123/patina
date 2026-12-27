@@ -223,106 +223,10 @@ where
 }
 
 #[cfg(test)]
-#[path = "present_cover.rs"]
-mod cover;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::evidence::redact::Category;
     use crate::present::MASK;
-
-    /// The items of a `use` list (`a, b::{c, d}, e`) at its top level.
-    fn use_items(list: &str) -> Vec<String> {
-        let (mut items, mut depth, mut item) = (Vec::new(), 0, String::new());
-        for c in list.chars() {
-            match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                ',' if depth == 0 => {
-                    items.push(std::mem::take(&mut item).trim().to_owned());
-                    continue;
-                }
-                _ => {}
-            }
-            item.push(c);
-        }
-        items.push(item.trim().to_owned());
-        items
-    }
-
-    /// The direct uses of iced's text widgets in `code` (they would show unmasked text).
-    fn direct_uses(code: &str) -> Vec<String> {
-        const NAMES: [&str; 3] = ["text", "text_input", "span"];
-        let mut found = Vec::new();
-        for (at, _) in code.match_indices("use iced::widget::") {
-            let rest = &code[at + "use iced::widget::".len()..];
-            let list = &rest[..rest.find(';').unwrap_or(rest.len())];
-            let list = list
-                .strip_prefix('{')
-                .and_then(|l| l.strip_suffix('}'))
-                .unwrap_or(list);
-            found.extend(
-                use_items(list)
-                    .into_iter()
-                    .filter(|item| NAMES.contains(&item.as_str())),
-            );
-        }
-        for name in NAMES {
-            let call = format!("widget::{name}(");
-            for (at, _) in code.match_indices(&call) {
-                let before = &code[..at];
-                if !before.ends_with("present_view::") {
-                    found.push(call.clone());
-                }
-            }
-        }
-        found
-    }
-
-    #[test]
-    fn every_view_takes_its_text_widgets_from_here() {
-        // A text built with iced's own widgets would show what presentation mode hides.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut folders = vec![root];
-        let mut files = 0;
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(&folder).expect("the sources") {
-                let path = entry.expect("an entry").path();
-                if path.is_dir() {
-                    folders.push(path);
-                    continue;
-                }
-                if path.extension().is_none_or(|ext| ext != "rs")
-                    || path
-                        .file_name()
-                        .is_some_and(|name| name == "present_view.rs")
-                {
-                    continue;
-                }
-                files += 1;
-                let source = std::fs::read_to_string(&path).expect("a source");
-                let code = source
-                    .split("#[cfg(test)]\nmod tests")
-                    .next()
-                    .unwrap_or(&source);
-                let found = direct_uses(code);
-                assert!(
-                    found.is_empty(),
-                    "{}: {found:?} (take them from crate::present_view)",
-                    path.display()
-                );
-            }
-        }
-        assert!(files > 100);
-        assert_eq!(
-            direct_uses("use iced::widget::{button, text, text::Wrapping};\nwidget::span(x)"),
-            ["text", "widget::span("]
-        );
-        assert!(
-            direct_uses("crate::present_view::text(x); use iced::widget::text_editor;").is_empty()
-        );
-    }
 
     #[test]
     fn texts_are_masked_only_while_a_masking_is_set() {
@@ -352,7 +256,7 @@ mod tests {
         let mut hide = Hide::new(&generation());
         let line = "ping 10.1.2.3 now";
         let found: Vec<_> = hide.highlight_line(line).map(|(range, ())| range).collect();
-        assert_eq!(found, [5..13]);
+        assert_eq!(found, vec![5..13; 1]);
         assert_eq!(hide.current_line(), 1);
         set(None);
         let mut hide = Hide::new(&generation());

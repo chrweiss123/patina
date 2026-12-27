@@ -119,6 +119,8 @@ mod policy;
 mod portal;
 mod present;
 mod present_app;
+#[cfg(test)]
+mod present_cover;
 mod present_menu;
 mod present_settings;
 mod present_view;

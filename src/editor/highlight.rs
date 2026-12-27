@@ -219,7 +219,7 @@ mod tests {
     fn masked_pieces_are_cut_out_and_hidden() {
         let tokens = vec![(0..4, Token::Command), (4..20, Token::Plain)];
         assert_eq!(
-            hide(tokens, &[(5..13)]),
+            hide(tokens, &[5..13, 30..31]),
             [
                 (0..4, Token::Command, false),
                 (4..5, Token::Plain, false),
