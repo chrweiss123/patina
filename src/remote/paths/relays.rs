@@ -51,8 +51,8 @@ pub const MAX_LISTEN: usize = 16;
 pub const MAX_NAME_CHARS: usize = 32;
 /// The longest WebSocket path.
 pub const MAX_PATH_CHARS: usize = 256;
-/// Bytes of a relay address (the relay protocol's `Addr`).
-pub const ADDR_LEN: usize = 32;
+/// Bytes of a relay address (`patina_link::RelayAddress`).
+pub const ADDR_LEN: usize = 16;
 
 const HEADER: &str =
     "# Patina relays and paths (Settings → Remote access → Relays). Access keys are in the\n\

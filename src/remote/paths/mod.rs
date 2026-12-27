@@ -12,6 +12,7 @@ pub mod access;
 pub mod client;
 pub mod policy;
 pub mod pool;
+pub mod relay;
 pub mod relays;
 
 use relays::Addr;

@@ -344,8 +344,9 @@ impl Job {
         if self.pq_only && !link.outer().pq {
             return Err(LinkError::NotPq);
         }
-        let address = link.register(&credentials.address_secret)?;
+        let address = credentials.address;
         drop(credentials);
+        link.register(&address)?;
         self.shared
             .addresses
             .lock()
@@ -491,13 +492,10 @@ pub(crate) mod tests {
             &self.outer
         }
 
-        fn register(&mut self, secret: &[u8; 32]) -> Result<Addr, LinkError> {
+        fn register(&mut self, addr: &Addr) -> Result<(), LinkError> {
             self.alive()?;
-            self.net.record(&self.relay, secret.to_vec());
-            // As the relay derives it: a hash of the secret.
-            let digest = ring::digest::digest(&ring::digest::SHA256, secret);
-            let mut addr = [0u8; 32];
-            addr.copy_from_slice(digest.as_ref());
+            self.net.record(&self.relay, addr.to_vec());
+            let addr = *addr;
             self.net
                 .relays
                 .lock()
@@ -508,7 +506,7 @@ pub(crate) mod tests {
                 .entry(addr)
                 .or_default();
             self.mine = Some(addr);
-            Ok(addr)
+            Ok(())
         }
 
         fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError> {
@@ -850,7 +848,7 @@ pub(crate) mod tests {
         });
         assert!(net.attempts("a").is_empty(), "connected without a key");
         assert_eq!(
-            pool.send_via("x", &[0; 32], Vec::new()),
+            pool.send_via("x", &[0; 16], Vec::new()),
             Err(SendError::UnknownRelay)
         );
         pool.stop();
@@ -868,11 +866,11 @@ pub(crate) mod tests {
         });
         // The laptop's address at a is stale (it is not there).
         let route = vec![
-            ("a".to_string(), [9u8; 32]),
+            ("a".to_string(), [9u8; 16]),
             ("b".to_string(), laptop.address("b").unwrap()),
         ];
         assert_eq!(pc.send_to(&route, b"1".to_vec()), Ok("a".into()));
-        wait_for("absent", || pc.absent("a", &[9u8; 32]));
+        wait_for("absent", || pc.absent("a", &[9u8; 16]));
         assert_eq!(pc.send_to(&route, b"2".to_vec()), Ok("b".into()));
         assert_eq!(
             laptop_rx

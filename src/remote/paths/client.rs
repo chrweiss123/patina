@@ -84,8 +84,8 @@ impl LinkError {
 /// One connection to a relay, after its identity was checked and the access key accepted.
 pub trait RelayLink: Send {
     fn outer(&self) -> &OuterLayer;
-    /// Claims the address of `secret` at this relay.
-    fn register(&mut self, secret: &[u8; 32]) -> Result<Addr, LinkError>;
+    /// Claims this device's random address at this relay.
+    fn register(&mut self, address: &Addr) -> Result<(), LinkError>;
     /// Passes a sealed frame from our address to `to`.
     fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError>;
     /// The next message, waiting at most `wait`; `Ok(None)` when nothing came.

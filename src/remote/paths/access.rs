@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The relay credentials in the system keyring (the Secret Service, as for plugin tokens and VPN
-//! keys, see `keyring.rs`): one item per relay identity with the relay's access key and the
-//! secret of this device's random address at that relay.
+//! keys, see `keyring.rs`): one item per relay identity with this device's access key for that
+//! relay (the seed of a signing key, `patina_link::AccessKey`; the relay knows only a hash of its
+//! public half) and this device's random address there.
 //!
 //! Both are per relay and separate from the device identity: a relay never sees a device key,
 //! and two relays never see the same access key or address, so they cannot link the device.
-//! The address secret is what the relay derives the address from (`register`); a new one is a
-//! new, unlinkable address ([`Credentials::new_address`]).
+//! A new address is a new random one ([`Credentials::new_address`]).
 //!
 //! Reads for the background (the session service while the window is closed) never ask to
 //! unlock the keyring; reads that follow a click may.
@@ -33,10 +33,10 @@ fn attributes(relay: &RelayFingerprint) -> HashMap<&str, &str> {
 
 /// What this device holds for one relay.
 pub struct Credentials {
-    /// The access key as the relay printed it (`prk1-…`).
+    /// The access key in its text form (`patina_link::AccessKey::to_code`).
     pub access_key: Zeroizing<String>,
-    /// The secret of this device's address at the relay.
-    pub address_secret: Zeroizing<[u8; 32]>,
+    /// This device's random address at the relay.
+    pub address: [u8; 16],
 }
 
 impl std::fmt::Debug for Credentials {
@@ -45,10 +45,10 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
-/// 32 fresh random bytes from the system.
-pub fn random32() -> Zeroizing<[u8; 32]> {
-    let mut out = Zeroizing::new([0u8; 32]);
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), out.as_mut())
+/// A fresh random address (as `patina_link::RelayAddress::random`).
+pub fn random_address() -> [u8; 16] {
+    let mut out = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut out)
         .expect("the system random generator failed");
     out
 }
@@ -58,13 +58,13 @@ impl Credentials {
     pub fn new(access_key: Zeroizing<String>) -> Self {
         Self {
             access_key,
-            address_secret: random32(),
+            address: random_address(),
         }
     }
 
     /// A new random address at the same relay (the old one is given up).
     pub fn new_address(&mut self) {
-        self.address_secret = random32();
+        self.address = random_address();
     }
 
     /// The text kept in the keyring.
@@ -73,7 +73,7 @@ impl Credentials {
         text.push_str("key=");
         text.push_str(&self.access_key);
         text.push_str("\naddress=");
-        for b in self.address_secret.iter() {
+        for b in self.address.iter() {
             text.push_str(&format!("{b:02x}"));
         }
         text.push('\n');
@@ -88,8 +88,8 @@ impl Credentials {
                 Some(("key", v)) if !v.is_empty() && v.len() <= 256 => {
                     key = Some(Zeroizing::new(v.to_owned()))
                 }
-                Some(("address", v)) if v.len() == 64 && v.is_ascii() => {
-                    let mut out = Zeroizing::new([0u8; 32]);
+                Some(("address", v)) if v.len() == 32 && v.is_ascii() => {
+                    let mut out = [0u8; 16];
                     for (i, b) in out.iter_mut().enumerate() {
                         *b = u8::from_str_radix(&v[i * 2..i * 2 + 2], 16).ok()?;
                     }
@@ -100,7 +100,7 @@ impl Credentials {
         }
         Some(Self {
             access_key: key?,
-            address_secret: secret?,
+            address: secret?,
         })
     }
 }
@@ -229,10 +229,10 @@ mod tests {
         let text = c.to_text();
         let back = Credentials::from_text(&text).unwrap();
         assert_eq!(*back.access_key, "prk1-00ff");
-        assert_eq!(*back.address_secret, *c.address_secret);
-        let old = *c.address_secret;
+        assert_eq!(back.address, c.address);
+        let old = c.address;
         c.new_address();
-        assert_ne!(old, *c.address_secret);
+        assert_ne!(old, c.address);
         assert!(Credentials::from_text("key=a\nother=b\n").is_none());
         assert!(Credentials::from_text("key=a\n").is_none());
         assert_eq!(format!("{c:?}"), "Credentials(..)");
@@ -251,7 +251,7 @@ mod tests {
         keyring.set(&relay, &c).unwrap();
         let back = keyring.get(&relay, false).unwrap().unwrap();
         assert_eq!(*back.access_key, "prk1-abcd");
-        assert_eq!(*back.address_secret, *c.address_secret);
+        assert_eq!(back.address, c.address);
         keyring.delete(&relay).unwrap();
         assert!(keyring.get(&relay, true).unwrap().is_none());
     }
