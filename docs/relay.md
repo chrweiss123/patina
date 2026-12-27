@@ -53,7 +53,11 @@ the device proves it by signing the connection, the relay knows only a hash of t
   (`PRK1-…`, shown once) and a `[[access_keys]]` entry (id and verifier, not secret) for
   `relay.toml`. Restart to apply.
 - `patina-relay keys` lists the keys; `patina-relay revoke <id>` removes a redeemed key and ends
-  its connections within two seconds. Keys in the config are removed by editing the config.
+  its connections within two seconds. Keys in the config are removed by editing the config. A
+  redeemed key never gets the id of a key in the config (`invite` refuses such a name).
+- `patina-relay invites` lists the open invitations by id (the first digits of the code's hash,
+  also printed by `invite`), name, uses left and expiry; `patina-relay withdraw <id>` withdraws
+  one that was not redeemed yet.
 
 Run these commands as the relay's user (`runuser -u patina-relay -- …`, `podman exec …`). The
 relay creates a missing state folder with mode 0700 and never changes an existing one: it refuses

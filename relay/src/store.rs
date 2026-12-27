@@ -27,6 +27,14 @@ pub struct Invite {
     pub name: String,
 }
 
+impl Invite {
+    /// What names an invitation in `invites` and `withdraw`: the first 12 hex digits of its
+    /// hash (nothing about the code can be learnt from it).
+    pub fn id(&self) -> &str {
+        self.sha384.get(..12).unwrap_or(&self.sha384)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StoredKey {
     pub id: String,
@@ -224,6 +232,15 @@ impl Store {
                 created: now(),
             });
             Some(id)
+        })
+    }
+
+    /// Withdraws the open invitation whose id ([`Invite::id`]) is `id`; whether it existed.
+    pub fn withdraw(&self, id: &str) -> Result<bool, String> {
+        self.update(|data| {
+            let before = data.invites.len();
+            data.invites.retain(|i| i.id() != id);
+            before != data.invites.len()
         })
     }
 
