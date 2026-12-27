@@ -60,6 +60,10 @@ What does not come back:
 
 Output is wrapped again at the window's current width.
 
+Kept shells start with the environment of the Patina that started the
+service (for example the `PATH` of a virtual environment it was launched
+from), not with that of a later start.
+
 ## When the shells end
 
 The kept shells end when:
