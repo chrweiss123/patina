@@ -752,6 +752,15 @@ mod tests {
         ) {
             return;
         }
+        // A private runtime folder of its own (CI containers have none); this process runs
+        // only this test, so setting the variable touches no other test.
+        let runtime = crate::test_dir::TempDir::new();
+        std::fs::set_permissions(
+            runtime.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        std::env::set_var("XDG_RUNTIME_DIR", runtime.path());
         let mut app = crate::test_env::app();
         let registry = app.remote_devices.registry().clone();
         registry
