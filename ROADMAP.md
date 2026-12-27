@@ -21,7 +21,9 @@ Networking and SSH
 - [x] Drag and drop files into SSH panes (SFTP upload; local panes get the quoted path)
 - [x] tmux integration (control mode)
 - [x] Persistent sessions
-- Shared live sessions (end-to-end encrypted)
+- [x] Shared live sessions (end-to-end encrypted, post-quantum): share a pane with paired devices or a guest, view only until you allow typing, security status per connection, emergency stop, hints for flagged hosts and VPNs
+- [x] Remote access: pairing by QR code or typed code with digit comparison, trust levels with rights and an end, device list with an immediate block (a YubiKey/FIDO2 confirmation is deferred)
+- [x] Own relay (`patina-relay`): own port with post-quantum TLS, behind a reverse proxy, or only inside WireGuard; several relays with failover, a direct path in the LAN or WireGuard, reachable through the session service while Patina is closed, `[remote]` policy
 - [x] Serial console, Mosh, Telnet
 
 Analysis
@@ -50,6 +52,16 @@ Plugins
 - [x] Plugin API v3: timers, a key-value store, the clock and time zone, answers of up to 64 MiB with gzip, notices, a header element, desktop notifications, host subtitles and badges, a save/open dialog, trusted plugin sources
 - [x] Plugin UI panels (pulled forward from after 2.0 into 2.0.0-alpha.4): declarative plugin sidebars with tables, filters, groups, details, row actions and forms
 - [x] Host cockpit
+
+## Release scope guideline
+
+From 3.0 on, each major release aims at:
+
+- 3–4 big features
+- 5–10 add-ons (medium size)
+- any number of small adjustments
+
+This is a guideline, not a rule: the maintainer may deliberately deviate from it.
 
 ## Not planned for now
 
