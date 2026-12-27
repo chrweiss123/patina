@@ -5747,7 +5747,7 @@ impl App {
             None => grid,
         };
         let grid: Element<'_, Message> = match self.sidebar_view(win) {
-            Some(sidebar) => iced::widget::row![grid, on_window(sidebar)].into(),
+            Some(sidebar) => iced::widget::row![grid, sidebar].into(),
             None => grid,
         };
         // The bars' buttons register for the keyboard focus from the top down.
