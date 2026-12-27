@@ -72,6 +72,7 @@ use crate::kbd_guard::{self, KeyboardStackGuard};
 use crate::osc133::{Found, Mark, Scanner};
 use crate::recorder;
 use crate::session::Listener;
+use crate::shell_modes;
 
 /// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
 const READ_KEY: usize = 0;
@@ -581,6 +582,9 @@ pub struct PtySink {
     pty_fd: RawFd,
     /// The pane's recorder: marks go there too while a recording runs (see `recorder.rs`).
     recorder: Arc<recorder::Slot>,
+    /// The process the PTY was started with (the shell): its own marks reset the modes (see
+    /// [`PtySink::shell_mark`]).
+    shell_pid: libc::pid_t,
 }
 
 impl PtySink {
@@ -596,6 +600,33 @@ impl PtySink {
             None
         };
         self.recorder.mark(mark, typed);
+    }
+
+    /// A prompt mark of the shell itself, while it is in the foreground (not one a remote
+    /// shell sends through ssh, or a program prints): at the prompt's start the modes a
+    /// program left behind are reset, at its end the shell's own modes are noted (see
+    /// `shell_modes.rs`). Lock order: terminal (held by the caller), then blocks.
+    fn shell_mark(&self, term: &mut Term<Listener>, mark: Mark) {
+        if !matches!(mark, Mark::PromptStart | Mark::PromptEnd) || !self.shell_in_front() {
+            return;
+        }
+        if mark == Mark::PromptStart {
+            // Before the first prompt's end nothing of the shell is known: what it set itself
+            // stays (readline turns on bracketed paste before it prints the prompt).
+            let shell = blocks::lock(&self.blocks)
+                .shell_modes()
+                .unwrap_or_else(|| shell_modes::snapshot(*term.mode()));
+            shell_modes::restore(term, Some(shell));
+        } else {
+            blocks::lock(&self.blocks).set_shell_modes(shell_modes::snapshot(*term.mode()));
+        }
+    }
+
+    /// Whether the shell is the foreground process group of the PTY.
+    fn shell_in_front(&self) -> bool {
+        // SAFETY: `tcgetpgrp` only reads; the descriptor is open as long as the `TapPty` that
+        // owns this sink exists (see `set_reading`).
+        unsafe { libc::tcgetpgrp(self.pty_fd) == self.shell_pid }
     }
 
     fn set_reading(&self, on: bool) {
@@ -615,7 +646,8 @@ impl Sink for PtySink {
         match found {
             Found::Mark(mark) => {
                 // Lock order: terminal, then blocks.
-                let term = self.term.lock_unfair();
+                let mut term = self.term.lock_unfair();
+                self.shell_mark(&mut term, mark);
                 blocks::record_guarded(&self.blocks, &term, mark, at);
                 self.forward_mark(mark);
             }
@@ -667,9 +699,10 @@ impl Sink for PtySink {
     fn try_resolve(&mut self, found: Found, at: Instant, _place: bool) -> bool {
         match found {
             Found::Mark(mark) => {
-                let Some(term) = self.term.try_lock_unfair() else {
+                let Some(mut term) = self.term.try_lock_unfair() else {
                     return false;
                 };
+                self.shell_mark(&mut term, mark);
                 blocks::record_guarded(&self.blocks, &term, mark, at);
                 self.forward_mark(mark);
             }
@@ -773,6 +806,7 @@ impl TapPty {
             registration: registration.clone(),
             pty_fd: pty.file().as_raw_fd(),
             recorder: recorder.clone(),
+            shell_pid: libc::pid_t::try_from(pty.child().id()).unwrap_or(-1),
         };
         Ok(Self {
             pty,

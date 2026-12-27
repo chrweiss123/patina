@@ -138,6 +138,7 @@ mod settings_snippets;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
+mod shell_modes;
 mod shellint;
 mod snippet_card;
 mod snippet_scope;
@@ -544,6 +545,9 @@ struct Pane {
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
     /// history once per connection).
     connection: Option<picker::Seen>,
+    /// A program other than the shell runs in the foreground (see `Pane::watch_foreground`):
+    /// whether it is an ssh/tsh connection.
+    foreground: Option<bool>,
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
@@ -3093,6 +3097,12 @@ impl App {
         if pane.session.take_dead_loop() {
             return self.end_dead_loop(index, handle);
         }
+        // A program that ended in the foreground may have left its modes on; an ssh
+        // connection that ended leaves no remote `user@host` in the header.
+        if pane.watch_foreground() {
+            pane.prompt.forget_label();
+            pane.cache.clear();
+        }
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session.set_remote(pane.launch.is_some());
@@ -3728,6 +3738,7 @@ impl App {
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
+            menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -3899,6 +3910,7 @@ impl App {
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
             scrollback,
+            reset: Some(id),
             ..menu::State::at(position)
         }
     }
@@ -8958,6 +8970,7 @@ impl App {
             | Command::Reopen(_)
             | Command::SaveScrollback
             | Command::ViewScrollback
+            | Command::ResetTerminal
             | Command::JumpBookmark(_)
             | Command::ClearBookmarks
             | Command::ShowBookmarks) => self.run_comfort_command(command),
@@ -9810,6 +9823,50 @@ impl Pane {
             .filter(|host| !host.is_empty())
     }
 
+    /// Follows the program in the foreground of a shell pane at each wake-up (one `tcgetpgrp`;
+    /// the command line is read once when a program comes to the front). When it has ended
+    /// and the shell is back, a pane without the shell integration's prompt marks gets the
+    /// mouse, focus, cursor and screen modes the program left behind reset, and its kitty
+    /// keyboard flags (with the marks the shell's prompt does it, see `shell_modes.rs`; the
+    /// modes a line editor sets itself stay, it has set them again at its new prompt).
+    /// Returns whether the program was an ssh/tsh connection.
+    fn watch_foreground(&mut self) -> bool {
+        if self.launched {
+            return false;
+        }
+        match (self.session.shell_in_front(), self.foreground) {
+            (Some(false), None) => {
+                self.foreground = Some(self.foreground_connection().is_some());
+                false
+            }
+            (Some(true), Some(connection)) => {
+                self.foreground = None;
+                let marked = blocks::lock(self.session.blocks()).shell_modes().is_some();
+                if !marked {
+                    let mut term = self.session.term.lock();
+                    let keep = shell_modes::snapshot(*term.mode())
+                        - alacritty_terminal::term::TermMode::KITTY_KEYBOARD_PROTOCOL;
+                    if shell_modes::restore(&mut term, Some(keep)) {
+                        self.cache.clear();
+                    }
+                }
+                connection
+            }
+            _ => false,
+        }
+    }
+
+    /// Puts the terminal's modes back to the shell's state on request ("Reset terminal",
+    /// see `shell_modes.rs`) and looks at the prompt again, so an ssh connection's
+    /// `user@host` that stayed in the header goes.
+    fn reset_terminal(&mut self, maximised: bool, metrics: CellMetrics) {
+        let shell = blocks::lock(self.session.blocks()).shell_modes();
+        shell_modes::restore(&mut self.session.term.lock(), shell);
+        self.prompt.forget_label();
+        self.follow_prompt(maximised, metrics);
+        self.cache.clear();
+    }
+
     /// The ssh/tsh connection its shell runs in the foreground right now (two small reads in
     /// /proc).
     fn foreground_connection(&self) -> Option<picker::Seen> {
@@ -9846,6 +9903,7 @@ impl Pane {
             ring: None,
             broadcast_excluded: false,
             connection: None,
+            foreground: None,
             recording: None,
             auto_record: evidence_app::AutoRecord::Idle,
             view_file: None,
@@ -11783,6 +11841,7 @@ mod tests {
                     viewer: app.view_env.viewer_name().is_some(),
                     line: None,
                 }),
+                reset: Some(first_id),
                 setup: menu::Setup {
                     no_snippets: true,
                     no_rules: true,
