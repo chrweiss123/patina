@@ -123,7 +123,12 @@ impl Store {
         file.write_all(&text)
             .and_then(|()| file.sync_all())
             .map_err(|e| format!("store: {e}"))?;
-        fs::rename(&tmp, self.path()).map_err(|e| format!("store: {e}"))
+        fs::rename(&tmp, self.path()).map_err(|e| format!("store: {e}"))?;
+        // The rename itself is durable only once the folder is: else a crash could bring back
+        // a revoked key or a used invitation.
+        File::open(&self.dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| format!("store: {e}"))
     }
 
     pub fn read(&self) -> Result<Data, String> {
