@@ -15,10 +15,11 @@
 //!   was written by a local `sudo`, `su` or `ssh`, so the host and user it names count. A row
 //!   without a host means the host of the pane's connection, else this machine.
 //! * A prompt on the far side of ssh (the local terminal modes cannot tell, see
-//!   `Session::echo_hidden`): the remote host wrote the row and could claim any name. Only the
-//!   host the pane is connected to counts (as Patina started it, or the ssh command line in
-//!   the foreground); a row naming another host gets no offer, and key passphrases (paths on
-//!   the far side) get none either.
+//!   `Session::echo_hidden`) or of telnet (whose server can switch the local echo off, see
+//!   `password_app::runs_telnet`): the remote host wrote the row and could claim any name.
+//!   Only the host the pane is connected to counts (as Patina started it, or the ssh command
+//!   line in the foreground); a row naming another host gets no offer, and key passphrases
+//!   (paths on the far side) get none either.
 //!
 //! The `user@host` of the prompt tracker (`userhost.rs`) is not used: any output can draw it.
 //!
