@@ -15,7 +15,7 @@ nothing is fetched from the network.
 - Team library over git: snippets, runbooks, hosts, rules and plugin data shared through a repository; changes are listed before they apply, and conflicts wait for your choice.
 - Documentation from command blocks for Confluence: save in Confluence's storage format, or upload a page to Confluence Cloud or Data Center after a confirmation.
 - The AI agent's Stop also ends its command still running in the pane, and the agent reads its folder atomically without following any link.
-- Presentation mode hides images too. About 25 tests that failed only under load were made stable by fixing their causes, three of them in Patina itself.
+- Presentation mode hides images too. About 30 tests that failed only under load were made stable by fixing their causes, three of them in Patina itself.
 - This is an alpha version for testing: not signed with the release key and not in the package repositories.
 
 ### Added
@@ -42,7 +42,7 @@ nothing is fetched from the network.
 - Rules and redaction: the time limit of a pattern search and the budget of an event count the CPU time of the thread, so a busy machine no longer stops fast patterns (redaction then fell back to redacting the whole text).
 - Persistent sessions: a window that ends with "Keep" now waits until the session service has taken its layout, so a window started right afterwards never gets an older layout of the kept shells.
 - Header: an ssh connection is recognised even when Patina first looks before ssh has started (or while a wrapper starts it), so its modes are reset and its `user@host` leaves the header when it ends; a remote prompt still at the cursor when the connection ends is no longer shown again.
-- Tests: about 25 tests that failed under load were made stable by fixing their causes (process-wide counters and waits, stale screen matches, descriptors copied into children forked at the same moment, wall-clock limits on work, fixed pauses). The memory rule of the stress tests counts the memory in use instead of the resident heap, which also held freed memory kept by the allocator.
+- Tests: about 30 tests that failed under load were made stable by fixing their causes (process-wide counters and waits, stale screen matches, descriptors and locks copied into children forked at the same moment, wall-clock limits on work, fixed pauses, a terminal compared by its address after it was freed). The memory rule of the stress tests counts the memory in use instead of the resident heap, which also held freed memory kept by the allocator.
 
 ### Security
 
