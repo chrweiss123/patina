@@ -432,11 +432,10 @@ pub(crate) use crate::settings_plugins::Off;
 /// A plugin of an export file in the install review (see `transfer_app`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FromImport {
-    /// The rights the other device granted: of these, only the ones on by default are on in the
-    /// review, so every right is confirmed again.
+    /// The rights the other device granted: these are ticked in the review (the review is the
+    /// one confirmation), the others are not.
     pub(crate) granted: BTreeSet<Right>,
-    /// The servers the other device approved: as for the rights, only those on by default stay
-    /// on (none for a new plugin), the others are shown as a hint.
+    /// The servers the other device approved: ticked in the review like the rights.
     pub(crate) hosts: BTreeSet<String>,
     /// The channels the other device let it read: of these, the ones on by default stay on.
     pub(crate) reads: BTreeSet<String>,
@@ -2281,45 +2280,59 @@ impl App {
         )
     }
 
-    /// The rights of the reviewed plugin that are on before the user changes anything: the
-    /// low-risk ones it asks for, and of an update signed with the installed version's key also
-    /// the rights the installed version has that it still asks for (a new sensitive right stays
-    /// off). A right the installed version asked for but the user revoked stays off. Of an
-    /// imported plugin, only those the other device granted too.
+    /// Whether the reviewed plugin is an update signed with the installed version's key (no
+    /// danger): it keeps what was granted and gets what is new.
+    fn plugin_review_same_key(&self, review: &Review) -> Option<&Installed> {
+        let plugin = self.plugins.find(&review.manifest.name)?;
+        (!review.trust.is_danger() && review.trust.key() == plugin.installed.key.as_deref())
+            .then_some(&plugin.installed)
+    }
+
+    /// The rights of the reviewed plugin that are on before the user changes anything. The
+    /// review is the one confirmation (API 3 stance), so a new plugin starts with every right
+    /// it asks for, and an update signed with the installed version's key with every right but
+    /// those the user revoked for the installed version. An update of another publisher (a
+    /// changed key, an unsigned file) starts with the low-risk rights only, without those the
+    /// user revoked. The system policy filters all of them; of an imported plugin, only those
+    /// the other device granted too.
     pub(crate) fn plugin_review_defaults(&self) -> BTreeSet<Right> {
-        let mut defaults = self
-            .plugins
-            .review
-            .as_ref()
-            .map(Review::default_grants)
-            .unwrap_or_default();
-        if let Some(review) = &self.plugins.review {
-            if let Some(plugin) = self.plugins.find(&review.manifest.name) {
-                if !review.trust.is_danger()
-                    && review.trust.key() == plugin.installed.key.as_deref()
-                {
-                    defaults.extend(
-                        plugin
-                            .installed
-                            .grants
-                            .rights
-                            .iter()
-                            .filter(|right| review.manifest.rights.contains(right)),
-                    );
+        let Some(review) = &self.plugins.review else {
+            return BTreeSet::new();
+        };
+        let policy = crate::policy::current();
+        let defaults: BTreeSet<Right> = match self.plugins.find(&review.manifest.name) {
+            None => review.manifest.rights.iter().copied().collect(),
+            Some(_) if self.plugin_review_same_key(review).is_some() => {
+                let installed = self.plugin_review_same_key(review);
+                let (mut rights, hosts, reads) =
+                    plugin::trusted::grants(&review.manifest, installed, policy);
+                // The network and channel switches follow the servers and channels.
+                if !hosts.is_empty() {
+                    rights.insert(Right::Network);
                 }
+                if !reads.is_empty() {
+                    rights.insert(Right::ChannelRead);
+                }
+                rights
+            }
+            Some(plugin) => {
                 // A low-risk right the user revoked for the installed version stays off (as the
                 // channels to read do); the switches of servers and channels decide the others.
                 let installed = &plugin.installed;
-                defaults.retain(|right| {
-                    matches!(right, Right::Network | Right::ChannelRead)
-                        || !installed.manifest.rights.contains(right)
-                        || installed.grants.rights.contains(right)
-                });
+                review
+                    .default_grants()
+                    .into_iter()
+                    .filter(|right| {
+                        matches!(right, Right::Network | Right::ChannelRead)
+                            || !installed.manifest.rights.contains(right)
+                            || installed.grants.rights.contains(right)
+                    })
+                    .collect()
             }
-        }
+        };
         let defaults = defaults
             .into_iter()
-            .filter(|right| crate::policy::current().right_allowed(*right))
+            .filter(|right| policy.right_allowed(*right))
             .collect::<BTreeSet<Right>>();
         match &self.plugins.imported {
             Some(from) => defaults.intersection(&from.granted).copied().collect(),
@@ -2328,27 +2341,25 @@ impl App {
     }
 
     /// The servers of the reviewed plugin that are approved before the user changes anything:
-    /// none, but an update signed with the installed version's key keeps the ones approved for
-    /// it. An unsigned file or another key starts with every server off, as a new plugin does.
-    /// Of an imported plugin, only those the other device approved too.
+    /// of a new plugin all of them, of an update signed with the installed version's key all but
+    /// those the user revoked for it; an update of another publisher (a changed key, an
+    /// unsigned file) starts with every server off. Only servers the system policy allows; of
+    /// an imported plugin, only those the other device approved too.
     pub(crate) fn plugin_review_default_hosts(&self) -> BTreeSet<String> {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
         };
-        let Some(installed) = self.plugins.find(&review.manifest.name) else {
-            return BTreeSet::new();
+        let installed = match self.plugins.find(&review.manifest.name) {
+            None => None,
+            Some(_) => match self.plugin_review_same_key(review) {
+                Some(installed) => Some(installed),
+                None => return BTreeSet::new(),
+            },
         };
-        if review.trust.is_danger() || review.trust.key() != installed.installed.key.as_deref() {
-            return BTreeSet::new();
-        }
-        let policy = crate::policy::current();
-        review
-            .manifest
-            .network
-            .iter()
-            .filter(|host| policy.host_allowed(host))
-            .map(HostEntry::id)
-            .filter(|id| installed.installed.grants.hosts.contains(id))
+        let (_, hosts, _) =
+            plugin::trusted::grants(&review.manifest, installed, crate::policy::current());
+        hosts
+            .into_iter()
             .filter(|id| {
                 self.plugins
                     .imported
@@ -4249,11 +4260,18 @@ mod tests {
             Arc::new(Ok(review)),
         )));
         assert!(app.plugins.review.is_some());
-        assert_eq!(app.plugin_review_defaults(), [Right::Palette].into());
+        // The review is the one confirmation: every right it asks for is ticked.
+        assert_eq!(
+            app.plugin_review_defaults(),
+            [Right::Palette, Right::PaneSend].into()
+        );
         let snapshot = app.plugin_snapshot();
         let shown = snapshot.review.expect("the page shows the review");
         assert_eq!(shown.source, "/x/other.patina-plugin");
-        assert!(!shown.defaults.contains(&Right::PaneSend), "sensitive: off");
+        assert!(
+            shown.defaults.contains(&Right::PaneSend),
+            "sensitive: ticked too"
+        );
         let _ = app.plugin_install(
             [Right::Palette].into(),
             Default::default(),
@@ -5666,6 +5684,47 @@ mod tests {
         assert!(app.w.toast.is_none(), "no toast");
         assert!(app.notices.is_empty(), "{:?}", app.notices);
         assert_eq!(outcomes(&app, Right::Palette), [Outcome::Refused; 4]);
+    }
+
+    #[test]
+    fn a_new_plugin_starts_with_everything_it_asks_for_within_the_policy() {
+        use crate::policy::{self, Policy, Server};
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::none();
+        let file = fixtures::unsigned(NET, &fixtures::echo_wasm());
+        let review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/net.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        app.plugins.review = Some(review);
+        // The review is the one confirmation: every right and every server is ticked.
+        assert_eq!(
+            app.plugin_review_defaults(),
+            [Right::Network, Right::Status, Right::Palette].into()
+        );
+        let both: std::collections::BTreeSet<String> =
+            ["alarms.example.com".to_owned(), "other.example".to_owned()].into();
+        assert_eq!(app.plugin_review_default_hosts(), both);
+        // The system policy filters what is ticked.
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Status].into(),
+            servers: Some(vec![Server::Exact(
+                crate::plugin::net::parse_host_entry("other.example").unwrap(),
+            )]),
+            ..Policy::unrestricted()
+        });
+        assert_eq!(
+            app.plugin_review_defaults(),
+            [Right::Network, Right::Palette].into()
+        );
+        assert_eq!(
+            app.plugin_review_default_hosts(),
+            ["other.example".to_owned()].into()
+        );
+        policy::set_policy_for_test(Policy::unrestricted());
     }
 
     #[test]

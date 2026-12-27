@@ -17,7 +17,7 @@ stay within them.
 | request | 256 KiB (largest channels left out first) |
 | answer | 256 KiB |
 | failures in a row before the plugin is suspended | 3 |
-| installed plugins | 32 |
+| installed plugins | 128 |
 
 ## The manifest
 

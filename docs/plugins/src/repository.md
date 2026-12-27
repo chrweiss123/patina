@@ -106,8 +106,8 @@ with it is then trusted, from any source.
    daily check on, Patina says "Plugin updates are available: … Settings → Plugins." The update
    review has a **Changes** block: "New rights", "New servers", "New channels to read", "New
    token fields", "No longer asked for", and a note when the settings fields changed. New rights
-   and servers start off; the user switches them on. From a repository the user trusts, the
-   update installs at once, new rights and servers on (see above).
+   and servers are ticked; the user can untick them before updating. From a repository the
+   user trusts, the update installs at once (see above).
 
 ## index.json
 

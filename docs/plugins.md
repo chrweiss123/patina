@@ -114,9 +114,10 @@ Settings → **Plugins**:
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
-  each right with a switch. `screen.read`, `pane.send`, `rule.events` and `pane.git` start switched off,
-  and so does each server the plugin may contact; the channels of other
-  plugins it reads start switched on.
+  each right with a switch. Everything the plugin asks for (rights, servers,
+  channels of other plugins) is ticked: the review is the one confirmation;
+  untick what you do not want before pressing Install. Rights the system
+  policy denies are never ticked.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
   A new plugin starts switched on. A new version of an installed plugin (an
@@ -200,8 +201,10 @@ Every install goes through the same review as a plugin file (except from a
 [trusted source](#trusted-sources)). For an update the
 review shows **Changes**: new rights, servers, channels to read and token
 fields, and what it no longer asks for. Rights of the installed version stay
-on (when the update is signed with the same key); new sensitive rights and
-servers start off.
+on (when the update is signed with the same key), rights you switched off stay
+off, and new rights and servers are ticked. An update with another key or
+unsigned where a signed version was starts with the low-risk rights only and
+every server off.
 
 **Repositories** shows each repository with its name (Official, or Set by the
 system policy), address, the end of its key and its state (Not fetched yet,

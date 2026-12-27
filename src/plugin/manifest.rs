@@ -952,7 +952,7 @@ fn build(
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
-        Some(Value::Int(n)) if n == 1 || n == 2 => n as u32,
+        Some(Value::Int(n)) if (1..=i64::from(API)).contains(&n) => n as u32,
         Some(Value::Int(n)) if n > i64::from(API) => return Err(ManifestError::NewerApi(n)),
         Some(_) => return Err(ManifestError::Invalid("api")),
     };
@@ -1226,6 +1226,12 @@ title_de = "Auswahl an das nächste Pane senden"
 
     #[test]
     fn a_newer_api_or_right_says_so() {
+        let three = parse(&GOOD.replace("api = 1", "api = 3"));
+        assert_eq!(
+            three.map(|manifest| manifest.api),
+            Ok(3),
+            "API 3 is this one"
+        );
         assert_eq!(
             parse(&GOOD.replace("api = 1", "api = 4")),
             Err(ManifestError::NewerApi(4))

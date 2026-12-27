@@ -14,6 +14,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("from trusted source {source}", "aus vertrauenswürdiger Quelle {source}"),
     // Settings → Plugins
+    (
+        "New rights and servers are ticked; untick what you do not want.",
+        "Neue Rechte und Server sind angehakt; entferne die Haken bei dem, was du nicht willst.",
+    ),
     ("Trust this source?", "Dieser Quelle vertrauen?"),
     ("Trust", "Vertrauen"),
     ("Trusted", "Vertrauenswürdig"),

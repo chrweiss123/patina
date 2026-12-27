@@ -1573,7 +1573,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
     }
     rows.extend(trust_rows(state, &review.trust));
     if let Some(diff) = review.diff.as_ref().filter(|diff| !diff.is_empty()) {
-        rows.extend(diff_rows(diff));
+        rows.extend(diff_rows(diff, matches!(review.trust, Trust::Known { .. })));
     }
     rows.push(sub_heading(tr("What it may do")));
     let servers = !review.hosts.is_empty();
@@ -1635,7 +1635,8 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
 
 /// What an update asks for that the installed version did not (in copper), and what it no
 /// longer asks for.
-fn diff_rows<'a>(diff: &RightsDiff) -> Vec<Element<'a, Message>> {
+/// `same_key`: signed with the remembered key, so new rights and servers are ticked.
+fn diff_rows<'a>(diff: &RightsDiff, same_key: bool) -> Vec<Element<'a, Message>> {
     let mut rows = vec![sub_heading(tr("Changes"))];
     let labels = |rights: &[Right]| {
         rights
@@ -1689,7 +1690,12 @@ fn diff_rows<'a>(diff: &RightsDiff) -> Vec<Element<'a, Message>> {
     }
     if diff.needs_attention() {
         rows.push(muted(
-            tr("New rights and servers start off; you switch them on.").to_owned(),
+            if same_key {
+                tr("New rights and servers are ticked; untick what you do not want.")
+            } else {
+                tr("New rights and servers start off; you switch them on.")
+            }
+            .to_owned(),
         ));
     }
     rows

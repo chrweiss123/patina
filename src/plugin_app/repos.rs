@@ -871,12 +871,15 @@ mod tests {
         assert_eq!(diff.added, [Right::Network]);
         assert_eq!(diff.added_hosts, ["alarms.example.com"]);
         assert!(diff.needs_attention());
-        // The right it had stays on, the one revoked for it (status) stays off, the new
-        // sensitive one and its server start off.
+        // The right it had stays on, the one revoked for it (status) stays off, the new one and
+        // its server are ticked (signed with the same key).
         assert!(shown.defaults.contains(&Right::RuleEvents));
         assert!(!shown.defaults.contains(&Right::Status));
-        assert!(!shown.defaults.contains(&Right::Network));
-        assert!(shown.default_hosts.is_empty());
+        assert!(shown.defaults.contains(&Right::Network));
+        assert_eq!(
+            shown.default_hosts,
+            ["alarms.example.com".to_owned()].into()
+        );
         // A plugin file that is not the list's is refused (and said where it was asked for).
         net.files.lock().unwrap().insert(
             format!("{TEAM}files/alarm-feed-0.2.0.patina-plugin"),
