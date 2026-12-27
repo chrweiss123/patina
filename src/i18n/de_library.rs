@@ -83,6 +83,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Your items changed since the fetch: check the changes again.",
         "Deine Einträge haben sich seit dem Abrufen geändert: Prüfe die Änderungen erneut.",
     ),
+    (
+        "Apply or discard the changes from “{name}” first.",
+        "Übernimm oder verwirf zuerst die Änderungen aus „{name}“.",
+    ),
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),

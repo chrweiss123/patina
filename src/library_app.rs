@@ -712,6 +712,20 @@ impl App {
         let Some(library) = self.library.library(id).cloned() else {
             return Task::none();
         };
+        // One review at a time: the waiting one is never replaced unseen.
+        let waiting = self
+            .library
+            .review
+            .as_ref()
+            .filter(|review| review.id != id);
+        if let Some(other) = waiting.and_then(|review| self.library.library(&review.id)) {
+            let text = fill(
+                tr("Apply or discard the changes from “{name}” first."),
+                &[("name", &other.name)],
+            );
+            self.library_status(id, text, true);
+            return Task::none();
+        }
         if let Some(why) = crate::policy::current().library.refusal(&library.url) {
             self.library_status(id, why.to_owned(), true);
             return Task::none();

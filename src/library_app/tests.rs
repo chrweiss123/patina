@@ -763,3 +763,36 @@ fn the_same_key_of_another_plugin_can_be_shared_as_well() {
     share(&mut a, "other");
     assert_eq!(a.library.libraries[0].items.len(), 2);
 }
+
+#[test]
+fn a_waiting_review_is_never_replaced_by_the_fetch_of_another_library() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    let (one, two) = (remote(&one), remote(&two));
+    let mut a = app(&dir, "a");
+    let id_a = add_library(&mut a, &one);
+    a.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    let mut b = app(&dir, "b");
+    let id_one = add_named(&mut b, "One", &one);
+    assert_eq!(b.library.review.as_ref().unwrap().id, id_one);
+    // Adding (and fetching) a second library leaves the review of the first waiting.
+    let id_two = add_named(&mut b, "Two", &two);
+    assert_eq!(b.library.review.as_ref().unwrap().id, id_one);
+    assert!(
+        status(&b, &id_two).contains("One"),
+        "{}",
+        status(&b, &id_two)
+    );
+}
