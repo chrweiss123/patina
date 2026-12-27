@@ -155,7 +155,7 @@ thousand rows stay smooth.
 | Action | What Patina does |
 |---|---|
 | `{"open_host": {"name": "db-1.example.com", "user": "ops", "connect": "ssh"}}` | opens a pane to the host the way of the host picker: the name and user are checked again (an invalid one refuses the whole answer), ssh or `tsh` (`connect`) starts without a shell, live-host protection applies |
-| `{"input": {"text": "journalctl -u alarmd"}}` | puts the line into the input editor of the focused pane (switching it on); never presses Enter. One line, no control characters, at most 4 KiB |
+| `{"input": {"text": "journalctl -u alarmd"}}` | puts the line into the input editor of the focused pane (switching it on); never presses Enter. One line, no control characters, at most 4 KiB; only in answers to `open`, `click`, `row_action` and `form_submit` (in answers to `select`, `filter` and `form_change` it is ignored, so what the user typed is never replaced while they work in the sidebar) |
 | `{"command": {"id": "sync"}}` | runs one of your `[[command]]`s, with its rights (`palette`, and `screen.read` / `pane.send` if it uses them); only in answers to `open`, `click`, `row_action` and `form_submit` (what the user started), otherwise refused |
 | `{"open_panel": {"id": "filters"}}` | shows another of your sidebars |
 | `{"notice": {...}}`, `{"header": {...}}`, `{"notify": {...}}` | a notice, the header element (right `status`), a desktop notification (right `notify`), exactly as in the answers of other calls ([Notices, header element and desktop notifications](display.md)) |

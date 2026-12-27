@@ -416,6 +416,26 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
         app.focused().editor.as_ref().unwrap().text(),
         "journalctl -u alarmd"
     );
+    // Selecting or filtering is no request for a line: what the user typed stays.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree(3));
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Panel && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let before = refused(&app);
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"input": {"text": "rm -rf ~"}}]}),
+    );
+    assert_eq!(
+        app.focused().editor.as_ref().unwrap().text(),
+        "journalctl -u alarmd"
+    );
+    assert_eq!(refused(&app), before + 1, "logged");
     // Another sidebar of its own; a command of its own runs with the command's rights.
     let _ = app.update(panel_message(Msg::Reload));
     answer(

@@ -10,7 +10,8 @@
 //! change replaces the waiting one), so a slow plugin is never flooded. An answer may replace
 //! the tree and ask for actions: open a pane to a host (the way of the host picker: the host is
 //! validated again, ssh or tsh starts without a shell, the live-host protection applies to what
-//! is typed there), put a line into the input editor of the focused pane (never Enter), run one
+//! is typed there), put a line into the input editor of the focused pane (never Enter, and only
+//! after something the user started, so selecting or typing never replaces their line), run one
 //! of the plugin's own palette commands (with that command's rights) or show another of its
 //! sidebars. The right was confirmed at install; nothing here asks again.
 //!
@@ -539,7 +540,7 @@ impl App {
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
-    /// started (only then may it run a command).
+    /// started (only then may it run a command or put a line into the input editor).
     fn plugin_panel_actions(
         &mut self,
         plugin: &str,
@@ -554,7 +555,14 @@ impl App {
                     user,
                     connect,
                 } => self.plugin_panel_open_host(plugin, name, user, connect),
-                PanelAction::Input(text) => self.plugin_panel_input(plugin, &text),
+                PanelAction::Input(text) if user => self.plugin_panel_input(plugin, &text),
+                // Selecting or typing in the sidebar never replaces what the user typed.
+                PanelAction::Input(_) => {
+                    let pane = self.focused().id;
+                    self.plugins
+                        .record(plugin, Right::Panel, Some(pane), Outcome::Refused);
+                    Task::none()
+                }
                 PanelAction::Command(id) if user => self.run_plugin_command(plugin, &id),
                 PanelAction::Command(_) => {
                     self.plugins
