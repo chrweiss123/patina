@@ -71,10 +71,17 @@ breaks or control characters, at most 256 characters) and quoted for the shell a
 a step when:
 
 - a value holds a backslash or a single quote, or starts with a dash,
-- a variable stands inside quotes, after a backslash or `$`, or where bash evaluates
-  arithmetic,
+- a variable stands inside quotes, after a backslash or `$`, where bash evaluates
+  arithmetic, among the arguments of `trap`, or in the value of a variable the
+  shell runs as code later (`PS1`, `PROMPT_COMMAND` and the like),
 - a line with a variable does not close its quotes (quotes over several lines work only in
-  steps without variables).
+  steps without variables),
+- a variable stands in the text of a here-document (`<<EOF`): the shell expands `$(…)` there,
+  quotes or not.
+
+Commands that run their argument as code (`eval`, `sh -c`) and the remote command of
+ssh (`ssh host cmd {{name}}`: the remote shell parses the string again, so the quotes do
+not hold there) are up to the author of the runbook; check such steps before you run them.
 
 A step without variables is sent exactly as written.
 

@@ -10,10 +10,13 @@
 //!
 //! Where bash evaluates a word as arithmetic, single quotes do not protect it (`a[$(cmd)]` runs
 //! `cmd`), so a placeholder is refused there too: inside `$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`,
-//! `${ }` and an array subscript `name[ ]`, in the arguments of commands that take variable
-//! names (`let`, `declare`, `read`, `unset`, … and `test`/`printf` after `-v`), after a `case`
-//! and in a command whose command word is a substitution. A plain assignment to a variable the
-//! shell already declared as an integer is not known here.
+//! `${ }` and an array subscript `name[ ]` (also `[ ]=` in an array assignment `name=( )`), in
+//! the arguments of commands that take variable names (`let`, `declare`, `read`, `unset`, … and
+//! `test`/`printf` after `-v`, `wait` after `-p`, also right after the option), after a `case`
+//! and in a command whose command word is a substitution. The arguments of `trap` (its action
+//! runs as code) and the value of a variable the shell runs as code later (`PS1`,
+//! `PROMPT_COMMAND`, … see [`CODE_VARIABLES`]) are refused the same way. A plain assignment to
+//! a variable the shell already declared as an integer is not known here.
 //!
 //! The lexer does not follow `$( )`, backticks or `${ }` inside double quotes (a new quoting
 //! level starts there), so a placeholder after such a construct is refused as well.
@@ -124,6 +127,10 @@ struct Lexer {
     at_command: bool,
     /// `at_command` and `command` outside each open parenthesis.
     outer: Vec<(bool, String)>,
+    /// The depths of `outer` whose parenthesis opened an array assignment (`a=(`, `a+=(`):
+    /// bash evaluates a word's leading `[ ]` there as an arithmetic subscript. `true`: the
+    /// array is one of [`CODE_VARIABLES`].
+    arrays: Vec<(usize, bool)>,
     /// The command word of the current simple command.
     command: String,
     /// The next word is the target of a redirection.
@@ -133,6 +140,37 @@ struct Lexer {
     evaluates: Option<usize>,
     /// A `case` came: its patterns end in `)`, which the lexer does not follow.
     unsure: bool,
+}
+
+/// Whether the option `word` of `command` takes a variable name (`printf -v`, `wait -p`,
+/// `wait -np`): the next word, or a value put right after the option.
+fn takes_name(command: &str, word: &str) -> bool {
+    (word == "-v" && V_COMMANDS.contains(&command))
+        || (command == "wait"
+            && word.len() > 1
+            && word.ends_with('p')
+            && word
+                .strip_prefix('-')
+                .is_some_and(|flags| flags.chars().all(|c| c.is_ascii_alphabetic())))
+}
+
+/// Variables whose value the shell runs as code later (the prompts, `PROMPT_COMMAND`, the file
+/// a new shell reads): single quotes do not protect a value put into them.
+const CODE_VARIABLES: [&str; 7] = [
+    "PS0",
+    "PS1",
+    "PS2",
+    "PS4",
+    "PROMPT_COMMAND",
+    "BASH_ENV",
+    "ENV",
+];
+
+/// Whether the word read so far assigns one of [`CODE_VARIABLES`] (`PS1=`, `PROMPT_COMMAND+=`),
+/// wherever it stands (`env BASH_ENV=… bash` too).
+fn runs_later(word: &str) -> bool {
+    word.split_once('=')
+        .is_some_and(|(name, _)| CODE_VARIABLES.contains(&name.strip_suffix('+').unwrap_or(name)))
 }
 
 /// Whether `word` starts with `name=` (an assignment in front of a command).
@@ -167,7 +205,11 @@ impl Lexer {
             return;
         }
         if !self.at_command {
-            if word == "-v" && V_COMMANDS.contains(&self.command.as_str()) {
+            // `function name {`: the body starts with a command.
+            if self.command == "function" && word == "{" {
+                self.at_command = true;
+            }
+            if takes_name(&self.command, &word) {
                 self.evaluating();
             }
             return;
@@ -179,7 +221,8 @@ impl Lexer {
         // A command word with a placeholder is the quoted value itself; one with `$x` is not
         // known (a substitution in it was refused already).
         self.command = if odd { String::new() } else { word };
-        if NAME_COMMANDS.contains(&self.command.as_str()) {
+        // `trap`'s action is run as code, its other arguments are fixed words.
+        if NAME_COMMANDS.contains(&self.command.as_str()) || self.command == "trap" {
             self.evaluating();
         }
         if self.command == "case" {
@@ -285,14 +328,37 @@ impl Lexer {
                 if dollar && self.at_command && !is_assignment(&self.word) {
                     self.evaluating();
                 }
+                let array = self
+                    .word
+                    .strip_suffix('=')
+                    .map(|name| name.strip_suffix('+').unwrap_or(name))
+                    .is_some_and(|name| {
+                        !name.is_empty()
+                            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    });
+                let code = runs_later(&self.word);
                 self.end_word();
                 let command = std::mem::take(&mut self.command);
                 self.outer.push((self.at_command, command));
+                if array {
+                    self.arrays.push((self.outer.len(), code));
+                }
                 self.at_command = true;
             }
             ')' => {
+                if self
+                    .arrays
+                    .last()
+                    .is_some_and(|(depth, _)| *depth == self.outer.len())
+                {
+                    self.arrays.pop();
+                }
                 self.end_word();
                 (self.at_command, self.command) = self.outer.pop().unwrap_or_default();
+                // `name()`: a function definition, its body starts with a command.
+                if prev == Some('(') {
+                    self.at_command = true;
+                }
             }
             '<' | '>' => {
                 // A file descriptor number in front of it is no word.
@@ -324,6 +390,16 @@ impl Lexer {
             }
             ('(', _) if prev == Some('(') => self.frames.push(Frame::Paren(2)),
             ('[', _) if dollar || named => self.frames.push(Frame::Square(1)),
+            ('[', _)
+                if self.word.is_empty()
+                    && !self.word_odd
+                    && self
+                        .arrays
+                        .last()
+                        .is_some_and(|(depth, _)| *depth == self.outer.len()) =>
+            {
+                self.frames.push(Frame::Square(1))
+            }
             ('[', _) if prev == Some('[') => self.frames.push(Frame::Test),
             ('{', _) if dollar => self.frames.push(Frame::Brace(1)),
             _ => {}
@@ -342,7 +418,16 @@ impl Lexer {
             Context::Quoted
         } else if self.nested {
             Context::Nested
-        } else if !self.frames.is_empty() || self.evaluates.is_some() || self.unsure {
+        } else if !self.frames.is_empty()
+            || self.evaluates.is_some()
+            || self.unsure
+            || (!self.at_command && takes_name(&self.command, &self.word))
+            || runs_later(&self.word)
+            || self
+                .arrays
+                .last()
+                .is_some_and(|(depth, code)| *code && *depth == self.outer.len())
+        {
             Context::Arithmetic
         } else {
             Context::Unquoted
@@ -656,6 +741,30 @@ mod tests {
             "$(echo let) x={{g1}}",
             "`echo let` x={{g1}}",
             "for ((i={{g1}}; i<3; i++)); do :; done",
+            // The subscripts of an array assignment are arithmetic too.
+            "a=([{{g1}}]=1)",
+            "a+=(x [{{g1}}]=1)",
+            "wait -p {{g1}}",
+            "wait -n -p {{g1}}",
+            "wait -np {{g1}}",
+            "printf -v{{g1}} %s x",
+            "wait -p{{g1}}",
+            "f() { let x={{g1}}; }; f",
+            "function f { let x={{g1}}; }; f",
+            // Variables whose value the shell runs as code later.
+            "PS1={{g1}}",
+            "PROMPT_COMMAND+=x{{g1}}",
+            "A=1 PS0=\"x\"{{g1}} bash",
+            "env BASH_ENV={{g1}} bash",
+            "ENV={{g1}} sh",
+            "PROMPT_COMMAND=({{g1}})",
+            "export PS4={{g1}}",
+            "declare PS2={{g1}}",
+            "local PS1={{g1}}",
+            // The action of trap is run as code.
+            "trap {{g1}} EXIT",
+            "trap -- {{g1}} INT",
+            "builtin trap {{g1}} HUP",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -674,6 +783,14 @@ mod tests {
             "echo $(date) {{g1}}",
             "sudo systemctl restart {{g1}}",
             "ls >/tmp/out {{g1}}",
+            "a=({{g1}} x)",
+            "a=([0]={{g1}})",
+            "( [ -f x ] && ls {{g1}} )",
+            "wait {{g1}}",
+            "kill -p {{g1}}",
+            "f() { ls {{g1}}; }; f",
+            "PS1X={{g1}} make",
+            "trap -l; ls {{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }

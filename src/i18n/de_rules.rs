@@ -167,8 +167,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Platzhalter {{{name}}} muss außerhalb von Anführungszeichen stehen: Patina maskiert seinen Wert selbst.",
     ),
     (
-        "The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case or among the arguments of let, declare, read, unset and the like: the shell would evaluate its value.",
-        "Der Platzhalter {{{name}}} darf nicht in Arithmetik, [[ ]], ${ }, einem Index, nach case oder unter den Argumenten von let, declare, read, unset und ähnlichen stehen: Die Shell würde seinen Wert auswerten.",
+        "The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case, among the arguments of let, declare, read, unset and the like or in the value of PS1, PROMPT_COMMAND and the like: the shell would evaluate its value.",
+        "Der Platzhalter {{{name}}} darf nicht in Arithmetik, [[ ]], ${ }, einem Index, nach case, unter den Argumenten von let, declare, read, unset und ähnlichen oder im Wert von PS1, PROMPT_COMMAND und ähnlichen stehen: Die Shell würde seinen Wert auswerten.",
     ),
     (
         "The placeholder {{{name}}} must not come after $( ), backticks or ${ } inside double quotes: Patina cannot tell how the shell reads it there.",

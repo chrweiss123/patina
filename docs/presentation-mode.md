@@ -67,7 +67,8 @@ Masked copies (a notice says that the copy is masked):
   and "Copy as Markdown";
 - "Copy as Markdown" of a selection and "Copy block as evidence";
 - copied host names (tab menu, broadcast menu, a click on `user@host` in the pane header);
-- the comparison report of broadcast outputs.
+- the comparison report of broadcast outputs;
+- Copy and Cut in the input editor (Cut still takes the real text out of the field).
 
 ## Limits
 

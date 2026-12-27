@@ -85,8 +85,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich: Er kann nicht sicher eingesetzt werden.",
     ),
     (
-        "A variable stands inside quotes, after a backslash or after a $: Patina quotes its value itself.",
-        "Eine Variable steht in Anführungszeichen, nach einem Backslash oder nach einem $: Patina maskiert ihren Wert selbst.",
+        "A variable stands inside quotes, after a backslash, after a $ or in the text of a here-document: Patina quotes its value itself.",
+        "Eine Variable steht in Anführungszeichen, nach einem Backslash, nach einem $ oder im Text eines Here-Dokuments: Patina maskiert ihren Wert selbst.",
     ),
     (
         "A line with a variable does not close its quotes; such a step cannot take values.",

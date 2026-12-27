@@ -371,7 +371,7 @@ impl EnvProblem {
 /// `GCONV_PATH`, `PYTHONSTARTUP`, `NODE_OPTIONS`, ...). `PATH` and `CDPATH` stay allowed: setting them per
 /// profile is a normal use.
 pub fn is_denied_key(key: &str) -> bool {
-    const EXACT: [&str; 26] = [
+    const EXACT: [&str; 29] = [
         // Patina's shell integration and state.
         "TERM_PROGRAM",
         "TERM_PROGRAM_VERSION",
@@ -381,6 +381,10 @@ pub fn is_denied_key(key: &str) -> bool {
         "PROMPT_COMMAND",
         "SHELLOPTS",
         "BASHOPTS",
+        // The prompts: bash runs a `$(…)` in them at every prompt.
+        "PS0",
+        "PS1",
+        "PS2",
         "PS4",
         "PATINA_USER_ZDOTDIR",
         "PATINA_LOG",
@@ -932,6 +936,10 @@ mod tests {
             "BASH_ENV",
             "ENV",
             "PROMPT_COMMAND",
+            "PS0",
+            "PS1",
+            "PS2",
+            "PS4",
             "ZDOTDIR",
             "TERM_PROGRAM",
             "TERM_PROGRAM_VERSION",

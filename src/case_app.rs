@@ -222,12 +222,15 @@ impl App {
                     pane.bookmarks.borrow_mut().infos(&term)
                 };
                 let pane_name = context.pane.unwrap_or_default();
+                // Compared as the entries keep them (a long name is cut there).
+                let stored_pane = case::stored_value(&pane_name);
                 let known = |label: &str| {
+                    let text = case::clean_text(label).0;
                     self.case.as_ref().is_some_and(|open| {
                         open.case.entries.iter().any(|entry| {
                             entry.kind == Kind::Marker
-                                && entry.pane == pane_name
-                                && entry.text == label
+                                && entry.pane == stored_pane
+                                && entry.text == text
                         })
                     })
                 };
@@ -698,6 +701,48 @@ mod tests {
         ui(&mut app, Msg::CloseCase);
         assert!(app.case.is_none());
         assert!(path.exists());
+    }
+
+    #[test]
+    fn bookmarks_the_case_has_are_not_added_again_with_a_long_pane_name() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app();
+        // A name longer than an entry keeps (it is cut there).
+        app.focused_mut().name = Some("名".repeat(150));
+        {
+            let pane = app.focused();
+            let term = pane.session.term.lock();
+            let mut marks = pane.bookmarks.borrow_mut();
+            marks.set_scrollback(1000);
+            assert_eq!(marks.toggle(&term, 0), crate::bookmarks::Toggled::Added);
+        }
+        let folder = store::folder(dir.path());
+        let (path, _) = store::create(&folder, "INC-8", "x", 1_798_192_800_000).expect("created");
+        let pane = app.focused();
+        let label = {
+            let term = pane.session.term.lock();
+            pane.bookmarks.borrow_mut().infos(&term)[0].label.clone()
+        };
+        let draft = Draft {
+            kind: Some(Kind::Marker),
+            pane: pane.name.clone().unwrap_or_default(),
+            text: label,
+            ..Draft::default()
+        };
+        let case = store::append(&path, &draft, now()).expect("added");
+        app.case = Some(Open {
+            path,
+            case: Arc::new(case),
+        });
+        let _ = app.case_command(Cmd::AddBookmarks);
+        assert!(
+            app.notices
+                .iter()
+                .any(|n| n == tr("The case has these bookmarks already.")),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]

@@ -46,7 +46,7 @@ local shells.
 Names use letters, digits and `_` and do not start with a digit; at most 32
 variables and 1024 characters per value, no control characters. The names a
 [profile](profiles.md) may not set are refused here too (`LD_*`, `BASH_ENV`,
-`PROMPT_COMMAND`, `HOME`, `PATINA_*`, …). The variables are handed to the new
+`PROMPT_COMMAND`, `PS1`, `HOME`, `PATINA_*`, …). The variables are handed to the new
 shell directly, never through a shell command line; a workspace variable wins
 over a profile variable of the same name.
 

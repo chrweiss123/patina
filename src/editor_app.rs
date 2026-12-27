@@ -173,6 +173,9 @@ pub(crate) enum Msg {
     ListClick(usize),
     /// The paste key in the field: the clipboard comes as a paste (cleaned like every paste).
     PasteKey,
+    /// The copy or cut key in the field: the app writes the clipboard (masked while
+    /// presentation mode is on), not the field.
+    CopyKey { cut: bool },
 }
 
 /// The text field's padding: small above and below, and left and right the room the
@@ -586,9 +589,21 @@ fn key_binding(
         // The clipboard is read by the app, so that only a real paste is cleaned (the field's
         // own paste also carries what an input method composed).
         Outcome::Edit(EditKey::Paste) => Some(Binding::Custom(Message::Editor(id, Msg::PasteKey))),
-        Outcome::Edit(edit) => Some(binding_of(edit)),
+        Outcome::Edit(edit) => Some(own_clipboard(binding_of(edit), id)),
         Outcome::Msg(command) => Some(Binding::Custom(Message::Editor(id, Msg::Key(command)))),
-        Outcome::Default => Binding::from_key_press(press),
+        Outcome::Default => {
+            Binding::from_key_press(press).map(|binding| own_clipboard(binding, id))
+        }
+    }
+}
+
+/// Copy and cut of the field go through the app (`Msg::CopyKey`), so that presentation mode
+/// masks what reaches the clipboard; other bindings stay as they are.
+fn own_clipboard(binding: Binding<Message>, id: PaneId) -> Binding<Message> {
+    match binding {
+        Binding::Copy => Binding::Custom(Message::Editor(id, Msg::CopyKey { cut: false })),
+        Binding::Cut => Binding::Custom(Message::Editor(id, Msg::CopyKey { cut: true })),
+        other => other,
     }
 }
 
@@ -899,6 +914,9 @@ impl App {
                 Task::none()
             }
             Msg::PasteKey => iced::clipboard::read().map(Message::Paste),
+            Msg::CopyKey { cut } => {
+                self.editor_perform(pane, if cut { Binding::Cut } else { Binding::Copy })
+            }
             Msg::Action(action) => {
                 if let Some(ed) = self.editor_of(pane) {
                     // Typing leaves the ↑/↓ entry: it is the text now.
@@ -1400,7 +1418,8 @@ impl App {
                 if matches!(binding, Binding::Cut) {
                     perform(self, text_editor::Action::Edit(text_editor::Edit::Delete));
                 }
-                return iced::clipboard::write(selection);
+                // Masked while presentation mode is on, like every copy.
+                return self.copy_to_clipboard(selection);
             }
             Binding::Paste => return iced::clipboard::read().map(Message::Paste),
             Binding::Move(motion) => perform(self, text_editor::Action::Move(motion)),
