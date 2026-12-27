@@ -51,9 +51,10 @@ fn prepend_len(s: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(s);
 }
 
-/// `lv_cat(a0, a1, ...)`.
+/// `lv_cat(a0, a1, ...)`, in one exactly sized buffer (the parts include the password and the
+/// shared point: a growing buffer would leave unwiped copies behind).
 fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(parts.iter().map(|p| prepend_len_size(p)).sum());
     for p in parts {
         prepend_len(p, &mut out);
     }
@@ -61,7 +62,7 @@ fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 fn prepend_len_size(s: &[u8]) -> usize {
-    let mut v = Vec::new();
+    let mut v = Vec::with_capacity(10);
     leb128(s.len(), &mut v);
     v.len() + s.len()
 }
@@ -88,13 +89,6 @@ fn sample_scalar() -> Result<Scalar> {
     let mut b = random_array::<32>()?;
     b[31] &= 0x0f;
     Ok(Scalar::from_bytes_mod_order(*b))
-}
-
-/// `transcript_ir(Ya, ADa, Yb, ADb)`.
-fn transcript_ir(ya: &[u8; 32], ada: &[u8], yb: &[u8; 32], adb: &[u8]) -> Vec<u8> {
-    let mut t = lv_cat(&[ya, ada]);
-    t.extend_from_slice(&lv_cat(&[yb, adb]));
-    t
 }
 
 /// One party's CPace state between sending its share and receiving the other's.
@@ -162,8 +156,17 @@ impl CPace {
         } else {
             (other, &self.share)
         };
-        let mut input = Zeroizing::new(lv_cat(&[DSI_ISK, &self.sid, k.as_ref()]));
-        input.extend_from_slice(&transcript_ir(ya, ad_a, yb, ad_b));
+        // `lv_cat(DSI_ISK, sid, K) || transcript_ir(Ya, ADa, Yb, ADb)`, where
+        // `transcript_ir = lv_cat(Ya, ADa) || lv_cat(Yb, ADb)`: one `lv_cat`, one buffer.
+        let input = Zeroizing::new(lv_cat(&[
+            DSI_ISK,
+            &self.sid,
+            k.as_ref(),
+            ya,
+            ad_a,
+            yb,
+            ad_b,
+        ]));
         Ok(Zeroizing::new(sha512(&input)))
     }
 }
@@ -271,6 +274,14 @@ mod tests {
             None
         );
         assert_eq!(c.shared_point(&[0; 32]), None);
+    }
+
+    /// `lv_cat` writes into one exactly sized buffer: its inputs include the password and the
+    /// shared point, and a growing buffer would leave unwiped copies behind.
+    #[test]
+    fn lv_cat_allocates_once() {
+        let v = lv_cat(&[b"a", &[1u8; 200], b"xyz", &[2u8; 32]]);
+        assert_eq!(v.capacity(), v.len());
     }
 
     #[test]

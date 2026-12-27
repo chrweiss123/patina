@@ -64,7 +64,7 @@ pub struct PairingInvite {
     /// The key that owns [`PairingInvite::rendezvous`] (see [`PairingInvite::rendezvous_key`]).
     rendezvous_key: Option<AddressKey>,
     secret: Zeroizing<Vec<u8>>,
-    short: Option<u64>,
+    short: Zeroizing<Option<u64>>,
     /// The responder's fingerprint (QR invites only).
     pub responder: Option<Fingerprint>,
     /// Free text naming the relay to meet at (QR invites only; not authenticated, just a hint).
@@ -102,7 +102,7 @@ impl PairingInvite {
             rendezvous: key.address(),
             rendezvous_key: Some(key),
             secret: Zeroizing::new(secret.to_be_bytes()[3..].to_vec()),
-            short: Some(bits),
+            short: Zeroizing::new(Some(bits)),
             responder: None,
             relay_hint: None,
         }
@@ -122,7 +122,7 @@ impl PairingInvite {
             rendezvous: key.address(),
             rendezvous_key: Some(key),
             secret: Zeroizing::new(random_array::<QR_SECRET_LEN>()?.to_vec()),
-            short: None,
+            short: Zeroizing::new(None),
             responder: Some(responder),
             relay_hint,
         })
@@ -138,23 +138,29 @@ impl PairingInvite {
 
     /// The typed form (`None` for QR invites).
     pub fn short_code(&self) -> Option<Zeroizing<String>> {
-        let bits = self.short?;
+        let bits = (*self.short)?;
         // 60 bits = 12 base32 characters: encode the 64-bit value shifted to the top and keep 12.
-        let s = base32_encode(&(bits << 4).to_be_bytes());
+        let s = Zeroizing::new(base32_encode(&(bits << 4).to_be_bytes()));
         Some(Zeroizing::new(group(&s[..12], 4)))
     }
 
     /// The QR form: `PATINA-PAIR1:` and base32 of rendezvous, secret, fingerprint and hint.
     pub fn qr_payload(&self) -> Zeroizing<String> {
-        let mut w = Writer::new();
+        let hint = self.relay_hint.as_deref().unwrap_or("");
+        // Exactly sized buffers: a reallocation would leave an unwiped copy of the secret.
+        let mut w = Writer::with_capacity(16 + 4 + self.secret.len() + 1 + 32 + 4 + hint.len());
         w.raw(&self.rendezvous.0).bytes(&self.secret);
         match &self.responder {
             Some(fp) => w.u8(1).raw(&fp.0),
             None => w.u8(0),
         };
-        w.str(self.relay_hint.as_deref().unwrap_or(""));
+        w.str(hint);
         let bytes = Zeroizing::new(w.finish());
-        Zeroizing::new(format!("{QR_PREFIX}{}", base32_encode(&bytes)))
+        let encoded = Zeroizing::new(base32_encode(&bytes));
+        let mut out = Zeroizing::new(String::with_capacity(QR_PREFIX.len() + encoded.len()));
+        out.push_str(QR_PREFIX);
+        out.push_str(&encoded);
+        out
     }
 
     /// Parses either form.
@@ -166,10 +172,7 @@ impl PairingInvite {
             .map(|_| &text[QR_PREFIX.len()..])
         {
             // The length is not known in advance: decode greedily.
-            let clean: String = rest
-                .chars()
-                .filter(|c| *c != '-' && !c.is_whitespace())
-                .collect();
+            let clean = code_chars(rest);
             let len = clean.len() * 5 / 8;
             let bytes =
                 Zeroizing::new(base32_decode(&clean, len).ok_or(Error::Malformed("pairing code"))?);
@@ -192,15 +195,12 @@ impl PairingInvite {
                 rendezvous,
                 rendezvous_key: None,
                 secret,
-                short: None,
+                short: Zeroizing::new(None),
                 responder,
                 relay_hint: (!hint.is_empty()).then(|| hint.to_string()),
             });
         }
-        let clean: String = text
-            .chars()
-            .filter(|c| *c != '-' && !c.is_whitespace())
-            .collect();
+        let clean = code_chars(text);
         if clean.len() != 12 {
             return Err(Error::Malformed("pairing code"));
         }
@@ -218,6 +218,13 @@ impl PairingInvite {
         ci.extend_from_slice(&self.rendezvous.0);
         ci
     }
+}
+
+/// The characters of a code without hyphens and white space, in one buffer that is wiped.
+fn code_chars(text: &str) -> Zeroizing<String> {
+    let mut clean = Zeroizing::new(String::with_capacity(text.len()));
+    clean.extend(text.chars().filter(|c| *c != '-' && !c.is_whitespace()));
+    clean
 }
 
 /// The short authentication string both users compare: 8 decimal digits.
@@ -560,5 +567,26 @@ impl PairingResponderWait {
             return Err(Error::UnknownPeer);
         }
         Ok(finish_record(&self.keys, &self.th3, sealed3, peer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The copies of a pairing code wipe themselves: the stored typed code, and the QR text is
+    /// built in one exactly sized buffer (no reallocation leaves a copy of the secret behind).
+    #[test]
+    fn code_copies_are_wiped() {
+        fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let typed = PairingInvite::new_short().unwrap();
+        wipes(&typed.short);
+        wipes(&typed.secret);
+        let code = typed.short_code().unwrap();
+        assert_eq!(code.capacity(), code.len());
+        let qr = PairingInvite::new_qr(Fingerprint([1; 32]), Some("relay".into()))
+            .unwrap()
+            .qr_payload();
+        assert_eq!(qr.capacity(), qr.len());
     }
 }
