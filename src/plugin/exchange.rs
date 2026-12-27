@@ -197,7 +197,7 @@ fn rounds(
         if job.cancel.load(Ordering::Relaxed) {
             return Err(CallError::Cancelled);
         }
-        let fetch = match api::parse_fetch(&answer) {
+        let fetch = match api::parse_fetch(&answer, job.api) {
             Ok(Some(fetch)) => fetch,
             Ok(None) => return Ok(answer),
             Err(OutputError::Invalid(detail) | OutputError::Reported(detail)) => {

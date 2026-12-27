@@ -327,7 +327,7 @@ pub fn plugin_fetch(data: &[u8]) {
             },
         ),
     ];
-    let Ok(Some(fetch)) = api::parse_fetch(data) else {
+    let Ok(Some(fetch)) = api::parse_fetch(data, 3) else {
         return;
     };
     assert!(!fetch.requests.is_empty() && fetch.requests.len() <= net::MAX_FETCHES);
@@ -424,7 +424,7 @@ pub fn plugin_output(data: &[u8]) {
         }
     }
     for call in &calls {
-        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
+        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz", 3) else {
             continue;
         };
         match output {

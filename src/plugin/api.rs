@@ -43,8 +43,20 @@ pub const MAX_SCREEN: usize = 64 << 10;
 pub const MAX_STATUS_CHARS: usize = 80;
 pub const STATUS_SECS: std::ops::RangeInclusive<u32> = 1..=300;
 const DEFAULT_STATUS_SECS: u32 = 10;
-/// The largest answer that is parsed (as `plugin_rt::MAX_OUTPUT`).
+/// The largest answer that is parsed for a plugin of API 1 or 2.
 pub const MAX_OUTPUT: usize = 256 << 10;
+/// The largest answer of an API 3 plugin (`plugin_rt::MAX_OUTPUT`): side panels with thousands of
+/// rows travel in answers. Only a guard against running out of memory.
+pub const MAX_OUTPUT_V3: usize = 16 << 20;
+
+/// The largest answer a plugin of manifest API `api` may give.
+pub fn max_output(api: u32) -> usize {
+    if api >= 3 {
+        MAX_OUTPUT_V3
+    } else {
+        MAX_OUTPUT
+    }
+}
 /// The largest request that is sent (`plugin_rt::MAX_INPUT`): two screen-sized texts, or two
 /// response bodies with the state of a fetch exchange.
 pub const MAX_INPUT: usize = 256 << 10;
@@ -722,8 +734,8 @@ pub struct Fetch {
 /// ordinary answer for [`parse_output`]). A fetch answer holds nothing else, at most
 /// `net::MAX_FETCHES` requests with unique names as ids, and a short `state`; anything else
 /// refuses it. Which requests are allowed is `net::plan`'s part.
-pub fn parse_fetch(bytes: &[u8]) -> Result<Option<Fetch>, OutputError> {
-    if bytes.len() > MAX_OUTPUT {
+pub fn parse_fetch(bytes: &[u8], api: u32) -> Result<Option<Fetch>, OutputError> {
+    if bytes.len() > max_output(api) {
         return Ok(None);
     }
     let Ok(raw) = serde_json::from_slice::<RawFetchAnswer>(bytes) else {
@@ -845,14 +857,16 @@ fn invalid(what: &'static str) -> OutputError {
     OutputError::Invalid(tr(what).to_owned())
 }
 
-/// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources) to `call`.
+/// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources; `api`:
+/// its manifest API) to `call`.
 pub fn parse_output(
     call: &Call,
     bytes: &[u8],
     plugin: &str,
     label: &str,
+    api: u32,
 ) -> Result<Output, OutputError> {
-    if bytes.len() > MAX_OUTPUT {
+    if bytes.len() > max_output(api) {
         return Err(invalid("the answer is too large"));
     }
     let raw: RawOutput = serde_json::from_slice(bytes)
@@ -1100,13 +1114,42 @@ mod tests {
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
+        assert_eq!(sdk::MAX_OUTPUT_V3, MAX_OUTPUT_V3);
+        assert_eq!(sdk::MAX_REQUESTS_PER_MINUTE_V3, net::RATE_MAX_V3);
         assert_eq!(sdk::MAX_TIMERS, super::super::timer::MAX_TIMERS);
         assert_eq!(sdk::MIN_TIMER_SECS, *super::super::timer::SECS.start());
         assert_eq!(sdk::MAX_TIMER_SECS, *super::super::timer::SECS.end());
     }
 
+    #[test]
+    fn api_three_answers_may_be_large_api_one_and_two_stay_small() {
+        let pad = |len: usize| {
+            let mut answer = br#"{"actions":[],"pad":""#.to_vec();
+            answer.resize(len - 2, b'x');
+            answer.extend_from_slice(b"\"}");
+            answer
+        };
+        let small = pad(MAX_OUTPUT);
+        let over = pad(MAX_OUTPUT + 1);
+        for api in [1, 2, 3] {
+            assert!(parse_output(&Call::Status, &small, "demo", "Demo", api).is_ok());
+        }
+        for api in [1, 2] {
+            assert_eq!(
+                parse_output(&Call::Status, &over, "demo", "Demo", api),
+                Err(invalid("the answer is too large"))
+            );
+            // Too large to be a fetch answer: it goes to `parse_output`, which refuses it.
+            assert_eq!(parse_fetch(&over, api), Ok(None));
+        }
+        let big = pad(MAX_OUTPUT_V3);
+        assert!(parse_output(&Call::Status, &big, "demo", "Demo", 3).is_ok());
+        assert!(parse_output(&Call::Status, &pad(MAX_OUTPUT_V3 + 1), "demo", "Demo", 3).is_err());
+        assert_eq!(max_output(2), MAX_OUTPUT);
+    }
+
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {
-        parse_output(call, json.as_bytes(), "demo", "Demo")
+        parse_output(call, json.as_bytes(), "demo", "Demo", 2)
     }
 
     fn command() -> Call {
@@ -1477,7 +1520,7 @@ mod tests {
              "headers":{"Accept":"application/json"},"secret":true},
             {"id":"post","method":"post","url":"https://alarms.example.com/b","body":"{}"}
         ],"state":"page 2","unknown":1}"#;
-        let fetch = parse_fetch(answer.as_bytes()).unwrap().unwrap();
+        let fetch = parse_fetch(answer.as_bytes(), 2).unwrap().unwrap();
         assert_eq!(fetch.state.as_deref(), Some("page 2"));
         assert_eq!(
             fetch.requests[0],
@@ -1494,7 +1537,7 @@ mod tests {
         assert_eq!(fetch.requests[1].secret, SecretRef::None);
         let field = r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":"ticket-token"},
             {"id":"b","url":"https://a.example/","secret":false}]}"#;
-        let fetch = parse_fetch(field.as_bytes()).unwrap().unwrap();
+        let fetch = parse_fetch(field.as_bytes(), 2).unwrap().unwrap();
         assert_eq!(
             fetch.requests[0].secret,
             SecretRef::Setting("ticket-token".into())
@@ -1508,7 +1551,7 @@ mod tests {
             "not json",
             r#"{"hosts":5}"#,
         ] {
-            assert_eq!(parse_fetch(plain.as_bytes()), Ok(None), "{plain}");
+            assert_eq!(parse_fetch(plain.as_bytes(), 2), Ok(None), "{plain}");
         }
         let request = r#"{"id":"a","url":"https://a.example/"}"#;
         let long_state = format!(
@@ -1534,7 +1577,7 @@ mod tests {
             long_state,
         ] {
             assert!(
-                matches!(parse_fetch(bad.as_bytes()), Err(OutputError::Invalid(_))),
+                matches!(parse_fetch(bad.as_bytes(), 2), Err(OutputError::Invalid(_))),
                 "{bad}"
             );
         }

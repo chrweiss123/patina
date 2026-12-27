@@ -645,13 +645,19 @@ pub fn sendable(text: &str) -> Option<String> {
 /// Runs `handler` on the request JSON `input` and returns the answer JSON. A request that cannot
 /// be read gets an error answer; an answer that would be too large becomes one, too.
 pub fn handle(input: &[u8], handler: fn(&Request) -> Response) -> Vec<u8> {
+    let mut limit = MAX_OUTPUT;
     let response = match serde_json::from_slice::<Request>(input) {
-        Ok(request) if (1..=API).contains(&request.api) => handler(&request),
+        Ok(request) if (1..=API).contains(&request.api) => {
+            if request.api >= 3 {
+                limit = MAX_OUTPUT_V3;
+            }
+            handler(&request)
+        }
         Ok(_) => Response::error("this plugin needs another version of Patina"),
         Err(_) => Response::error("the request could not be read"),
     };
     let out = serde_json::to_vec(&response).unwrap_or_default();
-    if out.len() > MAX_OUTPUT {
+    if out.len() > limit {
         return serde_json::to_vec(&Response::error("the answer is too large")).unwrap_or_default();
     }
     out

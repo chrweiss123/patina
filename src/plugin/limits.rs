@@ -43,6 +43,16 @@ impl RateLimit {
         Self::new(super::net::RATE_MAX, super::net::RATE_WINDOW)
     }
 
+    /// Network requests of a plugin of manifest API `api` (`net::RATE_MAX_V3` a minute from API
+    /// 3 on).
+    pub fn network_for(api: u32) -> Self {
+        if api >= 3 {
+            Self::new(super::net::RATE_MAX_V3, super::net::RATE_WINDOW)
+        } else {
+            Self::network()
+        }
+    }
+
     /// Records an event at `now` if the limit allows it.
     pub fn allow(&mut self, now: Instant) -> bool {
         while self
@@ -86,6 +96,17 @@ impl Failures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_three_may_make_more_requests_a_minute() {
+        let now = Instant::now();
+        for (api, max) in [(1, 10), (2, 10), (3, 120)] {
+            let mut limit = RateLimit::network_for(api);
+            assert!((0..max).all(|_| limit.allow(now)), "api {api}");
+            assert!(!limit.allow(now), "api {api}");
+            assert!(limit.allow(now + Duration::from_secs(60)), "api {api}");
+        }
+    }
 
     #[test]
     fn the_window_slides() {

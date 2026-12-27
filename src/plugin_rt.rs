@@ -34,16 +34,19 @@ use wasmtime::{
 use crate::i18n::{fill, tr};
 use crate::plugin::{CallError, Caller};
 
-/// The computing budget of one call (about a second of plugin code at most).
-pub const FUEL_PER_CALL: u64 = 500_000_000;
+/// The computing budget of one call (a few seconds of plugin code: the time limit below ends a
+/// call first; enough to build an answer of `MAX_OUTPUT`).
+pub const FUEL_PER_CALL: u64 = 2_000_000_000;
 /// How often the clock that ends long calls ticks.
 const TICK: Duration = Duration::from_millis(100);
 /// How long one call may run, in ticks of [`TICK`] (two seconds; below the callers' timeouts).
 pub const CALL_TICKS: u64 = 20;
-/// The most linear memory one call may use.
-pub const MEMORY_LIMIT: usize = 32 << 20;
-/// The largest answer that is read.
-pub const MAX_OUTPUT: usize = 256 << 10;
+/// The most linear memory one call may use (room for an answer of [`MAX_OUTPUT`] and what it is
+/// built from).
+pub const MEMORY_LIMIT: usize = 128 << 20;
+/// The largest answer that is read (that of an API 3 plugin; `api::parse_output` holds a plugin
+/// of API 1 or 2 to its smaller limit).
+pub const MAX_OUTPUT: usize = crate::plugin::api::MAX_OUTPUT_V3;
 /// The largest request that is sent (`api::MAX_INPUT`: the screen and selection caps fit, and
 /// the responses of a fetch exchange).
 pub const MAX_INPUT: usize = crate::plugin::api::MAX_INPUT;
@@ -224,7 +227,7 @@ fn engine() -> wasmtime::Result<Engine> {
         .consume_fuel(true)
         .epoch_interruption(true)
         .max_wasm_stack(WASM_STACK)
-        .memory_reservation(64 << 20)
+        .memory_reservation(MEMORY_LIMIT as u64)
         .memory_guard_size(64 << 10)
         .memory_reservation_for_growth(0)
         .debug_info(false);
@@ -524,10 +527,11 @@ mod tests {
 
     #[test]
     fn memory_cannot_grow_past_the_limit() {
-        // 32 MiB = 512 pages; the module has 4 and asks for 600 more: memory.grow gives -1.
+        // The module has 4 pages and asks for more than the limit: memory.grow gives -1.
+        let pages = MEMORY_LIMIT / 65536;
         let runtime = loaded(module(
             "",
-            "(if (i32.eq (memory.grow (i32.const 600)) (i32.const -1)) (then unreachable)) (i64.const 0)",
+            &format!("(if (i32.eq (memory.grow (i32.const {pages})) (i32.const -1)) (then unreachable)) (i64.const 0)"),
         ));
         assert!(matches!(
             runtime.call("p", Vec::new(), T),
@@ -542,12 +546,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(runtime.call("small", Vec::new(), T).unwrap(), b"");
-        // A module that starts with 64 MiB of memory cannot even be instantiated.
-        let big = wat::parse_str(
-            r#"(module (memory (export "memory") 1024)
+        // A module that starts with more memory than the limit cannot even be instantiated.
+        let big = wat::parse_str(format!(
+            r#"(module (memory (export "memory") {})
                 (func (export "patina_alloc") (param i32) (result i32) (i32.const 8))
                 (func (export "patina_call") (param i32 i32) (result i64) (i64.const 0)))"#,
-        )
+            pages + 1
+        ))
         .unwrap();
         runtime.load("big", big, T).unwrap();
         assert!(matches!(
@@ -564,7 +569,7 @@ mod tests {
             Err(CallError::BadOutput(_))
         ));
         runtime
-            .load("large", module("", "(i64.const 0x0000000000040001)"), T)
+            .load("large", module("", "(i64.const 0x0000000001000001)"), T)
             .unwrap();
         assert!(matches!(
             runtime.call("large", Vec::new(), T),
@@ -592,6 +597,23 @@ mod tests {
             runtime.call("outside", vec![0; 64], T),
             Err(CallError::BadOutput(_))
         ));
+    }
+
+    #[test]
+    fn an_answer_of_the_largest_size_is_read() {
+        let pages = MAX_OUTPUT / 65536 + 1;
+        let wasm = wat::parse_str(format!(
+            r#"(module (memory (export "memory") {pages})
+                (func (export "patina_alloc") (param i32) (result i32) (i32.const 8))
+                (func (export "patina_call") (param i32 i32) (result i64)
+                    (memory.fill (i32.const 0) (i32.const 120) (i32.const {MAX_OUTPUT}))
+                    (i64.const {MAX_OUTPUT})))"#
+        ))
+        .unwrap();
+        let runtime = loaded(wasm);
+        let answer = runtime.call("p", Vec::new(), T).unwrap();
+        assert_eq!(answer.len(), MAX_OUTPUT);
+        assert!(answer.iter().all(|&b| b == b'x'));
     }
 
     /// Rust's wasm32-unknown-unknown target turns these on by default (bulk memory, sign

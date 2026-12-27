@@ -23,6 +23,9 @@ pub const MAX_ROUNDS: usize = 3;
 pub const MAX_FETCHES: usize = 2;
 /// Requests per plugin: at most [`RATE_MAX`] in [`RATE_WINDOW`] (refused ones count too).
 pub const RATE_MAX: usize = 10;
+/// The same for an API 3 plugin, whose timers may poll often: only a guard against a plugin that
+/// asks again and again in a loop (a burst of all of them at once is fine).
+pub const RATE_MAX_V3: usize = 120;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// One whole exchange: the plugin's calls and every request.
 pub const EXCHANGE_BUDGET: Duration = Duration::from_secs(30);

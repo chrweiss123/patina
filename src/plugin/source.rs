@@ -111,7 +111,7 @@ impl HostSource for PluginSource {
                 self.record(Outcome::Failed, None);
                 err.message()
             })?;
-        match api::parse_output(&Call::Hosts, &answer, &self.plugin, &self.label) {
+        match api::parse_output(&Call::Hosts, &answer, &self.plugin, &self.label, self.api) {
             Ok(Output::Hosts { hosts, dropped }) => {
                 self.record(Outcome::Ok, Some(hosts.len()));
                 if dropped > 0 {

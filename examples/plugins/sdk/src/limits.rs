@@ -15,8 +15,10 @@ pub const MAX_SNIPPETS: usize = 50;
 pub const MAX_RULE_SUGGESTIONS: usize = 8;
 /// The longest status hint Patina shows, in characters.
 pub const MAX_STATUS_CHARS: usize = 80;
-/// The largest answer Patina reads, in bytes.
+/// The largest answer Patina reads, in bytes (API 1 and 2).
 pub const MAX_OUTPUT: usize = 256 << 10;
+/// The largest answer Patina reads from an API 3 plugin, in bytes.
+pub const MAX_OUTPUT_V3: usize = 16 << 20;
 /// The largest request Patina writes, in bytes (it leaves out the largest channels first).
 pub const MAX_INPUT: usize = 256 << 10;
 
@@ -27,6 +29,8 @@ pub const MAX_FETCHES: usize = 2;
 pub const MAX_ROUNDS: usize = 3;
 /// The most requests one plugin makes in a minute (refused ones count too).
 pub const MAX_REQUESTS_PER_MINUTE: usize = 10;
+/// The same for an API 3 plugin.
+pub const MAX_REQUESTS_PER_MINUTE_V3: usize = 120;
 /// Path and query of a request, in bytes.
 pub const MAX_URL: usize = 2048;
 /// The body of a POST request, in bytes.

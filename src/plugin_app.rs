@@ -288,6 +288,7 @@ pub(crate) struct Plugin {
 
 impl Plugin {
     fn new(installed: Installed, state: State) -> Self {
+        let api = installed.manifest.api;
         Self {
             fields: Fields::defaults(&installed.manifest),
             installed,
@@ -302,7 +303,7 @@ impl Plugin {
             next_refresh: None,
             rule_busy: false,
             rule_events: RateLimit::new(RULE_EVENTS_MAX, Duration::from_secs(60)),
-            net_limit: Arc::new(Mutex::new(RateLimit::network())),
+            net_limit: Arc::new(Mutex::new(RateLimit::network_for(api))),
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
             rule_suggestions: Vec::new(),
@@ -1377,17 +1378,19 @@ impl App {
         let api = plugin.installed.manifest.api;
         let min = plugin.installed.manifest.timer_min_interval;
         let answer = match result {
-            Ok(bytes) => api::parse_output(&kind.call(), &bytes, name, &title).and_then(|output| {
-                // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
-                // refused whole, as any other).
-                if api >= 3 {
-                    let specs = crate::plugin::timer::parse(&bytes, min)?;
-                    if let Some(plugin) = self.plugins.find_mut(name) {
-                        plugin.timers.apply(specs, Instant::now())?;
+            Ok(bytes) => {
+                api::parse_output(&kind.call(), &bytes, name, &title, api).and_then(|output| {
+                    // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
+                    // refused whole, as any other).
+                    if api >= 3 {
+                        let specs = crate::plugin::timer::parse(&bytes, min)?;
+                        if let Some(plugin) = self.plugins.find_mut(name) {
+                            plugin.timers.apply(specs, Instant::now())?;
+                        }
                     }
-                }
-                Ok(output)
-            }),
+                    Ok(output)
+                })
+            }
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
                 self.plugins.record(name, right, pane, Outcome::Refused);
@@ -3361,7 +3364,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             }
         };
         if manifest.api >= 2 && call.fetch_origin().is_some() {
-            match api::parse_fetch(&answer) {
+            match api::parse_fetch(&answer, manifest.api) {
                 Ok(None) => {}
                 Ok(Some(_)) => {
                     lines.push(format!(
@@ -3376,7 +3379,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 }
             }
         }
-        match api::parse_output(&call, &answer, &manifest.name, &manifest.title) {
+        match api::parse_output(
+            &call,
+            &answer,
+            &manifest.name,
+            &manifest.title,
+            manifest.api,
+        ) {
             Ok(Output::Hosts { hosts, dropped }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
                 hosts.len()
@@ -3431,7 +3440,7 @@ fn check_fetch(
     let Some(origin) = call.fetch_origin().filter(|_| manifest.api >= 2) else {
         return Some(answer);
     };
-    let fetch = match api::parse_fetch(&answer) {
+    let fetch = match api::parse_fetch(&answer, manifest.api) {
         Ok(Some(fetch)) => fetch,
         Ok(None) => return Some(answer),
         Err(error) => {

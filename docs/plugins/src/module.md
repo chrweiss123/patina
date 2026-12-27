@@ -25,8 +25,8 @@ One call goes like this:
 4. It throws the instance away.
 
 Since every call gets a fresh instance, memory never has to be freed: a simple bump allocator is
-enough. The [limits](limits.md) per call: 32 MiB of memory, a fuel budget of 500 million, 2
-seconds, a request and an answer of at most 256 KiB each.
+enough. The [limits](limits.md) per call: 128 MiB of memory, a fuel budget of 2 billion, 2
+seconds, a request of at most 256 KiB and an answer of at most 256 KiB (16 MiB from API 3 on).
 
 ## A minimal module in WebAssembly text
 
