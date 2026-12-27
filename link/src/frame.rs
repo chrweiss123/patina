@@ -16,8 +16,10 @@ use crate::wire::{Reader, Writer};
 
 /// Length of the frame header.
 pub const HEADER_LEN: usize = 6;
-/// Largest frame accepted (header and body). The first handshake message carries an identity
-/// with an SLH-DSA signature (about 38 KiB) and two hybrid KEM values.
+/// Largest frame accepted (header and body). The largest messages are the first two of the
+/// handshake (106 785 and 106 952 bytes): an identity with an SLH-DSA signature and a hybrid
+/// KEM key (about 59 KiB) and two hybrid KEM values of about 23 KiB each (FrodoKEM-1344 makes up
+/// most of them). The test `every_message_fits_the_frame_limits` keeps this in step.
 pub const MAX_FRAME_LEN: usize = 128 * 1024;
 /// Largest plaintext of one transport frame; callers split larger data.
 pub const MAX_PAYLOAD_LEN: usize = 64 * 1024;

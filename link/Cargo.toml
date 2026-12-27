@@ -21,6 +21,9 @@ libcrux-sha2 = "0.0.11"
 libcrux-sha3 = "0.0.13"
 # SLH-DSA (FIPS 205) has no verified implementation yet; RustCrypto's is the reviewed one.
 slh-dsa = "0.2.0"
+# FrodoKEM-1344-SHAKE (ISO/IEC 18033-2:2006/Amd 2:2026, the salted variant): no verified
+# implementation exists; RustCrypto's is checked against all official KATs of the FrodoKEM team.
+frodo-kem = { version = "0.2.0", default-features = false, features = ["frodo1344shake"] }
 # ristretto255 for CPace (pairing); already in the tree of Patina.
 curve25519-dalek = { version = "4.1.4", default-features = false, features = ["alloc", "zeroize"] }
 getrandom = "0.2.17"
@@ -29,6 +32,9 @@ subtle = "2.6.1"
 
 [dev-dependencies]
 serde_json = "1.0.157"
+# AES-256 for the NIST CTR-DRBG that turns the seeds of the official FrodoKEM KAT files into
+# the key generation and encapsulation randomness (tests only).
+aes = "0.9.4"
 
 [lints]
 workspace = true

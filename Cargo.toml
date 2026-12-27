@@ -147,6 +147,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.libcrux-sha2]
 opt-level = 3
+[profile.dev.package.frodo-kem]
+opt-level = 3
+[profile.dev.package.patina-link]
+opt-level = 3
 
 [profile.release]
 # Smaller binary; only built in CI

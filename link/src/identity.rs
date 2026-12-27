@@ -470,6 +470,7 @@ fn sign_kem(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::kem::{FRODO_EK_LEN, X25519_LEN};
     use std::sync::OnceLock;
 
     /// Two identities shared by the tests of the crate (generating one costs a root signature).
@@ -508,10 +509,12 @@ pub(crate) mod tests {
     #[test]
     fn tampered_certificates_fail() {
         let mut bytes = alice().public().to_bytes();
-        // A byte of the device key, then a byte of the KEM key.
+        // A byte of the device key, then a byte of the KEM key's X25519 and FrodoKEM parts:
+        // the device key's signature covers every component.
         for i in [
             1 + ROOT_PUBLIC_LEN + 12 + 5,
             PUBLIC_IDENTITY_LEN - HYBRID_SIG_LEN - 10,
+            PUBLIC_IDENTITY_LEN - HYBRID_SIG_LEN - X25519_LEN - FRODO_EK_LEN / 2,
         ] {
             bytes[i] ^= 1;
             if let Ok(id) = PublicIdentity::from_bytes(&bytes) {
@@ -519,6 +522,11 @@ pub(crate) mod tests {
             }
             bytes[i] ^= 1;
         }
+        // An identity whose KEM key lacks the FrodoKEM part does not even parse.
+        let kem_end = PUBLIC_IDENTITY_LEN - HYBRID_SIG_LEN - X25519_LEN;
+        let mut cut = bytes.clone();
+        cut.drain(kem_end - FRODO_EK_LEN..kem_end);
+        assert!(PublicIdentity::from_bytes(&cut).is_err());
         // Mixing the chain of two devices fails.
         let mut mixed = alice().public().clone();
         mixed.kem = bob().public().kem.clone();

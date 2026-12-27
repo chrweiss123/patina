@@ -398,3 +398,115 @@ fn wrong_pairing_code_fails_without_leaking() {
     let rid = bob().public();
     assert!(!p2.windows(64).any(|w| w == rid.root.as_bytes()));
 }
+
+/// The size of every handshake, key update and pairing message with the three-component KEM
+/// (FrodoKEM-1344 adds about 21 KiB to each KEM key and ciphertext): each one fits a link frame
+/// and, wrapped for the relay, a relay frame, on the byte stream and the WebSocket alike.
+#[test]
+fn every_message_fits_the_frame_limits() {
+    use patina_link::frame::MAX_FRAME_LEN;
+    use patina_link::identity::PUBLIC_IDENTITY_LEN;
+    use patina_link::kem::{KEM_CIPHERTEXT_LEN, KEM_PUBLIC_LEN};
+    use patina_link::relay::{RelayAddress, RelayFrame, StreamDecoder, MAX_RELAY_FRAME_LEN};
+    let now = Instant::now();
+    let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
+    let (resp, m2) = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap();
+    let done = init.read_response(&m2, now).unwrap();
+    let m3 = done.finish.clone();
+    let mut a = done.session;
+    let mut b = resp.finish(&m3, now).unwrap();
+    let rekey = a.start_rekey(now).unwrap();
+    let Incoming::Reply(reply) = b.decrypt(&rekey, now).unwrap() else {
+        panic!("no rekey reply");
+    };
+    let invite = PairingInvite::new_short().unwrap();
+    let code = invite.short_code().unwrap();
+    let (pinit, p1) = PairingInitiator::start(PairingInvite::parse(&code).unwrap()).unwrap();
+    let (wait, p2) = PairingResponder::new(invite).accept(bob(), &p1).unwrap();
+    let pdone = pinit.read_response(alice(), &p2).unwrap();
+    wait.finish(bob(), &pdone.finish).unwrap();
+
+    // Message 1: header, one suite, index, e, skem, encrypted identity and timestamp.
+    assert_eq!(
+        m1.len(),
+        6 + 1 + 2 + 4 + KEM_PUBLIC_LEN + KEM_CIPHERTEXT_LEN + PUBLIC_IDENTITY_LEN + 16 + 8 + 16
+    );
+    // Message 2: header, suite, index, ekem, encrypted skem, encrypted identity.
+    assert_eq!(
+        m2.len(),
+        6 + 2 + 4 + KEM_CIPHERTEXT_LEN + KEM_CIPHERTEXT_LEN + 16 + PUBLIC_IDENTITY_LEN + 16
+    );
+    assert_eq!((KEM_PUBLIC_LEN, KEM_CIPHERTEXT_LEN), (23_120, 23_296));
+    assert_eq!(PUBLIC_IDENTITY_LEN, 60_316);
+    let sizes = [
+        ("handshake 1", m1.len()),
+        ("handshake 2", m2.len()),
+        ("handshake 3", m3.len()),
+        ("rekey request", rekey.len()),
+        ("rekey reply", reply.len()),
+        ("pairing 1", p1.len()),
+        ("pairing 2", p2.len()),
+        ("pairing 3", pdone.finish.len()),
+    ];
+    let from = RelayAddress::random().unwrap();
+    let to = RelayAddress::random().unwrap();
+    for (name, len) in sizes {
+        println!("{name}: {len} bytes");
+        assert!(len <= MAX_FRAME_LEN, "{name}: {len}");
+    }
+    for frame in [&m1, &m2, &m3, &rekey, &reply, &p1, &p2, &pdone.finish] {
+        let send = RelayFrame::Send {
+            from,
+            to,
+            payload: frame.clone(),
+        };
+        let bytes = send.encode();
+        assert!(bytes.len() <= MAX_RELAY_FRAME_LEN);
+        assert_eq!(RelayFrame::decode(&bytes).unwrap(), send);
+        let mut d = StreamDecoder::new();
+        d.push(&send.encode_stream());
+        assert_eq!(d.next_frame().unwrap(), Some(send));
+    }
+    // The largest message leaves room below the limit, but not so much that the limit could
+    // shrink by half.
+    let largest = sizes.iter().map(|s| s.1).max().unwrap();
+    assert!(largest > MAX_FRAME_LEN / 2);
+}
+
+/// A handshake or pairing message whose KEM key or ciphertext lacks the FrodoKEM component
+/// (as a two-component build would send it) or any other part is refused, as is one where the
+/// component is replaced.
+#[test]
+fn a_missing_kem_component_is_refused() {
+    use patina_link::kem::{FRODO_EK_LEN, KEM_PUBLIC_LEN, MLKEM_CT_LEN, MLKEM_EK_LEN};
+    let lookup = |_: &_| Some(known(alice(), 0));
+    // Message 1: e starts after header (6), suite count (1), one suite (2) and the index (4).
+    let e = 6 + 1 + 2 + 4;
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
+    let mut cut = m1.clone();
+    cut.drain(e + MLKEM_EK_LEN..e + MLKEM_EK_LEN + FRODO_EK_LEN);
+    assert!(matches!(
+        Responder::accept(bob(), &cut, lookup).unwrap_err(),
+        Error::Malformed(_)
+    ));
+    let mut cut = m1.clone();
+    cut.drain(e + KEM_PUBLIC_LEN + MLKEM_CT_LEN..e + KEM_PUBLIC_LEN + MLKEM_CT_LEN + 64);
+    assert!(Responder::accept(bob(), &cut, lookup).is_err());
+    let mut zeroed = m1.clone();
+    zeroed[e + MLKEM_EK_LEN..e + MLKEM_EK_LEN + FRODO_EK_LEN].fill(0);
+    assert!(Responder::accept(bob(), &zeroed, lookup).is_err());
+    assert!(Responder::accept(bob(), &m1[..m1.len() - 1], lookup).is_err());
+    // Message 2: the response ciphertext starts after header (6), suite (2) and index (4).
+    let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 11).unwrap();
+    let (_resp, m2) = Responder::accept(bob(), &m1, lookup).unwrap();
+    let mut cut = m2.clone();
+    cut.drain(6 + 2 + 4 + MLKEM_CT_LEN..6 + 2 + 4 + MLKEM_CT_LEN + 100);
+    assert!(init.read_response(&cut, Instant::now()).is_err());
+    // Pairing message 1: the ephemeral KEM key without its FrodoKEM part.
+    let invite = PairingInvite::new_short().unwrap();
+    let code = invite.short_code().unwrap();
+    let (_pinit, p1) = PairingInitiator::start(PairingInvite::parse(&code).unwrap()).unwrap();
+    let mut cut = p1.clone();
+    cut.truncate(cut.len() - FRODO_EK_LEN);
+    assert!(PairingResponder::new(invite).accept(bob(), &cut).is_err());
+}

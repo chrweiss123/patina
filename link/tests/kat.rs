@@ -1,7 +1,8 @@
 //! Known-answer tests with official test vectors for every algorithm of the protocol.
 //!
 //! The vectors are small subsets of the official files, see `kat/README.md` for the sources:
-//! NIST ACVP (ML-KEM-1024, ML-DSA-87, SLH-DSA-SHA2-256s), RFC 7748 (X25519), RFC 8032
+//! NIST ACVP (ML-KEM-1024, ML-DSA-87, SLH-DSA-SHA2-256s), the KAT files of the FrodoKEM team
+//! (FrodoKEM-1344-SHAKE), RFC 7748 (X25519), RFC 8032
 //! (Ed25519), RFC 8439 (ChaCha20-Poly1305), Wycheproof (HKDF-SHA-512), the FIPS 180-4 / 202
 //! examples (SHA-512, SHA3-256, SHAKE256). CPace is checked against its draft's vectors in
 //! the crate's unit tests (`cpace.rs`). Large expected outputs (keys, signatures) are stored as
@@ -100,6 +101,7 @@ fn mlkem1024_acvp() {
         );
         // Our hybrid key parser applies the same check.
         let mut hybrid = hex(s(c, "ek"));
+        hybrid.extend_from_slice(&[0u8; patina_link::kem::FRODO_EK_LEN]);
         hybrid.extend_from_slice(&[9u8; 32]);
         assert_eq!(
             patina_link::kem::KemPublicKey::from_bytes(&hybrid).is_ok(),
@@ -382,49 +384,191 @@ fn hashes_fips_examples() {
     assert_eq!(s(ed, "message"), s(h, "sha512_abc"));
 }
 
-/// The hybrid KEM combiner recomputed from its components exactly as
-/// draft-irtf-cfrg-hybrid-kems-12 section 5.3 writes it (UG framework), with the
-/// instantiation of `kem.rs`; and a pinned regression value of the whole KEM.
+/// The NIST AES-256 CTR-DRBG of the NIST PQC KAT generator (`rng.c`, without personalisation
+/// string): it turns the 48-byte seed of a KAT record into the randomness of key generation
+/// (first call) and encapsulation (second call).
+struct NistDrbg {
+    key: [u8; 32],
+    v: [u8; 16],
+}
+
+impl NistDrbg {
+    fn new(seed: &[u8]) -> Self {
+        let mut d = Self {
+            key: [0; 32],
+            v: [0; 16],
+        };
+        d.update(Some(seed));
+        d
+    }
+
+    fn block(&mut self) -> [u8; 16] {
+        use aes::cipher::{BlockCipherEncrypt, KeyInit};
+        for b in self.v.iter_mut().rev() {
+            *b = b.wrapping_add(1);
+            if *b != 0 {
+                break;
+            }
+        }
+        let cipher = aes::Aes256::new(&self.key.into());
+        let mut block = aes::Block::from(self.v);
+        cipher.encrypt_block(&mut block);
+        block.into()
+    }
+
+    fn update(&mut self, data: Option<&[u8]>) {
+        let mut temp = [0u8; 48];
+        for chunk in temp.chunks_mut(16) {
+            chunk.copy_from_slice(&self.block());
+        }
+        if let Some(data) = data {
+            for (t, d) in temp.iter_mut().zip(data) {
+                *t ^= d;
+            }
+        }
+        self.key.copy_from_slice(&temp[..32]);
+        self.v.copy_from_slice(&temp[32..]);
+    }
+
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(n + 16);
+        while out.len() < n {
+            out.extend_from_slice(&self.block());
+        }
+        out.truncate(n);
+        self.update(None);
+        out
+    }
+}
+
+/// FrodoKEM-1344-SHAKE (salted, ISO/IEC 18033-2 Amd 2) against the official KAT file of the
+/// FrodoKEM team: key generation, encapsulation and decapsulation through the crate, the
+/// official secret key and implicit rejection, and the same values through the hybrid key
+/// parser and encapsulation of `kem.rs`.
 #[test]
-fn hybrid_kem_matches_the_ug_framework() {
+fn frodokem1344shake_official_kat() {
+    use frodo_kem::dynamic::{Algorithm, Ciphertext, DecryptionKey, EncryptionKey};
+    use frodo_kem::{Decapsulate, Decapsulator, FrodoKem1344Shake, KeyExport, KeyInit};
+    use patina_link::kem::{
+        KemCiphertext, KemPublicKey, KemSecretKey, FRODO_CT_LEN, FRODO_EK_LEN,
+        KEM_ENCAPS_RANDOMNESS_LEN, MLKEM_CT_LEN, MLKEM_EK_LEN,
+    };
+    type Dk = frodo_kem::DecapsulationKey<FrodoKem1344Shake>;
+    let alg = Algorithm::FrodoKem1344Shake;
+    let other = KemSecretKey::from_seed(&[0x24u8; 32]).public_key();
+    let f = load("frodokem1344shake.json");
+    for c in cases(&f, "frodokem1344shake") {
+        let id = &c["count"];
+        let mut drbg = NistDrbg::new(&hex(s(c, "seed")));
+        let keygen = drbg.bytes(112);
+        let encaps = drbg.bytes(32 + 64);
+        let dk = Dk::new(&frodo_kem::Key::<Dk>::try_from(keygen.as_slice()).unwrap());
+        let ek = dk.encapsulation_key().to_bytes();
+        assert_eq!(sha256_hex(&ek), s(c, "pk_sha256"), "pk count {id}");
+        let (ct, ss) = EncryptionKey::from_bytes(alg, &ek)
+            .unwrap()
+            .encapsulate(&encaps[..32], &encaps[32..])
+            .unwrap();
+        assert_eq!(sha256_hex(ct.value()), s(c, "ct_sha256"), "ct count {id}");
+        assert_eq!(ss.value(), hex(s(c, "ss")).as_slice(), "ss count {id}");
+        let ct_typed = frodo_kem::Ciphertext::<FrodoKem1344Shake>::try_from(ct.value()).unwrap();
+        assert_eq!(
+            dk.decapsulate(&ct_typed).as_slice(),
+            ss.value(),
+            "decaps count {id}"
+        );
+
+        if let Some(sk) = c["sk"].as_str() {
+            // The official secret key `s || pk || S^T || pkh`: its parts and its decapsulation.
+            let sk = hex(sk);
+            assert_eq!(sha256_hex(&sk), s(c, "sk_sha256"));
+            assert_eq!(&sk[..32], &keygen[..32]);
+            assert_eq!(&sk[32..32 + FRODO_EK_LEN], ek.as_slice());
+            let sk = DecryptionKey::from_bytes(alg, &sk).unwrap();
+            assert_eq!(sk.decapsulate(&ct).unwrap().value(), ss.value());
+            // Implicit rejection: a changed ciphertext gives SHAKE256(ct' || s).
+            for at in [0, FRODO_CT_LEN - 65, FRODO_CT_LEN - 1] {
+                let mut bad = ct.value().to_vec();
+                bad[at] ^= 1;
+                let expected = libcrux_sha3::shake256::<32>(&[&bad[..], &keygen[..32]].concat());
+                let bad = Ciphertext::from_bytes(alg, &bad).unwrap();
+                assert_eq!(sk.decapsulate(&bad).unwrap().value(), expected, "byte {at}");
+            }
+        }
+
+        // Through the hybrid encoding: the official key is accepted in the FrodoKEM slot, the
+        // hybrid encapsulation with the official randomness gives the official ciphertext
+        // there, and a hybrid key or ciphertext without the whole FrodoKEM part is refused.
+        let mut hybrid = other.as_bytes().to_vec();
+        hybrid[MLKEM_EK_LEN..MLKEM_EK_LEN + FRODO_EK_LEN].copy_from_slice(&ek);
+        let hybrid_ek = KemPublicKey::from_bytes(&hybrid).unwrap();
+        let mut r = [0x5au8; KEM_ENCAPS_RANDOMNESS_LEN];
+        r[32..128].copy_from_slice(&encaps);
+        let (hybrid_ct, _) = hybrid_ek.encapsulate_derand(&r).unwrap();
+        let ct_f = &hybrid_ct.as_bytes()[MLKEM_CT_LEN..MLKEM_CT_LEN + FRODO_CT_LEN];
+        assert_eq!(sha256_hex(ct_f), s(c, "ct_sha256"), "hybrid ct count {id}");
+        let mut cut = hybrid.clone();
+        cut.drain(MLKEM_EK_LEN..MLKEM_EK_LEN + FRODO_EK_LEN);
+        assert!(KemPublicKey::from_bytes(&cut).is_err());
+        assert!(KemPublicKey::from_bytes(&hybrid[..hybrid.len() - 1]).is_err());
+        let ct_bytes = hybrid_ct.as_bytes();
+        assert!(KemCiphertext::from_bytes(&ct_bytes[..ct_bytes.len() - 1]).is_err());
+    }
+}
+
+/// The hybrid KEM combiner recomputed from its components: the n-component combiner of
+/// Giacon–Heuer–Poettering (PKC 2018) with SHA3-256, over every shared secret, ciphertext and
+/// public key, with the instantiation of `kem.rs`; and a pinned regression value of the whole
+/// KEM.
+#[test]
+fn hybrid_kem_matches_the_three_component_combiner() {
+    use frodo_kem::{Decapsulate, Decapsulator, FrodoKem1344Shake, KeyExport, KeyInit};
     use libcrux_ml_kem::mlkem1024 as k;
-    use patina_link::kem::{KemSecretKey, KEM_SEED_LEN};
+    use patina_link::kem::{KemSecretKey, KEM_ENCAPS_RANDOMNESS_LEN, KEM_SEED_LEN};
+    type Dk = frodo_kem::DecapsulationKey<FrodoKem1344Shake>;
     let seed = [0x42u8; KEM_SEED_LEN];
-    let randomness = [0x17u8; 64];
+    let randomness = [0x17u8; KEM_ENCAPS_RANDOMNESS_LEN];
     let sk = KemSecretKey::from_seed(&seed);
     let ek = sk.public_key();
     let (ct, ss) = ek.encapsulate_derand(&randomness).unwrap();
-
-    // expandDecapsKeyG with PRG = SHAKE256(seed, 96).
-    let full = libcrux_sha3::shake256::<96>(&seed);
-    let kp = k::generate_key_pair(full[..64].try_into().unwrap());
-    let dk_t: [u8; 32] = full[64..].try_into().unwrap();
-    let ek_t = patina_link::kem::x25519(&dk_t, &{
-        let mut b = [0u8; 32];
-        b[0] = 9;
-        b
-    })
-    .unwrap();
-    assert_eq!(&ek.as_bytes()[..1568], kp.pk());
-    assert_eq!(&ek.as_bytes()[1568..], &ek_t);
-    // prepareEncapsG.
-    let (ct_pq, ss_pq) = k::encapsulate(kp.public_key(), randomness[..32].try_into().unwrap());
-    let sk_e: [u8; 32] = randomness[32..].try_into().unwrap();
     let mut nine = [0u8; 32];
     nine[0] = 9;
-    let ct_t = patina_link::kem::x25519(&sk_e, &nine).unwrap();
-    let ss_t = patina_link::kem::x25519(&sk_e, &ek_t).unwrap();
-    assert_eq!(&ct.as_bytes()[..1568], ct_pq.as_slice());
-    assert_eq!(&ct.as_bytes()[1568..], &ct_t);
-    // UniversalCombiner = SHA3-256(ss_PQ || ss_T || ct_PQ || ct_T || ek_PQ || ek_T || Label).
+
+    // expandDecapsKey with PRG = SHAKE256(seed, 208): ML-KEM (64), FrodoKEM (112), X25519 (32).
+    let full = libcrux_sha3::shake256::<208>(&seed);
+    let kp = k::generate_key_pair(full[..64].try_into().unwrap());
+    let dk_f = Dk::new(&frodo_kem::Key::<Dk>::try_from(&full[64..176]).unwrap());
+    let ek_f = dk_f.encapsulation_key().to_bytes();
+    let dk_x: [u8; 32] = full[176..].try_into().unwrap();
+    let ek_x = patina_link::kem::x25519(&dk_x, &nine).unwrap();
+    let ek_all = [kp.pk().as_slice(), ek_f.as_slice(), &ek_x].concat();
+    assert_eq!(ek.as_bytes().as_slice(), ek_all.as_slice());
+
+    // Encapsulation of each component with its part of the randomness.
+    let (ct_m, ss_m) = k::encapsulate(kp.public_key(), randomness[..32].try_into().unwrap());
+    let (ct_f, ss_f) = frodo_kem::dynamic::EncryptionKey::from_bytes(
+        frodo_kem::dynamic::Algorithm::FrodoKem1344Shake,
+        &ek_f,
+    )
+    .unwrap()
+    .encapsulate(&randomness[32..64], &randomness[64..128])
+    .unwrap();
+    let sk_e: [u8; 32] = randomness[128..].try_into().unwrap();
+    let ct_x = patina_link::kem::x25519(&sk_e, &nine).unwrap();
+    let ss_x = patina_link::kem::x25519(&sk_e, &ek_x).unwrap();
+    let ct_all = [ct_m.as_slice(), ct_f.value(), &ct_x].concat();
+    assert_eq!(ct.as_bytes().as_slice(), ct_all.as_slice());
+    let ct_f_typed = frodo_kem::Ciphertext::<FrodoKem1344Shake>::try_from(ct_f.value()).unwrap();
+    assert_eq!(dk_f.decapsulate(&ct_f_typed).as_slice(), ss_f.value());
+
+    // ss = SHA3-256(ss_M || ss_F || ss_X || ct_M || ct_F || ct_X || ek_M || ek_F || ek_X || Label).
     let mut input = Vec::new();
-    input.extend_from_slice(&ss_pq);
-    input.extend_from_slice(&ss_t);
-    input.extend_from_slice(ct_pq.as_slice());
-    input.extend_from_slice(&ct_t);
-    input.extend_from_slice(kp.pk());
-    input.extend_from_slice(&ek_t);
-    input.extend_from_slice(b"PatinaLink-MLKEM1024-X25519-UG");
+    input.extend_from_slice(&ss_m);
+    input.extend_from_slice(ss_f.value());
+    input.extend_from_slice(&ss_x);
+    input.extend_from_slice(&ct_all);
+    input.extend_from_slice(&ek_all);
+    input.extend_from_slice(b"PatinaLink-MLKEM1024-FrodoKEM1344-X25519");
     assert_eq!(*ss, libcrux_sha3::sha256(&input));
     assert_eq!(*sk.decapsulate(&ct).unwrap(), *ss);
     // Pinned value: any change of the KEM's output is a protocol change.
@@ -432,4 +576,4 @@ fn hybrid_kem_matches_the_ug_framework() {
 }
 
 const HYBRID_KEM_REGRESSION: &str =
-    "b36d5572211a42adb02902317d32fc60708be3657910a200d3400bb0ccaac08b";
+    "f110a50bd6c9b141bf632709a8fe1ae565463c8dd0095833a37390a7f22d41dd";

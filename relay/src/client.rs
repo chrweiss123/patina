@@ -10,7 +10,8 @@
 use crate::identity;
 use crate::tls;
 use patina_link::relay::{
-    self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, RELAY_PROTOCOL_VERSION,
+    self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, MAX_RELAY_FRAME_LEN,
+    RELAY_PROTOCOL_VERSION,
 };
 use patina_link::{AccessKey, AddressKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -284,8 +285,10 @@ impl Client {
                     "wss"
                 };
                 let url = format!("{scheme}://{}:{}{path}", options.host, options.port);
+                // The relay sends nothing but relay frames: refuse anything larger up front.
                 let mut config = WebSocketConfig::default();
-                config.max_message_size = Some(16 << 20);
+                config.max_message_size = Some(MAX_RELAY_FRAME_LEN);
+                config.max_frame_size = Some(MAX_RELAY_FRAME_LEN);
                 let (ws, _) = tungstenite::client::client_with_config(url, stream, Some(config))
                     .map_err(|e| Error::Io(io::Error::other(e.to_string())))?;
                 Frames::Ws(Box::new(ws))

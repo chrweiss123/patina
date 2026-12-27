@@ -52,7 +52,8 @@ use crate::suite::{negotiate, Suite, PROTOCOL_VERSION, SUPPORTED_SUITES};
 use crate::symmetric::Symmetric;
 use crate::wire::{Reader, Writer};
 
-const PROTOCOL_NAME: &[u8] = b"PatinaLink1_pqIKpsk2confirm_X25519MLKEM1024UG_ChaChaPoly_SHA512";
+const PROTOCOL_NAME: &[u8] =
+    b"PatinaLink1_pqIKpsk2confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512";
 const MAX_OFFERED_SUITES: usize = 16;
 const CONFIRM: &[u8] = b"patina-link confirm";
 
