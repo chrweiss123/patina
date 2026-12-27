@@ -3,8 +3,9 @@
 //! Errors never carry secret material, and none of them says *which* check failed inside an
 //! authenticated decryption (a wrong key, a tampered byte and a replayed frame of an old key all
 //! look alike), so an attacker learns nothing from them. [`Error::is_silent`] tells the caller
-//! when it must not answer at all: a device that does not know the sender stays mute, so an
-//! unpaired device cannot even tell whether anybody is listening.
+//! when it must not answer at all: every error of a received message is silent (a device that
+//! does not know the sender stays mute, so an unpaired device cannot even tell whether anybody
+//! is listening); only [`Error::Expired`], our own keys being used up, is not.
 
 use std::fmt;
 
@@ -39,11 +40,14 @@ pub enum Error {
 }
 
 impl Error {
-    /// Whether the receiver must drop the message without any answer: an unknown sender, a
-    /// message that does not decrypt, or a replay. Answering would let a stranger probe whether
-    /// a device is present (the order: unknown devices get no answer).
+    /// Whether the receiver must drop the message without any answer. True for every error a
+    /// received message can cause – in particular for everything `Responder::accept` returns:
+    /// an unknown sender, a message that does not decrypt, a replay, but also a malformed or
+    /// oversized message and a downgrade. Answering any of them would let a stranger probe
+    /// whether a device is present. Only [`Error::Expired`] (our own keys are used up: rekey
+    /// or reconnect) is not about a received message.
     pub fn is_silent(&self) -> bool {
-        matches!(self, Error::UnknownPeer | Error::Decrypt | Error::Replay)
+        !matches!(self, Error::Expired)
     }
 }
 

@@ -403,8 +403,9 @@ checked before allocation, trailing bytes refused, an unknown tag in the range i
 
 - Anything that fails before a peer is authenticated – an unknown or blocked device, a message
   that does not decrypt, a replay, a malformed or oversized frame, a downgrade – is dropped
-  **without any answer** and never causes a dialog. Repeated failures from one address are
-  slowed down by the receiving device and by the relay.
+  **without any answer** and never causes a dialog (`Error::is_silent` is true for every error a
+  received message can cause; only `Expired`, the own keys being used up, is not). Repeated
+  failures from one address are slowed down by the receiving device and by the relay.
 - Errors carry no secret and do not say which check inside an authenticated decryption failed.
 - Inside a session, a frame that does not authenticate is dropped; the session continues.
 

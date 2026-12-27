@@ -139,6 +139,36 @@ fn unknown_initiator_gets_no_answer() {
     assert!(err.is_silent());
 }
 
+/// Nothing a stranger sends to `Responder::accept` is ever answered: every error it can return
+/// is silent, a malformed, oversized or downgraded message 1 included.
+#[test]
+fn every_error_of_message_1_is_silent() {
+    let (_init, m1) =
+        Initiator::start_offering(alice(), bob().public(), &psk(), 10, &[0x7777]).unwrap();
+    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap_err();
+    assert_eq!(err, Error::Downgrade);
+    assert!(err.is_silent());
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
+    let err = Responder::accept(bob(), &m1[..20], |_| Some(known(alice(), 0))).unwrap_err();
+    assert!(matches!(err, Error::Malformed(_)) && err.is_silent());
+    for e in [
+        Error::Malformed("x"),
+        Error::TooLarge,
+        Error::UnsupportedVersion(9),
+        Error::Downgrade,
+        Error::Decrypt,
+        Error::BadSignature,
+        Error::UnknownPeer,
+        Error::Replay,
+        Error::State,
+        Error::Rng,
+        Error::Crypto("x"),
+    ] {
+        assert!(e.is_silent(), "{e:?}");
+    }
+    assert!(!Error::Expired.is_silent());
+}
+
 #[test]
 fn wrong_pair_secret_fails() {
     let now = Instant::now();
