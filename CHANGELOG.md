@@ -69,6 +69,7 @@ nothing is fetched from the network.
 - Inserted passwords go straight to the pane's terminal: never to other broadcast panes, histories, the evidence log, case files, the clipboard, the session or logs. Entries with control characters are refused, and remote prompts get only passwords of the pane's own connection host.
 - mosh, telnet and serial connections are never written to the host history, which older versions would discard as corrupt.
 - VPN keys are kept only in the system keyring, never in `vpn.toml`, logs or exports. Commands in a `.conf` file (PostUp …) are never run. New fuzz target `wireguard_conf`.
+- The D-Bus library `zbus` is updated to 6.9.0 (RUSTSEC-2026-0724): one message with an unknown header field could cut Patina off from the keyring connection until restart.
 
 ## [2.0.0-alpha.2] - 2026-12-27
 
