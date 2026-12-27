@@ -15,6 +15,7 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
+mod de_cockpit;
 mod de_comfort;
 mod de_compat;
 mod de_config;
@@ -77,7 +78,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 66] = [
+const TABLES: [&[(&str, &str)]; 67] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -102,6 +103,7 @@ const TABLES: [&[(&str, &str)]; 66] = [
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
     de_runbooks::ENTRIES,
+    de_cockpit::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
     de_case::ENTRIES,
@@ -614,6 +616,8 @@ pub(crate) mod tests {
             include_str!("workspaces_app.rs"),
             include_str!("settings_workspaces.rs"),
             include_str!("git_app.rs"),
+            include_str!("cockpit.rs"),
+            include_str!("cockpit_app.rs"),
         ] {
             assert_translated(source);
         }
