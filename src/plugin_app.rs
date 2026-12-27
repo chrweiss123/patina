@@ -3207,7 +3207,17 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             .iter()
             .map(plugin::net::HostEntry::id)
             .collect();
-        lines.push(format!("network: {}", hosts.join(", ")));
+        let mut network = hosts.join(", ");
+        if manifest.api >= 3 {
+            let transfer = &manifest.transfer;
+            network.push_str(&format!(
+                " (answers up to {} MiB, timeout {} s, connect {} s, gzip)",
+                transfer.max_body >> 20,
+                transfer.total.as_secs(),
+                transfer.connect.as_secs()
+            ));
+        }
+        lines.push(format!("network: {network}"));
     }
     if let Some(spec) = &manifest.secret {
         let hosts: Vec<String> = spec.hosts.iter().map(HostEntry::id).collect();
@@ -3408,6 +3418,13 @@ fn check_fetch(
         .collect();
     for raw in &fetch.requests {
         match plugin::net::plan(&manifest.network, raw, &rules) {
+            Ok(_) if manifest.api >= 3 && manifest.transfer.with_request(raw).is_none() => {
+                lines.push(format!(
+                    "error: {label}: the request {} is refused (timeout and connect_timeout are 1 to 300 seconds)",
+                    raw.id
+                ));
+                fine = false;
+            }
             Ok(plan) => servers.push(plan.host.id()),
             Err(_) => {
                 lines.push(format!(
@@ -4578,6 +4595,17 @@ mod tests {
         let (ok, lines) = check_report(&fixtures::unsigned(NET, &wasm), &runtime);
         assert!(ok, "{lines:?}");
         assert!(lines.iter().any(|line| line == "refresh: 1 action(s)"));
+        // API 3: the limits of [network], and a timeout out of range is an error.
+        let v3 = NET.replace("api = 2", "api = 3");
+        let wasm = fixtures::answer_wasm(
+            r#"{"fetch":[{"id":"x","url":"https://alarms.example.com/","timeout":301}]}"#,
+        );
+        let (ok, lines) = check_report(&fixtures::unsigned(&v3, &wasm), &runtime);
+        assert!(!ok);
+        assert!(lines.iter().any(|line| line
+            == "network: alarms.example.com, other.example (answers up to 16 MiB, timeout 60 s, connect 10 s, gzip)"));
+        assert!(lines.iter().any(|line| line
+            == "error: status: the request x is refused (timeout and connect_timeout are 1 to 300 seconds)"));
     }
 
     /// A plugin of API 2 that publishes the channel `alarms`, and one that reads it.

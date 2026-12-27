@@ -829,8 +829,10 @@ mod tests {
             assert_eq!(base.with_request(&request), None, "{timeout:?} {connect:?}");
         }
         assert_eq!(Transfer::default(), Transfer::V2);
-        assert_eq!(Transfer::V2.max_body, MAX_BODY);
-        assert!(!Transfer::V2.gzip);
+        assert_eq!(
+            (Transfer::V2.max_body, Transfer::V2.gzip),
+            (MAX_BODY, false)
+        );
         assert_eq!(exchange_budget(2), EXCHANGE_BUDGET);
         assert_eq!(exchange_budget(3), EXCHANGE_BUDGET_V3);
     }

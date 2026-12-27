@@ -15,6 +15,7 @@
 - [API reference (Rust SDK)](api-reference.md)
 - [Data channels](channels.md)
 - [Network](network.md)
+- [Network in API 3](network-v3.md)
 - [Secrets](secrets.md)
 - [Rules](rules.md)
 - [Settings fields](settings.md)

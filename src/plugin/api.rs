@@ -1077,6 +1077,12 @@ mod tests {
         assert_eq!(sdk::MAX_REQUEST_BODY, net::MAX_REQUEST_BODY);
         assert_eq!(sdk::MAX_HEADERS, net::MAX_HEADERS);
         assert_eq!(sdk::MAX_BODY, net::MAX_BODY);
+        assert_eq!(sdk::MAX_BODY_V3, (net::DEFAULT_RESPONSE_MIB as usize) << 20);
+        assert_eq!(sdk::MAX_RESPONSE_MIB, *net::RESPONSE_MIB.end());
+        assert_eq!(
+            u64::from(sdk::MIN_TIMEOUT_SECS)..=u64::from(sdk::MAX_TIMEOUT_SECS),
+            net::TIMEOUT_SECS
+        );
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());

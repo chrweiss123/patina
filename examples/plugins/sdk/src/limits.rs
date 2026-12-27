@@ -33,8 +33,15 @@ pub const MAX_URL: usize = 2048;
 pub const MAX_REQUEST_BODY: usize = 16 << 10;
 /// The most headers a request may set.
 pub const MAX_HEADERS: usize = 8;
-/// The most of a response body a plugin gets, in bytes.
+/// The most of a response body a plugin gets, in bytes (API 2).
 pub const MAX_BODY: usize = 64 << 10;
+/// API 3: the most of a response body a plugin gets without asking, in bytes; the manifest may
+/// ask for up to [`MAX_RESPONSE_MIB`] MiB (`[network] max_response_mib`).
+pub const MAX_BODY_V3: usize = 16 << 20;
+pub const MAX_RESPONSE_MIB: u32 = 64;
+/// API 3: the timeouts a manifest or a request may set, in seconds ([`crate::Fetch::timeout`]).
+pub const MIN_TIMEOUT_SECS: u32 = 1;
+pub const MAX_TIMEOUT_SECS: u32 = 300;
 /// What a plugin keeps between the rounds of one exchange (`state`), in bytes.
 pub const MAX_STATE: usize = 8 << 10;
 

@@ -411,6 +411,14 @@ pub struct Fetch {
     /// Which token Patina adds, only for the servers it is meant for; the plugin never sees it.
     #[serde(skip_serializing_if = "FetchSecret::is_none")]
     pub secret: FetchSecret,
+    /// API 3: how long the whole request may take, in seconds ([`MIN_TIMEOUT_SECS`] to
+    /// [`MAX_TIMEOUT_SECS`]; default: the manifest's `[network] timeout`, else 60).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
+    /// API 3: how long setting up the connection may take, in seconds (default: the manifest's
+    /// `[network] connect_timeout`, else 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_timeout: Option<u32>,
 }
 
 /// The token a request carries.
@@ -450,6 +458,8 @@ impl Fetch {
             headers: BTreeMap::new(),
             body: None,
             secret: FetchSecret::None,
+            timeout: None,
+            connect_timeout: None,
         }
     }
 
@@ -476,6 +486,18 @@ impl Fetch {
 
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.insert(name.to_owned(), value.to_owned());
+        self
+    }
+
+    /// API 3: the whole request may take `secs` seconds (1 to 300; out of range: refused).
+    pub fn timeout(mut self, secs: u32) -> Self {
+        self.timeout = Some(secs);
+        self
+    }
+
+    /// API 3: setting up the connection may take `secs` seconds (1 to 300).
+    pub fn connect_timeout(mut self, secs: u32) -> Self {
+        self.connect_timeout = Some(secs);
         self
     }
 }
@@ -805,6 +827,17 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Fetch::get("t", "https://a.test/").secret()).unwrap()["secret"],
             true
+        );
+        // API 3: the request's own timeouts.
+        assert_eq!(
+            serde_json::to_value(
+                Fetch::get("t", "https://a.test/")
+                    .timeout(120)
+                    .connect_timeout(5)
+            )
+            .unwrap(),
+            serde_json::json!({"id":"t","method":"GET","url":"https://a.test/","timeout":120,
+                "connect_timeout":5})
         );
     }
 

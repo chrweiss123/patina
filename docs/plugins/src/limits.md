@@ -70,6 +70,9 @@ stay within them.
 | `state` | 8 KiB |
 | connect / request / whole call | 5 / 15 / 30 seconds |
 
+API 3 raises the response body to 16 MiB (up to 64 MiB), adds gzip and longer timeouts: see
+[Network in API 3](network-v3.md).
+
 ## Channels and rules (API 2)
 
 | What | Limit |
