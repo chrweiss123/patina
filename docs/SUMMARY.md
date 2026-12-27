@@ -95,6 +95,7 @@
 - [Keyboard operation](keyboard-operation.md)
 - [Compatibility](compatibility.md)
 - [Security](security.md)
+- [Protocol of remote access](protocol.md)
 - [Building from source](building.md)
 
 # Help
