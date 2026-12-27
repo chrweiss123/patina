@@ -212,7 +212,9 @@ fn detectors() -> &'static Detectors {
         .into_iter()
         .map(|(source, group)| (built_in(source), group))
         .collect(),
-        email: built_in(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b"),
+        // Letters beyond ASCII too (`jörg@müller-bau.de`); without counted repetitions, which
+        // would make the Unicode classes too large to compile.
+        email: built_in(r"\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}\b"),
         token: built_in(r"\[(?:IP|HOST|USER|EMAIL)-[0-9]+\]|\[SECRET\]|\[REDACTED\]"),
         key_begin: built_in(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
         key_end: built_in(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
@@ -1076,6 +1078,19 @@ mod tests {
                 ("x@y.de, x@y.de", "[EMAIL-1], [EMAIL-1]"),
             ],
             &["root@db:~#", "a@b", "@example.com"],
+        );
+    }
+
+    #[test]
+    fn e_mail_addresses_with_letters_beyond_ascii() {
+        check(
+            Category::Email,
+            &[
+                ("mail jörg@example.com now", "mail [EMAIL-1] now"),
+                ("an info@müller-bau.de.", "an [EMAIL-1]."),
+                ("von müller.hans@firma.de", "von [EMAIL-1]"),
+            ],
+            &["größe: 3", "ä@ö"],
         );
     }
 
