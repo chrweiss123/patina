@@ -301,8 +301,17 @@ pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Rev
         )?),
         None => None,
     };
-    let keys = read_keys(data_dir).map_err(|error| error.to_string())?;
+    let mut keys = read_keys(data_dir).map_err(|error| error.to_string())?;
     let existing = read_installed(&plugins_dir(data_dir).join(&manifest.name), &manifest.name).ok();
+    // Without a remembered key, the installed version's key is the one a new file must match.
+    if let Some(key) = existing
+        .as_ref()
+        .and_then(|installed| installed.key.as_deref())
+    {
+        if keys.get(&manifest.name).is_none() {
+            keys.set(&manifest.name, key, 0);
+        }
+    }
     let trust = trust::assess(
         &keys,
         &manifest.name,
@@ -955,6 +964,34 @@ mod tests {
         assert!(load_wasm(&installed, &read_keys(&data).unwrap()).is_ok());
         // A key store that does not know the key any more refuses to load it.
         assert!(load_wasm(&installed, &KeyStore::default()).is_err());
+    }
+
+    #[test]
+    fn another_key_than_the_installed_one_is_a_change_without_a_remembered_key() {
+        let data = TempDir::missing("patina");
+        install(&data, &fixtures::signed(&fixtures::signature_a()), &[]).unwrap();
+        // The remembered keys are gone (deleted, or a store of another machine).
+        fs::remove_file(keys_path(&data)).unwrap();
+        let changed = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_b()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert_eq!(
+            changed.trust,
+            Trust::Changed {
+                old: fixtures::KEY_A.into(),
+                new: fixtures::KEY_B.into()
+            }
+        );
+        let same = inspect_bytes(
+            &fixtures::signed(&fixtures::signature_a()),
+            Path::new("/x"),
+            &data,
+        )
+        .unwrap();
+        assert!(!same.trust.is_danger(), "{:?}", same.trust);
     }
 
     #[test]
