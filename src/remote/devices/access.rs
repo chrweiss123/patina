@@ -286,7 +286,12 @@ impl Inner {
         for mut live in std::mem::take(&mut self.live) {
             let fingerprint = live.connection.fingerprint;
             if live.side == Side::Outgoing {
-                keep.push(live);
+                // Its rights are the other device's to give; a block or removal here ends it.
+                match self.book.find(&fingerprint) {
+                    None => end(&live, Ending::Removed, &mut actions),
+                    Some(device) if device.blocked => end(&live, Ending::Blocked, &mut actions),
+                    Some(_) => keep.push(live),
+                }
                 continue;
             }
             let Some(device) = self.book.find(&fingerprint) else {
@@ -1051,7 +1056,10 @@ impl Registry {
                 .position(|(r, peer)| *r == id && peer.ct_eq(&fingerprint))?;
             inner.reserved.remove(at);
         }
-        let device = inner.book.find_mut(&fingerprint)?;
+        let device = inner
+            .book
+            .find_mut(&fingerprint)
+            .filter(|device| !device.blocked)?;
         if device.identity.check_update(target).ok()? {
             device.identity = target.clone();
         }
@@ -1561,6 +1569,39 @@ pub(crate) mod tests {
         // A blocked device is not reached either.
         registry.set_blocked(&target, true);
         assert!(registry.peer(&target).is_none());
+    }
+
+    #[test]
+    fn blocking_or_removing_a_device_ends_its_outgoing_connections_too() {
+        let registry = registry();
+        let spy = Arc::new(Spy::default());
+        registry.add_control(spy.clone());
+        let own = pair(&registry, 1, TrustLevel::Own);
+        let identity = registry.peer(&own).unwrap().identity;
+        let id = registry
+            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .unwrap();
+        registry.set_blocked(&own, true);
+        assert!(registry.connections().is_empty(), "blocked: it ends");
+        assert_eq!(
+            spy.0.lock().unwrap().last().unwrap(),
+            &format!("end {} Blocked", id.0)
+        );
+        // Being made while it is blocked: it is not let up.
+        let reserved = registry.reserve_id(&own);
+        assert!(registry
+            .outgoing_as(Some(reserved), &identity, "direct", Rights::VIEW, None)
+            .is_none());
+        registry.set_blocked(&own, false);
+        let id = registry
+            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .unwrap();
+        registry.remove(&own).unwrap();
+        assert!(registry.connections().is_empty(), "removed: it ends");
+        assert_eq!(
+            spy.0.lock().unwrap().last().unwrap(),
+            &format!("end {} Removed", id.0)
+        );
     }
 
     #[test]
