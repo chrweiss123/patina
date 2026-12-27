@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The card "Case file" (Ctrl+Shift+Alt+C, the palette): the case files of the folder, a new
-//! case (ID and title), and the open case with its timeline, the check of its chain, a note
-//! field and the export (Markdown or JSON, redacted as ticked). The work runs in the background
-//! (see `case_app.rs`); this is the card's state and view.
+//! case (ID and title), and the open case with its timeline, the check of its chain, its head
+//! hash (to copy, and to compare with one noted earlier), a note field and the export (Markdown
+//! or JSON, redacted as ticked). The work runs in the background (see `case_app.rs`); this is
+//! the card's state and view.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use iced::{Element, Length, Task};
 
 use crate::case::export::{self, Format};
 use crate::case::store::Summary;
-use crate::case::{Case, Entry, Kind};
+use crate::case::{Case, Entry, HeadMatch, Kind};
 use crate::evidence::format;
 use crate::evidence::redact::Category;
 use crate::focus::{self, Effect, Scope, Spec};
@@ -81,6 +82,12 @@ pub enum Msg {
     Export(Format),
     /// Stop working on the case (the file stays).
     CloseCase,
+    /// Copy the whole head hash.
+    CopyHead,
+    /// The field of a noted head hash changed.
+    Noted(String),
+    /// Read the file again and compare its head with the noted one.
+    Compare,
 }
 
 /// The case files as far as they are known.
@@ -104,6 +111,12 @@ pub struct State {
     pub folder: String,
     /// Something to say on the card (a refusal, a missing case).
     pub notice: Option<String>,
+    /// A head hash noted earlier, as typed or pasted.
+    pub noted: String,
+    /// The noted head waiting for the file to be read again.
+    pub comparing: Option<crate::case::Noted>,
+    /// The result of the last comparison.
+    pub compared: Option<String>,
     pub scroll_id: Id,
     pub focus: focus::Ring,
 }
@@ -120,6 +133,10 @@ pub fn note_field() -> Id {
     Id::new("case-note")
 }
 
+pub fn noted_field() -> Id {
+    Id::new("case-noted")
+}
+
 impl State {
     pub fn new(mode: Mode, folder: String, redact: &[Category]) -> Self {
         Self {
@@ -131,6 +148,9 @@ impl State {
             redact: redact.iter().copied().collect(),
             folder,
             notice: None,
+            noted: String::new(),
+            comparing: None,
+            compared: None,
             scroll_id: Id::unique(),
             focus: focus::Ring::default(),
         }
@@ -209,6 +229,34 @@ pub fn case_title(case: &Case) -> String {
     let id = crate::cleantext::one_line(case.id());
     let title = crate::cleantext::one_line(case.title());
     format!("{}: {title}", fill(tr("Case {id}"), &[("id", &id)]))
+}
+
+/// What the comparison of a noted head with the case file found.
+pub fn compare_text(case: &Case, found: HeadMatch) -> String {
+    let count = case.entries.len();
+    match found {
+        HeadMatch::Same => count_text(
+            count,
+            "Matches: the case file is unchanged since the noted head (1 entry).",
+            "Matches: the case file is unchanged since the noted head ({count} entries).",
+        ),
+        HeadMatch::Grown { at } => count_text(
+            at,
+            "The noted entry is unchanged; the file has more entries since.",
+            "The noted {count} entries are unchanged; the file has more entries since.",
+        ),
+        HeadMatch::Differs { noted: Some(noted) } if noted > count => fill(
+            tr("Does not match: {noted} entries were noted, the file has only {count}."),
+            &[("noted", &noted.to_string()), ("count", &count.to_string())],
+        ),
+        HeadMatch::Differs { noted: Some(noted) } => fill(
+            tr("Does not match: entry {entry} or one before it is not what was noted."),
+            &[("entry", &noted.to_string())],
+        ),
+        HeadMatch::Differs { noted: None } => {
+            tr("Does not match: the noted hash is no entry of this case file.").to_owned()
+        }
+    }
 }
 
 /// What a timeline row says after its kind: the pane or host, and the title or text.
@@ -439,14 +487,45 @@ fn case_view<'a>(state: &'a State, open: &'a Open, height: f32) -> Element<'a, M
         t.copper_text
     };
     let head = case.head();
-    let check = column![
-        overlay::hint_colored(export::check_text(case), check_color),
-        overlay::hint(fill(
-            tr("Head hash: {hash}"),
-            &[("hash", &format!("{}…", &head[..16]))]
+    let head_line = row![
+        overlay::hint(format!(
+            "{} · {}",
+            fill(
+                tr("Head hash: {hash}"),
+                &[("hash", &format!("{}…", &head[..16]))]
+            ),
+            count_text(case.entries.len(), "1 entry", "{count} entries")
         )),
+        iced::widget::space::horizontal(),
+        button(tr("Copy head hash"), ButtonKind::Ghost, Some(Msg::CopyHead)),
+    ]
+    .spacing(dim::space_s())
+    .align_y(iced::Alignment::Center);
+    let compare = row![
+        field(
+            tr("Noted head hash (and entry count)"),
+            &state.noted,
+            noted_field(),
+            Msg::Noted,
+            Msg::Compare
+        ),
+        button(
+            tr("Compare"),
+            ButtonKind::Secondary,
+            state.comparing.is_none().then_some(Msg::Compare)
+        ),
+    ]
+    .spacing(dim::space_s())
+    .align_y(iced::Alignment::Center);
+    let mut check = column![
+        overlay::hint_colored(export::check_text(case), check_color),
+        head_line,
+        compare,
     ]
     .spacing(dim::space_xs());
+    if let Some(compared) = &state.compared {
+        check = check.push(overlay::hint(compared.clone()));
+    }
     let skip = case.entries.len().saturating_sub(MAX_ROWS);
     let rows = column(case.entries.iter().skip(skip).map(entry_row)).spacing(dim::space_xs());
     let timeline = scrolled(rows.into(), state, height);

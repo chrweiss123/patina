@@ -24,6 +24,13 @@ file is checked.
     to case" (the marked lines; those the case has already are not added again).
 - **Check case file** (card or palette) reads the file again and says "Case file unchanged"
   or names the first broken entry and why.
+- **Head hash**: the card shows the head hash (the hash of the last entry) and the number of
+  entries; **Copy head hash** copies the whole hash. To compare it later, paste a noted head
+  hash (all 64 hex digits, or at least the first 16 the card shows) into the field, with the
+  entry count if you noted it, and press **Compare**. Patina reads the file again and says
+  whether it **matches**, whether the noted entries are unchanged and **the file has more
+  entries since**, or that it **does not match** (with the count: the first difference is at
+  or before that entry).
 - **Export Markdown** / **Export JSON** on the card (or "Export case…" in the palette)
   writes the case into the case folder, redacted as ticked on the card. The redaction is the
   one of the [evidence log](evidence-log.md#redaction): the same categories, own patterns and
@@ -38,6 +45,10 @@ In the folder `cases` inside the recording folder (`[recording] folder`, by defa
 `~/Documents/patina-protokolle/cases`): one file `<id>-case-<UTC time>.jsonl` per case, and
 the exports `<id>-case-export-<UTC time>.md` / `.json`. The folder has mode 0700, the files
 0600. A file in the place of a case file that is a symbolic link is not followed.
+
+Several Patina processes may work on the same case: adding holds an exclusive lock (`flock`)
+on the case file, checking a shared one. A process waits up to 2 seconds for another; then it
+adds nothing and says "the case file is in use by another Patina".
 
 ## The chain format
 
@@ -105,7 +116,9 @@ with `"v": "patina-case-1"` added, are again lines of a valid case file.
 - The chain makes changes visible, it does not prevent them: whoever can write the file can
   cut off entries at the end or rewrite it from some entry on with new hashes. Note the
   **head hash** and the number of entries (shown on the card and in every export) somewhere
-  else — in a ticket, a mail — and compare them later.
+  else — in a ticket, a mail — and compare them later (**Compare** on the card).
+- The lock is advisory: it orders Patina processes, other programs can still write the
+  file (the chain shows it).
 - At most 10,000 entries per case, 256 KB of text per entry (longer output is cut and
   marked `[…]`), 64 MB per file.
 - The hashes are those of the file as written. Redacted values no longer match them; only an

@@ -4,12 +4,18 @@
 //! time>.jsonl`, mode 0600, by `recorder::create_file`). A file is only ever appended to: each
 //! append reads the file through the same descriptor it writes with, checks the whole chain
 //! first and refuses to add to a broken one.
+//!
+//! Several Patina processes (a second instance, `patina --toggle` aside) may add to the same
+//! case: an append holds an exclusive advisory lock (`flock`) on the case file, a check a shared
+//! one, so a check never sees half an append and two appends never chain onto the same entry.
+//! A lock held longer than [`LOCK_WAIT`] gives up with [`InUse`] ("in use by another Patina").
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::{next_entry, read, Broken, Case, Draft, Problem, MAX_ENTRIES, MAX_FILE, MAX_LINE};
 use crate::evidence::format::Millis;
@@ -26,6 +32,49 @@ pub const MAX_LISTED: usize = 500;
 
 /// One append at a time (windows add from their own background threads).
 static APPEND: Mutex<()> = Mutex::new(());
+
+/// How long an append or a check waits for another process that holds the case file.
+pub const LOCK_WAIT: Duration = Duration::from_secs(2);
+const LOCK_RETRY: Duration = Duration::from_millis(20);
+
+/// Why nothing was read or added: another process held the case file longer than
+/// [`LOCK_WAIT`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InUse;
+
+impl std::fmt::Display for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the case file is in use by another Patina")
+    }
+}
+
+impl std::error::Error for InUse {}
+
+/// Whether an error of [`append`] or [`load`] is [`InUse`].
+pub fn in_use(err: &io::Error) -> bool {
+    err.get_ref().is_some_and(|inner| inner.is::<InUse>())
+}
+
+/// Takes the advisory lock of an open case file (released when `file` is closed), waiting up
+/// to [`LOCK_WAIT`] for another holder.
+fn lock(file: &File, exclusive: bool) -> io::Result<()> {
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        let taken = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        match taken {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(io::Error::other(InUse)),
+            Err(std::fs::TryLockError::Error(err)) => return Err(err),
+        }
+    }
+}
 
 /// Where the case files of the recording folder `recordings` are.
 pub fn folder(recordings: &Path) -> PathBuf {
@@ -71,9 +120,10 @@ fn checked(text: &str, large: bool) -> Case {
     case
 }
 
-/// Reads and checks a case file (no link followed, a regular file only).
+/// Reads and checks a case file (no link followed, a regular file only), under a shared lock.
 pub fn load(path: &Path) -> io::Result<Case> {
     let mut file = crate::evidence::store::open_log(path)?;
+    lock(&file, false)?;
     let (text, large) = read_text(&mut file)?;
     Ok(checked(&text, large))
 }
@@ -114,6 +164,7 @@ pub fn append(path: &Path, draft: &Draft, now: Millis) -> io::Result<Case> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
+    lock(&file, true)?;
     let (text, large) = read_text(&mut file)?;
     let mut case = checked(&text, large);
     if let Some(broken) = case.broken {
@@ -222,6 +273,39 @@ mod tests {
         assert_eq!(listed[0].id, "INC/42 ../x");
         assert_eq!(listed[0].title, "Disk full");
         assert_eq!(listed[0].opened, T0);
+    }
+
+    #[test]
+    fn another_process_holding_the_lock_is_waited_for_then_reported() {
+        let dir = crate::test_dir::TempDir::new();
+        let folder = folder(dir.path());
+        let (path, _) = create(&folder, "INC-2", "x", T0).expect("created");
+        // A descriptor of its own stands for another Patina: flock locks of two open files
+        // exclude each other also within one process.
+        let other = File::open(&path).expect("opened");
+        other.lock().expect("locked");
+        let started = Instant::now();
+        let err = append(&path, &draft(Kind::Note, "", "late"), T0).expect_err("in use");
+        assert!(in_use(&err), "{err}");
+        assert!(started.elapsed() >= LOCK_WAIT);
+        assert!(in_use(&load(&path).expect_err("in use")));
+        assert!(!std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("late"));
+        // Released while the append waits: it goes through.
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(other);
+        });
+        let case = append(&path, &draft(Kind::Note, "", "after"), T0).expect("added");
+        releaser.join().expect("joined");
+        assert_eq!(case.entries.len(), 2);
+        // A reader's shared lock lets other checks read, never an append write.
+        let reader = File::open(&path).expect("opened");
+        reader.lock_shared().expect("locked");
+        assert_eq!(load(&path).expect("read").entries.len(), 2);
+        let err = append(&path, &draft(Kind::Note, "", "x"), T0).expect_err("in use");
+        assert!(in_use(&err) && refused(&err).is_none());
     }
 
     #[test]

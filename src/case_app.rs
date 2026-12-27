@@ -43,6 +43,9 @@ pub(crate) enum Event {
 }
 
 fn io_reason(err: &std::io::Error) -> String {
+    if store::in_use(err) {
+        return tr("the case file is in use by another Patina; try again").to_owned();
+    }
     match store::refused(err) {
         Some(broken) => fill(
             tr("the case file was changed: entry {entry}, {reason}"),
@@ -348,19 +351,31 @@ impl App {
                     let opening = self.case.as_ref().is_none_or(|open| open.path != path);
                     let check = export::check_text(&case);
                     log::info!("case file read (intact: {})", case.intact());
-                    self.take_case(&path, case);
                     if let Some(card) = self.w.case_card.as_mut() {
                         card.notice = None;
+                        card.compared = match card.comparing.take() {
+                            Some(noted) if !opening => Some(case_card::compare_text(
+                                &case,
+                                case::compare_head(&case, &noted),
+                            )),
+                            _ => None,
+                        };
                     }
+                    self.take_case(&path, case);
                     if opening && self.w.case_card.is_some() {
                         return self.case_mode(Mode::Case);
                     }
                     self.add_notice(check);
                 }
-                Err(reason) => self.case_notice(fill(
-                    tr("Could not read the case file: {reason}."),
-                    &[("reason", &reason)],
-                )),
+                Err(reason) => {
+                    if let Some(card) = self.w.case_card.as_mut() {
+                        card.comparing = None;
+                    }
+                    self.case_notice(fill(
+                        tr("Could not read the case file: {reason}."),
+                        &[("reason", &reason)],
+                    ))
+                }
             },
             Event::Created(result) => match result {
                 Ok((path, case)) => {
@@ -512,7 +527,38 @@ impl App {
             Msg::CloseCase => {
                 self.case = None;
                 card.notice = None;
+                card.noted.clear();
+                card.compared = None;
                 return self.case_mode(Mode::List);
+            }
+            Msg::CopyHead => {
+                if let Some(open) = &self.case {
+                    let head = open.case.head().to_owned();
+                    return self.copy_to_clipboard(head);
+                }
+            }
+            Msg::Noted(text) => {
+                card.noted = text;
+                card.compared = None;
+            }
+            Msg::Compare => {
+                let Some(path) = self.case.as_ref().map(|open| open.path.clone()) else {
+                    return Task::none();
+                };
+                match case::parse_noted(&card.noted) {
+                    Some(noted) => {
+                        // Compared with the file as it is now (another Patina may have added).
+                        card.comparing = Some(noted);
+                        card.compared = None;
+                        return self.case_check(path);
+                    }
+                    None => {
+                        card.compared = Some(
+                            tr("Paste a head hash (at least 16 hex digits), with the entry count if you noted it.")
+                                .to_owned(),
+                        );
+                    }
+                }
             }
         }
         Task::none()
@@ -629,6 +675,86 @@ mod tests {
         let err = store::append(&path, &draft, now()).expect_err("refused");
         assert!(io_reason(&err).contains("entry 2"), "{}", io_reason(&err));
         // Closing the case keeps the file.
+        ui(&mut app, Msg::CloseCase);
+        assert!(app.case.is_none());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn the_head_hash_is_copied_and_compared_with_the_file_as_it_is_now() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app();
+        app.settings.recording.folder = dir.path().display().to_string();
+        let _ = app.open_case_card(None);
+        let folder = store::folder(dir.path());
+        let created = store::create(&folder, "INC-8", "Head", 1_798_192_800_000)
+            .map(|(path, case)| (path, Arc::new(case)))
+            .map_err(|err| io_reason(&err));
+        settle(&mut app, Event::Created(created));
+        let path = app.case.as_ref().expect("open").path.clone();
+        let noted = app.case.as_ref().expect("open").case.head().to_owned();
+        let task = app.case_ui(Msg::CopyHead);
+        assert!(task.units() > 0, "the head goes to the clipboard");
+        case_card::rebuild(app.w.case_card.as_ref().expect("card"), app.case.as_ref());
+        // Unreadable input: says what is expected, reads nothing.
+        ui(&mut app, Msg::Noted("not a hash".into()));
+        ui(&mut app, Msg::Compare);
+        let card = app.w.case_card.as_ref().expect("card");
+        assert!(card.comparing.is_none());
+        assert!(card
+            .compared
+            .as_deref()
+            .is_some_and(|t| t.starts_with("Paste")));
+        // Another Patina adds an entry; the comparison reads the file again first.
+        let other = Draft {
+            kind: Some(Kind::Note),
+            text: "from the other window".into(),
+            ..Draft::default()
+        };
+        store::append(&path, &other, now()).expect("added");
+        ui(&mut app, Msg::Noted(format!("{noted} 1")));
+        ui(&mut app, Msg::Compare);
+        assert!(app.w.case_card.as_ref().expect("card").comparing.is_some());
+        let loaded = store::load(&path)
+            .map(Arc::new)
+            .map_err(|err| io_reason(&err));
+        settle(&mut app, Event::Loaded(path.clone(), loaded));
+        assert_eq!(
+            app.w.case_card.as_ref().expect("card").compared.as_deref(),
+            Some("The noted entry is unchanged; the file has more entries since.")
+        );
+        // The new head matches; a foreign one does not, and says where.
+        let head = app.case.as_ref().expect("open").case.head().to_owned();
+        for (typed, said) in [
+            (
+                head.clone(),
+                "Matches: the case file is unchanged since the noted head (2 entries).",
+            ),
+            (
+                format!("{} 2", "ab".repeat(32)),
+                "Does not match: entry 2 or one before it is not what was noted.",
+            ),
+            (
+                format!("{} 9", "ab".repeat(32)),
+                "Does not match: 9 entries were noted, the file has only 2.",
+            ),
+        ] {
+            ui(&mut app, Msg::Noted(typed));
+            ui(&mut app, Msg::Compare);
+            let loaded = store::load(&path)
+                .map(Arc::new)
+                .map_err(|err| io_reason(&err));
+            settle(&mut app, Event::Loaded(path.clone(), loaded));
+            assert_eq!(
+                app.w.case_card.as_ref().expect("card").compared.as_deref(),
+                Some(said)
+            );
+        }
+        case_card::rebuild(app.w.case_card.as_ref().expect("card"), app.case.as_ref());
+        // Another Patina holding the file: said plainly.
+        let lock = std::io::Error::other(store::InUse);
+        assert!(io_reason(&lock).contains("in use"));
         ui(&mut app, Msg::CloseCase);
         assert!(app.case.is_none());
         assert!(path.exists());
