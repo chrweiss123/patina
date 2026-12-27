@@ -13,8 +13,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ein Formular ist kein JSON-Objekt",
     ),
     (
-        "a form needs \"type\": \"form\"",
-        "ein Formular braucht \"type\": \"form\"",
+        "a form needs the type form",
+        "ein Formular braucht den Typ form",
     ),
     (
         "a form needs an id of 1 to 64 characters",
@@ -60,8 +60,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Listen sind höchstens {max} Ebenen tief verschachtelt",
     ),
     (
-        "a list needs either \"item\" or \"fields\"",
-        "eine Liste braucht entweder \"item\" oder \"fields\"",
+        "a list needs either item or fields",
+        "eine Liste braucht entweder item oder fields",
     ),
     (
         "max_items is no number from 1 to 5,000",

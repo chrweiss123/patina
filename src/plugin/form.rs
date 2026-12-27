@@ -227,7 +227,7 @@ pub fn parse(value: &Json) -> Result<Form, String> {
         return Err(tr("a form is no JSON object").to_owned());
     };
     if node.get("type").and_then(Json::as_str) != Some("form") {
-        return Err(tr("a form needs \"type\": \"form\"").to_owned());
+        return Err(tr("a form needs the type form").to_owned());
     }
     let id = node.get("id").and_then(Json::as_str).unwrap_or_default();
     if !valid_id(id) {
@@ -427,29 +427,18 @@ fn list_kind(
             let mut field = field(&item, path, 0, depth + 1, budget)?;
             field.id = String::new();
             if field.kind == Kind::Label {
-                return Err(problem(
-                    path,
-                    tr("a list needs either \"item\" or \"fields\""),
-                ));
+                return Err(problem(path, tr("a list needs either item or fields")));
             }
             (vec![field], true)
         }
         (None, Some(list)) => {
             let item = fields(Some(list), path, depth + 1, budget)?;
             if item.iter().all(|field| field.kind == Kind::Label) {
-                return Err(problem(
-                    path,
-                    tr("a list needs either \"item\" or \"fields\""),
-                ));
+                return Err(problem(path, tr("a list needs either item or fields")));
             }
             (item, false)
         }
-        _ => {
-            return Err(problem(
-                path,
-                tr("a list needs either \"item\" or \"fields\""),
-            ))
-        }
+        _ => return Err(problem(path, tr("a list needs either item or fields"))),
     };
     let max_items = match node.get("max_items") {
         None => MAX_ENTRIES,
