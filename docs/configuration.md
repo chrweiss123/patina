@@ -219,6 +219,15 @@ hidden = []                # ids of context menu entries to leave out; see below
   `remove`/`erase`, `apt`/`apt-get` `remove`/`purge`, `zypper remove`, `mkfs`,
   `wipefs`, `dd`, `kill -9 1`, `kill -9 -1`.
 
+## Relays and the direct path
+
+The relays, which relays each paired device is reached through, reachability and the direct
+path are not in `config.toml` but in their own file `relays.toml` next to it (Settings, Remote
+access, Relays). Its keys are described in
+[Remote access: relays and the direct path](remote-paths.md#relaystoml); access keys and
+address keys are in the keyring, never in a file. `[sharing] outer_pq_only` (above) also
+decides whether a relay without a post-quantum TLS key exchange is refused.
+
 ## Context menu entries
 
 `[menu] hidden` lists the context menu entries you hid (Settings, Extras,

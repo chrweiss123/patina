@@ -297,6 +297,28 @@ max_guest_minutes = 60        # a guest's access ends after this at the latest (
 
 More in [Remote access: pairing and devices](remote-devices.md).
 
+## Remote access: relays and the direct path
+
+```toml
+[remote]
+enabled = true                # false: no remote access at all (no relay, no direct path)
+preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12…"]
+relays = ["ab12…", "relay.corp.example"]   # only relays with these fingerprints or hosts
+forbidden_relays = ["relay.other.example"] # never these
+direct_path = false           # false: no direct path
+```
+
+- Preset relays (at most 16, `name=` followed by an invitation line without the code) appear
+  in every user's relay list and cannot be edited or removed there; each user still needs an
+  access key (an invitation) for them.
+- `relays` allows only the relays it names, `forbidden_relays` never allows those it names
+  (by fingerprint or host); a forbidden relay is never contacted.
+- These keys share the `[remote]` table with the device and sharing keys.
+- A value that is not understood makes that setting as strict as possible (no remote access,
+  no relay, no direct path).
+
+More in [Remote access: relays and the direct path](remote-paths.md).
+
 ## Remote access: live sharing
 
 ```toml

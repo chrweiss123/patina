@@ -27,6 +27,7 @@
 - [SSH tunnels](tunnels.md)
 - [VPN for a pane](vpn.md)
 - [Remote access: pairing and devices](remote-devices.md)
+- [Remote access: relays and the direct path](remote-paths.md)
 - [Live sharing, security status, emergency stop](sharing.md)
 - [Relay (patina-relay)](relay.md)
 - [Shared ssh connections](ssh-sharing.md)
