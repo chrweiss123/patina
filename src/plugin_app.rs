@@ -3207,6 +3207,22 @@ fn install_plugin(
                 ));
             }
         }
+        // Nor what the plugin stored (as with the settings values: another publisher's file).
+        if matches!(
+            review.trust,
+            plugin::trust::Trust::Changed { .. }
+                | plugin::trust::Trust::Unsigned { was_signed: true }
+        ) {
+            if let Err(error) = plugin::store::remove(dir, name) {
+                log::warn!(
+                    "plugins: {name} not installed: its stored data could not be removed: {error}"
+                );
+                return Err(fill(
+                    tr("Plugin “{plugin}”: {error}"),
+                    &[("plugin", name), ("error", &error.to_string())],
+                ));
+            }
+        }
         Ok(())
     };
     install::commit_with(
@@ -6647,6 +6663,47 @@ mod tests {
             );
             assert_eq!(installed, Ok("net".to_owned()));
             assert!(!path.exists(), "{trust:?}");
+        }
+    }
+
+    /// What a plugin stored is not handed to a file of another publisher either.
+    #[test]
+    fn a_file_of_another_publisher_does_not_get_the_store() {
+        use crate::plugin::store;
+        use crate::plugin::trust::Trust;
+        let dir = crate::test_dir::TempDir::new();
+        let file = store::dir(dir.path(), "net").join(store::FILE);
+        let none = std::collections::BTreeSet::new();
+        for (trust, kept) in [
+            (Trust::Known { key: "K1".into() }, true),
+            (Trust::Unsigned { was_signed: false }, true),
+            (
+                Trust::Changed {
+                    old: "K1".into(),
+                    new: "K2".into(),
+                },
+                false,
+            ),
+            (Trust::Unsigned { was_signed: true }, false),
+        ] {
+            let kv = store::open(dir.path(), "net", store::MAX_TOTAL);
+            kv.set(b"seen", b"secret".to_vec()).unwrap();
+            kv.flush();
+            drop(kv);
+            let review = crate::plugin::install::Review {
+                trust: trust.clone(),
+                ..crate::plugin::install::inspect_bytes(
+                    &fixtures::unsigned(NET, &fixtures::echo_wasm()),
+                    std::path::Path::new("/x/net.patina-plugin"),
+                    dir.path(),
+                )
+                .unwrap()
+            };
+            let rights = std::collections::BTreeSet::new();
+            let installed =
+                super::install_plugin(&review, &rights, &none, &none, dir.path(), None, None);
+            assert_eq!(installed, Ok("net".to_owned()), "{trust:?}");
+            assert_eq!(file.exists(), kept, "{trust:?}");
         }
     }
 

@@ -16,7 +16,8 @@
 //! per plugin (a policy may lower it), keys of at most [`MAX_KEY`] bytes. A store file that
 //! cannot be read is set aside (renamed, never deleted) and the plugin starts with an empty
 //! store; a file of a newer format is left alone and the store is unavailable. Removing the
-//! plugin removes its store; updates keep it; an export never contains it.
+//! plugin removes its store; updates keep it (not one from another publisher); an export never
+//! contains it.
 //!
 //! Plain Rust (the fuzz crate compiles it: `parse` and `serialize`).
 

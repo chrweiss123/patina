@@ -67,7 +67,9 @@ section `[plugins]`).
 ## Where it is
 
 `~/.local/share/patina/plugin-data/<plugin>/store.json` (folder mode 700, file mode 600,
-written atomically). Updates of the plugin keep the store; removing the plugin removes it.
+written atomically). Updates of the plugin keep the store (except an update from another
+publisher, a changed key or an unsigned file where a signed one was: it starts empty);
+removing the plugin removes it.
 An export of Patina's settings (Settings → Transfer) does not contain stores: plugin data
 stays on the machine.
 

@@ -274,7 +274,8 @@ keep their old limits and behave as before.
   keys) only guard against filling the disk or the memory; administrators can
   lower them or turn stores off with `[plugins] store_mib` in the system
   policy. Stores are written atomically without following links, kept on
-  updates, removed with the plugin and never exported.
+  updates (not on one from another publisher), removed with the plugin and
+  never exported.
 - **Notices, header element, desktop notifications.** Notices need no right
   and are limited to 10 a minute per plugin; the header element belongs to the
   right `status`; desktop notifications need the right `notify` (confirmed
