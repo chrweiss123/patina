@@ -625,7 +625,7 @@ mod tests {
         let term = term_with(
             3,
             80,
-            "https://paypal.com\x1b[38;2;250;250;250;48;2;255;255;255m.evil.example/\x1b[0m\r\n",
+            "https://paypal.com\x1b[38;2;252;251;255;48;2;255;255;255m.evil.example/\x1b[0m\r\n",
         );
         assert_eq!(link_at(&term, 0, 0).unwrap().url, "https://paypal.com");
         // A dim cell or another colour shows.
