@@ -113,7 +113,8 @@ pub fn parse(row: &str) -> Option<Prompt> {
     }
     let row = row.trim();
     let body = row.strip_suffix(':').unwrap_or(row).trim_end();
-    let lower = body.to_lowercase();
+    // ASCII only: the offsets found in `lower` cut `body`, so both must have the same bytes.
+    let lower = body.to_ascii_lowercase();
     let plain = |kind| Prompt {
         kind,
         user: None,
@@ -595,6 +596,23 @@ mod tests {
         assert_eq!(
             parse("[sudo] password for $(id):"),
             Some(prompt(Kind::Sudo, None, None))
+        );
+    }
+
+    #[test]
+    fn letters_that_grow_when_lowercased_do_not_shift_the_cut() {
+        // `İ` and `Ⱥ` take one byte more in lower case: any output may draw such a row.
+        assert_eq!(
+            parse("İ passphrase for äb:"),
+            Some(prompt(Kind::Passphrase, None, None))
+        );
+        assert_eq!(
+            parse("ȺȺȺ Password for chris@db01:"),
+            Some(prompt(Kind::Other, Some("chris"), Some("db01")))
+        );
+        assert_eq!(
+            parse("ȺȺȺȺȺȺȺȺ Password for ab:"),
+            Some(prompt(Kind::Other, None, Some("ab")))
         );
     }
 
