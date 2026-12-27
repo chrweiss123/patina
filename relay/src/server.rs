@@ -1,0 +1,558 @@
+//! The relay itself: accepts connections, checks access keys, keeps the table of random
+//! addresses and forwards sealed frames between them.
+//!
+//! What it holds in memory per connection: the access key's hash and id, the addresses the
+//! connection registered, byte counters. Nothing about devices: an address is a hash of a
+//! secret the device picked for this relay alone, and payloads are end-to-end encrypted link
+//! frames that are passed on untouched.
+
+use crate::codes;
+use crate::config::{Config, Listen, Mode};
+use crate::identity::Identity;
+use crate::limits::{Brake, Bucket, Counter};
+use crate::log::{stamp, Sink};
+use crate::store::Store;
+use crate::transport::{self, FrameReader, FrameWriter};
+use patina_link::relay::{
+    self as link, AccessVerifier, RelayAddress as Addr, RelayError, RelayFrame,
+    MAX_RELAY_FRAME_LEN, RELAY_PROTOCOL_VERSION,
+};
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::sync::{mpsc, watch};
+use tokio::time::{sleep, timeout};
+
+/// Frames queued for one connection; a receiver that does not drain them within
+/// [`DELIVER_WAIT`] counts as gone for that frame.
+const QUEUE: usize = 16;
+const DELIVER_WAIT: Duration = Duration::from_secs(10);
+/// How often revoked access keys are looked for in the store.
+const SWEEP: Duration = Duration::from_secs(2);
+
+pub struct Relay {
+    config: Config,
+    identity: Identity,
+    store: Store,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    log: Sink,
+    state: Mutex<State>,
+}
+
+struct Route {
+    conn: u64,
+    tx: mpsc::Sender<Vec<u8>>,
+}
+
+struct Session {
+    key: AccessVerifier,
+    revoke: watch::Sender<bool>,
+}
+
+struct State {
+    total: usize,
+    per_ip: Counter<IpAddr>,
+    per_key: Counter<AccessVerifier>,
+    buckets: HashMap<AccessVerifier, Bucket>,
+    brake: Brake,
+    routes: HashMap<Addr, Route>,
+    sessions: HashMap<u64, Session>,
+    next_conn: u64,
+}
+
+/// What the relay holds at a moment, for tests and the `status` view: counts and key ids only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub connections: usize,
+    pub addresses: usize,
+    pub key_ids: Vec<String>,
+}
+
+/// Gives back a connection slot (total, per address, per key) when the connection ends.
+struct Slot<'a> {
+    relay: &'a Relay,
+    ip: Option<IpAddr>,
+    key: Option<AccessVerifier>,
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut state = self.relay.state.lock().unwrap();
+        state.total -= 1;
+        if let Some(ip) = self.ip {
+            state.per_ip.remove(&ip);
+        }
+        if let Some(key) = self.key {
+            state.per_key.remove(&key);
+            if state.per_key.get(&key) == 0 {
+                state.buckets.remove(&key);
+            }
+        }
+    }
+}
+
+/// Binds the listening socket: the configured address, and the interface when one is named.
+pub fn bind(listen: &Listen) -> std::io::Result<TcpListener> {
+    let socket = match listen.address {
+        SocketAddr::V4(_) => TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => TcpSocket::new_v6()?,
+    };
+    socket.set_reuseaddr(true)?;
+    if let Some(interface) = &listen.interface {
+        socket.bind_device(Some(interface.as_bytes()))?;
+    }
+    socket.bind(listen.address)?;
+    socket.listen(1024)
+}
+
+impl Relay {
+    pub fn new(
+        config: Config,
+        identity: Identity,
+        store: Store,
+        log: Sink,
+    ) -> Result<Self, String> {
+        let tls = match config.listen.mode {
+            Mode::Tls | Mode::Wss => Some(crate::tls::server_config(config.listen.pq_only)?),
+            Mode::Ws => None,
+        };
+        let limits = &config.limits;
+        let brake = Brake::new(
+            Duration::from_secs(limits.brake_base_secs),
+            Duration::from_secs(limits.brake_max_secs.max(limits.brake_base_secs)),
+        );
+        Ok(Self {
+            config,
+            identity,
+            store,
+            tls,
+            log,
+            state: Mutex::new(State {
+                total: 0,
+                per_ip: Counter::default(),
+                per_key: Counter::default(),
+                buckets: HashMap::new(),
+                brake,
+                routes: HashMap::new(),
+                sessions: HashMap::new(),
+                next_conn: 0,
+            }),
+        })
+    }
+
+    fn log(&self, line: &str) {
+        (self.log)(&stamp(line));
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let ids = self.key_ids().unwrap_or_default();
+        let state = self.state.lock().unwrap();
+        let mut key_ids: Vec<String> = state
+            .sessions
+            .values()
+            .map(|s| {
+                codes::find(&s.key, ids.iter().map(|(h, id)| (h, id.clone()))).unwrap_or_default()
+            })
+            .collect();
+        key_ids.sort();
+        Snapshot {
+            connections: state.sessions.len(),
+            addresses: state.routes.len(),
+            key_ids,
+        }
+    }
+
+    /// Every valid access key: the config's and the redeemed ones in the store; `None` when the
+    /// store cannot be read (nobody gets in then, and nobody is thrown out).
+    fn key_ids(&self) -> Option<Vec<(AccessVerifier, String)>> {
+        let mut keys: Vec<(AccessVerifier, String)> = self
+            .config
+            .access_keys
+            .iter()
+            .filter_map(|k| Some((codes::parse_hex(&k.verifier)?, k.id.clone())))
+            .collect();
+        match self.store.read() {
+            Ok(data) => keys.extend(
+                data.keys
+                    .into_iter()
+                    .filter_map(|k| Some((codes::parse_hex(&k.verifier)?, k.id))),
+            ),
+            Err(e) => {
+                self.log(&format!("store unreadable: {e}"));
+                return None;
+            }
+        }
+        Some(keys)
+    }
+
+    /// Accepts connections until `shutdown` resolves.
+    pub async fn serve(
+        self: Arc<Self>,
+        listener: TcpListener,
+        shutdown: impl std::future::Future<Output = ()>,
+    ) {
+        let l = &self.config.listen;
+        self.log(&format!(
+            "listening on {} mode={:?} pq_only={} identity={}",
+            l.address,
+            l.mode,
+            l.pq_only,
+            self.identity.fingerprint()
+        ));
+        let sweeper = tokio::spawn(Arc::clone(&self).sweep());
+        tokio::pin!(shutdown);
+        loop {
+            tokio::select! {
+                _ = &mut shutdown => break,
+                accepted = listener.accept() => {
+                    let Ok((tcp, peer)) = accepted else { continue };
+                    let relay = Arc::clone(&self);
+                    tokio::spawn(async move { relay.connection(tcp, peer.ip()).await });
+                }
+            }
+        }
+        sweeper.abort();
+        let state = self.state.lock().unwrap();
+        for session in state.sessions.values() {
+            let _ = session.revoke.send(true);
+        }
+        drop(state);
+        self.log("stopped");
+    }
+
+    /// Ends the connections of access keys that were revoked.
+    async fn sweep(self: Arc<Self>) {
+        loop {
+            sleep(SWEEP).await;
+            let Some(keys) = self.key_ids() else { continue };
+            let valid: HashSet<AccessVerifier> = keys.into_iter().map(|(h, _)| h).collect();
+            let state = self.state.lock().unwrap();
+            for session in state.sessions.values() {
+                if !valid.contains(&session.key) {
+                    let _ = session.revoke.send(true);
+                }
+            }
+        }
+    }
+
+    async fn connection(self: Arc<Self>, tcp: TcpStream, peer: IpAddr) {
+        let l = &self.config.limits;
+        let listen = &self.config.listen;
+        let behind_proxy = listen.trusted_proxies.contains(&peer);
+        {
+            let mut state = self.state.lock().unwrap();
+            // A braked address gets no answer at all; nor does anyone beyond the total limit.
+            if (!behind_proxy && state.brake.braked(peer, Instant::now()))
+                || state.total >= l.max_connections
+            {
+                return;
+            }
+            // Counted per address right away, so half-open handshakes cannot pile up; behind a
+            // proxy only once the real client address is known.
+            if !behind_proxy && !state.per_ip.try_add(&peer, l.max_connections_per_ip) {
+                return;
+            }
+            state.total += 1;
+        }
+        let mut slot = Slot {
+            relay: &self,
+            ip: (!behind_proxy).then_some(peer),
+            key: None,
+        };
+        let handshake = Duration::from_secs(l.handshake_timeout_secs);
+        let deadline = Instant::now() + handshake;
+        let setup = timeout(
+            handshake,
+            transport::accept(
+                tcp,
+                peer,
+                listen.mode,
+                self.tls.clone(),
+                &listen.trusted_proxies,
+                MAX_RELAY_FRAME_LEN,
+            ),
+        )
+        .await;
+        let Ok(Ok(setup)) = setup else { return };
+        let ip = setup.client_ip;
+        if behind_proxy {
+            let mut state = self.state.lock().unwrap();
+            if state.brake.braked(ip, Instant::now())
+                || !state.per_ip.try_add(&ip, l.max_connections_per_ip)
+            {
+                return;
+            }
+            slot.ip = Some(ip);
+        }
+        let (mut reader, mut writer) = (setup.reader, setup.writer);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let opened = timeout(
+            remaining,
+            self.open(&mut reader, &mut writer, setup.exporter, ip),
+        )
+        .await;
+        let Ok(Some((key, id))) = opened else {
+            writer.close().await;
+            return;
+        };
+        slot.key = Some(key);
+        self.session(reader, writer, key, &id).await;
+    }
+
+    /// Client hello, relay hello, then an access proof or an invitation. `Some` with the key's
+    /// verifier and id when the client may use the relay.
+    async fn open(
+        &self,
+        reader: &mut FrameReader,
+        writer: &mut FrameWriter,
+        exporter: Option<[u8; crate::tls::EXPORTER_LEN]>,
+        ip: IpAddr,
+    ) -> Option<(AccessVerifier, String)> {
+        let refuse = |e: RelayError| RelayFrame::Error(e).encode();
+        let frame = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
+        let RelayFrame::ClientHello { version, nonce } = frame else {
+            return None;
+        };
+        if version != RELAY_PROTOCOL_VERSION {
+            let _ = writer.send(refuse(RelayError::UnsupportedVersion)).await;
+            return None;
+        }
+        let binding: &[u8] = exporter.as_ref().map_or(&[], |e| &e[..]);
+        let (hello, challenge) = link::relay_hello(self.identity.key(), &nonce, binding).ok()?;
+        writer.send(hello.encode()).await.ok()?;
+
+        let proof = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
+        if !matches!(proof, RelayFrame::Auth { .. } | RelayFrame::Redeem { .. }) {
+            return None;
+        }
+        // A bad signature counts as a failed attempt like an unknown key.
+        let verifier = link::verify_access(&proof, &nonce, &challenge, binding).ok();
+        let found = match (&proof, verifier) {
+            (RelayFrame::Auth { .. }, Some(verifier)) => {
+                let keys = self.key_ids().unwrap_or_default();
+                codes::find(&verifier, keys.iter().map(|(h, id)| (h, id.clone())))
+                    .map(|id| (verifier, id))
+            }
+            (RelayFrame::Redeem { code, .. }, Some(verifier)) => codes::invite_hash(code)
+                .and_then(|hash| {
+                    self.store.redeem(&hash, &verifier).unwrap_or_else(|e| {
+                        self.log(&format!("store: {e}"));
+                        None
+                    })
+                })
+                .map(|id| {
+                    self.log(&format!("invitation redeemed key={id}"));
+                    (verifier, id)
+                }),
+            _ => None,
+        };
+        let Some((verifier, id)) = found else {
+            let wait = self.state.lock().unwrap().brake.fail(ip, Instant::now());
+            self.log("access denied");
+            sleep(wait).await;
+            let _ = writer.send(refuse(RelayError::AccessDenied)).await;
+            return None;
+        };
+        let admitted = {
+            let mut state = self.state.lock().unwrap();
+            state.brake.succeed(ip);
+            state
+                .per_key
+                .try_add(&verifier, self.config.limits.max_connections_per_key)
+        };
+        if !admitted {
+            let _ = writer.send(refuse(RelayError::LimitReached)).await;
+            return None;
+        }
+        if writer.send(RelayFrame::AuthOk.encode()).await.is_err() {
+            self.state.lock().unwrap().per_key.remove(&verifier);
+            return None;
+        }
+        Some((verifier, id))
+    }
+
+    async fn session(
+        &self,
+        mut reader: FrameReader,
+        mut writer: FrameWriter,
+        key: AccessVerifier,
+        id: &str,
+    ) {
+        let limits = &self.config.limits;
+        let max = MAX_RELAY_FRAME_LEN;
+        let idle = Duration::from_secs(limits.idle_timeout_secs);
+        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(QUEUE);
+        let (revoke, mut revoked) = watch::channel(false);
+        let conn = {
+            let mut state = self.state.lock().unwrap();
+            state.next_conn += 1;
+            let conn = state.next_conn;
+            state.sessions.insert(conn, Session { key, revoke });
+            state
+                .buckets
+                .entry(key)
+                .or_insert_with(|| Bucket::new(limits.bandwidth_per_key, Instant::now()));
+            conn
+        };
+        let (in_tx, mut in_rx) = mpsc::channel::<Vec<u8>>(4);
+        let reading = tokio::spawn(async move {
+            while let Ok(frame) = reader.next(max).await {
+                if in_tx.send(frame).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let started = Instant::now();
+        let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
+        let mut mine: HashSet<Addr> = HashSet::new();
+        let mut last = Instant::now();
+        loop {
+            let reply = tokio::select! {
+                _ = revoked.changed() => break,
+                _ = tokio::time::sleep_until((last + idle).into()) => break,
+                out = rx.recv() => {
+                    let Some(out) = out else { break };
+                    bytes_out += out.len() as u64;
+                    if writer.send(out).await.is_err() { break }
+                    continue;
+                }
+                frame = in_rx.recv() => {
+                    let Some(frame) = frame else { break };
+                    last = Instant::now();
+                    bytes_in += frame.len() as u64;
+                    let wait = {
+                        let mut state = self.state.lock().unwrap();
+                        state.buckets.get_mut(&key).map_or(Duration::ZERO, |b| b.take(frame.len(), last))
+                    };
+                    if !wait.is_zero() {
+                        sleep(wait).await;
+                    }
+                    match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &tx, &mut mine)) {
+                        Some(Step::Reply(reply)) => reply,
+                        Some(Step::Forward { target, frame, to }) => {
+                            // Keep draining our own queue while waiting for the receiver's, so
+                            // two busy connections sending to each other never block each other.
+                            let send = target.send(frame);
+                            tokio::pin!(send);
+                            let give_up = sleep(DELIVER_WAIT);
+                            tokio::pin!(give_up);
+                            let mut reply = None;
+                            loop {
+                                tokio::select! {
+                                    sent = &mut send => {
+                                        if sent.is_err() { reply = Some(RelayFrame::Unreachable(to)) }
+                                        break;
+                                    }
+                                    _ = &mut give_up => {
+                                        reply = Some(RelayFrame::Unreachable(to));
+                                        break;
+                                    }
+                                    Some(out) = rx.recv() => {
+                                        bytes_out += out.len() as u64;
+                                        if writer.send(out).await.is_err() { break }
+                                    }
+                                }
+                            }
+                            reply
+                        }
+                        None => Some(RelayFrame::Error(RelayError::Malformed)),
+                    }
+                }
+            };
+            if let Some(reply) = reply {
+                let fatal = matches!(reply, RelayFrame::Error(RelayError::Malformed));
+                let frame = reply.encode();
+                bytes_out += frame.len() as u64;
+                if writer.send(frame).await.is_err() || fatal {
+                    break;
+                }
+            }
+        }
+        reading.abort();
+        writer.close().await;
+        {
+            let mut state = self.state.lock().unwrap();
+            for addr in &mine {
+                if state.routes.get(addr).is_some_and(|r| r.conn == conn) {
+                    state.routes.remove(addr);
+                }
+            }
+            state.sessions.remove(&conn);
+        }
+        self.log(&format!(
+            "session key={id} in={bytes_in} out={bytes_out} secs={}",
+            started.elapsed().as_secs()
+        ));
+    }
+
+    /// One message of an open session: the answer to send back, or a frame to pass on.
+    fn handle(
+        &self,
+        frame: RelayFrame,
+        conn: u64,
+        tx: &mpsc::Sender<Vec<u8>>,
+        mine: &mut HashSet<Addr>,
+    ) -> Step {
+        let refuse = |e| Step::Reply(Some(RelayFrame::Error(e)));
+        Step::Reply(match frame {
+            RelayFrame::Register(addr) => {
+                if mine.contains(&addr) {
+                    return Step::Reply(Some(RelayFrame::Registered(addr)));
+                }
+                if mine.len() >= self.config.limits.max_addresses_per_connection {
+                    return refuse(RelayError::LimitReached);
+                }
+                let mut state = self.state.lock().unwrap();
+                if state.routes.contains_key(&addr) {
+                    return refuse(RelayError::AddressInUse);
+                }
+                state.routes.insert(
+                    addr,
+                    Route {
+                        conn,
+                        tx: tx.clone(),
+                    },
+                );
+                mine.insert(addr);
+                Some(RelayFrame::Registered(addr))
+            }
+            RelayFrame::Unregister(addr) => {
+                if mine.remove(&addr) {
+                    self.state.lock().unwrap().routes.remove(&addr);
+                }
+                None
+            }
+            RelayFrame::Send { from, to, payload } => {
+                if !mine.contains(&from) {
+                    return refuse(RelayError::NotRegistered);
+                }
+                let target = self
+                    .state
+                    .lock()
+                    .unwrap()
+                    .routes
+                    .get(&to)
+                    .map(|r| r.tx.clone());
+                let Some(target) = target else {
+                    return Step::Reply(Some(RelayFrame::Unreachable(to)));
+                };
+                let frame = RelayFrame::Deliver { from, to, payload }.encode();
+                return Step::Forward { target, frame, to };
+            }
+            RelayFrame::Ping(n) => Some(RelayFrame::Pong(n)),
+            RelayFrame::Pong(_) => None,
+            _ => Some(RelayFrame::Error(RelayError::Malformed)),
+        })
+    }
+}
+
+enum Step {
+    Reply(Option<RelayFrame>),
+    Forward {
+        target: mpsc::Sender<Vec<u8>>,
+        frame: Vec<u8>,
+        to: Addr,
+    },
+}

@@ -1369,6 +1369,62 @@ jobs:
   # Found crash -> regression test: put the input into fuzz/regressions/<target>/
   # (every run executes those first) and add a unit test with it in the parser's
   # module (example: FUZZ_INPUTS in src/osc133.rs).
+  relay:
+    name: Relay (patina-relay)
+    # The relay program: its loopback tests, clippy (also for the client part alone, which
+    # Patina uses), a release binary, and the container started the way docs/relay.md runs it
+    # (read-only, no capabilities, the seccomp profile) with a client going through it.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: relay-${{ hashFiles('Cargo.lock') }}
+          restore-keys: relay-
+      - name: Set up Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
+      - name: Tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked -p patina-relay
+      - name: Formatting and clippy (with and without the server part)
+        run: |
+          cargo fmt -p patina-relay --check
+          cargo clippy --locked -p patina-relay --all-targets -- -D warnings
+          cargo clippy --locked -p patina-relay --no-default-features -- -D warnings
+      - name: Release binary
+        run: cargo build --release --locked -p patina-relay
+      - name: Container, started read-only without capabilities under the seccomp profile, with a client through it
+        if: ${{ !inputs.quick }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f relay/Containerfile -t patina-relay .
+          dir="$RUNNER_TEMP/relay"
+          mkdir -p "$dir"
+          printf 'state_dir = "/var/lib/patina-relay"\n[listen]\naddress = "0.0.0.0:7443"\n' > "$dir/relay.toml"
+          chmod 0644 "$dir/relay.toml"
+          docker volume create patina-relay-state
+          opts=(--read-only --cap-drop=all --security-opt=no-new-privileges
+                --security-opt seccomp=relay/seccomp.json
+                -v "$dir/relay.toml:/etc/patina-relay/relay.toml:ro"
+                -v patina-relay-state:/var/lib/patina-relay)
+          docker run --rm "${opts[@]}" patina-relay init
+          fingerprint=$(docker run --rm "${opts[@]}" patina-relay fingerprint)
+          code=$(docker run --rm "${opts[@]}" patina-relay invite --name ci | sed -n 's/^invitation code: //p')
+          docker run -d --name patina-relay "${opts[@]}" -p 127.0.0.1:7443:7443 patina-relay
+          sleep 2
+          PATINA_RELAY_SMOKE="7443 $fingerprint $code" cargo test --locked -p patina-relay \
+            --test relay -- --ignored --exact external_relay_smoke | tee "$RUNNER_TEMP/smoke.log"
+          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/smoke.log"
+          docker logs patina-relay 2>&1 | tee "$RUNNER_TEMP/relay.log"
+          grep -q "session key=ci " "$RUNNER_TEMP/relay.log"
+          test "$(docker inspect -f '{{.State.Running}}' patina-relay)" = true
+
   fuzz-build:
     name: Fuzz targets (build)
     runs-on: ubuntu-latest

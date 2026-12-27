@@ -1,0 +1,709 @@
+//! The relay end to end on loopback: a real relay on 127.0.0.1 with a throwaway state folder,
+//! blocking clients as Patina would use them.
+
+use patina_link::frame::MAX_FRAME_LEN;
+use patina_link::relay::{RelayAddress, RelayError, RelayFrame};
+use patina_link::AccessKey;
+use patina_relay::client::{Client, Error, Mode, Options};
+use patina_relay::codes;
+use patina_relay::config::Config;
+use patina_relay::identity::{Identity, IDENTITY_FILE};
+use patina_relay::server::{self, Relay};
+use patina_relay::store::Store;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+struct TestRelay {
+    runtime: Option<tokio::runtime::Runtime>,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    relay: Arc<Relay>,
+    port: u16,
+    dir: PathBuf,
+    logs: Arc<Mutex<Vec<String>>>,
+    fingerprint: String,
+}
+
+impl Drop for TestRelay {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown_timeout(Duration::from_secs(2));
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn temp_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "patina-relay-test-{}-{}",
+        std::process::id(),
+        codes::hex(codes::random::<6>().as_ref())
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A relay in `mode` with `extra` config lines (listen keys first, then other tables).
+fn start(mode: &str, listen_extra: &str, rest: &str) -> TestRelay {
+    let dir = temp_dir();
+    let text = format!(
+        "state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:0\"\nmode = \"{mode}\"\n\
+         {listen_extra}\n{rest}"
+    );
+    std::fs::write(dir.join("relay.toml"), &text).unwrap();
+    let config = Config::load(&dir.join("relay.toml")).unwrap();
+    let store = Store::open(&config.state_dir).unwrap();
+    let identity = Identity::generate().unwrap();
+    std::fs::write(config.state_dir.join(IDENTITY_FILE), &*identity.to_file()).unwrap();
+    let fingerprint = identity.fingerprint();
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let sink_logs = Arc::clone(&logs);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let (relay, port) = runtime.block_on(async {
+        let listener = server::bind(&config.listen).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let relay = Arc::new(
+            Relay::new(
+                config,
+                identity,
+                store,
+                Arc::new(move |line: &str| sink_logs.lock().unwrap().push(line.to_string())),
+            )
+            .unwrap(),
+        );
+        tokio::spawn(Arc::clone(&relay).serve(listener, async {
+            let _ = stopped.await;
+        }));
+        (relay, port)
+    });
+    TestRelay {
+        runtime: Some(runtime),
+        stop: Some(stop),
+        relay,
+        port,
+        dir,
+        logs,
+        fingerprint,
+    }
+}
+
+impl TestRelay {
+    fn options(&self, mode: Mode) -> Options {
+        Options {
+            host: "localhost".into(),
+            port: self.port,
+            mode,
+            fingerprint: self.fingerprint.clone(),
+            pq_only: true,
+            timeout: Duration::from_secs(10),
+        }
+    }
+
+    fn store(&self) -> Store {
+        Store::open(&self.dir.join("state")).unwrap()
+    }
+
+    /// A client that redeemed a fresh invitation.
+    fn joined(&self, mode: Mode) -> (Client, AccessKey) {
+        let code = self.store().invite("dev", 3600, 1).unwrap();
+        let mut client = Client::connect(&self.options(mode)).unwrap();
+        let key = client.redeem(&code).unwrap();
+        (client, key)
+    }
+
+    fn logs(&self) -> String {
+        self.logs.lock().unwrap().join("\n")
+    }
+}
+
+fn tls() -> Mode {
+    Mode::Tls
+}
+
+fn wait_until(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !what() {
+        assert!(Instant::now() < end, "timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn tls_negotiates_the_strongest_hybrid_post_quantum_group() {
+    let relay = start("tls", "", "");
+    let client = Client::connect(&relay.options(tls())).unwrap();
+    assert_eq!(client.info.group.as_deref(), Some("secp384r1MLKEM1024"));
+    assert!(client.info.pq && client.info.bound);
+    assert_eq!(client.info.fingerprint, relay.fingerprint);
+
+    // A client that prefers X25519MLKEM768 still gets a hybrid group.
+    let provider =
+        patina_relay::tls::provider(vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768]);
+    let group = raw_handshake(relay.port, provider).unwrap();
+    assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+}
+
+/// A TLS handshake with `provider`; the negotiated group, or the error.
+fn raw_handshake(
+    port: u16,
+    provider: rustls::crypto::CryptoProvider,
+) -> Result<rustls::NamedGroup, String> {
+    #[derive(Debug)]
+    struct AnyCert;
+    impl rustls::client::danger::ServerCertVerifier for AnyCert {
+        fn verify_server_cert(
+            &self,
+            _: &rustls::pki_types::CertificateDer<'_>,
+            _: &[rustls::pki_types::CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>,
+            _: &[u8],
+            _: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &rustls::pki_types::CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &rustls::pki_types::CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            rustls::crypto::aws_lc_rs::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCert))
+        .with_no_client_auth();
+    let mut conn =
+        rustls::ClientConnection::new(Arc::new(config), "localhost".try_into().unwrap()).unwrap();
+    let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    while conn.is_handshaking() {
+        conn.complete_io(&mut tcp).map_err(|e| e.to_string())?;
+    }
+    Ok(conn.negotiated_key_exchange_group().unwrap().name())
+}
+
+#[test]
+fn a_classical_key_exchange_is_refused_unless_allowed() {
+    let classical =
+        || patina_relay::tls::provider(vec![rustls::crypto::aws_lc_rs::kx_group::X25519]);
+    let strict = start("tls", "", "");
+    assert!(raw_handshake(strict.port, classical()).is_err());
+
+    let lenient = start("tls", "pq_only = false", "");
+    assert_eq!(
+        raw_handshake(lenient.port, classical()).unwrap(),
+        rustls::NamedGroup::X25519
+    );
+    let mut options = lenient.options(tls());
+    options.pq_only = false;
+    let client = Client::connect(&options).unwrap();
+    // Offered both, the hybrid group still wins.
+    assert!(client.info.pq);
+}
+
+#[test]
+fn a_wrong_pinned_identity_stops_before_the_access_key() {
+    let relay = start("tls", "", "");
+    let mut options = relay.options(tls());
+    options.fingerprint = Identity::generate().unwrap().fingerprint();
+    assert!(matches!(Client::connect(&options), Err(Error::Identity)));
+    assert!(!relay.logs().contains("denied"));
+}
+
+#[test]
+fn an_invitation_is_redeemed_once_and_its_key_works_later() {
+    let relay = start("tls", "", "[limits]\nbrake_base_secs = 1\n");
+    let code = relay.store().invite("laptop", 3600, 1).unwrap();
+    let mut client = Client::connect(&relay.options(tls())).unwrap();
+    let key = client.redeem(&code).unwrap();
+    let stored = relay.store().read().unwrap().keys;
+    assert_eq!(stored[0].id, "laptop");
+    assert_eq!(stored[0].verifier, codes::hex(&key.verifier()));
+    client.close();
+
+    let mut again = Client::connect(&relay.options(tls())).unwrap();
+    assert!(matches!(
+        again.redeem(&code),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+
+    // After the brake (one second, then as long again without answers).
+    std::thread::sleep(Duration::from_millis(2100));
+    let mut later = Client::connect(&relay.options(tls())).unwrap();
+    later.auth(&key).unwrap();
+}
+
+#[test]
+fn an_access_key_from_the_config_works_and_a_wrong_proof_is_refused() {
+    let key = AccessKey::generate().unwrap();
+    let relay = start(
+        "tls",
+        "",
+        &format!(
+            "[[access_keys]]\nid = \"pc\"\nverifier = \"{}\"\n",
+            codes::hex(&key.verifier())
+        ),
+    );
+    let mut client = Client::connect(&relay.options(tls())).unwrap();
+    client.auth(&key).unwrap();
+    client.ping(1).unwrap();
+    assert_eq!(client.recv().unwrap(), RelayFrame::Pong(1));
+    assert_eq!(relay.relay.snapshot().key_ids, ["pc"]);
+
+    // A proof signed for another connection (other nonce and challenge) is refused.
+    let mut other = Client::connect(&relay.options(tls())).unwrap();
+    let stale = key.auth(&[0; 32], &[0; 32], b"", None).unwrap();
+    other.send_frame(&stale).unwrap();
+    assert!(matches!(
+        other.recv(),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+}
+
+#[test]
+fn an_unknown_access_key_is_refused_and_braked() {
+    let relay = start(
+        "tls",
+        "",
+        "[limits]\nbrake_base_secs = 2\nbrake_max_secs = 8\n",
+    );
+    let mut client = Client::connect(&relay.options(tls())).unwrap();
+    let started = Instant::now();
+    let result = client.auth(&AccessKey::generate().unwrap());
+    assert!(matches!(
+        result,
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    // During the brake the address gets no answer at all.
+    let mut options = relay.options(tls());
+    options.timeout = Duration::from_secs(3);
+    assert!(Client::connect(&options).is_err());
+    assert!(relay.logs().contains("access denied"));
+}
+
+#[test]
+fn frames_are_forwarded_between_addresses_only() {
+    let relay = start("tls", "", "");
+    let (mut a, _) = relay.joined(tls());
+    let (mut b, _) = relay.joined(tls());
+    let (addr_a, addr_b) = (
+        RelayAddress::random().unwrap(),
+        RelayAddress::random().unwrap(),
+    );
+    a.register(&addr_a).unwrap();
+    b.register(&addr_b).unwrap();
+
+    a.send(&addr_a, &addr_b, b"sealed frame").unwrap();
+    assert_eq!(
+        b.recv().unwrap(),
+        RelayFrame::Deliver {
+            from: addr_a,
+            to: addr_b,
+            payload: b"sealed frame".to_vec()
+        }
+    );
+    b.send(&addr_b, &addr_a, b"answer").unwrap();
+    assert!(
+        matches!(a.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"answer")
+    );
+
+    // Nobody online at an address: the sender learns it.
+    let nobody = RelayAddress::random().unwrap();
+    a.send(&addr_a, &nobody, b"x").unwrap();
+    assert_eq!(a.recv().unwrap(), RelayFrame::Unreachable(nobody));
+    // An address held by another connection cannot be taken over.
+    assert!(matches!(
+        b.register(&addr_a),
+        Err(Error::Refused(RelayError::AddressInUse))
+    ));
+    // Nor can a connection send from an address that is not its own.
+    b.send(&addr_a, &addr_b, b"forged").unwrap();
+    assert!(matches!(
+        b.recv(),
+        Err(Error::Refused(RelayError::NotRegistered))
+    ));
+    b.close();
+    wait_until(|| relay.relay.snapshot().connections == 1);
+    // The address of a closed connection is free again.
+    let (mut c, _) = relay.joined(tls());
+    c.register(&addr_b).unwrap();
+}
+
+#[test]
+fn websocket_modes_carry_the_same_protocol() {
+    for (mode, client_mode) in [
+        (
+            "wss",
+            Mode::Wss {
+                path: "/relay".into(),
+            },
+        ),
+        ("ws", Mode::PlainWs { path: "/".into() }),
+    ] {
+        let relay = start(mode, "", "");
+        let (mut a, _) = relay.joined(client_mode.clone());
+        let (mut b, _) = relay.joined(client_mode.clone());
+        assert_eq!(a.info.bound, mode == "wss");
+        assert_eq!(a.info.pq, mode == "wss");
+        let (addr_a, addr_b) = (
+            RelayAddress::random().unwrap(),
+            RelayAddress::random().unwrap(),
+        );
+        a.register(&addr_a).unwrap();
+        b.register(&addr_b).unwrap();
+        a.send(&addr_a, &addr_b, b"over websocket").unwrap();
+        assert!(
+            matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"over websocket")
+        );
+    }
+}
+
+#[test]
+fn a_trusted_proxy_names_the_client_address_for_the_brake() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    // A client behind the proxy (X-Forwarded-For) fails once.
+    let mut tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut request = tungstenite::client::IntoClientRequest::into_client_request(format!(
+        "ws://localhost:{}/",
+        relay.port
+    ))
+    .unwrap();
+    request
+        .headers_mut()
+        .insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+    let (mut ws, _) = tungstenite::client(request, &mut tcp).unwrap();
+    let nonce = [3; 32];
+    ws.send(tungstenite::Message::Binary(
+        RelayFrame::ClientHello { version: 1, nonce }
+            .encode()
+            .into(),
+    ))
+    .unwrap();
+    let tungstenite::Message::Binary(hello) = ws.read().unwrap() else {
+        panic!("no hello")
+    };
+    let RelayFrame::Hello { challenge, .. } = RelayFrame::decode(&hello).unwrap() else {
+        panic!("no hello")
+    };
+    let proof = AccessKey::generate()
+        .unwrap()
+        .auth(&nonce, &challenge, b"", None)
+        .unwrap();
+    ws.send(tungstenite::Message::Binary(proof.encode().into()))
+        .unwrap();
+    wait_until(|| relay.logs().contains("access denied"));
+    // The braked address is the forwarded one, not the proxy: others still get through.
+    let (mut ok, _) = relay.joined(Mode::PlainWs { path: "/".into() });
+    ok.ping(7).unwrap();
+    assert_eq!(ok.recv().unwrap(), RelayFrame::Pong(7));
+}
+
+#[test]
+fn limits_on_connections_addresses_frames_and_idleness() {
+    let relay = start(
+        "tls",
+        "",
+        "[limits]\nmax_connections_per_key = 1\nmax_addresses_per_connection = 2\n\
+         bandwidth_per_key = 131136\nidle_timeout_secs = 2\n",
+    );
+    let (mut a, key) = relay.joined(tls());
+    // A second connection with the same key.
+    let mut second = Client::connect(&relay.options(tls())).unwrap();
+    assert!(matches!(
+        second.auth(&key),
+        Err(Error::Refused(RelayError::LimitReached))
+    ));
+
+    let addr = RelayAddress::random().unwrap();
+    a.register(&addr).unwrap();
+    a.register(&RelayAddress::random().unwrap()).unwrap();
+    assert!(matches!(
+        a.register(&RelayAddress::random().unwrap()),
+        Err(Error::Refused(RelayError::LimitReached))
+    ));
+
+    // Bandwidth: 128 KiB/s with a burst of as much; 400 KB need about two seconds more.
+    let started = Instant::now();
+    for _ in 0..4 {
+        a.send(&addr, &addr, &[0u8; 100_000]).unwrap();
+    }
+    a.ping(0).unwrap();
+    while a.recv().unwrap() != RelayFrame::Pong(0) {}
+    assert!(
+        started.elapsed() >= Duration::from_millis(1500),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // A frame above the protocol limit ends the connection.
+    // (The relay may close before the whole frame is written, so the write itself may fail.)
+    let _ = a.send(&addr, &addr, &vec![0u8; MAX_FRAME_LEN + 1024]);
+    let gone = (0..20).any(|_| a.recv().is_err());
+    assert!(gone);
+
+    // An idle connection is closed after idle_timeout_secs.
+    wait_until(|| relay.relay.snapshot().connections == 0);
+    let mut idle = Client::connect(&relay.options(tls())).unwrap();
+    idle.auth(&key).unwrap();
+    let started = Instant::now();
+    assert!(idle.recv().is_err());
+    assert!(
+        started.elapsed() >= Duration::from_secs(2) && started.elapsed() < Duration::from_secs(8)
+    );
+}
+
+#[test]
+fn connections_per_client_address_and_handshake_time_are_limited() {
+    let relay = start(
+        "tls",
+        "",
+        "[limits]\nmax_connections_per_ip = 1\nhandshake_timeout_secs = 1\n",
+    );
+    let first = Client::connect(&relay.options(tls())).unwrap();
+    let mut options = relay.options(tls());
+    options.timeout = Duration::from_secs(3);
+    assert!(Client::connect(&options).is_err());
+    drop(first);
+    // A client that says nothing is dropped after the handshake time.
+    wait_until(|| Client::connect(&options).is_ok());
+    let mut silent = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    silent
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let started = Instant::now();
+    let mut buf = [0u8; 16];
+    assert!(matches!(silent.read(&mut buf), Ok(0) | Err(_)));
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let _ = silent.write_all(b"late");
+}
+
+#[test]
+fn a_revoked_key_ends_its_connections() {
+    let relay = start("tls", "", "");
+    let code = relay.store().invite("phone", 3600, 1).unwrap();
+    let mut client = Client::connect(&relay.options(tls())).unwrap();
+    client.redeem(&code).unwrap();
+    assert!(relay.store().revoke("phone").unwrap());
+    let started = Instant::now();
+    assert!(client.recv().is_err());
+    assert!(started.elapsed() < Duration::from_secs(8));
+}
+
+/// Every file below `dir`, relative.
+fn files(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(
+                files(&path)
+                    .into_iter()
+                    .map(|f| format!("{}/{f}", path.file_name().unwrap().to_string_lossy())),
+            );
+        } else {
+            out.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    out.sort();
+    out
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Two paired devices run the real end-to-end handshake and a session through the relay. The
+/// relay holds and logs nothing but counts and access key ids, and nothing it forwards contains
+/// an identity, a fingerprint or the plaintext.
+#[test]
+fn the_relay_sees_no_plaintext_or_identities() {
+    use patina_link::identity::DeviceIdentity;
+    use patina_link::session::Incoming;
+    use patina_link::{Initiator, InitiatorDone, KnownPeer, PairSecret, Responder};
+
+    let relay = start("tls", "", "");
+    let (mut a, key_a) = relay.joined(tls());
+    let (mut b, _) = relay.joined(tls());
+    let (addr_a, addr_b) = (
+        RelayAddress::random().unwrap(),
+        RelayAddress::random().unwrap(),
+    );
+    a.register(&addr_a).unwrap();
+    b.register(&addr_b).unwrap();
+
+    let alice = DeviceIdentity::generate(1_700_000_000).unwrap();
+    let bob = DeviceIdentity::generate(1_700_000_001).unwrap();
+    let psk = || PairSecret::from_bytes(&[42; 32]);
+    let now = Instant::now();
+    // Everything the relay gets to see from the devices, frame by frame.
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut via_relay =
+        |from: &mut Client, to: &mut Client, f: &RelayAddress, t: &RelayAddress, data: &[u8]| {
+            seen.push(data.to_vec());
+            from.send(f, t, data).unwrap();
+            match to.recv().unwrap() {
+                RelayFrame::Deliver { payload, .. } => payload,
+                other => panic!("{other:?}"),
+            }
+        };
+    let (init, m1) = Initiator::start(&alice, bob.public(), &psk(), 10).unwrap();
+    let m1 = via_relay(&mut a, &mut b, &addr_a, &addr_b, &m1);
+    let (resp, m2) = Responder::accept(&bob, &m1, |fp| {
+        (*fp == alice.fingerprint()).then(|| KnownPeer {
+            identity: alice.public().clone(),
+            secret: psk(),
+            last_timestamp: 0,
+        })
+    })
+    .unwrap();
+    let m2 = via_relay(&mut b, &mut a, &addr_b, &addr_a, &m2);
+    let InitiatorDone {
+        mut session,
+        finish,
+        ..
+    } = init.read_response(&m2, now).unwrap();
+    let finish = via_relay(&mut a, &mut b, &addr_a, &addr_b, &finish);
+    let mut bob_session = resp.finish(&finish, now).unwrap();
+    let secret = b"PLAINTEXT-MARKER cat /etc/shadow";
+    let sealed = session.encrypt(secret, now).unwrap();
+    let sealed = via_relay(&mut a, &mut b, &addr_a, &addr_b, &sealed);
+    assert!(
+        matches!(bob_session.decrypt(&sealed, now).unwrap(), Incoming::Data(d) if d.as_slice() == secret)
+    );
+
+    let identities = [
+        alice.public().to_bytes(),
+        bob.public().to_bytes(),
+        alice.fingerprint().to_string().into_bytes(),
+        bob.fingerprint().to_string().into_bytes(),
+    ];
+    for frame in &seen {
+        assert!(!contains(frame, secret), "plaintext seen by the relay");
+        for id in &identities {
+            // Any 32-byte piece of an identity (a public key, a root key) would show it.
+            assert!(
+                !id.chunks(32)
+                    .filter(|c| c.len() == 32)
+                    .any(|c| contains(frame, c)),
+                "identity material seen by the relay"
+            );
+        }
+    }
+
+    // In memory: counts and access key ids, nothing else.
+    let snapshot = relay.relay.snapshot();
+    assert_eq!(snapshot.connections, 2);
+    assert_eq!(snapshot.addresses, 2);
+    assert_eq!(snapshot.key_ids, ["dev", "dev-2"]);
+    a.close();
+    b.close();
+    wait_until(|| relay.relay.snapshot().connections == 0);
+
+    // The start line names the relay's own listening address; every other line is checked.
+    let logs: String = relay
+        .logs()
+        .lines()
+        .filter(|l| !l.contains(" listening on "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(logs.contains("session key=dev "));
+    for secret in [
+        addr_a.to_string(),
+        addr_b.to_string(),
+        codes::hex(&addr_a.0),
+        "PLAINTEXT".to_string(),
+        key_a.to_code().to_string(),
+        alice.fingerprint().to_string(),
+        "127.0.0.1".to_string(),
+    ] {
+        assert!(!logs.contains(&secret), "the log shows {secret}");
+    }
+    // On disk: the config, the identity key, the store with hashes and its lock; nothing else.
+    assert_eq!(
+        files(&relay.dir),
+        [
+            "relay.toml",
+            "state/identity.key",
+            "state/store.json",
+            "state/store.lock"
+        ]
+    );
+    let store = std::fs::read(relay.dir.join("state/store.json")).unwrap();
+    assert!(!contains(&store, codes::hex(key_a.as_bytes()).as_bytes()));
+    assert!(!contains(&store, addr_a.to_string().as_bytes()));
+}
+
+#[test]
+fn the_example_config_is_valid() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/relay.toml"
+    ))
+    .unwrap();
+    let config = Config::parse(&text).unwrap();
+    assert!(config.listen.pq_only);
+}
+
+/// Against a relay started elsewhere (the container in CI):
+/// `PATINA_RELAY_SMOKE="<port> <fingerprint> <invitation code>"`, relay on 127.0.0.1.
+#[test]
+#[ignore = "needs a running relay; CI starts the container for it"]
+fn external_relay_smoke() {
+    let spec = std::env::var("PATINA_RELAY_SMOKE").expect("PATINA_RELAY_SMOKE");
+    let [port, fingerprint, code] = spec.split_whitespace().collect::<Vec<_>>()[..] else {
+        panic!("PATINA_RELAY_SMOKE: port fingerprint code");
+    };
+    let options = Options {
+        host: "127.0.0.1".into(),
+        port: port.parse().unwrap(),
+        mode: Mode::Tls,
+        fingerprint: fingerprint.into(),
+        pq_only: true,
+        timeout: Duration::from_secs(10),
+    };
+    let mut client = Client::connect(&options).unwrap();
+    assert!(client.info.pq && client.info.bound);
+    let key = client.redeem(code).unwrap();
+    let addr = RelayAddress::random().unwrap();
+    client.register(&addr).unwrap();
+    client.send(&addr, &addr, b"through the container").unwrap();
+    assert!(
+        matches!(client.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"through the container")
+    );
+    client.close();
+    let mut again = Client::connect(&options).unwrap();
+    again.auth(&key).unwrap();
+}

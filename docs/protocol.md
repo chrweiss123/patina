@@ -94,24 +94,43 @@ An offer without an acceptable suite is refused, never answered with a weaker on
 - A device registers a **random 128-bit address at each relay** (different at every relay,
   changeable at any time); peers learn each other's addresses through the encrypted session.
   Relays therefore cannot link a device across relays, and nothing on the wire names a device.
-- Relay access needs an **access key** (256 bits) per relay, from `patina-relay invite` or the
-  relay's configuration, separate from the device identity. The device proves it with
-  `HKDF-SHA-512(salt = relay challenge, ikm = access key, info = "patina-relay access proof v1" ‖ channel binding)`,
-  where the channel binding is the TLS exporter of RFC 9266, so a proof cannot be replayed on
-  another connection. The relay logs only the key's id (8 bytes of a hash), time and volume.
-- Outer layer: TLS 1.3 with the strongest hybrid post-quantum group rustls offers (at least
-  X25519MLKEM768), or a WebSocket over such TLS behind a reverse proxy.
+- The relay has an **identity key** (hybrid Ed25519 + ML-DSA-87, as device keys) that devices
+  pin when they register the relay (its fingerprint comes with the invitation). The device
+  opens with a fresh nonce; the relay answers with a fresh challenge and signs (context
+  `patina-relay hello v1`) the transcript `version ‖ nonce ‖ challenge ‖ len(binding) ‖ binding`.
+  The channel binding is the TLS exporter of RFC 9266 (label `EXPORTER-patina-relay-hello`, 64
+  bytes) when the relay terminates TLS itself, and empty behind a reverse proxy (the device knows
+  which and requires it). So the device knows it talks to the pinned relay before it proves
+  anything; a man in the middle cannot pass the signature on, a replayed hello fails on the nonce.
+- Relay access needs an **access key** per relay, from `patina-relay invite` or the relay's
+  configuration, separate from the device identity: 256 random bits, the seed (through
+  `HKDF-SHA-512`, label `patina-relay access key v1`) of a hybrid Ed25519 + ML-DSA-87 signing
+  key. The device signs the same transcript (context `patina-relay access v1`; for a redeemed
+  invitation the code is appended). The relay stores only the **verifier**
+  `SHA3-256("patina-relay access verifier v1" ‖ public key)`: the secret never leaves the
+  device, a fake relay learns nothing usable, and a leaked relay configuration or state folder
+  grants nobody access. When a device redeems an invitation it makes the key itself; the relay
+  stores the verifier under the invitation's name. The relay logs only that name (or the first 8
+  bytes of the verifier), time and volume.
+- Outer layer: TLS 1.3 with the strongest hybrid post-quantum group rustls offers
+  (SECP384R1MLKEM1024 preferred, X25519MLKEM768), only 256-bit cipher suites, or a WebSocket over
+  such TLS behind a reverse proxy. See [relay](relay.md).
 
-Relay frames (device ↔ relay; on a byte stream each preceded by a `u32` length):
+Relay frames (device ↔ relay; on a byte stream each preceded by a `u32` length, in WebSocket
+mode one binary message each):
 
 | Tag | Frame | Direction | Fields |
 |---|---|---|---|
-| 1 | Hello | relay → device | version u8, challenge [32] |
-| 2 | Auth | device → relay | key id [8], proof [32] |
+| 11 | ClientHello | device → relay | version u8, nonce [32] |
+| 1 | Hello | relay → device | version u8, challenge [32], bound u8, identity [2624], signature [4691] |
+| 2 | Auth | device → relay | public key [2624], signature [4691] |
+| 12 | Redeem | device → relay | code (u32 length, ≤ 64 bytes), public key [2624], signature [4691] |
 | 3 | AuthOk | relay → device | – |
 | 4 / 5 | Register / Unregister | device → relay | address [16] |
+| 13 | Registered | relay → device | address [16] |
 | 6 | Send | device → relay | from [16], to [16], payload (u32 length, ≤ 128 KiB) |
 | 7 | Deliver | relay → device | from [16], to [16], payload |
+| 14 | Unreachable | relay → device | address [16] (nobody holds it; the frame was dropped) |
 | 8 / 9 | Ping / Pong | both | u64 |
 | 10 | Error | relay → device | code u8 (access denied, throttled, limit, not registered, address in use, malformed, version) |
 
@@ -195,7 +214,7 @@ rekey:      root_n+1 = HKDF-Expand(HKDF-Extract(root_n, ss_rekey), "rekey" ‖ n
 pairing:    prk = HKDF-Extract(th2, ss_KEM ‖ ISK_CPace)
             k_i2r / k_r2i = Expand(prk, "pairing i2r" / "pairing r2i", 32)
             pair secret = Expand(prk, "pair secret" ‖ th_final, 32); SAS = Expand(prk, "sas" ‖ th_final, 8)
-relay:      proof = Expand(Extract(challenge, access key), "patina-relay access proof v1" ‖ binding, 32)
+relay:      access seed = Expand(Extract("patina-relay access key v1", access key), "signing seed", 64)
 ```
 
 All labels are distinct, so no two derivations can produce the same key.

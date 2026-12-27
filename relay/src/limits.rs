@@ -1,0 +1,158 @@
+//! Limits: connection counts (total, per access key, per client address), the bandwidth of an
+//! access key, and the brake that slows down failed attempts from a client address.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+
+/// Exponential brake per client address: every failure doubles the wait (from `base` up to
+/// `max`). The failing connection gets its answer only after the wait, and for as long again
+/// the address gets no answer at all. A success clears it.
+pub struct Brake {
+    base: Duration,
+    max: Duration,
+    entries: HashMap<IpAddr, (u32, Instant)>,
+}
+
+impl Brake {
+    pub fn new(base: Duration, max: Duration) -> Self {
+        Self {
+            base,
+            max,
+            entries: HashMap::new(),
+        }
+    }
+
+    /// Whether `ip` must wait now.
+    pub fn braked(&self, ip: IpAddr, now: Instant) -> bool {
+        self.entries.get(&ip).is_some_and(|(_, until)| now < *until)
+    }
+
+    /// Records a failure; returns how long `ip` is braked.
+    pub fn fail(&mut self, ip: IpAddr, now: Instant) -> Duration {
+        // Forget addresses whose brake ran out long ago, so the table cannot grow without end.
+        let forget = self.max * 4;
+        self.entries
+            .retain(|_, (_, until)| now.saturating_duration_since(*until) < forget);
+        let entry = self.entries.entry(ip).or_insert((0, now));
+        entry.0 = entry.0.saturating_add(1);
+        let wait = self
+            .base
+            .saturating_mul(1u32 << (entry.0 - 1).min(20))
+            .min(self.max);
+        entry.1 = now + wait * 2;
+        wait
+    }
+
+    pub fn succeed(&mut self, ip: IpAddr) {
+        self.entries.remove(&ip);
+    }
+}
+
+/// A token bucket: `rate` bytes per second, bursts up to one second's worth.
+pub struct Bucket {
+    rate: u64,
+    tokens: f64,
+    last: Instant,
+}
+
+impl Bucket {
+    pub fn new(rate: u64, now: Instant) -> Self {
+        Self {
+            rate,
+            tokens: rate as f64,
+            last: now,
+        }
+    }
+
+    /// Takes `bytes`; returns how long the sender has to wait before it may go on.
+    pub fn take(&mut self, bytes: usize, now: Instant) -> Duration {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+        self.last = now;
+        self.tokens = (self.tokens + elapsed * self.rate as f64).min(self.rate as f64);
+        self.tokens -= bytes as f64;
+        if self.tokens >= 0.0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(-self.tokens / self.rate as f64)
+        }
+    }
+}
+
+/// Open connections counted by key; `try_add` refuses beyond `max` per key.
+pub struct Counter<K> {
+    counts: HashMap<K, usize>,
+}
+
+impl<K> Default for Counter<K> {
+    fn default() -> Self {
+        Self {
+            counts: HashMap::new(),
+        }
+    }
+}
+
+impl<K: std::hash::Hash + Eq + Clone> Counter<K> {
+    pub fn try_add(&mut self, key: &K, max: usize) -> bool {
+        let count = self.counts.entry(key.clone()).or_insert(0);
+        if *count >= max {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
+    pub fn remove(&mut self, key: &K) {
+        if let Some(count) = self.counts.get_mut(key) {
+            *count -= 1;
+            if *count == 0 {
+                self.counts.remove(key);
+            }
+        }
+    }
+
+    pub fn get(&self, key: &K) -> usize {
+        self.counts.get(key).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brake_doubles_up_to_its_maximum_and_clears_on_success() {
+        let ip: IpAddr = "192.0.2.1".parse().unwrap();
+        let mut brake = Brake::new(Duration::from_secs(1), Duration::from_secs(5));
+        let t = Instant::now();
+        assert!(!brake.braked(ip, t));
+        assert_eq!(brake.fail(ip, t), Duration::from_secs(1));
+        assert!(brake.braked(ip, t));
+        assert_eq!(brake.fail(ip, t), Duration::from_secs(2));
+        assert_eq!(brake.fail(ip, t), Duration::from_secs(4));
+        assert_eq!(brake.fail(ip, t), Duration::from_secs(5));
+        assert!(brake.braked(ip, t + Duration::from_secs(9)));
+        assert!(!brake.braked(ip, t + Duration::from_secs(10)));
+        brake.succeed(ip);
+        assert_eq!(brake.fail(ip, t), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_bucket_lets_a_burst_through_and_then_paces() {
+        let t = Instant::now();
+        let mut bucket = Bucket::new(1000, t);
+        assert_eq!(bucket.take(1000, t), Duration::ZERO);
+        assert_eq!(bucket.take(500, t), Duration::from_millis(500));
+        assert_eq!(bucket.take(0, t + Duration::from_secs(2)), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_counter_refuses_beyond_its_maximum() {
+        let mut counter = Counter::default();
+        assert!(counter.try_add(&"k", 2) && counter.try_add(&"k", 2));
+        assert!(!counter.try_add(&"k", 2));
+        counter.remove(&"k");
+        assert!(counter.try_add(&"k", 2));
+        assert_eq!(counter.get(&"x"), 0);
+    }
+}

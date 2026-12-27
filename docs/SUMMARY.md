@@ -26,6 +26,7 @@
 - [Live hosts](live-hosts.md)
 - [SSH tunnels](tunnels.md)
 - [VPN for a pane](vpn.md)
+- [Relay (patina-relay)](relay.md)
 - [Shared ssh connections](ssh-sharing.md)
 - [Password filler](password-filler.md)
 - [tmux](tmux.md)
