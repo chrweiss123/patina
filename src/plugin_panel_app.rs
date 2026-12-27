@@ -708,6 +708,14 @@ impl App {
                 state.filter = text.chars().take(ui::MAX_TEXT).collect();
                 state.offset = 0.0;
                 open.rearrange(&table);
+                // The table itself to the top too: its rows are laid out from there now.
+                let top = iced::widget::operation::scroll_to(
+                    scroll_id(&table),
+                    iced::widget::operation::AbsoluteOffset {
+                        x: None,
+                        y: Some(0.0),
+                    },
+                );
                 let events = open
                     .tree
                     .as_ref()
@@ -716,11 +724,15 @@ impl App {
                 if events {
                     open.filter_edit += 1;
                     let edit = open.filter_edit;
-                    return Task::perform(
-                        updater::blocking(|| std::thread::sleep(DEBOUNCE)),
-                        move |_| panel_message(Msg::FilterDue(table.clone(), edit)),
-                    );
+                    return Task::batch([
+                        top,
+                        Task::perform(
+                            updater::blocking(|| std::thread::sleep(DEBOUNCE)),
+                            move |_| panel_message(Msg::FilterDue(table.clone(), edit)),
+                        ),
+                    ]);
                 }
+                return top;
             }
             Msg::FilterDue(table, edit) => {
                 let Some(open) = self.w.plugin_panel.open.as_ref() else {

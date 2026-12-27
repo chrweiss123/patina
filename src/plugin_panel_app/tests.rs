@@ -288,6 +288,21 @@ fn keys_choose_rows_and_type_into_the_filter() {
 }
 
 #[test]
+fn a_new_filter_scrolls_the_table_to_its_top() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let mut quiet = tree(500);
+    quiet["panel"][1]["filter_events"] = json!(false);
+    answer(&mut app, &quiet);
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 5_000, 700)));
+    // A filter that every row holds leaves the height as it was: the table itself must be
+    // scrolled to where its rows are now laid out, or it shows an empty stretch.
+    let task = app.plugin_panel_message(Msg::Filter("alarms".into(), "db-".into()));
+    assert_eq!(open(&app).tables["alarms"].offset, 0.0);
+    assert_eq!(task.units(), 1, "the scroll to the top");
+}
+
+#[test]
 fn bad_trees_and_failures_show_why_and_never_break_the_sidebar() {
     let mut app = app();
     let _ = app.open_plugin_panel("alarms", "list");
