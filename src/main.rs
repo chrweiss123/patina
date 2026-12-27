@@ -17106,7 +17106,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            4 + 6 + 6,
+            4 + 7 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }

@@ -126,6 +126,10 @@ user switched Patina's Git info off (`git_info`, Settings → Terminal). It is n
 `state` of a request. Patina 1.0 and older refuse a manifest with this right; a repository
 entry of such a plugin gets `min_patina` 2.0.0. See [github](examples/github.md).
 
+Every hand-over is in the action log. With `network` the plugin can send the repository path
+and branch to its servers; the review says so, but the combination is not marked powerful (no
+screen text is involved).
+
 ## Powerful plugins
 
 A plugin with `screen.read` and `pane.send` (it can read a terminal and type into one), or with

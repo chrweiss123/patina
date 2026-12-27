@@ -4410,6 +4410,44 @@ mod tests {
     }
 
     #[test]
+    fn the_focused_panes_git_goes_only_to_plugins_with_pane_git() {
+        let with_git = NET.replace("\"palette\"]", "\"palette\", \"pane.git\"]");
+        let plain = NET.replace("name = \"net\"", "name = \"plain\"");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with_fetcher(
+            vec![
+                fixtures::installed_from(&with_git),
+                fixtures::installed_from(&plain),
+            ],
+            Arc::new(Fake::default()),
+            Arc::new(Canned::default()),
+        );
+        let request = |app: &App, name: &str, call: &Call| -> serde_json::Value {
+            serde_json::from_slice(&app.plugin_job(name, call).expect("a job").request).unwrap()
+        };
+        // Outside a repository: nothing.
+        assert!(request(&app, "net", &Call::Status).get("git").is_none());
+        app.focused_mut().git.info = Some(Arc::new(crate::git_info::GitInfo {
+            branch: Some("main".into()),
+            remote: crate::git_info::parse_remote("git@github.com:owner/repo.git"),
+            ..Default::default()
+        }));
+        let json = request(&app, "net", &Call::Status);
+        assert_eq!(
+            json["git"],
+            serde_json::json!({"branch": "main",
+                "remote": {"host": "github.com", "path": "owner/repo"}})
+        );
+        assert_eq!(outcomes(&app, Right::PaneGit), [Outcome::Ok]);
+        assert!(request(&app, "plain", &Call::Status).get("git").is_none());
+        assert!(request(&app, "net", &Call::Snippets).get("git").is_none());
+        // With the Git info switched off, plugins get nothing either.
+        app.settings.terminal.git_info = false;
+        assert!(request(&app, "net", &Call::Refresh).get("git").is_none());
+        assert_eq!(outcomes(&app, Right::PaneGit), [Outcome::Ok]);
+    }
+
+    #[test]
     fn an_exchange_fetches_from_the_approved_server_and_its_answer_shows() {
         let canned = Arc::new(Canned::default());
         let mut app = net_app(canned.clone());

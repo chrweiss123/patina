@@ -220,7 +220,7 @@ pub(crate) fn label(info: &GitInfo) -> String {
         label.push_str(&format!(" ↓{}", info.behind));
     }
     if info.changed > 0 {
-        label.push_str(" · ");
+        label += " · ";
         label.push_str(&fill(
             &count_text(info.changed, "1 changed", "{count} changed"),
             &[("count", &info.changed.to_string())],
@@ -363,6 +363,42 @@ mod tests {
         assert!(git.wants_read(&PathBuf::from("/b"), now + MIN_GAP));
         git.running = true;
         assert!(!git.wants_read(&PathBuf::from("/b"), now + MIN_GAP));
+    }
+
+    #[test]
+    fn host_panes_are_never_read_and_stale_or_switched_off_info_goes() {
+        let mut app = crate::test_env::app();
+        let id = app.focused().id;
+        // A host pane: no read starts, and what it showed goes.
+        app.focused_mut().host = Some("web-1.example.org".into());
+        app.focused_mut().git.info = Some(Arc::new(info()));
+        let _ = app.git_tick(Instant::now());
+        assert!(app.focused().git.info.is_none());
+        assert!(!app.focused().git.running);
+        app.focused_mut().host = None;
+        // An answer for a folder the pane has left is dropped.
+        app.focused_mut().git.cwd = Some(PathBuf::from("/now"));
+        app.focused_mut().git.running = true;
+        let _ = app.git_message(Msg::Read {
+            pane: id,
+            cwd: PathBuf::from("/before"),
+            info: Some(Arc::new(info())),
+        });
+        assert!(app.focused().git.info.is_none());
+        assert!(!app.focused().git.running);
+        // The right folder: shown; a command's end makes it due.
+        let _ = app.git_message(Msg::Read {
+            pane: id,
+            cwd: PathBuf::from("/now"),
+            info: Some(Arc::new(info())),
+        });
+        assert_eq!(app.focused().git_info(), Some(&info()));
+        app.git_command_finished(id);
+        assert!(app.focused().git.due);
+        // Switched off: gone everywhere.
+        app.settings.terminal.git_info = false;
+        app.sync_git_info();
+        assert!(app.focused().git_info().is_none());
     }
 
     #[test]
