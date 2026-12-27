@@ -13,8 +13,10 @@
 //! `${ }` and an array subscript `name[ ]` (also `[ ]=` in an array assignment `name=( )`), in
 //! the arguments of commands that take variable names (`let`, `declare`, `read`, `unset`, … and
 //! `test`/`printf` after `-v`, `wait` after `-p`, also right after the option), after a `case`
-//! and in a command whose command word is a substitution. A plain assignment to a variable the
-//! shell already declared as an integer is not known here.
+//! and in a command whose command word is a substitution. The arguments of `trap` (its action
+//! runs as code) and the value of a variable the shell runs as code later (`PS1`,
+//! `PROMPT_COMMAND`, … see [`CODE_VARIABLES`]) are refused the same way. A plain assignment to
+//! a variable the shell already declared as an integer is not known here.
 //!
 //! The lexer does not follow `$( )`, backticks or `${ }` inside double quotes (a new quoting
 //! level starts there), so a placeholder after such a construct is refused as well.
@@ -219,7 +221,8 @@ impl Lexer {
         // A command word with a placeholder is the quoted value itself; one with `$x` is not
         // known (a substitution in it was refused already).
         self.command = if odd { String::new() } else { word };
-        if NAME_COMMANDS.contains(&self.command.as_str()) {
+        // `trap`'s action is run as code, its other arguments are fixed words.
+        if NAME_COMMANDS.contains(&self.command.as_str()) || self.command == "trap" {
             self.evaluating();
         }
         if self.command == "case" {
@@ -758,6 +761,10 @@ mod tests {
             "export PS4={{g1}}",
             "declare PS2={{g1}}",
             "local PS1={{g1}}",
+            // The action of trap is run as code.
+            "trap {{g1}} EXIT",
+            "trap -- {{g1}} INT",
+            "builtin trap {{g1}} HUP",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -783,6 +790,7 @@ mod tests {
             "kill -p {{g1}}",
             "f() { ls {{g1}}; }; f",
             "PS1X={{g1}} make",
+            "trap -l; ls {{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }
