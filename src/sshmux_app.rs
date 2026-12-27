@@ -10,9 +10,7 @@
 //! `ssh -O exit` (Disconnect) and `ssh -O stop` (after a network loss), short and time-limited,
 //! on a background thread.
 
-use std::cell::Cell;
-#[cfg(test)]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -72,6 +70,12 @@ pub(crate) struct State {
     suspect: HashSet<Key>,
     /// The `ssh -O stop` of a suspect connection that runs, and what connects when it ended.
     stops: HashMap<Key, Vec<Waiter>>,
+    /// Every connection Patina started with its options in this run: its master may linger
+    /// (`ControlPersist`) after the last pane over it closed.
+    used: RefCell<HashSet<Key>>,
+    /// New host panes made disconnected because their shared connection is suspect: they
+    /// connect after the message that made them (see `App::sharing_flush`).
+    connect_soon: Vec<PaneId>,
     /// Tests: the fake ssh started instead of the real one (panes and control commands).
     #[cfg(test)]
     pub(crate) fake_ssh: Option<PathBuf>,
@@ -209,9 +213,9 @@ impl App {
 
     /// The shell of a host pane: `program` and `args` as `Launch::command` built and validated
     /// them, with Patina's options in front when the decision allows them. Also returns
-    /// whether the pane shares. A new pane to a shared connection that may have died with the
-    /// network (see [`Self::suspect_shared_connections`]) logs in on its own instead of
-    /// joining it; the next Connect or Reconnect stops that connection. Tests start the fake ssh when they set one (else
+    /// whether the pane shares. A shared connection that may have died with the network (see
+    /// [`Self::suspect_shared_connections`]) is never joined: new panes to it wait for its stop
+    /// ([`Self::joins_suspect`]); any other way here logs in on its own. Tests start the fake ssh when they set one (else
     /// `launch_program`, as for every host pane).
     pub(crate) fn host_shell(
         &self,
@@ -225,6 +229,9 @@ impl App {
             Decision::Share(options) if !suspect => (sshmux::with_options(options, args), true),
             Decision::Share(_) | Decision::Own(_) => (args, false),
         };
+        if shared {
+            self.note_shared(launch);
+        }
         #[cfg(test)]
         {
             self.mux.started.borrow_mut().push(args.clone());
@@ -296,8 +303,9 @@ impl App {
         }
     }
 
-    /// The network or a VPN went away: every shared connection in use now may be dead (its
-    /// master notices only minutes later), so the next connection to it stops it first.
+    /// The network or a VPN went away: every shared connection in use now, or used in this run
+    /// and perhaps still lingering without a pane, may be dead (its master notices only minutes
+    /// later), so the next connection to it stops it first.
     pub(crate) fn suspect_shared_connections(&mut self) {
         let mut keys: Vec<Key> = self
             .windows()
@@ -307,7 +315,41 @@ impl App {
             .filter_map(|pane| pane.launch.as_ref().map(sshmux::key))
             .collect();
         keys.extend(self.tmux_shared_launches().iter().map(sshmux::key));
+        keys.extend(self.mux.used.borrow().iter().cloned());
         self.mux.suspect.extend(keys);
+    }
+
+    /// Notes that a connection to `launch` was started with Patina's options.
+    pub(crate) fn note_shared(&self, launch: &Launch) {
+        self.mux.used.borrow_mut().insert(sshmux::key(launch));
+    }
+
+    /// Whether a new pane to `launch` would join a shared connection that may be dead (or is
+    /// being stopped): it is made disconnected and connects once the stop ended.
+    pub(crate) fn joins_suspect(&self, launch: &Launch) -> bool {
+        let key = sshmux::key(launch);
+        (self.mux.suspect.contains(&key) || self.mux.stops.contains_key(&key))
+            && matches!(self.sharing_decision(launch), Decision::Share(_))
+    }
+
+    /// A new host pane made disconnected by [`Self::joins_suspect`] connects after this message
+    /// (when it is in its tab): through the stop of its shared connection.
+    pub(crate) fn connect_after_stop(&mut self, id: PaneId) {
+        self.mux.connect_soon.push(id);
+    }
+
+    /// After every message: the panes of [`Self::connect_after_stop`] connect.
+    pub(crate) fn sharing_flush(&mut self) -> Task<Message> {
+        let ids = std::mem::take(&mut self.mux.connect_soon);
+        let mut tasks = Vec::new();
+        for id in ids {
+            self.for_each_window(|app| {
+                if app.pane_by_id(id).is_some() {
+                    tasks.push(app.connect_pane(id));
+                }
+            });
+        }
+        Task::batch(tasks)
     }
 
     /// Before `waiter` connects to `launch` over a shared connection that may be dead (see
@@ -1046,24 +1088,66 @@ exec sleep 600
         assert_eq!(app.mux.started.borrow().len(), started + 5);
         assert!(app.mux.stops.is_empty());
         assert!(!app.mux.suspect.contains(&key_of(&app, ids[1])));
-        // A new pane to a host whose shared connection may be dead logs in on its own; once
-        // the connection was stopped, new panes share again.
+        // A new pane to a host whose shared connection may be dead waits for its stop (it is
+        // made disconnected and connects after the message), then shares.
         loss(&mut app);
         let web01 = *ids
             .iter()
             .find(|id| app.any_pane(**id).unwrap().host.as_deref() == Some("web01"))
             .unwrap();
+        let started = app.mux.started.borrow().len();
         let fresh = open(&mut app, "web01", None);
-        assert!(!app.any_pane(fresh).unwrap().shared);
-        assert!(!last_started(&app)
-            .iter()
-            .any(|arg| arg.starts_with("ControlPath")));
-        let _ = app.disconnect_pane(web01);
-        let _ = app.update(Message::Connection(crate::connection::Msg::Connect(web01)));
+        assert_eq!(app.any_pane(fresh).unwrap().status, Status::Disconnected);
+        let _ = app.sharing_flush();
+        assert_eq!(
+            app.mux.started.borrow().len(),
+            started,
+            "the stop runs first"
+        );
+        assert!(app.waits_for_stop(Waiter::Pane {
+            id: fresh,
+            forced: false
+        }));
         let _ = app.update(Message::Sharing(Msg::StoppedSuspect(key_of(&app, web01))));
-        assert!(app.any_pane(web01).unwrap().shared);
+        assert_eq!(app.mux.started.borrow().len(), started + 1);
+        assert_eq!(app.any_pane(fresh).unwrap().status, Status::Running);
+        assert!(app.any_pane(fresh).unwrap().shared);
         let again = open(&mut app, "web01", None);
         assert!(app.any_pane(again).unwrap().shared);
+    }
+
+    /// A shared connection whose panes all ended before the network went away may still
+    /// linger (`ControlPersist`): the next connection to it stops it first all the same.
+    #[test]
+    fn a_lingering_shared_connection_is_stopped_after_a_network_loss() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        let pane = open(&mut app, "web01", None);
+        assert!(app.any_pane(pane).unwrap().shared);
+        let key = sshmux::key(app.any_pane(pane).unwrap().launch.as_ref().unwrap());
+        // No pane runs over it any more when the network goes.
+        let _ = app.disconnect_pane(pane);
+        let net = |vpns: &[&str]| {
+            Message::NetProbed(Some(crate::netwatch::NetState {
+                online: true,
+                vpns: vpns.iter().map(|name| (*name).to_owned()).collect(),
+            }))
+        };
+        let _ = app.update(net(&["wg0"]));
+        let _ = app.update(net(&[]));
+        let started = app.mux.started.borrow().len();
+        let _ = app.update(Message::Connection(crate::connection::Msg::Connect(pane)));
+        assert_eq!(
+            app.mux.started.borrow().len(),
+            started,
+            "the stop runs first"
+        );
+        let _ = app.update(Message::Sharing(Msg::StoppedSuspect(key)));
+        assert_eq!(app.mux.started.borrow().len(), started + 1);
+        assert!(app.any_pane(pane).unwrap().shared);
+        // A host never shared in this run is not stopped.
+        let other = open(&mut app, "web02", None);
+        assert!(app.any_pane(other).unwrap().shared);
     }
 
     #[test]
