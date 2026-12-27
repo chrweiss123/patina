@@ -1170,21 +1170,24 @@ mod tests {
             assert_eq!(app.focused().line.line(), "", "{text}");
         }
         // A name typed in another case finds the snippet.
-        let mut app = app();
-        let pane = app.focused().id;
-        app.settings.snippets.list = vec![snippet("Restart unit", "systemctl restart {{g1}}")];
-        set_rules(&mut app, vec![rule("restart UNIT")]);
-        finish(&mut app, pane, "make", "unit nginx failed\r\n", 1);
-        assert_eq!(outcomes(&app), [("restart".to_owned(), Outcome::Inserted)]);
-        assert_eq!(app.focused().line.line(), "systemctl restart 'nginx'");
-        // A snippet deleted since: a notice, nothing put in.
-        let mut app = app();
-        let pane = app.focused().id;
-        set_rules(&mut app, vec![rule("Restart unit")]);
-        finish(&mut app, pane, "make", "unit nginx failed\r\n", 1);
-        assert_eq!(outcomes(&app), [("restart".to_owned(), Outcome::Gone)]);
+        let mut found = app();
+        let pane = found.focused().id;
+        found.settings.snippets.list = vec![snippet("Restart unit", "systemctl restart {{g1}}")];
+        set_rules(&mut found, vec![rule("restart UNIT")]);
+        finish(&mut found, pane, "make", "unit nginx failed\r\n", 1);
         assert_eq!(
-            toast(&app),
+            outcomes(&found),
+            [("restart".to_owned(), Outcome::Inserted)]
+        );
+        assert_eq!(found.focused().line.line(), "systemctl restart 'nginx'");
+        // A snippet deleted since: a notice, nothing put in.
+        let mut gone = app();
+        let pane = gone.focused().id;
+        set_rules(&mut gone, vec![rule("Restart unit")]);
+        finish(&mut gone, pane, "make", "unit nginx failed\r\n", 1);
+        assert_eq!(outcomes(&gone), [("restart".to_owned(), Outcome::Gone)]);
+        assert_eq!(
+            toast(&gone),
             "Rule “restart”: the snippet “Restart unit” was not found."
         );
     }
