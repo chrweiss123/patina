@@ -70,7 +70,7 @@ enum Phase {
     /// Written; `true` with Enter.
     Inserted(bool),
     Failed(String),
-    /// Closed by the user: not offered again at this prompt.
+    /// Closed by the user, or nothing found: not offered (or searched) again at this prompt.
     Dismissed,
 }
 
@@ -325,8 +325,9 @@ impl App {
             Ok(found) if !found.choices.is_empty() => offer.phase = Phase::Found(found.choices),
             Ok(found) if !found.locked.is_empty() => offer.phase = Phase::Locked(found.locked),
             Ok(_) => {
+                // Hidden, so the same prompt is not searched again after every output.
+                offer.phase = Phase::Dismissed;
                 let target = offer.target.clone();
-                self.passwords.offer = None;
                 if asked {
                     let who = self.password_who(&target);
                     self.add_notice(fill(
@@ -337,7 +338,7 @@ impl App {
             }
             Err(error) if asked => offer.phase = Phase::Failed(error.message()),
             // Unasked, a keyring that is missing or fails is not worth a bar at every prompt.
-            Err(_) => self.passwords.offer = None,
+            Err(_) => offer.phase = Phase::Dismissed,
         }
     }
 
@@ -872,6 +873,28 @@ mod tests {
         // The case file takes the pane's context and screen text only.
         let context = crate::evidence_app::pane_context(app.focused());
         assert!(!format!("{context:?}").contains(SECRET));
+    }
+
+    #[test]
+    fn nothing_found_is_said_only_when_asked_and_not_searched_again() {
+        let dir = crate::test_dir::TempDir::sub("password-none");
+        let (mut app, _) = app_with_entry(&dir);
+        let empty = Arc::new(FakeStore::default());
+        app.passwords.set_store(empty.clone());
+        ask(&mut app, SILENT, true);
+        look(&mut app, &empty);
+        assert_eq!(phase(&app), Some(Phase::Dismissed));
+        assert!(app.notices.is_empty(), "{:?}", app.notices);
+        let serial = app.passwords.offer.as_ref().unwrap().serial;
+        look(&mut app, &empty);
+        assert_eq!(app.passwords.offer.as_ref().unwrap().serial, serial);
+        shortcut(&mut app);
+        answer(&mut app, &empty);
+        assert!(
+            app.notices.iter().any(|n| n.contains("No saved password")),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]
