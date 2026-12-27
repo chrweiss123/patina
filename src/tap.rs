@@ -626,7 +626,8 @@ impl PtySink {
     fn shell_in_front(&self) -> bool {
         // SAFETY: `tcgetpgrp` only reads; the descriptor is open as long as the `TapPty` that
         // owns this sink exists (see `set_reading`).
-        unsafe { libc::tcgetpgrp(self.pty_fd) == self.shell_pid }
+        let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
+        group > 0 && group == self.shell_pid
     }
 
     fn set_reading(&self, on: bool) {
