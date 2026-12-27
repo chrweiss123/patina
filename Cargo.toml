@@ -116,7 +116,9 @@ workspace = true
 # default from edition 2024 on).
 unsafe_op_in_unsafe_fn = "warn"
 # `cargo fuzz` sets `--cfg fuzzing` when it compiles the modules for the fuzz targets (fuzz/).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+# `curve25519_dalek_backend` is curve25519-dalek's backend switch; patina-link refuses to build
+# when it selects AVX-512 (see link/src/cpace.rs).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", 'cfg(curve25519_dalek_backend, values("avx512"))'] }
 
 [workspace.lints.clippy]
 # Every `unsafe` block states why it is sound in a `// SAFETY:` comment.

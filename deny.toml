@@ -30,9 +30,8 @@ ignore = [
     # x25519-dalek (WireGuard of the pane VPN, through boringtun) uses it, and only for x-only
     # X25519, which the advisory names as unaffected; 4.1.x selects that backend only on a
     # nightly compiler, and Patina is built with a stable one. x25519-dalek 2 pins ^4.
-    # patina-link uses ristretto255 of curve25519-dalek for CPace (pairing), with the peer's
-    # point: affected only on the AVX-512 backend, which 4.1 never selects on a stable compiler.
-    { id = "RUSTSEC-2026-0620", allow = ["x25519-dalek", "patina-link"], reason = "x-only X25519 is unaffected; the AVX-512 backend needs nightly in 4.1" },
+    # (patina-link's CPace uses the fixed curve25519-dalek 5.1.)
+    { id = "RUSTSEC-2026-0620", allow = ["x25519-dalek"], reason = "x-only X25519 is unaffected; the AVX-512 backend needs nightly in 4.1" },
     { id = "RUSTSEC-2026-0192", allow = ["fontdb", "owned_ttf_parser"], reason = "font parser of the iced/winit text stack; no replacement released yet" },
 ]
 

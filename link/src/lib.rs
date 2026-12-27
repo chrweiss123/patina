@@ -7,7 +7,8 @@
 //!
 //! - [`identity`]: device identities – a root key (SLH-DSA-SHA2-256s) that certifies a hybrid
 //!   device key (Ed25519 + ML-DSA-87), which certifies a static hybrid KEM key.
-//! - [`kem`]: the hybrid KEM X25519 + ML-KEM-1024 (draft-irtf-cfrg-hybrid-kems, UG combiner).
+//! - [`kem`]: the hybrid KEM ML-KEM-1024 + FrodoKEM-1344 + X25519 (n-component combiner of
+//!   Giacon–Heuer–Poettering, the shape of draft-irtf-cfrg-hybrid-kems' universal combiner).
 //! - [`handshake`]: pqIKpsk2 (PQNoise) with key confirmation; [`session`]: transport with
 //!   replay window and post-quantum key updates.
 //! - [`pairing`]: one-time code / QR, CPace, short authentication string.
