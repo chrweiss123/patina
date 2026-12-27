@@ -322,6 +322,27 @@ pub struct Host {
     /// `ssh` (the default) or `tsh`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect: Option<String>,
+    /// API 3: one line under or beside the host in quick connect and the host cockpit
+    /// (at most 160 characters are shown).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// API 3: the colour of the host's badge (none: no badge).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+    /// API 3: the badge's text, such as `2 crit` (at most 24 characters are shown; without it
+    /// the badge names the severity). Only shown with a severity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+}
+
+/// How urgent a host's state is (API 3): the colour of its badge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    None,
+    Info,
+    Warning,
+    Critical,
 }
 
 impl Host {
@@ -330,11 +351,27 @@ impl Host {
             name: name.to_owned(),
             user: None,
             connect: None,
+            subtitle: None,
+            severity: None,
+            badge: None,
         }
     }
 
     pub fn user(mut self, user: &str) -> Self {
         self.user = Some(user.to_owned());
+        self
+    }
+
+    /// A one-line subtitle (API 3; Patina ignores it for an older manifest).
+    pub fn subtitle(mut self, subtitle: &str) -> Self {
+        self.subtitle = Some(subtitle.to_owned());
+        self
+    }
+
+    /// A severity badge with an optional short text (API 3).
+    pub fn severity(mut self, severity: Severity, badge: Option<&str>) -> Self {
+        self.severity = Some(severity);
+        self.badge = badge.map(str::to_owned);
         self
     }
 }
@@ -832,6 +869,25 @@ mod tests {
         assert_eq!(
             run(r#"{"api":2,"call":"rule_event","lang":"en"}"#),
             serde_json::json!({})
+        );
+    }
+
+    #[test]
+    fn hosts_carry_a_subtitle_and_a_badge_only_when_set() {
+        let plain = serde_json::to_value(Host::new("web1")).unwrap();
+        assert_eq!(plain, serde_json::json!({"name": "web1"}));
+        let alarm = Host::new("cam-7")
+            .subtitle("3 open alarms · last 10:42")
+            .severity(Severity::Critical, Some("2 crit"));
+        assert_eq!(
+            serde_json::to_value(alarm).unwrap(),
+            serde_json::json!({"name": "cam-7", "subtitle": "3 open alarms · last 10:42",
+                "severity": "critical", "badge": "2 crit"})
+        );
+        let bare = Host::new("db").severity(Severity::Info, None);
+        assert_eq!(
+            serde_json::to_value(bare).unwrap(),
+            serde_json::json!({"name": "db", "severity": "info"})
         );
     }
 
