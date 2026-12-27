@@ -139,11 +139,13 @@ pub enum Action {
     ToggleRunbooks,
     /// The long commands running in all panes of all windows (see `jobs.rs`).
     JobOverview,
+    /// Switch presentation mode on or off (see `present_app.rs`).
+    TogglePresentation,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 57] = [
+    pub const ALL: [Action; 58] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -201,6 +203,7 @@ impl Action {
         Action::OpenCase,
         Action::ToggleRunbooks,
         Action::JobOverview,
+        Action::TogglePresentation,
     ];
 
     /// Stable id used as key in the config map.
@@ -263,6 +266,7 @@ impl Action {
             Action::OpenCase => "open_case",
             Action::ToggleRunbooks => "toggle_runbooks",
             Action::JobOverview => "job_overview",
+            Action::TogglePresentation => "toggle_presentation",
         }
     }
 
@@ -330,6 +334,7 @@ impl Action {
             Action::OpenCase => "Case file…",
             Action::ToggleRunbooks => "Show or hide runbooks",
             Action::JobOverview => "Job overview",
+            Action::TogglePresentation => "Presentation mode on or off",
         }
     }
 
@@ -427,6 +432,8 @@ impl Action {
             Action::ToggleRunbooks => Chord::new(true, true, true, ChordKey::Char('r')),
             // "J as in jobs", like Ctrl+Shift+Alt+T and +L (Ctrl+Shift+J is the input editor).
             Action::JobOverview => Chord::new(true, true, true, ChordKey::Char('j')),
+            // "P as in presentation", like Ctrl+Shift+Alt+L (Ctrl+Shift+P is the palette).
+            Action::TogglePresentation => Chord::new(true, true, true, ChordKey::Char('p')),
         }
     }
 
@@ -887,7 +894,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 16] = [
+const ADDED_DEFAULTS: [Action; 17] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -916,6 +923,8 @@ const ADDED_DEFAULTS: [Action; 16] = [
     Action::ToggleRunbooks,
     // 2.0.0: Ctrl+Shift+Alt+J opens the job overview.
     Action::JobOverview,
+    // 2.0.0: Ctrl+Shift+Alt+P switches presentation mode.
+    Action::TogglePresentation,
 ];
 
 /// The current assignment of chords to actions.

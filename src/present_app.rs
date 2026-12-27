@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Presentation mode in the app: switching it (the header button, its shortcut, the palette),
+//! the button's menu, the masking of what Patina shows and copies, and its settings rows.
+//!
+//! The masking itself is `present.rs`. Here it gets the names Patina knows: the `user@host`
+//! of every pane's prompt, the hosts panes were opened for or run ssh to, the hosts and users
+//! of the host lists and the local user name. They are gathered after every message (a few
+//! string compares) and the masking is built again only when they or the settings changed.
+//!
+//! What is masked while the mode is on:
+//! * the text of every terminal pane (also the scrollback when scrolled, and full-screen
+//!   programs), in place, see `present.rs`;
+//! * the pane header's `user@host`, the connection bar's title, the tab titles and the
+//!   window title;
+//! * every copy of terminal text: the selection (keyboard, menu, mouse selection, Select
+//!   all), a block's command, output, whole block and Markdown, "Copy as Markdown", "Copy
+//!   block as evidence", copied host names and the comparison report. A short notice says
+//!   that the copy is masked.
+
+use std::cell::Cell;
+
+use iced::widget::{column, row, text};
+use iced::{Element, Point, Task};
+
+use crate::config::Settings;
+use crate::evidence::redact::Category;
+use crate::hosts::lists::{HostList, ListUser};
+use crate::i18n::{count_text, fill, tr};
+use crate::present::Masker;
+use crate::present_menu;
+use crate::settings_pages::{muted, row_label, switch};
+use crate::settings_ui::{Change, Message as SettingsMessage};
+use crate::theme::dim;
+use crate::{App, Message, Win, WinKey};
+
+/// What the masking was built from: categories, own patterns, hosts, users.
+type Built = (Vec<Category>, Vec<String>, Vec<String>, Vec<String>);
+
+/// Presentation mode while Patina runs (never saved: every start begins with it off).
+#[derive(Debug, Default)]
+pub(crate) struct State {
+    pub(crate) on: bool,
+    masker: Option<Masker>,
+    built: Option<Built>,
+    /// The hosts and users of the host lists, read when the mode is switched on.
+    listed: (Vec<String>, Vec<String>),
+    /// Something was copied masked since the last message (the notice follows).
+    copied: Cell<bool>,
+    /// The open menu: its window and where it stands.
+    pub(crate) menu: Option<(WinKey, Point)>,
+    /// Tests: what went to the clipboard or the primary selection.
+    #[cfg(test)]
+    copies: std::cell::RefCell<Vec<String>>,
+}
+
+/// `mask` with `category` ticked or not, in the order of `Category::ALL`.
+pub(crate) fn ticked(mask: Vec<Category>, category: Category, on: bool) -> Vec<Category> {
+    Category::ALL
+        .into_iter()
+        .filter(|known| {
+            if *known == category {
+                on
+            } else {
+                mask.contains(known)
+            }
+        })
+        .collect()
+}
+
+/// The hosts and users of the host lists.
+fn listed_names(lists: &[HostList]) -> (Vec<String>, Vec<String>) {
+    let mut hosts = Vec::new();
+    let mut users = Vec::new();
+    for list in lists {
+        if let ListUser::Other(user) = &list.user {
+            users.push(user.clone());
+        }
+        for entry in &list.hosts {
+            hosts.push(entry.host.clone());
+            users.extend(entry.user.clone());
+        }
+    }
+    (hosts, users)
+}
+
+/// Adds an ssh target (`host` or `user@host`) to the names.
+fn push_target(target: &str, hosts: &mut Vec<String>, users: &mut Vec<String>) {
+    match target.rsplit_once('@') {
+        Some((user, host)) => {
+            users.push(user.to_owned());
+            hosts.push(host.to_owned());
+        }
+        None => hosts.push(target.to_owned()),
+    }
+}
+
+impl App {
+    /// The masking while presentation mode is on.
+    pub(crate) fn present_masker(&self) -> Option<&Masker> {
+        self.present.masker.as_ref().filter(|_| self.present.on)
+    }
+
+    /// `text` as Patina's own interface shows it (tab and window titles, the pane header).
+    pub(crate) fn present_text(&self, text: String) -> String {
+        match self.present_masker() {
+            Some(masker) => masker.text(&text),
+            None => text,
+        }
+    }
+
+    /// `text` as a copy holds it: masked while the mode is on (a notice says so after the
+    /// message).
+    pub(crate) fn present_copy(&self, text: String) -> String {
+        match self.present_masker() {
+            Some(masker) => {
+                self.present.copied.set(true);
+                masker.text(&text)
+            }
+            None => text,
+        }
+    }
+
+    /// Puts terminal text into the clipboard (every copy of terminal text goes this way):
+    /// masked while the mode is on.
+    pub(crate) fn copy_to_clipboard(&self, text: String) -> Task<Message> {
+        let text = self.present_copy(text);
+        #[cfg(test)]
+        self.present.copies.borrow_mut().push(text.clone());
+        iced::clipboard::write(text)
+    }
+
+    /// Puts a selection into the primary selection (and the clipboard with copy-on-select,
+    /// see `terminal_settings::publish_selection`): masked while the mode is on.
+    pub(crate) fn copy_to_selection(&self, text: String, copy_on_select: bool) -> Task<Message> {
+        let text = self.present_copy(text);
+        #[cfg(test)]
+        self.present.copies.borrow_mut().push(text.clone());
+        crate::terminal_settings::publish_selection(text, copy_on_select)
+    }
+
+    /// Switches presentation mode on or off.
+    pub(crate) fn present_toggle(&mut self) -> Task<Message> {
+        self.present.on = !self.present.on;
+        if self.present.on {
+            self.present.listed = listed_names(&crate::hosts::lists::saved());
+            self.present_sync();
+            let mut notice =
+                tr("Presentation mode is on: the screen and copies are masked.").to_owned();
+            let skipped = self.present.masker.as_ref().map_or(0, Masker::skipped);
+            if skipped > 0 {
+                notice.push(' ');
+                notice.push_str(&skipped_text(skipped));
+            }
+            self.show_toast(notice);
+        } else {
+            self.present.masker = None;
+            self.present.built = None;
+            self.present.listed = Default::default();
+            self.present_redraw();
+            self.show_toast(tr("Presentation mode is off.").to_owned());
+        }
+        Task::none()
+    }
+
+    /// After every message: the notice of a masked copy, and the masking built again when
+    /// the settings or the names Patina knows changed.
+    pub(crate) fn present_sync(&mut self) {
+        if !self.present.on {
+            return;
+        }
+        if self.present.copied.take() {
+            self.show_toast(tr("Copied masked: presentation mode is on.").to_owned());
+        }
+        let (hosts, users) = self.present_names();
+        let built = (
+            self.settings.presentation.mask.clone(),
+            self.settings.recording.redact_patterns.clone(),
+            hosts,
+            users,
+        );
+        if self.present.built.as_ref() == Some(&built) {
+            return;
+        }
+        let masker = Masker::new(&built.0, &built.1, built.2.clone(), built.3.clone());
+        // Settings changed while the mode is on: unusable own patterns are said again.
+        let rules_changed = self
+            .present
+            .built
+            .as_ref()
+            .is_some_and(|old| old.0 != built.0 || old.1 != built.1);
+        if rules_changed && masker.skipped() > 0 {
+            self.show_toast(skipped_text(masker.skipped()));
+        }
+        self.present.masker = Some(masker);
+        self.present.built = Some(built);
+        self.present_redraw();
+    }
+
+    /// Every pane is drawn again (masked or not).
+    fn present_redraw(&self) {
+        for win in self.windows() {
+            for tab in &win.tabs {
+                for (_, pane) in tab.panes.iter() {
+                    pane.cache.clear();
+                }
+            }
+        }
+    }
+
+    /// The host and user names Patina knows (sorted, no repeats).
+    fn present_names(&self) -> (Vec<String>, Vec<String>) {
+        let (mut hosts, mut users) = self.present.listed.clone();
+        for win in self.windows() {
+            for tab in &win.tabs {
+                for (_, pane) in tab.panes.iter() {
+                    if let Some(identity) = pane.prompt.current() {
+                        users.push(identity.user.clone());
+                        hosts.push(identity.host.clone());
+                    }
+                    for target in [pane.connected_host(), pane.host.as_deref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        push_target(target, &mut hosts, &mut users);
+                    }
+                }
+            }
+        }
+        users.extend(std::env::var("USER").ok());
+        for names in [&mut hosts, &mut users] {
+            names.retain(|name| !name.trim().is_empty());
+            names.sort();
+            names.dedup();
+        }
+        (hosts, users)
+    }
+
+    /// Right click on the button: opens its menu (or closes it).
+    pub(crate) fn present_open_menu(&mut self) -> Task<Message> {
+        if self.present.menu.take().is_some() {
+            return Task::none();
+        }
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.broadcast_menu = None;
+        self.w.tab_menu = None;
+        let wide = self.tab().ring().is_some();
+        let anchor = crate::titlebar::presentation_anchor(self.w.window_width, wide);
+        self.present.menu = Some((self.w.key, anchor));
+        crate::focus::release_text()
+    }
+
+    /// The menu as a layer over the window `win`, while it is open there.
+    pub(crate) fn present_menu<'a>(&self, win: &Win, anim: f32) -> Option<Element<'a, Message>> {
+        let (key, position) = self.present.menu?;
+        (key == win.key).then(|| {
+            present_menu::overlay(
+                position,
+                self.present.on,
+                &self.settings.presentation.mask,
+                anim,
+            )
+            .map(Message::PresentMenu)
+        })
+    }
+
+    /// A choice in the menu: a tick changes the setting and keeps the menu open.
+    pub(crate) fn present_menu_message(&mut self, message: present_menu::Message) -> Task<Message> {
+        match message {
+            present_menu::Message::Close => {
+                self.present.menu = None;
+                Task::none()
+            }
+            present_menu::Message::Choose(present_menu::Choice::Toggle) => self.present_toggle(),
+            present_menu::Message::Choose(present_menu::Choice::Mask(category)) => {
+                let on = !self.settings.presentation.mask.contains(&category);
+                let settings = Change::PresentationMask(category, on).applied_to(&self.settings);
+                Task::done(Message::SettingsChanged(Box::new(settings)))
+            }
+            present_menu::Message::Choose(present_menu::Choice::Settings) => {
+                self.present.menu = None;
+                self.open_settings();
+                self.settings_message(SettingsMessage::Select(
+                    crate::settings_ui::Category::Terminal,
+                ))
+            }
+        }
+    }
+}
+
+/// The notice that own patterns cannot be used.
+fn skipped_text(count: usize) -> String {
+    count_text(
+        count,
+        "1 own pattern cannot be used and is skipped.",
+        "{count} own patterns cannot be used and are skipped.",
+    )
+}
+
+/// The rows of Settings → Terminal → Presentation mode: what is masked (the own patterns are
+/// the evidence log's, edited there).
+pub(crate) fn settings_rows<'a>(
+    settings: &'a Settings,
+    keymap: &'a crate::keymap::Keymap,
+) -> Vec<Element<'a, SettingsMessage>> {
+    let shortcut = keymap.shortcut_label(crate::keymap::Action::TogglePresentation);
+    let about = if shortcut.is_empty() {
+        tr("Masks addresses, names and secrets on the screen and in copies, for screen sharing. Switch it with the eye button in the header bar.").to_owned()
+    } else {
+        fill(
+            tr("Masks addresses, names and secrets on the screen and in copies, for screen sharing. Switch it with the eye button in the header bar or {key}."),
+            &[("key", &shortcut)],
+        )
+    };
+    let mut list = column![row_label(tr("Mask")), muted(about)].spacing(dim::space_s());
+    for category in Category::ALL {
+        let on = settings.presentation.mask.contains(&category);
+        list = list.push(
+            row![
+                switch(on, move |on| Change::PresentationMask(category, on)),
+                text(tr(category.label())).size(dim::font_ui()),
+            ]
+            .spacing(dim::space_m())
+            .align_y(iced::Alignment::Center),
+        );
+    }
+    list = list.push(muted(
+        tr("Own patterns are those of the evidence log (above). Programs in the panes still see the real text.").to_owned(),
+    ));
+    vec![iced::widget::container(list)
+        .padding([dim::space_l(), 0.0])
+        .into()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hosts::lists::ListHost;
+    use crate::i18n::tr;
+
+    #[test]
+    fn ticking_keeps_the_order_of_the_categories() {
+        let mask = ticked(vec![Category::Email], Category::Ip, true);
+        assert_eq!(mask, vec![Category::Ip, Category::Email]);
+        assert_eq!(ticked(mask, Category::Email, false), vec![Category::Ip]);
+    }
+
+    #[test]
+    fn host_lists_give_hosts_and_users() {
+        let lists = [HostList {
+            name: "web".to_owned(),
+            user: ListUser::Other("deploy".to_owned()),
+            hosts: vec![
+                ListHost::from_entry("web-1.example.com"),
+                ListHost::from_entry("ops@web-2"),
+            ],
+            device_only: false,
+        }];
+        let (hosts, users) = listed_names(&lists);
+        assert_eq!(hosts, vec!["web-1.example.com", "web-2"]);
+        assert_eq!(users, vec!["deploy", "ops"]);
+    }
+
+    use crate::blocks;
+    use crate::menu::{BlockOp, BlockRef};
+    use crate::present::MASK;
+
+    const SECRET_LINE: &str = "ping 10.20.30.40 token=hunter2 bob@example.org";
+
+    /// An app with one pane that ran `echo` printing [`SECRET_LINE`] in a command block,
+    /// and the block's reference.
+    fn app_with_output() -> (App, BlockRef) {
+        let shell = crate::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = App::with_shell(Some(shell)).0;
+        let text =
+            blocks::tests::command_output("echo 10.20.30.40", &format!("{SECRET_LINE}\r\n"), 0);
+        blocks::tests::feed_session(&app.focused().session, &text);
+        blocks::tests::feed_session(&app.focused().session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+        let pane = app.focused().id;
+        let block = blocks::lock(app.focused().session.blocks())
+            .iter()
+            .next()
+            .expect("a block")
+            .id;
+        app.settings.presentation.mask = Category::ALL.to_vec();
+        let _ = app.present_toggle();
+        (app, BlockRef { pane, block })
+    }
+
+    /// Asserts that a copy was made and none of the copies holds a secret of [`SECRET_LINE`].
+    fn assert_masked(app: &App, what: &str) {
+        let copies = app.present.copies.borrow();
+        assert!(!copies.is_empty(), "{what}: nothing copied");
+        for copy in copies.iter() {
+            for secret in ["10.20.30.40", "hunter2", "bob@example.org"] {
+                assert!(!copy.contains(secret), "{what}: {copy:?}");
+            }
+        }
+        assert!(copies.iter().any(|copy| copy.contains(MASK)), "{what}");
+    }
+
+    #[test]
+    fn presentation_mode_masks_the_display_and_every_copy() {
+        let (mut app, target) = app_with_output();
+        assert!(app.present.on);
+        // The display: the address in the grid is masked in place, the rest is not.
+        let masker = app.present_masker().expect("masking while on");
+        let row = output_line(&app) as usize;
+        let rows = masker.rows(&app.focused().session.term.lock());
+        assert_eq!(rows[row].first(), Some(&(5..16)));
+        // Patina's own interface: tab titles (and the window title through the same text).
+        app.w.tabs[0].name = Some("db 10.1.2.3".to_owned());
+        let labels = app.tab_labels(&app.w, std::time::Instant::now());
+        assert_eq!(
+            labels[0].title,
+            format!("db {}", MASK.to_string().repeat(8))
+        );
+        // Every copy path.
+        type Copy = fn(&mut App, BlockRef);
+        let copies: [(&str, Copy); 8] = [
+            ("copy of a block's output", |app, target| {
+                let _ = app.block_action(BlockOp::CopyOutput, target);
+            }),
+            ("copy of a block's command", |app, target| {
+                let _ = app.block_action(BlockOp::CopyCommand, target);
+            }),
+            ("copy of the whole block", |app, target| {
+                let _ = app.block_action(BlockOp::CopyBlock, target);
+            }),
+            ("copy of the block as Markdown", |app, target| {
+                let _ = app.block_action(BlockOp::CopyMarkdown, target);
+            }),
+            ("selection of a block's output", |app, target| {
+                let _ = app.block_action(BlockOp::SelectOutput, target);
+            }),
+            ("Select all (the whole output)", |app, _| {
+                let _ = app.select_all();
+            }),
+            ("Copy of the selection", |app, _| {
+                app.focused().session.select_all();
+                let _ = app.copy_selection();
+            }),
+            ("Copy as Markdown", |app, target| {
+                app.focused().session.select_all();
+                let _ = app.copy_markdown(target.pane);
+            }),
+        ];
+        for (what, copy) in copies {
+            app.present.copies.borrow_mut().clear();
+            copy(&mut app, target);
+            assert_masked(&app, what);
+        }
+        // A mouse selection (primary selection, with copy-on-select also the clipboard).
+        app.present.copies.borrow_mut().clear();
+        app.settings.terminal.copy_on_select = true;
+        select_with_the_mouse(&mut app, target.pane);
+        assert_masked(&app, "mouse selection");
+        // Copied host names.
+        app.present.copies.borrow_mut().clear();
+        let _ = app.copy_host_names(vec!["10.20.30.40".to_owned()]);
+        assert_masked(&app, "host names");
+        // The notice says the copy is masked.
+        app.present_sync();
+        let toast = app.w.toast.as_ref().map(|toast| toast.text.clone());
+        assert_eq!(
+            toast.as_deref(),
+            Some(tr("Copied masked: presentation mode is on."))
+        );
+        // Off: copies are as they were.
+        let _ = app.present_toggle();
+        app.present.copies.borrow_mut().clear();
+        let _ = app.block_action(BlockOp::CopyOutput, target);
+        assert!(app.present.copies.borrow()[0].contains("10.20.30.40"));
+        assert!(app.present_masker().is_none());
+    }
+
+    /// The screen line showing [`SECRET_LINE`].
+    fn output_line(app: &App) -> i32 {
+        use alacritty_terminal::grid::Dimensions;
+        let term = app.focused().session.term.lock();
+        (0..term.screen_lines() as i32)
+            .find(|&line| {
+                let row = &term.grid()[alacritty_terminal::index::Line(line)];
+                crate::session::row_text(row, term.columns(), false).starts_with("ping ")
+            })
+            .expect("the output row")
+    }
+
+    /// Drags a selection over the first row of the output with the mouse.
+    fn select_with_the_mouse(app: &mut App, pane: crate::session::PaneId) {
+        use crate::view::{Selecting, ViewEvent};
+        use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
+        use alacritty_terminal::selection::SelectionType;
+        let line = output_line(app);
+        let point = |column| GridPoint::new(Line(line), Column(column));
+        let steps = [
+            Selecting::Start {
+                kind: SelectionType::Simple,
+                point: point(0),
+                side: Side::Left,
+            },
+            Selecting::Update {
+                point: point(40),
+                side: Side::Right,
+            },
+            Selecting::End,
+        ];
+        for step in steps {
+            let _ = app.update(Message::View(pane, ViewEvent::Select(step)));
+        }
+    }
+
+    #[test]
+    fn every_copy_of_terminal_text_goes_through_the_masking() {
+        // A new copy path must use `copy_to_clipboard` / `copy_to_selection`. The exceptions:
+        // the input editor's own field (what the user types), the crash report's path, and
+        // the helpers themselves.
+        let allowed = [
+            ("present_app.rs", 1),
+            ("terminal_settings.rs", 1),
+            ("editor_app.rs", 1),
+            ("main.rs", 1),
+        ];
+        let sources = [
+            ("main.rs", include_str!("main.rs")),
+            ("extras_app.rs", include_str!("extras_app.rs")),
+            ("hostcopy_app.rs", include_str!("hostcopy_app.rs")),
+            ("evidence_app.rs", include_str!("evidence_app.rs")),
+            ("compare_app.rs", include_str!("compare_app.rs")),
+            ("blocks_app.rs", include_str!("blocks_app.rs")),
+            ("comfort_app.rs", include_str!("comfort_app.rs")),
+            ("editor_app.rs", include_str!("editor_app.rs")),
+            ("terminal_settings.rs", include_str!("terminal_settings.rs")),
+            ("present_app.rs", include_str!("present_app.rs")),
+            ("loghl_app.rs", include_str!("loghl_app.rs")),
+            ("table_app.rs", include_str!("table_app.rs")),
+            ("case_app.rs", include_str!("case_app.rs")),
+            ("watch_app.rs", include_str!("watch_app.rs")),
+            ("runbooks_app.rs", include_str!("runbooks_app.rs")),
+        ];
+        for (name, source) in sources {
+            // Only the code, not the tests at the end of the file.
+            let code = source
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(source);
+            let writes = code.matches("iced::clipboard::write(").count();
+            let limit = allowed
+                .iter()
+                .find(|(file, _)| *file == name)
+                .map_or(0, |(_, count)| *count);
+            assert!(writes <= limit, "{name}: {writes} direct clipboard writes");
+        }
+    }
+
+    #[test]
+    fn targets_split_at_the_last_at() {
+        let (mut hosts, mut users) = (Vec::new(), Vec::new());
+        push_target("me@box", &mut hosts, &mut users);
+        push_target("box2", &mut hosts, &mut users);
+        assert_eq!(hosts, vec!["box", "box2"]);
+        assert_eq!(users, vec!["me"]);
+    }
+}

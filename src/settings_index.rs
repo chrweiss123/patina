@@ -263,6 +263,17 @@ pub const ENTRIES: &[Entry] = &[
         "regex",
         "muster",
     ]),
+    part(Terminal, "Presentation mode").keywords(&[
+        "presentation",
+        "präsentation",
+        "screen sharing",
+        "bildschirm teilen",
+        "mask",
+        "maskieren",
+        "demo",
+    ]),
+    row(Terminal, Some("Presentation mode"), "Mask")
+        .keywords(&["ip", "host", "user", "token", "password", "email"]),
     part(Terminal, "Shell").advanced(),
     row(Terminal, Some("Shell"), "Shell integration")
         .advanced()

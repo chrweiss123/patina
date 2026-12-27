@@ -953,9 +953,12 @@ impl App {
             .windows()
             .find(|win| win.window == Some(id))
             .map_or_else(|| self.tab(), Win::tab);
-        Self::tab_title(tab, self.settings.extras.tab_name_from_host)
-            .unwrap_or(crate::APP_TITLE)
-            .to_owned()
+        // Screen sharing pickers and task bars show it too: masked in presentation mode.
+        self.present_text(
+            Self::tab_title(tab, self.settings.extras.tab_name_from_host)
+                .unwrap_or(crate::APP_TITLE)
+                .to_owned(),
+        )
     }
 
     /// Every window has the same theme.

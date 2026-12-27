@@ -65,6 +65,9 @@ auto_hosts = ""            # host patterns that start the log by themselves, com
 redact = ["secret"]        # ticked in exports: "ip", "host", "user", "secret", "email", "custom"
 redact_patterns = []       # own redaction patterns (regular expressions), at most 16
 
+[presentation]             # presentation mode, see presentation-mode.md (on/off is not saved)
+mask = ["ip", "host", "user", "secret", "email", "custom"]  # what it masks; "custom" = redact_patterns
+
 [dropdown]                 # the window of `patina --toggle`
 height = 40                # percent of the screen, 10 to 100
 width = 100                # percent of the screen, 20 to 100

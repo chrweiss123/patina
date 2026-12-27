@@ -230,6 +230,8 @@ pub enum Change {
     RecordingRedact(crate::evidence::redact::Category, bool),
     /// The own redaction patterns.
     RecordingRedactPatterns(Vec<String>),
+    /// A category presentation mode masks, or not.
+    PresentationMask(crate::evidence::redact::Category, bool),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -334,6 +336,13 @@ impl Change {
                     .collect();
             }
             Change::RecordingRedactPatterns(value) => settings.recording.redact_patterns = value,
+            Change::PresentationMask(category, on) => {
+                settings.presentation.mask = crate::present_app::ticked(
+                    std::mem::take(&mut settings.presentation.mask),
+                    category,
+                    on,
+                );
+            }
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,

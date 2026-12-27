@@ -52,6 +52,7 @@ mod de_plugin_ui;
 mod de_plugins;
 mod de_policy;
 mod de_polish;
+mod de_present;
 mod de_profiles;
 mod de_recording;
 mod de_rule_editor;
@@ -74,7 +75,7 @@ mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 63] = [
+const TABLES: [&[(&str, &str)]; 64] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -138,6 +139,7 @@ const TABLES: [&[(&str, &str)]; 63] = [
     de_table::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
+    de_present::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,6 +603,9 @@ pub(crate) mod tests {
             include_str!("runbooks_app.rs"),
             include_str!("sidebar.rs"),
             include_str!("jobs.rs"),
+            include_str!("present_app.rs"),
+            include_str!("present_menu.rs"),
+            include_str!("titlebar.rs"),
         ] {
             assert_translated(source);
         }

@@ -100,8 +100,9 @@ impl App {
     /// A click on a highlighted text copied `text` (already checked, see
     /// `Highlighter::text_at`): to the clipboard, with a short hint.
     pub(crate) fn copy_log_match(&mut self, text: String) -> Task<Message> {
+        let text = self.present_copy(text);
         self.show_toast(hostcopy::copied_one_hint(&text));
-        iced::clipboard::write(text)
+        self.copy_to_clipboard(text)
     }
 }
 

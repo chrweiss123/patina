@@ -24,7 +24,11 @@ impl App {
         if cut {
             return None;
         }
-        table::parse(&text)
+        // Presentation mode masks the cells as it masks the terminal they come from.
+        match self.present_masker() {
+            Some(masker) => table::parse(&masker.text(&text)),
+            None => table::parse(&text),
+        }
     }
 
     /// Opens the table view of block `target`. Menus and the cards that take typing close.
@@ -35,6 +39,10 @@ impl App {
         let command = self
             .pane_by_id(target.pane)
             .and_then(|pane| pane.session.block_command(target.block))
+            .map(|command| match self.present_masker() {
+                Some(masker) => masker.text(&command),
+                None => command,
+            })
             .unwrap_or_default();
         self.close_for_card();
         self.w.input_line_focused = false;
@@ -56,8 +64,14 @@ impl App {
         match message {
             Msg::Filter(filter) => state.set_filter(filter),
             Msg::Sort(column) => state.sort_by(column),
-            Msg::CopyCsv => return iced::clipboard::write(state.copy(false)),
-            Msg::CopyMarkdown => return iced::clipboard::write(state.copy(true)),
+            Msg::CopyCsv => {
+                let text = state.copy(false);
+                return self.copy_to_clipboard(text);
+            }
+            Msg::CopyMarkdown => {
+                let text = state.copy(true);
+                return self.copy_to_clipboard(text);
+            }
             Msg::Close => return self.close_table(),
         }
         Task::none()

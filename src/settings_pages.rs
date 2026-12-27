@@ -2119,6 +2119,10 @@ pub fn terminal<'a>(
             Some(tr("Evidence log")),
             crate::settings_hosts::recording_rows(hosts, settings),
         ),
+        section(
+            Some(tr("Presentation mode")),
+            crate::present_app::settings_rows(settings, keymap),
+        ),
         advanced(Category::Terminal, terminal_changed(settings), || {
             vec![
                 section(

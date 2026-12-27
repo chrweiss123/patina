@@ -31,6 +31,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+Alt+C        | Open the [case file](case-file.md) card        | `open_case` |
 | Ctrl+Shift+Alt+R        | Show or hide the [runbooks](runbooks.md) in the sidebar (GNOME keeps this key for its screen recording) | `toggle_runbooks` |
 | Ctrl+Shift+Alt+J        | [Job overview](job-overview.md): the long commands of all panes | `job_overview` |
+| Ctrl+Shift+Alt+P        | Switch [presentation mode](presentation-mode.md) on or off | `toggle_presentation` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
