@@ -22,6 +22,12 @@ nothing is fetched from the network.
 - Documentation from command blocks: tick blocks of a pane (block menu, palette or the AI panel) and let the AI assistant write a runbook Patina can run or a Markdown wiki article (for BookStack or Confluence). The card shows exactly what is sent and its size. The result is editable and is checked as a runbook (nothing saved while a step would be left out). Save it into the runbooks folder or as any Markdown file (new files 0600, overwriting only after asking), copy it, or upload it to a BookStack wiki.
 - Wiki upload (BookStack): optional and off by default. You set the address and book up in the card and approve the address explicitly (HTTPS only, plain HTTP only to this computer). The API token is kept in the system keyring. Every upload asks first, naming the wiki and the page title.
 - Fuzz targets `ai_reply` (command extraction from answers) and `search_index`.
+- Drag and drop: a file dropped on a local pane types its path into the input as a single-quoted shell word (into the input editor when it is on), never with Enter; paths with control or invisible characters are left out with a notice.
+- Drag and drop on an ssh host pane opens a card that asks for the folder on the host (the login folder at first, `~` understood) and uploads the files over SFTP on the host's shared connection, with progress and Cancel; existing files are only replaced after a second answer, and a live host uploads only with Ctrl+Enter or the red button. Works on X11/XWayland (winit reports no file drops on Wayland).
+- Password filler: at a password prompt in the focused pane (sudo, su, doas, ssh, ssh key passphrases), Patina offers matching entries from the system keyring (GNOME Keyring, KWallet, KeePassXC via Secret Service) by their labels in a bar below the terminal. Insert (**Ctrl+Shift+Alt+K**) types the password without Enter; Insert and send adds Enter. Nothing is ever typed by itself. See `docs/password-filler.md`.
+- Serial consoles: USB serial adapters, serial ports and rfcomm links open directly in a pane (no screen/minicom). Profiles (device, baud rate, framing, flow control) in Settings → Hosts & Broadcast → Serial consoles, kept in `serial.toml` (mode 600). The device is opened exclusively; an unplugged device ends the connection with Reconnect; missing permissions name the group (uucp/dialout) and the `usermod` command. See `docs/serial-console.md`.
+- mosh and telnet as connection types: typed in the host picker (`mosh://host`, `telnet://host:port`) or set per host under Settings → Hosts & Broadcast → Connection types (`[[connection]]` in `hosts.toml`, ignored by older versions). mosh is offered only when it is installed. See `docs/connection-types.md`.
+- Telnet panes never connect by themselves: they open disconnected with "Telnet, unencrypted" in the bar and a "Telnet – unencrypted" pill in the header until you press Connect.
 
 ### Changed
 
@@ -31,6 +37,7 @@ nothing is fetched from the network.
 - Runbooks: the default shortcut is now **Ctrl+Shift+Alt+B** (`toggle_runbooks`); Ctrl+Shift+Alt+R is GNOME's screen recording.
 - Case file: the card shows the entry count and the head hash with **Copy head hash**, and compares a noted head hash (and count) with the file as it is now: matches, the noted entries are unchanged and the file has more since, or does not match (with where).
 - Presentation mode: an input field holding something to mask shows its value as dots, and multi-line editors draw it invisible. Host aliases and users from `~/.ssh/config`, hosts loaded by the picker or cockpit, and tunnel hosts are now known to the masking.
+- The host picker and host cockpit show how a host is reached; the cockpit checks a telnet host's telnet port and skips serial consoles and mosh hosts.
 
 ### Fixed
 
@@ -46,6 +53,9 @@ nothing is fetched from the network.
 - Agent commands pass a conservative read-only allow-list on every pane, local or ssh. It checks programs and options and refuses redirections, substitutions, sudo and chains with a disallowed part. The check runs when a command is proposed and again right before it is typed. The system policy can forbid agent mode with `[ai] agent = false`.
 - The semantic search sends history, evidence log and case file texts only to an Ollama server on this computer; the gate enforces this for every caller. The index (`~/.local/state/patina/search/`, folder 700, files 600) stores no text.
 - The BookStack token never goes into `wiki.toml`, a log or an error text.
+- Dropped files never press Enter; uploads create files with O_EXCL (mode 0600), a cancelled upload removes only a file it created, and tsh/tmux panes and panes running their own ssh refuse drops.
+- Inserted passwords go straight to the pane's terminal: never to other broadcast panes, histories, the evidence log, case files, the clipboard, the session or logs. Entries with control characters are refused, and remote prompts get only passwords of the pane's own connection host.
+- mosh, telnet and serial connections are never written to the host history, which older versions would discard as corrupt.
 
 ## [2.0.0-alpha.2] - 2026-12-27
 

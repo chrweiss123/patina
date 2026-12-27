@@ -884,6 +884,49 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   with mode 0600 and never written through a symbolic link. An existing file is
   written over only after a confirmation.
 
+## Network comfort (2.0)
+
+- **Drag and drop.** A file dropped on a local pane only types its path, quoted
+  as one POSIX shell word, into the pane's input; Patina never presses Enter,
+  and a path with a control or invisible character (line break, escape,
+  direction mark) is refused. A file dropped on a pane that Patina connected to
+  an ssh host is uploaded only after the user confirms the target folder in a
+  card; the upload uses the file browser's SFTP client (`ssh -s … sftp` without
+  a shell, `BatchMode=yes`, on the host's shared connection), creates new files
+  with O_EXCL and mode 0600, replaces an existing file only after a second
+  answer, and on a host marked live needs Ctrl+Enter or the red button.
+  Cancelling removes the partial file only if the upload created it. The drop
+  reaches exactly the pane under the pointer, never a broadcast. tsh and tmux
+  panes and local panes running their own ssh/tsh take no drop. Presentation
+  mode masks host, file names and folder on the card.
+- **Password filler.** Patina reads passwords from the system keyring (Secret
+  Service) only after a click or Ctrl+Shift+Alt+K at a password prompt of the
+  focused pane, never by itself. It searches by attributes and shows only
+  labels; searching never unlocks the keyring. On this computer an offer
+  requires a program that really reads without echo; on the far side of ssh the
+  prompt's text could be forged, so only passwords of the host the pane is
+  connected to are offered, and never for a prompt that names another host or a
+  key file. Right before typing, Patina checks that the same pane is still
+  focused at the same prompt. The password is written directly to the pane's
+  PTY, bypassing broadcast, the line buffer, histories, comparison, runbooks,
+  recordings, the evidence log, case files, the clipboard and the session file.
+  An entry that is empty, longer than 1024 bytes or contains a control character
+  (such as a line break) is refused. Patina overwrites its copy after writing;
+  the D-Bus library's own decryption buffers are not overwritten. In
+  presentation mode the offer shows neither host, user nor labels.
+- **Serial consoles, telnet and mosh.** Patina opens a serial device itself,
+  only paths in `/dev/tty*`, `/dev/rfcomm*` or `/dev/serial/` named in a
+  profile, with `O_NOCTTY` and close-on-exec, and claims it exclusively
+  (`TIOCEXCL`) while the pane is open. It never answers terminal queries towards
+  the device, never changes group memberships (the permission hint is text only)
+  and never installs anything. Serial profiles (`serial.toml`, mode 600) hold no
+  secrets. mosh and telnet are external programs started with a validated
+  argument vector (`--` before the host), never through a shell; mosh is offered
+  only when installed, and `mosh-server` on the host is mosh's own check. Telnet
+  is unencrypted: a telnet pane only connects after an explicit Connect and
+  shows "Telnet – unencrypted" in its header for as long as it exists. A serial
+  line is not encrypted either.
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.
