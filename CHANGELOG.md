@@ -60,7 +60,7 @@ nothing is fetched from the network.
 
 ### Highlights
 
-- A program that ends without cleaning up, such as an ssh connection cut with `~.`, no longer leaves the mouse, the cursor or the header in its state: the wheel scrolls again, clicks select, the context menu opens and the remote `user@host` leaves the header.
+- A program that ends without cleaning up (an ssh connection cut with `~.`) no longer leaves its modes behind: the wheel scrolls, clicks select, the context menu opens and the remote `user@host` leaves the header.
 - "Reset terminal" in the context menu and the command palette.
 - Fixes for links, plugins, evidence logs, broadcast, the daily checks and German texts.
 
