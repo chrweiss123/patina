@@ -702,7 +702,13 @@ impl App {
                 let Some(open) = self.w.plugin_panel.open.as_mut() else {
                     return Task::none();
                 };
-                let Some(state) = open.tables.get_mut(&table) else {
+                // A late edit from the field of an older tree: this table has no field now.
+                let search = open
+                    .tree
+                    .as_ref()
+                    .and_then(|tree| tree.table(&table))
+                    .is_some_and(|found| found.search);
+                let Some(state) = open.tables.get_mut(&table).filter(|_| search) else {
                     return Task::none();
                 };
                 state.filter = text.chars().take(ui::MAX_TEXT).collect();

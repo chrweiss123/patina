@@ -269,6 +269,12 @@ fn sorting_filtering_and_groups_stay_across_new_trees() {
         8,
         "every row but those of the folded group"
     );
+    // A filter edit that comes late (from the field of an older tree) is ignored.
+    let _ = app.update(panel_message(Msg::Filter(
+        "alarms".into(),
+        "db-0004".into(),
+    )));
+    assert_eq!(open(&app).tables["alarms"].filter, "");
 }
 
 #[test]
