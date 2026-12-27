@@ -705,6 +705,14 @@ pub fn plugin_ui_tree(data: &[u8]) {
     let Ok(answer) = ui::parse_answer(data) else {
         return;
     };
+    let clean_line = |text: &str| {
+        assert!(
+            !text
+                .chars()
+                .any(|c| c == '\n' || crate::cleantext::is_hidden(c)),
+            "{text:?}"
+        );
+    };
     for action in &answer.actions {
         match action {
             PanelAction::OpenHost { name, user, .. } => {
@@ -720,6 +728,14 @@ pub fn plugin_ui_tree(data: &[u8]) {
             PanelAction::Command(id) | PanelAction::OpenPanel(id) => {
                 assert!(crate::plugin::valid_name(id))
             }
+            // Shown texts are one line without hidden characters (`display.rs` cleans them).
+            PanelAction::Notice(notice) => clean_line(&notice.text),
+            PanelAction::Header(header) => {
+                if let Some(header) = header {
+                    clean_line(&header.text);
+                }
+            }
+            PanelAction::Notify(desktop) => clean_line(&desktop.title),
         }
     }
     assert!(answer.actions.len() <= ui::MAX_ACTIONS);
