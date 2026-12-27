@@ -525,7 +525,7 @@ fn runs<'a>(number: Option<u64>, shown: &Shown<'a>, window_height: f32) -> Eleme
                             "{count} lines changed since the run before",
                         );
                         if diff.removed > 0 {
-                            summary.push_str(" · ");
+                            summary += " · ";
                             summary.push_str(&count_text(
                                 diff.removed,
                                 "1 line gone",

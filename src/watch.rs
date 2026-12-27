@@ -495,7 +495,7 @@ mod tests {
     fn huge_outputs_are_compared_without_a_table() {
         let old: String = (0..5000).map(|i| format!("line {i}\n")).collect();
         let mut new = old.clone();
-        new.push_str("extra\n");
+        new += "extra\n";
         let d = diff(&old, &new);
         assert_eq!(d.marks.len(), 5001);
         assert_eq!(d.marks.iter().filter(|mark| !mark.is_same()).count(), 1);

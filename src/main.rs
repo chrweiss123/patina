@@ -12090,6 +12090,7 @@ mod tests {
                     viewer: app.view_env.viewer_name().is_some(),
                     line: None,
                 }),
+                watch: Some((first_id, false)),
                 setup: menu::Setup {
                     no_snippets: true,
                     no_rules: true,
