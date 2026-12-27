@@ -49,6 +49,8 @@ pub enum Kind {
     Plugin,
     /// Open a saved layout, or save the tab or the window as one.
     Layout,
+    /// Switch to a workspace, leave it, or save the current state as one.
+    Workspace,
     /// Start or stop an SSH tunnel, or open their list.
     Tunnel,
     /// Connect with tmux, reconnect, detach, open a tmux window (see `tmux_app.rs`).
@@ -77,6 +79,7 @@ impl Kind {
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
+            Kind::Workspace => Some(tr("Workspace")),
             Kind::Tunnel => Some(tr("Tunnel")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Reopen => Some(tr("Closed")),
@@ -95,6 +98,7 @@ impl Kind {
             Kind::Snippet => Some("Snippet"),
             Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
+            Kind::Workspace => Some("Workspace"),
             Kind::Tunnel => Some("Tunnel"),
             Kind::Tab => Some("Tab"),
             Kind::Reopen => Some("Closed"),
@@ -178,6 +182,13 @@ pub enum Command {
     SaveWindowAsLayout,
     /// Save the tabs of all windows as a new layout of several windows.
     SaveAllWindowsAsLayout,
+    /// Make the workspace of this name the active one and open what it holds (see
+    /// `workspaces_app.rs`).
+    SwitchWorkspace(String),
+    /// Save the window as a layout and a new workspace that opens it (the settings then show it).
+    SaveAsWorkspace,
+    /// No workspace is active any more (its snippets and variables stop applying).
+    LeaveWorkspace,
     /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
     SetScheme(String),
     /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
@@ -314,6 +325,15 @@ pub struct LayoutInfo {
     pub hint: String,
 }
 
+/// The workspaces as the palette sees them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspacesInfo {
+    /// Name and what it holds, in the user's order.
+    pub list: Vec<(String, String)>,
+    /// The active one.
+    pub active: Option<String>,
+}
+
 /// An SSH tunnel as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TunnelInfo {
@@ -392,6 +412,8 @@ pub struct Snapshot<'a> {
     pub several_windows: bool,
     /// The saved layouts, in the user's order.
     pub layouts: Vec<LayoutInfo>,
+    /// The workspaces and the active one.
+    pub workspaces: WorkspacesInfo,
     /// The colour scheme setting in use (marked in the list of schemes).
     pub scheme: SchemeSetting,
     /// The visible tab's options, for its entries (pin or unpin, ...).
@@ -586,6 +608,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
+    workspaces(snapshot, &mut entries);
     tunnels(snapshot, &mut entries);
     tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
@@ -1212,6 +1235,49 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
+/// "Switch to workspace: <name>" per workspace (the active one marked), "Leave workspace “<name>”"
+/// while one is active and "Save current as workspace…".
+fn workspaces(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let info = &snapshot.workspaces;
+    let active = info.active.as_deref();
+    for (name, hint) in info.list.iter().take(crate::workspaces::MAX_WORKSPACES) {
+        let shown = plain(name);
+        if shown.is_empty() {
+            continue;
+        }
+        let mut hint = plain(hint);
+        if active.is_some_and(|active| crate::cleantext::same_name(active, name)) {
+            hint = format!("{hint} · {}", tr("active"));
+        }
+        out.push(bilingual_entry(
+            format!("workspace:switch:{name}"),
+            Kind::Workspace,
+            "Switch to workspace: {name}",
+            Some(("name", &shown)),
+            Some(hint),
+            Command::SwitchWorkspace(name.clone()),
+        ));
+    }
+    if let Some(active) = active {
+        out.push(bilingual_entry(
+            "workspace:leave".to_owned(),
+            Kind::Workspace,
+            "Leave workspace “{name}”",
+            Some(("name", &plain(active))),
+            None,
+            Command::LeaveWorkspace,
+        ));
+    }
+    out.push(bilingual_entry(
+        "workspace:save".to_owned(),
+        Kind::Workspace,
+        "Save current as workspace…",
+        None,
+        None,
+        Command::SaveAsWorkspace,
+    ));
+}
+
 /// "SSH tunnels…", then per tunnel "Start tunnel “x”", "Reconnect tunnel “x”" (it failed) or
 /// "Stop tunnel “x”" (starting or active), with what it does as the hint. A tunnel that may not
 /// start is not offered (the list shows why).
@@ -1698,6 +1764,10 @@ mod tests {
                 name: "Ops".into(),
                 hint: "2 tabs, 3 panes".into(),
             }],
+            workspaces: WorkspacesInfo {
+                list: vec![("Lab".into(), "layout “Ops”".into())],
+                active: None,
+            },
             scheme: SchemeSetting::PatinaDark,
             tab: TabState::default(),
             broadcast: BroadcastState::default(),
@@ -2473,6 +2543,51 @@ mod tests {
         assert!(!entries
             .iter()
             .any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
+    }
+
+    #[test]
+    fn workspaces_are_switched_left_and_saved_from_the_palette() {
+        let keymap = Keymap::default();
+        let rows = |snapshot: &Snapshot<'_>| -> Vec<PaletteEntry> {
+            build(snapshot)
+                .into_iter()
+                .filter(|entry| entry.kind == Kind::Workspace)
+                .collect()
+        };
+        let found = rows(&snapshot(&keymap));
+        let ids: Vec<&str> = found.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["workspace:switch:Lab", "workspace:save"]);
+        assert_eq!(found[0].title, "Switch to workspace: Lab");
+        assert_eq!(found[0].command, Command::SwitchWorkspace("Lab".into()));
+        assert_eq!(found[1].command, Command::SaveAsWorkspace);
+        assert!(found[0].secondary_texts().contains(&"Workspace"));
+        // The active one is marked and can be left.
+        let active = Snapshot {
+            workspaces: WorkspacesInfo {
+                list: vec![
+                    ("Lab".into(), "empty".into()),
+                    ("b\u{202e}x".into(), String::new()),
+                ],
+                active: Some("lab".into()),
+            },
+            ..snapshot(&keymap)
+        };
+        let found = rows(&active);
+        assert_eq!(found[0].hint.as_deref(), Some("empty · active"));
+        assert_eq!(found[1].title, "Switch to workspace: bx");
+        assert_eq!(
+            found[1].command,
+            Command::SwitchWorkspace("b\u{202e}x".into())
+        );
+        assert_eq!(found[2].title, "Leave workspace “lab”");
+        assert_eq!(found[2].command, Command::LeaveWorkspace);
+        // The shortcut opens the list of workspaces; it is an action with its chord.
+        let entries = build(&snapshot(&keymap));
+        let switch = entries
+            .iter()
+            .find(|entry| entry.command == Command::Action(Action::SwitchWorkspace))
+            .expect("offered");
+        assert_eq!(switch.shortcut.as_deref(), Some("Ctrl+Shift+Alt+W"));
     }
 
     #[test]

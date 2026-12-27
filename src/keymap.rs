@@ -141,11 +141,13 @@ pub enum Action {
     JobOverview,
     /// Switch presentation mode on or off (see `present_app.rs`).
     TogglePresentation,
+    /// Choose a workspace to switch to (the command palette, showing only workspaces).
+    SwitchWorkspace,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 58] = [
+    pub const ALL: [Action; 59] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -204,6 +206,7 @@ impl Action {
         Action::ToggleRunbooks,
         Action::JobOverview,
         Action::TogglePresentation,
+        Action::SwitchWorkspace,
     ];
 
     /// Stable id used as key in the config map.
@@ -267,6 +270,7 @@ impl Action {
             Action::ToggleRunbooks => "toggle_runbooks",
             Action::JobOverview => "job_overview",
             Action::TogglePresentation => "toggle_presentation",
+            Action::SwitchWorkspace => "switch_workspace",
         }
     }
 
@@ -335,6 +339,7 @@ impl Action {
             Action::ToggleRunbooks => "Show or hide runbooks",
             Action::JobOverview => "Job overview",
             Action::TogglePresentation => "Presentation mode on or off",
+            Action::SwitchWorkspace => "Switch workspace…",
         }
     }
 
@@ -434,6 +439,8 @@ impl Action {
             Action::JobOverview => Chord::new(true, true, true, ChordKey::Char('j')),
             // "P as in presentation", like Ctrl+Shift+Alt+L (Ctrl+Shift+P is the palette).
             Action::TogglePresentation => Chord::new(true, true, true, ChordKey::Char('p')),
+            // "W as in workspace", free in every default (Ctrl+Shift+W closes the pane).
+            Action::SwitchWorkspace => Chord::new(true, true, true, ChordKey::Char('w')),
         }
     }
 
@@ -894,7 +901,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 17] = [
+const ADDED_DEFAULTS: [Action; 18] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -925,6 +932,8 @@ const ADDED_DEFAULTS: [Action; 17] = [
     Action::JobOverview,
     // 2.0.0: Ctrl+Shift+Alt+P switches presentation mode.
     Action::TogglePresentation,
+    // 2.0.0: Ctrl+Shift+Alt+W switches the workspace.
+    Action::SwitchWorkspace,
 ];
 
 /// The current assignment of chords to actions.
@@ -1513,13 +1522,15 @@ mod tests {
             );
             // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0), Ctrl+Shift+Alt+L starts
             // or stops the evidence log (0.13.0); 2.0.0: Ctrl+Shift+Alt+C opens the case file,
-            // Ctrl+Shift+Alt+R shows the runbooks, Ctrl+Shift+Alt+J opens the job overview.
+            // Ctrl+Shift+Alt+R shows the runbooks, Ctrl+Shift+Alt+J opens the job overview,
+            // Ctrl+Shift+Alt+W switches the workspace.
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
                 "c" => Some(Action::OpenCase),
                 "r" => Some(Action::ToggleRunbooks),
                 "j" => Some(Action::JobOverview),
+                "w" => Some(Action::SwitchWorkspace),
                 _ => None,
             };
             assert_eq!(

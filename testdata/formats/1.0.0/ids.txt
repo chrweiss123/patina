@@ -43,6 +43,7 @@ action select_all
 action show_shortcuts
 action split_below
 action split_beside
+action switch_workspace
 action toggle_bookmark
 action toggle_broadcast
 action toggle_editor
@@ -61,6 +62,7 @@ area settings
 area snippets
 area themes
 area tunnels
+area workspaces
 cursor_shape beam
 cursor_shape block
 cursor_shape underline
@@ -91,8 +93,10 @@ menu broadcast_pane
 menu close_pane
 menu copy
 menu copy_markdown
+menu disconnect_shared
 menu input_editor
 menu open_host_list
+menu open_settings
 menu open_snippets
 menu paste
 menu plugin_commands

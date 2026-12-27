@@ -50,6 +50,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 | Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
 | Ctrl+Shift+Alt+T        | Reopen the last closed tab or pane             | `reopen_closed` |
+| Ctrl+Shift+Alt+W        | Switch the [workspace](workspaces.md)          | `switch_workspace` |
 | F1 (also: Ctrl+Shift+?) | Shortcut overview                              | `show_shortcuts` |
 | Ctrl+Shift+Z            | Pause or resume automatic [rules](rules.md) (only while they are on) | `pause_automatic` |
 

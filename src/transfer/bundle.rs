@@ -23,10 +23,10 @@ use crate::i18n::{fill, tr};
 use crate::ustar::{self, TarError};
 
 pub const EXTENSION: &str = "patina-export";
-/// The newest format this version reads: 2 since the rules (0.11), 3 since the SSH tunnels (0.12).
-/// An export without them is still written in the older format (see [`format_for`]), so older
-/// versions can read it.
-pub const FORMAT: i64 = 3;
+/// The newest format this version reads: 2 since the rules (0.11), 3 since the SSH tunnels (0.12),
+/// 4 since the workspaces (2.0). An export without them is still written in the older format (see
+/// [`format_for`]), so older versions can read it.
+pub const FORMAT: i64 = 4;
 /// The largest export file.
 pub const MAX_EXPORT_BYTES: u64 = 64 << 20;
 /// Most members: the description, the one-file areas, 32 color schemes, 32 plugins with their
@@ -433,11 +433,13 @@ pub fn write(bundle: &Bundle) -> Result<Vec<u8>, BundleError> {
     Ok(bytes)
 }
 
-/// The format an export of `areas` is written in: 3 when it holds the SSH tunnels, else 2 when
-/// it holds the rules, else 1 (an older version then says "made by a newer Patina" instead of
-/// "damaged").
+/// The format an export of `areas` is written in: 4 when it holds the workspaces, else 3 when it
+/// holds the SSH tunnels, else 2 when it holds the rules, else 1 (an older version then says "made
+/// by a newer Patina" instead of "damaged").
 pub fn format_for(areas: &BTreeSet<Area>) -> i64 {
-    if areas.contains(&Area::Tunnels) {
+    if areas.contains(&Area::Workspaces) {
+        4
+    } else if areas.contains(&Area::Tunnels) {
         3
     } else if areas.contains(&Area::Rules) {
         2
@@ -479,6 +481,10 @@ pub(crate) mod tests {
                 (
                     Area::Tunnels,
                     "[[tunnel]]\nname = \"db\"\nkind = \"local\"\nhost = \"h1\"\nlisten = 5432\ntarget = \"db.internal\"\ntarget_port = 5432\n".to_owned(),
+                ),
+                (
+                    Area::Workspaces,
+                    "[[workspace]]\nname = \"Lab\"\nlayout = \"Ops\"\nhosts = [\"h1\"]\n".to_owned(),
                 ),
             ]
             .into_iter()
@@ -523,6 +529,7 @@ pub(crate) mod tests {
                 "hosts.toml",
                 "broadcast-selections.json",
                 "tunnels.toml",
+                "workspaces.toml",
                 "themes/my-theme.toml",
                 "plugins/demo.patina-plugin",
                 "plugins/demo.grants.toml"
@@ -607,9 +614,9 @@ pub(crate) mod tests {
     #[test]
     fn a_newer_format_is_named() {
         // Whatever else the newer file holds.
-        let bytes = ustar::write(&[(META, b"format = 4\nsomething = \"new\"\n[table]\n")]).unwrap();
-        assert_eq!(read(&bytes), Err(BundleError::Newer(4)));
-        assert!(BundleError::Newer(4).message().contains('4'));
+        let bytes = ustar::write(&[(META, b"format = 5\nsomething = \"new\"\n[table]\n")]).unwrap();
+        assert_eq!(read(&bytes), Err(BundleError::Newer(5)));
+        assert!(BundleError::Newer(5).message().contains('5'));
     }
 
     #[test]
@@ -772,12 +779,12 @@ pub(crate) mod tests {
             read(include_bytes!(
                 "../../fuzz/corpus/export_file/newer-format-seed"
             )),
-            Err(BundleError::Newer(4))
+            Err(BundleError::Newer(5))
         );
     }
 
     #[test]
-    fn only_an_export_with_rules_or_tunnels_needs_a_newer_format() {
+    fn only_an_export_with_rules_tunnels_or_workspaces_needs_a_newer_format() {
         let without: BTreeSet<Area> = [Area::Settings, Area::Snippets].into_iter().collect();
         assert_eq!(format_for(&without), 1);
         let with: BTreeSet<Area> = [Area::Settings, Area::Rules].into_iter().collect();
@@ -786,6 +793,8 @@ pub(crate) mod tests {
         assert_eq!(format_for(&tunnels), 3);
         let both: BTreeSet<Area> = [Area::Rules, Area::Tunnels].into_iter().collect();
         assert_eq!(format_for(&both), 3);
+        let workspaces: BTreeSet<Area> = [Area::Tunnels, Area::Workspaces].into_iter().collect();
+        assert_eq!(format_for(&workspaces), 4);
         assert_eq!(format_for(&Area::ALL.into_iter().collect()), FORMAT);
         // A file of 0.10 (format 1) is still read.
         let old = ustar::write(&[(

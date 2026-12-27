@@ -130,6 +130,7 @@ mod patina {
     pub mod settings_tunnels;
     pub mod settings_ui;
     pub mod shell_modes;
+    pub mod settings_workspaces;
     pub mod shellint;
     pub mod snippet_card;
     pub mod snippet_scope;
@@ -158,6 +159,7 @@ mod patina {
     pub mod ustar;
     pub mod view;
     pub mod whatsnew;
+    pub mod workspaces;
 }
 
 pub(crate) use patina::*;
@@ -182,6 +184,7 @@ mod stream;
 mod table_view;
 mod tmux;
 mod tunnel_files;
+mod workspace_file;
 
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
@@ -208,3 +211,4 @@ pub use stream::terminal;
 pub use table_view::table_parser;
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use workspace_file::workspace_file;

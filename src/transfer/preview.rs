@@ -12,6 +12,7 @@ use crate::hosts::lists::{self, HostList};
 use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
 use crate::snippets::Snippet;
+use crate::workspaces::Workspace;
 
 /// Most changes listed per area (the rest is counted). Changes marked "Check" are always
 /// listed, first, on top of these.
@@ -306,6 +307,19 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 );
             }
         }
+        Area::Workspaces => {
+            preview.notices.push(
+                tr("Environment variables of workspaces are not exported; local ones are kept.")
+                    .to_owned(),
+            );
+            if let Some(settings) = settings {
+                workspace_changes(
+                    &current.settings.workspaces.list,
+                    &settings.workspaces.list,
+                    preview,
+                );
+            }
+        }
         Area::Themes => {
             let (Some(themes), Some(changes)) = (&imported.themes, &merged.themes) else {
                 return;
@@ -547,6 +561,39 @@ fn layout_detail(old: &SavedLayout, new: &SavedLayout) -> Option<String> {
             crate::layouts::tabs_text(new.tabs.len())
         )
     })
+}
+
+/// The workspaces compared by name, with what each holds now. One that brings environment
+/// variables of its own (a backup, or a file written by hand) is marked "Check": they reach every
+/// new local shell while it is active.
+fn workspace_changes(before: &[Workspace], after: &[Workspace], preview: &mut AreaPreview) {
+    let find = |list: &[Workspace], name: &str| {
+        list.iter()
+            .position(|space| crate::cleantext::same_name(&space.name, name))
+    };
+    for space in after {
+        let detail = Some(space.summary());
+        match find(before, &space.name).map(|index| &before[index]) {
+            None => preview.change(
+                ChangeKind::Added,
+                &space.name,
+                detail,
+                !space.env.is_empty(),
+            ),
+            Some(was) if was == space => preview.unchanged += 1,
+            Some(was) => preview.change(
+                ChangeKind::Changed,
+                &space.name,
+                detail,
+                was.env != space.env,
+            ),
+        }
+    }
+    for space in before {
+        if find(after, &space.name).is_none() {
+            preview.change(ChangeKind::Removed, &space.name, None, false);
+        }
+    }
 }
 
 fn list_detail(old: &HostList, new: &HostList) -> Option<String> {
@@ -838,6 +885,41 @@ mod tests {
         let previews = preview(&imported(), &current, &modes(Mode::Replace));
         assert_eq!(
             labels(area(&previews, Area::Tunnels), ChangeKind::Removed),
+            ["Mine"]
+        );
+    }
+
+    #[test]
+    fn workspaces_are_compared_by_name_and_new_variables_are_checked() {
+        use crate::workspaces::Workspace;
+        let mut current = current();
+        current.settings.workspaces.list = vec![
+            Workspace {
+                name: "Lab".into(),
+                env: vec![("KUBECONFIG".into(), "/k".into())],
+                ..Workspace::default()
+            },
+            Workspace {
+                name: "Mine".into(),
+                ..Workspace::default()
+            },
+        ];
+        let previews = preview(&imported(), &current, &modes(Mode::Merge));
+        let spaces = area(&previews, Area::Workspaces);
+        assert_eq!(labels(spaces, ChangeKind::Changed), ["lab"]);
+        assert_eq!(labels(spaces, ChangeKind::Added), ["New"]);
+        assert_eq!(spaces.unchanged, 1);
+        // Only the workspace that brings variables of its own is marked "Check", first.
+        assert_eq!(spaces.sensitive, 1);
+        assert_eq!(spaces.changes[0].label, "New");
+        assert!(spaces.changes[0].sensitive);
+        let lab = spaces.changes.iter().find(|c| c.label == "lab").unwrap();
+        assert!(!lab.sensitive);
+        assert!(lab.detail.as_deref().unwrap().contains("Ops"));
+        assert!(spaces.notices.iter().any(|n| n.contains("not exported")));
+        let previews = preview(&imported(), &current, &modes(Mode::Replace));
+        assert_eq!(
+            labels(area(&previews, Area::Workspaces), ChangeKind::Removed),
             ["Mine"]
         );
     }

@@ -152,6 +152,11 @@ fn tunnels_toml() {
 }
 
 #[test]
+fn workspace_file() {
+    run("workspace_file", patina_fuzz::workspace_file);
+}
+
+#[test]
 fn editor_input() {
     run("editor_input", patina_fuzz::editor_input);
 }

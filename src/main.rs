@@ -157,6 +157,7 @@ mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
 mod shell_modes;
+mod settings_workspaces;
 mod shellint;
 mod sidebar;
 mod snippet_card;
@@ -207,6 +208,8 @@ mod watch_app;
 mod watch_card;
 mod whatsnew;
 mod windows;
+mod workspaces;
+mod workspaces_app;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -253,6 +256,7 @@ fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     a.snippets = b.snippets.clone();
     a.rules = b.rules.clone();
     a.tunnels = b.tunnels.clone();
+    a.workspaces = b.workspaces.clone();
     a.layouts.list = b.layouts.list.clone();
     a == *b
 }
@@ -956,6 +960,11 @@ struct App {
     /// `tunnels.toml` (next to the config file) to save to and watch; no path disables both
     /// (tests).
     tunnels_file: WatchedFile,
+    /// `workspaces.toml` (next to the config file) to save to and watch; no path disables both
+    /// (tests).
+    workspaces_file: WatchedFile,
+    /// The name of the active workspace (see `workspaces_app.rs`); not kept across a restart.
+    workspace: Option<String>,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -1652,6 +1661,10 @@ impl App {
         let tunnels_path =
             tunnel_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
         notices.truncate(MAX_NOTICES);
+        // The workspaces too.
+        let workspaces_path =
+            workspaces_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
+        notices.truncate(MAX_NOTICES);
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1738,6 +1751,8 @@ impl App {
             rules_file: WatchedFile::new(rules_path),
             rules: rules_app::RulesState::new(&settings.rules),
             tunnels_file: WatchedFile::new(tunnels_path),
+            workspaces_file: WatchedFile::new(workspaces_path),
+            workspace: None,
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
@@ -2330,8 +2345,10 @@ impl App {
                 None => (self.shell.clone(), Vec::new()),
             },
         };
-        // The profile's variables come last, on top of the usual ones (the denied ones are gone).
+        // The profile's variables come last, on top of the usual ones (the denied ones are gone),
+        // then those of the active workspace.
         env.extend(plan.env);
+        env.extend(self.workspace_env());
         let mut pane = self.start_pane(size, plan.cwd, program, env)?;
         pane.profile = Some(label);
         Some(pane)
@@ -3454,11 +3471,18 @@ impl App {
             // Unwrapped by `update`.
             Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
-                let settings = (*settings).clamped();
+                let mut settings = (*settings).clamped();
+                // A renamed layout keeps its workspaces.
+                workspaces::follow_layout_renames(
+                    &mut settings.workspaces.list,
+                    &self.settings.layouts.list,
+                    &settings.layouts.list,
+                );
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let rules_changed = settings.rules != self.settings.rules;
                     let tunnels_changed = settings.tunnels != self.settings.tunnels;
+                    let workspaces_changed = settings.workspaces != self.settings.workspaces;
                     let old = std::mem::replace(&mut self.settings, settings);
                     let _ = self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
@@ -3470,6 +3494,9 @@ impl App {
                     }
                     if tunnels_changed {
                         self.save_tunnels();
+                    }
+                    if workspaces_changed {
+                        self.save_workspaces();
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
@@ -3675,6 +3702,7 @@ impl App {
                 self.reload_snippets();
                 self.reload_rules();
                 self.reload_tunnels();
+                self.reload_workspaces();
                 self.reload_layouts();
                 self.reload_selections();
                 return self.sync_plugins_setting();
@@ -4034,6 +4062,7 @@ impl App {
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
             Action::OpenCase => return self.open_case_card(None),
+            Action::SwitchWorkspace => return self.open_workspace_picker(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
             Action::TogglePresentation => return self.present_toggle(),
@@ -5028,6 +5057,7 @@ impl App {
             config::SavedFile::Layouts => &self.layouts_file,
             config::SavedFile::Rules => &self.rules_file,
             config::SavedFile::Tunnels => &self.tunnels_file,
+            config::SavedFile::Workspaces => &self.workspaces_file,
         };
         if !file.edited_on_disk() {
             return false;
@@ -5054,6 +5084,7 @@ impl App {
                 self.add_notice(tr("The rules file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
             }
             config::SavedFile::Tunnels => self.tunnels_edited_on_disk(),
+            config::SavedFile::Workspaces => self.workspaces_edited_on_disk(),
         }
         true
     }
@@ -5141,11 +5172,13 @@ impl App {
                 let snippets = std::mem::take(&mut self.settings.snippets);
                 let rules = std::mem::take(&mut self.settings.rules);
                 let tunnels = std::mem::take(&mut self.settings.tunnels);
+                let workspaces = std::mem::take(&mut self.settings.workspaces);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.rules = rules;
                 self.settings.tunnels = tunnels;
+                self.settings.workspaces = workspaces;
                 self.settings.layouts.list = layouts;
                 // A value the file lost to a problem falls back to its default: the history
                 // file then only stops being written (`apply_settings` changes nothing more).
@@ -6751,6 +6784,7 @@ impl App {
             .chain(self.snippets_file.path.iter())
             .chain(self.rules_file.path.iter())
             .chain(self.tunnels_file.path.iter())
+            .chain(self.workspaces_file.path.iter())
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
@@ -9099,11 +9133,14 @@ impl App {
                 plugin,
             }
         };
+        // The active workspace offers only its own snippets (those of plugins stay).
+        let workspace = self.active_workspace();
         let snippets = self
             .settings
             .snippets
             .list
             .iter()
+            .filter(|snippet| workspace.is_none_or(|space| space.offers_snippet(&snippet.name)))
             .map(|snippet| info(snippet, None))
             .chain(plugin_snippets.iter().map(|(plugin, title, snippet)| {
                 info(snippet, Some(((*plugin).to_owned(), (*title).to_owned())))
@@ -9157,6 +9194,16 @@ impl App {
                     hint: layout.summary(),
                 })
                 .collect(),
+            workspaces: palette_entries::WorkspacesInfo {
+                list: self
+                    .settings
+                    .workspaces
+                    .list
+                    .iter()
+                    .map(|space| (space.name.clone(), space.summary()))
+                    .collect(),
+                active: workspace.map(|space| space.name.clone()),
+            },
             scheme: self.settings.appearance.scheme,
             broadcast: palette_entries::BroadcastState {
                 on: ring.is_some(),
@@ -9411,6 +9458,9 @@ impl App {
             Command::SaveTabAsLayout => self.save_as_layout(LayoutScope::Tab),
             Command::SaveWindowAsLayout => self.save_as_layout(LayoutScope::Window),
             Command::SaveAllWindowsAsLayout => self.save_as_layout(LayoutScope::AllWindows),
+            Command::SwitchWorkspace(name) => self.switch_workspace(&name),
+            Command::SaveAsWorkspace => self.save_as_workspace(),
+            Command::LeaveWorkspace => self.leave_workspace(),
             Command::NewTabWithProfile(name) => {
                 self.new_tab_with(Some(&name));
                 Task::none()

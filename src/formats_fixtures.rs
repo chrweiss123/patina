@@ -191,9 +191,10 @@ fn every_version_since_0_2_0_is_covered() {
             listed.insert(format!("{version}/{name}"));
         }
     }
-    // Every versioned kind but the export archive (see transfer/bundle.rs) has old files here.
+    // Every versioned kind but the export archive (see transfer/bundle.rs) has old files here,
+    // and so will the workspaces once a released version has written them (new in 2.0).
     for kind in Kind::ALL {
-        if kind != Kind::Export {
+        if !matches!(kind, Kind::Export | Kind::Workspaces) {
             assert!(
                 COVERAGE
                     .iter()

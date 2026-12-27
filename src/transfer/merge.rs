@@ -328,6 +328,37 @@ pub fn exported_layouts(list: &[SavedLayout], hosts: &HostsFile) -> (Vec<SavedLa
     (kept, left_out)
 }
 
+/// The workspaces an export holds: none that names a host list marked "Only on this device" or
+/// a host only such lists hold. None carries its environment variables: like those of profiles
+/// they stay on this computer. Also how many are left out.
+pub fn exported_workspaces(
+    list: &[crate::workspaces::Workspace],
+    hosts: &HostsFile,
+) -> (Vec<crate::workspaces::Workspace>, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let mut kept = Vec::new();
+    let mut left_out = 0;
+    for space in list {
+        let private_host = space.hosts.iter().any(|entry| {
+            private.contains(&lists::note_key(&lists::ListHost::from_entry(entry).host))
+        });
+        let private_list = space
+            .host_lists
+            .iter()
+            .any(|name| names.contains(&name.to_lowercase()));
+        if private_host || private_list {
+            left_out += 1;
+        } else {
+            kept.push(crate::workspaces::Workspace {
+                env: Vec::new(),
+                ..space.clone()
+            });
+        }
+    }
+    (kept, left_out)
+}
+
 /// The rules of the file merged into `target` (`current`: the rules before), with the notices.
 /// The rules go by name like the snippets; the allow list is joined (Merge) or the file's
 /// (Replace); the switch "automatic" of this device goes off. Names that clash
@@ -550,6 +581,31 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
             left_out,
         );
     }
+    if let (Some(mode), Some(file)) = (chosen(Area::Workspaces), &imported.workspaces) {
+        let target = settings.get_or_insert_with(|| current.settings.clone());
+        let old = &current.settings.workspaces.list;
+        let (mut list, left_out) = merge_list(
+            mode,
+            old,
+            &file.list,
+            |space| space.name.as_str(),
+            crate::workspaces::MAX_WORKSPACES,
+        );
+        // An export carries no environment variables: a workspace without any keeps those of the
+        // local one of the same name (a backup holds them and brings them back).
+        for space in list.iter_mut().filter(|space| space.env.is_empty()) {
+            if let Some(local) = old.iter().find(|local| same_name(&local.name, &space.name)) {
+                space.env.clone_from(&local.env);
+            }
+        }
+        target.workspaces.list = list;
+        merged.left_out(
+            Area::Workspaces,
+            "1 workspace does not fit and is left out.",
+            "{count} workspaces do not fit and are left out.",
+            left_out,
+        );
+    }
     merged.settings = settings;
     if let (Some(mode), Some(file)) = (chosen(Area::Hosts), &imported.hosts) {
         let mut notices = Vec::new();
@@ -649,6 +705,7 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
             read.rules = current.rules.clone();
             read.layouts.list = current.layouts.list.clone();
             read.tunnels = current.tunnels.clone();
+            read.workspaces = current.workspaces.clone();
             read
         }
     };
@@ -926,6 +983,12 @@ pub(crate) mod tests {
                      target_port = 5432\n\n[[tunnel]]\nname = \"Proxy\"\nkind = \"socks\"\nhost = \"web3\"\nlisten = 1080\n"
                         .to_owned(),
                 ),
+                (
+                    Area::Workspaces,
+                    "[[workspace]]\nname = \"lab\"\nlayout = \"Ops\"\nhosts = [\"web3\"]\n\n\
+                     [[workspace]]\nname = \"New\"\nenv = [\"STAGE=test\"]\n"
+                        .to_owned(),
+                ),
             ]
             .into_iter()
             .collect(),
@@ -1012,6 +1075,80 @@ pub(crate) mod tests {
     fn tunnel_names(settings: &Settings) -> Vec<&str> {
         let list = &settings.tunnels.list;
         list.iter().map(|tunnel| tunnel.name.as_str()).collect()
+    }
+
+    #[test]
+    fn workspaces_merge_by_name_and_keep_their_local_environment() {
+        use crate::workspaces::Workspace;
+        let imported = imported();
+        let mut current = current();
+        let lab = Workspace {
+            name: "Lab".into(),
+            env: vec![("KUBECONFIG".into(), "/home/me/.kube/lab".into())],
+            ..Workspace::default()
+        };
+        let mine = Workspace {
+            name: "Mine".into(),
+            ..Workspace::default()
+        };
+        current.settings.workspaces.list = vec![lab.clone(), mine.clone()];
+        let merged = merge(&imported, &current, &only(Area::Workspaces, Mode::Merge));
+        let list = merged.settings.unwrap().workspaces.list;
+        let names: Vec<&str> = list.iter().map(|space| space.name.as_str()).collect();
+        assert_eq!(names, ["lab", "Mine", "New"]);
+        // The file's workspace without variables keeps the local ones; one with its own keeps them.
+        assert_eq!(list[0].env, lab.env);
+        assert_eq!(list[0].hosts, ["web3"]);
+        assert_eq!(list[2].env, [("STAGE".to_owned(), "test".to_owned())]);
+        let merged = merge(&imported, &current, &only(Area::Workspaces, Mode::Replace));
+        let list = merged.settings.unwrap().workspaces.list;
+        let names: Vec<&str> = list.iter().map(|space| space.name.as_str()).collect();
+        assert_eq!(names, ["lab", "New"]);
+        assert_eq!(list[0].env, lab.env);
+        // A full list: what does not fit is counted.
+        current.settings.workspaces.list = (0..crate::workspaces::MAX_WORKSPACES)
+            .map(|index| Workspace {
+                name: format!("W{index}"),
+                ..Workspace::default()
+            })
+            .collect();
+        let merged = merge(&imported, &current, &only(Area::Workspaces, Mode::Merge));
+        assert_eq!(
+            merged.settings.unwrap().workspaces.list.len(),
+            crate::workspaces::MAX_WORKSPACES
+        );
+        assert!(merged.notices[&Area::Workspaces][0].starts_with('2'));
+        // Settings imported with "Replace" leave the workspaces as they are.
+        let merged = merge(&imported, &current, &only(Area::Settings, Mode::Replace));
+        assert_eq!(
+            merged.settings.unwrap().workspaces,
+            current.settings.workspaces
+        );
+    }
+
+    #[test]
+    fn workspaces_with_private_hosts_are_not_exported() {
+        use crate::workspaces::Workspace;
+        let hosts = current().hosts;
+        let space = |name: &str, hosts: &[&str], lists: &[&str]| Workspace {
+            name: name.into(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            host_lists: lists.iter().map(|list| (*list).to_owned()).collect(),
+            env: vec![("A".into(), "1".into())],
+            ..Workspace::default()
+        };
+        let list = vec![
+            space("Web", &["root@web1"], &["web"]),
+            space("Lab host", &["admin@LAB1"], &[]),
+            space("Lab list", &[], &["LAB"]),
+        ];
+        let (kept, left_out) = exported_workspaces(&list, &hosts);
+        assert_eq!(left_out, 2);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "Web");
+        assert!(kept[0].env.is_empty(), "variables stay on this computer");
+        let (kept, left_out) = exported_workspaces(&list, &HostsFile::default());
+        assert_eq!((kept.len(), left_out), (3, 0));
     }
 
     #[test]

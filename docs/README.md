@@ -19,6 +19,7 @@ for writing plugins.
 - [Panes and tabs](panes-and-tabs.md): split, focus, resize, maximise, move, name, close
 - [Windows](windows.md), the dropdown window
 - [Saved layouts](layouts.md)
+- [Workspaces](workspaces.md): a layout, hosts, snippets and environment variables, switched with Ctrl+Shift+Alt+W
 - [Session](session.md)
 - [Persistent sessions](persistent-sessions.md): shells that keep running when Patina closes
 - [Mouse](mouse.md): selection, panes, tabs, links

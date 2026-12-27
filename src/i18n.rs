@@ -74,8 +74,9 @@ mod de_updates;
 mod de_watch;
 mod de_whatsnew;
 mod de_windows;
+mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 64] = [
+const TABLES: [&[(&str, &str)]; 65] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -140,6 +141,7 @@ const TABLES: [&[(&str, &str)]; 64] = [
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
     de_present::ENTRIES,
+    de_workspaces::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -606,6 +608,9 @@ pub(crate) mod tests {
             include_str!("present_app.rs"),
             include_str!("present_menu.rs"),
             include_str!("titlebar.rs"),
+            include_str!("workspaces.rs"),
+            include_str!("workspaces_app.rs"),
+            include_str!("settings_workspaces.rs"),
         ] {
             assert_translated(source);
         }

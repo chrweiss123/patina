@@ -86,6 +86,10 @@ fn gather(
     if export && settings.tunnels.list.is_empty() {
         areas.remove(&Area::Tunnels);
     }
+    // The same for the workspaces (format 4).
+    if export && settings.workspaces.list.is_empty() {
+        areas.remove(&Area::Workspaces);
+    }
     let areas = &areas;
     let mut bundle = Bundle {
         meta: Meta {
@@ -101,6 +105,7 @@ fn gather(
     let mut notices = Vec::new();
     let mut held_themes = Vec::new();
     let mut tunnels_empty = false;
+    let mut workspaces_empty = false;
     // The host lists; for an export also what keeps the private hosts out of layouts,
     // snippets, rules, saved broadcast selections and tunnels.
     let wanted = areas.contains(&Area::Hosts)
@@ -111,6 +116,7 @@ fn gather(
                 Area::Rules,
                 Area::Selections,
                 Area::Tunnels,
+                Area::Workspaces,
             ]
             .iter()
             .any(|area| areas.contains(area)));
@@ -270,13 +276,44 @@ fn gather(
                     &mut notices,
                 );
             }
+            Area::Workspaces => {
+                let mut workspaces = settings.workspaces.clone();
+                if export {
+                    let (list, private) = merge::exported_workspaces(&workspaces.list, &hosts);
+                    workspaces.list = list;
+                    counted(
+                        "1 workspace names host lists marked “Only on this device” or their hosts and is left out.",
+                        "{count} workspaces name host lists marked “Only on this device” or their hosts and are left out.",
+                        private,
+                        &mut notices,
+                    );
+                }
+                // Every workspace left out: the area goes as if there were none (see above).
+                if export && workspaces.list.is_empty() {
+                    workspaces_empty = true;
+                    continue;
+                }
+                let (text, left_out) = crate::workspaces::serialize_capped(&workspaces);
+                bundle.texts.insert(*area, text);
+                counted(
+                    "1 workspace does not fit and is left out.",
+                    "{count} workspaces do not fit and are left out.",
+                    left_out,
+                    &mut notices,
+                );
+            }
         }
     }
-    if tunnels_empty {
-        bundle.texts.remove(&Area::Tunnels);
-        bundle.meta.areas.remove(&Area::Tunnels);
-        bundle.meta.format = bundle::format_for(&bundle.meta.areas);
+    for (empty, area) in [
+        (tunnels_empty, Area::Tunnels),
+        (workspaces_empty, Area::Workspaces),
+    ] {
+        if empty {
+            bundle.texts.remove(&area);
+            bundle.meta.areas.remove(&area);
+        }
     }
+    bundle.meta.format = bundle::format_for(&bundle.meta.areas);
     Ok(Collected {
         bundle,
         notices,
@@ -1021,6 +1058,11 @@ mod tests {
             .tunnels
             .list
             .push(crate::tunnels::tests::local("Postgres"));
+        settings.workspaces.list.push(crate::workspaces::Workspace {
+            name: "Lab".into(),
+            hosts: vec!["web1".into()],
+            ..crate::workspaces::Workspace::default()
+        });
         Sources {
             settings,
             hosts: None,
@@ -1235,9 +1277,81 @@ mod tests {
     }
 
     #[test]
+    fn workspaces_travel_without_environment_and_private_hosts_in_format_4() {
+        use crate::workspaces::Workspace;
+        let dir = TempDir::new();
+        let hosts = dir.0.join("hosts.toml");
+        fs::write(
+            &hosts,
+            "[[list]]\nname = \"home\"\ndevice_only = true\nhosts = [\"nas\"]\n",
+        )
+        .unwrap();
+        let mut sources = sources();
+        sources.hosts = Some(hosts);
+        let lab = Workspace {
+            name: "Lab".into(),
+            layout: "Ops".into(),
+            hosts: vec!["root@web1".into()],
+            snippets: vec!["Disk usage".into()],
+            env: vec![("KUBECONFIG".into(), "/home/me/.kube/lab".into())],
+            ..Workspace::default()
+        };
+        let by_host = Workspace {
+            name: "Nas".into(),
+            hosts: vec!["admin@nas".into()],
+            ..Workspace::default()
+        };
+        let by_list = Workspace {
+            name: "Home".into(),
+            host_lists: vec!["HOME".into()],
+            ..Workspace::default()
+        };
+        sources.settings.workspaces.list = vec![lab.clone(), by_host, by_list];
+        let areas: BTreeSet<Area> = [Area::Workspaces].into_iter().collect();
+        let collected = collect(&areas, &sources, 1).unwrap();
+        assert_eq!(collected.bundle.meta.format, 4);
+        let read = crate::workspaces::parse(&collected.bundle.texts[&Area::Workspaces]);
+        // The environment stays on this computer, like that of profiles.
+        assert_eq!(
+            read.workspaces.list,
+            [Workspace {
+                env: Vec::new(),
+                ..lab.clone()
+            }]
+        );
+        assert_eq!(
+            collected.notices,
+            ["2 workspaces name host lists marked “Only on this device” or their hosts and are left out."]
+        );
+        // Imported with "Replace", the local workspace of the same name keeps its variables; the
+        // backup before it keeps all three with theirs.
+        let imported = Imported::from_bundle(collected.bundle);
+        let choices = [(Area::Workspaces, Mode::Replace)].into_iter().collect();
+        let backups = dir.0.join("backups");
+        let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000);
+        let applied = applied.unwrap();
+        let settings = applied.settings.clone().expect("the workspaces");
+        assert_eq!(settings.workspaces.list, std::slice::from_ref(&lab));
+        assert_eq!(applied.areas, [Area::Workspaces]);
+        let backup = bundle::read(&fs::read(applied.backup.as_ref().unwrap()).unwrap()).unwrap();
+        assert_eq!(backup.meta.format, 4);
+        let held = Imported::from_bundle(backup)
+            .workspaces
+            .expect("the workspaces");
+        assert_eq!(held, sources.settings.workspaces);
+        // Without workspaces the area is left out: the format older versions read.
+        sources.settings.workspaces.list.clear();
+        let collected = collect(&all(), &sources, 1).unwrap();
+        assert!(!collected.bundle.meta.areas.contains(&Area::Workspaces));
+        assert!(!collected.bundle.texts.contains_key(&Area::Workspaces));
+        assert_eq!(collected.bundle.meta.format, 3);
+    }
+
+    #[test]
     fn an_export_without_tunnels_leaves_their_area_out() {
         let mut sources = sources();
         sources.settings.tunnels.list.clear();
+        sources.settings.workspaces.list.clear();
         let collected = collect(&all(), &sources, 1).unwrap();
         assert!(!collected.bundle.meta.areas.contains(&Area::Tunnels));
         assert!(!collected.bundle.texts.contains_key(&Area::Tunnels));
