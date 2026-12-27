@@ -348,8 +348,8 @@ A second host pane to the same host and user reuses the open ssh connection
 - **Control commands only on request.** Patina runs `ssh -O exit` or
   `ssh -O stop` (local control socket, 5 s time limit, bounded output) only on
   "Disconnect shared connection" and on the first connection to a host after
-  a network loss while its shared connection was in use (Reconnect, Connect,
-  "Reconnect all", tmux); no polling. Logs name only the reason sharing was not used, never host, user or
+  a network loss whose shared connection Patina had opened in that run
+  (Reconnect, Connect, "Reconnect all", a new pane, tmux); no polling. Logs name only the reason sharing was not used, never host, user or
   path.
 
 ## tmux integration

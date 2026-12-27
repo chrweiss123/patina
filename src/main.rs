@@ -2915,6 +2915,7 @@ impl App {
             self.sync_window_limits(scale_before),
             self.ask_system_scheme_if_wanted(),
             self.rules_flush(),
+            self.sharing_flush(),
         ]);
         let after = self.tab_view_state();
         if before == after {
@@ -7587,6 +7588,20 @@ impl App {
 
     /// Starts one group member in a fresh pane.
     fn spawn_member(&mut self, size: GridSize, member: group::Member) -> Option<Pane> {
+        // Its shared connection may have died with the network: the pane waits disconnected
+        // for that connection's stop, then connects (see `sshmux_app.rs`).
+        if let Some(launch) = member
+            .launch
+            .clone()
+            .filter(|launch| self.joins_suspect(launch))
+        {
+            let mut pane = self.spawn_disconnected(size, launch, Some(member.title))?;
+            pane.live = member.live;
+            pane.note = self.note_for(member.host.as_deref());
+            pane.host = member.host;
+            self.connect_after_stop(pane.id);
+            return Some(pane);
+        }
         let (program, shared) = match &member.launch {
             Some(launch) => self.host_shell(launch, member.program, member.args),
             None => (Shell::new(member.program, member.args), false),

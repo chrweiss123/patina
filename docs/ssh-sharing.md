@@ -62,8 +62,11 @@ with `[ssh] connection_sharing = false` (see [System policy](policy.md)).
 - **Reconnect** after a network warning first stops the shared connection, so
   the pane logs in anew instead of waiting on a dead connection. Any other way
   back to that host after the network went away (Connect after Disconnect, a
-  group's **Reconnect all**, connecting or reconnecting tmux) stops it first
-  the same way, once. Until then a new pane to that host logs in on its own.
+  group's **Reconnect all**, a new pane, connecting or reconnecting tmux)
+  stops it first the same way, once; a new pane waits for that. This also
+  holds for a connection Patina opened earlier whose panes had all ended: it
+  may still be open for the time set under **Keep an unused connection open
+  for**.
 
 ## How long a connection lives
 

@@ -364,6 +364,9 @@ impl App {
         }
         let sharing = self.tmux_sharing_options(&launch);
         let shared = !sharing.is_empty();
+        if shared {
+            self.note_shared(&launch);
+        }
         let started = tmux_link::argv(&launch, &sharing).and_then(|(program, args)| {
             let program = self.tmux_program(program)?;
             Link::start(&program, &args).map_err(|err| hosts::printable(&err.to_string()))
