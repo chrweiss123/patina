@@ -836,3 +836,26 @@ fn a_library_runbook_grown_too_large_here_is_never_published_as_removed() {
     let kept = std::fs::read_to_string(runbooks_of(&b).join("restart.md")).unwrap();
     assert!(kept == big);
 }
+
+#[test]
+fn a_removal_while_git_runs_for_the_library_happens_when_it_ends() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let mut a = app(&dir, "a");
+    let id = add_library(&mut a, &remote);
+    // A fetch (at start, say) runs for it when the user confirms "Remove".
+    a.library.busy = Some(id.clone());
+    let _ = a.library_request(Request::Remove(id.clone()));
+    assert_eq!(a.library.libraries.len(), 1);
+    assert!(!status(&a, &id).is_empty(), "the page says why it waits");
+    let _ = a.library_message(Msg::Fetched {
+        id: id.clone(),
+        purpose: Purpose::Fetch,
+        result: Arc::new(Err(GitError::Timeout)),
+    });
+    assert!(a.library.libraries.is_empty());
+    assert!(!a.library.dir.clone().unwrap().join(&id).exists());
+}

@@ -95,6 +95,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} items here could not be read and stay as they are.",
         "{count} Einträge hier konnten nicht gelesen werden und bleiben, wie sie sind.",
     ),
+    (
+        "It is removed as soon as git is done.",
+        "Sie wird entfernt, sobald git fertig ist.",
+    ),
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),

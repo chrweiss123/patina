@@ -102,6 +102,8 @@ pub struct State {
     pub bad: usize,
     /// The library a git job runs for (one at a time).
     pub busy: Option<String>,
+    /// The library to remove as soon as its git job ends.
+    pub remove_after: Option<String>,
     /// Libraries still to fetch after the start (one after the other, until one has
     /// something to review).
     pub start_queue: Vec<String>,
@@ -785,7 +787,35 @@ impl App {
         })
     }
 
+    /// Forgets library `id` and removes its folder (its items stay here as the user's own).
+    fn library_remove(&mut self, id: &str) {
+        if let Some(dir) = &self.library.dir {
+            let _ = store::remove(dir, id);
+        }
+        self.library.libraries.retain(|library| library.id != id);
+        self.library.status.remove(id);
+        self.library.start_queue.retain(|queued| queued != id);
+        if self.library.review.as_ref().is_some_and(|r| r.id == id) {
+            self.library.review = None;
+        }
+        if self.library.outgoing.as_ref().is_some_and(|o| o.id == id) {
+            self.library.outgoing = None;
+        }
+        self.library_badges();
+    }
+
     pub(crate) fn library_message(&mut self, message: Msg) -> Task<Message> {
+        let (Msg::Fetched { id, .. } | Msg::Published { id, .. }) = &message;
+        if self.library.remove_after.as_ref() == Some(id) {
+            // Removed while git ran for it: what git did no longer counts.
+            let id = id.clone();
+            self.library.busy = None;
+            self.library.remove_after = None;
+            self.library_remove(&id);
+            let task = self.library_next_start();
+            self.library_page_refresh();
+            return task;
+        }
         let task = match message {
             Msg::Fetched {
                 id,
@@ -1201,19 +1231,12 @@ impl App {
         let task = match request {
             Request::Add { name, url, branch } => self.library_add(name, url, branch),
             Request::Remove(id) => {
-                if self.library.busy.as_deref() != Some(id.as_str()) {
-                    if let Some(dir) = &self.library.dir {
-                        let _ = store::remove(dir, &id);
-                    }
-                    self.library.libraries.retain(|library| library.id != id);
-                    self.library.status.remove(&id);
-                    if self.library.review.as_ref().is_some_and(|r| r.id == id) {
-                        self.library.review = None;
-                    }
-                    if self.library.outgoing.as_ref().is_some_and(|o| o.id == id) {
-                        self.library.outgoing = None;
-                    }
-                    self.library_badges();
+                if self.library.busy.as_deref() == Some(id.as_str()) {
+                    let text = tr("It is removed as soon as git is done.").to_owned();
+                    self.library_status(&id, text, false);
+                    self.library.remove_after = Some(id);
+                } else {
+                    self.library_remove(&id);
                 }
                 Task::none()
             }
