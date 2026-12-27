@@ -3390,7 +3390,7 @@ impl App {
         // A program that ended in the foreground may have left its modes on; an ssh
         // connection that ended leaves no remote `user@host` in the header.
         if pane.watch_foreground() {
-            pane.prompt.forget_label();
+            pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
         // A pane of a host shows images only with the setting for ssh panes

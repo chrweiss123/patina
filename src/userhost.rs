@@ -531,6 +531,23 @@ impl Tracker {
         self.leftover = None;
     }
 
+    /// [`Tracker::forget_label`] when a connection ended: a `user@host` prompt the cursor still
+    /// waits on (its output came before the shell's own prompt) is the remote one, so it does
+    /// not count while it stays (as output left of the cursor, see the module docs).
+    pub fn forget_remote_label<T>(&mut self, term: &Term<T>) {
+        self.forget_label();
+        let grid = term.grid();
+        let cursor = grid.cursor.point;
+        let (line, col) = (cursor.line.0, cursor.column.0);
+        if (1..=MAX_LINE_CHARS).contains(&col) && line_start(grid, line) == line {
+            self.leftover = Some(Leftover {
+                row: row_id(grid, line),
+                cells: col,
+                hash: prefix_hash(grid, line, col),
+            });
+        }
+    }
+
     /// Forgets what the prompts of an earlier session said (the pane connects again: its
     /// blocks and rows are new). The header row stays, so the terminal keeps its size.
     pub fn forget_session(&mut self) {
@@ -1149,6 +1166,26 @@ mod tests {
         let long = id("u", &"h".repeat(200), false).label();
         assert_eq!(long.chars().count(), MAX_LABEL_CHARS);
         assert!(long.starts_with("u@h") && long.contains('…'));
+    }
+
+    #[test]
+    fn a_remote_prompt_left_at_the_cursor_after_a_connection_ended_is_not_taken_again() {
+        let mut pane = Pane::new();
+        pane.feed("chris@laptop:~$ ssh db01\r\nroot@db01:~# ");
+        assert_eq!(pane.label().as_deref(), Some("root@db01"));
+        // Plain forgetting takes the remote prompt the cursor still waits on again.
+        pane.tracker.forget_label();
+        pane.feed("");
+        assert_eq!(pane.label().as_deref(), Some("root@db01"));
+        // The connection ended before the rest of the output came: not that prompt.
+        pane.tracker.forget_remote_label(&pane.term);
+        pane.feed("");
+        assert_eq!(pane.label(), None);
+        pane.feed("back-home");
+        assert_eq!(pane.label(), None);
+        // The shell's own prompt counts.
+        pane.feed("\r\nchris@laptop:~$ ");
+        assert_eq!(pane.label().as_deref(), Some("chris@laptop"));
     }
 
     /// A terminal and its blocks, fed like the PTY tap does it.
