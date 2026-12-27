@@ -185,6 +185,9 @@ mod urlhost;
 mod userhost;
 mod ustar;
 mod view;
+mod watch;
+mod watch_app;
+mod watch_card;
 mod whatsnew;
 mod windows;
 
@@ -798,6 +801,8 @@ struct Win {
     tunnel_list: Option<tunnel_list::State>,
     /// The open card "Evidence logs", otherwise `None`.
     evidence_logs: Option<evidence_list::State>,
+    /// The open card of watch mode (its form or its runs), otherwise `None`.
+    watch_card: Option<watch_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -977,6 +982,8 @@ struct App {
     editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
+    /// The watches of watch mode, by pane (see `watch_app.rs`).
+    watches: watch_app::Watches,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1083,6 +1090,8 @@ enum Message {
     BroadcastCard(broadcast_app::CardMsg),
     /// The comparison of a broadcast command's outputs (ticks, the background result).
     Compare(compare_app::Msg),
+    /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
+    Watch(watch_app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -1711,6 +1720,7 @@ impl App {
             broadcast_history,
             editor_history,
             compare: compare_app::Compare::default(),
+            watches: watch_app::Watches::new(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
@@ -3807,6 +3817,7 @@ impl App {
             Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
             Message::BroadcastCard(message) => return self.broadcast_card_message(message),
             Message::Compare(message) => return self.compare_message(message),
+            Message::Watch(message) => return self.watch_message(message),
         }
         Task::none()
     }
@@ -3853,6 +3864,7 @@ impl App {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
+            menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -5989,6 +6001,8 @@ impl App {
             .into(),
             None => canvas,
         };
+        // A watch (watch mode): its bar below the terminal.
+        let canvas = self.with_watch_bar(canvas, id, bar_width, ctx.now);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -6209,6 +6223,9 @@ impl App {
                 card.view(appear(anim::Key::SnippetCard))
                     .map(Message::SnippetCard),
             );
+        }
+        if let Some(card) = self.watch_card_layer(win, appear(anim::Key::Watch), now) {
+            layers.push(card);
         }
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
@@ -6563,6 +6580,10 @@ impl App {
         // The comparison of a broadcast command looks at its panes only while it collects.
         if self.compare.run.is_some() {
             subscriptions.push(Subscription::run(compare_app::ticks));
+        }
+        // Watch mode looks at its panes only while there is a watch.
+        if !self.watches.is_empty() {
+            subscriptions.push(Subscription::run(watch_app::ticks));
         }
         // A starting or stopping tunnel is looked at until it is up or gone.
         if self.tunnels.ticking() {
@@ -9030,6 +9051,7 @@ impl App {
             tmux: self.tmux_palette(),
             editor_history: self.palette_editor_history(),
             shared_connection: self.palette_shared_connection(),
+            watch: self.palette_watch(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -9237,6 +9259,11 @@ impl App {
             Command::ClearEditorHistory => self.clear_editor_history(),
             Command::DisconnectShared => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(self.focused().id))
+            }
+            Command::Watch => self.watch_message(watch_app::Msg::Open(self.focused().id)),
+            Command::StopWatch => {
+                self.stop_watch(self.focused().id, watch::Stop::User);
+                Task::none()
             }
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);

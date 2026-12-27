@@ -285,6 +285,8 @@ pub enum Scope {
     Tunnels,
     /// The card "Evidence logs".
     EvidenceLogs,
+    /// The card of watch mode.
+    Watch,
 }
 
 /// What a control sends when it is activated or adjusted.

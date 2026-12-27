@@ -57,6 +57,8 @@ pub enum Message {
     DisconnectShared(PaneId),
     /// "Plugin commands…": the palette with only the commands of the running plugins.
     PluginCommands,
+    /// "Watch command…" for the pane, or "Stop watch" while it has a running watch.
+    Watch(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -169,6 +171,8 @@ pub struct State {
     /// The clicked pane, if it was started with a shared ssh connection ("Disconnect shared
     /// connection").
     pub shared: Option<PaneId>,
+    /// The clicked pane and whether it has a running watch ("Watch command…" / "Stop watch").
+    pub watch: Option<(PaneId, bool)>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -193,6 +197,7 @@ impl State {
             scrollback: None,
             tunnels: None,
             shared: None,
+            watch: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -425,6 +430,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only while a plugin offers commands"),
     ),
     def(
+        "watch",
+        "Watch command or stop the watch",
+        Place::Pane,
+        Elsewhere::Palette("watch:"),
+        Some("Only while a program runs"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -546,6 +558,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Tunnels(_) => Some("tunnels"),
         Message::DisconnectShared(_) => Some("disconnect_shared"),
         Message::PluginCommands => Some("plugin_commands"),
+        Message::Watch(_) => Some("watch"),
     }
 }
 
@@ -705,6 +718,17 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Disconnect shared connection",
             glyph: Glyph::Server,
             message: Message::DisconnectShared(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.watch, state.block_only) {
+        extras.push(Extra {
+            label: if active {
+                "Stop watch"
+            } else {
+                "Watch command…"
+            },
+            glyph: Glyph::Clock,
+            message: Message::Watch(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
