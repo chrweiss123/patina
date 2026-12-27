@@ -2,7 +2,7 @@
 //! Tests of the plugin sidebars in the app.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use iced::advanced::layout::Limits;
 use iced::advanced::renderer::Headless;
@@ -13,6 +13,7 @@ use iced::{Font, Pixels, Size};
 use serde_json::{json, Value};
 
 use super::{panel_message, FormMessage, Msg, Open};
+use crate::cpu_time::CpuInstant;
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::{self, Call};
 use crate::plugin::form::FormMsg;
@@ -579,34 +580,34 @@ fn a_table_of_2000_rows_stays_fluid() {
     .expect("a renderer without a GPU");
     let mut app = app();
     let _ = app.open_plugin_panel("alarms", "list");
-    let start = Instant::now();
+    let start = CpuInstant::now();
     answer(&mut app, &tree(2_000));
     let adopted = start.elapsed();
     assert_eq!(open(&app).tables["alarms"].lines.len(), 2_002);
     layout(&app, &renderer);
     // A frame: the whole window built and laid out, the table showing only its visible rows.
     let frames = 5;
-    let start = Instant::now();
+    let start = CpuInstant::now();
     for _ in 0..frames {
         layout(&app, &renderer);
     }
     let frame = start.elapsed() / frames;
     // Scrolling to the end and sorting again.
-    let start = Instant::now();
+    let start = CpuInstant::now();
     let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 55_000, 700)));
     layout(&app, &renderer);
     let scrolled = start.elapsed();
-    let start = Instant::now();
+    let start = CpuInstant::now();
     let _ = app.update(panel_message(Msg::Sort("alarms".into(), 0)));
     let sorted = start.elapsed();
-    let start = Instant::now();
+    let start = CpuInstant::now();
     let _ = app.update(panel_message(Msg::Filter("alarms".into(), "db-01".into())));
     let filtered = start.elapsed();
     eprintln!(
         "2000 rows: answer read and arranged {adopted:?}, frame {frame:?}, scrolled frame {scrolled:?}, sort {sorted:?}, filter {filtered:?}"
     );
-    // Generous bounds (a debug build on a busy machine); a frame that laid out every row
-    // would take far longer.
+    // Generous bounds (a debug build; CPU time, so a busy machine does not count); a frame
+    // that laid out every row would take far longer.
     assert!(adopted < Duration::from_secs(5), "{adopted:?}");
     assert!(frame < Duration::from_millis(500), "{frame:?}");
     assert!(scrolled < Duration::from_millis(500), "{scrolled:?}");
