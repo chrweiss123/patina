@@ -74,7 +74,9 @@ a step when:
 - a variable stands inside quotes, after a backslash or `$`, or where bash evaluates
   arithmetic,
 - a line with a variable does not close its quotes (quotes over several lines work only in
-  steps without variables).
+  steps without variables),
+- a variable stands in the text of a here-document (`<<EOF`): the shell expands `$(…)` there,
+  quotes or not.
 
 A step without variables is sent exactly as written.
 

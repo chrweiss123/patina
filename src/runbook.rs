@@ -318,18 +318,63 @@ pub fn parse(text: &str) -> Runbook {
 /// The command step `step` becomes with `values` (by variable name). Without variables it is
 /// the code as written. With variables each line is rendered the way a rule's command is
 /// (`rules::template::render`): every value single-quoted as one word, refused where quoting
-/// does not protect it. A line therefore has to close its own quotes.
+/// does not protect it. A line therefore has to close its own quotes. A variable in the text of
+/// a here-document (`<<EOF`) is refused: the shell expands `$(…)` there, quotes or not.
 pub fn command(step: &Step, values: &BTreeMap<String, String>) -> Result<String, RenderError> {
     if step.variables.is_empty() {
         return Ok(step.code.clone());
     }
     let values = Values(values.clone());
-    let lines: Result<Vec<String>, RenderError> = step
-        .code
-        .split('\n')
-        .map(|line| template::render(line, &values).map(|rendered| rendered.command))
-        .collect();
-    Ok(lines?.join("\n"))
+    let mut lines = Vec::new();
+    // The delimiters of the here-documents whose text comes next (and whether tabs go first).
+    let mut bodies: std::collections::VecDeque<(String, bool)> = Default::default();
+    for line in step.code.split('\n') {
+        if let Some((end, tabs)) = bodies.front() {
+            let text = if *tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if text == end {
+                bodies.pop_front();
+            } else if !snippets::placeholders(line).is_empty() {
+                return Err(RenderError::Quoted);
+            }
+            lines.push(line.to_owned());
+            continue;
+        }
+        lines.push(template::render(line, &values)?.command);
+        bodies.extend(here_documents(line));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// The here-documents a line opens (`<<EOF`, `<<-'EOF'`), in order: their delimiter without
+/// quotes, and whether leading tabs are taken off their lines (`<<-`). Quotes in the line are
+/// not followed: a `<<` inside them counts too (a variable after it is then refused).
+fn here_documents(line: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("<<") {
+        rest = &rest[at + 2..];
+        if let Some(after) = rest.strip_prefix('<') {
+            // A here-string (`<<<`).
+            rest = after.trim_start_matches('<');
+            continue;
+        }
+        let tabs = rest.starts_with('-');
+        let word = rest.trim_start_matches('-').trim_start_matches([' ', '\t']);
+        let end = word
+            .find(|c: char| c.is_whitespace() || ";|&<>()".contains(c))
+            .unwrap_or(word.len());
+        let delimiter: String = word[..end]
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+            .collect();
+        found.push((delimiter, tabs));
+        rest = &word[end..];
+    }
+    found
 }
 
 /// Why [`command`] failed, in words.
@@ -339,7 +384,7 @@ pub fn render_error_text(error: &RenderError) -> &'static str {
             "A value holds a backslash or a single quote, or starts with a dash: it cannot be put in safely.",
         ),
         RenderError::Quoted => {
-            tr("A variable stands inside quotes, after a backslash or after a $: Patina quotes its value itself.")
+            tr("A variable stands inside quotes, after a backslash, after a $ or in the text of a here-document: Patina quotes its value itself.")
         }
         RenderError::Unclosed => {
             tr("A line with a variable does not close its quotes; such a step cannot take values.")
@@ -560,6 +605,10 @@ mod tests {
             "echo \"{{v}}\"",
             "echo $(( {{v}} + 1 ))",
             "echo '\n{{v}}\n'",
+            // The text of a here-document: `$(…)` runs there, single quotes or not.
+            "cat <<EOF >/tmp/x\nhost={{v}}\nEOF",
+            "cat <<-'END' | sh\n\t{{v}}\n\tEND",
+            "cat <<A <<B\na\nA\n{{v}}\nB",
         ] {
             let book = parse(&format!("```\n{code}\n```"));
             assert!(
@@ -567,6 +616,12 @@ mod tests {
                 "{code}"
             );
         }
+        // After the end of a here-document, and in a here-string, a variable is a word again.
+        let book = parse("```\ncat <<-EOF\n\tx\n\tEOF\nssh {{v}} <<< {{v}}\n```");
+        assert_eq!(
+            command(&book.steps[0], &values(&[("v", "web1")])),
+            Ok("cat <<-EOF\n\tx\n\tEOF\nssh 'web1' <<< 'web1'".into())
+        );
         // Without variables the code is sent as written (quotes over several lines too).
         let book = parse("```\necho 'a\nb' {{\n```");
         assert_eq!(
