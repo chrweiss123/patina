@@ -143,6 +143,7 @@ mod recorder;
 mod recovery;
 mod recovery_app;
 mod render_mode;
+mod remote;
 mod reopen;
 mod repo_client;
 mod rule_form;
@@ -716,6 +717,9 @@ struct Tab {
     /// The tmux window it shows (see `tmux_app.rs`): tmux arranges its panes, and it is kept
     /// nowhere (session, layouts, closed tabs).
     tmux: Option<tmux_app::TabRef>,
+    /// The read-only tab of a pane another device shares (see `remote/share/app.rs`): kept
+    /// nowhere either.
+    shared_view: bool,
 }
 
 impl Tab {
@@ -757,7 +761,14 @@ impl Tab {
             layouts: Vec::new(),
             bell: false,
             tmux: None,
+            shared_view: false,
         }
+    }
+
+    /// Whether the session, the layouts and the copies of tabs keep the tab: not a tmux tab
+    /// (tmux keeps it) nor the read-only tab of a pane another device shares.
+    fn kept(&self) -> bool {
+        self.tmux.is_none() && !self.shared_view
     }
 
     /// What the user set for the tab, as the session keeps it.
@@ -1122,6 +1133,8 @@ struct App {
     tunnels: tunnel_app::Tunnels,
     /// The VPN profiles and the start of a pane's VPN (see `vpn_app.rs`).
     vpn: vpn_app::State,
+    /// Live sharing and remote access (see `remote/share/app.rs`).
+    share: remote::share::app::State,
     /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
@@ -1321,6 +1334,8 @@ enum Message {
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
     Vpn(vpn_app::Msg),
+    /// Live sharing and remote access (see `remote/share/app.rs`).
+    Share(remote::share::app::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
     /// The pause after typing in "Search in all panes" is over (the search's number).
@@ -1901,6 +1916,7 @@ impl App {
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
             vpn,
+            share: remote::share::app::State::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -2120,7 +2136,7 @@ impl App {
         let keep: Vec<bool> = wins
             .iter()
             .flat_map(|win| &win.tabs)
-            .map(|tab| tab.tmux.is_none())
+            .map(Tab::kept)
             .collect();
         if keep.contains(&false) {
             snapshot.keep_tabs(&keep)
@@ -2134,7 +2150,7 @@ impl App {
         let tabs = self.w.tabs.iter().map(Self::tab_snap).collect();
         let snapshot = session_state::Snapshot::new(self.w.active, tabs);
         // tmux tabs are tmux's to keep (see `tmux_app.rs`).
-        let keep: Vec<bool> = self.w.tabs.iter().map(|tab| tab.tmux.is_none()).collect();
+        let keep: Vec<bool> = self.w.tabs.iter().map(Tab::kept).collect();
         if keep.contains(&false) {
             snapshot.keep_tabs(&keep)
         } else {
@@ -2231,7 +2247,7 @@ impl App {
             // The snapshot has no tmux tabs.
             let keep: Vec<bool> = self
                 .ordered_tabs()
-                .filter(|tab| tab.tmux.is_none())
+                .filter(|tab| tab.kept())
                 .map(|tab| !tab.layouts.contains(&start))
                 .collect();
             snapshot = snapshot.keep_tabs(&keep);
@@ -3784,6 +3800,7 @@ impl App {
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::Jobs(message) => return self.jobs_message(message),
             Message::Vpn(message) => return self.vpn_message(message),
+            Message::Share(message) => return self.share_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
@@ -4065,6 +4082,9 @@ impl App {
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
             menu::Message::Vpn(pane) => self.vpn_message(vpn_app::Msg::Menu(pane)),
+            menu::Message::Share(pane) => {
+                self.share_message(remote::share::app::Msg::Open(Some(pane)))
+            }
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -6148,6 +6168,7 @@ impl App {
         .map(move |event| Message::View(id, event));
         let canvas = blocks_app::with_header(canvas, pane, metrics, self.settings.meter.clock);
         let canvas = self.ai_indicator(id, canvas);
+        let canvas = self.share_bar(id, canvas);
         // The header row (pills, name) only exists with a name, a live mark, a
         // broadcast or while renaming; the canvas shrinks by it.
         let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
@@ -6896,6 +6917,7 @@ impl App {
         subscriptions.push(self.plugin_subscription());
         subscriptions.push(self.git_subscription());
         subscriptions.push(self.vpn_subscription());
+        subscriptions.push(self.share_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }
@@ -7433,12 +7455,16 @@ impl App {
             self.show_toast(tr("Not available in tmux tabs.").to_owned());
             return;
         }
+        // Nor is the read-only tab of a watched pane.
+        if self.w.tabs.get(index).is_some_and(|tab| tab.shared_view) {
+            return;
+        }
         let kept = self
             .w
             .tabs
             .iter()
             .take(index)
-            .filter(|tab| tab.tmux.is_none())
+            .filter(|tab| tab.kept())
             .count();
         let mut saved = self.window_snapshot();
         if kept >= saved.tabs.len() {
@@ -8079,6 +8105,7 @@ impl App {
     /// Keyboard input (encoded keys, word editing actions) for the focused pane;
     /// while its tab broadcasts it goes to every participating pane.
     fn write_input(&mut self, bytes: Vec<u8>) -> Task<Message> {
+        self.share_typed();
         let source = self.focused().id;
         self.broadcast_send(bytes, Origin::Typed(source))
     }
@@ -9654,6 +9681,7 @@ impl App {
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::VpnStart(name) => self.vpn_message(vpn_app::Msg::Start(name)),
             Command::VpnOff(pane) => self.vpn_message(vpn_app::Msg::Off(pane)),
+            Command::Remote(msg) => self.share_message(msg),
             Command::TmuxConnect => self.tmux_connect(),
             Command::TmuxReconnect => self.tmux_reconnect_focused(),
             Command::TmuxNewWindow => {
@@ -12557,6 +12585,7 @@ mod tests {
                 }),
                 reset: Some(first_id),
                 watch: Some((first_id, false)),
+                share: Some((first_id, false)),
                 setup: menu::Setup {
                     no_snippets: true,
                     no_rules: true,

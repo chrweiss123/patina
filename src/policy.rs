@@ -263,6 +263,10 @@ pub struct Policy {
     // Pane VPN
     /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
     pub vpn: VpnRules,
+    // Remote access
+    /// `[remote]`, the sharing keys: whether panes may be shared, with guests, of flagged hosts
+    /// (see `remote/share/policy.rs`).
+    pub sharing: crate::remote::share::policy::SharePolicy,
 }
 
 /// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
@@ -431,6 +435,7 @@ impl Policy {
             tmux: true,
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
+            sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
         }
     }
 
@@ -457,6 +462,7 @@ impl Policy {
             tmux: false,
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
+            sharing: crate::remote::share::policy::SharePolicy::strictest(),
         }
     }
 
@@ -763,6 +769,7 @@ impl Policy {
         rows.extend(self.ai_level_summary());
         // Pane VPN
         rows.extend(self.vpn.summary());
+        rows.extend(self.sharing.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -1088,6 +1095,8 @@ enum Table {
     Ai,
     // Pane VPN
     Vpn,
+    // Remote access
+    Remote,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -1235,6 +1244,8 @@ impl Reader {
             (Table::Ai, key) => return self.policy.ai.make_strictest(key),
             // Pane VPN
             (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
+            // Remote access
+            (Table::Remote, key) => return self.policy.sharing.make_strictest(key),
             _ => return false,
         }
         true
@@ -1377,6 +1388,8 @@ impl Reader {
             (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
             // Pane VPN
             (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
+            // Remote access
+            (Table::Remote, key, value) => self.policy.sharing.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1639,6 +1652,8 @@ pub fn parse(text: &str) -> Parsed {
                     "ai" => Table::Ai,
                     // Pane VPN
                     "vpn" => Table::Vpn,
+                    // Remote access
+                    "remote" => Table::Remote,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -2217,6 +2232,7 @@ mod tests {
                 tmux: true,
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
+                sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));

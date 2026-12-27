@@ -92,12 +92,13 @@ mod de_trust;
 mod de_tunnels;
 mod de_updates;
 mod de_vpn;
+mod de_link_share;
 mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 86] = [
+const TABLES: [&[(&str, &str)]; 87] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -179,6 +180,7 @@ const TABLES: [&[(&str, &str)]; 86] = [
     de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
+    de_link_share::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
@@ -708,6 +710,11 @@ pub(crate) mod tests {
             include_str!("plugin/timer.rs"),
             include_str!("plugin/form.rs"),
             include_str!("plugin_form_view.rs"),
+            include_str!("remote/share/app.rs"),
+            include_str!("remote/share/hub.rs"),
+            include_str!("remote/share/status.rs"),
+            include_str!("remote/share/policy.rs"),
+            include_str!("remote/share/settings.rs"),
         ] {
             assert_translated(source);
         }

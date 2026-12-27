@@ -3400,6 +3400,7 @@ dependencies = [
  "log",
  "memchr",
  "minisign-verify",
+ "patina-link",
  "png",
  "polling",
  "rcgen",
@@ -3416,6 +3417,7 @@ dependencies = [
  "wayland-protocols",
  "x11rb",
  "zbus",
+ "zeroize",
 ]
 
 [[package]]

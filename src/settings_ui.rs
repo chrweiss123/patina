@@ -89,6 +89,8 @@ pub enum Category {
     Hosts,
     Tunnels,
     Vpn,
+    /// Remote access (see `remote/share/settings.rs`).
+    Remote,
     Extras,
     Keys,
     Rules,
@@ -101,7 +103,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 17] = [
+    pub const ALL: [Category; 18] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -112,6 +114,7 @@ impl Category {
         Category::Hosts,
         Category::Tunnels,
         Category::Vpn,
+        Category::Remote,
         Category::Extras,
         Category::Keys,
         Category::Rules,
@@ -134,6 +137,7 @@ impl Category {
             Category::Hosts => "Hosts & Broadcast",
             Category::Tunnels => "Tunnels",
             Category::Vpn => "VPN",
+            Category::Remote => "Remote access",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
@@ -162,6 +166,7 @@ impl Category {
             Category::Hosts => Glyph::Server,
             Category::Tunnels => Glyph::Tunnel,
             Category::Vpn => Glyph::Lock,
+            Category::Remote => Glyph::Broadcast,
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
@@ -469,6 +474,8 @@ pub enum Message {
     Tunnels(settings_tunnels::Msg),
     /// A message of the "VPN" page.
     Vpn(settings_vpn::Msg),
+    /// A message of the "Sharing" section of the "Remote access" page.
+    Sharing(crate::remote::share::settings::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -596,6 +603,7 @@ pub struct State {
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     pub vpn: settings_vpn::State,
+    pub sharing: crate::remote::share::settings::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -643,6 +651,7 @@ impl State {
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
+            sharing: crate::remote::share::settings::State::default(),
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -674,6 +683,7 @@ impl State {
         step(&mut out, current, |s| self.tunnels.flush(s));
         step(&mut out, current, |s| self.meter.flush(s));
         step(&mut out, current, |s| self.extras.flush(s));
+        step(&mut out, current, |s| self.sharing.flush(s));
         step(&mut out, current, |s| self.commit_ui_scale(s));
         out
     }
@@ -842,6 +852,10 @@ impl State {
             }
             Message::Meter(msg) => self
                 .meter
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Sharing(msg) => self
+                .sharing
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::Extras(msg) => self
@@ -1341,6 +1355,7 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
+            Category::Remote => crate::remote::share::settings::view(&self.sharing, settings),
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
@@ -3367,6 +3382,7 @@ mod tests {
                 "Hosts & Broadcast",
                 "Tunnels",
                 "VPN",
+                "Remote access",
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",

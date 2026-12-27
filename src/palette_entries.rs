@@ -156,6 +156,9 @@ pub enum Command {
     VpnStart(String),
     /// Turn off the VPN of this pane.
     VpnOff(PaneId),
+    /// Live sharing and remote access: share the focused pane, the panel, the emergency stop
+    /// (see `remote/share/app.rs`).
+    Remote(crate::remote::share::app::Msg),
     /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
     TmuxConnect,
     /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
@@ -670,6 +673,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         Command::Search(crate::semsearch::Cmd::DeleteIndex),
     ));
+    remote(&mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     shared_connection(snapshot, &mut entries);
@@ -1399,6 +1403,20 @@ fn vpn(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Some(("name", &shown)),
             None,
             Command::VpnStart(name.clone()),
+        ));
+    }
+}
+
+/// "Share pane…", "Show remote access" and the emergency stop (see `remote/share/app.rs`).
+fn remote(out: &mut Vec<PaletteEntry>) {
+    for (id, english, msg) in crate::remote::share::app::palette_entries() {
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Action,
+            english,
+            None,
+            None,
+            Command::Remote(msg),
         ));
     }
 }

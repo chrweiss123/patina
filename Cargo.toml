@@ -48,6 +48,12 @@ minisign-verify = "0.3.2"
 # rustls, the same version. Tests also make minisign-compatible Ed25519 signatures with it.
 ring = { version = "0.17.14", default-features = false }
 serde_json = "1.0.157"
+# The end-to-end protocol of remote access and live sharing (link/, this workspace); live sharing
+# (src/remote/share) uses its identities, grants and suite names.
+patina-link = { path = "link" }
+# Wiping the one-time code of a guest from memory (remote/share); already in the tree through
+# patina-link, the same version.
+zeroize = "1.9.2"
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
 # zlib-compressed images (kitty graphics, graphics/decode.rs); already in the tree through png.

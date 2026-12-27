@@ -42,7 +42,7 @@ const SECRETS: [&str; 6] = [
 ];
 
 /// Every panel of the sidebar.
-const PANELS: [Panel; 7] = [
+const PANELS: [Panel; 8] = [
     Panel::Runbooks,
     Panel::Hosts,
     Panel::Files,
@@ -50,6 +50,7 @@ const PANELS: [Panel; 7] = [
     Panel::Agent,
     Panel::Search,
     Panel::Plugin,
+    Panel::Remote,
 ];
 
 /// The texts of a laid-out widget tree.
@@ -956,6 +957,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             ];
         }
         (Panel::Plugin, 0) => crate::plugin_panel_app::tests::show_sample(app, SAMPLE),
+        (Panel::Remote, 0) => crate::remote::share::app::tests::show_sample(app, SAMPLE),
         _ => return None,
     }
     Some(())
@@ -988,7 +990,8 @@ fn presentation_mode_masks_every_card_and_panel() {
             | Panel::Ai
             | Panel::Agent
             | Panel::Search
-            | Panel::Plugin => {}
+            | Panel::Plugin
+            | Panel::Remote => {}
         }
         for variant in 0.. {
             let (mut app, _) = app_with_sample();
