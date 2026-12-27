@@ -1216,8 +1216,11 @@ impl App {
         let Some(path) = path else {
             return;
         };
-        if local.get(kind, &path, name).is_none() {
-            return;
+        // Only an item that is here; a host list marked "only on this device" never leaves it.
+        match local.get(kind, &path, name) {
+            None => return,
+            Some(Item::HostList(list)) if list.device_only => return,
+            Some(_) => {}
         }
         if let Some(library) = self.library.library_mut(id) {
             library.items.insert(

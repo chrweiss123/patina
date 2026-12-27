@@ -232,6 +232,16 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
         },
     )
     .unwrap();
+    lists::add_list(
+        &hosts_a,
+        lists::HostList {
+            name: "Mine only".into(),
+            hosts: vec!["lab-1".into()],
+            device_only: true,
+            ..lists::HostList::default()
+        },
+    )
+    .unwrap();
     let data_a = a.library.data_dir.clone().unwrap();
     let store = kv::open(&data_a, "alarm-list", kv::MAX_TOTAL);
     let mut txn = kv::Txn::new(store.clone());
@@ -258,6 +268,14 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
             candidate.plugin,
         ));
     }
+    // A list only for this device never leaves it, not even by a request of its own.
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::HostList,
+        "Mine only".into(),
+        None,
+    ));
+    assert_eq!(a.library.libraries[0].items.len(), 3);
     publish(&mut a, &id_a);
 
     let id_b = add_library(&mut b, &remote);

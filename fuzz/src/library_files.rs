@@ -33,7 +33,10 @@ pub fn library_manifest(data: &[u8]) {
     }
     for line in text.lines().take(64) {
         if let Some(kind) = layout::kind_of(line) {
-            assert!(!line.contains("..") && !line.contains('\\'));
+            // Every part is a plain name: never empty, `.` or `..`, no other separator.
+            assert!(line
+                .split('/')
+                .all(|part| !part.is_empty() && !part.starts_with('.') && !part.contains('\\')));
             if kind == Kind::PluginData {
                 let key = layout::key_of(line).expect("a key");
                 let plugin = layout::plugin_of(line).expect("a plugin");
