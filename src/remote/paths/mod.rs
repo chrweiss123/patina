@@ -11,6 +11,7 @@
 pub mod access;
 pub mod client;
 pub mod direct;
+pub mod endpoint;
 pub mod policy;
 pub mod pool;
 pub mod relay;
