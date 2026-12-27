@@ -517,9 +517,9 @@ impl App {
     }
 
     /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: at start,
-    /// then at most once a day, and after a change once the new value has settled (see
-    /// `recorder::SweepPlan`); checked when the settings are applied, on the housekeeping tick
-    /// and when a recording starts. Running recordings are never deleted.
+    /// then once a day (also counting the time the computer slept), and after a change once the
+    /// new value has settled (see `recorder::SweepPlan`); checked when the settings are applied,
+    /// on the housekeeping tick (which runs while `keep_days` is set) and when a recording starts. Running recordings are never deleted.
     pub(crate) fn sweep_recordings_if_due(&mut self, now: Instant) {
         let days = self.settings.recording.keep_days;
         let editing = self.settings_dialog.is_some();
