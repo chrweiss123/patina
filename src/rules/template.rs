@@ -183,6 +183,10 @@ impl Lexer {
             return;
         }
         if !self.at_command {
+            // `function name {`: the body starts with a command.
+            if self.command == "function" && word == "{" {
+                self.at_command = true;
+            }
             if takes_name(&self.command, &word) {
                 self.evaluating();
             }
@@ -323,6 +327,10 @@ impl Lexer {
                 }
                 self.end_word();
                 (self.at_command, self.command) = self.outer.pop().unwrap_or_default();
+                // `name()`: a function definition, its body starts with a command.
+                if prev == Some('(') {
+                    self.at_command = true;
+                }
             }
             '<' | '>' => {
                 // A file descriptor number in front of it is no word.
@@ -705,6 +713,8 @@ mod tests {
             "wait -np {{g1}}",
             "printf -v{{g1}} %s x",
             "wait -p{{g1}}",
+            "f() { let x={{g1}}; }; f",
+            "function f { let x={{g1}}; }; f",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -728,6 +738,7 @@ mod tests {
             "( [ -f x ] && ls {{g1}} )",
             "wait {{g1}}",
             "kill -p {{g1}}",
+            "f() { ls {{g1}}; }; f",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }
