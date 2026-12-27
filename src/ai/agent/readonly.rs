@@ -319,6 +319,18 @@ fn is_assignment(word: &Word) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// The programs `line` starts (the first word of each command), as the shell would split it;
+/// empty when the line cannot be split. Stop uses them to tell the agent's command from
+/// anything else in the pane's foreground (`app.rs`).
+pub fn programs(line: &str) -> Vec<String> {
+    split(line.trim())
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .filter_map(|command| command.into_iter().next().map(|word| word.text))
+        .collect()
+}
+
 fn check_command(words: &[Word]) -> Result<(), Refusal> {
     let Some(first) = words.first() else {
         return Err(Refusal::Empty);
@@ -621,6 +633,16 @@ fn check_ip(args: &[&str]) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_are_the_first_words_of_each_command() {
+        assert_eq!(
+            programs(" df -h | sort -n; tail -f 'a b' && uptime "),
+            ["df", "sort", "tail", "uptime"]
+        );
+        assert_eq!(programs("sleep 300"), ["sleep"]);
+        assert!(programs("cat 'open").is_empty());
+    }
 
     fn passes(line: &str) -> bool {
         check(line).is_ok()

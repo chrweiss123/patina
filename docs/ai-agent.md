@@ -35,9 +35,13 @@ Every step shows in the panel's log:
   (shell integration), else the pane's last 60 lines.
 
 While the agent waits for the next step you can write to it in the field (**Send**).
-**Stop** cancels the request under way and every pending step, and closes an open approval
-dialog of the agent. A command that already runs in the pane is not stopped: stop it there
-(Ctrl+C). **New run** forgets the run.
+**Stop** cancels the request under way and every pending step, closes an open approval
+dialog of the agent, and ends the agent's command if it still runs in the pane; the step log
+says so ("Stopped: the running command was ended."). On this computer the command's process
+group gets SIGTERM, and SIGKILL two seconds later if it is still running; only a command that
+runs a program of the agent's command line is ended, never something you started in the pane
+after it. In a pane on an ssh host Stop types Ctrl+C instead (ending the ssh connection is
+not an option). **New run** stops the run the same way and forgets it.
 
 ## The approval dialog
 
@@ -86,10 +90,12 @@ The check runs when the model proposes a command and again right before it is ty
 ## Security
 
 - Reading: Patina reads the files itself, only inside the chosen folder. Paths with `..`,
-  absolute paths and hidden names (`.ssh`, `.env`, `.git`) are refused; a symbolic link that
-  leads out of the folder is refused (the path is resolved and must stay inside); files are
-  opened without following a link and without waiting for a pipe; only regular files are
-  read, no devices, sockets or pipes; binary files are not sent. The folder cannot be `/`.
+  absolute paths and hidden names (`.ssh`, `.env`, `.git`) are refused. The folder is opened
+  once and every path is resolved inside it part by part without following symbolic links
+  (`openat` with `O_NOFOLLOW`), so a link is never followed, also not one swapped in while
+  the agent reads. Only regular files are opened (looked at first, then checked again on the
+  open file), never devices, sockets or pipes; binary files are not sent. The folder cannot
+  be `/`. Listing and reading run in the background, never in the window's own thread.
 - What leaves the computer: the task, the folder's path and listing, the files the model
   asked for (within the limits), your messages, and the output you send. Every request goes
   through the same approval of providers as the chat and gets a line in the request log

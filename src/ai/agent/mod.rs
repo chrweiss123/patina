@@ -3,7 +3,8 @@
 //! with the AI provider, in a panel of the sidebar. See `docs/ai-agent.md`.
 //!
 //! - **Reading** (`folder.rs`): the agent may read only inside the folder the user chose;
-//!   Patina lists and reads the files itself, bounded, and sends excerpts. The model asks for
+//!   Patina lists and reads the files itself (on a thread, relative to the open folder, never
+//!   through a link), bounded, and sends excerpts. The model asks for
 //!   files with a `read` code block; [`read_requests`] takes them from its answer.
 //! - **Commands** (`readonly.rs`): the model may propose shell commands (the code blocks of
 //!   its answers, `ai::extract`). Only read-only ones are offered, on every pane; each runs
@@ -16,12 +17,14 @@
 //!   forbid agent mode with `[ai] agent = false`) and gets its line in the request log.
 //! - **The step log**: every step shows in the panel (what was listed and read, how much was
 //!   sent, the answers, each proposal with its decision and result).
+//! - **Stop** (`stop.rs`): also ends the agent's command that still runs in its pane.
 //!
 //! The application's side (messages, the panel, the approval) is `app.rs`.
 
 pub mod app;
 pub mod folder;
 pub mod readonly;
+pub mod stop;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;

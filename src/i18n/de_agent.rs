@@ -187,10 +187,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Lesbar sind nur Pfade im Ordner, ohne „..“ und versteckte Namen.",
     ),
     (
-        "The path leads out of the folder.",
-        "Der Pfad führt aus dem Ordner hinaus.",
-    ),
-    (
         "There is no such file in the folder.",
         "Diese Datei gibt es im Ordner nicht.",
     ),

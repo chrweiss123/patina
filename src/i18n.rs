@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 mod de_agent;
+mod de_agent_stop;
 mod de_ai;
 mod de_allsearch;
 mod de_alpha2_fixes;
@@ -97,10 +98,11 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 86] = [
+const TABLES: [&[(&str, &str)]; 87] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
+    de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
     de_levels::ENTRIES,
