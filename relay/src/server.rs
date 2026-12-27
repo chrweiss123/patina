@@ -290,14 +290,13 @@ impl Relay {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let opened = timeout(
             remaining,
-            self.open(&mut reader, &mut writer, setup.exporter, ip),
+            self.open(&mut reader, &mut writer, setup.exporter, ip, &mut slot),
         )
         .await;
         let Ok(Some((key, id, transcript))) = opened else {
             writer.close().await;
             return;
         };
-        slot.key = Some(key);
         self.session(reader, writer, key, &id, &transcript, ip)
             .await;
     }
@@ -310,6 +309,7 @@ impl Relay {
         writer: &mut FrameWriter,
         exporter: Option<[u8; crate::tls::EXPORTER_LEN]>,
         ip: IpAddr,
+        slot: &mut Slot<'_>,
     ) -> Option<(AccessVerifier, String, Transcript)> {
         let refuse = |e: RelayError| RelayFrame::Error(e).encode();
         let frame = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
@@ -367,10 +367,9 @@ impl Relay {
             let _ = writer.send(refuse(RelayError::LimitReached)).await;
             return None;
         }
-        if writer.send(RelayFrame::AuthOk.encode()).await.is_err() {
-            self.state.lock().unwrap().per_key.remove(&verifier);
-            return None;
-        }
+        // Held by the slot right away: the handshake time may cut off the answer below.
+        slot.key = Some(verifier);
+        writer.send(RelayFrame::AuthOk.encode()).await.ok()?;
         let transcript = Transcript {
             nonce,
             challenge,

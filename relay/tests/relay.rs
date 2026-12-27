@@ -609,6 +609,66 @@ fn a_client_that_does_not_read_gives_its_slot_back_after_the_handshake_time() {
     drop(stalled);
 }
 
+/// A WebSocket frame from a client, masked with a zero key.
+fn masked(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x80 | opcode];
+    match payload.len() {
+        n @ 0..=125 => out.push(0x80 | n as u8),
+        n => {
+            out.push(0x80 | 126);
+            out.extend_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+        }
+    }
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(payload);
+    out
+}
+
+#[test]
+fn an_access_proof_cut_off_by_the_handshake_time_gives_the_key_slot_back() {
+    let key = AccessKey::generate().unwrap();
+    let relay = start(
+        "ws",
+        "",
+        &format!(
+            "[limits]\nhandshake_timeout_secs = 2\nmax_connections_per_key = 1\n\
+             [[access_keys]]\nid = \"pc\"\nverifier = \"{}\"\n",
+            codes::hex(&key.verifier())
+        ),
+    );
+    // A valid proof, sent after pings whose pongs fill the way back: the relay accepts the
+    // key but cannot write its answer before the handshake time runs out.
+    let tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://localhost:{}/", relay.port), tcp).unwrap();
+    let nonce = [5; 32];
+    ws.send(tungstenite::Message::Binary(
+        RelayFrame::ClientHello { version: 1, nonce }
+            .encode()
+            .into(),
+    ))
+    .unwrap();
+    let tungstenite::Message::Binary(hello) = ws.read().unwrap() else {
+        panic!("no hello")
+    };
+    let RelayFrame::Hello { challenge, .. } = RelayFrame::decode(&hello).unwrap() else {
+        panic!("no hello")
+    };
+    let mut bulk = masked(0x9, &[7; 125]).repeat(400_000);
+    bulk.extend_from_slice(&masked(
+        0x2,
+        &key.auth(&nonce, &challenge, b"", None).unwrap().encode(),
+    ));
+    ws.get_mut().write_all(&bulk).unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    drop(ws);
+    // The key's only connection slot is free again.
+    let mut options = relay.options(Mode::PlainWs { path: "/".into() });
+    options.timeout = Duration::from_secs(3);
+    let mut client = Client::connect(&options).unwrap();
+    client.auth(&key).unwrap();
+}
+
 #[test]
 fn limits_on_connections_addresses_frames_and_idleness() {
     let relay = start(
