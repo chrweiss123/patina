@@ -195,7 +195,7 @@ pub enum NameError {
     Empty,
     /// Too long, or a character that does not belong in a file name.
     Invalid,
-    /// The path does not end in `.md` or `.markdown`.
+    /// The path does not end in `.md`, `.markdown` or `.xhtml`.
     NotMarkdown,
     /// Not an absolute path (or `~/…`).
     NotAbsolute,
@@ -206,7 +206,7 @@ impl NameError {
         match self {
             NameError::Empty => tr("Type a name first."),
             NameError::Invalid => tr("This name cannot be a file name."),
-            NameError::NotMarkdown => tr("The file must end in .md or .markdown."),
+            NameError::NotMarkdown => tr("The file must end in .md, .markdown or .xhtml."),
             NameError::NotAbsolute => tr("Type a full path (starting with / or ~/)."),
         }
     }
@@ -235,7 +235,7 @@ pub fn runbook_path(folder: &Path, name: &str) -> Result<PathBuf, NameError> {
 }
 
 /// A path the user typed for any Markdown file: absolute or under `~/`, ending in `.md` or
-/// `.markdown`.
+/// `.markdown`, or `.xhtml` for the storage format of Confluence ([`is_storage_path`]).
 pub fn markdown_path(typed: &str, home: Option<&Path>) -> Result<PathBuf, NameError> {
     let typed = typed.trim();
     if typed.is_empty() {
@@ -251,7 +251,7 @@ pub fn markdown_path(typed: &str, home: Option<&Path>) -> Result<PathBuf, NameEr
         (None, _) => return Err(NameError::NotAbsolute),
     };
     let lower = typed.to_ascii_lowercase();
-    if !(lower.ends_with(".md") || lower.ends_with(".markdown")) {
+    if !(lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".xhtml")) {
         return Err(NameError::NotMarkdown);
     }
     let name_ok = path
@@ -262,6 +262,12 @@ pub fn markdown_path(typed: &str, home: Option<&Path>) -> Result<PathBuf, NameEr
         return Err(NameError::Invalid);
     }
     Ok(path)
+}
+
+/// Whether `path` is for the storage format of Confluence (it ends in `.xhtml`).
+pub fn is_storage_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xhtml"))
 }
 
 /// A file name for `title`: the title on one line without slashes and leading dots, or
@@ -414,6 +420,9 @@ mod tests {
             Err(NameError::NotMarkdown)
         );
         assert_eq!(markdown_path("/tmp/.md", None), Err(NameError::Invalid));
+        let storage = markdown_path("/tmp/page.XHTML", None).expect("a Confluence file");
+        assert!(is_storage_path(&storage));
+        assert!(!is_storage_path(Path::new("/tmp/a.md")));
         assert_eq!(markdown_path("  ", None), Err(NameError::Empty));
     }
 

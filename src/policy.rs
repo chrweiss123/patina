@@ -25,6 +25,7 @@ use std::path::Path;
 
 use crate::config::{parse_line, scan_array, HistoryMode, Line, Value};
 use crate::i18n::{fill, tr};
+use crate::library::allowed::LibraryRules;
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
@@ -273,6 +274,9 @@ pub struct Policy {
     pub sharing: crate::remote::share::policy::SharePolicy,
     /// `[remote]`: the highest trust level of paired devices, the longest guest access.
     pub remote_devices: DeviceRules,
+    // Team library
+    /// `[library]`: whether team libraries may be used, and which (see `library/allowed.rs`).
+    pub library: LibraryRules,
 }
 
 /// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
@@ -444,6 +448,7 @@ impl Policy {
             remote: RemoteRules::unrestricted(),
             sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
             remote_devices: DeviceRules::unrestricted(),
+            library: LibraryRules::unrestricted(),
         }
     }
 
@@ -473,6 +478,7 @@ impl Policy {
             remote: RemoteRules::strictest(),
             sharing: crate::remote::share::policy::SharePolicy::strictest(),
             remote_devices: DeviceRules::strictest(),
+            library: LibraryRules::strictest(),
         }
     }
 
@@ -783,6 +789,8 @@ impl Policy {
         // Remote access
         rows.extend(self.remote.summary());
         rows.extend(self.remote_devices.summary());
+        // Team library
+        rows.extend(self.library.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -1110,6 +1118,8 @@ enum Table {
     Vpn,
     // Remote access
     Remote,
+    // Team library
+    Library,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -1263,6 +1273,8 @@ impl Reader {
                     || self.policy.remote_devices.make_strictest(key)
                     || self.policy.remote.make_strictest(key)
             }
+            // Team library
+            (Table::Library, key) => return self.policy.library.make_strictest(key),
             _ => return false,
         }
         true
@@ -1412,6 +1424,8 @@ impl Reader {
                     || self.policy.remote_devices.apply(key, value.clone())
                     || self.policy.remote.apply(key, value)
             }
+            // Team library
+            (Table::Library, key, value) => self.policy.library.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1676,6 +1690,8 @@ pub fn parse(text: &str) -> Parsed {
                     "vpn" => Table::Vpn,
                     // Remote access
                     "remote" => Table::Remote,
+                    // Team library
+                    "library" => Table::Library,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -2257,6 +2273,7 @@ mod tests {
                 remote: RemoteRules::unrestricted(),
                 sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
                 remote_devices: DeviceRules::unrestricted(),
+                library: LibraryRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));

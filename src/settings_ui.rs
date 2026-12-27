@@ -38,6 +38,7 @@ use crate::settings_hosts;
 use crate::settings_index;
 use crate::settings_keys;
 use crate::settings_layouts;
+use crate::settings_library;
 use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
@@ -94,6 +95,8 @@ pub enum Category {
     Extras,
     Keys,
     Rules,
+    /// Team libraries (see `settings_library.rs`).
+    Library,
     Plugins,
     /// The AI assistant (see `settings_ai.rs`).
     Ai,
@@ -103,7 +106,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 18] = [
+    pub const ALL: [Category; 19] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -118,6 +121,7 @@ impl Category {
         Category::Extras,
         Category::Keys,
         Category::Rules,
+        Category::Library,
         Category::Plugins,
         Category::Ai,
         Category::Transfer,
@@ -141,6 +145,7 @@ impl Category {
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
+            Category::Library => "Team library",
             Category::Plugins => "Plugins",
             Category::Ai => "AI assistant",
             Category::Transfer => "Export & Import",
@@ -170,6 +175,7 @@ impl Category {
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
+            Category::Library => Glyph::Disk,
             Category::Plugins => Glyph::Bolt,
             Category::Ai => Glyph::Cpu,
             Category::Transfer => Glyph::Swap,
@@ -480,6 +486,8 @@ pub enum Message {
     RemoteDevices(crate::remote::devices::page::Msg),
     /// A message of the "Remote access" page (its relay sections).
     RemotePaths(crate::remote::paths::page::Msg),
+    /// A message of the "Team library" page.
+    Library(settings_library::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -553,6 +561,8 @@ pub enum Outcome {
     RemoteDevices(crate::remote::devices::page::Request),
     /// Something for the relays and the direct path (`relays.toml` is the application's).
     RemotePaths(crate::remote::paths::page::Request),
+    /// Something for the team libraries (their clones and state are the application's).
+    Library(settings_library::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -616,6 +626,7 @@ pub struct State {
     pub remote_devices: crate::remote::devices::page::State,
     /// The relay sections of the "Remote access" page.
     pub remote_paths: crate::remote::paths::page::State,
+    pub library: settings_library::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -666,6 +677,7 @@ impl State {
             sharing: crate::remote::share::settings::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
             remote_paths: crate::remote::paths::page::State::default(),
+            library: settings_library::State::default(),
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -914,6 +926,10 @@ impl State {
                 .remote_paths
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::RemotePaths),
+            Message::Library(msg) => self
+                .library
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Library),
             Message::SearchInput(text) => {
                 self.hits = settings_index::search(&text);
                 self.search = text;
@@ -1386,6 +1402,7 @@ impl State {
                 sections.extend(crate::remote::paths::page::sections(&self.remote_paths));
                 crate::settings_pages::page(sections)
             }
+            Category::Library => settings_library::view(&self.library),
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
@@ -3416,6 +3433,7 @@ mod tests {
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",
+                "Team library",
                 "Plugins",
                 "AI assistant",
                 "Export & Import",

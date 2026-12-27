@@ -10,9 +10,13 @@
 //! its answer comes back through `rules_app::rule_answered` to [`App::agent_outcome`]. What an
 //! approved command printed goes to the model only with "Send output to the agent".
 //!
-//! Stop cancels the request under way and every pending step, and closes an open approval
-//! dialog of the agent; a command that already runs in the pane is not stopped (Patina never
-//! types Ctrl+C on its own: the user stops it in the pane, where it is visible).
+//! Stop cancels the request under way and every pending step, closes an open approval dialog
+//! of the agent and ends the agent's command that still runs in the pane (`stop.rs`), with a
+//! line in the step log. Patina never stops anything else in the pane.
+//!
+//! Opening and listing the folder and reading its files are blocking work (a folder on a slow
+//! network share): they run on a thread, and their result comes back as a message
+//! ([`Msg::Listed`], [`Msg::Read`]) of the run's request number, so a stopped run drops it.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -21,13 +25,13 @@ use crate::present_view::{text, text_input};
 use iced::widget::{column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
-use super::folder::Folder;
+use super::folder::{Excerpt, Folder, Listing, Refused as FolderRefused};
 use super::{
-    files_message, first_message, output_message, proposals, read_requests, readonly, Output,
+    files_message, first_message, output_message, proposals, read_requests, readonly, stop, Output,
     Phase, Proposal, ProposalState, ReplyState, Run, State, Step, StepRef, MAX_FILES,
     MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_ROUNDS, OUTPUT_LINES, SYSTEM_PROMPT,
 };
-use crate::ai::chat_app::{Event, Route};
+use crate::ai::chat_app::{Event, Job, Route};
 use crate::ai::client::{self, AiError, Answer, ChatMessage, Role};
 use crate::ai::context;
 use crate::ai::gate::{self, Purpose, Refused};
@@ -77,6 +81,21 @@ pub enum Msg {
         gen: u64,
         event: Event,
     },
+    /// The folder of the run was opened and listed (on a thread) for request number `gen`.
+    Listed {
+        gen: u64,
+        result: Result<(Folder, Listing), FolderRefused>,
+    },
+    /// The files the model asked for were read (on a thread) for request number `gen`.
+    Read {
+        gen: u64,
+        files: Vec<(String, Result<Excerpt, FolderRefused>)>,
+    },
+    /// The grace after Stop sent `SIGTERM` to process group `group` in `pane` is over.
+    Grace {
+        pane: PaneId,
+        group: u32,
+    },
 }
 
 fn panel_message(message: Msg) -> Message {
@@ -123,11 +142,12 @@ impl App {
                 self.w.agent.input = value.chars().take(MAX_INPUT_CHARS).collect();
             }
             Msg::Submit => return self.agent_submit(),
-            Msg::Stop => self.agent_stop(),
+            Msg::Stop => return self.agent_stop(),
             Msg::NewRun => {
-                self.agent_stop();
+                let task = self.agent_stop();
                 self.w.agent.run = None;
                 self.w.agent.notice = None;
+                return task;
             }
             Msg::Review(index) => self.agent_review(index),
             Msg::Skip(index) => {
@@ -144,6 +164,9 @@ impl App {
             }
             Msg::SendOutput(index) => return self.agent_send_output(index),
             Msg::Reply { gen, event } => return self.agent_event(gen, event),
+            Msg::Listed { gen, result } => return self.agent_listed(gen, Some(result)),
+            Msg::Read { gen, files } => return self.agent_files_read(gen, files),
+            Msg::Grace { pane, group } => self.agent_grace(pane, group),
         }
         Task::none()
     }
@@ -194,6 +217,8 @@ impl App {
         None
     }
 
+    /// Starts a run; with a folder, the folder is opened and listed on a thread first
+    /// ([`App::agent_listed`]), and the task stays in the field until that worked.
     fn agent_start(&mut self, task: String) -> Task<Message> {
         if let Some(why) = self.agent_blocked() {
             self.w.agent.notice = Some(why);
@@ -203,66 +228,106 @@ impl App {
             return Task::none();
         };
         let path = self.w.agent.folder.trim().to_owned();
-        let folder = if path.is_empty() {
-            None
-        } else {
-            match Folder::open(&path) {
-                Ok(folder) => Some(folder),
-                Err(refused) => {
-                    self.w.agent.notice = Some(refused.message());
-                    return Task::none();
-                }
-            }
-        };
         let pane = self.focused();
         let (pane_id, pane_label) = (pane.id, Self::pane_label(pane));
         let remote = pane.host.is_some() || pane.foreground_connection().is_some();
-        let listing = folder.as_ref().map(Folder::list);
-        let mut steps = Vec::new();
-        if let Some(listing) = &listing {
-            steps.push(Step::Listed {
-                files: listing.files.len(),
-                cut: listing.cut,
-            });
-        }
-        let first = first_message(
-            &task,
-            remote,
-            folder
-                .as_ref()
-                .zip(listing.as_ref())
-                .map(|(f, l)| (f.path(), l)),
-        );
         let state = &mut self.w.agent;
         let id = state.next_run;
         state.next_run += 1;
+        state.notice = None;
         state.run = Some(Run {
             id,
             task,
-            folder,
+            folder: None,
             pane: pane_id,
             pane_label,
             remote,
             provider: provider.id.clone(),
             provider_label: provider.label(),
-            messages: vec![
-                ChatMessage {
-                    role: Role::System,
-                    content: SYSTEM_PROMPT.to_owned(),
-                },
-                ChatMessage {
-                    role: Role::User,
-                    content: first,
-                },
-            ],
-            steps,
-            phase: Phase::Idle,
+            messages: vec![ChatMessage {
+                role: Role::System,
+                content: SYSTEM_PROMPT.to_owned(),
+            }],
+            steps: Vec::new(),
+            phase: Phase::Waiting,
             rounds: 0,
             files_read: 0,
             file_bytes: 0,
+            ran_block: None,
         });
+        if path.is_empty() {
+            return self.agent_listed(self.w.agent.gen, None);
+        }
+        self.w.agent.gen += 1;
+        let gen = self.w.agent.gen;
+        self.agent_io(move || Msg::Listed {
+            gen,
+            result: Folder::open(&path).map(|folder| {
+                let listing = folder.list();
+                (folder, listing)
+            }),
+        })
+    }
+
+    /// Runs blocking folder work on a thread; the message it makes comes back to the window.
+    fn agent_io(&mut self, work: impl FnOnce() -> Msg + Send + 'static) -> Task<Message> {
+        let key = self.w.key;
+        let job: Job =
+            Box::new(move |emit| emit(Message::For(key, Box::new(panel_message(work())))));
+        #[cfg(not(test))]
+        return self.ai_job(job);
+        // Tests: the work waits for the test to run it.
+        #[cfg(test)]
+        {
+            self.ai.agent_io.push(job);
+            Task::none()
+        }
+    }
+
+    /// The folder of the starting run was listed (`None`: no folder was chosen): the first
+    /// message goes out, or the run is dropped when the folder cannot be read.
+    fn agent_listed(
+        &mut self,
+        gen: u64,
+        result: Option<Result<(Folder, Listing), FolderRefused>>,
+    ) -> Task<Message> {
+        let state = &mut self.w.agent;
+        if gen != state.gen {
+            return Task::none();
+        }
+        let Some(run) = state
+            .run
+            .as_mut()
+            .filter(|run| run.phase == Phase::Waiting && run.rounds == 0 && run.steps.is_empty())
+        else {
+            return Task::none();
+        };
+        let folder = match result {
+            None => None,
+            Some(Ok(listed)) => Some(listed),
+            Some(Err(refused)) => {
+                state.run = None;
+                state.notice = Some(refused.message());
+                return Task::none();
+            }
+        };
+        if let Some((_, listing)) = &folder {
+            run.steps.push(Step::Listed {
+                files: listing.files.len(),
+                cut: listing.cut,
+            });
+        }
+        let first = first_message(
+            &run.task,
+            run.remote,
+            folder
+                .as_ref()
+                .map(|(folder, listing)| (folder.path(), listing)),
+        );
+        run.push_user(first);
+        run.folder = folder.map(|(folder, _)| folder);
+        run.phase = Phase::Idle;
         state.input.clear();
-        state.notice = None;
         self.agent_send()
     }
 
@@ -418,38 +483,70 @@ impl App {
         if reads.is_empty() {
             return iced::widget::operation::snap_to_end(iced::widget::Id::from(SCROLL));
         }
-        self.agent_read(&reads);
-        self.agent_send()
+        self.agent_read(reads)
     }
 
-    /// Reads the files the model asked for (within the limits) and adds them to the
-    /// conversation; each gets its step.
-    // shortcut: listing and reading run on the UI thread (bounded: 400 entries, 8 files of at
-    // most 16 KiB per round), so a slow network folder holds the window that long; move them
-    // to a job like the requests if that shows.
-    fn agent_read(&mut self, paths: &[String]) {
+    /// Reads the files the model asked for on a thread ([`App::agent_files_read`]); without a
+    /// folder each gets its refusal right away.
+    fn agent_read(&mut self, paths: Vec<String>) -> Task<Message> {
         let Some(run) = self.w.agent.run.as_mut() else {
-            return;
+            return Task::none();
+        };
+        let Some(folder) = run.folder.clone() else {
+            let files = paths
+                .into_iter()
+                .map(|path| (path, Err(FolderRefused::NoFolder)))
+                .collect();
+            return self.agent_files_read(self.w.agent.gen, files);
+        };
+        run.phase = Phase::Waiting;
+        self.w.agent.gen += 1;
+        let gen = self.w.agent.gen;
+        self.agent_io(move || Msg::Read {
+            gen,
+            files: paths
+                .into_iter()
+                .map(|path| {
+                    let result = folder.read(&path);
+                    (path, result)
+                })
+                .collect(),
+        })
+    }
+
+    /// The files of a round were read: within the limits they are added to the conversation,
+    /// each gets its step, and the next request goes out.
+    fn agent_files_read(
+        &mut self,
+        gen: u64,
+        read: Vec<(String, Result<Excerpt, FolderRefused>)>,
+    ) -> Task<Message> {
+        let state = &mut self.w.agent;
+        if gen != state.gen {
+            return Task::none();
+        }
+        let Some(run) = state.run.as_mut().filter(|run| run.phase != Phase::Stopped) else {
+            return Task::none();
         };
         let mut files = Vec::new();
-        for path in paths {
-            let result = match &run.folder {
-                None => Err(tr("No folder was chosen.").to_owned()),
-                Some(_) if run.files_read >= MAX_FILES => Err(fill(
+        for (path, result) in read {
+            let result = match result {
+                Err(FolderRefused::NoFolder) if run.folder.is_none() => {
+                    Err(tr("No folder was chosen.").to_owned())
+                }
+                _ if run.files_read >= MAX_FILES => Err(fill(
                     tr("The agent reached its limit of {count} files."),
                     &[("count", &MAX_FILES.to_string())],
                 )),
-                Some(folder) => match folder.read(path) {
-                    Err(refused) => Err(refused.message()),
-                    Ok(excerpt) if run.file_bytes + excerpt.text.len() > MAX_FILE_BYTES => {
-                        Err(tr("The agent reached its limit of bytes sent from files.").to_owned())
-                    }
-                    Ok(excerpt) => {
-                        run.files_read += 1;
-                        run.file_bytes += excerpt.text.len();
-                        Ok(excerpt)
-                    }
-                },
+                Err(refused) => Err(refused.message()),
+                Ok(excerpt) if run.file_bytes + excerpt.text.len() > MAX_FILE_BYTES => {
+                    Err(tr("The agent reached its limit of bytes sent from files.").to_owned())
+                }
+                Ok(excerpt) => {
+                    run.files_read += 1;
+                    run.file_bytes += excerpt.text.len();
+                    Ok(excerpt)
+                }
             };
             run.steps.push(Step::Read {
                 path: path.clone(),
@@ -458,22 +555,27 @@ impl App {
                     .map(|excerpt| (excerpt.text.len(), excerpt.size))
                     .map_err(Clone::clone),
             });
-            files.push((path.clone(), result));
+            files.push((path, result));
         }
         run.push_user(files_message(&files));
+        run.phase = Phase::Idle;
+        self.agent_send()
     }
 
-    /// Stops the run: the request under way, every pending step and an open approval dialog
-    /// of the agent. A command that already runs in the pane keeps running.
-    fn agent_stop(&mut self) {
+    /// Stops the run: the request under way, every pending step, an open approval dialog of
+    /// the agent, and the agent's command that still runs in the pane ([`App::agent_end`]).
+    fn agent_stop(&mut self) -> Task<Message> {
         let state = &mut self.w.agent;
         if let Some(cancel) = state.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
         // Whatever the cancelled request still sends is dropped.
         state.gen += 1;
+        // The run that stops now: its pane, and the newest command that was written and has
+        // not ended yet.
+        let mut stopping = None;
         if let Some(run) = state.run.as_mut() {
-            let mut running = false;
+            let mut running = None;
             for step in &mut run.steps {
                 match step {
                     Step::Reply {
@@ -484,7 +586,9 @@ impl App {
                         ProposalState::Open | ProposalState::Asked => {
                             proposal.state = ProposalState::Cancelled;
                         }
-                        ProposalState::Ran { output: None } => running = true,
+                        ProposalState::Ran { output: None } => {
+                            running = Some(proposal.command.clone());
+                        }
                         _ => {}
                     },
                     _ => {}
@@ -492,14 +596,21 @@ impl App {
             }
             if run.phase != Phase::Stopped {
                 run.phase = Phase::Stopped;
-                run.steps.push(Step::Note(
-                    if running {
-                        tr("Stopped. A command that already runs in the pane was not stopped; stop it there.")
-                    } else {
-                        tr("Stopped.")
-                    }
-                    .to_owned(),
-                ));
+                stopping = Some((run.pane, run.remote, running, run.ran_block));
+            }
+        }
+        let mut task = Task::none();
+        if let Some((pane, remote, running, block)) = stopping {
+            let note = match running {
+                Some(command) => {
+                    let (note, grace) = self.agent_end(pane, remote, &command, block);
+                    task = grace;
+                    note
+                }
+                None => tr("Stopped.").to_owned(),
+            };
+            if let Some(run) = self.w.agent.run.as_mut() {
+                run.steps.push(Step::Note(note));
             }
         }
         let agent_asks = self.w.pending_run.as_ref().is_some_and(|pending| {
@@ -512,6 +623,77 @@ impl App {
         });
         if agent_asks {
             self.w.pending_run = None;
+        }
+        task
+    }
+
+    /// Ends the agent's `command` that still runs in `pane` (see `stop.rs`): the line for the
+    /// step log, and the task that sends `SIGKILL` after the grace. Only while `block`, the
+    /// block the shell marked for it, is still open: without marks its end is never seen, and
+    /// what runs may be the user's.
+    fn agent_end(
+        &mut self,
+        pane: PaneId,
+        remote: bool,
+        command: &str,
+        block: Option<crate::blocks::BlockId>,
+    ) -> (String, Task<Message>) {
+        let stopped = || (tr("Stopped.").to_owned(), Task::none());
+        let Some(found) = self.any_pane(pane).filter(|p| p.status.is_running()) else {
+            return stopped();
+        };
+        let Some(block) = block else {
+            return (
+                tr("Stopped. The shell in this pane does not mark its commands, so the agent's command may still be running; end it in the pane if it does.")
+                    .to_owned(),
+                Task::none(),
+            );
+        };
+        if found.session.open_marked_block() != Some(block) {
+            // Its block has ended: so has the command.
+            return stopped();
+        }
+        if remote {
+            self.deliver(&[pane], b"\x03", Origin::Typed(pane));
+            return (
+                tr("Stopped: Ctrl+C was sent to the running command.").to_owned(),
+                Task::none(),
+            );
+        }
+        let Some((group, argvs)) = found.session.foreground_group() else {
+            // The shell is in front again: the command has ended.
+            return stopped();
+        };
+        if !stop::runs_one_of(&argvs, &readonly::programs(command)) {
+            return (
+                tr("Stopped. A command that already runs in the pane was not stopped; stop it there.")
+                    .to_owned(),
+                Task::none(),
+            );
+        }
+        if !stop::signal_group(group, libc::SIGTERM) {
+            return stopped();
+        }
+        let key = self.w.key;
+        let grace = Task::perform(
+            crate::updater::blocking(|| std::thread::sleep(stop::GRACE)),
+            move |_| Message::For(key, Box::new(panel_message(Msg::Grace { pane, group }))),
+        );
+        (
+            tr("Stopped: the running command was ended.").to_owned(),
+            grace,
+        )
+    }
+
+    /// The grace after `SIGTERM` is over: a group that is still the pane's foreground group
+    /// gets `SIGKILL` (a group id that came free and was given again is never hit).
+    fn agent_grace(&mut self, pane: PaneId, group: u32) {
+        let still = self
+            .any_pane(pane)
+            .and_then(|pane| pane.session.foreground_group())
+            .is_some_and(|(front, _)| front == group);
+        if still {
+            stop::signal_group(group, libc::SIGKILL);
         }
     }
 
@@ -628,6 +810,16 @@ impl App {
 
     /// The answer of the approval dialog for `step` (from `rule_answered`).
     pub(crate) fn agent_outcome(&mut self, step: StepRef, outcome: Outcome) {
+        if outcome == Outcome::Ran {
+            // Written right before: the marked prompt it went to is its block.
+            let block = self.w.agent.run.as_ref().and_then(|run| {
+                self.any_pane(run.pane)
+                    .and_then(|pane| pane.session.open_marked_block())
+            });
+            if let Some(run) = self.w.agent.run.as_mut().filter(|run| run.id == step.run) {
+                run.ran_block = block;
+            }
+        }
         let Some(proposal) = self.agent_proposal_mut(step) else {
             return;
         };

@@ -7,7 +7,9 @@
 //! The answer is saved only on a click: as a runbook into the runbooks folder (only when Patina
 //! reads it without leaving out a step), as any Markdown file, or copied. A file is created new
 //! (mode 0600); an existing one is written over only after the card asked. The upload to a
-//! BookStack wiki (`upload.rs`) runs on a thread after its own question.
+//! BookStack wiki (`upload.rs`) or to Confluence (`docs_confluence.rs`) runs on a thread after
+//! its own question. A file ending in `.xhtml` gets the storage format of Confluence
+//! (`confluence.rs`) rather than the Markdown.
 
 use std::io::Write;
 use std::path::Path;
@@ -88,6 +90,7 @@ impl App {
         focus::clear(Scope::Docs);
         let level = self.ai_level_of_panes(&self.ai_level_rules(), &[pane], std::iter::empty());
         let mut state = State::new(entries, target);
+        state.confluence = self.docs_confluence_target();
         state.pane = Some(pane);
         state.level = level;
         self.w.docs = Some(Box::new(state));
@@ -158,6 +161,7 @@ impl App {
                 state.stage = Stage::Choose;
                 state.ask = None;
                 state.setup = None;
+                state.confluence_setup = None;
                 state.note = None;
             }
             Msg::Edit(action) => {
@@ -199,6 +203,7 @@ impl App {
             Msg::Confirm => return self.docs_confirm(),
             Msg::Dismiss => state.ask = None,
             Msg::Setup(true) => {
+                state.confluence_setup = None;
                 state.setup = Some(match &state.target {
                     Some(target) => Setup {
                         url: target.url.clone(),
@@ -249,6 +254,7 @@ impl App {
                     state.set_note(error, true);
                 }
             }
+            Msg::Confluence(cf) => return self.docs_confluence(cf),
             Msg::Close => return self.docs_close(),
         }
         Task::none()
@@ -400,6 +406,12 @@ impl App {
 
     /// Yes to the open question.
     fn docs_confirm(&mut self) -> Task<Message> {
+        if matches!(
+            self.w.docs.as_ref().and_then(|state| state.ask.as_ref()),
+            Some(Ask::ConfluenceUpload { .. } | Ask::ConfluenceApprove(_))
+        ) {
+            return self.docs_confluence_confirm();
+        }
         let key = self.w.key;
         let store = self.ai.store();
         let target_path = self.docs_target_path();
@@ -407,9 +419,9 @@ impl App {
             return Task::none();
         };
         match state.ask.take() {
-            None => Task::none(),
+            None | Some(Ask::ConfluenceUpload { .. } | Ask::ConfluenceApprove(_)) => Task::none(),
             Some(Ask::Overwrite(path)) => {
-                match overwrite(&path, state.text().as_bytes()) {
+                match overwrite(&path, &file_bytes(state, &path)) {
                     Ok(()) => state.set_note(saved_text(&path), false),
                     Err(error) => state.set_note(write_error(&error), true),
                 }
@@ -602,9 +614,20 @@ impl App {
     }
 }
 
+/// The answer of `state` as the file `path` holds it: the storage format of Confluence for an
+/// `.xhtml` file, else the Markdown.
+fn file_bytes(state: &State, path: &Path) -> Vec<u8> {
+    let text = state.text();
+    if docs::is_storage_path(path) {
+        super::confluence::storage(&text).into_bytes()
+    } else {
+        text.into_bytes()
+    }
+}
+
 /// Writes the answer of `state` to the new file `path`; an existing one leads to the question.
 fn docs_write(state: &mut State, path: &Path) {
-    match crate::config::write_new(path, state.text().as_bytes()) {
+    match crate::config::write_new(path, &file_bytes(state, path)) {
         Ok(()) => state.set_note(saved_text(path), false),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             state.note = None;
@@ -637,9 +660,14 @@ fn overwrite(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
-        .truncate(true)
         .custom_flags(crate::logging::NO_FOLLOW | libc::O_NONBLOCK)
         .open(path)?;
+    // What was opened decides: a pipe or device swapped in since the look is refused here,
+    // before anything is cut or written.
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other(tr("not a regular file")));
+    }
+    file.set_len(0)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.write_all(bytes)?;
     file.sync_all()

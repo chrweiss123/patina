@@ -103,6 +103,26 @@ fn receive(sock: &SeqSocket, buf: &mut [u8]) -> Result<FromDaemon, LinkError> {
     proto::decode_from_daemon(&buf[..len]).map_err(|_| LinkError::Protocol)
 }
 
+/// Sends `msg` on `sock` and hands its first answer to `answer`.
+fn ask<T>(
+    sock: &SeqSocket,
+    msg: &ToDaemon,
+    answer: impl FnOnce(&SeqSocket, FromDaemon, &mut [u8]) -> Result<T, LinkError>,
+) -> Result<T, LinkError> {
+    send(sock, msg)?;
+    let mut buf = vec![0u8; MAX_FRAME];
+    let first = receive(sock, &mut buf)?;
+    answer(sock, first, &mut buf)
+}
+
+/// The answer to `List`.
+fn shells(_: &SeqSocket, msg: FromDaemon, _: &mut [u8]) -> Result<Vec<ShellInfo>, LinkError> {
+    match msg {
+        FromDaemon::Shells(shells) => Ok(shells),
+        _ => Err(LinkError::Protocol),
+    }
+}
+
 /// A connection to the service, greeted: the service runs as this user and speaks our protocol.
 fn open(path: &Path, role: Role, wait: Duration) -> Result<(SeqSocket, u32), LinkError> {
     let sock = SeqSocket::connect(path)?;
@@ -130,7 +150,8 @@ fn open(path: &Path, role: Role, wait: Duration) -> Result<(SeqSocket, u32), Lin
 
 /// The window's control connection to the service.
 pub struct Link {
-    sock: Mutex<SeqSocket>,
+    /// `None` after a failed exchange: the next one connects again.
+    sock: Mutex<Option<SeqSocket>>,
     path: PathBuf,
 }
 
@@ -139,7 +160,7 @@ impl Link {
     pub fn connect(path: &Path) -> Result<Link, LinkError> {
         let (sock, _) = open(path, Role::Control, REQUEST_WAIT)?;
         Ok(Link {
-            sock: Mutex::new(sock),
+            sock: Mutex::new(Some(sock)),
             path: path.to_owned(),
         })
     }
@@ -166,27 +187,38 @@ impl Link {
         }
     }
 
+    /// Runs `exchange` on the control connection (made again if the last exchange failed). A
+    /// failure (a timeout, an answer to something else) drops the connection: an answer that
+    /// comes late is never read as the answer to a later request.
+    fn talk<T>(&self, exchange: impl FnOnce(&SeqSocket) -> Result<T, LinkError>) -> io::Result<T> {
+        let mut slot = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+        let sock = match slot.take() {
+            Some(sock) => sock,
+            None => open(&self.path, Role::Control, REQUEST_WAIT)?.0,
+        };
+        let result = exchange(&sock);
+        if result.is_ok() {
+            *slot = Some(sock);
+        }
+        Ok(result?)
+    }
+
     fn request<T>(
         &self,
         msg: &ToDaemon,
         answer: impl FnOnce(&SeqSocket, FromDaemon, &mut [u8]) -> Result<T, LinkError>,
     ) -> io::Result<T> {
-        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
-        send(&sock, msg)?;
-        let mut buf = vec![0u8; MAX_FRAME];
-        let first = receive(&sock, &mut buf)?;
-        Ok(answer(&sock, first, &mut buf)?)
+        self.talk(|sock| ask(sock, msg, answer))
     }
 
     /// The kept shells.
     pub fn list(&self) -> io::Result<Vec<ShellInfo>> {
-        self.request(&ToDaemon::List, |_, msg, _| match msg {
-            FromDaemon::Shells(shells) => Ok(shells),
-            _ => Err(LinkError::Protocol),
-        })
+        self.request(&ToDaemon::List, shells)
     }
 
-    /// Keeps `json` as the layout (in the service's memory only).
+    /// Keeps `json` as the layout (in the service's memory only). Returns once the service has
+    /// taken it: a request on another connection (the next window's, a moment later) could
+    /// otherwise be answered before the service has read this one.
     pub fn set_layout(&self, json: &[u8]) -> io::Result<()> {
         if json.len() > proto::MAX_LAYOUT {
             return Err(io::Error::new(
@@ -194,17 +226,20 @@ impl Link {
                 "layout too large",
             ));
         }
-        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
-        for (more, chunk) in proto::layout_chunks(json) {
-            send(
-                &sock,
-                &ToDaemon::SetLayout {
-                    more,
-                    chunk: chunk.to_vec(),
-                },
-            )?;
-        }
-        Ok(())
+        self.talk(|sock| {
+            for (more, chunk) in proto::layout_chunks(json) {
+                send(
+                    sock,
+                    &ToDaemon::SetLayout {
+                        more,
+                        chunk: chunk.to_vec(),
+                    },
+                )?;
+            }
+            // The service answers the requests of one connection in order: when this one is
+            // answered, the layout is in place.
+            ask(sock, &ToDaemon::List, shells).map(drop)
+        })
     }
 
     /// The layout kept last (`None`: none).
@@ -228,8 +263,7 @@ impl Link {
 
     /// Ends the kept shell `id` (one that ended already is no error).
     pub fn kill_shell(&self, id: u64) -> io::Result<()> {
-        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
-        send(&sock, &ToDaemon::KillShell { id })
+        self.talk(|sock| Ok(send(sock, &ToDaemon::KillShell { id })?))
     }
 
     /// Starts a program in a new PTY of the service.
@@ -732,6 +766,63 @@ mod tests {
             assert!(Instant::now() < end, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// A reply that comes after the request gave up is never read as the answer to a later
+    /// request: the link is dropped on the timeout and the next request connects again.
+    #[test]
+    fn a_late_reply_is_never_the_answer_to_the_next_request() {
+        let tmp = crate::test_dir::TempDir::new();
+        let path = tmp.0.join("s");
+        let listener = SeqSocket::listen(&path).unwrap();
+        // A service that answers the first list late; each list says its number as the id.
+        std::thread::spawn(move || {
+            let mut asked = 0u64;
+            while let Ok(conn) = listener.accept() {
+                let mut buf = vec![0u8; MAX_FRAME];
+                let welcome = FromDaemon::Welcome {
+                    version: PROTOCOL,
+                    pid: 1,
+                };
+                while let Ok(len) = conn.recv(&mut buf, true) {
+                    if len == 0 {
+                        break;
+                    }
+                    let answer = match proto::decode_to_daemon(&buf[..len]) {
+                        Ok(ToDaemon::Hello { .. }) => welcome.clone(),
+                        Ok(ToDaemon::List) => {
+                            asked += 1;
+                            if asked == 1 {
+                                std::thread::sleep(REQUEST_WAIT + Duration::from_millis(500));
+                            }
+                            FromDaemon::Shells(vec![ShellInfo {
+                                id: asked,
+                                pid: 1,
+                                size: Winsize {
+                                    cols: 80,
+                                    rows: 24,
+                                    cell_w: 8,
+                                    cell_h: 16,
+                                },
+                                created: 0,
+                                attached: false,
+                            }])
+                        }
+                        _ => continue,
+                    };
+                    let frame = proto::encode_from_daemon(&answer).unwrap();
+                    if conn.send(&frame, true).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let link = Link::connect(&path).unwrap();
+        assert!(link.list().is_err(), "the first answer is late");
+        // The late answer has arrived by now.
+        std::thread::sleep(Duration::from_millis(800));
+        let ids: Vec<u64> = link.list().unwrap().iter().map(|shell| shell.id).collect();
+        assert_eq!(ids, [2], "the answer to this request, not the late one");
     }
 
     #[test]

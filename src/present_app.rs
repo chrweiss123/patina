@@ -536,6 +536,10 @@ mod tests {
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
             ("ai/chat_app.rs", include_str!("ai/chat_app.rs")),
             ("ai/docs_app.rs", include_str!("ai/docs_app.rs")),
+            (
+                "ai/docs_confluence.rs",
+                include_str!("ai/docs_confluence.rs"),
+            ),
             ("ai/agent/app.rs", include_str!("ai/agent/app.rs")),
             ("settings_ai.rs", include_str!("settings_ai.rs")),
             ("semsearch_app.rs", include_str!("semsearch_app.rs")),
@@ -546,6 +550,8 @@ mod tests {
             ("vpn_app.rs", include_str!("vpn_app.rs")),
             ("remote/share/app.rs", include_str!("remote/share/app.rs")),
             ("settings_vpn.rs", include_str!("settings_vpn.rs")),
+            ("library_app.rs", include_str!("library_app.rs")),
+            ("settings_library.rs", include_str!("settings_library.rs")),
             (
                 "remote/devices/app.rs",
                 include_str!("remote/devices/app.rs"),

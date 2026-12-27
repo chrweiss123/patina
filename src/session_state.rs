@@ -1188,7 +1188,7 @@ mod tests {
         };
         assert!(!lock_is_free(&file));
         drop(lock);
-        assert!(lock_is_free(&file));
+        assert_freed(&file);
     }
 
     #[test]
@@ -1216,7 +1216,18 @@ mod tests {
         hold(lock);
         assert!(!lock_is_free(&file));
         release();
-        assert!(lock_is_free(&file));
+        assert_freed(&file);
+    }
+
+    /// Asserts that the lock of `file` becomes free after its owner let it go. A child another
+    /// test forks in this moment holds a copy of the descriptor (and so the lock) until it runs
+    /// its program, which on a busy machine can take a while.
+    fn assert_freed(file: &Path) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !lock_is_free(file) {
+            assert!(std::time::Instant::now() < until, "the lock stays taken");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {

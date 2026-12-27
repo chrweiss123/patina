@@ -1,0 +1,23 @@
+# Restart nginx
+
+Check **first** with `systemctl status` and _read_ the [docs](https://nginx.org/).
+
+1. Stop it:
+
+   ```bash
+   sudo systemctl stop nginx ]]> <b>
+   ```
+2. Start it
+   - check the log
+   - <script>alert(1)</script> & done
+
+| Host | Port |
+|:---|---:|
+| web \| 1 | 443 |
+
+> Note: ***careful*** <https://example.org/a?b=1&c=2>  
+break\
+end
+
+---
+![logo](javascript:x) [x](mailto:ops@example.org "t")

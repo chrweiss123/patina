@@ -302,6 +302,16 @@ fn plugin_store() {
 }
 
 #[test]
+fn library_manifest() {
+    run("library_manifest", patina_fuzz::library_manifest);
+}
+
+#[test]
+fn library_conflict() {
+    run("library_conflict", patina_fuzz::library_conflict);
+}
+
+#[test]
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
 }
@@ -369,4 +379,9 @@ fn link_handshake() {
 #[test]
 fn link_pairing() {
     run("link_pairing", patina_fuzz::link_pairing);
+}
+
+#[test]
+fn confluence_storage() {
+    run("confluence_storage", patina_fuzz::confluence_storage);
 }

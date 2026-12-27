@@ -14,7 +14,7 @@ or built.
 
 | Version       | Supported |
 |---------------|-----------|
-| 2.0.0-alpha.4 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
+| 2.0.0-alpha.5 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
 | 1.0.x         | yes       |
 | < 1.0         | no        |
 
@@ -867,7 +867,10 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   host and user names, tokens, passwords, private keys, e-mail addresses and the
   user's own patterns in the terminal text, in every text of its own interface
   (cards, panels, lists, menus, notices, pane headers, titles, the window title,
-  desktop notifications) and in everything copied from the terminal. All
+  desktop notifications) and in everything copied from the terminal. Images
+  are hidden as well: kitty graphics and Sixel images in panes (also those shown
+  before the mode was switched on) and the file browser's image preview show a
+  neutral box instead. All
   interface texts are built with one set of text widgets that mask while the
   mode is on; a test keeps the toolkit's own text widgets out of the code and
   another renders every card and panel with sample data. An input field that
@@ -971,10 +974,22 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   command goes to one pane only). Only commands that pass Patina's read-only
   allow-list are offered, on local and ssh panes alike, and the check is
   repeated right before the command is written. The agent reads files only
-  inside the folder the user chose: paths are resolved and must stay inside it,
-  hidden names, `..`, links leading out of the folder and special files are
-  refused, files are opened with `O_NOFOLLOW`, and reading is bounded in count
-  and bytes. The output of a command is sent to the provider only when the user
+  inside the folder the user chose. The folder is opened once; every path the
+  model asks for is resolved relative to it, one component at a time, with
+  `openat` and `O_NOFOLLOW`. Hidden names and `..` are refused, and symbolic
+  links are never followed, also not inside the folder or ones swapped in while
+  the agent reads, so there is no window between check and read. A file is
+  looked at with `fstatat` (without following) before it is opened, only a
+  regular file is opened at all, and the open file is checked again with
+  `fstat` before any byte is read: devices, FIFOs and sockets are never read.
+  Reading is bounded in count and bytes and runs off the window's thread. Stop
+  ends only the agent's own command, and only while the shell integration still
+  marks it as running: the pane's foreground process group, and only when it
+  runs a program of the agent's command line. It gets SIGTERM, then SIGKILL
+  after two seconds if it is still in front; on an ssh host Stop types Ctrl+C
+  instead of ending the connection. In a pane whose shell marks no commands,
+  Stop never signals or types into the pane; it says the command may still be
+  running. The output of a command is sent to the provider only when the user
   sends it for that step. All agent requests pass the same provider approval and
   request log as the chat; `[ai] agent = false` in the system policy switches
   agent mode off.
@@ -1015,6 +1030,24 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   address and the book id, never the token. Documentation files are created new
   with mode 0600 and never written through a symbolic link. An existing file is
   written over only after a confirmation.
+- **Confluence upload (documentation from command blocks).** Like the BookStack
+  upload, it is off until you set it up. It goes only to a Confluence site you
+  approved by its exact address in the documentation card (`https://`, or
+  `http://` only to this computer); a changed address must be approved again.
+  Pages are created with `POST /rest/api/content`, only after a confirmation
+  that names the site, the space and the page title. No redirects are followed,
+  and the page address shown is built from the approved address, never from one
+  the server names. The credential (Cloud: e-mail and API token; Data Center:
+  personal access token) is stored only in the system keyring (slot
+  `docs:confluence`), bound to the address it was saved for, sent only in the
+  `Authorization` header (Basic for Cloud, Bearer for Data Center) and removed
+  from any error text (also in base64 and after an echoed `Basic` or `Bearer`). `confluence.toml` (mode 0600) holds the address, the
+  approved address, the space key and the parent page id, never the token or
+  the e-mail. Markdown is converted locally: HTML in it is escaped, links go
+  only to `http`, `https` and `mailto`, and the output is always well-formed
+  XML (fuzz target `confluence_storage`). `.xhtml` files are created new with
+  mode 0600, never through a symbolic link, and written over only after a
+  confirmation.
 
 ## Network comfort and VPN (2.0)
 
@@ -1069,9 +1102,50 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   and preshared keys are kept only in the Secret Service keyring, never in
   `vpn.toml` (mode 600), logs or exports. Imported `.conf` files are parsed with
   size limits, and commands in them are never run. The system policy can forbid
-  the pane VPN or limit its profiles and endpoints. On Ubuntu the `.deb`
-  installs an unconfined AppArmor profile that only allows Patina to create user
-  namespaces.
+  the pane VPN or limit its profiles and endpoints. When a settings import
+  removes VPN profiles, their keys are deleted from the keyring; keys of
+  profiles that remain are never touched. On Ubuntu the `.deb`, and the `.rpm`
+  too, install an unconfined AppArmor profile that only allows `/usr/bin/patina`
+  to create user namespaces and restricts nothing else. The tarball and the
+  AppImage carry a copy with install notes; for the AppImage it should only be
+  used on a root-owned unpacked copy, never on a wildcard path.
+
+## Team library (2.0)
+
+- **Only on request, only to the address you entered.** Patina reaches a team
+  library only through the system `git`, only on the user's click (or when
+  Patina starts, if the user switched that on for the library), and only at the
+  URL the user entered. The system policy `[library]` can forbid libraries or
+  allow only listed URLs.
+- **git without a shell.** git is started directly with an argument list, with
+  `--` before positional arguments. URLs (https, ssh, scp form, file and
+  absolute paths only; never `ext::` or another `::` transport, never plain
+  `http://` or `git://`, never a leading dash, never a password in the URL, no user name in https URLs) and
+  branches are checked first. `GIT_TERMINAL_PROMPT=0` and ssh in batch mode mean
+  no hidden passphrase or host-key prompts. A fixed set of Patina's own `-c`
+  options applies (`core.hooksPath=/dev/null`, no fsmonitor, no symlinks,
+  `protocol.ext.allow=never`, `transfer.fsckObjects=true`); nothing from the
+  repository's content becomes configuration. `GIT_*` variables from Patina's
+  environment are removed, except the identity, askpass and the user's own
+  `GIT_SSH`/`GIT_SSH_COMMAND`; a `core.sshCommand` from the user's global or
+  system git config is used with `-o BatchMode=yes`. Every call has a timeout
+  and an output cap, and runs off the window's thread. A fetch may grow the
+  private clone to 256 MiB at most; beyond that git is stopped, the clone
+  removed and nothing applied.
+- **Nothing is checked out.** The clone is bare. Items are read from git's
+  objects: only regular files of the documented layout, at most 256 KB each,
+  1000 items and 16 MB per library; links, submodules and other files are
+  skipped. Fetched items are read with the same readers and limits as Patina's
+  own files. A publish is one commit pushed without force.
+- **No silent changes.** Nothing is applied before the user has seen the list
+  of changes, and a conflict with a local edit always needs an explicit choice.
+  Rules from a library always arrive switched off and never automatic, and a
+  library update never changes that local switch.
+- **No stored secrets.** Patina stores no password or token for libraries; git
+  uses the user's ssh agent or credential helper. Library state is kept in a
+  folder with mode 0700: Patina's own files in it have mode 0600, and the bare
+  clone inside is written by git under that folder. Only counts and kinds are
+  logged.
 
 ## Other protections
 

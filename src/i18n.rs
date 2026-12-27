@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 mod de_agent;
+mod de_agent_stop;
 mod de_ai;
 mod de_allsearch;
 mod de_alpha2_fixes;
@@ -22,6 +23,7 @@ mod de_cockpit;
 mod de_comfort;
 mod de_compat;
 mod de_config;
+mod de_confluence;
 mod de_conn;
 mod de_connection;
 mod de_core;
@@ -50,6 +52,7 @@ mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_levels;
+mod de_library;
 mod de_link_devices;
 mod de_link_paths;
 mod de_link_share;
@@ -57,6 +60,7 @@ mod de_links;
 mod de_loghl;
 mod de_menu_settings;
 mod de_meter;
+mod de_misc;
 mod de_notice;
 mod de_palette;
 mod de_panels;
@@ -100,12 +104,14 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 89] = [
+const TABLES: [&[(&str, &str)]; 93] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
+    de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
+    de_confluence::ENTRIES,
     de_levels::ENTRIES,
     de_search::ENTRIES,
     de_allsearch::ENTRIES,
@@ -185,11 +191,13 @@ const TABLES: [&[(&str, &str)]; 89] = [
     de_link_devices::ENTRIES,
     de_link_paths::ENTRIES,
     de_link_share::ENTRIES,
+    de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
     de_trust::ENTRIES,
     de_panels::ENTRIES,
+    de_misc::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -676,6 +684,8 @@ pub(crate) mod tests {
             include_str!("sftp.rs"),
             include_str!("files.rs"),
             include_str!("files_app.rs"),
+            include_str!("graphics/paint.rs"),
+            include_str!("transfer_app.rs"),
             include_str!("settings_ai.rs"),
             include_str!("ai/chat_app.rs"),
             include_str!("ai/client.rs"),
@@ -688,6 +698,8 @@ pub(crate) mod tests {
             include_str!("ai/docs_card.rs"),
             include_str!("ai/docs_app.rs"),
             include_str!("ai/upload.rs"),
+            include_str!("ai/confluence_upload.rs"),
+            include_str!("ai/docs_confluence.rs"),
             include_str!("ai/agent/app.rs"),
             include_str!("ai/agent/folder.rs"),
             include_str!("ai/agent/readonly.rs"),
@@ -724,6 +736,13 @@ pub(crate) mod tests {
             include_str!("remote/paths/outgoing.rs"),
             include_str!("remote/paths/page.rs"),
             include_str!("remote/paths/policy.rs"),
+            include_str!("library/layout.rs"),
+            include_str!("library/manifest.rs"),
+            include_str!("library/allowed.rs"),
+            include_str!("library/git.rs"),
+            include_str!("library/mod.rs"),
+            include_str!("library_app.rs"),
+            include_str!("settings_library.rs"),
             include_str!("hosts/extra.rs"),
             include_str!("plugin/timer.rs"),
             include_str!("plugin/form.rs"),

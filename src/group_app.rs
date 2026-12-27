@@ -376,9 +376,17 @@ mod tests {
         app.any_pane(id).expect("pane exists").status
     }
 
-    /// The terminal of pane `id` (a new session has a new one).
-    fn term_of(app: &App, id: PaneId) -> *const () {
-        std::sync::Arc::as_ptr(&app.any_pane(id).unwrap().session.term).cast()
+    /// The terminal of pane `id` (a new session has a new one). Held, not its address: a
+    /// freed terminal's memory can be the next one's, so an address compared later could match.
+    fn term_of(app: &App, id: PaneId) -> std::sync::Arc<dyn std::any::Any + Send + Sync> {
+        app.any_pane(id).unwrap().session.term.clone()
+    }
+
+    fn same(
+        a: &std::sync::Arc<dyn std::any::Any + Send + Sync>,
+        b: &std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    ) -> bool {
+        std::sync::Arc::ptr_eq(a, b)
     }
 
     /// Ends the process of pane `id` (it reads a line) and delivers its exit.
@@ -524,20 +532,22 @@ mod tests {
         choose(&mut app, index, GroupAction::ReconnectEnded);
         assert!(app.w.pending_group.is_none());
         assert_eq!(status(&app, ids[0]), connection::Status::Running);
-        assert_eq!(
-            term_of(&app, ids[1]),
-            running,
+        assert!(
+            same(&term_of(&app, ids[1]), &running),
             "the running one is left alone"
         );
         // "Reconnect all" asks about the running ones, then starts every one anew.
         end(&mut app, ids[2]);
-        let terms: Vec<*const ()> = ids.iter().map(|id| term_of(&app, *id)).collect();
+        let terms: Vec<_> = ids.iter().map(|id| term_of(&app, *id)).collect();
         choose(&mut app, index, GroupAction::ReconnectAll);
         assert_eq!(app.w.pending_group.as_ref().map(|p| p.running), Some(2));
         let _ = app.update(Message::GroupConfirm(CloseMsg::Confirm));
         for (id, term) in ids.iter().zip(terms) {
             assert_eq!(status(&app, *id), connection::Status::Running);
-            assert_ne!(term_of(&app, *id), term, "pane {id} has a new session");
+            assert!(
+                !same(&term_of(&app, *id), &term),
+                "pane {id} has a new session"
+            );
             assert!(app.any_pane(*id).unwrap().session.exit().is_none());
         }
         // The question names the action; the buttons build.

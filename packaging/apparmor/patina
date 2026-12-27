@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# AppArmor profile of Patina (installed by the .deb as /etc/apparmor.d/patina).
+# AppArmor profile of Patina (installed by the .deb and the .rpm as /etc/apparmor.d/patina;
+# docs/vpn.md has the commands for the tarball and the AppImage).
 #
 # Ubuntu 23.10 and later refuse unprivileged user namespaces to programs without a profile
 # (kernel.apparmor_restrict_unprivileged_userns = 1). The VPN of a pane runs its shell in a

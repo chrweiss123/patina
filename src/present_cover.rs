@@ -268,6 +268,13 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.settings.tunnels.list.push(tunnel());
             app.settings.snippets.list.push(snippet());
             app.vpn.profiles.push(vpn_profile());
+            app.library.libraries.push(crate::library::store::Library {
+                id: "ops".to_owned(),
+                name: "alice bastion".to_owned(),
+                url: "ssh://alice@db-prod-7.example.net/ops.git".to_owned(),
+                branch: "main".to_owned(),
+                ..Default::default()
+            });
             app.open_settings();
             let _ = app.settings_message(crate::settings_ui::Message::Select(category));
             Some(matches!(
@@ -275,6 +282,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 crate::settings_ui::Category::Tunnels
                     | crate::settings_ui::Category::Snippets
                     | crate::settings_ui::Category::Vpn
+                    | crate::settings_ui::Category::Library
             ))
         }
         // The AI agent's command: the rule's question with the agent's text.
@@ -481,7 +489,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         }
         Modal::Docs => {
             use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
-            if variant > 2 {
+            if variant > 3 {
                 return None;
             }
             let _ = app.update(crate::Message::Docs(Msg::Open(Some(target))));
@@ -501,6 +509,22 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                     });
                     card.ask = Some(Ask::Upload {
                         base: "https://db-prod-7.example.net".into(),
+                        title: SAMPLE.into(),
+                    });
+                }
+                3 => {
+                    card.set_result(&format!("# Log in to {SAMPLE}\n\n```sh\nssh {SAMPLE}\n"));
+                    card.path = format!("/home/alice/{SAMPLE}.xhtml");
+                    card.confluence_setup = Some(crate::ai::docs_confluence::Setup {
+                        url: "https://db-prod-7.example.net/wiki".into(),
+                        space: SAMPLE.into(),
+                        parent: "7".into(),
+                        email: "alice@db-prod-7.example.net".into(),
+                        ..Default::default()
+                    });
+                    card.ask = Some(Ask::ConfluenceUpload {
+                        base: "https://db-prod-7.example.net/wiki".into(),
+                        space: SAMPLE.into(),
                         title: SAMPLE.into(),
                     });
                 }
@@ -935,6 +959,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 rounds: 1,
                 files_read: 1,
                 file_bytes: 12,
+                ran_block: None,
             });
             // The folder goes with the test (the panel only shows its path).
             std::mem::forget(dir);
@@ -1254,4 +1279,76 @@ fn every_view_takes_its_text_widgets_from_here() {
         ["text", "widget::span("]
     );
     assert!(direct_uses("crate::present_view::text(x); use iced::widget::text_editor;").is_empty());
+}
+
+/// A picture can show as much as any text: while the mode is on, the preview of an image in the
+/// file browser is a box with a label instead.
+#[test]
+fn presentation_mode_hides_the_image_preview_of_the_file_browser() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let (mut app, _) = app_with_sample();
+    let _ = app.toggle_sidebar(Panel::Files);
+    app.w.files.at = Some(crate::files_app::At {
+        launch: None,
+        dir: "/home/user".into(),
+    });
+    app.w.files.preview = Some(crate::files_app::Shown::new(
+        "photo.png".into(),
+        crate::files::Preview::Image(crate::graphics::decode::Rgba {
+            width: 2,
+            height: 2,
+            pixels: vec![200; 16],
+        }),
+    ));
+    let label = crate::graphics::paint::HIDDEN_LABEL;
+    assert!(crate::i18n::tests::has_german(label));
+    presenting(&mut app, false);
+    assert!(!shown(&app).iter().any(|text| text == label));
+    presenting(&mut app, true);
+    assert!(shown(&app).iter().any(|text| text == label));
+    presenting(&mut app, false);
+    assert!(!shown(&app).iter().any(|text| text == label));
+}
+
+/// The images in a pane (kitty graphics, Sixel) are drawn as a placeholder while the mode is
+/// on, also those that came before it was turned on; turned off, they show again.
+#[test]
+fn presentation_mode_hides_the_images_in_the_terminal() {
+    use std::time::{Duration, Instant};
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("image");
+    // One colour, 64 × 64 pixels: (200, 100, 50).
+    std::fs::write(&path, crate::stress::payload::kitty_zlib_image(1, 64, 64)).unwrap();
+    let shell = crate::Shell::new(
+        "/bin/sh".to_owned(),
+        vec![
+            "-c".to_owned(),
+            "cat \"$0\"; exec sleep 600".to_owned(),
+            path.display().to_string(),
+        ],
+    );
+    let mut app = App::with_shell(Some(shell)).0;
+    let mut painter = crate::stress::draw::Painter::new(Size::new(800.0, 600.0));
+    let mut image_pixels = |app: &App| {
+        app.focused().cache.clear();
+        painter
+            .raster(app)
+            .chunks_exact(4)
+            .filter(|pixel| {
+                pixel[0].abs_diff(200) <= 2
+                    && pixel[1].abs_diff(100) <= 2
+                    && pixel[2].abs_diff(50) <= 2
+            })
+            .count()
+    };
+    // The image is decoded on its own thread.
+    let until = Instant::now() + Duration::from_secs(10);
+    while image_pixels(&app) == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(image_pixels(&app) > 500, "the image is drawn");
+    presenting(&mut app, true);
+    assert_eq!(image_pixels(&app), 0, "the image shows while presenting");
+    presenting(&mut app, false);
+    assert!(image_pixels(&app) > 500, "the image is drawn again");
 }

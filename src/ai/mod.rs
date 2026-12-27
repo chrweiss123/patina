@@ -38,7 +38,8 @@
 //!   the entry points (block menu, selection menu, palette, shortcut).
 //! - **Documentation from blocks** (`docs.rs`, `docs_card.rs`, `docs_app.rs`): a runbook or a
 //!   wiki article written from ticked command blocks (purpose `docs`), saved, copied or
-//!   uploaded to a BookStack wiki (`upload.rs`). See `docs/ai-docs.md`.
+//!   uploaded to a BookStack wiki (`upload.rs`) or to Confluence (`docs_confluence.rs`,
+//!   `confluence_upload.rs`, the storage format from `confluence.rs`). See `docs/ai-docs.md`.
 //!
 //! - **The agent** (`agent/`): a task worked on in steps, reading a chosen folder and proposing
 //!   read-only commands that run only after approval (`[ai] agent` of the policy).
@@ -48,10 +49,13 @@
 pub mod agent;
 pub mod chat_app;
 pub mod client;
+pub mod confluence;
+pub mod confluence_upload;
 pub mod context;
 pub mod docs;
 pub mod docs_app;
 pub mod docs_card;
+pub mod docs_confluence;
 pub mod extract;
 #[cfg(test)]
 pub mod fake_server;
@@ -97,6 +101,9 @@ pub struct Ai {
     /// Tests: the work that would run on threads, run by the test.
     #[cfg(test)]
     pub(crate) jobs: Vec<chat_app::Job>,
+    /// Tests: the folder work of the agent that would run on threads, run by the test.
+    #[cfg(test)]
+    pub(crate) agent_io: Vec<chat_app::Job>,
 }
 
 impl Default for Ai {
@@ -115,6 +122,8 @@ impl Default for Ai {
             store: new_store(),
             #[cfg(test)]
             jobs: Vec::new(),
+            #[cfg(test)]
+            agent_io: Vec::new(),
         }
     }
 }

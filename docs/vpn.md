@@ -14,13 +14,41 @@ setting, no network device of the computer.
 - A Secret Service keyring (GNOME Keyring, KWallet with its Secret Service, KeePassXC):
   the keys of a profile are kept only there.
 - **Ubuntu 23.10 and later** also restrict user namespaces with AppArmor
-  (`kernel.apparmor_restrict_unprivileged_userns = 1`). The `.deb` package
-  installs the profile `/etc/apparmor.d/patina` that allows them for
-  `/usr/bin/patina` and nothing else. With another package on Ubuntu, copy
-  `packaging/apparmor/patina` from the source to `/etc/apparmor.d/patina` and run
-  `sudo apparmor_parser -r /etc/apparmor.d/patina`.
+  (`kernel.apparmor_restrict_unprivileged_userns = 1`). The `.deb` and `.rpm`
+  packages install the profile `/etc/apparmor.d/patina` that allows them for
+  `/usr/bin/patina` and nothing else. For the tarball and the AppImage, see
+  [AppArmor without a package](#apparmor-without-a-package).
 
 When something is missing, the VPN settings page and the notice bar say which part.
+
+### AppArmor without a package
+
+Only where AppArmor restricts user namespaces (Ubuntu 23.10 and later). The
+tarball and the AppImage carry the profile as `usr/share/doc/patina/apparmor/patina`.
+
+The tarball, unpacked to `/` (Patina is `/usr/bin/patina`):
+
+```sh
+sudo install -m644 /usr/share/doc/patina/apparmor/patina /etc/apparmor.d/patina
+sudo apparmor_parser -r /etc/apparmor.d/patina
+```
+
+The AppImage runs from a new temporary folder each time, and no profile can
+safely name such a path. Unpack it once into a folder only root can change,
+allow Patina there and start `/opt/patina/AppRun` from then on (a new version:
+`sudo rm -rf /opt/patina` first, then the same commands; else `mv` puts the new
+version inside the old one, which keeps running):
+
+```sh
+./Patina-<version>-x86_64.AppImage --appimage-extract
+sudo mv squashfs-root /opt/patina && sudo chown -R root:root /opt/patina
+sed 's#/usr/bin/patina#/opt/patina/usr/bin/patina#' /opt/patina/usr/share/doc/patina/apparmor/patina \
+  | sudo tee /etc/apparmor.d/patina >/dev/null
+sudo apparmor_parser -r /etc/apparmor.d/patina
+```
+
+The profile restricts nothing; it only allows the user namespace.
+`sudo apparmor_parser -R /etc/apparmor.d/patina` and removing the file undo it.
 
 ## Importing a profile
 

@@ -998,6 +998,12 @@ impl Session {
             .flatten()
     }
 
+    /// The newest block while the shell integration marked it and its command has not ended
+    /// (see `Blocks::open_marked`).
+    pub fn open_marked_block(&self) -> Option<BlockId> {
+        blocks::lock(&self.blocks).open_marked()
+    }
+
     /// Whether the shell can take a command now as far as the screen shows: `None` while a
     /// full-screen program has it, else whether a prompt the shell integration marked waits.
     pub fn marked_prompt_waits(&self) -> Option<bool> {
@@ -1259,6 +1265,26 @@ impl Session {
         let group = unsafe { libc::tcgetpgrp(file.as_raw_fd()) };
         let shell = libc::pid_t::try_from(io.child_pid).ok()?;
         (group > 0).then_some(group == shell)
+    }
+
+    /// The foreground process group of the PTY when it is not the session's own process (a
+    /// command the shell runs, such as `sleep` in the shell), with the command lines of its
+    /// members, leader first (as [`foreground_argvs`], for this group). `None` when the shell
+    /// itself is in front, the session has no process or has ended, or nothing can be read.
+    pub fn foreground_group(&self) -> Option<(u32, Vec<Vec<String>>)> {
+        let child = self.io.as_ref()?.child_pid;
+        if self.exit().is_some() {
+            return None;
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{child}/stat")).ok()?;
+        let pgid = foreground_pgid(&stat).filter(|&pgid| pgid > 1 && pgid != child)?;
+        let mut argvs: Vec<Vec<String>> = read_cmdline(pgid).into_iter().collect();
+        argvs.extend(
+            group_members(child, pgid)
+                .into_iter()
+                .filter_map(read_cmdline),
+        );
+        Some((pgid, argvs))
     }
 
     /// The GUI has handled the last bell; the next one may be reported again.
@@ -2641,7 +2667,7 @@ mod tests {
         .unwrap();
 
         session.write(b"seq 1 100; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        assert!(wait_for(&session, "\ndone\n$"));
         assert!(!session.visible_text().contains("\n50\n"));
 
         // Scroll back 50 lines: line 50 (history) must become visible, the end must not.
@@ -2879,7 +2905,7 @@ mod tests {
         assert_eq!(session.selection_text(), None);
         assert!(!session.has_selection());
         session.write(b"seq 1 30; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        assert!(wait_for(&session, "\ndone\n$"));
 
         session.select_all();
         assert!(
@@ -2976,7 +3002,9 @@ mod tests {
         let session =
             Session::new(6, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         session.write(b"seq 1 300; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        // The output's line: the echo of the typed line can come before the shell's first
+        // prompt, so "done" right before a prompt may also be the command itself.
+        assert!(wait_for(&session, "\ndone\n$"));
         assert_eq!(session.term.lock().history_size(), 100);
 
         session.set_options(TermOptions {

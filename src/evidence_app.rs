@@ -1217,6 +1217,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        eprintln!("screen:\n{}", app.focused().session.visible_text());
         false
     }
 

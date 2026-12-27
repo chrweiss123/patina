@@ -43,6 +43,7 @@ changes anything on remote hosts.
 | `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |
 | `ai.toml` | config | the providers of the [AI assistant](ai-assistant.md), without keys | none | internal | no | 2.0.0 |
 | `wiki.toml` | config | the BookStack wiki [documentation](ai-docs.md) is uploaded to, without the token | none | internal | no | 2.0.0 |
+| `confluence.toml` | config | the Confluence site [documentation](ai-docs.md#confluence) is uploaded to, without the token | none | internal | no | 2.0.0 |
 | `ai-levels.toml` | config | the [classification levels and redaction](ai-assistant.md#classification-levels) of the AI assistant | none | internal | no | 2.0.0 |
 | `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.6.0 |
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
@@ -59,6 +60,7 @@ changes anything on remote hosts.
 | `plugins/<plugin>/origin.toml` | data | where a plugin was installed from | `version = 1` | internal | no | 0.12.0 |
 | `plugin-keys.toml` | data | the public keys of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
 | `repos/<id>/state.toml` (+ `index.json`) | data | the cache of a plugin repository | `version = 1` | internal | no | 0.12.0 |
+| `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
 | `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |
 

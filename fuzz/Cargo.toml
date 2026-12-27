@@ -139,6 +139,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "confluence_storage"
+path = "fuzz_targets/confluence_storage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "search_index"
 path = "fuzz_targets/search_index.rs"
 test = false
@@ -454,6 +461,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "library_manifest"
+path = "fuzz_targets/library_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "link_handshake"
 path = "fuzz_targets/link_handshake.rs"
 test = false
@@ -463,6 +477,13 @@ bench = false
 [[bin]]
 name = "link_pairing"
 path = "fuzz_targets/link_pairing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "library_conflict"
+path = "fuzz_targets/library_conflict.rs"
 test = false
 doc = false
 bench = false

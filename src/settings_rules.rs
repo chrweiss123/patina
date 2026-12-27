@@ -857,6 +857,9 @@ fn rule_row<'a>(state: &'a State, index: usize, spec: &'a Spec) -> Element<'a, M
             PillKind::Copper,
         ));
     }
+    if let Some(badge) = crate::library::badge(crate::library::Kind::Rule, &spec.name) {
+        head = head.push(overlay::pill(&badge, PillKind::Neutral));
+    }
     if spec.automatic {
         head = head.push(overlay::pill(
             tr("Runs without asking"),

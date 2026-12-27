@@ -44,7 +44,7 @@ Comfort and organisation
 - [x] Job overview
 - [x] Git info for local folders, GitHub via plugin
 - [x] File browser (local and SFTP)
-- Team library via Git
+- [x] Team library via Git: snippets, runbooks, host lists, rules and shared plugin data; fetch and publish on click, changes reviewed before they apply, conflicts resolved per item
 
 Plugins
 - [x] Plugin API v3: timers, a key-value store, the clock and time zone, answers of up to 64 MiB with gzip, notices, a header element, desktop notifications, host subtitles and badges, a save/open dialog, trusted plugin sources

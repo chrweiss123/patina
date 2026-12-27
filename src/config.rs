@@ -21,7 +21,6 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use iced::futures::channel::mpsc;
@@ -3896,26 +3895,33 @@ pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
     write_atomic(path, |file| file.write_all(serialize(settings).as_bytes()))
 }
 
-/// Makes the temp file names of `write_atomic` unique within the process.
-static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
+thread_local! {
+    /// Makes the temp file names of `write_atomic` unique within the thread (with the thread
+    /// id in the name: within the process). Per thread, so the name of the next write of this
+    /// thread is known (tests put stale files there) whatever other threads write meanwhile.
+    static TEMP_COUNTER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
-/// The temp file for the `n`th atomic write to `path` (see `write_atomic`).
+/// The temp file for the `n`th atomic write of this thread to `path` (see `write_atomic`).
 fn temp_path(dir: &Path, path: &Path, n: u32) -> PathBuf {
     let name = path.file_name().map_or_else(
         || "config".into(),
         |name| name.to_string_lossy().into_owned(),
     );
-    dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()))
+    // SAFETY: `gettid` takes no arguments and cannot fail.
+    let tid = unsafe { libc::gettid() };
+    dir.join(format!(".{name}.{}.{tid}.{n}.tmp", std::process::id()))
 }
 
-/// The temp file the next atomic write to `path` uses (tests put stale files there).
+/// The temp file the next atomic write of this thread to `path` uses (tests put stale files
+/// there).
 #[cfg(test)]
 pub(crate) fn next_temp_path(path: &Path) -> PathBuf {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     temp_path(
         dir.unwrap_or(Path::new(".")),
         path,
-        TEMP_COUNTER.load(Ordering::Relaxed),
+        TEMP_COUNTER.with(std::cell::Cell::get),
     )
 }
 
@@ -3955,7 +3961,8 @@ pub(crate) fn write_atomic_as(
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     let dir = dir.unwrap_or(Path::new("."));
-    let temp = temp_path(dir, path, TEMP_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let n = TEMP_COUNTER.with(|counter| counter.replace(counter.get().wrapping_add(1)));
+    let temp = temp_path(dir, path, n);
     let result: io::Result<()> = (|| {
         // `create_new` never follows a symbolic link. A leftover with the same name
         // (crash plus PID reuse) is removed once; removing a link does not follow it either.
@@ -5793,11 +5800,9 @@ mod tests {
         fs::write(&victim, "precious").unwrap();
         // Leftovers with the names the next saves will use (as after a crash plus PID reuse),
         // one of them a symbolic link that must not be followed.
-        let next = TEMP_COUNTER.load(Ordering::Relaxed);
+        let next = TEMP_COUNTER.with(std::cell::Cell::get);
         for n in next..next + 32 {
-            let stale = temp
-                .0
-                .join(format!(".config.toml.{}.{n}.tmp", std::process::id()));
+            let stale = temp_path(&temp.0, &path, n);
             if n == next {
                 std::os::unix::fs::symlink(&victim, &stale).unwrap();
             } else {

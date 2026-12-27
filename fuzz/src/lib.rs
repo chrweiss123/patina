@@ -27,6 +27,7 @@
 mod patina {
     pub mod ai {
         pub mod client;
+        pub mod confluence;
         pub mod extract;
         pub mod gate;
         pub mod levels;
@@ -53,6 +54,7 @@ mod patina {
     pub mod connection;
     pub mod conntype;
     pub mod copyfmt;
+    pub mod cpu_time;
     pub mod crashlog;
     pub mod divider;
     pub mod editor;
@@ -80,6 +82,7 @@ mod patina {
     pub mod keys;
     pub mod kitty_keys;
     pub mod layouts;
+    pub mod library;
     pub mod linkcard;
     pub mod links;
     pub mod listwindow;
@@ -169,6 +172,7 @@ mod patina {
     pub mod settings_index;
     pub mod settings_keys;
     pub mod settings_layouts;
+    pub mod settings_library;
     pub mod settings_meter;
     pub mod settings_pages;
     pub mod settings_plugins;
@@ -223,6 +227,7 @@ mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
 mod case_files;
+mod confluence_pages;
 mod editor_input;
 mod evidence_files;
 mod export;
@@ -232,6 +237,7 @@ mod input;
 mod ioc_lists;
 mod keyboard;
 mod link;
+mod library_files;
 mod plugin_files;
 mod plugin_forms;
 mod plugin_stores;
@@ -254,6 +260,7 @@ pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;
+pub use confluence_pages::confluence_storage;
 pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
@@ -266,6 +273,7 @@ pub use input::{chord, host_list, instance_request, link_guard, prompt, text_too
 pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
 pub use link::{link_handshake, link_pairing, link_protocol};
+pub use library_files::{library_conflict, library_manifest};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,

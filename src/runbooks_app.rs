@@ -485,7 +485,16 @@ impl App {
             return;
         }
         for (index, entry) in state.entries.iter().enumerate() {
-            let label = text(entry.name.clone())
+            let file = entry
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let shown = match crate::library::badge(crate::library::Kind::Runbook, file) {
+                Some(badge) => format!("{} · {badge}", entry.name),
+                None => entry.name.clone(),
+            };
+            let label = text(shown)
                 .size(dim::font_ui())
                 .wrapping(text::Wrapping::None);
             let row = button(label)

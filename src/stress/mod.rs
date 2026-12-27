@@ -6,7 +6,7 @@
 //!
 //! Each scenario runs several rounds of the same work. The process is measured after the
 //! second round (warm: caches, scrollback and allocator are filled; see [`WARM_ROUNDS`]; the
-//! baseline keeps the highest heap of the warm rounds, see `mem::warm_base`) and
+//! baseline keeps the highest memory in use of the warm rounds, see `mem::warm_base`) and
 //! after the last two (growth must show in both, see `mem::sustained`);
 //! growth beyond the rule in `mem::verdict`, a leaked file, thread or child process, a
 //! panic in any thread, a dead terminal or a scenario over its time budget fails the test.
@@ -23,14 +23,14 @@
 mod blocks;
 mod bookmarks;
 mod broadcast;
-mod draw;
+pub(crate) mod draw;
 mod images;
 mod mem;
 mod meter;
 mod output;
 mod pane_limit;
 mod panes;
-mod payload;
+pub(crate) mod payload;
 mod plugins;
 mod resize;
 mod rules;
@@ -56,7 +56,7 @@ use crate::{config, App, Message, TermEvent};
 use mem::Mem;
 
 /// A scenario: its name, how many rounds, how long it may take, the highest resident memory
-/// it may reach (MiB), the growth of heap and stacks it may show without a leak (MiB, see
+/// it may reach (MiB), the growth of memory in use it may show without a leak (MiB, see
 /// `mem::verdict`; 0 for the plain rule) and its settings.
 pub(crate) struct Spec {
     pub name: &'static str,
@@ -594,8 +594,8 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
     let mut harness = Harness::new(&spec);
     let mut base = None;
     let mut last = Mem::default();
-    // The most heap and stacks any warm round left: the allocator keeps freed arenas for a
-    // while, so a later round may stay below an earlier one and then return to its level.
+    // The most memory in use any warm round left: a later round may stay below an earlier one
+    // and then return to its level.
     let mut warm_peak_kib = 0;
     // The round before the last one, once it came after the baseline (see `mem::sustained`).
     let mut before_last = None;
@@ -618,20 +618,21 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
             }
         }
         // The baseline: after the warm rounds (or the second to last round of a short scenario),
-        // with the highest heap and stacks of those rounds (see `mem::warm_base`).
+        // with the highest memory in use of those rounds (see `mem::warm_base`).
         if base.is_none() {
-            warm_peak_kib = warm_peak_kib.max(last.anon_kib);
+            warm_peak_kib = warm_peak_kib.max(last.live_kib);
         }
         if index + 1 == WARM_ROUNDS.min(spec.rounds.saturating_sub(1)).max(1) {
             base = Some(mem::warm_base(&last, warm_peak_kib));
         }
         eprintln!(
-            "stress {}: round {} done after {:.1} s, {} MiB resident ({} MiB heap and stacks)",
+            "stress {}: round {} done after {:.1} s, {} MiB resident ({} MiB heap and stacks, {} MiB in use)",
             spec.name,
             index + 1,
             harness.started.elapsed().as_secs_f64(),
             last.rss_mib(),
-            last.anon_mib()
+            last.anon_mib(),
+            last.live_mib()
         );
     }
     let base = base.unwrap_or(last);
@@ -652,7 +653,9 @@ pub(crate) fn run_scenario(spec: Spec, round: fn(&mut Harness, usize) -> Result<
             Ok(())
         });
     let secs = harness.started.elapsed().as_secs_f64();
-    harness.note("anon_counted_mib", seen.anon_mib().into());
+    harness.note("live_base_mib", base.live_mib().into());
+    harness.note("live_last_mib", last.live_mib().into());
+    harness.note("live_counted_mib", seen.live_mib().into());
     report(&spec, &harness, &base, &last, secs, &result);
     drop(harness);
     drop(watch);

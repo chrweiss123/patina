@@ -245,6 +245,17 @@ fn answer(mut stream: TcpStream, state: &Shared) {
                 serde_json::json!({"id": 42, "slug": "restart-nginx", "book_slug": "ops"}),
             )],
         ),
+        // A Confluence site's new page (`docs_confluence.rs`); the `base` it names is ignored.
+        ("POST", "/rest/api/content") => (
+            "application/json",
+            vec![json(serde_json::json!({
+                "id": "98765",
+                "_links": {
+                    "webui": "/spaces/OPS/pages/98765/Restart+nginx",
+                    "base": "https://elsewhere.example.org/wiki"
+                }
+            }))],
+        ),
         _ => {
             let _ = stream.write_all(
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

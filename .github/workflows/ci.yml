@@ -1095,6 +1095,12 @@ jobs:
           dnf install -y -q ./out/patina-*.x86_64.rpm
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The AppArmor profile of the pane VPN (packaging/apparmor), kept as a config file.
+          test -f /etc/apparmor.d/patina
+          rpm -qc patina | grep -qx /etc/apparmor.d/patina
+          # The documented copy is %doc: images with tsflags=nodocs (fedora) leave it out.
+          doc=/usr/share/doc/patina/apparmor/patina
+          if [ -f "$doc" ]; then test "$(sha256sum < /etc/apparmor.d/patina)" = "$(sha256sum < "$doc")"; fi
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
@@ -1108,6 +1114,8 @@ jobs:
           test -f /usr/share/doc/patina/README.md
           test -f /usr/share/doc/patina/docs/install.md
           test -f /usr/share/doc/patina/patina.terminfo
+          # The AppArmor profile for the commands of docs/vpn.md.
+          test -f /usr/share/doc/patina/apparmor/patina
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi

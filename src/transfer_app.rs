@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::plugin_app::FromImport;
 use crate::settings_transfer::{Exported, Request, Snapshot};
 use crate::transfer::files::{self, Applied, Loaded};
@@ -269,9 +269,11 @@ impl App {
         if applied.selections.is_some() {
             self.reload_selections();
         }
+        let mut gone_keys = 0;
         if let Some(profiles) = &applied.vpn {
-            self.vpn.profiles.clone_from(profiles);
-            self.vpn_page_refresh();
+            let (gone, forget) = self.vpn_take_profiles(profiles);
+            gone_keys = gone;
+            task = Task::batch([task, forget]);
         }
         let areas = area_names(&applied.areas);
         // Only plugins: nothing was backed up, there is no state to go back to.
@@ -291,6 +293,13 @@ impl App {
             ));
         }
         lines.extend(applied.notices.iter().cloned());
+        if gone_keys > 0 {
+            lines.push(count_text(
+                gone_keys,
+                "The keys of 1 VPN profile that is no longer there are removed from the keyring.",
+                "The keys of {count} VPN profiles that are no longer there are removed from the keyring.",
+            ));
+        }
         for line in &lines {
             self.add_notice(line.clone());
         }
@@ -724,6 +733,39 @@ mod tests {
             vpn: None,
         };
         let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
+    }
+
+    /// An import that removes VPN profiles: the app takes the new list and says that the keys
+    /// of the profiles that are gone leave the keyring (`vpn_app.rs` tests the removal).
+    #[test]
+    fn an_import_that_removes_vpn_profiles_says_their_keys_go() {
+        let mut app = app();
+        let profile = |name: &str| crate::vpn::Profile {
+            name: name.to_owned(),
+            ..crate::vpn::file::tests::sample()
+        };
+        app.vpn.profiles = vec![profile("office"), profile("lab"), profile("home")];
+        app.transfer.page.importing = true;
+        let applied = Applied {
+            settings: None,
+            hosts: None,
+            selections: None,
+            themes: false,
+            plugins: Vec::new(),
+            areas: vec![Area::Vpn],
+            backup: None,
+            config_copy: None,
+            notices: Vec::new(),
+            vpn: Some(vec![profile("office")]),
+        };
+        let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
+        assert_eq!(app.vpn.profiles, [profile("office")]);
+        let lines = app.transfer.page.imported.clone().unwrap_or_default();
+        assert!(
+            lines.iter().any(|line| line
+                == "The keys of 2 VPN profiles that are no longer there are removed from the keyring."),
+            "{lines:?}"
+        );
     }
 
     /// The background work of the review, as the task runs it (the module is not compiled).
