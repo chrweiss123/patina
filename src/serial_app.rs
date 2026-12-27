@@ -121,6 +121,127 @@ pub(crate) mod tests {
         }
     }
 
+    fn pty_pair() -> (std::fs::File, String) {
+        let (master, path) = crate::serial_port::tests::pty_pair();
+        (master, path.display().to_string())
+    }
+
+    fn serial_host(name: &str) -> crate::hosts::Host {
+        crate::hosts::Host {
+            name: name.to_owned(),
+            user: None,
+            source: serial::source_id(),
+            connect: Connect::Serial,
+        }
+    }
+
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_serial_console_connects_echoes_ends_and_reconnects() {
+        use std::io::{Read, Write};
+        let (mut master, slave) = pty_pair();
+        FILES.with(|files| {
+            *files.borrow_mut() = Some((vec![profile("usb0")], Connections::default()))
+        });
+        DEVICE.with(|device| *device.borrow_mut() = Some(slave));
+        let mut app = crate::test_env::app();
+        let before = app.focused().id;
+        let _ = app.open_hosts(String::new(), vec![serial_host("usb0")], None);
+        let id = app.focused().id;
+        assert_ne!(id, before);
+        // The pane connects after the message (as a picked host does).
+        let _ = app.sharing_flush();
+        let pane = app.pane_by_id(id).unwrap();
+        assert!(pane.status.is_running(), "{:?}", app.notices);
+        assert!(
+            pane.session.is_virtual(),
+            "no process: Patina opened the device"
+        );
+        // The device's output shows; typed input reaches the device.
+        master.write_all(b"Router> ").unwrap();
+        wait("output shown", || {
+            app.pane_by_id(id)
+                .unwrap()
+                .session
+                .visible_text()
+                .contains("Router>")
+        });
+        app.pane_by_id(id)
+            .unwrap()
+            .session
+            .write(b"show ver\r".to_vec());
+        let mut got = Vec::new();
+        let mut buffer = [0u8; 64];
+        while !got.ends_with(b"show ver\r") {
+            let count = master.read(&mut buffer).unwrap();
+            got.extend_from_slice(&buffer[..count]);
+        }
+        // Unplugged: the session ends with a line saying so; the pane stays with Reconnect.
+        drop(master);
+        wait("session ended", || {
+            app.pane_by_id(id).unwrap().session.exit().is_some()
+        });
+        let code = app.pane_by_id(id).unwrap().session.exit().unwrap();
+        let _ = app.update(crate::Message::Term(id, crate::TermEvent::Exit(code)));
+        let pane = app.pane_by_id(id).unwrap();
+        assert!(matches!(
+            pane.status,
+            crate::connection::Status::Ended { .. }
+        ));
+        assert!(pane.session.visible_text().contains("disconnected"));
+        // Reconnect opens the device again (a new far end).
+        let (_master, slave) = pty_pair();
+        DEVICE.with(|device| *device.borrow_mut() = Some(slave));
+        let _ = app.connect_pane(id);
+        assert!(
+            app.pane_by_id(id).unwrap().status.is_running(),
+            "{:?}",
+            app.notices
+        );
+        // Serial consoles never go into the host history.
+        assert_eq!(
+            app.pane_by_id(id).unwrap().launch.as_ref().unwrap().connect,
+            Connect::Serial
+        );
+    }
+
+    #[test]
+    fn a_missing_device_or_profile_is_a_notice_and_the_pane_waits() {
+        FILES.with(|files| {
+            *files.borrow_mut() = Some((vec![profile("usb0")], Connections::default()))
+        });
+        DEVICE.with(|device| *device.borrow_mut() = Some("/dev/ttyPatinaNoSuchDevice".to_owned()));
+        let mut app = crate::test_env::app();
+        let _ = app.open_hosts(String::new(), vec![serial_host("usb0")], None);
+        let id = app.focused().id;
+        let _ = app.sharing_flush();
+        assert_eq!(
+            app.pane_by_id(id).unwrap().status,
+            crate::connection::Status::Disconnected
+        );
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("is the adapter plugged in")),
+            "{:?}",
+            app.notices
+        );
+        let _ = app.open_hosts(String::new(), vec![serial_host("nope")], None);
+        let _ = app.sharing_flush();
+        assert!(
+            app.notices.iter().any(|notice| notice.contains("“nope”")),
+            "{:?}",
+            app.notices
+        );
+    }
+
     #[test]
     fn a_host_names_its_profile_or_is_one() {
         let profiles = [profile("usb0"), profile("sw01")];

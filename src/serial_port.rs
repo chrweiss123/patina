@@ -379,38 +379,31 @@ fn retry(err: &io::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
 
-    /// A pseudo terminal pair standing in for a serial device: the master is "the device's far
-    /// end", the slave's path is what Patina opens.
-    fn pty_pair() -> (File, std::path::PathBuf) {
-        let mut master = 0;
-        let mut slave = 0;
-        // SAFETY: the out pointers are valid; name, termios and size may be null.
-        let result = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        assert_eq!(result, 0, "openpty");
-        // SAFETY: both fds were just opened and are owned by nobody else.
-        let (master, slave) = unsafe {
-            (
-                File::from(OwnedFd::from_raw_fd(master)),
-                File::from(OwnedFd::from_raw_fd(slave)),
-            )
-        };
-        let path = std::fs::read_link(format!("/proc/self/fd/{}", slave.as_raw_fd())).unwrap();
-        // The slave stays open only as long as Patina's own handle (opened by path below).
-        drop(slave);
-        (master, path)
+    /// A pseudo terminal standing in for a serial device: the master is "the device's far
+    /// end", the slave's path is what Patina opens. The master is close-on-exec from the start
+    /// (`posix_openpt`), so no program another test starts can keep it open (its end is the
+    /// "unplugging"); the slave is only ever opened by the code under test.
+    pub(crate) fn pty_pair() -> (File, std::path::PathBuf) {
+        // SAFETY: plain calls; the fd is checked and then owned by the `File`.
+        let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+        assert!(master >= 0, "posix_openpt");
+        // SAFETY: `master` was just opened and is owned by nobody else.
+        let file = File::from(unsafe { OwnedFd::from_raw_fd(master) });
+        let mut name = [0 as libc::c_char; 128];
+        // SAFETY: valid fd; `name` holds `name.len()` bytes.
+        unsafe {
+            assert_eq!(libc::grantpt(master), 0);
+            assert_eq!(libc::unlockpt(master), 0);
+            assert_eq!(libc::ptsname_r(master, name.as_mut_ptr(), name.len()), 0);
+        }
+        // SAFETY: `ptsname_r` wrote a NUL-terminated name.
+        let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
+        (file, std::path::PathBuf::from(name.to_str().unwrap()))
     }
 
     fn read_until(file: &mut impl Read, wanted: &[u8]) -> Vec<u8> {

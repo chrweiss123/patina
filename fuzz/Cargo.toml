@@ -361,3 +361,10 @@ path = "fuzz_targets/sftp_replies.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "serial_profile"
+path = "fuzz_targets/serial_profile.rs"
+test = false
+doc = false
+bench = false

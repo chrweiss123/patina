@@ -187,6 +187,7 @@ mod plugin_files;
 mod readings;
 mod rule_files;
 mod runbooks;
+mod serial_files;
 mod sessions;
 mod sftp_replies;
 mod stream;
@@ -215,6 +216,7 @@ pub use plugin_files::{
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use runbooks::runbook_parser;
+pub use serial_files::serial_profile;
 pub use sessions::session_protocol;
 pub use sftp_replies::sftp_replies;
 pub use stream::terminal;

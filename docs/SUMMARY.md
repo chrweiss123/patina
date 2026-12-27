@@ -27,6 +27,8 @@
 - [SSH tunnels](tunnels.md)
 - [Shared ssh connections](ssh-sharing.md)
 - [tmux](tmux.md)
+- [Connection types: mosh, telnet](connection-types.md)
+- [Serial consoles](serial-console.md)
 
 # Broadcast
 

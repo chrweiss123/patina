@@ -152,6 +152,11 @@ fn tunnels_toml() {
 }
 
 #[test]
+fn serial_profile() {
+    run("serial_profile", patina_fuzz::serial_profile);
+}
+
+#[test]
 fn workspace_file() {
     run("workspace_file", patina_fuzz::workspace_file);
 }

@@ -78,3 +78,75 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod app_tests {
+    use super::*;
+    use crate::connection::Status;
+    use crate::hosts::{Host, SourceId};
+
+    fn host(name: &str, connect: Connect) -> Host {
+        Host {
+            name: name.to_owned(),
+            user: Some("admin".to_owned()),
+            source: SourceId::List("lab".to_owned()),
+            connect,
+        }
+    }
+
+    fn app() -> crate::App {
+        let mut app = crate::test_env::app();
+        // Host panes run a harmless script instead of the program (after the validation).
+        app.launch_program = Some(crate::session::Shell::new(
+            crate::test_env::sh(),
+            vec!["-c".to_owned(), "read line".to_owned()],
+        ));
+        app
+    }
+
+    #[test]
+    fn telnet_waits_for_connect_and_says_it_is_unencrypted() {
+        let mut app = app();
+        let _ = app.open_hosts(
+            String::new(),
+            vec![host("sw01", Connect::Telnet(2001))],
+            None,
+        );
+        let id = app.focused().id;
+        let _ = app.sharing_flush();
+        let pane = app.pane_by_id(id).unwrap();
+        // Nothing runs before the user confirms with Connect.
+        assert_eq!(pane.status, Status::Disconnected);
+        assert!(!pane.session.has_process());
+        let launch = pane.launch.as_ref().unwrap();
+        assert!(launch.bar_title().contains("Telnet, unencrypted"));
+        assert!(app.mux.started.borrow().is_empty(), "no telnet started yet");
+        let _ = app.connect_pane(id);
+        if available(Connect::Telnet(2001)) {
+            assert!(app.pane_by_id(id).unwrap().status.is_running());
+            assert_eq!(
+                app.mux.started.borrow().last().unwrap(),
+                &["-l", "admin", "--", "sw01", "2001"]
+            );
+        } else {
+            assert!(app.notices.iter().any(|notice| notice.contains("telnet")));
+        }
+    }
+
+    #[test]
+    fn mosh_starts_with_its_argument_vector_or_says_it_is_missing() {
+        let mut app = app();
+        let before = app.focused().id;
+        let _ = app.open_hosts(String::new(), vec![host("web01", Connect::Mosh)], None);
+        if available(Connect::Mosh) {
+            assert_ne!(app.focused().id, before);
+            assert_eq!(
+                app.mux.started.borrow().last().unwrap(),
+                &["--", "admin@web01"]
+            );
+        } else {
+            assert_eq!(app.focused().id, before, "no pane without mosh");
+            assert!(app.notices.iter().any(|notice| notice.contains("mosh")));
+        }
+    }
+}
