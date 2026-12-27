@@ -1075,7 +1075,8 @@ mod tests {
         s(&deep);
         let marks = "*".repeat(100) + "x" + &"_".repeat(99) + &"[".repeat(300);
         s(&marks);
-        let start = std::time::Instant::now();
+        // CPU time of this thread: a busy machine does not slow the conversion itself.
+        let start = crate::cpu_time::CpuInstant::now();
         let long = "*a [b ".repeat(20_000) + &"`".repeat(50);
         s(&long);
         let nested = "- ".repeat(5_000) + "x";
