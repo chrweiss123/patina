@@ -44,6 +44,7 @@ kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; f
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
+csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
 
 [editor]                   # the input editor, see Input editor
 enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane

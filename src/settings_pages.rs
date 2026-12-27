@@ -2155,6 +2155,14 @@ pub fn terminal<'a>(
                             ),
                             switch(settings.terminal.git_info, Change::GitInfo),
                         ),
+                        setting(
+                            tr("Guard CSV copies against formulas").to_owned(),
+                            Some(
+                                tr("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.csv_formula_guard, Change::CsvFormulaGuard),
+                        ),
                     ],
                 ),
                 section(Some(tr("Notifications")), vec![notify_delay_row(settings)]),
@@ -2180,6 +2188,7 @@ pub(crate) fn terminal_changed(settings: &Settings) -> usize {
     usize::from(!settings.shell.integration)
         + usize::from(!settings.terminal.highlight_user_host)
         + usize::from(!settings.terminal.git_info)
+        + usize::from(!settings.terminal.csv_formula_guard)
         + usize::from(
             settings.notifications.finished_after_secs
                 != crate::config::DEFAULT_FINISHED_AFTER_SECS,

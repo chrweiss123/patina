@@ -209,6 +209,7 @@ pub enum Change {
     LogHighlight(bool),
     /// Git info in the header row of local panes.
     GitInfo(bool),
+    CsvFormulaGuard(bool),
     ShellIntegration(bool),
     /// New panes start with the input editor.
     EditorEnabled(bool),
@@ -317,6 +318,7 @@ impl Change {
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::LogHighlight(value) => settings.terminal.log_highlight = value,
             Change::GitInfo(value) => settings.terminal.git_info = value,
+            Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
             Change::EditorSuggestions(value) => settings.editor.suggestions = value,
@@ -1664,6 +1666,10 @@ mod tests {
             (
                 Change::GitInfo(false),
                 Box::new(|s| s.terminal.git_info = false),
+            ),
+            (
+                Change::CsvFormulaGuard(false),
+                Box::new(|s| s.terminal.csv_formula_guard = false),
             ),
             (
                 Change::ShellIntegration(false),

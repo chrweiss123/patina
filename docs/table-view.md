@@ -39,6 +39,12 @@ There is no shortcut.
   sorted, with the header. CSV quotes a field with a comma, quote, line break or
   blanks at either end and doubles its quotes; Markdown puts each cell on one
   line and escapes `|` and Markdown's other special characters.
+- **Formula guard** (on by default): in the CSV copy a cell that starts with
+  `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a
+  spreadsheet shows it as text and never runs it as a formula. Plain numbers
+  such as `-5` stay as they are. Switch it off in Settings → Terminal →
+  Advanced → "Guard CSV copies against formulas" (`csv_formula_guard`). The
+  Markdown copy is not changed.
 - Tab moves between the field, the headers and the buttons; Escape closes the
   view, also from the field.
 
@@ -61,5 +67,6 @@ columns and depth (checked before the JSON parser runs) and are fuzzed
 (`table_parser`). Control and invisible characters (bidi marks, zero-width
 characters) are removed from every cell; line breaks and tabs stay only in the
 CSV copy. Nothing is written to disk or sent anywhere; the data stays in memory
-while the view is open. The CSV copy is not changed for spreadsheets: a cell
-that starts with `=`, `+`, `-` or `@` stays as it is.
+while the view is open. A program's output can hold spreadsheet formulas (CSV
+injection, for example `=HYPERLINK(...)` or `=cmd|...`): the formula guard
+defuses them in the CSV copy unless it is switched off.
