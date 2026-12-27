@@ -56,6 +56,7 @@ nothing is fetched from the network.
 - Dropped files never press Enter; uploads create files with O_EXCL (mode 0600), a cancelled upload removes only a file it created, and tsh/tmux panes and panes running their own ssh refuse drops.
 - Inserted passwords go straight to the pane's terminal: never to other broadcast panes, histories, the evidence log, case files, the clipboard, the session or logs. Entries with control characters are refused, and remote prompts get only passwords of the pane's own connection host.
 - mosh, telnet and serial connections are never written to the host history, which older versions would discard as corrupt.
+- The D-Bus library `zbus` is updated to 6.9.0 (RUSTSEC-2026-0724): one message with an unknown header field could cut Patina off from the keyring connection until restart.
 
 ## [2.0.0-alpha.2] - 2026-12-27
 
