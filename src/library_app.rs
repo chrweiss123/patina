@@ -145,13 +145,25 @@ impl State {
         self.libraries.iter_mut().find(|library| library.id == id)
     }
 
-    /// (kind, name here) of every item any library holds.
+    /// [`tracked_key`] of every item any library holds.
     fn tracked(&self) -> BTreeSet<(Kind, String)> {
         self.libraries
             .iter()
             .flat_map(|library| library.items.iter())
-            .filter_map(|(path, item)| Some((layout::kind_of(path)?, item.local.clone())))
+            .filter_map(|(path, item)| {
+                let kind = layout::kind_of(path)?;
+                Some(tracked_key(kind, layout::plugin_of(path), &item.local))
+            })
             .collect()
+    }
+}
+
+/// (kind, name here) of an item; for plugin data the name is `plugin/key` (the same key of
+/// two plugins is two items).
+fn tracked_key(kind: Kind, plugin: Option<&str>, name: &str) -> (Kind, String) {
+    match (kind, plugin) {
+        (Kind::PluginData, Some(plugin)) => (kind, format!("{plugin}/{name}")),
+        _ => (kind, name.to_owned()),
     }
 }
 
@@ -538,7 +550,7 @@ impl App {
             };
             // Held by another library: it comes in under a free name. Plugin data cannot get
             // one (the key is what the plugin reads), so its value here is always compared.
-            if kind != Kind::PluginData && tracked.contains(&(kind, name.clone())) {
+            if kind != Kind::PluginData && tracked.contains(&tracked_key(kind, None, &name)) {
                 continue;
             }
             // A list only on this device is not compared: the library's comes in beside it.
@@ -1272,7 +1284,11 @@ impl App {
 
     /// Adds an own item to library `id`: it goes out with the next publish.
     fn library_share(&mut self, id: &str, kind: Kind, name: &str, plugin: Option<&str>) {
-        if self.library.tracked().contains(&(kind, name.to_owned())) {
+        if self
+            .library
+            .tracked()
+            .contains(&tracked_key(kind, plugin, name))
+        {
             return;
         }
         let local = self.library_local();
@@ -1355,7 +1371,7 @@ impl App {
         let local = self.library_local();
         let mut out = Vec::new();
         let mut push = |kind: Kind, name: String, plugin: Option<String>| {
-            if !tracked.contains(&(kind, name.clone())) {
+            if !tracked.contains(&tracked_key(kind, plugin.as_deref(), &name)) {
                 out.push(page::Candidate { kind, name, plugin });
             }
         };

@@ -731,3 +731,35 @@ fn a_library_the_policy_refuses_at_start_does_not_hold_back_the_others() {
     let review = b.library.review.as_ref().expect("bb was fetched");
     assert_eq!(review.id, "bb");
 }
+
+#[test]
+fn the_same_key_of_another_plugin_can_be_shared_as_well() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let mut a = app(&dir, "a");
+    let id_a = add_library(&mut a, &remote);
+    store_set(&a, "alarm-list", "shared/filters", "x");
+    store_set(&a, "other", "shared/filters", "y");
+    let share = |a: &mut App, plugin: &str| {
+        let _ = a.library_request(Request::Share(
+            id_a.clone(),
+            Kind::PluginData,
+            "shared/filters".into(),
+            Some(plugin.into()),
+        ));
+    };
+    share(&mut a, "alarm-list");
+    a.library_page_refresh();
+    let candidates = &a.settings_dialog.as_ref().unwrap().library.candidates;
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c.plugin.as_deref() == Some("other")),
+        "{candidates:?}"
+    );
+    share(&mut a, "other");
+    assert_eq!(a.library.libraries[0].items.len(), 2);
+}
