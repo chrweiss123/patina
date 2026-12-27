@@ -442,9 +442,9 @@ impl Action {
             Action::PauseAutomatic => ctrl_shift('z'),
             // "C as in case", beside Ctrl+Shift+Alt+L of the evidence log.
             Action::OpenCase => Chord::new(true, true, true, ChordKey::Char('c')),
-            // "R as in runbook". GNOME's screencast also uses it; there the key never reaches
-            // Patina and the palette entry (or a shortcut of the user's own) remains.
-            Action::ToggleRunbooks => Chord::new(true, true, true, ChordKey::Char('r')),
+            // "B as in book", like Ctrl+Shift+Alt+L (GNOME keeps Shift+Ctrl+Alt+R for its
+            // screen recording; Ctrl+Shift+B is the broadcast).
+            Action::ToggleRunbooks => Chord::new(true, true, true, ChordKey::Char('b')),
             // "J as in jobs", like Ctrl+Shift+Alt+T and +L (Ctrl+Shift+J is the input editor).
             Action::JobOverview => Chord::new(true, true, true, ChordKey::Char('j')),
             // "P as in presentation", like Ctrl+Shift+Alt+L (Ctrl+Shift+P is the palette).
@@ -940,7 +940,7 @@ const ADDED_DEFAULTS: [Action; 20] = [
     Action::ToggleEvidenceLog,
     // 2.0.0: Ctrl+Shift+Alt+C opens the case file.
     Action::OpenCase,
-    // 2.0.0: Ctrl+Shift+Alt+R shows or hides the runbooks.
+    // 2.0.0: Ctrl+Shift+Alt+B shows or hides the runbooks.
     Action::ToggleRunbooks,
     // 2.0.0: Ctrl+Shift+Alt+J opens the job overview.
     Action::JobOverview,
@@ -1540,14 +1540,14 @@ mod tests {
             );
             // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0), Ctrl+Shift+Alt+L starts
             // or stops the evidence log (0.13.0); 2.0.0: Ctrl+Shift+Alt+C opens the case file,
-            // Ctrl+Shift+Alt+R shows the runbooks, Ctrl+Shift+Alt+J opens the job overview,
+            // Ctrl+Shift+Alt+B shows the runbooks, Ctrl+Shift+Alt+J opens the job overview,
             // Ctrl+Shift+Alt+W switches the workspace, Ctrl+Shift+Alt+H shows the host cockpit,
             // Ctrl+Shift+Alt+F shows the file browser.
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
                 "c" => Some(Action::OpenCase),
-                "r" => Some(Action::ToggleRunbooks),
+                "b" => Some(Action::ToggleRunbooks),
                 "j" => Some(Action::JobOverview),
                 "w" => Some(Action::SwitchWorkspace),
                 "h" => Some(Action::ToggleHostCockpit),

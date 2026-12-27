@@ -663,10 +663,10 @@ mod tests {
         }
     }
 
-    /// Ctrl+Shift+Alt+R.
+    /// Ctrl+Shift+Alt+B.
     fn shortcut(app: &mut App) {
         let _ = app.update(press(
-            Key::Character("R".into()),
+            Key::Character("B".into()),
             Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
             None,
         ));
