@@ -220,7 +220,7 @@ pub enum Command {
     AiLog,
     /// The semantic search's panel, or the question whether to delete its index (see
     /// `semsearch_app.rs`).
-    Search(crate::semsearch_app::Cmd),
+    Search(crate::semsearch::Cmd),
 }
 
 /// One line of the palette.
@@ -617,7 +617,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         "Semantic search…",
         None,
         None,
-        Command::Search(crate::semsearch_app::Cmd::Open),
+        Command::Search(crate::semsearch::Cmd::Open),
     ));
     entries.push(bilingual_entry(
         "search:delete".to_owned(),
@@ -625,7 +625,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         "Delete search index…",
         None,
         None,
-        Command::Search(crate::semsearch_app::Cmd::DeleteIndex),
+        Command::Search(crate::semsearch::Cmd::DeleteIndex),
     ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);

@@ -28,16 +28,14 @@ use iced::{Element, Length, Task};
 use crate::ai::chat_app::{Event, Route};
 use crate::ai::client::Answer;
 use crate::ai::gate;
-use crate::ai::provider::{is_loopback, Kind as ProviderKind, Provider};
+use crate::ai::provider::Provider;
 use crate::case_card::{self, Mode};
 use crate::comfort_app::Viewed;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::search_index::{self, Entry, Index, Kind};
-use crate::semsearch::{self, Folders, Hit, Piece, Plan, Target};
-use crate::settings_ai::PageData;
-use crate::settings_pages::{button_of, confirm_row, muted, section, setting, switch};
-use crate::settings_ui::{Change, Message as UiMessage};
+use crate::semsearch::{self, Cmd, Folders, Hit, Piece, Plan, Target};
+use crate::settings_search::may_embed;
 use crate::sidebar::{self, Content};
 use crate::theme::{self, dim, ButtonKind};
 use crate::{case_app, overlay, recorder, App, Message, Win};
@@ -54,8 +52,6 @@ pub const MAX_QUERY_CHARS: usize = 500;
 const SNIPPET_LINES: usize = 3;
 /// Characters of a result's line shown.
 const SNIPPET_CHARS: usize = 120;
-/// Model buttons on the settings page.
-const MAX_MODEL_BUTTONS: usize = 12;
 
 /// A result of work on a thread, taken once (the messages must compare; this one by identity).
 pub struct Reply<T>(Arc<Mutex<Option<T>>>);
@@ -88,15 +84,6 @@ impl<T> std::fmt::Debug for Reply<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.pad("Reply")
     }
-}
-
-/// The palette's entries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cmd {
-    /// "Semantic search…": the panel.
-    Open,
-    /// "Delete search index…": the panel with the question.
-    DeleteIndex,
 }
 
 /// The evidence log for the viewer: its name, text and the line to start at.
@@ -140,35 +127,6 @@ pub enum Msg {
         hits: Reply<Vec<Hit>>,
     },
     Viewed(Reply<View>),
-}
-
-/// The settings page's section: its messages.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SettingsMsg {
-    AskDelete(bool),
-    ConfirmDelete,
-}
-
-/// The settings page's section: the delete question is open.
-#[derive(Debug, Default)]
-pub struct SettingsState {
-    pub confirm_delete: bool,
-}
-
-impl SettingsState {
-    /// `true`: the application deletes the index.
-    pub fn update(&mut self, msg: SettingsMsg) -> bool {
-        match msg {
-            SettingsMsg::AskDelete(on) => {
-                self.confirm_delete = on;
-                false
-            }
-            SettingsMsg::ConfirmDelete => {
-                self.confirm_delete = false;
-                true
-            }
-        }
-    }
 }
 
 /// An update of the index under way.
@@ -224,13 +182,6 @@ pub struct Panel {
 
 fn panel_message(message: Msg) -> Message {
     Message::Sidebar(sidebar::Msg::Search(message))
-}
-
-/// May make embeddings: approved, Ollama, on this computer.
-pub fn may_embed(provider: &Provider) -> bool {
-    provider.is_approved()
-        && provider.kind == ProviderKind::Ollama
-        && crate::ai::provider::check_url(&provider.url).is_ok_and(|end| is_loopback(&end.host))
 }
 
 /// How a result names its source.
@@ -1024,112 +975,6 @@ fn result_row(index: usize, hit: &Hit) -> Element<'_, Message> {
         .padding([dim::space_xs(), dim::space_m()])
         .style(overlay::row_style(false, dim::radius_button()))
         .into()
-}
-
-/// The "Semantic search" section of the AI assistant's settings page.
-pub fn settings_view<'a>(
-    state: &'a SettingsState,
-    data: &'a PageData,
-    settings: &'a crate::config::Settings,
-) -> Element<'a, UiMessage> {
-    let search = &settings.search;
-    let mut rows = vec![setting(
-        tr("Semantic search").to_owned(),
-        Some(
-            tr("Search the input history, evidence logs and case files with questions in plain words. Embeddings only come from an Ollama server on this computer; the index holds vectors and pointers, no text.")
-                .to_owned(),
-        ),
-        switch(search.enabled, Change::SearchEnabled),
-    )];
-    let eligible: Vec<&Provider> = data
-        .config
-        .providers
-        .iter()
-        .filter(|provider| may_embed(provider))
-        .collect();
-    if eligible.is_empty() {
-        rows.push(muted(
-            tr("No approved Ollama server on this computer: add one in Settings → AI assistant.")
-                .to_owned(),
-        ));
-    }
-    let chosen = eligible
-        .iter()
-        .find(|provider| provider.id == search.provider)
-        .or(eligible.first())
-        .map(|provider| provider.id.clone());
-    if eligible.len() > 1 {
-        let buttons = eligible.iter().map(|provider| {
-            let kind = if chosen.as_deref() == Some(provider.id.as_str()) {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            };
-            button_of(
-                &provider.name,
-                kind,
-                Some(UiMessage::Set(Change::SearchProvider(provider.id.clone()))),
-            )
-        });
-        rows.push(setting(
-            tr("Embeddings from").to_owned(),
-            None,
-            row(buttons).spacing(dim::space_xs()).into(),
-        ));
-    }
-    // The current model, the default, and the embedding models the provider listed.
-    let mut models = vec![search.model.clone()];
-    models.push(crate::config::DEFAULT_SEARCH_MODEL.to_owned());
-    if let Some(Ok(listed)) = chosen.as_ref().and_then(|id| data.models.get(id)) {
-        models.extend(listed.iter().filter(|name| name.contains("embed")).cloned());
-    }
-    let mut seen = HashSet::new();
-    models.retain(|model| seen.insert(model.clone()));
-    models.truncate(MAX_MODEL_BUTTONS);
-    let buttons = models.into_iter().map(|model| {
-        let kind = if model == search.model {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Secondary
-        };
-        button_of(
-            &model.clone(),
-            kind,
-            Some(UiMessage::Set(Change::SearchModel(model))),
-        )
-    });
-    rows.push(setting(
-        tr("Embedding model").to_owned(),
-        Some(
-            tr("Embedding models the provider listed (List models above). Another model builds the index again.")
-                .to_owned(),
-        ),
-        iced::widget::Row::with_children(buttons)
-            .spacing(dim::space_xs())
-            .wrap()
-            .into(),
-    ));
-    rows.push(if state.confirm_delete {
-        confirm_row(
-            tr("Delete the search index?"),
-            UiMessage::Search(SettingsMsg::AskDelete(false)),
-            tr("Delete"),
-            UiMessage::Search(SettingsMsg::ConfirmDelete),
-        )
-    } else {
-        setting(
-            tr("Search index").to_owned(),
-            Some(
-                tr("Kept in the state folder (mode 600). The sources are not changed.").to_owned(),
-            ),
-            button_of(
-                tr("Delete search index…"),
-                ButtonKind::Secondary,
-                Some(UiMessage::Search(SettingsMsg::AskDelete(true))),
-            ),
-        )
-    });
-    section(Some(tr("Semantic search")), rows)
 }
 
 #[cfg(test)]

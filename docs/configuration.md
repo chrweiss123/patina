@@ -52,6 +52,11 @@ history = "file"           # "file", "memory" (this session only), "off"
 history_max = 1000         # commands kept per host, 10 to 10000
 suggestions = true         # grey suggestion from history and snippets
 
+[search]                   # the semantic search, see semantic-search.md
+enabled = false            # true: index history, evidence logs and case files, search them in plain words
+provider = ""              # id of the AI provider for the embeddings (a local Ollama); empty = the first that may
+model = "nomic-embed-text" # the embedding model
+
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 

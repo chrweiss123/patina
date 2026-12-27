@@ -534,6 +534,10 @@ pub const ENTRIES: &[Entry] = &[
     row(Ai, None, "URL").within("In each provider"),
     row(Ai, None, "Model").within("In each provider"),
     row(Ai, None, "API key (optional)").within("In each provider"),
+    part(Ai, "Semantic search").keywords(&["embedding", "index", "suche", "semantisch"]),
+    row(Ai, Some("Semantic search"), "Use the semantic search"),
+    row(Ai, Some("Semantic search"), "Embedding model"),
+    row(Ai, Some("Semantic search"), "Search index"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),

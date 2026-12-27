@@ -481,7 +481,7 @@ pub enum Message {
     /// A message of the "AI assistant" page.
     Ai(crate::settings_ai::Msg),
     /// A message of the "Semantic search" section of the "AI assistant" page.
-    Search(crate::semsearch_app::SettingsMsg),
+    Search(crate::settings_search::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
     Selections(settings_selections::Msg),
     /// A message of the "Input editor" section of the "Terminal" page (its history).
@@ -577,7 +577,7 @@ pub struct State {
     /// State of the "AI assistant" page (the form; the application fills in what it shows).
     pub ai: crate::settings_ai::State,
     /// State of the "Semantic search" section of the "AI assistant" page.
-    pub semsearch: crate::semsearch_app::SettingsState,
+    pub semsearch: crate::settings_search::State,
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
     /// application fills in its list).
     pub selections: settings_selections::State,
@@ -628,7 +628,7 @@ impl State {
             rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
             ai: crate::settings_ai::State::default(),
-            semsearch: crate::semsearch_app::SettingsState::default(),
+            semsearch: crate::settings_search::State::default(),
             selections: settings_selections::State::default(),
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
@@ -1334,7 +1334,7 @@ impl State {
             Category::Plugins => settings_plugins::view(&self.plugins, settings),
             Category::Ai => column![
                 crate::settings_ai::view(&self.ai),
-                crate::semsearch_app::settings_view(&self.semsearch, &self.ai.data, settings),
+                crate::settings_search::view(&self.semsearch, &self.ai.data, settings),
             ]
             .spacing(dim::space_xxl())
             .width(Length::Fill)

@@ -52,6 +52,7 @@ for writing plugins.
 - [Snippets](snippets.md)
 - [Profiles](profiles.md)
 - [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
+- [Semantic search](semantic-search.md): questions in plain words over the input history, evidence logs and case files, with embeddings from Ollama on this computer, off by default
 
 ## Logs
 

@@ -640,6 +640,7 @@ pub(crate) mod tests {
             include_str!("ai/log.rs"),
             include_str!("ai/provider.rs"),
             include_str!("semsearch_app.rs"),
+            include_str!("settings_search.rs"),
         ] {
             assert_translated(source);
         }

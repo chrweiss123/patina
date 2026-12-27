@@ -31,6 +31,15 @@ pub const OUTPUT_LINES: usize = 40;
 /// The most bytes of changed files one run reads.
 pub const MAX_SCAN_BYTES: u64 = 256 << 20;
 
+/// The palette's entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    /// "Semantic search…": the panel.
+    Open,
+    /// "Delete search index…": the panel with the question.
+    DeleteIndex,
+}
+
 /// A piece of a source with its pointer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {

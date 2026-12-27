@@ -47,6 +47,7 @@
 - [Runbooks](runbooks.md)
 - [File browser](file-browser.md)
 - [AI assistant](ai-assistant.md)
+- [Semantic search](semantic-search.md)
 - [Profiles](profiles.md)
 
 # Logs

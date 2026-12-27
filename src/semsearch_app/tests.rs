@@ -37,7 +37,7 @@ fn provider(url: &str) -> Provider {
     Provider {
         id: "p1".into(),
         name: "Ollama here".into(),
-        kind: ProviderKind::Ollama,
+        kind: crate::ai::provider::Kind::Ollama,
         url: url.into(),
         model: "llama3:8b".into(),
         approved: Some(url.into()),
@@ -270,7 +270,8 @@ fn nothing_is_sent_while_the_search_is_off_or_without_a_local_ollama() {
 
 #[test]
 fn the_settings_section_switches_chooses_and_deletes_after_asking() {
-    use crate::settings_ui::{Category, Message as UiMessage, Outcome};
+    use crate::settings_search::{Msg as SettingsMsg, State as SettingsState};
+    use crate::settings_ui::{Category, Change, Message as UiMessage, Outcome};
     let mut state = SettingsState::default();
     assert!(!state.update(SettingsMsg::AskDelete(true)));
     assert!(state.confirm_delete);

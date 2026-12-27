@@ -152,6 +152,11 @@ fn ai_reply() {
 }
 
 #[test]
+fn search_index() {
+    run("search_index", patina_fuzz::search_index);
+}
+
+#[test]
 fn tunnels_toml() {
     run("tunnels_toml", patina_fuzz::tunnels_toml);
 }

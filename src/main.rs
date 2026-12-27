@@ -166,6 +166,7 @@ mod settings_plugins;
 mod settings_policy;
 mod settings_profiles;
 mod settings_rules;
+mod settings_search;
 mod settings_selections;
 mod settings_snippets;
 mod settings_transfer;

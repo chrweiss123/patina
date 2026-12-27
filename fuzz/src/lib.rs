@@ -120,7 +120,9 @@ mod patina {
     pub mod runbook;
     pub mod schemes;
     pub mod search;
+    pub mod search_index;
     pub mod selection_text;
+    pub mod semsearch;
     pub mod session;
     pub mod session_state;
     pub mod settings_ai;
@@ -136,6 +138,7 @@ mod patina {
     pub mod settings_policy;
     pub mod settings_profiles;
     pub mod settings_rules;
+    pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_transfer;
@@ -193,6 +196,7 @@ mod plugin_files;
 mod readings;
 mod rule_files;
 mod runbooks;
+mod search_indexes;
 mod sessions;
 mod sftp_replies;
 mod stream;
@@ -222,6 +226,7 @@ pub use plugin_files::{
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use runbooks::runbook_parser;
+pub use search_indexes::search_index;
 pub use sessions::session_protocol;
 pub use sftp_replies::sftp_replies;
 pub use stream::terminal;

@@ -61,6 +61,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Search the input history, evidence logs and case files with questions in plain words. Embeddings only come from an Ollama server on this computer; the index holds vectors and pointers, no text.",
         "Eingabeverlauf, Nachweis-Protokolle und Fallakten mit Fragen in eigenen Worten durchsuchen. Embeddings kommen nur von einem Ollama-Server auf diesem Computer; der Index enthält Vektoren und Verweise, keinen Text.",
     ),
+    ("Use the semantic search", "Semantische Suche verwenden"),
     ("Embeddings from", "Embeddings von"),
     ("Embedding model", "Embedding-Modell"),
     (
