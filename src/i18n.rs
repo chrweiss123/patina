@@ -54,6 +54,7 @@ mod de_meter;
 mod de_notice;
 mod de_palette;
 mod de_panes;
+mod de_password;
 mod de_picker;
 mod de_plugin_net;
 mod de_plugin_repos;
@@ -86,7 +87,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 75] = [
+const TABLES: [&[(&str, &str)]; 76] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -162,6 +163,7 @@ const TABLES: [&[(&str, &str)]; 75] = [
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
     de_dnd::ENTRIES,
+    de_password::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -661,6 +663,7 @@ pub(crate) mod tests {
             include_str!("settings_search.rs"),
             include_str!("dnd.rs"),
             include_str!("dnd_app.rs"),
+            include_str!("password_app.rs"),
         ] {
             assert_translated(source);
         }
