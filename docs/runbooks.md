@@ -71,8 +71,9 @@ breaks or control characters, at most 256 characters) and quoted for the shell a
 a step when:
 
 - a value holds a backslash or a single quote, or starts with a dash,
-- a variable stands inside quotes, after a backslash or `$`, or where bash evaluates
-  arithmetic,
+- a variable stands inside quotes, after a backslash or `$`, where bash evaluates
+  arithmetic, or in the value of a variable the shell runs as code later (`PS1`,
+  `PROMPT_COMMAND` and the like),
 - a line with a variable does not close its quotes (quotes over several lines work only in
   steps without variables),
 - a variable stands in the text of a here-document (`<<EOF`): the shell expands `$(…)` there,

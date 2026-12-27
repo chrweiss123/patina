@@ -126,8 +126,9 @@ struct Lexer {
     /// `at_command` and `command` outside each open parenthesis.
     outer: Vec<(bool, String)>,
     /// The depths of `outer` whose parenthesis opened an array assignment (`a=(`, `a+=(`):
-    /// bash evaluates a word's leading `[ ]` there as an arithmetic subscript.
-    arrays: Vec<usize>,
+    /// bash evaluates a word's leading `[ ]` there as an arithmetic subscript. `true`: the
+    /// array is one of [`CODE_VARIABLES`].
+    arrays: Vec<(usize, bool)>,
     /// The command word of the current simple command.
     command: String,
     /// The next word is the target of a redirection.
@@ -149,6 +150,25 @@ fn takes_name(command: &str, word: &str) -> bool {
             && word
                 .strip_prefix('-')
                 .is_some_and(|flags| flags.chars().all(|c| c.is_ascii_alphabetic())))
+}
+
+/// Variables whose value the shell runs as code later (the prompts, `PROMPT_COMMAND`, the file
+/// a new shell reads): single quotes do not protect a value put into them.
+const CODE_VARIABLES: [&str; 7] = [
+    "PS0",
+    "PS1",
+    "PS2",
+    "PS4",
+    "PROMPT_COMMAND",
+    "BASH_ENV",
+    "ENV",
+];
+
+/// Whether the word read so far assigns one of [`CODE_VARIABLES`] (`PS1=`, `PROMPT_COMMAND+=`),
+/// wherever it stands (`env BASH_ENV=… bash` too).
+fn runs_later(word: &str) -> bool {
+    word.split_once('=')
+        .is_some_and(|(name, _)| CODE_VARIABLES.contains(&name.strip_suffix('+').unwrap_or(name)))
 }
 
 /// Whether `word` starts with `name=` (an assignment in front of a command).
@@ -313,16 +333,21 @@ impl Lexer {
                         !name.is_empty()
                             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                     });
+                let code = runs_later(&self.word);
                 self.end_word();
                 let command = std::mem::take(&mut self.command);
                 self.outer.push((self.at_command, command));
                 if array {
-                    self.arrays.push(self.outer.len());
+                    self.arrays.push((self.outer.len(), code));
                 }
                 self.at_command = true;
             }
             ')' => {
-                if self.arrays.last() == Some(&self.outer.len()) {
+                if self
+                    .arrays
+                    .last()
+                    .is_some_and(|(depth, _)| *depth == self.outer.len())
+                {
                     self.arrays.pop();
                 }
                 self.end_word();
@@ -365,7 +390,10 @@ impl Lexer {
             ('[', _)
                 if self.word.is_empty()
                     && !self.word_odd
-                    && self.arrays.last() == Some(&self.outer.len()) =>
+                    && self
+                        .arrays
+                        .last()
+                        .is_some_and(|(depth, _)| *depth == self.outer.len()) =>
             {
                 self.frames.push(Frame::Square(1))
             }
@@ -391,6 +419,11 @@ impl Lexer {
             || self.evaluates.is_some()
             || self.unsure
             || (!self.at_command && takes_name(&self.command, &self.word))
+            || runs_later(&self.word)
+            || self
+                .arrays
+                .last()
+                .is_some_and(|(depth, code)| *code && *depth == self.outer.len())
         {
             Context::Arithmetic
         } else {
@@ -715,6 +748,16 @@ mod tests {
             "wait -p{{g1}}",
             "f() { let x={{g1}}; }; f",
             "function f { let x={{g1}}; }; f",
+            // Variables whose value the shell runs as code later.
+            "PS1={{g1}}",
+            "PROMPT_COMMAND+=x{{g1}}",
+            "A=1 PS0=\"x\"{{g1}} bash",
+            "env BASH_ENV={{g1}} bash",
+            "ENV={{g1}} sh",
+            "PROMPT_COMMAND=({{g1}})",
+            "export PS4={{g1}}",
+            "declare PS2={{g1}}",
+            "local PS1={{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -739,6 +782,7 @@ mod tests {
             "wait {{g1}}",
             "kill -p {{g1}}",
             "f() { ls {{g1}}; }; f",
+            "PS1X={{g1}} make",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }

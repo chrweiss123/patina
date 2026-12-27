@@ -548,8 +548,10 @@ text, the output is treated as hostile:
   a plain word (inside quotes, after a backslash or `$`), where bash evaluates
   arithmetic or variable names (`$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`, `${ }`,
   array subscripts, `let`, `declare`, `read`, `unset` and the like, `test -v`,
-  `printf -v`, `case`, a substitution as the command word), and after `$( )`,
-  backticks or `${ }` inside double quotes. Since the pane's shell is not
+  `printf -v`, `wait -p`, `case`, a substitution as the command word), in the
+  value of a variable the shell runs as code later (`PS0`, `PS1`, `PS2`, `PS4`,
+  `PROMPT_COMMAND`, `BASH_ENV`, `ENV`, also after `export` or `env`), and
+  after `$( )`, backticks or `${ }` inside double quotes. Since the pane's shell is not
   known for sure and fish reads `\` and `\'` inside single quotes, a value
   holding a backslash or a single quote builds no command at all. Neither does
   a value that starts with a dash: quoted or not, a command reads it as an

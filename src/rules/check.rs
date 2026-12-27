@@ -181,7 +181,7 @@ impl Problem {
                 &shown(name),
             ),
             Self::PlaceholderArithmetic(name) => with(
-                tr("The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case or among the arguments of let, declare, read, unset and the like: the shell would evaluate its value."),
+                tr("The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case, among the arguments of let, declare, read, unset and the like or in the value of PS1, PROMPT_COMMAND and the like: the shell would evaluate its value."),
                 "name",
                 &shown(name),
             ),

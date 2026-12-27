@@ -46,8 +46,10 @@ control characters, at most 256 characters, highlighted in the question. A
 placeholder must stand as a plain word: not inside quotes, arithmetic
 (`$(( ))`, `(( ))`, `$[ ]`), `[[ ]]`, `${ }` or array subscripts, not in the
 arguments of `let`, `declare`, `read`, `unset` and the like, not after
-`test -v`, `printf -v` or `case`, and not after `$( )`, backticks or `${ }`
-inside double quotes; such a rule is refused with the reason. A value with a
+`test -v`, `printf -v`, `wait -p` or `case`, not in the value of a variable
+the shell runs as code later (`PS0`, `PS1`, `PS2`, `PS4`, `PROMPT_COMMAND`,
+`BASH_ENV`, `ENV`), and not after `$( )`, backticks or `${ }` inside double
+quotes; such a rule is refused with the reason. A value with a
 backslash or a single quote builds no command at all (fish reads those
 differently), and neither does a value that starts with a dash (the command
 would take it as an option, quotes or not): nothing is suggested or asked, a
