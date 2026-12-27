@@ -324,9 +324,11 @@ Inner types: data, rekey request, rekey reply, close. Plaintext per frame at mos
   into the session root and switch to epoch *n*+1. Each update brings new post-quantum key
   material (healing after a key leak), not only a hash ratchet. Old receive keys are kept until
   the first frame of the new epoch arrives. When both start at once, the handshake initiator's
-  request wins. Defaults: update after 10 minutes or 1 GiB; data is refused after 15 minutes,
-  2 GiB or 2³² frames without an update (the session then has to rekey or reconnect). Key
-  updates and the close stay possible at those limits.
+  request wins. Defaults: update after 10 minutes, 1 GiB or 2³¹ frames; data is refused
+  (sent and received) after 15 minutes, 2 GiB or 2³² frames without an update (the session
+  then has to rekey or reconnect). Key updates and the close stay possible at those limits:
+  past the frame limit 16 further key update or close frames are sent and accepted, then
+  nothing at all.
 
 ## Pairing
 

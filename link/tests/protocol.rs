@@ -265,6 +265,7 @@ fn rekey_works_both_sides_and_old_keys_end() {
         rekey_after_bytes: 100,
         reject_after: Duration::from_secs(20),
         reject_after_bytes: 200,
+        rekey_after_messages: 500,
         reject_after_messages: 1000,
     };
     a.set_limits(limits);
