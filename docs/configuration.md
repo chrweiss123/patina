@@ -226,6 +226,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `recording`           | Start or stop the evidence log           | pane          |
 | `scrollback_save`     | Save scrollback to a file                | pane          |
 | `scrollback_view`     | Open scrollback in a new pane            | pane          |
+| `reset_terminal`      | Reset terminal                           | pane          |
 | `bookmark`            | Toggle bookmark                          | pane          |
 | `tunnels`             | SSH tunnels…                             | pane          |
 | `plugin_commands`     | Plugin commands…                         | pane          |

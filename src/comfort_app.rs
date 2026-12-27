@@ -101,6 +101,7 @@ impl App {
             Command::Reopen(seq) => self.reopen(Some(seq)),
             Command::SaveScrollback => self.save_scrollback(self.focused().id),
             Command::ViewScrollback => self.view_scrollback(self.focused().id),
+            Command::ResetTerminal => self.reset_terminal(self.focused().id),
             Command::JumpBookmark(id) => self.jump_to_bookmark(id),
             Command::ClearBookmarks => {
                 let pane = self.focused();
@@ -430,6 +431,21 @@ impl App {
         self.add_notice(notice);
         // No file name: it contains the pane's label, which can be `user@host`.
         log::info!("scrollback saved");
+    }
+
+    /// "Reset terminal" for pane `id`: mouse and focus reports, the hidden cursor and the
+    /// alternate screen a program left behind go, the keys and paste modes are the shell's
+    /// again, and the header looks at the prompt anew (see `shell_modes.rs`).
+    pub(crate) fn reset_terminal(&mut self, id: PaneId) -> Task<Message> {
+        let Some((index, handle)) = self.locate(id) else {
+            return Task::none();
+        };
+        let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
+        let metrics = self.metrics;
+        if let Some(pane) = self.w.tabs[index].panes.get_mut(handle) {
+            pane.reset_terminal(maximised, metrics);
+        }
+        Task::none()
     }
 
     /// Opens the scrollback of pane `id` in a new pane beside it: `$EDITOR` (else `less`) with a
@@ -946,6 +962,118 @@ mod tests {
             .any(|notice| notice.starts_with("A full-screen program is open")));
         // The palette offers neither entry then.
         assert!(!app.comfort_info().scrollback);
+    }
+
+    /// What a program cut off in the middle leaves behind (an ssh connection ended with `~.`
+    /// while a full-screen program ran on the far side).
+    const LEFT_BEHIND: &str =
+        "\x1b[?1049h\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?25l\x1b[?1h\x1b=\x1b[>1u";
+
+    fn assert_clean(mode: alacritty_terminal::term::TermMode) {
+        use alacritty_terminal::term::TermMode;
+        assert!(
+            !mode.intersects(
+                TermMode::ALT_SCREEN
+                    | TermMode::MOUSE_MODE
+                    | TermMode::SGR_MOUSE
+                    | TermMode::FOCUS_IN_OUT
+                    | TermMode::APP_CURSOR
+                    | TermMode::APP_KEYPAD
+                    | TermMode::KITTY_KEYBOARD_PROTOCOL
+            ),
+            "{mode:?}"
+        );
+        assert!(mode.contains(TermMode::SHOW_CURSOR), "{mode:?}");
+    }
+
+    #[test]
+    fn reset_terminal_from_the_menu_and_the_palette_takes_back_a_programs_modes() {
+        let dir = crate::test_dir::TempDir::sub("reset-terminal");
+        let mut app = quiet_app(&dir);
+        let mode = |app: &App| *app.focused().session.term.lock().mode();
+        crate::blocks::tests::feed_session(&app.focused().session, LEFT_BEHIND);
+        assert!(crate::blocks::program_has_mouse(
+            &*app.focused().session.term.lock()
+        ));
+        let _ = app.run_comfort_command(Command::ResetTerminal);
+        assert_clean(mode(&app));
+        crate::blocks::tests::feed_session(&app.focused().session, LEFT_BEHIND);
+        let id = app.focused().id;
+        let _ = app.update(Message::Menu(crate::menu::Message::ResetTerminal(id)));
+        assert_clean(mode(&app));
+        // The palette offers it; the pane's context menu too.
+        assert!(crate::palette_entries::build(&app.palette_snapshot())
+            .iter()
+            .any(|entry| entry.id == "terminal:reset" && entry.command == Command::ResetTerminal));
+        let menu = App::pane_menu(app.focused(), iced::Point::ORIGIN, None, None, None);
+        assert_eq!(menu.reset, Some(id));
+        assert!(crate::menu::extras(&menu)
+            .iter()
+            .any(|extra| extra.label == "Reset terminal"));
+    }
+
+    #[test]
+    fn an_ended_program_leaves_no_modes_and_an_ended_ssh_no_header() {
+        // A fake `ssh`: a link to `sleep`, so the command line reads `ssh 2` and nothing
+        // connects anywhere.
+        let dir = crate::test_dir::TempDir::sub("ended-ssh");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let sleep = crate::envpath::find_in_path("sleep", std::env::var_os("PATH").as_deref())
+            .expect("sleep in PATH");
+        let ssh = dir.join("ssh");
+        std::os::unix::fs::symlink(&sleep, &ssh).unwrap();
+        let mut app = crate::test_env::app();
+        app.settings.terminal.highlight_user_host = true;
+        let handle = app.tab().focus;
+        let session_ready = |app: &App| app.focused().session.foreground_command().is_some();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end && !session_ready(&app) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // A remote prompt, the modes, then the connection; back at the shell a line of its own.
+        let line = format!(
+            "printf '\\033[?1000h\\033[?1006h\\033[?1004h\\033[?25lroot@db01:~# '; {} 2; echo back-home\n",
+            ssh.display()
+        );
+        app.focused().session.write(line.into_bytes());
+        let (mut seen_ssh, mut seen_label) = (false, false);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            assert!(
+                std::time::Instant::now() < end,
+                "timed out: {}",
+                app.focused().session.visible_text()
+            );
+            let _ = app.pane_wakeup(app.w.active, handle);
+            let pane = app.focused();
+            seen_ssh |= pane.foreground == Some(true);
+            seen_label |= pane
+                .prompt
+                .current()
+                .is_some_and(|identity| identity.host == "db01");
+            if seen_ssh && pane.foreground.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(seen_label, "the remote prompt was shown in the header");
+        let pane = app.focused();
+        assert!(
+            pane.prompt.header("", false).is_none(),
+            "the remote user@host left the header"
+        );
+        let mode = *pane.session.term.lock().mode();
+        assert!(!crate::blocks::program_has_mouse(
+            &*pane.session.term.lock()
+        ));
+        assert!(
+            !mode.contains(alacritty_terminal::term::TermMode::FOCUS_IN_OUT),
+            "{mode:?}"
+        );
+        assert!(
+            mode.contains(alacritty_terminal::term::TermMode::SHOW_CURSOR),
+            "{mode:?}"
+        );
     }
 
     #[test]

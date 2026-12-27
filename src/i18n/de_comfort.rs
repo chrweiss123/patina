@@ -104,4 +104,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("1 line up", "1 Zeile weiter oben"),
     ("{count} lines up", "{count} Zeilen weiter oben"),
     ("(empty line)", "(leere Zeile)"),
+    ("Reset terminal", "Terminal zurücksetzen"),
 ];

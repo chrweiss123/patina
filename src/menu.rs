@@ -57,6 +57,8 @@ pub enum Message {
     DisconnectShared(PaneId),
     /// "Plugin commands…": the palette with only the commands of the running plugins.
     PluginCommands,
+    /// "Reset terminal": the pane's modes back to the shell's state (see `shell_modes.rs`).
+    ResetTerminal(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -169,6 +171,8 @@ pub struct State {
     /// The clicked pane, if it was started with a shared ssh connection ("Disconnect shared
     /// connection").
     pub shared: Option<PaneId>,
+    /// The clicked pane, for "Reset terminal".
+    pub reset: Option<PaneId>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -193,6 +197,7 @@ impl State {
             scrollback: None,
             tunnels: None,
             shared: None,
+            reset: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -397,6 +402,13 @@ pub const ENTRIES: &[EntryDef] = &[
         None,
     ),
     def(
+        "reset_terminal",
+        "Reset terminal",
+        Place::Pane,
+        Elsewhere::Palette("terminal:reset"),
+        None,
+    ),
+    def(
         "bookmark",
         "Toggle bookmark",
         Place::Pane,
@@ -546,6 +558,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Tunnels(_) => Some("tunnels"),
         Message::DisconnectShared(_) => Some("disconnect_shared"),
         Message::PluginCommands => Some("plugin_commands"),
+        Message::ResetTerminal(_) => Some("reset_terminal"),
     }
 }
 
@@ -705,6 +718,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Disconnect shared connection",
             glyph: Glyph::Server,
             message: Message::DisconnectShared(pane),
+        });
+    }
+    if let (Some(pane), false) = (state.reset, state.block_only) {
+        extras.push(Extra {
+            label: "Reset terminal",
+            glyph: Glyph::Prompt,
+            message: Message::ResetTerminal(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
