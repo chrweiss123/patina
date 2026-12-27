@@ -6913,4 +6913,15 @@ mod store_tests {
         let again = store::open(dir.path(), "net", store::MAX_TOTAL);
         assert_eq!(again.get(b"filters"), Ok(None));
     }
+
+    #[test]
+    fn closing_the_last_window_writes_what_plugins_stored() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        let kv = store::open(dir.path(), "closing", store::MAX_TOTAL);
+        kv.set(b"k", b"v".to_vec()).unwrap();
+        // The last window: Patina ends, before the delayed write of the store would come.
+        let _ = app.drop_acting_window();
+        assert!(store::dir(dir.path(), "closing").join(store::FILE).exists());
+    }
 }
