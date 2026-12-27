@@ -326,7 +326,9 @@ fn files_of_the_folder_count_as_the_highest_level() {
         })
         .collect();
     assert!(
-        notes.iter().any(|note| note.contains("secret") && note.contains("folder")),
+        notes
+            .iter()
+            .any(|note| note.contains("secret") && note.contains("folder")),
         "{notes:?}"
     );
     // A provider of the highest level gets it.

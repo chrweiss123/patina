@@ -1265,7 +1265,9 @@ impl App {
             }
             // A key belongs to the address it was saved for: another address drops it (were
             // the removal to fail, the key is still never sent there, see `keys`).
-            self.ai.key_states.insert(id.clone(), Ok(TokenState::NotSet));
+            self.ai
+                .key_states
+                .insert(id.clone(), Ok(TokenState::NotSet));
             return self.ai_job(Box::new(move |emit| {
                 let result = keys::delete(store.as_ref(), &id).or_else(|error| match error {
                     SecretError::Unavailable => Ok(()),

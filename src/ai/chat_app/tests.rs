@@ -478,7 +478,12 @@ fn a_key_only_goes_to_the_address_it_was_saved_for() {
     // A key left over in the keyring (its removal failed, or an older Patina saved it without
     // an address) is never sent: the request is refused and asks for the key again.
     store
-        .set("ai:p1", crate::ai::keys::KEY_ATTR, "old", &crate::plugin::secret::Token::new(KEY).unwrap())
+        .set(
+            "ai:p1",
+            crate::ai::keys::KEY_ATTR,
+            "old",
+            &crate::plugin::secret::Token::new(KEY).unwrap(),
+        )
         .unwrap();
     let before = second.connections();
     ask(&mut app, "again");
@@ -500,7 +505,14 @@ fn the_id_of_a_deleted_provider_is_not_given_again_while_its_key_is_removed() {
     page(&mut app, PageMsg::Confirm);
     // The removal of its key has not run yet.
     page(&mut app, PageMsg::Add);
-    let form = app.settings_dialog.as_ref().unwrap().ai.form.clone().unwrap();
+    let form = app
+        .settings_dialog
+        .as_ref()
+        .unwrap()
+        .ai
+        .form
+        .clone()
+        .unwrap();
     assert_ne!(form.id, "p1");
 }
 
