@@ -524,12 +524,23 @@ impl Invitation {
         }
         let mode = mode?;
         let default_port = if mode == InviteMode::Proxy { 443 } else { 7443 };
-        let (host, port) = match authority.rsplit_once(':') {
-            Some((h, p)) if !h.ends_with(':') && !p.contains(']') => (h, p.parse().ok()?),
-            _ => (authority, default_port),
+        // An IPv6 address only in brackets: `::1:7443` could be an address or one with a port.
+        let (host, port, v6) = match authority.strip_prefix('[') {
+            Some(rest) => {
+                let (host, after) = rest.split_once(']')?;
+                let port = match after {
+                    "" => default_port,
+                    p => p.strip_prefix(':')?.parse().ok()?,
+                };
+                (host, port, true)
+            }
+            None => match authority.split_once(':') {
+                Some((host, p)) => (host, p.parse().ok()?, false),
+                None => (authority, default_port, false),
+            },
         };
-        let host = host.trim_start_matches('[').trim_end_matches(']');
         let host_ok = !host.is_empty()
+            && host.contains(':') == v6
             && host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b':');
@@ -590,6 +601,11 @@ mod tests {
         ))
         .unwrap();
         assert_eq!((v6.host.as_str(), v6.port), ("fd00::1", 7000));
+        let v6 = Invitation::parse(&format!(
+            "patina-relay://[fd00::1]?mode=tls&fp={fp}&code={code}"
+        ))
+        .unwrap();
+        assert_eq!((v6.host.as_str(), v6.port), ("fd00::1", 7443));
         for bad in [
             format!("https://relay?mode=tls&fp={fp}&code={code}"),
             format!("patina-relay://relay?mode=tls&fp=ab12&code={code}"),
@@ -598,6 +614,11 @@ mod tests {
             format!("patina-relay://re lay?mode=tls&fp={fp}&code={code}"),
             format!("patina-relay://relay;rm?mode=tls&fp={fp}&code={code}"),
             format!("patina-relay://relay?mode=tls&fp={fp}"),
+            // IPv6 only in brackets: `::1:7443` could be an address or one with a port.
+            format!("patina-relay://fd00::1?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://::1:7443?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://[fd00::1]x?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://[relay]?mode=tls&fp={fp}&code={code}"),
         ] {
             assert_eq!(Invitation::parse(&bad), None, "{bad}");
         }
