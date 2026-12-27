@@ -859,6 +859,13 @@ impl Session {
         }
     }
 
+    /// Adds a note to a running recording (a runbook step was sent to this pane).
+    pub fn recording_note(&self, text: String) {
+        if self.recording.is_some() {
+            self.recorder_slot.note(text);
+        }
+    }
+
     /// The output capture of the broadcast comparison (see `capture.rs`).
     pub fn capture(&self) -> &crate::capture::Tap {
         &self.recorder_slot.capture

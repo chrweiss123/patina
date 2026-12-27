@@ -106,6 +106,7 @@ mod patina {
     pub mod rule_form;
     pub mod rules;
     pub mod rules_suggest;
+    pub mod runbook;
     pub mod schemes;
     pub mod search;
     pub mod selection_text;
@@ -174,6 +175,7 @@ mod keyboard;
 mod plugin_files;
 mod readings;
 mod rule_files;
+mod runbooks;
 mod sessions;
 mod stream;
 mod table_view;
@@ -199,6 +201,7 @@ pub use plugin_files::{
 };
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
+pub use runbooks::runbook_parser;
 pub use sessions::session_protocol;
 pub use stream::terminal;
 pub use table_view::table_parser;

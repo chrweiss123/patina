@@ -135,11 +135,13 @@ pub enum Action {
     PauseAutomatic,
     /// Open the card "Case file" (incident mode, see `case_app.rs`).
     OpenCase,
+    /// Show or hide the runbooks in the sidebar (see `runbooks_app.rs`).
+    ToggleRunbooks,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 55] = [
+    pub const ALL: [Action; 56] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -195,6 +197,7 @@ impl Action {
         Action::ToggleEvidenceLog,
         Action::PauseAutomatic,
         Action::OpenCase,
+        Action::ToggleRunbooks,
     ];
 
     /// Stable id used as key in the config map.
@@ -255,6 +258,7 @@ impl Action {
             Action::ToggleEvidenceLog => "toggle_evidence_log",
             Action::PauseAutomatic => "pause_automatic",
             Action::OpenCase => "open_case",
+            Action::ToggleRunbooks => "toggle_runbooks",
         }
     }
 
@@ -320,6 +324,7 @@ impl Action {
             Action::ToggleEvidenceLog => "Start or stop the evidence log",
             Action::PauseAutomatic => "Pause or resume automatic rules",
             Action::OpenCase => "Case file…",
+            Action::ToggleRunbooks => "Show or hide runbooks",
         }
     }
 
@@ -412,6 +417,9 @@ impl Action {
             Action::PauseAutomatic => ctrl_shift('z'),
             // "C as in case", beside Ctrl+Shift+Alt+L of the evidence log.
             Action::OpenCase => Chord::new(true, true, true, ChordKey::Char('c')),
+            // "R as in runbook". GNOME's screencast also uses it; there the key never reaches
+            // Patina and the palette entry (or a shortcut of the user's own) remains.
+            Action::ToggleRunbooks => Chord::new(true, true, true, ChordKey::Char('r')),
         }
     }
 
@@ -872,7 +880,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 14] = [
+const ADDED_DEFAULTS: [Action; 15] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -897,6 +905,8 @@ const ADDED_DEFAULTS: [Action; 14] = [
     Action::ToggleEvidenceLog,
     // 2.0.0: Ctrl+Shift+Alt+C opens the case file.
     Action::OpenCase,
+    // 2.0.0: Ctrl+Shift+Alt+R shows or hides the runbooks.
+    Action::ToggleRunbooks,
 ];
 
 /// The current assignment of chords to actions.
@@ -1484,11 +1494,13 @@ mod tests {
                 "{letter}"
             );
             // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0), Ctrl+Shift+Alt+L starts
-            // or stops the evidence log (0.13.0), Ctrl+Shift+Alt+C opens the case file (2.0.0).
+            // or stops the evidence log (0.13.0), Ctrl+Shift+Alt+C opens the case file and
+            // Ctrl+Shift+Alt+R shows the runbooks (2.0.0).
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
                 "c" => Some(Action::OpenCase),
+                "r" => Some(Action::ToggleRunbooks),
                 _ => None,
             };
             assert_eq!(

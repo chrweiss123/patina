@@ -40,6 +40,7 @@
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
+- [Runbooks](runbooks.md)
 - [Profiles](profiles.md)
 
 # Logs

@@ -275,6 +275,8 @@ pub enum Scope {
     WhatsNew,
     Bars,
     SnippetCard,
+    /// The confirmation before a runbook step runs.
+    RunbookCard,
     /// The question before protected tabs are closed.
     CloseConfirm,
     /// The question before a group action ends running connections.

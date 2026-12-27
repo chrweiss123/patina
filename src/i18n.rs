@@ -55,6 +55,7 @@ mod de_profiles;
 mod de_recording;
 mod de_rule_editor;
 mod de_rules;
+mod de_runbooks;
 mod de_schemes;
 mod de_sessions;
 mod de_settings;
@@ -72,7 +73,7 @@ mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 61] = [
+const TABLES: [&[(&str, &str)]; 62] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -96,6 +97,7 @@ const TABLES: [&[(&str, &str)]; 61] = [
     de_blocks::ENTRIES,
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
+    de_runbooks::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
     de_case::ENTRIES,
@@ -592,6 +594,10 @@ pub(crate) mod tests {
             include_str!("watch_card.rs"),
             include_str!("watch_app.rs"),
             include_str!("loghl/ioc.rs"),
+            include_str!("runbook.rs"),
+            include_str!("runbook_card.rs"),
+            include_str!("runbooks_app.rs"),
+            include_str!("sidebar.rs"),
         ] {
             assert_translated(source);
         }

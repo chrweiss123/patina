@@ -964,6 +964,8 @@ enum Msg {
     Mark(Mark, Option<Typed>, Millis),
     /// Who and where changed (the GUI's view).
     Context(Context, Millis),
+    /// A note the GUI adds (a runbook step was sent, see `runbooks_app.rs`).
+    Note(String, Millis),
     Stop,
 }
 
@@ -1142,6 +1144,11 @@ impl Slot {
         self.send(|| Msg::Context(context, crate::clock::now_millis()));
     }
 
+    /// A note for the reader of the log (one line, see `Framer::note`).
+    pub fn note(&self, text: String) {
+        self.send(|| Msg::Note(text, crate::clock::now_millis()));
+    }
+
     /// Ends the feed of the recording `own`, if it is still the one in the slot (a later
     /// recording's feed stays); with `stop` the writer is told to finish.
     fn close(&self, own: &Arc<Shared>, stop: bool) {
@@ -1263,6 +1270,7 @@ fn write_loop(
             }
             Msg::Mark(mark, typed, at) => framer.mark(mark, typed, at, &mut records),
             Msg::Context(context, at) => framer.context(context, at, &mut records),
+            Msg::Note(text, at) => framer.note(&text, at, &mut records),
             Msg::Stop => return Ok(false),
         }
         write_records(out, &mut records, &mut text)?;

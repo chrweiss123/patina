@@ -340,3 +340,10 @@ path = "fuzz_targets/case_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "runbook_parser"
+path = "fuzz_targets/runbook_parser.rs"
+test = false
+doc = false
+bench = false

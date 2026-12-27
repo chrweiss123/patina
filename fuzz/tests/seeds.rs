@@ -305,3 +305,8 @@ fn table_parser() {
 fn case_file() {
     run("case_file", patina_fuzz::case_file);
 }
+
+#[test]
+fn runbook_parser() {
+    run("runbook_parser", patina_fuzz::runbook_parser);
+}
