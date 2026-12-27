@@ -909,6 +909,14 @@ impl App {
                 None => skipped += 1,
             }
         }
+        // Files of the library Patina could not use (a new item never goes over one).
+        let unusable: BTreeSet<String> = fetched
+            .files
+            .paths
+            .iter()
+            .filter(|path| !theirs.contains_key(*path))
+            .cloned()
+            .collect();
         let local = self.library_local();
         let (mine, names) = self.library_mine(&local, &library, &theirs);
         let plan = merge::plan(&library.base(), &mine, &theirs);
@@ -938,12 +946,14 @@ impl App {
         if purpose == Purpose::Fetch {
             return Task::none();
         }
+        let blocked = self.library_move_new_items(id, &unusable);
         let Some(library) = self.library.library(id).cloned() else {
             return Task::none();
         };
         let local = self.library_local();
         let (mine, _) = self.library_mine(&local, &library, &Tree::new());
-        let changes = merge::outgoing(&library.base(), &mine);
+        let mut changes = merge::outgoing(&library.base(), &mine);
+        changes.retain(|(path, _)| !blocked.contains(path));
         if changes.is_empty() {
             self.library_status(id, tr("Nothing to publish.").to_owned(), false);
             return Task::none();
@@ -958,6 +968,45 @@ impl App {
             needs_manifest,
         });
         Task::none()
+    }
+
+    /// Moves the not yet published items of library `id` whose path holds a file of the library
+    /// that Patina could not use to a free path; the paths that cannot move (plugin data,
+    /// named by its key), which are therefore not published.
+    fn library_move_new_items(&mut self, id: &str, unusable: &BTreeSet<String>) -> Vec<String> {
+        let mut blocked = Vec::new();
+        let Some(library) = self.library.library_mut(id) else {
+            return blocked;
+        };
+        let clashes: Vec<String> = library
+            .items
+            .iter()
+            .filter(|(path, item)| item.base.is_none() && unusable.contains(*path))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in &clashes {
+            let (Some(kind), Some(item)) = (layout::kind_of(path), library.items.remove(path))
+            else {
+                continue;
+            };
+            let name = match kind {
+                Kind::Runbook => item.local.strip_suffix(".md").unwrap_or(&item.local),
+                _ => &item.local,
+            };
+            let taken = |p: &str| library.items.contains_key(p) || unusable.contains(p);
+            match layout::free_path(kind, name, layout::plugin_of(path), taken) {
+                Some(free) => library.items.insert(free, item),
+                None => {
+                    blocked.push(path.clone());
+                    library.items.insert(path.clone(), item)
+                }
+            };
+        }
+        if !clashes.is_empty() {
+            self.library_save(id);
+            self.library_badges();
+        }
+        blocked
     }
 
     /// Applies the review once every conflict has a choice.

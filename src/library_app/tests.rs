@@ -859,3 +859,55 @@ fn a_removal_while_git_runs_for_the_library_happens_when_it_ends() {
     assert!(a.library.libraries.is_empty());
     assert!(!a.library.dir.clone().unwrap().join(&id).exists());
 }
+
+#[test]
+fn a_new_item_never_goes_over_a_library_file_patina_could_not_use() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    // A colleague's hand-written file Patina cannot use (two snippets in one file).
+    let work = dir.path().join("work");
+    let run = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    let odd = "[[snippet]]\nname = \"a\"\ntext = \"x\"\n[[snippet]]\nname = \"b\"\ntext = \"y\"\n";
+    std::fs::create_dir_all(work.join("snippets")).unwrap();
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("snippets/disk.toml"), odd).unwrap();
+    std::fs::write(work.join(layout::MANIFEST), "format = 1\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-q", "-m", "odd"]);
+    run(&["push", "-q", remote.to_str().unwrap(), "main"]);
+
+    let mut b = app(&dir, "b");
+    let id = add_library(&mut b, &remote);
+    b.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = b.library_request(Request::Share(
+        id.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut b, &id);
+    let repo = b.library.dir.clone().unwrap().join(&id).join(store::REPO);
+    let commit = b.library.libraries[0].commit.clone().unwrap();
+    let files = git().read(&repo, &commit).unwrap();
+    assert_eq!(
+        files.files.get("snippets/disk.toml").map(Vec::as_slice),
+        Some(odd.as_bytes())
+    );
+    assert!(files.files.contains_key("snippets/disk-2.toml"));
+}

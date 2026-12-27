@@ -132,6 +132,8 @@ pub struct Files {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Files of the layout that were skipped (a link, too large, over the limits).
     pub skipped: usize,
+    /// Every path of the layout in the tree, read or skipped (a new item never takes one).
+    pub paths: std::collections::BTreeSet<String>,
 }
 
 /// One change of a publish: the path and its new bytes (`None`: remove it).
@@ -382,6 +384,7 @@ impl Git {
             if !is_item {
                 continue;
             }
+            files.paths.insert(path.to_owned());
             let [mode, kind, sha, size] = fields[..] else {
                 files.skipped += 1;
                 continue;
