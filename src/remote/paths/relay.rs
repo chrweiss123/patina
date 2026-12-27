@@ -156,6 +156,12 @@ impl RelayLink for Link {
             .map_err(|e| error(e, self.pq_only))
     }
 
+    fn unregister(&mut self, addr: &Addr) -> Result<(), LinkError> {
+        self.client
+            .unregister(&RelayAddress(*addr))
+            .map_err(|e| error(e, self.pq_only))
+    }
+
     fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError> {
         self.client
             .send(&RelayAddress(*from), &RelayAddress(*to), payload)

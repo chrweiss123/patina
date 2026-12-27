@@ -87,6 +87,8 @@ pub trait RelayLink: Send {
     /// Claims the address of `key` at this relay (the relay checks a signature by the key);
     /// returns the address.
     fn register(&mut self, key: &patina_link::AddressKey) -> Result<Addr, LinkError>;
+    /// Gives an address of this connection back (the relay drops frames for it from then on).
+    fn unregister(&mut self, addr: &Addr) -> Result<(), LinkError>;
     /// Passes a sealed frame from our address to `to`.
     fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError>;
     /// The next message, waiting at most `wait`; `Ok(None)` when nothing came.

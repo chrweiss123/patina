@@ -28,7 +28,10 @@ const POLL: Duration = Duration::from_millis(20);
 /// A ping after this long without traffic keeps proxies and NAT from dropping the connection.
 const KEEPALIVE: Duration = Duration::from_secs(25);
 /// How often the contact addresses are read again (a new pairing is reachable after this).
+#[cfg(not(test))]
 const REFRESH: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const REFRESH: Duration = Duration::from_millis(50);
 /// A device a relay reported absent is not tried there again for this long.
 const ABSENT_FOR: Duration = Duration::from_secs(10);
 /// Frames queued for one relay at most (the rest is refused: the caller fails over).
@@ -374,16 +377,27 @@ impl Job {
         self.pump(link.as_mut(), &address, &mut mine)
     }
 
-    /// Registers the contact addresses that are not held yet. Addresses of devices that were
-    /// blocked or removed meanwhile end with this connection (the relay forgets them then).
+    /// Registers the contact addresses that are not held yet and gives back those no longer
+    /// wanted (a blocked or removed device, a past day); `mine[0]` is this device's own address.
     fn hold_contacts(
         &self,
         link: &mut dyn RelayLink,
         mine: &mut Vec<Addr>,
     ) -> Result<(), LinkError> {
-        for key in (self.contacts)(&self.relay) {
-            if !mine.contains(&key.address().0) {
-                mine.push(link.register(&key)?);
+        let wanted = (self.contacts)(&self.relay);
+        let addresses: Vec<Addr> = wanted.iter().map(|k| k.address().0).collect();
+        let mut kept = vec![mine[0]];
+        for addr in mine.drain(1..) {
+            if addresses.contains(&addr) {
+                kept.push(addr);
+            } else {
+                link.unregister(&addr)?;
+            }
+        }
+        *mine = kept;
+        for (key, addr) in wanted.iter().zip(&addresses) {
+            if !mine.contains(addr) {
+                mine.push(link.register(key)?);
             }
         }
         Ok(())
@@ -555,6 +569,15 @@ pub(crate) mod tests {
             Ok(addr)
         }
 
+        fn unregister(&mut self, addr: &Addr) -> Result<(), LinkError> {
+            self.alive()?;
+            self.mine.retain(|a| a != addr);
+            if let Some(r) = self.net.relays.lock().unwrap().get_mut(&self.relay) {
+                r.boxes.remove(addr);
+            }
+            Ok(())
+        }
+
         fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError> {
             self.alive()?;
             if !self.mine.contains(from) {
@@ -709,6 +732,43 @@ pub(crate) mod tests {
         pool.status()
             .iter()
             .all(|(_, s)| matches!(s, RelayState::Connected { .. }))
+    }
+
+    #[test]
+    fn contact_addresses_no_longer_wanted_are_given_back() {
+        let net = Arc::new(FakeNet::default());
+        net.add("a", true);
+        let seeds = Arc::new(Mutex::new(vec![[1u8; 32], [2u8; 32]]));
+        let wanted = Arc::clone(&seeds);
+        let (relays, store) = relays_with_keys(&["a"]);
+        let (sink, _rx) = mpsc::channel();
+        let pool = Pool::start(Setup {
+            relays,
+            pq_only: true,
+            connector: Arc::new(FakeConnector(Arc::clone(&net))),
+            store,
+            sink,
+            backoff: fast(),
+            contacts: Arc::new(move |_: &Relay| {
+                wanted
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(patina_link::AddressKey::from_bytes)
+                    .collect()
+            }),
+        });
+        let held = |seed: [u8; 32]| {
+            let addr = patina_link::AddressKey::from_bytes(&seed).address().0;
+            net.relays.lock().unwrap()["a"].boxes.contains_key(&addr)
+        };
+        wait_for("both contacts", || held([1; 32]) && held([2; 32]));
+        // The first device was blocked: its address is given back, the other one stays.
+        seeds.lock().unwrap().remove(0);
+        wait_for("the first contact given back", || !held([1; 32]));
+        assert!(held([2; 32]));
+        assert!(pool.address("a").is_some());
+        pool.stop();
     }
 
     #[test]
