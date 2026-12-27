@@ -107,12 +107,19 @@ mod app_tests {
     #[test]
     fn telnet_waits_for_connect_and_says_it_is_unencrypted() {
         let mut app = app();
+        let before = app.focused().id;
         let _ = app.open_hosts(
             String::new(),
             vec![host("sw01", Connect::Telnet(2001))],
             None,
         );
         let id = app.focused().id;
+        // Without telnet (Arch Linux has none by default) no pane opens, only the hint.
+        if !available(Connect::Telnet(2001)) {
+            assert_eq!(id, before, "no pane without telnet");
+            assert!(app.notices.iter().any(|notice| notice.contains("telnet")));
+            return;
+        }
         let _ = app.sharing_flush();
         let pane = app.pane_by_id(id).unwrap();
         // Nothing runs before the user confirms with Connect.
@@ -122,15 +129,11 @@ mod app_tests {
         assert!(launch.bar_title().contains("Telnet, unencrypted"));
         assert!(app.mux.started.borrow().is_empty(), "no telnet started yet");
         let _ = app.connect_pane(id);
-        if available(Connect::Telnet(2001)) {
-            assert!(app.pane_by_id(id).unwrap().status.is_running());
-            assert_eq!(
-                app.mux.started.borrow().last().unwrap(),
-                &["-l", "admin", "--", "sw01", "2001"]
-            );
-        } else {
-            assert!(app.notices.iter().any(|notice| notice.contains("telnet")));
-        }
+        assert!(app.pane_by_id(id).unwrap().status.is_running());
+        assert_eq!(
+            app.mux.started.borrow().last().unwrap(),
+            &["-l", "admin", "--", "sw01", "2001"]
+        );
     }
 
     #[test]
