@@ -831,7 +831,12 @@ mod tests {
         let vpn = pane.vpn.as_ref().expect("the pane has a VPN");
         assert!(vpn.shown().label.starts_with("VPN: office"));
         assert!(app.vpn.launch.is_none());
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // The helper's end of the socket is inheritable while its shell starts: a program
+        // another thread (another test) starts in that moment keeps it open, and the missing
+        // report then shows only when that program ends, at the latest after the report's
+        // timeout.
+        let until =
+            std::time::Instant::now() + ns::REPORT_TIMEOUT + std::time::Duration::from_secs(5);
         while !matches!(vpn.phase.lock().as_deref(), Ok(Phase::Failed(_)))
             && std::time::Instant::now() < until
         {
