@@ -250,8 +250,8 @@ message 2      <- ekem, skem, psk, payload   (payload: R's identity)
 message 3      -> payload                    (key confirmation)
 ```
 
-Initialisation: `h = SHA-512(protocol name)`, `ck = h`; MixHash(version ‖ offered suites);
-MixHash(R's static KEM public key).
+Initialisation: `h = SHA-512(protocol name)`, `ck = h`; MixHash(version u8 ‖ n u8 ‖ offered
+suites u16×n); MixHash(R's static KEM public key).
 
 **Message 1** (I → R), body:
 `n u8 | suites u16×n | index_I u32 | e_pub [23120] | ct1 [23296] | enc(identity_I) | enc(timestamp)`
