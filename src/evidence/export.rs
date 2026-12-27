@@ -159,7 +159,7 @@ impl Redaction {
 }
 
 /// The list of what was redacted: "IP addresses, tokens and passwords (7 places)".
-fn redacted_line(counts: &BTreeMap<Category, usize>, lang: Lang) -> String {
+pub(crate) fn redacted_line(counts: &BTreeMap<Category, usize>, lang: Lang) -> String {
     let total: usize = counts.values().sum();
     if total == 0 {
         return tr_in(lang, "Redacted: nothing").to_owned();
@@ -593,7 +593,7 @@ fn export_header(
 /// special characters get a backslash, so a name from a host (a pane title can be set by any
 /// program) cannot add a link, an image or emphasis outside the fenced blocks. Placeholders
 /// stay as they are (a view marks them); a `(` right after one is escaped, so no link follows.
-fn shown_value(format: Format, text: String) -> String {
+pub(crate) fn shown_value(format: Format, text: String) -> String {
     if format != Format::Markdown {
         return text;
     }

@@ -17,6 +17,7 @@ mod broadcast_pick;
 mod broadcast_save;
 mod broadcast_saved;
 mod capture;
+mod case;
 mod changelog;
 mod cleantext;
 mod clock;
