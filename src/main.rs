@@ -83,6 +83,8 @@ mod keys;
 mod kitty_app;
 mod kitty_keys;
 mod layouts;
+mod library;
+mod library_app;
 mod linkcard;
 mod links;
 mod listwindow;
@@ -175,6 +177,7 @@ mod settings_hosts;
 mod settings_index;
 mod settings_keys;
 mod settings_layouts;
+mod settings_library;
 mod settings_meter;
 mod settings_pages;
 mod settings_plugins;
@@ -1122,6 +1125,8 @@ struct App {
     tunnels: tunnel_app::Tunnels,
     /// The VPN profiles and the start of a pane's VPN (see `vpn_app.rs`).
     vpn: vpn_app::State,
+    /// The team libraries (see `library_app.rs`).
+    library: library_app::State,
     /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
@@ -1321,6 +1326,7 @@ enum Message {
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
     Vpn(vpn_app::Msg),
+    Library(library_app::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
     /// The pause after typing in "Search in all panes" is over (the search's number).
@@ -1525,7 +1531,11 @@ impl App {
         let plugins = app.start_plugins(no_plugins);
         #[cfg(debug_assertions)]
         let plugins = Task::batch([plugins, app.debug_plugin_file()]);
-        (app, Task::batch([task, open, system, toggle, plugins]))
+        let library = app.library_start();
+        (
+            app,
+            Task::batch([task, open, system, toggle, plugins, library]),
+        )
     }
 
     /// Debug builds only: `PATINA_DEBUG_PLUGIN_FILE=<file>` opens the install review of that
@@ -1901,6 +1911,7 @@ impl App {
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
             vpn,
+            library: library_app::State::at_start(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -3784,6 +3795,7 @@ impl App {
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::Jobs(message) => return self.jobs_message(message),
             Message::Vpn(message) => return self.vpn_message(message),
+            Message::Library(message) => return self.library_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
@@ -4578,6 +4590,7 @@ impl App {
         }
         self.plugin_page_refresh();
         self.vpn_page_refresh();
+        self.library_page_refresh();
     }
 
     /// "Check for updates now": one check, also with the automatic check switched off.
@@ -4700,6 +4713,7 @@ impl App {
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
+            settings_ui::Outcome::Library(request) => self.library_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();

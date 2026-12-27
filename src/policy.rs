@@ -25,6 +25,7 @@ use std::path::Path;
 
 use crate::config::{parse_line, scan_array, HistoryMode, Line, Value};
 use crate::i18n::{fill, tr};
+use crate::library::allowed::LibraryRules;
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
@@ -263,6 +264,9 @@ pub struct Policy {
     // Pane VPN
     /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
     pub vpn: VpnRules,
+    // Team library
+    /// `[library]`: whether team libraries may be used, and which (see `library/allowed.rs`).
+    pub library: LibraryRules,
 }
 
 /// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
@@ -431,6 +435,7 @@ impl Policy {
             tmux: true,
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
+            library: LibraryRules::unrestricted(),
         }
     }
 
@@ -457,6 +462,7 @@ impl Policy {
             tmux: false,
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
+            library: LibraryRules::strictest(),
         }
     }
 
@@ -763,6 +769,8 @@ impl Policy {
         rows.extend(self.ai_level_summary());
         // Pane VPN
         rows.extend(self.vpn.summary());
+        // Team library
+        rows.extend(self.library.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -1088,6 +1096,8 @@ enum Table {
     Ai,
     // Pane VPN
     Vpn,
+    // Team library
+    Library,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -1235,6 +1245,8 @@ impl Reader {
             (Table::Ai, key) => return self.policy.ai.make_strictest(key),
             // Pane VPN
             (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
+            // Team library
+            (Table::Library, key) => return self.policy.library.make_strictest(key),
             _ => return false,
         }
         true
@@ -1377,6 +1389,8 @@ impl Reader {
             (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
             // Pane VPN
             (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
+            // Team library
+            (Table::Library, key, value) => self.policy.library.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1639,6 +1653,8 @@ pub fn parse(text: &str) -> Parsed {
                     "ai" => Table::Ai,
                     // Pane VPN
                     "vpn" => Table::Vpn,
+                    // Team library
+                    "library" => Table::Library,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -2217,6 +2233,7 @@ mod tests {
                 tmux: true,
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
+                library: LibraryRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));

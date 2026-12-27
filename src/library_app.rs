@@ -1,0 +1,1460 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Team libraries in the application: the libraries the user set up, the git jobs (off the UI
+//! thread), the review of what a fetch brings, the publish, and applying it all to Patina's
+//! own snippets, rules, host lists, runbooks and plugin stores.
+//!
+//! Nothing happens without a click: "Fetch" fetches and shows what would change (added,
+//! changed, removed per item, and the conflicts with the user's own edits); only "Apply"
+//! changes anything here, and only once every conflict has a choice. "Publish" fetches first:
+//! when the library moved on, the user sees and applies that first; then the list of what
+//! would be sent, each line can be left out, and only "Publish" commits and pushes (never with
+//! force: a push the library refuses fetches again and shows why). A library may fetch when
+//! Patina starts (off by default): that fetch only shows its review, it applies nothing.
+//!
+//! What Patina took from a library is marked in its lists (`library::badge`). A rule from a
+//! library is always switched off and never automatic when it arrives; a later update keeps
+//! whatever the user switched here (`items.rs` leaves both out of the canonical text).
+//! "Make a local copy" adds an own copy that no library touches.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use iced::Task;
+
+use crate::hosts::lists::{self, HostsFile};
+use crate::i18n::{count_text, fill, tr};
+use crate::library::git::{Files, Git, GitError, Write_};
+use crate::library::items::{self, Item};
+use crate::library::layout::{self, Kind};
+use crate::library::manifest::{self, Manifest};
+use crate::library::merge::{self, Change, Choice, Plan, Tree};
+use crate::library::store::{self, Library, Synced};
+use crate::plugin::store as kv;
+use crate::rules::Spec;
+use crate::settings_library::{self as page, Request};
+use crate::snippets::Snippets;
+use crate::{App, Message};
+
+/// Why the library was fetched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Fetch,
+    /// Publish after it, if the library brings nothing.
+    Publish,
+}
+
+/// What a fetch found.
+#[derive(Debug)]
+pub struct Fetched {
+    pub commit: Option<String>,
+    pub files: Files,
+}
+
+#[derive(Clone, Debug)]
+pub enum Msg {
+    Fetched {
+        id: String,
+        purpose: Purpose,
+        result: Arc<Result<Fetched, GitError>>,
+    },
+    Published {
+        id: String,
+        /// The paths sent, with what they were sent as (`None`: removed).
+        sent: Arc<Vec<(String, Option<String>)>>,
+        result: Arc<Result<String, GitError>>,
+    },
+}
+
+/// What a fetch brings, until the user applies or discards it.
+#[derive(Clone, Debug)]
+pub struct Review {
+    pub id: String,
+    pub commit: Option<String>,
+    pub theirs: Tree,
+    pub mine: Tree,
+    /// Path → the name here that `mine` was read from.
+    pub names: BTreeMap<String, String>,
+    pub plan: Plan,
+    pub choices: BTreeMap<String, Choice>,
+    pub skipped: usize,
+}
+
+/// What a publish would send, until the user confirms it.
+#[derive(Clone, Debug)]
+pub struct Outgoing {
+    pub id: String,
+    pub commit: Option<String>,
+    pub changes: Vec<(String, Change)>,
+    pub include: Vec<bool>,
+    pub mine: Tree,
+    /// The library has no manifest yet: the publish writes one.
+    pub needs_manifest: bool,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// The folder of the libraries (`None`: no data folder, as in tests).
+    pub dir: Option<PathBuf>,
+    pub git: Option<Git>,
+    pub libraries: Vec<Library>,
+    /// Folders whose `library.json` could not be used.
+    pub bad: usize,
+    /// The library a git job runs for (one at a time).
+    pub busy: Option<String>,
+    /// Libraries still to fetch after the start (one after the other, until one has
+    /// something to review).
+    pub start_queue: Vec<String>,
+    /// The last outcome per library; `true`: an error.
+    pub status: HashMap<String, (String, bool)>,
+    pub review: Option<Review>,
+    pub outgoing: Option<Outgoing>,
+    /// `hosts.toml` (`None`: no host lists, as in tests).
+    pub hosts_file: Option<PathBuf>,
+    /// Patina's data folder for the plugin stores (`None`: no plugin data).
+    pub data_dir: Option<PathBuf>,
+    /// Tests: git jobs run at once, on the calling thread.
+    #[cfg(test)]
+    pub run_now: bool,
+}
+
+impl State {
+    /// The libraries of the real data folder.
+    pub fn at_start() -> State {
+        let dir = store::default_dir();
+        let (libraries, bad) = dir.as_deref().map(store::load_all).unwrap_or_default();
+        if bad > 0 {
+            log::warn!("{bad} team library folder(s) could not be read");
+        }
+        State {
+            dir,
+            git: Git::system(),
+            libraries,
+            bad,
+            hosts_file: lists::default_path(),
+            data_dir: crate::plugin::data_dir(),
+            ..State::default()
+        }
+    }
+
+    fn library(&self, id: &str) -> Option<&Library> {
+        self.libraries.iter().find(|library| library.id == id)
+    }
+
+    fn library_mut(&mut self, id: &str) -> Option<&mut Library> {
+        self.libraries.iter_mut().find(|library| library.id == id)
+    }
+
+    /// (kind, name here) of every item any library holds.
+    fn tracked(&self) -> BTreeSet<(Kind, String)> {
+        self.libraries
+            .iter()
+            .flat_map(|library| library.items.iter())
+            .filter_map(|(path, item)| Some((layout::kind_of(path)?, item.local.clone())))
+            .collect()
+    }
+}
+
+/// Patina's own items, read once for a merge and changed in place by an apply; written back
+/// only where something changed ([`App::library_write`]).
+struct Local {
+    snippets: Snippets,
+    snippets_changed: bool,
+    rules: Vec<Spec>,
+    rules_changed: bool,
+    hosts: Option<(PathBuf, HostsFile)>,
+    hosts_changed: bool,
+    runbooks: Option<PathBuf>,
+    /// File name → new text (`None`: remove).
+    runbook_writes: BTreeMap<String, Option<String>>,
+    data_dir: Option<PathBuf>,
+    /// (plugin, key) → new value (`None`: remove).
+    data_writes: BTreeMap<(String, String), Option<String>>,
+}
+
+impl Local {
+    /// The item of `kind` called `name` here (`path`: its library path, for plugin data).
+    fn get(&self, kind: Kind, path: &str, name: &str) -> Option<Item> {
+        match kind {
+            Kind::Snippet => self.snippets.get(name).cloned().map(Item::Snippet),
+            Kind::Rule => self
+                .rules
+                .iter()
+                .find(|spec| spec.name == name)
+                .cloned()
+                .map(|spec| Item::Rule(Box::new(spec))),
+            Kind::HostList => self
+                .hosts
+                .as_ref()?
+                .1
+                .lists
+                .iter()
+                .find(|list| list.name == name)
+                .cloned()
+                .map(Item::HostList),
+            Kind::Runbook => {
+                if let Some(write) = self.runbook_writes.get(name) {
+                    return write.clone().map(Item::Runbook);
+                }
+                let folder = self.runbooks.as_ref()?;
+                if !runbook_name_ok(name) {
+                    return None;
+                }
+                let text =
+                    crate::config::read_bounded(&folder.join(name), layout::MAX_ITEM_BYTES as u64)
+                        .ok()??;
+                Some(Item::Runbook(text))
+            }
+            Kind::PluginData => {
+                let plugin = layout::plugin_of(path)?.to_owned();
+                if let Some(write) = self.data_writes.get(&(plugin.clone(), name.to_owned())) {
+                    return write.clone().map(Item::Data);
+                }
+                let store = self.store(&plugin)?;
+                store.get(name.as_bytes()).ok()?.map(Item::Data)
+            }
+        }
+    }
+
+    fn store(&self, plugin: &str) -> Option<Arc<kv::Store>> {
+        let dir = self.data_dir.as_ref()?;
+        crate::plugin::valid_name(plugin)
+            .then(|| kv::open(dir, plugin, crate::policy::current().plugin_store_limit()))
+    }
+
+    /// Whether items of `kind` can be read and written here (for plugin data: of `path`'s
+    /// plugin).
+    fn available(&self, kind: Kind, path: &str) -> bool {
+        match kind {
+            Kind::Snippet | Kind::Rule => true,
+            Kind::HostList => self.hosts.is_some(),
+            Kind::Runbook => self.runbooks.is_some(),
+            Kind::PluginData => layout::plugin_of(path)
+                .and_then(|plugin| self.store(plugin))
+                .is_some_and(|store| store.keys(b"").is_ok()),
+        }
+    }
+
+    /// Whether `name` is taken by an item of `kind` (for plugin data: in `path`'s plugin).
+    fn taken(&self, kind: Kind, path: &str, name: &str) -> bool {
+        self.get(kind, path, name).is_some()
+    }
+
+    /// Puts `item` here: in place of `replace` (the item `mine` was read from), or as a new
+    /// item under its name (a free one when that is taken). Its name here.
+    fn put(
+        &mut self,
+        kind: Kind,
+        path: &str,
+        replace: Option<&str>,
+        item: Item,
+    ) -> Result<String, String> {
+        let full = || tr("The list is full.").to_owned();
+        match (kind, item) {
+            (Kind::Snippet, Item::Snippet(mut snippet)) => {
+                let at =
+                    replace.and_then(|old| self.snippets.list.iter().position(|s| s.name == old));
+                if let Some(at) = at {
+                    self.snippets.list.remove(at);
+                }
+                if self.snippets.name_taken(&snippet.name, None) {
+                    snippet.name = self.snippets.free_name(&snippet.name);
+                }
+                if self.snippets.list.len() >= crate::snippets::MAX_SNIPPETS {
+                    return Err(full());
+                }
+                let name = snippet.name.clone();
+                self.snippets
+                    .list
+                    .insert(at.unwrap_or(self.snippets.list.len()), snippet);
+                self.snippets_changed = true;
+                Ok(name)
+            }
+            (Kind::Rule, Item::Rule(mut spec)) => {
+                let at = replace.and_then(|old| self.rules.iter().position(|s| s.name == old));
+                // Off and never automatic when it arrives; an update keeps what the user
+                // switched here.
+                let (enabled, automatic) = at
+                    .map(|at| (self.rules[at].enabled, self.rules[at].automatic))
+                    .unwrap_or((false, false));
+                spec.enabled = enabled;
+                spec.automatic = automatic;
+                if let Some(at) = at {
+                    self.rules.remove(at);
+                }
+                let rules = &self.rules;
+                let taken = |name: &str| {
+                    rules
+                        .iter()
+                        .any(|s| crate::cleantext::same_name(&s.name, name))
+                };
+                if taken(&spec.name) {
+                    spec.name = crate::cleantext::free_name(
+                        &spec.name,
+                        crate::rules::MAX_NAME_CHARS,
+                        taken,
+                    );
+                }
+                if self.rules.len() >= crate::rules::MAX_RULES {
+                    return Err(full());
+                }
+                let name = spec.name.clone();
+                self.rules.insert(at.unwrap_or(self.rules.len()), *spec);
+                self.rules_changed = true;
+                Ok(name)
+            }
+            (Kind::HostList, Item::HostList(mut list)) => {
+                let Some((_, file)) = &mut self.hosts else {
+                    return Err(tr("Host lists are not available here.").to_owned());
+                };
+                let at = replace.and_then(|old| file.lists.iter().position(|l| l.name == old));
+                if let Some(at) = at {
+                    list.device_only = false;
+                    file.lists.remove(at);
+                }
+                let lists_now = &file.lists;
+                let taken = |name: &str| lists_now.iter().any(|l| l.name == name);
+                if taken(&list.name) {
+                    list.name =
+                        crate::cleantext::free_name(&list.name, lists::MAX_NAME_CHARS, taken);
+                }
+                let name = list.name.clone();
+                file.lists.insert(at.unwrap_or(file.lists.len()), list);
+                self.hosts_changed = true;
+                Ok(name)
+            }
+            (Kind::Runbook, Item::Runbook(text)) => {
+                if self.runbooks.is_none() {
+                    return Err(tr("Runbooks are not available here.").to_owned());
+                }
+                let file = path.rsplit('/').next().unwrap_or("runbook.md");
+                let name = match replace {
+                    Some(old) => old.to_owned(),
+                    None => self.free_runbook(file),
+                };
+                self.runbook_writes.insert(name.clone(), Some(text));
+                Ok(name)
+            }
+            (Kind::PluginData, Item::Data(value)) => {
+                let (Some(plugin), Some(key)) = (layout::plugin_of(path), layout::key_of(path))
+                else {
+                    return Err(tr("Plugin data are not available here.").to_owned());
+                };
+                if !self.available(kind, path) {
+                    return Err(tr("Plugin data are not available here.").to_owned());
+                }
+                self.data_writes
+                    .insert((plugin.to_owned(), key.clone()), Some(value));
+                Ok(key)
+            }
+            _ => Err(tr("The item does not fit its folder.").to_owned()),
+        }
+    }
+
+    /// Removes the item of `kind` called `name`.
+    fn remove(&mut self, kind: Kind, path: &str, name: &str) {
+        match kind {
+            Kind::Snippet => {
+                let before = self.snippets.list.len();
+                self.snippets.list.retain(|s| s.name != name);
+                self.snippets_changed |= before != self.snippets.list.len();
+            }
+            Kind::Rule => {
+                let before = self.rules.len();
+                self.rules.retain(|s| s.name != name);
+                self.rules_changed |= before != self.rules.len();
+            }
+            Kind::HostList => {
+                if let Some((_, file)) = &mut self.hosts {
+                    let before = file.lists.len();
+                    file.lists.retain(|l| l.name != name);
+                    self.hosts_changed |= before != file.lists.len();
+                }
+            }
+            Kind::Runbook => {
+                if runbook_name_ok(name) {
+                    self.runbook_writes.insert(name.to_owned(), None);
+                }
+            }
+            Kind::PluginData => {
+                if let Some(plugin) = layout::plugin_of(path) {
+                    self.data_writes
+                        .insert((plugin.to_owned(), name.to_owned()), None);
+                }
+            }
+        }
+    }
+
+    /// Adds `item` as an own copy under a free name; its name here.
+    fn copy(&mut self, kind: Kind, path: &str, item: Item) -> Result<String, String> {
+        match (kind, &item) {
+            (Kind::Runbook, _) => {
+                let file = path.rsplit('/').next().unwrap_or("runbook.md");
+                let stem = file.strip_suffix(".md").unwrap_or(file);
+                let name = self.free_runbook(&format!("{stem}-copy.md"));
+                if let Item::Runbook(text) = item {
+                    self.runbook_writes.insert(name.clone(), Some(text));
+                }
+                Ok(name)
+            }
+            (Kind::PluginData, Item::Data(value)) => {
+                let plugin = layout::plugin_of(path).unwrap_or_default().to_owned();
+                let key = layout::key_of(path).unwrap_or_default();
+                let free = crate::cleantext::free_name(&format!("{key} copy"), 200, |name| {
+                    self.taken(kind, path, name)
+                });
+                self.data_writes
+                    .insert((plugin, free.clone()), Some(value.clone()));
+                Ok(free)
+            }
+            _ => {
+                let name = item.name().unwrap_or_default();
+                let base = format!("{name} {}", tr("copy"));
+                let free = crate::cleantext::free_name(&base, crate::rules::MAX_NAME_CHARS, |n| {
+                    self.taken(kind, path, n)
+                });
+                self.put(kind, path, None, item.renamed(&free))
+            }
+        }
+    }
+
+    /// A runbook file name that is free: `name`, else `stem-2.md`, ...
+    fn free_runbook(&self, name: &str) -> String {
+        let stem = name.strip_suffix(".md").unwrap_or(name);
+        (1..)
+            .map(|n| match n {
+                1 => format!("{stem}.md"),
+                n => format!("{stem}-{n}.md"),
+            })
+            .find(|candidate| !self.taken(Kind::Runbook, "", candidate))
+            .expect("a number is free")
+    }
+}
+
+/// A runbook file name Patina writes: a file name of the layout ending in `.md`.
+fn runbook_name_ok(name: &str) -> bool {
+    layout::kind_of(&format!("runbooks/{name}")) == Some(Kind::Runbook)
+}
+
+/// The name here of a library item that Patina does not hold yet.
+fn name_for(kind: Kind, path: &str, text: &str) -> Option<String> {
+    match kind {
+        Kind::Runbook => path.rsplit('/').next().map(str::to_owned),
+        Kind::PluginData => layout::key_of(path),
+        _ => items::parse(kind, text.as_bytes())?
+            .name()
+            .map(str::to_owned),
+    }
+}
+
+/// A short description of an item for the lists of the page.
+fn shown_name(kind: Kind, path: &str, text: Option<&String>, local: Option<&String>) -> String {
+    if let Some(local) = local {
+        return local.clone();
+    }
+    text.and_then(|text| name_for(kind, path, text))
+        .unwrap_or_else(|| path.to_owned())
+}
+
+impl App {
+    /// Patina's own items as they are now.
+    fn library_local(&self) -> Local {
+        let hosts = self.library.hosts_file.clone().and_then(|path| {
+            let file = lists::load_file(&path).ok()?;
+            Some((path, file))
+        });
+        Local {
+            snippets: self.settings.snippets.clone(),
+            snippets_changed: false,
+            rules: self.settings.rules.list.clone(),
+            rules_changed: false,
+            hosts,
+            hosts_changed: false,
+            runbooks: self
+                .config_file
+                .path
+                .as_deref()
+                .map(crate::runbook::folder_beside),
+            runbook_writes: BTreeMap::new(),
+            data_dir: self.library.data_dir.clone(),
+            data_writes: BTreeMap::new(),
+        }
+    }
+
+    /// Mine for the merge: the items Patina holds from `library`, and for each new item of
+    /// `theirs` an own item of the same name that no library holds (it would be overwritten,
+    /// so it is a conflict unless it is the same). With the names they were read from.
+    fn library_mine(
+        &self,
+        local: &Local,
+        library: &Library,
+        theirs: &Tree,
+    ) -> (Tree, BTreeMap<String, String>) {
+        let tracked = self.library.tracked();
+        let mut mine = Tree::new();
+        let mut names = BTreeMap::new();
+        for (path, synced) in &library.items {
+            let Some(kind) = layout::kind_of(path) else {
+                continue;
+            };
+            if !local.available(kind, path) {
+                // Not reachable here (no plugin store, no host lists file): unchanged, never
+                // a removal.
+                if let Some(base) = &synced.base {
+                    mine.insert(path.clone(), base.clone());
+                }
+            } else if let Some(item) = local.get(kind, path, &synced.local) {
+                mine.insert(path.clone(), items::render(&item));
+            }
+            names.insert(path.clone(), synced.local.clone());
+        }
+        for (path, text) in theirs {
+            if library.items.contains_key(path) {
+                continue;
+            }
+            let Some(kind) = layout::kind_of(path) else {
+                continue;
+            };
+            let Some(name) = name_for(kind, path, text) else {
+                continue;
+            };
+            if tracked.contains(&(kind, name.clone())) {
+                continue;
+            }
+            if let Some(item) = local.get(kind, path, &name) {
+                mine.insert(path.clone(), items::render(&item));
+                names.insert(path.clone(), name);
+            }
+        }
+        (mine, names)
+    }
+
+    /// Writes back what an apply changed in `local`.
+    fn library_write(&mut self, mut local: Local) -> usize {
+        let mut failed = 0;
+        if local.snippets_changed {
+            self.settings.snippets = std::mem::take(&mut local.snippets);
+            self.save_snippets();
+            self.snippets_changed();
+        }
+        if local.rules_changed {
+            self.settings.rules.list = std::mem::take(&mut local.rules);
+            crate::rules::check::check_set(&mut self.settings.rules);
+            self.save_rules();
+            self.rules_rebuild();
+        }
+        if let (true, Some((path, file))) = (local.hosts_changed, &local.hosts) {
+            match lists::save(path, file) {
+                Ok(Some(notice)) => self.add_notice(notice),
+                Ok(None) => {}
+                Err(error) => {
+                    failed += 1;
+                    self.add_notice(error);
+                }
+            }
+            if let Some(dialog) = &mut self.settings_dialog {
+                dialog.hosts.lists = file.lists.clone();
+            }
+        }
+        if let Some(folder) = &local.runbooks {
+            for (name, text) in &local.runbook_writes {
+                let path = folder.join(name);
+                let result = match text {
+                    Some(text) => crate::config::write_atomic(&path, |file| {
+                        std::io::Write::write_all(file, text.as_bytes())
+                    }),
+                    None => match std::fs::remove_file(&path) {
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        other => other,
+                    },
+                };
+                if result.is_err() {
+                    failed += 1;
+                }
+            }
+            if !local.runbook_writes.is_empty() {
+                self.runbooks_opened();
+            }
+        }
+        let mut by_plugin: BTreeMap<&str, Vec<(&str, &Option<String>)>> = BTreeMap::new();
+        for ((plugin, key), value) in &local.data_writes {
+            by_plugin.entry(plugin).or_default().push((key, value));
+        }
+        for (plugin, writes) in by_plugin {
+            let Some(store) = local.store(plugin) else {
+                failed += writes.len();
+                continue;
+            };
+            let mut txn = kv::Txn::new(store.clone());
+            let ok = writes.iter().all(|(key, value)| match value {
+                Some(value) => txn.set(key.as_bytes(), value.clone().into_bytes()).is_ok(),
+                None => txn.delete(key.as_bytes()).is_ok(),
+            });
+            if ok {
+                txn.commit();
+                store.flush();
+            } else {
+                failed += writes.len();
+            }
+        }
+        if failed > 0 {
+            log::warn!("team library: {failed} item(s) could not be written");
+        }
+        self.dialog_reload();
+        failed
+    }
+
+    /// The badges of every item from a library.
+    fn library_badges(&self) {
+        let badges = self
+            .library
+            .libraries
+            .iter()
+            .flat_map(|library| {
+                library.items.iter().filter_map(|(path, item)| {
+                    Some((
+                        (layout::kind_of(path)?, item.local.clone()),
+                        library.name.clone(),
+                    ))
+                })
+            })
+            .collect();
+        crate::library::set_badges(badges);
+    }
+
+    fn library_status(&mut self, id: &str, text: String, error: bool) {
+        self.library.status.insert(id.to_owned(), (text, error));
+    }
+
+    fn library_save(&mut self, id: &str) {
+        let (Some(dir), Some(library)) = (self.library.dir.clone(), self.library.library(id))
+        else {
+            return;
+        };
+        if let Err(err) = store::save(&dir, library) {
+            log::warn!("team library state could not be saved: {}", err.kind());
+            let text = tr("The library state could not be saved.").to_owned();
+            self.library_status(id, text, true);
+        }
+    }
+
+    /// The libraries that fetch when Patina starts (their review waits on the page).
+    pub(crate) fn library_start(&mut self) -> Task<Message> {
+        self.library_badges();
+        self.library.start_queue = self
+            .library
+            .libraries
+            .iter()
+            .rev()
+            .filter(|library| library.fetch_at_start)
+            .map(|library| library.id.clone())
+            .collect();
+        self.library_next_start()
+    }
+
+    /// The next fetch of the start, unless a review waits for the user.
+    fn library_next_start(&mut self) -> Task<Message> {
+        if self.library.review.is_some() || self.library.busy.is_some() {
+            self.library.start_queue.clear();
+            return Task::none();
+        }
+        match self.library.start_queue.pop() {
+            Some(id) => self.library_fetch(&id, Purpose::Fetch),
+            None => Task::none(),
+        }
+    }
+
+    /// Starts a fetch of library `id` (making its clone first if there is none).
+    fn library_fetch(&mut self, id: &str, purpose: Purpose) -> Task<Message> {
+        if self.library.busy.is_some() {
+            return Task::none();
+        }
+        let Some(library) = self.library.library(id).cloned() else {
+            return Task::none();
+        };
+        if let Some(why) = crate::policy::current().library.refusal(&library.url) {
+            self.library_status(id, why.to_owned(), true);
+            return Task::none();
+        }
+        let (Some(git), Some(dir)) = (self.library.git.clone(), self.library.dir.clone()) else {
+            self.library_status(id, GitError::NotInstalled.message(), true);
+            return Task::none();
+        };
+        self.library.busy = Some(id.to_owned());
+        self.library_status(id, tr("Fetching…").to_owned(), false);
+        let repo = dir.join(&library.id).join(store::REPO);
+        let id = id.to_owned();
+        let job = move || {
+            if !repo.exists() {
+                git.init(&repo, &library.url, &library.branch)?;
+            }
+            let commit = git.fetch(&repo, &library.branch)?;
+            let files = match &commit {
+                Some(commit) => git.read(&repo, commit)?,
+                None => Files::default(),
+            };
+            Ok(Fetched { commit, files })
+        };
+        #[cfg(test)]
+        if self.library.run_now {
+            return self.library_message(Msg::Fetched {
+                id,
+                purpose,
+                result: Arc::new(job()),
+            });
+        }
+        Task::perform(crate::updater::blocking(job), move |result| {
+            let result = result.unwrap_or_else(|why| Err(GitError::Start(why)));
+            Message::Library(Msg::Fetched {
+                id: id.clone(),
+                purpose,
+                result: Arc::new(result),
+            })
+        })
+    }
+
+    pub(crate) fn library_message(&mut self, message: Msg) -> Task<Message> {
+        let task = match message {
+            Msg::Fetched {
+                id,
+                purpose,
+                result,
+            } => {
+                self.library.busy = None;
+                let task = match result.as_ref() {
+                    Ok(fetched) => self.library_fetched(&id, purpose, fetched),
+                    Err(error) => {
+                        log::warn!("team library fetch failed ({})", error.log_kind());
+                        self.library_status(&id, error.message(), true);
+                        Task::none()
+                    }
+                };
+                if self.library.start_queue.is_empty() {
+                    task
+                } else {
+                    Task::batch([task, self.library_next_start()])
+                }
+            }
+            Msg::Published { id, sent, result } => {
+                self.library.busy = None;
+                self.library_published(&id, &sent, result.as_ref())
+            }
+        };
+        self.library_page_refresh();
+        task
+    }
+
+    /// A fetch came back: compares and shows (or, when nothing comes in, takes the new commit;
+    /// for a publish, goes on to its list).
+    fn library_fetched(&mut self, id: &str, purpose: Purpose, fetched: &Fetched) -> Task<Message> {
+        let Some(library) = self.library.library(id).cloned() else {
+            return Task::none();
+        };
+        let mut needs_manifest = true;
+        if let Some(bytes) = fetched.files.files.get(layout::MANIFEST) {
+            needs_manifest = false;
+            match manifest::parse(&String::from_utf8_lossy(bytes)) {
+                manifest::Read::Ok(_) => {}
+                manifest::Read::Newer(_) => {
+                    let text =
+                        tr("This library was made by a newer Patina: update Patina to use it.");
+                    self.library_status(id, text.to_owned(), true);
+                    return Task::none();
+                }
+                manifest::Read::Bad => {
+                    let text = tr("The library's patina-library.toml cannot be read.");
+                    self.library_status(id, text.to_owned(), true);
+                    return Task::none();
+                }
+            }
+        }
+        let mut theirs = Tree::new();
+        let mut skipped = fetched.files.skipped;
+        for (path, bytes) in &fetched.files.files {
+            let Some(kind) = layout::kind_of(path) else {
+                continue;
+            };
+            match items::canonical(kind, bytes) {
+                Some(text) => {
+                    theirs.insert(path.clone(), text);
+                }
+                None => skipped += 1,
+            }
+        }
+        let local = self.library_local();
+        let (mine, names) = self.library_mine(&local, &library, &theirs);
+        let plan = merge::plan(&library.base(), &mine, &theirs);
+        let review = Review {
+            id: id.to_owned(),
+            commit: fetched.commit.clone(),
+            theirs,
+            mine,
+            names,
+            plan,
+            choices: BTreeMap::new(),
+            skipped,
+        };
+        if !review.plan.is_empty() {
+            let text = match purpose {
+                Purpose::Publish => tr("The library has changes: apply them, then publish."),
+                Purpose::Fetch => tr("Fetched: check the changes below and apply them."),
+            };
+            self.library_status(id, text.to_owned(), false);
+            self.library.outgoing = None;
+            self.library.review = Some(review);
+            return Task::none();
+        }
+        // Nothing comes in: the new commit and bases are taken at once.
+        self.library.review = Some(review);
+        self.library_apply();
+        if purpose == Purpose::Fetch {
+            return Task::none();
+        }
+        let Some(library) = self.library.library(id).cloned() else {
+            return Task::none();
+        };
+        let local = self.library_local();
+        let (mine, _) = self.library_mine(&local, &library, &Tree::new());
+        let changes = merge::outgoing(&library.base(), &mine);
+        if changes.is_empty() {
+            self.library_status(id, tr("Nothing to publish.").to_owned(), false);
+            return Task::none();
+        }
+        self.library_status(id, tr("Check what will be published.").to_owned(), false);
+        self.library.outgoing = Some(Outgoing {
+            id: id.to_owned(),
+            commit: library.commit,
+            include: vec![true; changes.len()],
+            changes,
+            mine,
+            needs_manifest,
+        });
+        Task::none()
+    }
+
+    /// Applies the review once every conflict has a choice.
+    fn library_apply(&mut self) {
+        let Some(review) = self.library.review.take() else {
+            return;
+        };
+        let Some(outcome) = merge::resolve(&review.plan, &review.choices) else {
+            self.library.review = Some(review);
+            return;
+        };
+        let Some(library) = self.library.library(&review.id).cloned() else {
+            return;
+        };
+        let mut local = self.library_local();
+        let paths: BTreeSet<&String> = review
+            .theirs
+            .keys()
+            .chain(library.items.keys())
+            .chain(outcome.tree.keys())
+            .collect();
+        let mut items = BTreeMap::new();
+        let mut failed = 0;
+        for path in paths {
+            let Some(kind) = layout::kind_of(path) else {
+                continue;
+            };
+            let target = outcome.tree.get(path);
+            let replace = review.names.get(path).map(String::as_str);
+            let mut name = replace.map(str::to_owned);
+            if target != review.mine.get(path) {
+                let written = match target {
+                    Some(text) => match items::parse(kind, text.as_bytes()) {
+                        Some(item) => local.put(kind, path, replace, item).map(|n| name = Some(n)),
+                        None => Err(String::new()),
+                    },
+                    None => {
+                        if let Some(old) = replace {
+                            local.remove(kind, path, old);
+                        }
+                        Ok(())
+                    }
+                };
+                if written.is_err() {
+                    // Not here: the item keeps its old base, the next fetch tries again.
+                    failed += 1;
+                    if let Some(old) = library.items.get(path) {
+                        items.insert(path.clone(), old.clone());
+                    }
+                    continue;
+                }
+            }
+            let base = review.theirs.get(path).cloned();
+            if target.is_none() && base.is_none() {
+                continue;
+            }
+            let name = name.or_else(|| name_for(kind, path, target.or(base.as_ref())?));
+            if let Some(local_name) = name {
+                items.insert(
+                    path.clone(),
+                    Synced {
+                        local: local_name,
+                        base,
+                    },
+                );
+            }
+        }
+        let copies = outcome.copies.len();
+        for (path, text) in &outcome.copies {
+            let copied = layout::kind_of(path)
+                .and_then(|kind| Some((kind, items::parse(kind, text.as_bytes())?)))
+                .map(|(kind, item)| local.copy(kind, path, item));
+            if !matches!(copied, Some(Ok(_))) {
+                failed += 1;
+            }
+        }
+        failed += self.library_write(local);
+        if let Some(library) = self.library.library_mut(&review.id) {
+            library.items = items;
+            library.commit = review.commit.clone();
+        }
+        self.library_save(&review.id);
+        self.library_badges();
+        let incoming = review.plan.incoming.len() + review.plan.conflicts.len();
+        let mut text = if incoming == 0 {
+            tr("Up to date.").to_owned()
+        } else {
+            count_text(incoming, "Applied 1 change.", "Applied {count} changes.")
+        };
+        if copies > 0 {
+            text += " ";
+            text += &count_text(copies, "1 local copy kept.", "{count} local copies kept.");
+        }
+        if review.skipped > 0 {
+            text += " ";
+            text += &count_text(
+                review.skipped,
+                "1 file of the library could not be used.",
+                "{count} files of the library could not be used.",
+            );
+        }
+        if failed > 0 {
+            text += " ";
+            text += &count_text(
+                failed,
+                "1 item could not be written here.",
+                "{count} items could not be written here.",
+            );
+        }
+        self.library_status(&review.id, text, failed > 0);
+    }
+
+    /// Starts the publish the user confirmed.
+    fn library_push(&mut self) -> Task<Message> {
+        let Some(outgoing) = self.library.outgoing.take() else {
+            return Task::none();
+        };
+        let Some(library) = self.library.library(&outgoing.id).cloned() else {
+            return Task::none();
+        };
+        let (Some(git), Some(dir)) = (self.library.git.clone(), self.library.dir.clone()) else {
+            return Task::none();
+        };
+        if self.library.busy.is_some() {
+            self.library.outgoing = Some(outgoing);
+            return Task::none();
+        }
+        let sent: Vec<(String, Option<String>)> = outgoing
+            .changes
+            .iter()
+            .zip(&outgoing.include)
+            .filter(|(_, include)| **include)
+            .map(|((path, _), _)| (path.clone(), outgoing.mine.get(path).cloned()))
+            .collect();
+        if sent.is_empty() {
+            return Task::none();
+        }
+        let mut writes: Vec<Write_> = sent
+            .iter()
+            .map(|(path, text)| (path.clone(), text.clone().map(String::into_bytes)))
+            .collect();
+        if outgoing.needs_manifest {
+            let text = manifest::serialize(&Manifest {
+                format: manifest::FORMAT,
+                name: library.name.clone(),
+                description: String::new(),
+            });
+            writes.push((layout::MANIFEST.to_owned(), Some(text.into_bytes())));
+        }
+        let message = format!(
+            "Update the team library from Patina ({} item{})",
+            sent.len(),
+            if sent.len() == 1 { "" } else { "s" }
+        );
+        self.library.busy = Some(library.id.clone());
+        self.library_status(&library.id, tr("Publishing…").to_owned(), false);
+        let repo = dir.join(&library.id).join(store::REPO);
+        let id = library.id.clone();
+        let parent = outgoing.commit.clone();
+        let sent = Arc::new(sent);
+        let job = move || git.publish(&repo, &library.branch, parent.as_deref(), &writes, &message);
+        #[cfg(test)]
+        if self.library.run_now {
+            return self.library_message(Msg::Published {
+                id,
+                sent,
+                result: Arc::new(job()),
+            });
+        }
+        Task::perform(crate::updater::blocking(job), move |result| {
+            let result = result.unwrap_or_else(|why| Err(GitError::Start(why)));
+            Message::Library(Msg::Published {
+                id: id.clone(),
+                sent: sent.clone(),
+                result: Arc::new(result),
+            })
+        })
+    }
+
+    fn library_published(
+        &mut self,
+        id: &str,
+        sent: &[(String, Option<String>)],
+        result: &Result<String, GitError>,
+    ) -> Task<Message> {
+        match result {
+            Ok(commit) => {
+                if let Some(library) = self.library.library_mut(id) {
+                    library.commit = Some(commit.clone());
+                    for (path, text) in sent {
+                        match text {
+                            Some(text) => {
+                                if let Some(item) = library.items.get_mut(path) {
+                                    item.base = Some(text.clone());
+                                }
+                            }
+                            None => {
+                                library.items.remove(path);
+                            }
+                        }
+                    }
+                }
+                self.library_save(id);
+                self.library_badges();
+                let text = count_text(
+                    sent.len(),
+                    "Published 1 change.",
+                    "Published {count} changes.",
+                );
+                self.library_status(id, text, false);
+                Task::none()
+            }
+            Err(GitError::Rejected) => {
+                // Never forced: fetch what came in and show it.
+                self.library_status(id, GitError::Rejected.message(), true);
+                self.library_fetch(id, Purpose::Publish)
+            }
+            Err(error) => {
+                log::warn!("team library publish failed ({})", error.log_kind());
+                self.library_status(id, error.message(), true);
+                Task::none()
+            }
+        }
+    }
+
+    /// A request of the settings page.
+    pub(crate) fn library_request(&mut self, request: Request) -> Task<Message> {
+        let task = match request {
+            Request::Add { name, url, branch } => self.library_add(name, url, branch),
+            Request::Remove(id) => {
+                if self.library.busy.as_deref() != Some(id.as_str()) {
+                    if let Some(dir) = &self.library.dir {
+                        let _ = store::remove(dir, &id);
+                    }
+                    self.library.libraries.retain(|library| library.id != id);
+                    self.library.status.remove(&id);
+                    if self.library.review.as_ref().is_some_and(|r| r.id == id) {
+                        self.library.review = None;
+                    }
+                    if self.library.outgoing.as_ref().is_some_and(|o| o.id == id) {
+                        self.library.outgoing = None;
+                    }
+                    self.library_badges();
+                }
+                Task::none()
+            }
+            Request::Fetch(id) => self.library_fetch(&id, Purpose::Fetch),
+            Request::Publish(id) => self.library_fetch(&id, Purpose::Publish),
+            Request::FetchAtStart(id, on) => {
+                if let Some(library) = self.library.library_mut(&id) {
+                    library.fetch_at_start = on;
+                }
+                self.library_save(&id);
+                Task::none()
+            }
+            Request::Choose(path, choice) => {
+                if let Some(review) = &mut self.library.review {
+                    if review.plan.conflicts.iter().any(|c| c.path == path) {
+                        review.choices.insert(path, choice);
+                    }
+                }
+                Task::none()
+            }
+            Request::Apply => {
+                self.library_apply();
+                Task::none()
+            }
+            Request::Discard => {
+                if let Some(review) = self.library.review.take() {
+                    self.library_status(&review.id, tr("Nothing was changed.").to_owned(), false);
+                }
+                Task::none()
+            }
+            Request::Include(index, on) => {
+                if let Some(include) = self
+                    .library
+                    .outgoing
+                    .as_mut()
+                    .and_then(|outgoing| outgoing.include.get_mut(index))
+                {
+                    *include = on;
+                }
+                Task::none()
+            }
+            Request::ConfirmPublish => self.library_push(),
+            Request::CancelPublish => {
+                if let Some(outgoing) = self.library.outgoing.take() {
+                    self.library_status(
+                        &outgoing.id,
+                        tr("Nothing was published.").to_owned(),
+                        false,
+                    );
+                }
+                Task::none()
+            }
+            Request::Share(id, kind, name, plugin) => {
+                self.library_share(&id, kind, &name, plugin.as_deref());
+                Task::none()
+            }
+            Request::Copy(id, path) => {
+                self.library_copy(&id, &path);
+                Task::none()
+            }
+        };
+        self.library_page_refresh();
+        task
+    }
+
+    fn library_add(&mut self, name: String, url: String, branch: String) -> Task<Message> {
+        let checked = layout::clean_name(&name).and_then(|name| {
+            layout::check_url(&url)?;
+            layout::check_branch(&branch)?;
+            Ok(name)
+        });
+        let name = match checked {
+            Ok(name) => name,
+            Err(why) => {
+                self.library_page_error(why.message().to_owned());
+                return Task::none();
+            }
+        };
+        if let Some(why) = crate::policy::current().library.refusal(&url) {
+            self.library_page_error(why.to_owned());
+            return Task::none();
+        }
+        if self.library.libraries.len() >= layout::MAX_LIBRARIES {
+            self.library_page_error(tr("There are as many libraries as Patina keeps.").to_owned());
+            return Task::none();
+        }
+        let Some(dir) = self.library.dir.clone() else {
+            self.library_page_error(tr("Patina has no data folder for libraries.").to_owned());
+            return Task::none();
+        };
+        let taken: Vec<String> = self
+            .library
+            .libraries
+            .iter()
+            .map(|l| l.id.clone())
+            .collect();
+        let library = Library {
+            version: store::VERSION,
+            id: store::free_id(&name, &taken),
+            name,
+            url,
+            branch,
+            ..Library::default()
+        };
+        if let Err(err) = store::save(&dir, &library) {
+            log::warn!("team library could not be saved: {}", err.kind());
+            self.library_page_error(tr("The library state could not be saved.").to_owned());
+            return Task::none();
+        }
+        let id = library.id.clone();
+        self.library.libraries.push(library);
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.library.added();
+        }
+        self.library_fetch(&id, Purpose::Fetch)
+    }
+
+    fn library_page_error(&mut self, text: String) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.library.error = Some(text);
+        }
+    }
+
+    /// Adds an own item to library `id`: it goes out with the next publish.
+    fn library_share(&mut self, id: &str, kind: Kind, name: &str, plugin: Option<&str>) {
+        if self.library.tracked().contains(&(kind, name.to_owned())) {
+            return;
+        }
+        let local = self.library_local();
+        let Some(library) = self.library.library(id) else {
+            return;
+        };
+        let taken = |path: &str| library.items.contains_key(path);
+        let path = match kind {
+            Kind::Runbook => {
+                let stem = name.strip_suffix(".md").unwrap_or(name);
+                layout::free_path(kind, stem, None, taken)
+            }
+            _ => layout::free_path(kind, name, plugin, taken),
+        };
+        let Some(path) = path else {
+            return;
+        };
+        // Only an item that is here; a host list marked "only on this device" never leaves it.
+        match local.get(kind, &path, name) {
+            None => return,
+            Some(Item::HostList(list)) if list.device_only => return,
+            Some(_) => {}
+        }
+        if let Some(library) = self.library.library_mut(id) {
+            library.items.insert(
+                path,
+                Synced {
+                    local: name.to_owned(),
+                    base: None,
+                },
+            );
+        }
+        self.library_save(id);
+        self.library_badges();
+        let text = tr("Added: it goes out with the next publish.").to_owned();
+        self.library_status(id, text, false);
+    }
+
+    /// "Make a local copy" of an item of library `id`.
+    fn library_copy(&mut self, id: &str, path: &str) {
+        let Some(synced) = self
+            .library
+            .library(id)
+            .and_then(|l| l.items.get(path))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(kind) = layout::kind_of(path) else {
+            return;
+        };
+        let mut local = self.library_local();
+        let item = local.get(kind, path, &synced.local).or_else(|| {
+            synced
+                .base
+                .as_ref()
+                .and_then(|text| items::parse(kind, text.as_bytes()))
+        });
+        let Some(item) = item else {
+            return;
+        };
+        let result = local.copy(kind, path, item);
+        let failed = self.library_write(local);
+        let (text, error) = match result {
+            Ok(name) if failed == 0 => (
+                fill(
+                    tr("Copied as “{name}”: your own, no library changes it."),
+                    &[("name", &name)],
+                ),
+                false,
+            ),
+            Ok(_) | Err(_) => (tr("The copy could not be made.").to_owned(), true),
+        };
+        self.library_status(id, text, error);
+    }
+
+    /// The own items no library holds, for "Add to library".
+    fn library_candidates(&self) -> Vec<page::Candidate> {
+        let tracked = self.library.tracked();
+        let local = self.library_local();
+        let mut out = Vec::new();
+        let mut push = |kind: Kind, name: String, plugin: Option<String>| {
+            if !tracked.contains(&(kind, name.clone())) {
+                out.push(page::Candidate { kind, name, plugin });
+            }
+        };
+        for snippet in &local.snippets.list {
+            push(Kind::Snippet, snippet.name.clone(), None);
+        }
+        for spec in &local.rules {
+            push(Kind::Rule, spec.name.clone(), None);
+        }
+        if let Some((_, file)) = &local.hosts {
+            for list in file.lists.iter().filter(|list| !list.device_only) {
+                push(Kind::HostList, list.name.clone(), None);
+            }
+        }
+        if let Some(folder) = &local.runbooks {
+            if let Ok((entries, _)) = crate::runbook::list(folder) {
+                for entry in entries {
+                    let file = entry
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default();
+                    if runbook_name_ok(file) {
+                        push(Kind::Runbook, file.to_owned(), None);
+                    }
+                }
+            }
+        }
+        if let Some(dir) = &local.data_dir {
+            for plugin in plugins_with_data(dir) {
+                let Some(store) = local.store(&plugin) else {
+                    continue;
+                };
+                for key in store
+                    .keys(layout::SHARED_PREFIX.as_bytes())
+                    .unwrap_or_default()
+                {
+                    if layout::encode_key(&key).is_some() {
+                        push(Kind::PluginData, key, Some(plugin.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The settings page shows the libraries as they are now.
+    pub(crate) fn library_page_refresh(&mut self) {
+        if self.settings_dialog.is_none() {
+            return;
+        }
+        let policy = crate::policy::current().library.clone();
+        let rows: Vec<page::Row> = self
+            .library
+            .libraries
+            .iter()
+            .map(|library| page::Row {
+                id: library.id.clone(),
+                name: library.name.clone(),
+                url: library.url.clone(),
+                branch: library.branch.clone(),
+                fetch_at_start: library.fetch_at_start,
+                status: self.library.status.get(&library.id).cloned(),
+                refused: policy.refusal(&library.url).map(str::to_owned),
+                items: library
+                    .items
+                    .iter()
+                    .filter_map(|(path, item)| {
+                        Some(page::Item {
+                            path: path.clone(),
+                            kind: layout::kind_of(path)?,
+                            name: item.local.clone(),
+                            unpublished: item.base.is_none(),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect();
+        let review = self.library.review.as_ref().map(|review| {
+            let library = self.library.library(&review.id);
+            let local = |path: &String| library.and_then(|l| l.items.get(path)).map(|i| &i.local);
+            page::ReviewView {
+                library: library.map(|l| l.name.clone()).unwrap_or_default(),
+                incoming: review
+                    .plan
+                    .incoming
+                    .iter()
+                    .filter_map(|(path, change)| {
+                        let kind = layout::kind_of(path)?;
+                        let text = review.theirs.get(path).or_else(|| review.mine.get(path));
+                        Some((kind, shown_name(kind, path, text, local(path)), *change))
+                    })
+                    .collect(),
+                conflicts: review
+                    .plan
+                    .conflicts
+                    .iter()
+                    .filter_map(|conflict| {
+                        let kind = layout::kind_of(&conflict.path)?;
+                        let text = conflict.theirs.as_ref().or(conflict.mine.as_ref());
+                        Some(page::ConflictView {
+                            path: conflict.path.clone(),
+                            kind,
+                            name: shown_name(kind, &conflict.path, text, local(&conflict.path)),
+                            mine: conflict.mine.is_some(),
+                            theirs: conflict.theirs.is_some(),
+                            choice: review.choices.get(&conflict.path).copied(),
+                        })
+                    })
+                    .collect(),
+            }
+        });
+        let outgoing = self.library.outgoing.as_ref().map(|outgoing| {
+            let library = self.library.library(&outgoing.id);
+            page::OutgoingView {
+                library: library.map(|l| l.name.clone()).unwrap_or_default(),
+                changes: outgoing
+                    .changes
+                    .iter()
+                    .zip(&outgoing.include)
+                    .filter_map(|((path, change), include)| {
+                        let kind = layout::kind_of(path)?;
+                        let local = library.and_then(|l| l.items.get(path)).map(|i| &i.local);
+                        Some((
+                            kind,
+                            shown_name(kind, path, outgoing.mine.get(path), local),
+                            *change,
+                            *include,
+                        ))
+                    })
+                    .collect(),
+            }
+        });
+        let candidates = self.library_candidates();
+        let busy = self.library.busy.clone();
+        let blocked = (!policy.enabled)
+            .then(|| tr("The system policy does not allow team libraries.").to_owned())
+            .or_else(|| {
+                self.library
+                    .git
+                    .is_none()
+                    .then(|| GitError::NotInstalled.message())
+            });
+        if let Some(dialog) = &mut self.settings_dialog {
+            let page = &mut dialog.library;
+            page.rows = rows;
+            page.review = review;
+            page.outgoing = outgoing;
+            page.candidates = candidates;
+            page.busy = busy;
+            page.blocked = blocked;
+            page.presets = policy.urls.clone().unwrap_or_default();
+            page.unreadable = self.library.bad;
+            page.trim();
+        }
+    }
+}
+
+/// The plugins with a data folder (a store) in `data_dir`.
+fn plugins_with_data(data_dir: &Path) -> Vec<String> {
+    let Ok(read) = std::fs::read_dir(data_dir.join(kv::DIR)) else {
+        return Vec::new();
+    };
+    let mut plugins: Vec<String> = read
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| crate::plugin::valid_name(name))
+        .take(256)
+        .collect();
+    plugins.sort();
+    plugins
+}
+
+#[cfg(test)]
+mod tests;

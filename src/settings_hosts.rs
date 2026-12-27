@@ -1658,6 +1658,9 @@ fn list_row<'a>(state: &'a State, list: &'a HostList) -> Element<'a, Message> {
     if list.device_only {
         name = name.push(overlay::tag(tr("This device"), theme::PillKind::Neutral));
     }
+    if let Some(badge) = crate::library::badge(crate::library::Kind::HostList, &list.name) {
+        name = name.push(overlay::tag(badge, theme::PillKind::Neutral));
+    }
     let mut controls = row![]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);

@@ -55,6 +55,7 @@ for writing plugins.
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
+- [Team library](team-library.md): snippets, runbooks, host lists, rules and plugin data shared through a git repository, fetched and published on click
 - [Profiles](profiles.md)
 - [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
 - [Documentation from command blocks](ai-docs.md): a runbook or wiki article written by the AI assistant from the blocks you tick, saved (also for Confluence), copied or uploaded to BookStack or Confluence

@@ -587,11 +587,12 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
         dim::space_xs(),
         |index| {
             let snippet = &snippets.list[index];
+            let badge = crate::library::badge(crate::library::Kind::Snippet, &snippet.name);
             list_row(
                 group,
                 msg(Msg::Select(index)),
                 snippet.name.clone(),
-                None,
+                badge.as_deref(),
                 row_hint(snippet),
                 state.selected == Some(index),
             )

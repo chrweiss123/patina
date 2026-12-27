@@ -279,3 +279,21 @@ endpoints = ["vpn.corp.example"]     # only peers at these hosts (exact, any por
   VPN, no profile, no endpoint).
 
 More in [VPN for a pane](vpn.md).
+
+## Team libraries
+
+```toml
+[library]
+enabled = true                                       # false: no team library at all
+urls = ["https://git.corp.example/ops/library.git"]  # only these URLs
+```
+
+- With `enabled = false` the "Team library" settings page adds, fetches and
+  publishes nothing; items already taken from a library stay as the user's own.
+- `urls` allows only these URLs (compared exactly). The page offers each of them
+  with one click, so the list also presets the libraries of a team. Leave it out
+  to allow any.
+- A value that is not understood makes that setting as strict as possible (no
+  library, no URL).
+
+More in [Team library](team-library.md).

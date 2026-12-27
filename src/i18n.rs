@@ -52,6 +52,7 @@ mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_levels;
+mod de_library;
 mod de_links;
 mod de_loghl;
 mod de_menu_settings;
@@ -100,7 +101,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 89] = [
+const TABLES: [&[(&str, &str)]; 90] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -184,6 +185,7 @@ const TABLES: [&[(&str, &str)]; 89] = [
     de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
+    de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
@@ -714,6 +716,13 @@ pub(crate) mod tests {
             include_str!("vpn/conf.rs"),
             include_str!("vpn/keys.rs"),
             include_str!("vpn/ns.rs"),
+            include_str!("library/layout.rs"),
+            include_str!("library/manifest.rs"),
+            include_str!("library/allowed.rs"),
+            include_str!("library/git.rs"),
+            include_str!("library/mod.rs"),
+            include_str!("library_app.rs"),
+            include_str!("settings_library.rs"),
             include_str!("hosts/extra.rs"),
             include_str!("plugin/timer.rs"),
             include_str!("plugin/form.rs"),

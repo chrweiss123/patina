@@ -38,6 +38,7 @@ use crate::settings_hosts;
 use crate::settings_index;
 use crate::settings_keys;
 use crate::settings_layouts;
+use crate::settings_library;
 use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
@@ -92,6 +93,8 @@ pub enum Category {
     Extras,
     Keys,
     Rules,
+    /// Team libraries (see `settings_library.rs`).
+    Library,
     Plugins,
     /// The AI assistant (see `settings_ai.rs`).
     Ai,
@@ -101,7 +104,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 17] = [
+    pub const ALL: [Category; 18] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -115,6 +118,7 @@ impl Category {
         Category::Extras,
         Category::Keys,
         Category::Rules,
+        Category::Library,
         Category::Plugins,
         Category::Ai,
         Category::Transfer,
@@ -137,6 +141,7 @@ impl Category {
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
+            Category::Library => "Team library",
             Category::Plugins => "Plugins",
             Category::Ai => "AI assistant",
             Category::Transfer => "Export & Import",
@@ -165,6 +170,7 @@ impl Category {
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
+            Category::Library => Glyph::Disk,
             Category::Plugins => Glyph::Bolt,
             Category::Ai => Glyph::Cpu,
             Category::Transfer => Glyph::Swap,
@@ -469,6 +475,8 @@ pub enum Message {
     Tunnels(settings_tunnels::Msg),
     /// A message of the "VPN" page.
     Vpn(settings_vpn::Msg),
+    /// A message of the "Team library" page.
+    Library(settings_library::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -538,6 +546,8 @@ pub enum Outcome {
     DeleteSearchIndex,
     /// Something for the VPN profiles (their file and keys are the application's).
     Vpn(settings_vpn::Request),
+    /// Something for the team libraries (their clones and state are the application's).
+    Library(settings_library::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -596,6 +606,7 @@ pub struct State {
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     pub vpn: settings_vpn::State,
+    pub library: settings_library::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -643,6 +654,7 @@ impl State {
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
+            library: settings_library::State::default(),
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -878,6 +890,10 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
             Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
+            Message::Library(msg) => self
+                .library
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Library),
             Message::SearchInput(text) => {
                 self.hits = settings_index::search(&text);
                 self.search = text;
@@ -1341,6 +1357,7 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
+            Category::Library => settings_library::view(&self.library),
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
@@ -3370,6 +3387,7 @@ mod tests {
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",
+                "Team library",
                 "Plugins",
                 "AI assistant",
                 "Export & Import",

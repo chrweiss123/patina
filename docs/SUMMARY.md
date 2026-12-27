@@ -49,6 +49,7 @@
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
 - [Runbooks](runbooks.md)
+- [Team library](team-library.md)
 - [File browser](file-browser.md)
 - [AI assistant](ai-assistant.md)
 - [Documentation from command blocks](ai-docs.md)

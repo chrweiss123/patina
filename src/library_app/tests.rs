@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests of the team libraries in the application: two Patinas (two apps with their own
+//! folders) share one library, a local bare repository; never the network.
+
+use super::*;
+use crate::library::git::tests::{git, remote};
+use crate::snippets::Snippet;
+use crate::test_dir::TempDir;
+
+/// An app with its own folders, set up for libraries (git jobs run at once).
+fn app(dir: &TempDir, name: &str) -> App {
+    let home = dir.path().join(name);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut app = crate::test_env::app_with_config(&home);
+    app.library.dir = Some(home.join("data").join(store::DIR));
+    app.library.hosts_file = Some(home.join("patina").join("hosts.toml"));
+    app.library.data_dir = Some(home.join("data"));
+    app.library.git = Some(git());
+    app.library.run_now = true;
+    app.open_settings();
+    app
+}
+
+fn add_library(app: &mut App, remote: &Path) -> String {
+    let _ = app.library_request(Request::Add {
+        name: "Ops team".into(),
+        url: remote.display().to_string(),
+        branch: "main".into(),
+    });
+    let id = app.library.libraries[0].id.clone();
+    assert_eq!(app.library.busy, None);
+    id
+}
+
+fn snippet(name: &str, text: &str) -> Snippet {
+    Snippet {
+        name: name.into(),
+        text: text.into(),
+        ..Snippet::default()
+    }
+}
+
+fn rule(name: &str, message: &str) -> Spec {
+    Spec {
+        name: name.into(),
+        trigger: "output".into(),
+        pattern: "No space left".into(),
+        action: "notice".into(),
+        message: message.into(),
+        ..Spec::default()
+    }
+}
+
+fn status(app: &App, id: &str) -> String {
+    app.library
+        .status
+        .get(id)
+        .map(|s| s.0.clone())
+        .unwrap_or_default()
+}
+
+/// Publishes everything this app changed (all lines of the list included).
+fn publish(app: &mut App, id: &str) {
+    let _ = app.library_request(Request::Publish(id.into()));
+    assert!(app.library.outgoing.is_some(), "{}", status(app, id));
+    let _ = app.library_request(Request::ConfirmPublish);
+    assert!(
+        status(app, id).starts_with("Published"),
+        "{}",
+        status(app, id)
+    );
+}
+
+/// Fetches; `true` when a review waits.
+fn fetch(app: &mut App, id: &str) -> bool {
+    let _ = app.library_request(Request::Fetch(id.into()));
+    app.library.review.is_some()
+}
+
+fn snippet_text(app: &App, name: &str) -> Option<String> {
+    app.settings.snippets.get(name).map(|s| s.text.clone())
+}
+
+#[test]
+fn library_sync_never_overwrites_silently() {
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    a.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+
+    // B has an own snippet of the same name: the library's never replaces it unasked.
+    b.settings.snippets.list.push(snippet("Disk", "du -sh"));
+    let id_b = add_library(&mut b, &remote);
+    let review = b.library.review.clone().expect("a conflict waits");
+    assert_eq!(review.plan.conflicts.len(), 1);
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(
+        snippet_text(&b, "Disk").as_deref(),
+        Some("du -sh"),
+        "no choice, no change"
+    );
+    assert!(b.library.review.is_some());
+    // Keep both: the library's takes the name, the own one goes on as a copy.
+    let path = review.plan.conflicts[0].path.clone();
+    let _ = b.library_request(Request::Choose(path.clone(), Choice::Both));
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(snippet_text(&b, "Disk").as_deref(), Some("df -h"));
+    assert_eq!(snippet_text(&b, "Disk copy").as_deref(), Some("du -sh"));
+    assert_eq!(
+        crate::library::badge(Kind::Snippet, "Disk").as_deref(),
+        Some("Library: Ops team")
+    );
+    assert_eq!(crate::library::badge(Kind::Snippet, "Disk copy"), None);
+
+    // Both edit the same snippet: B's fetch shows a conflict and changes nothing.
+    a.settings.snippets.list[0].text = "df -hT".into();
+    publish(&mut a, &id_a);
+    let at = b
+        .settings
+        .snippets
+        .list
+        .iter()
+        .position(|s| s.name == "Disk")
+        .unwrap();
+    b.settings.snippets.list[at].text = "df -i".into();
+    assert!(fetch(&mut b, &id_b));
+    assert_eq!(snippet_text(&b, "Disk").as_deref(), Some("df -i"));
+    // B's publish fetches first and never sends over the library's change.
+    let _ = b.library_request(Request::Discard);
+    let _ = b.library_request(Request::Publish(id_b.clone()));
+    assert!(b.library.outgoing.is_none());
+    assert_eq!(
+        b.library.review.as_ref().map(|r| r.plan.conflicts.len()),
+        Some(1)
+    );
+    // Keep mine: B's text stays and goes out with B's next publish.
+    let _ = b.library_request(Request::Choose(path.clone(), Choice::Mine));
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(snippet_text(&b, "Disk").as_deref(), Some("df -i"));
+    publish(&mut b, &id_b);
+    // A changed nothing since: B's text comes in without a conflict.
+    assert!(fetch(&mut a, &id_a));
+    assert!(a.library.review.as_ref().unwrap().plan.conflicts.is_empty());
+    let _ = a.library_request(Request::Apply);
+    assert_eq!(snippet_text(&a, "Disk").as_deref(), Some("df -i"));
+    // Up to date on both sides now: nothing to fetch, nothing to publish.
+    assert!(!fetch(&mut a, &id_a));
+    let _ = a.library_request(Request::Publish(id_a.clone()));
+    assert_eq!(status(&a, &id_a), "Nothing to publish.");
+}
+
+#[test]
+fn rules_from_the_library_arrive_disabled() {
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    let mut on = rule("Disk full", "The disk is full");
+    on.enabled = true;
+    on.automatic = true;
+    a.settings.rules.list.push(on);
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Rule,
+        "Disk full".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    // The file in the library is off and never automatic.
+    let repo = a.library.dir.clone().unwrap().join(&id_a).join(store::REPO);
+    let commit = a.library.libraries[0].commit.clone().unwrap();
+    let files = git().read(&repo, &commit).unwrap();
+    let text = String::from_utf8(files.files["rules/disk-full.toml"].clone()).unwrap();
+    assert!(text.contains("enabled = false"), "{text}");
+    assert!(!text.contains("automatic = true"), "{text}");
+    // A keeps its own switches.
+    assert!(a.settings.rules.list[0].enabled && a.settings.rules.list[0].automatic);
+
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    let got = &b.settings.rules.list[0];
+    assert_eq!(got.name, "Disk full");
+    assert!(!got.enabled && !got.automatic, "arrives switched off");
+    // B switches it on: no change to publish, and an update keeps B's switch.
+    b.settings.rules.list[0].enabled = true;
+    let _ = b.library_request(Request::Publish(id_b.clone()));
+    assert_eq!(status(&b, &id_b), "Nothing to publish.");
+    a.settings.rules.list[0].message = "Disk full: clean up".into();
+    publish(&mut a, &id_a);
+    assert!(fetch(&mut b, &id_b));
+    let _ = b.library_request(Request::Apply);
+    let got = &b.settings.rules.list[0];
+    assert_eq!(got.message, "Disk full: clean up");
+    assert!(got.enabled, "an update never switches a rule off or on");
+    assert!(!got.automatic);
+}
+
+#[test]
+fn every_kind_travels_and_a_removed_library_leaves_its_items() {
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    // A runbook, a host list and a shared plugin store value.
+    let runbooks = a
+        .config_file
+        .path
+        .as_deref()
+        .map(crate::runbook::folder_beside)
+        .unwrap();
+    std::fs::create_dir_all(&runbooks).unwrap();
+    std::fs::write(
+        runbooks.join("restart.md"),
+        "# Restart\n\n```sh\nsystemctl restart x\n```\n",
+    )
+    .unwrap();
+    let hosts_a = a.library.hosts_file.clone().unwrap();
+    lists::add_list(
+        &hosts_a,
+        lists::HostList {
+            name: "DNS".into(),
+            hosts: vec!["dns-1".into(), "dns-2".into()],
+            ..lists::HostList::default()
+        },
+    )
+    .unwrap();
+    lists::add_list(
+        &hosts_a,
+        lists::HostList {
+            name: "Mine only".into(),
+            hosts: vec!["lab-1".into()],
+            device_only: true,
+            ..lists::HostList::default()
+        },
+    )
+    .unwrap();
+    let data_a = a.library.data_dir.clone().unwrap();
+    let store = kv::open(&data_a, "alarm-list", kv::MAX_TOTAL);
+    let mut txn = kv::Txn::new(store.clone());
+    txn.set(b"shared/filters", b"severity >= 3".to_vec())
+        .unwrap();
+    txn.set(b"private", b"x".to_vec()).unwrap();
+    txn.commit();
+    store.flush();
+    a.library_page_refresh();
+    let candidates = a
+        .settings_dialog
+        .as_ref()
+        .unwrap()
+        .library
+        .candidates
+        .clone();
+    assert_eq!(candidates.len(), 3, "{candidates:?}");
+    assert!(candidates.iter().all(|c| c.name != "private"));
+    for candidate in candidates {
+        let _ = a.library_request(Request::Share(
+            id_a.clone(),
+            candidate.kind,
+            candidate.name,
+            candidate.plugin,
+        ));
+    }
+    // A list only for this device never leaves it, not even by a request of its own.
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::HostList,
+        "Mine only".into(),
+        None,
+    ));
+    assert_eq!(a.library.libraries[0].items.len(), 3);
+    publish(&mut a, &id_a);
+
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    let runbooks_b = b
+        .config_file
+        .path
+        .as_deref()
+        .map(crate::runbook::folder_beside)
+        .unwrap();
+    assert!(std::fs::read_to_string(runbooks_b.join("restart.md"))
+        .unwrap()
+        .contains("systemctl restart x"));
+    let lists_b = lists::load(b.library.hosts_file.as_ref().unwrap()).unwrap();
+    assert_eq!(lists_b[0].name, "DNS");
+    let store_b = kv::open(
+        b.library.data_dir.as_ref().unwrap(),
+        "alarm-list",
+        kv::MAX_TOTAL,
+    );
+    assert_eq!(
+        store_b.get(b"shared/filters").unwrap().as_deref(),
+        Some("severity >= 3")
+    );
+    assert_eq!(store_b.get(b"private").unwrap(), None);
+    assert!(crate::library::badge(Kind::Runbook, "restart.md").is_some());
+    assert!(crate::library::badge(Kind::HostList, "DNS").is_some());
+
+    // "Make a local copy": an own copy no library touches.
+    let path = b.library.libraries[0]
+        .path_of(Kind::HostList, "DNS")
+        .unwrap()
+        .to_owned();
+    let _ = b.library_request(Request::Copy(id_b.clone(), path));
+    let lists_b = lists::load(b.library.hosts_file.as_ref().unwrap()).unwrap();
+    assert!(lists_b.iter().any(|l| l.name == "DNS copy"), "{lists_b:?}");
+    assert_eq!(crate::library::badge(Kind::HostList, "DNS copy"), None);
+
+    // A removed library leaves its items as B's own.
+    let _ = b.library_request(Request::Remove(id_b.clone()));
+    assert!(b.library.libraries.is_empty());
+    assert!(crate::library::badge(Kind::HostList, "DNS").is_none());
+    assert_eq!(
+        lists::load(b.library.hosts_file.as_ref().unwrap())
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(!b.library.dir.clone().unwrap().join(&id_b).exists());
+}
+
+#[test]
+fn a_library_the_policy_refuses_is_never_fetched() {
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let mut a = app(&dir, "a");
+    let policy =
+        crate::policy::parse("[library]\nurls = [\"https://git.corp.example/ops.git\"]\n").policy;
+    crate::policy::set_policy_for_test(policy);
+    let _ = a.library_request(Request::Add {
+        name: "Ops".into(),
+        url: remote.display().to_string(),
+        branch: "main".into(),
+    });
+    assert!(a.library.libraries.is_empty());
+    a.library_page_refresh();
+    let page = &a.settings_dialog.as_ref().unwrap().library;
+    assert!(page.error.as_deref().unwrap_or_default().contains("policy"));
+    assert_eq!(page.presets, ["https://git.corp.example/ops.git"]);
+    // Bad input never reaches git.
+    let _ = a.library_request(Request::Add {
+        name: "Ops".into(),
+        url: "-uhelp".into(),
+        branch: "main".into(),
+    });
+    assert!(a.library.libraries.is_empty());
+}
+
+#[test]
+fn the_fetch_at_start_only_shows_what_comes_in() {
+    let dir = TempDir::new();
+    let (empty, full) = (dir.path().join("empty"), dir.path().join("full"));
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(&full).unwrap();
+    let (empty, full) = (remote(&empty), remote(&full));
+    let mut a = app(&dir, "a");
+    let id_a = add_library(&mut a, &full);
+    a.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+
+    let mut b = app(&dir, "b");
+    for (id, url, at_start) in [
+        ("aa", &empty, true),
+        ("bb", &full, true),
+        ("cc", &full, false),
+    ] {
+        b.library.libraries.push(Library {
+            version: store::VERSION,
+            id: id.into(),
+            name: id.into(),
+            url: url.display().to_string(),
+            branch: "main".into(),
+            fetch_at_start: at_start,
+            ..Library::default()
+        });
+    }
+    let _ = b.library_start();
+    assert_eq!(status(&b, "aa"), "Up to date.");
+    let review = b.library.review.as_ref().expect("the second one waits");
+    assert_eq!(review.id, "bb");
+    assert_eq!(review.plan.incoming.len(), 1);
+    // Nothing was applied, and the library without the switch was not fetched.
+    assert!(b.settings.snippets.list.is_empty());
+    assert!(!b.library.status.contains_key("cc"));
+}

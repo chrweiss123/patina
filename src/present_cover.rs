@@ -267,6 +267,13 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.settings.tunnels.list.push(tunnel());
             app.settings.snippets.list.push(snippet());
             app.vpn.profiles.push(vpn_profile());
+            app.library.libraries.push(crate::library::store::Library {
+                id: "ops".to_owned(),
+                name: "alice bastion".to_owned(),
+                url: "ssh://alice@db-prod-7.example.net/ops.git".to_owned(),
+                branch: "main".to_owned(),
+                ..Default::default()
+            });
             app.open_settings();
             let _ = app.settings_message(crate::settings_ui::Message::Select(category));
             Some(matches!(
@@ -274,6 +281,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 crate::settings_ui::Category::Tunnels
                     | crate::settings_ui::Category::Snippets
                     | crate::settings_ui::Category::Vpn
+                    | crate::settings_ui::Category::Library
             ))
         }
         // The AI agent's command: the rule's question with the agent's text.

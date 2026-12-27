@@ -122,8 +122,8 @@ impl Entry {
 }
 
 use Category::{
-    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles, Rules,
-    Snippets, Terminal, Transfer, Tunnels, Vpn,
+    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Plugins, Policy,
+    Profiles, Rules, Snippets, Terminal, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -458,6 +458,13 @@ pub const ENTRIES: &[Entry] = &[
     part(Vpn, "Import"),
     part(Vpn, "Profiles"),
     row(Vpn, Some("Import"), "Import a WireGuard file"),
+    // Team library
+    whole(Library).keywords(&["git", "team", "share", "bibliothek", "teilen"]),
+    part(Library, "Libraries"),
+    part(Library, "Add a library"),
+    row(Library, Some("Add a library"), "Name"),
+    row(Library, Some("Add a library"), "Git URL").keywords(&["repository", "ssh", "https"]),
+    row(Library, Some("Add a library"), "Branch"),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),
