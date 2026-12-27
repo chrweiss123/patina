@@ -34,6 +34,8 @@ pub enum Panel {
     Runbooks,
     /// The host cockpit (see `cockpit_app.rs`).
     Hosts,
+    /// The file browser (see `files_app.rs`).
+    Files,
 }
 
 /// The slot of one window.
@@ -62,6 +64,8 @@ pub enum Msg {
     Runbooks(crate::runbooks_app::Msg),
     /// A message of the host cockpit.
     Hosts(crate::cockpit_app::Msg),
+    /// A message of the file browser.
+    Files(crate::files_app::Msg),
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -155,6 +159,7 @@ impl App {
         let content = match win.sidebar.open? {
             Panel::Runbooks => self.runbooks_panel(win),
             Panel::Hosts => self.cockpit_panel(win),
+            Panel::Files => self.files_panel(win),
         };
         Some(frame(content, win.sidebar.focused))
     }
@@ -172,6 +177,7 @@ impl App {
         match panel {
             Panel::Runbooks => self.runbooks_opened(),
             Panel::Hosts => return self.cockpit_opened(),
+            Panel::Files => self.files_opened(),
         }
         crate::focus::release_text()
     }
@@ -191,6 +197,7 @@ impl App {
             }
             Msg::Runbooks(message) => return self.runbooks_message(message),
             Msg::Hosts(message) => return self.cockpit_message(message),
+            Msg::Files(message) => return self.files_message(message),
         }
         Task::none()
     }
@@ -208,6 +215,7 @@ impl App {
         let handled = match panel {
             Panel::Runbooks => self.runbooks_key(key, modifiers),
             Panel::Hosts => self.cockpit_key(key, modifiers),
+            Panel::Files => self.files_key(key, modifiers),
         };
         if let Some(task) = handled {
             return Some(task);

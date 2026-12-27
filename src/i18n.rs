@@ -27,6 +27,7 @@ mod de_dropdown;
 mod de_editor;
 mod de_evidence;
 mod de_extras;
+mod de_files;
 mod de_fixes;
 mod de_formats;
 mod de_git;
@@ -78,7 +79,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 67] = [
+const TABLES: [&[(&str, &str)]; 68] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -104,6 +105,7 @@ const TABLES: [&[(&str, &str)]; 67] = [
     de_whatsnew::ENTRIES,
     de_runbooks::ENTRIES,
     de_cockpit::ENTRIES,
+    de_files::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
     de_case::ENTRIES,
@@ -618,6 +620,9 @@ pub(crate) mod tests {
             include_str!("git_app.rs"),
             include_str!("cockpit.rs"),
             include_str!("cockpit_app.rs"),
+            include_str!("sftp.rs"),
+            include_str!("files.rs"),
+            include_str!("files_app.rs"),
         ] {
             assert_translated(source);
         }

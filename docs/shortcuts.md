@@ -33,6 +33,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+Alt+J        | [Job overview](job-overview.md): the long commands of all panes | `job_overview` |
 | Ctrl+Shift+Alt+P        | Switch [presentation mode](presentation-mode.md) on or off | `toggle_presentation` |
 | Ctrl+Shift+Alt+H        | Show or hide the [host cockpit](host-cockpit.md) in the sidebar | `toggle_host_cockpit` |
+| Ctrl+Shift+Alt+F        | Show or hide the [file browser](file-browser.md) in the sidebar | `toggle_files` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |

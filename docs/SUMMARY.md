@@ -45,6 +45,7 @@
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
 - [Runbooks](runbooks.md)
+- [File browser](file-browser.md)
 - [Profiles](profiles.md)
 
 # Logs
