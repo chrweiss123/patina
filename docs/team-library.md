@@ -101,6 +101,9 @@ item as Patina's is no change.
 ## Limits
 
 - One item per file; at most 1000 items and 16 MB per library.
+- The private clone may take at most 256 MiB on disk (history and files outside
+  the layout count too). A fetch that grows it past that is stopped, the clone is
+  removed and nothing is applied.
 - A renamed item is a removal and a new item.
 - Device-only host lists, host notes and connection types are not shared.
 - Removing an item here removes it from the library with your next publish (untick

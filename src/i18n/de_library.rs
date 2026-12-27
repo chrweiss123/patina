@@ -99,6 +99,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "It is removed as soon as git is done.",
         "Sie wird entfernt, sobald git fertig ist.",
     ),
+    (
+        "The library's repository is larger than {size}: the fetch was stopped and nothing was applied.",
+        "Das Repository der Bibliothek ist größer als {size}: Das Abrufen wurde gestoppt, nichts wurde übernommen.",
+    ),
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),
