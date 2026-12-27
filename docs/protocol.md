@@ -177,15 +177,17 @@ An offer without an acceptable suite is refused, never answered with a weaker on
   key and verifies the signature; otherwise it answers *access denied* after the brake's wait,
   counts a failed attempt for the client address and closes the connection. Nobody can claim an
   address without its key, and a registration cannot be replayed on another connection. A valid
-  registration of an address that another connection holds takes it over (a device back from
-  sleep whose old connection has not timed out yet): frames go to the new connection, the old one
-  can no longer send from the address, and its *Unregister* or its end never frees it. The relay
-  no longer answers *address in use* (code 5 stays reserved). For a typed pairing code, whose
-  address key anyone can derive from the rendezvous id, another client of the relay can take the
-  rendezvous over as it could squat it before; it then gets at most one CPace guess at the
-  40-bit secret, and the pairing fails visibly. The pairing rendezvous is an address like any other: a
-  typed code derives its key from the 20-bit rendezvous id, a QR code carries the address of a
-  random key that only the showing device holds.
+  registration of an address that another connection **with the same access key** holds takes
+  it over (a device back from sleep whose old connection has not timed out yet): frames go to the
+  new connection, the old one can no longer send from the address, and its *Unregister* or its
+  end never frees it. A connection with another access key gets *address in use* (code 5), even
+  with a valid proof: the first holder keeps the address. That matters for a typed pairing code,
+  whose address key anyone can derive from the rendezvous id: another client of the relay cannot
+  take an active rendezvous over. It can still squat a rendezvous address before the responder
+  registers it; the responder then gets *address in use* and the pairing fails visibly, without
+  a guess at the secret. The pairing rendezvous is an address like any other: a typed code
+  derives its key from the 20-bit rendezvous id, a QR code carries the address of a random key
+  that only the showing device holds.
 - The relay has an **identity key** (hybrid Ed25519 + ML-DSA-87, as device keys) that devices
   pin when they register the relay (its fingerprint comes with the invitation). The device
   opens with a fresh nonce; the relay answers with a fresh challenge and signs (context
@@ -247,7 +249,7 @@ mode one binary message each):
 | 7 | Deliver | relay → device | from [16], to [16], payload |
 | 14 | Unreachable | relay → device | address [16] (nobody holds it; the frame was dropped) |
 | 8 / 9 | Ping / Pong | both | u64 |
-| 10 | Error | relay → device | code u8 (access denied, throttled, limit, not registered, address in use (no longer sent), malformed, version) |
+| 10 | Error | relay → device | code u8 (access denied, throttled, limit, not registered, address in use, malformed, version) |
 
 ## End-to-end frames
 

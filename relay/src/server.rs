@@ -551,7 +551,15 @@ impl Relay {
                     return refuse(RelayError::LimitReached);
                 }
                 // The proof of the address key takes the address over from another connection
-                // (a stale one of the same device, say): only the key's holder can make it.
+                // with the same access key (a stale one of the same device, back from sleep).
+                // Another client keeps out even with the key: a typed pairing code's rendezvous
+                // key is derivable from its short id, so its first holder keeps it.
+                if let Some(route) = state.routes.get(&addr) {
+                    let key = |c: u64| state.sessions.get(&c).map(|s| s.key);
+                    if key(route.conn) != key(conn) {
+                        return refuse(RelayError::AddressInUse);
+                    }
+                }
                 state.routes.insert(
                     addr,
                     Route {
