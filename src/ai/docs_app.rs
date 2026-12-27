@@ -431,13 +431,19 @@ impl App {
                 }))
             }
             Some(Ask::Approve(url)) => {
-                let Some(setup) = state.setup.take() else {
+                let Some(setup) = state.setup.clone() else {
                     return Task::none();
                 };
+                // The book field may have changed while the question was open.
+                let Some(book_id) = setup.book.parse::<u64>().ok().filter(|id| *id > 0) else {
+                    state.set_note(tr("Type the id of the book the pages go to."), true);
+                    return Task::none();
+                };
+                state.setup = None;
                 let target = upload::Target {
                     url: url.clone(),
                     approved: Some(url),
-                    book_id: setup.book.parse().unwrap_or(0),
+                    book_id,
                 };
                 let Some(path) = target_path else {
                     state.set_note(
