@@ -138,6 +138,8 @@ fn only_the_ticked_blocks_are_sent_through_the_gate() {
         third,
     )));
     assert!(app.is_open(Modal::Docs));
+    // The pane the card works on shows the AI mode indicator.
+    assert!(app.ai_active(third.pane).is_some());
     let state = card(&app);
     assert_eq!(state.entries.len(), 3);
     let chosen: Vec<bool> = state.entries.iter().map(|entry| entry.chosen).collect();

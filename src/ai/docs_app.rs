@@ -86,7 +86,9 @@ impl App {
         self.w.input_line_focused = false;
         self.w.sidebar.focused = false;
         focus::clear(Scope::Docs);
-        self.w.docs = Some(Box::new(State::new(entries, target)));
+        let mut state = State::new(entries, target);
+        state.pane = Some(pane);
+        self.w.docs = Some(Box::new(state));
         iced::widget::operation::focus(iced::widget::Id::new("docs-title"))
     }
 
@@ -259,6 +261,11 @@ impl App {
             return Task::none();
         }
         let provider = self.ai_provider(&self.w.ai).cloned();
+        // The level of the blocks' pane; without a pane none, which counts as the highest.
+        let pane = self.w.docs.as_ref().and_then(|state| state.pane);
+        let level = pane.and_then(|pane| {
+            self.ai_level_of_panes(&self.ai_level_rules(), &[pane], std::iter::empty())
+        });
         let Some(state) = self.w.docs.as_deref_mut() else {
             return Task::none();
         };
@@ -294,7 +301,7 @@ impl App {
             provider,
             purpose: Purpose::Docs,
             messages,
-            level: None,
+            level,
         };
         match self.ai_request(request, route) {
             Err(refused) => {

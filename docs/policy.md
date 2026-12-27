@@ -161,6 +161,11 @@ More in [tmux](tmux.md).
 [ai]
 enabled = true        # false: the AI assistant sends no request
 agent = true          # false: no agent mode (the chat stays)
+providers = ["ai.example.org", "localhost:11434", "*.corp.example"]
+levels = true         # classification levels held on (false: held off)
+level_names = ["public", "internal", "confidential", "secret"]   # lowest first
+redact = true         # redaction before sending held on (false: held off)
+redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 ```
 
 - With `enabled = false` the assistant sends nothing to any provider, whatever
@@ -170,5 +175,17 @@ agent = true          # false: no agent mode (the chat stays)
   mode either.
 - A value that is not understood counts as `false`. The policy can only switch
   the assistant off, never force it on.
+- `providers`: requests go only to providers whose URL has one of these hosts:
+  `name`, `name:port`, `*.suffix` (as `allowed_servers`) or an IP address
+  (`127.0.0.1:11434`, `[::1]:11434`); without a port, 443. The list matches the
+  URL, not the provider's name, which the user can change. An empty list allows
+  none.
+- `levels`, `redact`: `true` holds the [classification levels or redaction](ai-assistant.md#classification-levels)
+  on, `false` off; the settings page shows them locked. `level_names` (2 to 8
+  different names) replaces the user's names; `redact_categories` (`ip`,
+  `host`, `user`, `secret`, `email`, `custom`) what redaction replaces.
+- A value that is not understood: no provider (`providers`), levels on
+  (`levels`, `level_names`), redaction of everything (`redact`,
+  `redact_categories`).
 
 More in [AI assistant](ai-assistant.md).

@@ -302,11 +302,15 @@ impl App {
         let route: Route = Arc::new(move |event| {
             Message::For(key, Box::new(panel_message(Msg::Reply { gen, event })))
         });
+        // The level of the run's pane (the folder has none of its own).
+        let level = self.w.agent.run.as_ref().and_then(|run| {
+            self.ai_level_of_panes(&self.ai_level_rules(), &[run.pane], std::iter::empty())
+        });
         let request = gate::Request {
             provider,
             purpose: Purpose::Agent,
             messages,
-            level: None,
+            level,
         };
         let result = self.ai_request(request, route);
         let state = &mut self.w.agent;

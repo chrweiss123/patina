@@ -240,6 +240,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `tunnels`             | SSH tunnels…                             | pane          |
 | `plugin_commands`     | Plugin commands…                         | pane          |
 | `ask_ai`              | Ask AI about the selection               | pane          |
+| `ai_level`            | AI level for this pane…                  | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
@@ -273,3 +274,32 @@ approved = "http://localhost:11434" # the URL you approved; requests go nowhere 
 
 A provider whose `approved` is missing or differs from its `url` gets no request until you
 save and approve it in the settings. An entry Patina cannot use is left out with a notice.
+
+The [classification levels and redaction](ai-assistant.md#classification-levels) are kept in
+`ai-levels.toml` beside it (mode 600), written by the same page:
+
+```toml
+levels = false             # classification levels; default off
+names = ["public", "internal", "confidential", "secret"]   # lowest first, 2 to 8
+redact = false             # redaction before sending; default off
+redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+
+[[provider]]
+id = "p1"                  # the provider's id in ai.toml
+level = "secret"
+
+[[host]]
+host = "db1.example.com"   # lower case, without user@
+level = "confidential"
+
+[[group]]
+name = "DNS live"          # a saved broadcast selection
+level = "internal"
+
+[[workspace]]
+name = "Ops"
+level = "internal"
+```
+
+A level that is none of the names counts as unclassified (data: the highest level; a
+provider: the lowest).

@@ -525,3 +525,331 @@ fn a_request_can_be_cancelled_while_it_streams() {
     run_jobs(&mut app);
     assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
 }
+
+/// The texts of the window's view.
+fn shown_texts(app: &App) -> Vec<String> {
+    crate::present_view::start_recording();
+    let _ = app.view();
+    crate::present_view::take_shown()
+}
+
+/// The texts on the screen: found by walking the laid-out widget tree of the window (a pane
+/// hidden behind a maximised one is built, but not laid out).
+fn on_screen(app: &App) -> Vec<String> {
+    use iced::advanced::layout::{Layout, Limits};
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::operation::Operation;
+    use iced::advanced::widget::{Id, Tree};
+    #[derive(Default)]
+    struct Texts(Vec<String>);
+    impl Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn text(&mut self, _id: Option<&Id>, _bounds: iced::Rectangle, text: &str) {
+            self.0.push(text.to_owned());
+        }
+    }
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        iced::Font::DEFAULT,
+        iced::Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut element = app.view();
+    let mut tree = Tree::new(&element);
+    let limits = Limits::new(iced::Size::ZERO, iced::Size::new(1400.0, 900.0));
+    let node = element
+        .as_widget_mut()
+        .layout(&mut tree, &renderer, &limits);
+    let mut texts = Texts::default();
+    element
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut texts);
+    texts.0
+}
+
+fn page_levels(app: &mut App, msg: crate::settings_ai_levels::Msg) {
+    let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Levels(msg))));
+}
+
+#[test]
+fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
+    use crate::ai::levels::Kind as Of;
+    use crate::settings_ai_levels::Msg as LevelMsg;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &dir.join("state"),
+    );
+    app.ai.levels_path = Some(dir.join("config").join(crate::ai::levels::FILE_NAME));
+    app.ai.levels.on = true;
+    let pane = app.focused().id;
+    crate::blocks::tests::feed_session(&app.focused().session, "classified-output-31\r\n");
+    shortcut(&mut app);
+    ui(&mut app, Msg::AttachOutput);
+    // Unclassified data counts as the highest level; the provider has none (the lowest).
+    ask(&mut app, "what is this?");
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+    assert!(app.w.ai.chat.turns.is_empty());
+    assert_eq!(app.w.ai.chat.pending.len(), 1, "the attachment stays");
+    let notice = app.w.ai.notice.clone().expect("the chat says why");
+    assert!(
+        notice.contains("secret") && notice.contains("public"),
+        "{notice}"
+    );
+    let _ = app.view();
+    // The pane gets its own level from its context menu: the panel offers it.
+    let _ = app.update(Message::Menu(crate::menu::Message::AiLevel(pane)));
+    assert_eq!(app.w.ai.level_pane, Some(pane));
+    ui(&mut app, Msg::PaneLevel(pane, Some(0)));
+    assert_eq!(
+        app.ai_indicator_text(pane).as_deref(),
+        Some("AI mode • PUBLIC")
+    );
+    ask(&mut app, "and now?");
+    run_jobs(&mut app);
+    assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
+    assert_eq!(last_turn(&app).level.as_deref(), Some("public"));
+    assert_eq!(server.connections(), 1);
+    // The active workspace is confidential: the pane counts as that, the provider is too low.
+    app.settings
+        .workspaces
+        .list
+        .push(crate::workspaces::Workspace {
+            name: "Ops".into(),
+            ..crate::workspaces::Workspace::default()
+        });
+    app.workspace = Some("Ops".into());
+    app.open_settings();
+    let _ = app.update(Message::Settings(UiMessage::Select(Category::Ai)));
+    run_jobs(&mut app);
+    let _ = app.view();
+    page_levels(
+        &mut app,
+        LevelMsg::Level(Of::Workspace, "Ops".into(), Some(2)),
+    );
+    assert_eq!(
+        app.ai.levels.level(Of::Workspace, "Ops"),
+        Some("confidential")
+    );
+    assert_eq!(
+        app.ai_indicator_text(pane).as_deref(),
+        Some("AI mode • CONFIDENTIAL")
+    );
+    ask(&mut app, "more?");
+    assert!(app.ai.jobs.is_empty());
+    assert_eq!(
+        server.connections(),
+        1,
+        "the server sees no connection when refused"
+    );
+    // The provider of level "secret" gets it, with the level in the log.
+    page_levels(
+        &mut app,
+        LevelMsg::Level(Of::Provider, "p1".into(), Some(3)),
+    );
+    let _ = app.view();
+    ask(&mut app, "more?");
+    run_jobs(&mut app);
+    assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
+    assert_eq!(server.connections(), 2);
+    let levels: Vec<(String, String)> = log_entries(&app)
+        .into_iter()
+        .map(|entry| (entry.level, entry.outcome))
+        .collect();
+    let pair = |level: &str, outcome: &str| (level.to_owned(), outcome.to_owned());
+    assert_eq!(
+        levels,
+        [
+            pair("secret", "refused"),
+            pair("public", "ok"),
+            pair("confidential", "refused"),
+            pair("confidential", "ok"),
+        ]
+    );
+    // Saved, private, and a deleted provider's level goes with it.
+    let path = app.ai.levels_path.clone().unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(
+        crate::ai::levels::load(&path).0.level(Of::Provider, "p1"),
+        Some("secret")
+    );
+    let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Select(
+        "p1".into(),
+    ))));
+    let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Delete)));
+    let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Confirm)));
+    run_jobs(&mut app);
+    assert_eq!(app.ai.levels.level(Of::Provider, "p1"), None);
+}
+
+#[test]
+fn hosts_and_broadcast_groups_give_a_pane_their_level() {
+    use crate::ai::levels::Kind as Of;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &dir.join("state"),
+    );
+    app.ai.levels.on = true;
+    let pane = app.focused().id;
+    app.focused_mut().host = Some("db1.example.com".into());
+    let rules = app.ai_level_rules();
+    assert_eq!(app.ai_pane_rank(&rules, pane), None, "unclassified");
+    app.ai
+        .levels
+        .set(Of::Host, "db1.example.com", Some("internal"));
+    let rules = app.ai_level_rules();
+    assert_eq!(app.ai_pane_rank(&rules, pane), Some(1));
+    // A saved selection that takes the pane in, with a higher level, wins.
+    let _ = app.selections.put(vec![crate::broadcast_saved::Selection {
+        name: "Databases".into(),
+        hosts: Vec::new(),
+        patterns: vec!["db*".into()],
+    }]);
+    app.ai
+        .levels
+        .set(Of::Group, "databases", Some("confidential"));
+    assert_eq!(app.ai_pane_rank(&rules, pane), Some(2));
+    // A level name that no longer exists does not count; nothing left: unclassified.
+    app.ai.levels.names = ["low", "high"].map(str::to_owned).to_vec();
+    let rules = app.ai_level_rules();
+    assert_eq!(app.ai_pane_rank(&rules, pane), None);
+    assert_eq!(
+        app.ai_level_of_panes(&rules, &[pane], std::iter::empty()),
+        None
+    );
+}
+
+#[test]
+fn redaction_replaces_before_sending_and_the_chat_counts_it() {
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &dir.join("state"),
+    );
+    app.ai.levels.redact = true;
+    crate::blocks::tests::feed_session(
+        &app.focused().session,
+        "ping 10.20.30.40 failed for ops@example.org\r\n",
+    );
+    shortcut(&mut app);
+    ui(&mut app, Msg::AttachOutput);
+    ask(&mut app, "why can't I reach 10.20.30.40?");
+    run_jobs(&mut app);
+    let body = &server.seen()[0].body;
+    assert!(
+        !body.contains("10.20.30.40") && !body.contains("ops@example.org"),
+        "{body}"
+    );
+    assert!(
+        body.contains("[IP-1]") && body.contains("[EMAIL-1]"),
+        "{body}"
+    );
+    let turn = last_turn(&app);
+    assert_eq!(turn.redacted, 3);
+    // The chat keeps what was typed and says that redaction happened.
+    assert!(turn.question.contains("10.20.30.40"));
+    let texts = shown_texts(&app);
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "3 places were redacted before sending."),
+        "{texts:#?}"
+    );
+    // The policy holds it on even when the setting is off.
+    app.ai.levels.redact = false;
+    crate::policy::set_policy_for_test(crate::policy::Policy {
+        ai: crate::policy::AiPolicy {
+            redact: Some(true),
+            redact_categories: Some(vec![crate::evidence::redact::Category::Ip]),
+            ..crate::policy::AiPolicy::unrestricted()
+        },
+        ..crate::policy::Policy::unrestricted()
+    });
+    ask(&mut app, "again 10.20.30.40 ops@example.org");
+    run_jobs(&mut app);
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    let body = &server.seen()[1].body;
+    assert!(
+        body.contains("ops@example.org") && !body.contains("10.20.30.40"),
+        "{body}"
+    );
+}
+
+#[test]
+fn the_ai_indicator_always_appears() {
+    use crate::keymap::Action;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &dir.join("state"),
+    );
+    // Two panes, both AI active: something attached from each.
+    let first = app.focused().id;
+    crate::blocks::tests::feed_session(&app.focused().session, "one\r\n");
+    ui(&mut app, Msg::AttachOutput);
+    let _ = app.update(Message::Menu(crate::menu::Message::Choose(
+        Action::SplitBelow,
+    )));
+    let second = app.focused().id;
+    assert_ne!(first, second);
+    crate::blocks::tests::feed_session(&app.focused().session, "two\r\n");
+    ui(&mut app, Msg::AttachOutput);
+    // A third pane is not AI active and never shows it.
+    let _ = app.update(Message::Menu(crate::menu::Message::Choose(
+        Action::SplitBeside,
+    )));
+    let idle = app.focused().id;
+    assert!(app.ai_indicator_text(idle).is_none());
+    app.ai.pane_levels.insert(first, "internal".into());
+    for levels in [false, true] {
+        app.ai.levels.on = levels;
+        for presenting in [false, true] {
+            if app.present.on != presenting {
+                let _ = app.present_toggle();
+            }
+            for maximised in [false, true] {
+                for sidebar in [false, true] {
+                    if app.w.sidebar.shows(sidebar::Panel::Ai) != sidebar {
+                        shortcut(&mut app);
+                    }
+                    // Maximised: the second pane alone fills the tab.
+                    let (_, handle) = app.locate(second).expect("open");
+                    app.set_focus(handle);
+                    let is_maximised = app.tab().panes.maximized().is_some();
+                    if is_maximised != maximised {
+                        let _ = app.update(Message::Menu(crate::menu::Message::Choose(
+                            Action::MaximizePane,
+                        )));
+                    }
+                    let what = format!(
+                        "levels {levels}, presentation {presenting}, maximised {maximised}, sidebar {sidebar}"
+                    );
+                    let texts = on_screen(&app);
+                    let indicators: Vec<&String> = texts
+                        .iter()
+                        .filter(|text| text.starts_with("AI mode"))
+                        .collect();
+                    let expected: Vec<String> = if levels {
+                        vec!["AI mode • INTERNAL".into(), "AI mode • SECRET".into()]
+                    } else {
+                        vec!["AI mode • Here/llama3:8b".into(); 2]
+                    };
+                    let visible = if maximised { 1 } else { 2 };
+                    assert_eq!(indicators.len(), visible, "{what}: {texts:#?}");
+                    let wanted = &expected[expected.len() - visible..];
+                    for text in wanted {
+                        assert!(indicators.contains(&text), "{what}: {indicators:?}");
+                    }
+                }
+            }
+        }
+    }
+}

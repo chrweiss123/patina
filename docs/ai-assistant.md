@@ -72,15 +72,53 @@ shell would run its lines at once, and Patina says so instead.
 ## AI mode indicator
 
 While a pane is part of the conversation, its top right corner shows **AI mode •
-provider/model**. A pane is part of it from the moment you attach something from it or ask a
-question while it has the focus, until **New chat**. Closing the sidebar keeps the
-conversation and the indicator. The pane an [AI agent](ai-agent.md) run works in shows it
-too, until the run is stopped.
+provider/model**, or with [classification levels](#classification-levels) on **AI mode •
+LEVEL** (the pane's level, for example `AI mode • CONFIDENTIAL`). A pane is part of it from
+the moment you attach something from it or ask a question while it has the focus, until
+**New chat**. The indicator is always shown while that lasts: with the sidebar open or closed,
+with split or maximised panes, in presentation mode. The pane an [AI agent](ai-agent.md) run
+works in shows it too, until the run is stopped.
+
+## Classification levels
+
+Optional, off by default. With levels on, data only goes to a provider whose level is at
+least the data's level.
+
+- **Levels**: `public`, `internal`, `confidential`, `secret` (lowest first); rename them in
+  Settings → AI assistant → **Level names** (2 to 8 names, separated by commas).
+- **Providers** get a level on the same page. A provider without a level only gets data of
+  the lowest level.
+- **Data** gets its level from where it comes from: the pane's own level, its host's, the
+  levels of the [broadcast groups](broadcast.md) (saved selections) that take the pane in, and
+  the active [workspace](workspaces.md)'s; the highest counts. A question counts the panes of
+  its attachments, the pane that had the focus, and the levels of the earlier questions of the
+  conversation (they are sent again). **Unclassified data counts as the highest level**: when
+  none of these has a level, it only goes to a provider of the highest level.
+- **Where levels are set**: hosts, broadcast groups and workspaces on Settings → AI assistant
+  (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
+  with the pane's level to choose (it lasts until Patina ends and is not saved with the
+  session: a restored pane starts unclassified).
+- Levels are given by name. A renamed level, group, workspace or host counts as
+  unclassified until it gets its level again: the safe side.
+
+A request whose data is classified above the provider's level is refused before any
+connection; the chat says which levels met, and the request log has a line with the level
+and `refused`. The model list sends nothing of yours and has no level.
+
+## Redaction
+
+Optional, off by default: **Redact before sending** replaces what the
+[evidence log's redaction](evidence-log.md) finds in every text a request sends, before it
+leaves: IP addresses, host names, user names, tokens and passwords, e-mail addresses and your
+own patterns (choose which). The places become placeholders such as `[IP-1]` or `[SECRET]`; the
+same value keeps its number in the whole request. Below the question the chat says how many
+places were redacted; the chat itself keeps what you typed and attached.
 
 ## Request log
 
 Every request is logged, also refused ones: the time (UTC), provider, model, level (`-`
-for now), purpose (`chat`, `models`, `docs` or `agent`), bytes sent and received, and the result (`ok`,
+while classification levels are off), purpose (`chat`, `models`, `docs` or `agent`), bytes
+sent and received, and the result (`ok`,
 `cancelled`, `refused`, `keyring` or an error such as `unreachable`, `timeout`, `tls`,
 `error-status`). Never what was sent or answered. The palette entry
 **AI request log** shows it in the sidebar.
@@ -90,16 +128,35 @@ The file is `ai-requests.log` in the state folder (`~/.local/state/patina`, mode
 
 ## Policy
 
-An administrator can forbid the assistant in the [policy](policy.md):
+An administrator can forbid the assistant, limit it to some providers, and hold levels and
+redaction on or off in the [policy](policy.md):
 
 ```toml
 [ai]
 enabled = false
+providers = ["ai.example.org", "localhost:11434"]   # only providers at these hosts
+levels = true                                       # classification levels always on
+level_names = ["public", "internal", "confidential", "secret"]
+redact = true                                       # redaction always on
+redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 ```
 
-Then the settings page is locked and no request is made, whatever `ai.toml` says.
+With `enabled = false` the settings page is locked and no request is made, whatever
+`ai.toml` says. What the other keys hold is shown locked on the settings page ("Set by the
+system policy"); a provider the policy does not list is marked and gets no request.
+
+## Files
+
+The classification settings are kept in `ai-levels.toml` beside `config.toml` (mode 600):
+the switch and names of the levels, the levels of providers (by id), hosts, broadcast groups
+and workspaces (by name), and the redaction settings. See
+[configuration](configuration.md#ai-assistant).
 
 ## Limits
+
+- Levels and redaction protect what Patina sends; they do not look at what you type into
+  the question beyond the redaction patterns. A pane's level is only Patina's: a program in
+  the pane knows nothing of it.
 
 - An answer is cut at 256 KiB of text; a request times out after ten minutes, or three
   minutes without a byte.

@@ -534,6 +534,14 @@ pub const ENTRIES: &[Entry] = &[
     row(Ai, None, "URL").within("In each provider"),
     row(Ai, None, "Model").within("In each provider"),
     row(Ai, None, "API key (optional)").within("In each provider"),
+    part(Ai, "Classification levels").keywords(&["einstufung", "vertraulich", "geheim"]),
+    row(
+        Ai,
+        Some("Classification levels"),
+        "Use classification levels",
+    ),
+    part(Ai, "Redaction"),
+    row(Ai, Some("Redaction"), "Redact before sending"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),

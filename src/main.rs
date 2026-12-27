@@ -151,6 +151,7 @@ mod selection_text;
 mod session;
 mod session_state;
 mod settings_ai;
+mod settings_ai_levels;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
@@ -3999,6 +4000,7 @@ impl App {
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -12296,6 +12298,7 @@ mod tests {
                     no_rules: true,
                     plugin_commands: false,
                     ai: false,
+                    ai_levels: false,
                 },
                 ..menu::State::at(position)
             })
@@ -12399,6 +12402,7 @@ mod tests {
                     no_rules: true,
                     plugin_commands: false,
                     ai: false,
+                    ai_levels: false,
                 },
                 ..menu::State::at(position)
             })

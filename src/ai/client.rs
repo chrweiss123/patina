@@ -158,7 +158,9 @@ pub fn chat_body(model: &str, messages: &[ChatMessage]) -> String {
 /// without a path gets `/v1`.
 fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
     match (kind, purpose) {
-        (Kind::Ollama, Purpose::Chat | Purpose::Docs | Purpose::Agent) => format!("{base}/api/chat"),
+        (Kind::Ollama, Purpose::Chat | Purpose::Docs | Purpose::Agent) => {
+            format!("{base}/api/chat")
+        }
         (Kind::Ollama, Purpose::Models) => format!("{base}/api/tags"),
         (Kind::OpenAi, purpose) => {
             let has_path = !crate::urlhost::split(base)
@@ -171,7 +173,9 @@ fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
                 format!("{base}/v1")
             };
             match purpose {
-                Purpose::Chat | Purpose::Docs | Purpose::Agent => format!("{root}/chat/completions"),
+                Purpose::Chat | Purpose::Docs | Purpose::Agent => {
+                    format!("{root}/chat/completions")
+                }
                 Purpose::Models => format!("{root}/models"),
             }
         }

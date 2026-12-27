@@ -121,7 +121,7 @@ impl Server {
         }
     }
 
-    fn allows(&self, host: &str, port: u16) -> bool {
+    pub(crate) fn allows(&self, host: &str, port: u16) -> bool {
         match self {
             Server::Exact(entry) => entry.name == host && entry.port == port,
             Server::Below {
@@ -232,6 +232,17 @@ pub struct AiPolicy {
     pub enabled: bool,
     /// `[ai] agent`: agent mode (`ai/agent/`) may be used.
     pub agent: bool,
+    /// `[ai] providers`: `None` any approved provider; `Some(list)` only providers whose URL
+    /// has one of these hosts (`name`, `name:port`, `*.suffix`, as `allowed_servers`).
+    pub providers: Option<Vec<Server>>,
+    /// `[ai] levels`: classification levels held on (`Some(true)`) or off (`Some(false)`).
+    pub levels: Option<bool>,
+    /// `[ai] level_names`: the names of the levels, lowest first (see `ai::levels`).
+    pub level_names: Option<Vec<String>>,
+    /// `[ai] redact`: redaction before sending held on or off.
+    pub redact: Option<bool>,
+    /// `[ai] redact_categories`: what redaction replaces (only while it is on).
+    pub redact_categories: Option<Vec<crate::evidence::redact::Category>>,
 }
 
 impl AiPolicy {
@@ -239,14 +250,89 @@ impl AiPolicy {
         Self {
             enabled: true,
             agent: true,
+            providers: None,
+            levels: None,
+            level_names: None,
+            redact: None,
+            redact_categories: None,
         }
     }
 
+    /// No assistant; were it allowed, only with levels and everything redacted.
     pub fn strictest() -> Self {
         Self {
             enabled: false,
             agent: false,
+            providers: Some(Vec::new()),
+            levels: Some(true),
+            level_names: None,
+            redact: Some(true),
+            redact_categories: Some(crate::evidence::redact::Category::ALL.to_vec()),
         }
+    }
+
+    /// Whether a request may go to a provider at `host` (lower case) and `port`.
+    pub fn provider_allowed(&self, host: &str, port: u16) -> bool {
+        self.providers
+            .as_ref()
+            .is_none_or(|list| list.iter().any(|server| server.allows(host, port)))
+    }
+
+    /// Applies `key` of `[ai]` but `enabled`; false if the key or its value is not understood.
+    fn apply(&mut self, key: &str, value: Value) -> bool {
+        use crate::evidence::redact::Category;
+        match (key, value) {
+            ("providers", Value::Array(items)) => {
+                let mut list = Vec::new();
+                for item in items.iter().take(MAX_SERVERS) {
+                    match parse_server(item).or_else(|| parse_address(item)) {
+                        Some(server) if list.contains(&server) => {}
+                        Some(server) => list.push(server),
+                        None => return false,
+                    }
+                }
+                self.providers = Some(list);
+            }
+            ("levels", Value::Bool(on)) => self.levels = Some(on),
+            ("level_names", Value::Array(names)) => match crate::ai::levels::clean_names(&names) {
+                Some(names) => self.level_names = Some(names),
+                None => return false,
+            },
+            ("redact", Value::Bool(on)) => self.redact = Some(on),
+            ("redact_categories", Value::Array(ids)) => {
+                let mut categories = Vec::new();
+                for id in &ids {
+                    match Category::from_id(id) {
+                        Some(category) if !categories.contains(&category) => {
+                            categories.push(category);
+                        }
+                        Some(_) => {}
+                        None => return false,
+                    }
+                }
+                self.redact_categories = Some(categories);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Makes `key` of `[ai]` as strict as possible; false for a key Patina does not know.
+    fn make_strictest(&mut self, key: &str) -> bool {
+        let strictest = AiPolicy::strictest();
+        match key {
+            "enabled" => self.enabled = false,
+            "providers" => self.providers = strictest.providers,
+            // Names that cannot be used: the levels stay on with their usual names.
+            "levels" | "level_names" => self.levels = Some(true),
+            "redact" => self.redact = Some(true),
+            "redact_categories" => {
+                self.redact = Some(true);
+                self.redact_categories = strictest.redact_categories;
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -590,8 +676,47 @@ impl Policy {
             tr("AI agent mode").to_owned(),
             allowed(self.ai_agent_allowed()),
         ));
+        // Classification levels
+        rows.extend(self.ai_level_summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
+        rows
+    }
+
+    /// The summary lines of the classification keys of `[ai]`: only those the policy sets.
+    fn ai_level_summary(&self) -> Vec<(String, String)> {
+        let held = |on: bool| {
+            if on {
+                tr("Always on").to_owned()
+            } else {
+                tr("Off").to_owned()
+            }
+        };
+        let mut rows = Vec::new();
+        if let Some(list) = &self.ai.providers {
+            let shown = if list.is_empty() {
+                tr("None").to_owned()
+            } else {
+                list.iter()
+                    .map(Server::shown)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            rows.push((tr("AI providers").to_owned(), shown));
+        }
+        if let Some(on) = self.ai.levels {
+            rows.push((tr("AI classification levels").to_owned(), held(on)));
+        }
+        if let Some(names) = &self.ai.level_names {
+            rows.push((tr("AI level names").to_owned(), names.join(", ")));
+        }
+        if let Some(on) = self.ai.redact {
+            rows.push((tr("AI redaction").to_owned(), held(on)));
+        }
+        if let Some(categories) = &self.ai.redact_categories {
+            let shown: Vec<&str> = categories.iter().map(|c| tr(c.label())).collect();
+            rows.push((tr("AI redaction covers").to_owned(), shown.join(", ")));
+        }
         rows
     }
 
@@ -903,6 +1028,30 @@ fn parse_server(text: &str) -> Option<Server> {
     }
 }
 
+/// `address` or `address:port` with an IP address (IPv6 in brackets, as provider URLs write
+/// it; port 443 if none is given): an AI provider on an address, such as `127.0.0.1:11434`.
+fn parse_address(text: &str) -> Option<Server> {
+    let text = text.trim().to_ascii_lowercase();
+    let (host, port) = match text.strip_prefix('[') {
+        Some(rest) => {
+            let (inner, after) = rest.split_once(']')?;
+            inner.parse::<std::net::Ipv6Addr>().ok()?;
+            (format!("[{inner}]"), after)
+        }
+        None => {
+            let (host, after) = text.split_at(text.find(':').unwrap_or(text.len()));
+            host.parse::<std::net::Ipv4Addr>().ok()?;
+            (host.to_owned(), after)
+        }
+    };
+    let port = match port.strip_prefix(':') {
+        Some(digits) => digits.parse::<u16>().ok().filter(|port| *port > 0)?,
+        None if port.is_empty() => 443,
+        None => return None,
+    };
+    Some(Server::Exact(HostEntry { name: host, port }))
+}
+
 impl Reader {
     fn new() -> Self {
         Self {
@@ -962,6 +1111,7 @@ impl Reader {
             // AI assistant
             (Table::Ai, "enabled") => self.policy.ai.enabled = false,
             (Table::Ai, "agent") => self.policy.ai.agent = false,
+            (Table::Ai, key) => return self.policy.ai.make_strictest(key),
             _ => return false,
         }
         true
@@ -1084,6 +1234,8 @@ impl Reader {
                 self.policy.ai.agent = on;
                 true
             }
+            // Classification levels
+            (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -3242,6 +3394,94 @@ mod tests {
         assert!(!policy_of("[ai]\nenabled = false\n").ai_agent_allowed());
         // Not understood: as strict as possible.
         assert!(!parse("[ai]\nagent = 1\n").policy.ai_agent_allowed());
+    }
+
+    #[test]
+    fn the_ai_policy_holds_providers_levels_and_redaction() {
+        use crate::evidence::redact::Category;
+        let policy = policy_of(
+            "[ai]\nproviders = [\"ai.example.org\", \"localhost:11434\", \"*.corp.example\"]\n\
+             levels = true\nlevel_names = [\"open\", \"restricted\", \"closed\"]\n\
+             redact = true\nredact_categories = [\"secret\", \"ip\"]\n",
+        );
+        let ai = &policy.ai;
+        assert!(ai.enabled);
+        assert!(ai.provider_allowed("ai.example.org", 443));
+        assert!(ai.provider_allowed("localhost", 11434));
+        assert!(ai.provider_allowed("llm.corp.example", 443));
+        assert!(!ai.provider_allowed("api.openai.com", 443));
+        assert!(!ai.provider_allowed("localhost", 443));
+        assert_eq!(ai.levels, Some(true));
+        assert_eq!(
+            ai.level_names.as_deref(),
+            Some(
+                &[
+                    "open".to_owned(),
+                    "restricted".to_owned(),
+                    "closed".to_owned()
+                ][..]
+            )
+        );
+        assert_eq!(ai.redact, Some(true));
+        assert_eq!(
+            ai.redact_categories,
+            Some(vec![Category::Secret, Category::Ip])
+        );
+        let summary = policy.summary();
+        for row in [
+            (
+                "AI providers",
+                "ai.example.org, localhost:11434, *.corp.example",
+            ),
+            ("AI classification levels", "Always on"),
+            ("AI level names", "open, restricted, closed"),
+            ("AI redaction", "Always on"),
+            ("AI redaction covers", "Tokens and passwords, IP addresses"),
+        ] {
+            assert!(
+                summary.contains(&(row.0.to_owned(), row.1.to_owned())),
+                "{row:?}: {summary:?}"
+            );
+        }
+        // Held off is held off; nothing set: nothing held, no rows.
+        let off = policy_of("[ai]\nlevels = false\nredact = false\nproviders = []\n").ai;
+        assert_eq!((off.levels, off.redact), (Some(false), Some(false)));
+        assert!(
+            !off.provider_allowed("localhost", 11434),
+            "an empty list allows none"
+        );
+        assert_eq!(policy_of("[ai]\nenabled = true\n"), Policy::unrestricted());
+        assert!(!Policy::unrestricted()
+            .summary()
+            .iter()
+            .any(|(label, _)| label.starts_with("AI ")
+                && label != "AI assistant"
+                && label != "AI agent mode"));
+        // Not understood: as strict as possible (levels on, everything redacted, no provider).
+        for (text, check) in [
+            ("[ai]\nproviders = [\"bad host!\"]\n", 0),
+            ("[ai]\nlevel_names = [\"one\"]\n", 1),
+            ("[ai]\nredact_categories = [\"faces\"]\n", 2),
+            ("[ai]\nlevels = \"yes\"\n", 1),
+        ] {
+            let parsed = parse(text);
+            assert_eq!(parsed.broken, None, "{text}");
+            assert_eq!(parsed.problems.len(), 1, "{text}");
+            let ai = parsed.policy.ai;
+            match check {
+                0 => assert_eq!(ai.providers, Some(Vec::new())),
+                1 => assert_eq!(ai.levels, Some(true)),
+                _ => assert_eq!(
+                    (ai.redact, ai.redact_categories),
+                    (Some(true), Some(Category::ALL.to_vec()))
+                ),
+            }
+        }
+        let strictest = AiPolicy::strictest();
+        assert_eq!(
+            (strictest.levels, strictest.redact),
+            (Some(true), Some(true))
+        );
     }
 
     #[test]

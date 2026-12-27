@@ -45,6 +45,7 @@ mod de_jobs;
 mod de_keymap;
 mod de_keysui;
 mod de_layouts;
+mod de_levels;
 mod de_links;
 mod de_loghl;
 mod de_menu_settings;
@@ -83,10 +84,11 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 72] = [
+const TABLES: [&[(&str, &str)]; 73] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
+    de_levels::ENTRIES,
     de_allsearch::ENTRIES,
     de_alpha2_fixes::ENTRIES,
     de_loghl::ENTRIES,
@@ -648,6 +650,9 @@ pub(crate) mod tests {
             include_str!("ai/agent/app.rs"),
             include_str!("ai/agent/folder.rs"),
             include_str!("ai/agent/readonly.rs"),
+            include_str!("ai/levels.rs"),
+            include_str!("ai/levels_app.rs"),
+            include_str!("settings_ai_levels.rs"),
         ] {
             assert_translated(source);
         }

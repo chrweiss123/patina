@@ -153,6 +153,8 @@ pub struct State {
     pub gen: u64,
     pub cancel: Option<Arc<AtomicBool>>,
     pub focus: focus::Ring,
+    /// The pane the blocks come from; its classification level is the data's.
+    pub pane: Option<crate::session::PaneId>,
 }
 
 impl State {
@@ -176,6 +178,7 @@ impl State {
             gen: 0,
             cancel: None,
             focus: focus::Ring::starting_at(0),
+            pane: None,
         }
     }
 
