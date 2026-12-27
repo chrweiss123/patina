@@ -844,6 +844,8 @@ struct Win {
     search: semsearch_app::Panel,
     /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
     dnd: dnd_app::State,
+    /// The save or open dialog of a plugin (see `plugin_app/file.rs`).
+    plugin_file: Option<plugin_app::file::Dialog>,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -6503,6 +6505,9 @@ impl App {
         }
         if let Some(card) = self.dnd_card_layer(win, appear(anim::Key::DropCard)) {
             layers.push(card);
+        }
+        if let Some(dialog) = self.plugin_file_layer(win, appear(anim::Key::PluginFile)) {
+            layers.push(dialog);
         }
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));

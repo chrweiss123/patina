@@ -51,6 +51,7 @@ use crate::{
 };
 use crate::{ticker, updater};
 
+pub(crate) mod file;
 mod repos;
 use crate::{App, Message};
 
@@ -162,6 +163,8 @@ pub(crate) enum Msg {
     ),
     /// The daily check looks whether it is due.
     RepoTick,
+    /// The save or open dialog of a plugin (API 3, `plugin_app/file.rs`).
+    File(file::Msg),
 }
 
 /// What loading found, made on a background thread.
@@ -848,6 +851,7 @@ impl App {
                 Task::none()
             }
             Msg::RepoTick => self.repo_tick(),
+            Msg::File(message) => self.plugin_file_message(message),
             Msg::Loaded(generation, startup) => {
                 // An older load (the plugins were reloaded meanwhile) is dropped.
                 if generation != self.plugins.generation {
@@ -1072,9 +1076,9 @@ impl App {
     /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
     /// status or refresh call of an API 2 plugin runs as a fetch exchange.
     fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
-        let Some(caller) = self.plugins.caller.clone() else {
+        if self.plugins.caller.is_none() {
             return Task::none();
-        };
+        }
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
@@ -1085,6 +1089,20 @@ impl App {
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
         let Some(job) = self.plugin_job(name, &call) else {
+            return Task::none();
+        };
+        self.run_plugin_job(name, kind, job, pane)
+    }
+
+    /// Runs `job` of plugin `name` in the background; the answer comes back as `Msg::Reply`.
+    fn run_plugin_job(
+        &self,
+        name: &str,
+        kind: Kind,
+        job: Job,
+        pane: Option<PaneId>,
+    ) -> Task<Message> {
+        let Some(caller) = self.plugins.caller.clone() else {
             return Task::none();
         };
         let net = self.plugins.net.clone();
@@ -1354,8 +1372,11 @@ impl App {
         }
         let title = plugin.title().to_owned();
         let right = plugin.log_right(kind);
+        let plugin_api = plugin.installed.manifest.api;
         let answer = match result {
-            Ok(bytes) => api::parse_output(&kind.call(), &bytes, name, &title),
+            Ok(bytes) => file::ask_of(plugin_api, kind, &bytes).and_then(|ask| {
+                api::parse_output(&kind.call(), &bytes, name, &title).map(|output| (output, ask))
+            }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
                 self.plugins.record(name, right, pane, Outcome::Refused);
@@ -1368,12 +1389,15 @@ impl App {
             }
         };
         match answer {
-            Ok(output) => {
+            Ok((output, ask)) => {
                 if let Some(plugin) = self.plugins.find_mut(name) {
                     plugin.failures.record(false);
                 }
                 self.plugin_output(name, kind, pane, output);
-                Task::none()
+                match ask {
+                    Some(ask) => self.plugin_file_ask(name, pane, ask),
+                    None => Task::none(),
+                }
             }
             Err(error) => {
                 let failure = matches!(error, OutputError::Invalid(_));

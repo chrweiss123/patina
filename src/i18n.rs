@@ -57,6 +57,7 @@ mod de_palette;
 mod de_panes;
 mod de_password;
 mod de_picker;
+mod de_plugin_files;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
@@ -89,7 +90,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 78] = [
+const TABLES: [&[(&str, &str)]; 79] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -143,6 +144,7 @@ const TABLES: [&[(&str, &str)]; 78] = [
     de_plugins::ENTRIES,
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
+    de_plugin_files::ENTRIES,
     de_plugin_net::ENTRIES,
     de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
@@ -591,6 +593,8 @@ pub(crate) mod tests {
             include_str!("settings_plugins/tiles.rs"),
             include_str!("settings_plugins/repos.rs"),
             include_str!("plugin_app/repos.rs"),
+            include_str!("plugin_app/file.rs"),
+            include_str!("plugin/file.rs"),
             include_str!("plugin/settings.rs"),
             include_str!("plugin/mod.rs"),
             include_str!("hostcopy.rs"),

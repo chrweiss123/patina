@@ -142,6 +142,8 @@ pub enum Key {
     RunbookCard,
     /// The card of an upload of dropped files.
     DropCard,
+    /// The save or open dialog of a plugin.
+    PluginFile,
     /// The card that chooses the panes of a broadcast.
     BroadcastPick,
     /// A card of the broadcast ("Save selection…").
