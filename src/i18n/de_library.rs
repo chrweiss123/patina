@@ -78,7 +78,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),
-    ("Fetching…", "Rufe ab …"),
     ("Publishing…", "Veröffentliche …"),
     ("Nothing was changed.", "Es wurde nichts geändert."),
     ("Nothing was published.", "Es wurde nichts veröffentlicht."),

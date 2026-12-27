@@ -3387,6 +3387,7 @@ mod tests {
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",
+                "Team library",
                 "Plugins",
                 "AI assistant",
                 "Export & Import",

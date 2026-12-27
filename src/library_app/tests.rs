@@ -335,3 +335,47 @@ fn a_library_the_policy_refuses_is_never_fetched() {
     });
     assert!(a.library.libraries.is_empty());
 }
+
+#[test]
+fn the_fetch_at_start_only_shows_what_comes_in() {
+    let dir = TempDir::new();
+    let (empty, full) = (dir.path().join("empty"), dir.path().join("full"));
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(&full).unwrap();
+    let (empty, full) = (remote(&empty), remote(&full));
+    let mut a = app(&dir, "a");
+    let id_a = add_library(&mut a, &full);
+    a.settings.snippets.list.push(snippet("Disk", "df -h"));
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Snippet,
+        "Disk".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+
+    let mut b = app(&dir, "b");
+    for (id, url, at_start) in [
+        ("aa", &empty, true),
+        ("bb", &full, true),
+        ("cc", &full, false),
+    ] {
+        b.library.libraries.push(Library {
+            version: store::VERSION,
+            id: id.into(),
+            name: id.into(),
+            url: url.display().to_string(),
+            branch: "main".into(),
+            fetch_at_start: at_start,
+            ..Library::default()
+        });
+    }
+    let _ = b.library_start();
+    assert_eq!(status(&b, "aa"), "Up to date.");
+    let review = b.library.review.as_ref().expect("the second one waits");
+    assert_eq!(review.id, "bb");
+    assert_eq!(review.plan.incoming.len(), 1);
+    // Nothing was applied, and the library without the switch was not fetched.
+    assert!(b.settings.snippets.list.is_empty());
+    assert!(!b.library.status.contains_key("cc"));
+}

@@ -102,6 +102,9 @@ pub struct State {
     pub bad: usize,
     /// The library a git job runs for (one at a time).
     pub busy: Option<String>,
+    /// Libraries still to fetch after the start (one after the other, until one has
+    /// something to review).
+    pub start_queue: Vec<String>,
     /// The last outcome per library; `true`: an error.
     pub status: HashMap<String, (String, bool)>,
     pub review: Option<Review>,
@@ -179,7 +182,7 @@ impl Local {
                 .iter()
                 .find(|spec| spec.name == name)
                 .cloned()
-                .map(Item::Rule),
+                .map(|spec| Item::Rule(Box::new(spec))),
             Kind::HostList => self
                 .hosts
                 .as_ref()?
@@ -296,7 +299,7 @@ impl Local {
                     return Err(full());
                 }
                 let name = spec.name.clone();
-                self.rules.insert(at.unwrap_or(self.rules.len()), spec);
+                self.rules.insert(at.unwrap_or(self.rules.len()), *spec);
                 self.rules_changed = true;
                 Ok(name)
             }
@@ -638,16 +641,25 @@ impl App {
     /// The libraries that fetch when Patina starts (their review waits on the page).
     pub(crate) fn library_start(&mut self) -> Task<Message> {
         self.library_badges();
-        let ids: Vec<String> = self
+        self.library.start_queue = self
             .library
             .libraries
             .iter()
+            .rev()
             .filter(|library| library.fetch_at_start)
             .map(|library| library.id.clone())
             .collect();
-        // One job at a time: the first one; the others wait for a click.
-        match ids.first() {
-            Some(id) => self.library_fetch(id, Purpose::Fetch),
+        self.library_next_start()
+    }
+
+    /// The next fetch of the start, unless a review waits for the user.
+    fn library_next_start(&mut self) -> Task<Message> {
+        if self.library.review.is_some() || self.library.busy.is_some() {
+            self.library.start_queue.clear();
+            return Task::none();
+        }
+        match self.library.start_queue.pop() {
+            Some(id) => self.library_fetch(&id, Purpose::Fetch),
             None => Task::none(),
         }
     }
@@ -709,13 +721,18 @@ impl App {
                 result,
             } => {
                 self.library.busy = None;
-                match result.as_ref() {
+                let task = match result.as_ref() {
                     Ok(fetched) => self.library_fetched(&id, purpose, fetched),
                     Err(error) => {
                         log::warn!("team library fetch failed ({})", error.log_kind());
                         self.library_status(&id, error.message(), true);
                         Task::none()
                     }
+                };
+                if self.library.start_queue.is_empty() {
+                    task
+                } else {
+                    Task::batch([task, self.library_next_start()])
                 }
             }
             Msg::Published { id, sent, result } => {

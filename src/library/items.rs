@@ -26,7 +26,7 @@ pub enum Item {
     /// The Markdown text of a runbook.
     Runbook(String),
     HostList(HostList),
-    Rule(Spec),
+    Rule(Box<Spec>),
     /// The text value of a shared plugin store key.
     Data(String),
 }
@@ -87,7 +87,7 @@ pub fn parse(kind: Kind, bytes: &[u8]) -> Option<Item> {
         }
         Kind::Rule => {
             let mut list = rules::file::parse(text).rules.list;
-            (list.len() == 1).then(|| Item::Rule(portable_rule(list.remove(0))))
+            (list.len() == 1).then(|| Item::Rule(Box::new(portable_rule(list.remove(0)))))
         }
         Kind::Runbook => (!text.contains('\0')).then(|| Item::Runbook(text.to_owned())),
         Kind::PluginData => Some(Item::Data(text.to_owned())),
@@ -115,7 +115,7 @@ pub fn render(item: &Item) -> String {
         Item::Rule(spec) => {
             rules::file::serialize_portable(&RuleSet {
                 automatic: Default::default(),
-                list: vec![portable_rule(spec.clone())],
+                list: vec![portable_rule(spec.as_ref().clone())],
             })
             .0
         }
