@@ -172,29 +172,40 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Live hosts](docs/live-hosts.md)
 - **SSH tunnels:** local, SOCKS and remote forwards with jump hosts, started
   with one click and never by themselves – [SSH tunnels](docs/tunnels.md)
-- **Persistent sessions** (2.0 alpha): shells keep running when Patina closes
+- **Persistent sessions** (2.0 beta): shells keep running when Patina closes
   – [Persistent sessions](docs/persistent-sessions.md)
-- **Shared ssh connections** (2.0 alpha): one login per host for all its panes
+- **Shared ssh connections** (2.0 beta): one login per host for all its panes
   – [Shared ssh connections](docs/ssh-sharing.md)
-- **tmux integration** (2.0 alpha): tmux windows on an SSH host as tabs, its
+- **tmux integration** (2.0 beta): tmux windows on an SSH host as tabs, its
   panes as panes – [tmux](docs/tmux.md)
-- **Analysis** (2.0 alpha): [runbooks](docs/runbooks.md) with confirmed
+- **Analysis** (2.0 beta): [runbooks](docs/runbooks.md) with confirmed
   steps, [watch mode](docs/watch-mode.md), [log highlighting](docs/log-highlighting.md)
   with IOC lists, [tables](docs/table-view.md) for CSV and JSON output and
   [case files](docs/case-file.md) with a hash chain
-- **Comfort** (2.0 alpha): [workspaces](docs/workspaces.md),
+- **Comfort** (2.0 beta): [workspaces](docs/workspaces.md),
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
   [Git info](docs/git-info.md) with a GitHub plugin, a
   [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
-- **Team library** (2.0 alpha): snippets, runbooks, host lists and rules shared
+- **Team library** (2.0 beta): snippets, runbooks, host lists and rules shared
   with your team through a git repository, fetched and published only on your
   click, every change reviewed before it applies – [Team library](docs/team-library.md)
-- **AI assistant** (2.0 alpha, off by default): [chat](docs/ai-assistant.md)
+- **AI assistant** (2.0 beta, off by default): [chat](docs/ai-assistant.md)
   with Ollama or an OpenAI-compatible API, [agent mode](docs/ai-agent.md) with
   approval, [classification levels](docs/ai-assistant.md#classification-levels),
   [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
   sessions](docs/ai-docs.md) for BookStack and Confluence
-- **Networking** (2.0 alpha): [VPN for a pane](docs/vpn.md),
+- **Remote access** (2.0 beta): reach this Patina from your other devices,
+  end to end encrypted with post-quantum keys; pairing by QR code or typed
+  code with digit comparison, trust levels with rights, an immediate block –
+  [Pairing and devices](docs/remote-devices.md),
+  [Relays and the direct path](docs/remote-paths.md)
+- **Own relay** (2.0 beta): `patina-relay` connects your devices across NAT on
+  its own port with post-quantum TLS, behind a reverse proxy or only inside
+  WireGuard; it forwards only ciphertext – [Relay](docs/relay.md)
+- **Live sharing** (2.0 beta): show a pane to your devices or a guest, view
+  only unless you allow typing; the emergency stop ends all remote access at
+  once – [Live sharing](docs/sharing.md)
+- **Networking** (2.0 beta): [VPN for a pane](docs/vpn.md),
   [password filler](docs/password-filler.md), [drag and drop](docs/drag-and-drop.md),
   [serial consoles](docs/serial-console.md), [mosh and telnet](docs/connection-types.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
@@ -251,7 +262,11 @@ requests to the servers you approved at install, for plugin repositories (the
 official one and those you or your administrator added: only when you press
 Fetch or Check, install or update from one, or turn on the daily check), for
 team libraries over git and wiki uploads (only on your click, only to the
-addresses you entered), and for the connections and tunnels you start; screen contents are never sent anywhere by Patina itself. Clipboard
+addresses you entered), for remote access and live sharing (only through the
+relays you registered or your administrator preset, and the direct path on
+the addresses you approved; end to end encrypted), and for the connections and
+tunnels you start. Patina itself never sends screen contents anywhere, except
+a pane you share, to the devices you share it with. Clipboard
 access by programs (OSC 52) is off, `ssh` is started directly (never through
 a shell), and settings, session and logs are private files (mode 600).
 More in [Security](docs/security.md), the [system policy](docs/policy.md) and
