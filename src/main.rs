@@ -211,6 +211,7 @@ mod urlhost;
 mod userhost;
 mod ustar;
 mod view;
+mod vpn;
 mod watch;
 mod watch_app;
 mod watch_card;
@@ -372,6 +373,10 @@ mod debug_panic {
 fn main() -> iced::Result {
     // The session service (persistent sessions): nothing else of the program runs.
     if let Some(code) = persist_daemon::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
+    // The start helper of a VPN pane: sets up its namespaces, then becomes the shell.
+    if let Some(code) = vpn::ns::run_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);
     }
     // The root step of a self-update (run by pkexec): nothing else of the program runs.

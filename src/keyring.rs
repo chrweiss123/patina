@@ -48,12 +48,12 @@ impl Keyring {
     /// A connection for one operation (the service is borrowed by what it returns, so the
     /// caller picks the lifetime).
     #[cfg(not(test))]
-    fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
+    pub(crate) fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
         SecretService::connect(EncryptionType::Dh).map_err(store_error)
     }
 
     #[cfg(test)]
-    fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
+    pub(crate) fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
         let connection =
             zbus::block_on(zbus::connection::Builder::address(self.address.as_str()).build())
                 .map_err(|error| store_error(error.into()))?;
@@ -112,7 +112,7 @@ fn remove_all<'a>(
 }
 
 /// What a failure of the Secret Service means for Patina.
-fn store_error(error: secret_service::Error) -> SecretError {
+pub(crate) fn store_error(error: secret_service::Error) -> SecretError {
     match error {
         secret_service::Error::Unavailable => SecretError::Unavailable,
         secret_service::Error::Locked => SecretError::Locked,
@@ -220,7 +220,7 @@ impl SecretStore for Keyring {
 /// both in a temporary folder with nothing of the user's environment. Skipped where the programs
 /// are missing, unless `PATINA_TEST_KEYRING=required` (CI).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
@@ -230,8 +230,8 @@ mod tests {
     use crate::test_dir::TempDir;
 
     /// The daemons; killed and waited for when dropped (also when a test fails).
-    struct Bus {
-        address: String,
+    pub(crate) struct Bus {
+        pub(crate) address: String,
         children: Vec<Child>,
         dir: TempDir,
     }
@@ -269,7 +269,7 @@ mod tests {
 
     /// A private bus, with the keyring daemon on it when `keyring`; `None` when the programs are
     /// missing (and not required).
-    fn start(keyring: bool) -> Option<Bus> {
+    pub(crate) fn start(keyring: bool) -> Option<Bus> {
         let (Some(dbus), Some(gnome)) = (program("dbus-daemon"), program("gnome-keyring-daemon"))
         else {
             assert!(

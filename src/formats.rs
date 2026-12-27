@@ -48,6 +48,7 @@ pub enum Kind {
     RunMarker,
     Recovery,
     Workspaces,
+    Vpn,
 }
 
 impl Kind {
@@ -56,7 +57,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 24] = [
+    pub const ALL: [Kind; 25] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -81,6 +82,7 @@ impl Kind {
         Kind::RunMarker,
         Kind::Recovery,
         Kind::Workspaces,
+        Kind::Vpn,
     ];
 }
 
@@ -272,6 +274,8 @@ pub const SPECS: &[Spec] = &[
         true,
         true,
     ),
+    // The WireGuard profiles of the pane VPN (2.0.0), new with a version line.
+    spec_of(Kind::Vpn, "vpn.toml", "version", 1, 1, true, true),
 ];
 
 const fn spec_of(
