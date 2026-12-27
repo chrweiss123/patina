@@ -58,8 +58,7 @@ pub(crate) enum Msg {
         entries: Arc<Vec<(String, bool)>>,
     },
     /// The file was written or read (`generation` of the dialog), or why not.
-    // Tests write and read at once.
-    #[cfg_attr(test, allow(dead_code))]
+    #[cfg_attr(test, allow(dead_code, reason = "tests write and read at once"))]
     Done {
         generation: u64,
         result: Arc<Result<Outcome, String>>,
