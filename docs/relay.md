@@ -105,11 +105,11 @@ post-quantum pre-shared key to WireGuard. The relay's own TLS stays post-quantum
 
 ```sh
 podman build -f relay/Containerfile -t patina-relay .
-podman run -d --name patina-relay --read-only --cap-drop=all \
-  --security-opt=no-new-privileges --security-opt seccomp=relay/seccomp.json \
-  -v ./relay.toml:/etc/patina-relay/relay.toml:ro \
-  -v patina-relay-state:/var/lib/patina-relay -p 7443:7443 patina-relay
-podman exec patina-relay patina-relay init
+opts="--read-only --cap-drop=all --security-opt=no-new-privileges \
+  --security-opt seccomp=relay/seccomp.json \
+  -v ./relay.toml:/etc/patina-relay/relay.toml:ro -v patina-relay-state:/var/lib/patina-relay"
+podman run --rm $opts patina-relay init          # once: the identity key
+podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
 podman exec patina-relay patina-relay invite --name laptop
 ```
 

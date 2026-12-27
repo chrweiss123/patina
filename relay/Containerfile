@@ -6,19 +6,18 @@
 # Run it without root, with a read-only root file system, no capabilities and the shipped
 # seccomp profile; only the state folder is writable:
 #
-#   podman run -d --name patina-relay --read-only --cap-drop=all \
-#     --security-opt=no-new-privileges --security-opt seccomp=relay/seccomp.json \
-#     -v ./relay.toml:/etc/patina-relay/relay.toml:ro \
-#     -v patina-relay-state:/var/lib/patina-relay \
-#     -p 7443:7443 patina-relay
-#   podman exec patina-relay patina-relay init     # once: the identity key
+#   opts="--read-only --cap-drop=all --security-opt=no-new-privileges \
+#     --security-opt seccomp=relay/seccomp.json \
+#     -v ./relay.toml:/etc/patina-relay/relay.toml:ro -v patina-relay-state:/var/lib/patina-relay"
+#   podman run --rm $opts patina-relay init        # once: the identity key
+#   podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
 #   podman exec patina-relay patina-relay invite --name laptop
 
 FROM docker.io/library/rust:1.93.1-bookworm AS build
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked -p patina-relay \
-    && install -D -m 0755 target/release/patina-relay /out/usr/local/bin/patina-relay \
+RUN CARGO_TARGET_DIR=/target cargo build --release --locked --manifest-path relay/Cargo.toml \
+    && install -D -m 0755 /target/release/patina-relay /out/usr/local/bin/patina-relay \
     && install -d -m 0700 /out/var/lib/patina-relay /out/etc/patina-relay
 
 # glibc and libgcc only, no shell, no package manager; user 65532 ("nonroot").

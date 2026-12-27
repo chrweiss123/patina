@@ -582,3 +582,33 @@ fn the_example_config_is_valid() {
     let config = Config::parse(&text).unwrap();
     assert!(config.listen.pq_only);
 }
+
+/// Against a relay started elsewhere (the container in CI):
+/// `PATINA_RELAY_SMOKE="<port> <fingerprint> <invitation code>"`, relay on 127.0.0.1.
+#[test]
+#[ignore = "needs a running relay; CI starts the container for it"]
+fn external_relay_smoke() {
+    let spec = std::env::var("PATINA_RELAY_SMOKE").expect("PATINA_RELAY_SMOKE");
+    let [port, fingerprint, code] = spec.split_whitespace().collect::<Vec<_>>()[..] else {
+        panic!("PATINA_RELAY_SMOKE: port fingerprint code");
+    };
+    let options = Options {
+        host: "127.0.0.1".into(),
+        port: port.parse().unwrap(),
+        mode: Mode::Tls,
+        fingerprint: fingerprint.into(),
+        pq_only: true,
+        timeout: Duration::from_secs(10),
+    };
+    let mut client = Client::connect(&options).unwrap();
+    assert!(client.info.pq && client.info.bound);
+    let (key, _) = client.redeem(code).unwrap();
+    let addr = client.register(&[5; 32]).unwrap();
+    client.send(&addr, &addr, b"through the container").unwrap();
+    assert!(
+        matches!(client.recv().unwrap(), Down::Deliver { payload, .. } if payload == b"through the container")
+    );
+    client.close();
+    let mut again = Client::connect(&options).unwrap();
+    again.auth(&codes::parse_access_key(&key).unwrap()).unwrap();
+}
