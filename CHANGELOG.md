@@ -8,6 +8,48 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.0.0-alpha.5] - 2026-12-27
+
+### Highlights
+
+- Team library over git: snippets, runbooks, hosts, rules and plugin data shared through a repository; changes are listed before they apply, and conflicts wait for your choice.
+- Documentation from command blocks for Confluence: save in Confluence's storage format, or upload a page to Confluence Cloud or Data Center after a confirmation.
+- The AI agent's Stop also ends its command still running in the pane, and the agent reads its folder atomically without following any link.
+- Presentation mode hides images too. About 25 tests that failed only under load were made stable by fixing their causes, three of them in Patina itself.
+- This is an alpha version for testing: not signed with the release key and not in the package repositories.
+
+### Added
+
+- Team library over git: snippets, runbooks, host lists, rules and shared plugin data (plugin store keys under `shared/`) in a git repository with a fixed, documented layout (`patina-library.toml`, `snippets/`, `runbooks/`, `hosts/`, `rules/`, `plugin-data/<plugin>/`). Settings → Team library: add one or more libraries (URL and branch). "Fetch" and "Publish" happen only on click; an optional fetch when Patina starts is off by default.
+- Team library: Fetch lists every change before it is applied. Conflicts with your own edits are resolved per item (keep mine, take theirs, keep both) and are never overwritten silently. Publish fetches first, lets you untick changes, commits with your git name and pushes without force.
+- Team library: items from a library are marked "Library: <name>"; "Make a local copy" makes your own copy. Rules from a library always arrive switched off and never automatic, and an update never changes your local switches. Removing a library keeps the items it brought as your own.
+- System policy table `[library]` (`enabled`, `urls`; the allowed URLs are offered as presets).
+- Documentation from command blocks for Confluence: a file path ending in `.xhtml` saves the result converted to Confluence's storage format, without network. The conversion covers headings, lists, tables, links, bold and italic, inline code, and code blocks as the code macro with their language.
+- Optional upload to Confluence Cloud (e-mail and API token) or Data Center (personal access token): a new page in a space, optionally under a parent page. The address must be approved explicitly (HTTPS only, plain HTTP only to this computer), and every upload asks first, naming the site, space and title.
+- Fuzz targets `library_manifest`, `library_conflict` and `confluence_storage`.
+
+### Changed
+
+- Presentation mode also hides images: kitty graphics and Sixel images in panes (also those shown before the mode was switched on) and the image preview of the file browser show a neutral box "Image hidden (presentation mode)" instead.
+- AI agent: Stop also ends the agent's command that still runs in the pane (SIGTERM to its process group, SIGKILL after two seconds; Ctrl+C in a pane on an ssh host), with a line in the step log. Something else running in the pane is never ended.
+- AI agent: the folder is listed and its files are read in the background, so a slow folder no longer holds up the window.
+- AI agent: symbolic links inside the agent's folder are no longer followed either.
+- The rpm package installs the AppArmor profile `/etc/apparmor.d/patina` for the pane VPN, like the deb. The tarball and the AppImage carry it under `/usr/share/doc/patina/apparmor/`, and the VPN page has short install commands for them.
+
+### Fixed
+
+- VPN profiles that a settings import removes (with "Replace", or a name that differs only in case with "Merge") no longer leave their keys in the keyring; the import page says how many were removed. Keys stored by a `.conf` import whose profile could not be saved are removed too.
+- Rules and redaction: the time limit of a pattern search and the budget of an event count the CPU time of the thread, so a busy machine no longer stops fast patterns (redaction then fell back to redacting the whole text).
+- Persistent sessions: a window that ends with "Keep" now waits until the session service has taken its layout, so a window started right afterwards never gets an older layout of the kept shells.
+- Header: an ssh connection is recognised even when Patina first looks before ssh has started (or while a wrapper starts it), so its modes are reset and its `user@host` leaves the header when it ends; a remote prompt still at the cursor when the connection ends is no longer shown again.
+- Tests: about 25 tests that failed under load were made stable by fixing their causes (process-wide counters and waits, stale screen matches, descriptors copied into children forked at the same moment, wall-clock limits on work, fixed pauses). The memory rule of the stress tests counts the memory in use instead of the resident heap, which also held freed memory kept by the allocator.
+
+### Security
+
+- Team libraries use only the system git, started without a shell, with `--` before arguments, checked URLs and branches, `GIT_TERMINAL_PROMPT=0`, ssh in batch mode, no hooks, no `ext::` transport, object checks, and a bare clone whose files are never checked out. Patina stores no passwords for it.
+- The Confluence token is kept only in the system keyring, bound to the approved address. It never goes into `confluence.toml`, a log or an error text, and no redirect is followed. HTML in the Markdown is never passed on to Confluence, and links go only to `http`, `https` and `mailto` addresses.
+- AI agent: paths in the agent's folder are resolved atomically, relative to the folder opened once, part by part with `openat` and `O_NOFOLLOW`. Symbolic links are never followed, including inside the folder and links swapped in while reading. Only regular files are opened; a file is checked before it is opened and again on the open file, so devices, FIFOs and sockets are never opened.
+
 ## [2.0.0-alpha.4] - 2026-12-27
 
 ### Highlights

@@ -186,11 +186,14 @@ A short tour: [First steps](docs/getting-started.md). More in
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
   [Git info](docs/git-info.md) with a GitHub plugin, a
   [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
+- **Team library** (2.0 alpha): snippets, runbooks, host lists and rules shared
+  with your team through a git repository, fetched and published only on your
+  click, every change reviewed before it applies – [Team library](docs/team-library.md)
 - **AI assistant** (2.0 alpha, off by default): [chat](docs/ai-assistant.md)
   with Ollama or an OpenAI-compatible API, [agent mode](docs/ai-agent.md) with
   approval, [classification levels](docs/ai-assistant.md#classification-levels),
   [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
-  sessions](docs/ai-docs.md)
+  sessions](docs/ai-docs.md) for BookStack and Confluence
 - **Networking** (2.0 alpha): [VPN for a pane](docs/vpn.md),
   [password filler](docs/password-filler.md), [drag and drop](docs/drag-and-drop.md),
   [serial consoles](docs/serial-console.md), [mosh and telnet](docs/connection-types.md)
@@ -246,8 +249,9 @@ Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
 requests to the servers you approved at install, for plugin repositories (the
 official one and those you or your administrator added: only when you press
-Fetch or Check, install or update from one, or turn on the daily check), and
-for the connections and tunnels you start; screen contents are never sent anywhere by Patina itself. Clipboard
+Fetch or Check, install or update from one, or turn on the daily check), for
+team libraries over git and wiki uploads (only on your click, only to the
+addresses you entered), and for the connections and tunnels you start; screen contents are never sent anywhere by Patina itself. Clipboard
 access by programs (OSC 52) is off, `ssh` is started directly (never through
 a shell), and settings, session and logs are private files (mode 600).
 More in [Security](docs/security.md), the [system policy](docs/policy.md) and
