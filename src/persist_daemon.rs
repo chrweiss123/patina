@@ -187,8 +187,15 @@ fn run() -> i32 {
     // (remote/paths/remote_end.rs): it holds the device key only while it runs.
     let remote_stop = Arc::new(AtomicBool::new(false));
     let socket = remote_dir.join(SOCKET_NAME);
+    #[cfg(not(fuzzing))]
     let remote =
         crate::remote::paths::remote_end::supervise(remote_dir, socket, Arc::clone(&remote_stop));
+    // The fuzz crate has no remote end (it builds without the relay client).
+    #[cfg(fuzzing)]
+    let remote: Option<std::thread::JoinHandle<()>> = {
+        let _ = (remote_dir, socket);
+        None
+    };
     let mut ending = false;
     loop {
         let signal = END_SIGNAL.load(Ordering::Acquire);

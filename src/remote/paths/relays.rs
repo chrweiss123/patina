@@ -160,7 +160,7 @@ pub struct Direct {
 }
 
 /// Everything in `relays.toml`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Paths {
     pub relays: Vec<Relay>,
     pub devices: Vec<DeviceRoute>,
@@ -169,18 +169,6 @@ pub struct Paths {
     pub reachable: bool,
     /// ... also while the window is closed: the session service is the remote end then.
     pub while_closed: bool,
-}
-
-impl Default for Paths {
-    fn default() -> Self {
-        Self {
-            relays: Vec::new(),
-            devices: Vec::new(),
-            direct: Direct::default(),
-            reachable: false,
-            while_closed: false,
-        }
-    }
 }
 
 impl Paths {
@@ -628,28 +616,29 @@ pub(crate) mod tests {
 
     #[test]
     fn the_file_round_trips() {
-        let mut paths = Paths::default();
-        paths.relays = vec![relay("home"), {
-            let mut r = relay("work");
-            r.mode = Mode::Proxy;
-            r.path = "/patina".into();
-            r.port = 443;
-            r
-        }];
-        paths.devices = vec![DeviceRoute {
-            device: device_fp(),
-            relays: vec!["work".into(), "home".into()],
-            direct: Some("192.168.1.20:7450".parse().unwrap()),
-        }];
-        paths.direct = Direct {
-            enabled: true,
-            listen: vec![
-                "10.0.0.2:7450".parse().unwrap(),
-                "[fd00::2]:7450".parse().unwrap(),
-            ],
+        let paths = Paths {
+            relays: vec![relay("home"), {
+                let mut r = relay("work");
+                r.mode = Mode::Proxy;
+                r.path = "/patina".into();
+                r.port = 443;
+                r
+            }],
+            devices: vec![DeviceRoute {
+                device: device_fp(),
+                relays: vec!["work".into(), "home".into()],
+                direct: Some("192.168.1.20:7450".parse().unwrap()),
+            }],
+            direct: Direct {
+                enabled: true,
+                listen: vec![
+                    "10.0.0.2:7450".parse().unwrap(),
+                    "[fd00::2]:7450".parse().unwrap(),
+                ],
+            },
+            reachable: true,
+            while_closed: true,
         };
-        paths.reachable = true;
-        paths.while_closed = true;
         let text = serialize(&paths);
         let parsed = parse(&text);
         assert_eq!(parsed.dropped, 0, "{text}");

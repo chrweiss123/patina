@@ -99,8 +99,16 @@ impl State {
                         "relays.toml: {count} entries could not be read and are ignored.",
                     ));
                 }
+                if let Some(version) = parsed.newer {
+                    notices.push(crate::formats::newer_notice(
+                        crate::formats::Kind::Relays,
+                        version,
+                    ));
+                }
                 parsed.paths
             }
+            // The config folder is unusable: loading the config file tells that already.
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotADirectory => Paths::default(),
             Some(Err(_)) => {
                 notices.push(tr("relays.toml could not be read.").to_owned());
                 Paths::default()
@@ -289,7 +297,6 @@ impl App {
         let pq_only = self.remote_pq_only();
         let registry = self.remote_devices.registry().clone();
         let state = &mut self.remote_paths;
-        let pq_only = pq_only;
         // The pairing meets on the allowed relays.
         let relays = allowed(&state.paths, &rules);
         let names: Vec<String> = relays.iter().map(|r| r.name.clone()).collect();

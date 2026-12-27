@@ -39,10 +39,13 @@ pub struct RelayRendezvous {
 /// A frame from relay `leg`, sent by `from`.
 type Arrived = (usize, Addr, Vec<u8>);
 
+/// Where to queue frames for one relay: the address to send to and the frame.
+type Leg = mpsc::Sender<(Addr, Vec<u8>)>;
+
 /// The pairing's way to the other device over the relays.
 struct Channel {
     /// Per relay: where to queue frames for it (`None` once given up).
-    legs: Vec<Option<mpsc::Sender<(Addr, Vec<u8>)>>>,
+    legs: Vec<Option<Leg>>,
     inbox: mpsc::Receiver<Arrived>,
     /// The address to reach: the rendezvous (entering) or, once it wrote, the peer (showing).
     peer: Option<Addr>,

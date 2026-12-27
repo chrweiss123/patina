@@ -127,6 +127,14 @@ mod patina {
             pub mod policy;
             pub mod qr;
         }
+        // The relay list, the policy keys and the settings sections of the paths (the
+        // connections need the relay client and the keyring, which the fuzz crate does not
+        // build).
+        pub mod paths {
+            pub mod page;
+            pub mod policy;
+            pub mod relays;
+        }
         // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
         pub mod share {
             pub mod command;
