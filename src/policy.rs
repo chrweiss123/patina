@@ -219,6 +219,27 @@ pub struct Policy {
     // tmux integration
     /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
     pub tmux: bool,
+    // AI assistant
+    /// `[ai]`: what the AI assistant may do (see `ai/`).
+    pub ai: AiPolicy,
+}
+
+/// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
+/// belong here too, each with its unrestricted and strictest value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiPolicy {
+    /// `[ai] enabled`: the assistant may send requests at all.
+    pub enabled: bool,
+}
+
+impl AiPolicy {
+    pub fn unrestricted() -> Self {
+        Self { enabled: true }
+    }
+
+    pub fn strictest() -> Self {
+        Self { enabled: false }
+    }
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -269,6 +290,7 @@ impl Policy {
             persistent_sessions: true,
             connection_sharing: true,
             tmux: true,
+            ai: AiPolicy::unrestricted(),
         }
     }
 
@@ -291,6 +313,7 @@ impl Policy {
             persistent_sessions: false,
             connection_sharing: false,
             tmux: false,
+            ai: AiPolicy::strictest(),
         }
     }
 
@@ -359,6 +382,11 @@ impl Policy {
     /// "Connect with tmux" may attach to tmux on a host (`[tmux] enabled`).
     pub fn tmux_allowed(&self) -> bool {
         self.tmux
+    }
+
+    /// The AI assistant may send requests (`[ai] enabled`).
+    pub fn ai_allowed(&self) -> bool {
+        self.ai.enabled
     }
 
     /// Rules may run a command without asking (if the user allows it too).
@@ -543,6 +571,8 @@ impl Policy {
         ));
         // tmux integration
         rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
+        // AI assistant
+        rows.push((tr("AI assistant").to_owned(), allowed(self.ai.enabled)));
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -797,6 +827,8 @@ enum Table {
     Ssh,
     // tmux integration
     Tmux,
+    // AI assistant
+    Ai,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -910,6 +942,8 @@ impl Reader {
             (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
             // tmux integration
             (Table::Tmux, "enabled") => self.policy.tmux = false,
+            // AI assistant
+            (Table::Ai, "enabled") => self.policy.ai.enabled = false,
             _ => return false,
         }
         true
@@ -1021,6 +1055,11 @@ impl Reader {
             // tmux integration
             (Table::Tmux, "enabled", Value::Bool(on)) => {
                 self.policy.tmux = on;
+                true
+            }
+            // AI assistant
+            (Table::Ai, "enabled", Value::Bool(on)) => {
+                self.policy.ai.enabled = on;
                 true
             }
             _ => false,
@@ -1249,6 +1288,8 @@ pub fn parse(text: &str) -> Parsed {
                     "ssh" => Table::Ssh,
                     // tmux integration
                     "tmux" => Table::Tmux,
+                    // AI assistant
+                    "ai" => Table::Ai,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1810,6 +1851,7 @@ mod tests {
                 persistent_sessions: true,
                 connection_sharing: true,
                 tmux: true,
+                ai: AiPolicy::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -3148,6 +3190,20 @@ mod tests {
         let parsed = parse("[ssh]\ncontrol_persist = 60\n");
         assert!(parsed.policy.connection_sharing);
         assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_ai_assistant_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().ai_allowed());
+        assert!(!Policy::strictest().ai_allowed());
+        let policy = policy_of("[ai]\nenabled = false\n");
+        assert!(!policy.ai_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("AI assistant".to_owned(), "Not allowed".to_owned())));
+        assert!(policy_of("[ai]\nenabled = true\n").ai_allowed());
+        // Not understood: as strict as possible.
+        assert!(!parse("[ai]\nenabled = \"yes\"\n").policy.ai_allowed());
     }
 
     #[test]

@@ -861,7 +861,7 @@ impl App {
 
     /// The pane whose editor takes what the keyboard, a paste or a snippet brings now: the
     /// focused pane, while its gate is active and no other field is open.
-    fn active_editor(&self) -> Option<PaneId> {
+    pub(crate) fn active_editor(&self) -> Option<PaneId> {
         (self.open_field().is_none() && self.editor_field().is_some()).then(|| self.focused().id)
     }
 

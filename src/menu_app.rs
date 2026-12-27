@@ -19,6 +19,7 @@ impl App {
                 && self.plugin_snippets().is_empty(),
             no_rules: self.settings.rules.list.is_empty(),
             plugin_commands: !self.plugin_palette_commands().is_empty(),
+            ai: self.ai.ready(),
         };
         state.block_table = state
             .block
@@ -111,6 +112,7 @@ mod tests {
                     no_snippets: true,
                     no_rules: true,
                     plugin_commands: false,
+                    ai: false,
                 }
             );
         }

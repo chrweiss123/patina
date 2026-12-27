@@ -36,6 +36,8 @@ pub enum Panel {
     Hosts,
     /// The file browser (see `files_app.rs`).
     Files,
+    /// The AI assistant (see `ai/chat_app.rs`).
+    Ai,
 }
 
 /// The slot of one window.
@@ -66,6 +68,8 @@ pub enum Msg {
     Hosts(crate::cockpit_app::Msg),
     /// A message of the file browser.
     Files(crate::files_app::Msg),
+    /// A message of the AI assistant (also its answers for the settings page).
+    Ai(crate::ai::chat_app::Msg),
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -160,6 +164,7 @@ impl App {
             Panel::Runbooks => self.runbooks_panel(win),
             Panel::Hosts => self.cockpit_panel(win),
             Panel::Files => self.files_panel(win),
+            Panel::Ai => self.ai_panel(win),
         };
         Some(frame(content, win.sidebar.focused))
     }
@@ -178,6 +183,7 @@ impl App {
             Panel::Runbooks => self.runbooks_opened(),
             Panel::Hosts => return self.cockpit_opened(),
             Panel::Files => self.files_opened(),
+            Panel::Ai => return self.ai_opened(),
         }
         crate::focus::release_text()
     }
@@ -198,6 +204,7 @@ impl App {
             Msg::Runbooks(message) => return self.runbooks_message(message),
             Msg::Hosts(message) => return self.cockpit_message(message),
             Msg::Files(message) => return self.files_message(message),
+            Msg::Ai(message) => return self.ai_message(message),
         }
         Task::none()
     }
@@ -216,6 +223,7 @@ impl App {
             Panel::Runbooks => self.runbooks_key(key, modifiers),
             Panel::Hosts => self.cockpit_key(key, modifiers),
             Panel::Files => self.files_key(key, modifiers),
+            Panel::Ai => self.ai_key(key, modifiers),
         };
         if let Some(task) = handled {
             return Some(task);

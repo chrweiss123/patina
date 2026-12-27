@@ -61,6 +61,8 @@ pub enum Message {
     ResetTerminal(PaneId),
     /// "Watch command…" for the pane, or "Stop watch" while it has a running watch.
     Watch(PaneId),
+    /// "Ask AI about the selection": the AI chat with the pane's selection attached.
+    AskAi(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -97,6 +99,8 @@ pub enum BlockOp {
     CreateRule,
     /// The output as a table or tree (see `table_app.rs`).
     OpenTable,
+    /// The AI chat with the block attached (see `ai/chat_app.rs`).
+    AskAi,
 }
 
 impl BlockOp {
@@ -114,6 +118,7 @@ impl BlockOp {
             BlockOp::RunAgain => "block.run_again",
             BlockOp::CreateRule => "block.create_rule",
             BlockOp::OpenTable => "block.open_table",
+            BlockOp::AskAi => "block.ask_ai",
         }
     }
 }
@@ -227,6 +232,8 @@ pub struct Setup {
     pub no_rules: bool,
     /// A running plugin offers palette commands: "Plugin commands…" is offered.
     pub plugin_commands: bool,
+    /// The AI assistant is ready (on, allowed, a provider approved): "Ask AI …" is offered.
+    pub ai: bool,
 }
 
 /// Which menu an entry belongs to (the settings list groups by it).
@@ -458,6 +465,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only while a program runs"),
     ),
     def(
+        "ask_ai",
+        "Ask AI about the selection",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ToggleAi),
+        Some("Only with a selection and the AI assistant set up"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -534,6 +548,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Elsewhere::Palette("block:create_rule"),
         Some("Only with rules"),
     ),
+    def(
+        "block.ask_ai",
+        "Ask AI about this block",
+        Place::Block,
+        Elsewhere::Palette("block:ask_ai"),
+        Some("Only with the AI assistant set up"),
+    ),
 ];
 
 /// The most entries [`Hidden`] can hold (one bit each).
@@ -595,6 +616,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::PluginCommands => Some("plugin_commands"),
         Message::ResetTerminal(_) => Some("reset_terminal"),
         Message::Watch(_) => Some("watch"),
+        Message::AskAi(_) => Some("ask_ai"),
     }
 }
 
@@ -674,6 +696,12 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 BlockOp::CreateRule,
                 !state.setup.no_rules,
             ),
+            (
+                "Ask AI about this block",
+                Glyph::Sparkle,
+                BlockOp::AskAi,
+                state.setup.ai,
+            ),
         ] {
             if shown {
                 extras.push(Extra {
@@ -692,6 +720,16 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 label: "Copy as Markdown",
                 glyph: Glyph::Copy,
                 message: Message::CopyMarkdown(pane),
+            });
+        }
+    }
+    // The selection to the AI chat (over a block the block's own entry is offered).
+    if let Some(pane) = state.reset {
+        if state.setup.ai && state.can_copy && !state.block_only && state.block.is_none() {
+            extras.push(Extra {
+                label: "Ask AI about the selection",
+                glyph: Glyph::Sparkle,
+                message: Message::AskAi(pane),
             });
         }
     }

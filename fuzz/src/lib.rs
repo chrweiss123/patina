@@ -25,6 +25,12 @@
 
 #[path = "../../src"]
 mod patina {
+    pub mod ai {
+        pub mod client;
+        pub mod extract;
+        pub mod gate;
+        pub mod provider;
+    }
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -96,6 +102,7 @@ mod patina {
     pub mod persist_sock;
     pub mod picker;
     pub mod plugin;
+    pub mod plugin_net;
     pub mod policy;
     pub mod portal;
     pub mod present;
@@ -115,6 +122,7 @@ mod patina {
     pub mod selection_text;
     pub mod session;
     pub mod session_state;
+    pub mod settings_ai;
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
@@ -168,6 +176,7 @@ mod patina {
 
 pub(crate) use patina::*;
 
+mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
 mod case_files;
@@ -191,6 +200,7 @@ mod tmux;
 mod tunnel_files;
 mod workspace_file;
 
+pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;

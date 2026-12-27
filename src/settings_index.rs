@@ -122,7 +122,7 @@ impl Entry {
 }
 
 use Category::{
-    Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles, Rules,
+    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles, Rules,
     Snippets, Terminal, Transfer, Tunnels,
 };
 
@@ -521,6 +521,16 @@ pub const ENTRIES: &[Entry] = &[
         "Check for plugin updates once a day",
     ),
     part(Plugins, "Install from file").advanced(),
+    // AI assistant
+    whole(Ai).keywords(&["ki", "llm", "ollama", "openai", "chat"]),
+    part(Ai, "Assistant"),
+    row(Ai, Some("Assistant"), "Use the AI assistant"),
+    part(Ai, "Providers"),
+    row(Ai, None, "Name").within("In each provider"),
+    row(Ai, None, "Kind of API").within("In each provider"),
+    row(Ai, None, "URL").within("In each provider"),
+    row(Ai, None, "Model").within("In each provider"),
+    row(Ai, None, "API key (optional)").within("In each provider"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),
