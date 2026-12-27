@@ -1348,7 +1348,10 @@ impl App {
                         plugin_title: plugin.title().to_owned(),
                         id: command.id.clone(),
                         title: command.title_in(lang).to_owned(),
-                        powerful: palette_entries::Powerful::of(&plugin.installed.grants.rights),
+                        powerful: palette_entries::Powerful::of(
+                            plugin.installed.manifest.api,
+                            &plugin.installed.grants.rights,
+                        ),
                         panel: false,
                     })
             })
@@ -2175,6 +2178,7 @@ impl App {
                 let manifest = &plugin.installed.manifest;
                 settings_plugins::Row {
                     name: plugin.name().to_owned(),
+                    api: manifest.api,
                     title: plugin::shown(plugin.title(), plugin::manifest::MAX_TITLE),
                     version: manifest.version.clone(),
                     author: plugin::shown(&manifest.author, plugin::manifest::MAX_AUTHOR),
@@ -2236,6 +2240,7 @@ impl App {
             let manifest = &review.manifest;
             settings_plugins::ReviewInfo {
                 name: manifest.name.clone(),
+                api: manifest.api,
                 title: plugin::shown(manifest.title_in(lang), plugin::manifest::MAX_TITLE),
                 version: manifest.version.clone(),
                 author: plugin::shown(&manifest.author, plugin::manifest::MAX_AUTHOR),
@@ -3416,11 +3421,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             ));
         }
     }
-    if plugin::powerful(&manifest.rights) {
+    if plugin::powerful(manifest.api, &manifest.rights) {
         let what = if manifest.requests(Right::PaneSend) {
             "sends text"
-        } else {
+        } else if manifest.requests(Right::Network) {
             "may send what it read to its servers"
+        } else {
+            "may publish what it read in its channels (through its store)"
         };
         lines.push(format!(
             "note: reads the screen and {what} (a powerful plugin)"
@@ -4534,7 +4541,10 @@ mod tests {
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
             assert_eq!(parsed.api, 3, "the examples show the current API");
-            assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
+            assert_eq!(
+                crate::plugin::powerful(parsed.api, &parsed.rights),
+                powerful
+            );
             assert!(parsed.rights.iter().all(|right| right.available()));
             let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
             let (ok, lines) = check_report(&file, &runtime);
@@ -6280,8 +6290,12 @@ mod tests {
                 Powerful::SendsAndNetwork,
             ),
         ] {
-            assert_eq!(Powerful::of(&rights(list)), powerful, "{list:?}");
+            assert_eq!(Powerful::of(2, &rights(list)), powerful, "{list:?}");
         }
+        // API 3: publishing what the store kept from the screen.
+        let publish = rights(&[Right::ScreenRead, Right::ChannelPublish]);
+        assert_eq!(Powerful::of(2, &publish), Powerful::No);
+        assert_eq!(Powerful::of(3, &publish), Powerful::Channels);
         // Screen reading and an approved server: the command names that, not typing.
         let manifest = NET.replace("\"status\"", "\"screen.read\"");
         let mut app = crate::test_env::app();

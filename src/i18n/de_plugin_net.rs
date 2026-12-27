@@ -147,6 +147,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Plugin: {plugin} · liest den Bildschirm, sendet Text und kann ihn an seine Server senden",
     ),
     (
+        "Plugin: {plugin} · reads the screen and can publish it in its channels",
+        "Plugin: {plugin} · liest den Bildschirm und kann ihn in seinen Kanälen veröffentlichen",
+    ),
+    (
+        "With screen reading and publishing on, what this plugin reads from a pane can reach its channels through its store.",
+        "Mit Bildschirm-Lesen und Veröffentlichen kann, was dieses Plugin aus einem Pane liest, über seinen Speicher in seine Kanäle gelangen.",
+    ),
+    (
         "The plugin's requests were stopped.",
         "Die Anfragen des Plugins wurden angehalten.",
     ),

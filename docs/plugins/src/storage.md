@@ -4,7 +4,8 @@ A plugin of API 3 has a key-value store of its own: text values under text keys 
 between calls and across restarts of Patina. Use it for what the user set up (filters, a
 selection), for a cache of the last list, or for what the plugin has seen already. It needs no
 right and asks the user nothing: every plugin of API 3 has one, and only that plugin can reach
-it.
+it. What one call stores, a later call reads: screen text a command got may stay there, so a
+plugin with `screen.read` and `channel.publish` is marked powerful ([Rights](rights.md#powerful-plugins)).
 
 ## In Rust
 

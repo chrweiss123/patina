@@ -74,7 +74,8 @@ page.
 The manifest asks for rights; the user confirms them once, as a list, in the install review
 (each one is ticked there and can be unticked) and can take any of them back at any time. There
 are no further questions per function or per call. A plugin with `screen.read` and `pane.send`,
-or `screen.read` and `network`, is marked **powerful** everywhere. See [Rights](rights.md).
+`screen.read` and `network`, or (API 3) `screen.read` and `channel.publish`, is marked
+**powerful** everywhere. See [Rights](rights.md).
 
 Patina checks every answer again against the format, the limits and the granted rights. An
 answer that breaks the format (unknown action, a `send` outside a command, too large) is refused
@@ -109,7 +110,7 @@ it, so the plugin never sees it. See [Network](network.md) and [Secrets](secrets
 | What could go wrong | What Patina does |
 |---|---|
 | A plugin reads your files or starts programs | impossible: the module has no imports (API 3: only its own store); a file reaches it only through a dialog the user confirms |
-| A plugin sends screen text somewhere | `screen.read` only in commands the user starts; with `network` the plugin is marked powerful; channels are never filled from commands |
+| A plugin sends screen text somewhere | `screen.read` only in commands the user starts; with `network` the plugin is marked powerful; channels are never filled from commands (API 3: a command may keep screen text in the store for a later publish, so `screen.read` with `channel.publish` is marked powerful too) |
 | A plugin types a destructive command | `pane.send` only from commands the user starts; a live pane or a broadcast always asks, showing the whole text; never Enter by itself in snippets or sidebar input; control characters refused |
 | A plugin talks to the wrong server | only servers of its manifest that the user approved one by one; HTTPS only; no redirects followed |
 | A plugin leaks its token | it never sees it; Patina adds it only for its servers and replaces it in responses with `•••` |

@@ -48,7 +48,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   "Network right" below). Modules of API 1 and 2 get no imports at all; a
   module of API 3 may import exactly the five functions of its own key-value
   store (see "Plugin API v3 (2.0)" below). Every call runs in a fresh
-  instance, so nothing (such as screen text) carries over to a later call. A
+  instance; for API 1 and 2 nothing (such as screen text) carries over to a
+  later call, an API 3 plugin keeps only what it writes to its store. A
   call gets 128 MiB of memory, a fuel
   budget of 2·10⁹ and a wall-clock limit of 2 seconds (epoch interruption, so
   a loop of cheap but slow operations is stopped too). Input and output are
@@ -67,10 +68,12 @@ Patina has: code from someone else that runs inside it. They are kept small:
   low-risk rights only and no servers. Administrators who want stricter
   defaults use `deny_rights` and `allowed_servers` in the system policy.
   `screen.read` gives the active pane's screen, only when you run one of the
-  plugin's commands. A plugin with `screen.read` and `pane.send`, or with `screen.read` and
-  the network, is marked as **powerful** everywhere, and its palette commands
-  say which of the two it can do; the review warns when screen and network
-  together let a plugin send what a pane shows to its servers. `rule.events`
+  plugin's commands. A plugin with `screen.read` and `pane.send`, with `screen.read` and
+  the network, or (API 3) with `screen.read` and `channel.publish`, is marked as
+  **powerful** everywhere, and its palette commands say which it can do; the
+  review warns when screen and network together let a plugin send what a pane
+  shows to its servers, or screen and publishing let it put that into its
+  channels through its store. `rule.events`
   (sensitive) gives a plugin the events of the user's rules that
   name it; `rule.suggest` lets it suggest rules (see "Rules" below). Both need
   manifest API 2. `files` and `programs` are known but always refused. Rights
@@ -143,7 +146,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
   four channels of its own, always under its own name (`<plugin>.<channel>`),
   and read channels of other plugins only when you approve each channel for
   that reader. Only background calls publish, never a command or its
-  follow-ups, so screen text cannot flow into a channel. At most 16 KiB of
+  follow-ups, so with API 1 and 2 screen text cannot flow into a channel. An
+  API 3 plugin can keep screen text from a command in its store and publish it
+  in a later background call; a plugin with `screen.read` and
+  `channel.publish` is therefore marked powerful. At most 16 KiB of
   JSON per value and one value per channel in 10 seconds; channels live in
   memory only and go when their plugin stops. A reader with the network right
   could send what it reads to its servers; that is why each channel is

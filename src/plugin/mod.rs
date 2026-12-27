@@ -204,16 +204,19 @@ impl Right {
     }
 }
 
-/// A plugin that may read a terminal and type into one, or send what it read to its servers:
-/// marked as "powerful" everywhere.
-pub fn powerful<'a>(rights: impl IntoIterator<Item = &'a Right>) -> bool {
-    let (mut read, mut send, mut network) = (false, false, false);
+/// A plugin of manifest API `api` that may read a terminal and type into one, or send what it
+/// read to its servers, or (API 3) publish it in a channel through its store: marked as
+/// "powerful" everywhere.
+pub fn powerful<'a>(api: u32, rights: impl IntoIterator<Item = &'a Right>) -> bool {
+    let (mut read, mut send, mut network, mut publish) = (false, false, false, false);
     for right in rights {
         read |= *right == Right::ScreenRead;
         send |= *right == Right::PaneSend;
         network |= *right == Right::Network;
+        publish |= *right == Right::ChannelPublish;
     }
-    read && (send || network)
+    // API 3: what a command read may stay in the store until a background call publishes it.
+    read && (send || network || (api >= 3 && publish))
 }
 
 /// A plugin or command name: `[a-z0-9][a-z0-9-]{0,39}`. Plugin names are folder names, so
@@ -362,12 +365,18 @@ mod tests {
 
     #[test]
     fn powerful_means_read_and_send_or_read_and_network() {
-        assert!(powerful(&[Right::ScreenRead, Right::PaneSend]));
-        assert!(powerful(&[Right::Network, Right::ScreenRead]));
-        assert!(!powerful(&[Right::ScreenRead, Right::Palette]));
-        assert!(!powerful(&[Right::PaneSend, Right::Network]));
-        assert!(!powerful(&[Right::PaneSend]));
-        assert!(!powerful(&[Right::PaneGit, Right::Network]));
+        for api in [1, 2, 3] {
+            assert!(powerful(api, &[Right::ScreenRead, Right::PaneSend]));
+            assert!(powerful(api, &[Right::Network, Right::ScreenRead]));
+            assert!(!powerful(api, &[Right::ScreenRead, Right::Palette]));
+            assert!(!powerful(api, &[Right::PaneSend, Right::Network]));
+            assert!(!powerful(api, &[Right::PaneSend]));
+            assert!(!powerful(api, &[Right::PaneGit, Right::Network]));
+            assert!(!powerful(api, &[Right::ChannelPublish]));
+        }
+        // API 3: the store carries what a command read into a call that publishes.
+        assert!(powerful(3, &[Right::ScreenRead, Right::ChannelPublish]));
+        assert!(!powerful(2, &[Right::ScreenRead, Right::ChannelPublish]));
     }
 
     #[test]
