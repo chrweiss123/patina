@@ -52,6 +52,7 @@ for writing plugins.
 - [Snippets](snippets.md)
 - [Profiles](profiles.md)
 - [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
+- [AI agent](ai-agent.md): a task worked on in steps, reading one chosen folder and proposing read-only commands that run only after approval
 
 ## Logs
 

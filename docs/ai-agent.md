@@ -1,0 +1,98 @@
+# AI agent
+
+Agent mode gives the [AI assistant](ai-assistant.md) a task, such as "analyse the log files
+in this folder" or "why is the disk on this host full?", and works on it in steps. The agent
+may read the files of one folder you choose and propose commands that only read. It never
+runs anything by itself: every command runs only after you approve it, one by one.
+
+It needs the AI assistant set up (switched on, a provider approved) and uses the provider
+chosen in the chat.
+
+## Using it
+
+Open it with the **AI agent** button (the sparkle) in the title of the AI chat, or **AI
+agent** in the command palette. It takes the place of the chat in the sidebar; its **AI
+chat** button goes back.
+
+1. **Folder** (optional): the folder the agent may read. It starts with the directory of the
+   focused pane when that pane is on this computer. Leave it empty for a task without files.
+2. **Task**: what the agent should find out. **Start** (or Enter) begins a run.
+
+The commands of a run go to the pane that had the focus when it started; the panel names it
+and marks an ssh host.
+
+Every step shows in the panel's log:
+
+- **Listed the folder**: how many files (the listing goes with the task; no content yet).
+- **Read …**: a file the model asked for, how many of its bytes were sent, or why it was
+  not read.
+- **Sent … bytes to …**: each request, with its size.
+- The model's answer.
+- Each proposed command: **Run…** opens the approval dialog, **Skip** drops it. A command
+  that is not read-only is shown with the reason and cannot be run.
+- After a command ran: **Send output to the agent** sends what it printed; nothing is sent
+  without this click. The output is the command's block when the shell marks its commands
+  (shell integration), else the pane's last 60 lines.
+
+While the agent waits for the next step you can write to it in the field (**Send**).
+**Stop** cancels the request under way and every pending step, and closes an open approval
+dialog of the agent. A command that already runs in the pane is not stopped: stop it there
+(Ctrl+C). **New run** forgets the run.
+
+## The approval dialog
+
+The dialog is the one of rule runs: "The AI agent wants to run this command:", the command
+exactly as it will be typed, the pane and host, and hints (the model proposed it, the pane is
+a live host, only this pane gets it). **Cancel** has the focus; Enter and Escape cancel, also
+when a key comes before the dialog is drawn. Only a click on **Run** or **Ctrl+Enter** runs
+the command, typed into that pane alone with Enter, never into a broadcast. The pane must
+wait at a prompt with an empty command line. A dangerous command on a live host gets the
+live host warning on top. Presentation mode masks the dialog like every other.
+
+## Read-only commands
+
+On every pane, local or on an ssh host, only commands Patina recognises as read-only are
+offered. The check is an allow-list:
+
+- Programs: `ls`, `cat`, `zcat`, `head`, `tail`, `grep`, `egrep`, `fgrep`, `find`, `stat`,
+  `df`, `du`, `free`, `ps`, `uptime`, `uname`, `id`, `whoami`, `hostname`, `date`, `wc`,
+  `sort`, `uniq`, `cut`, `tr`, `lsblk`, `journalctl`, `systemctl`, `ip`, `ss`. By bare name
+  only (no path), never with `sudo`, `su` or `doas`.
+- Options: `find` without `-exec`, `-ok`, `-delete` or `-fprint…`; `sort` without `-o` or
+  `--compress-program`; `uniq` with one file only; `date` and `hostname` only to show;
+  `journalctl --no-pager` without `--vacuum-…`, `--rotate`, `--flush` and the like;
+  `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,
+  `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
+  routes, rules, links and neighbours; `ss` only with its listing flags. Abbreviated long
+  options count as the full ones.
+- The line: one line, no redirections (`<`, `>`), no `$`, backquotes or `!`, no `&`,
+  parentheses or braces, no backslashes or comments, no variable assignments. Pipes only
+  between allowed programs; `;`, `&&` and `||` only when every part is allowed.
+
+The check runs when the model proposes a command and again right before it is typed.
+
+## Limits
+
+- At most 16 requests per run, 8 files per round, 40 files and 256 KiB of file content per
+  run. Files up to 16 KiB are sent whole, larger ones as their first and last 8 KiB. The
+  output of a command is sent up to its last 16 KiB.
+- The listing holds up to 400 files, three folder levels deep.
+- The check knows the programs, not the host: an alias or a changed program on the host is
+  not seen.
+
+## Security
+
+- Reading: Patina reads the files itself, only inside the chosen folder. Paths with `..`,
+  absolute paths and hidden names (`.ssh`, `.env`, `.git`) are refused; a symbolic link that
+  leads out of the folder is refused (the path is resolved and must stay inside); files are
+  opened without following a link and without waiting for a pipe; only regular files are
+  read, no devices, sockets or pipes; binary files are not sent. The folder cannot be `/`.
+- What leaves the computer: the task, the folder's path and listing, the files the model
+  asked for (within the limits), your messages, and the output you send. Every request goes
+  through the same approval of providers as the chat and gets a line in the request log
+  (purpose `agent`, sizes only). The host name of the pane is not sent, only whether it is
+  local or remote.
+- Commands: nothing runs without the approval dialog; nothing is installed or changed on a
+  host by the agent.
+- The system policy can forbid agent mode with `[ai] agent = false` (see
+  [System policy](policy.md)); the chat stays available.

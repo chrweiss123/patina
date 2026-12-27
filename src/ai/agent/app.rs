@@ -403,6 +403,9 @@ impl App {
 
     /// Reads the files the model asked for (within the limits) and adds them to the
     /// conversation; each gets its step.
+    // shortcut: listing and reading run on the UI thread (bounded: 400 entries, 8 files of at
+    // most 16 KiB per round), so a slow network folder holds the window that long; move them
+    // to a job like the requests if that shows.
     fn agent_read(&mut self, paths: &[String]) {
         let Some(run) = self.w.agent.run.as_mut() else {
             return;
