@@ -13,6 +13,8 @@
 //!   animation setting (see `colors`, `portal`), so tests neither follow the machine nor
 //!   disturb each other.
 //! * [`app`] and [`key_press`] are the application and the key presses most tests use.
+//! * [`alone`] runs a test again in a process of its own, for measurements of the whole
+//!   process (its resident memory) that other tests running beside it would disturb.
 
 use crate::session::Shell;
 use iced::keyboard::key::{NativeCode, Physical};
@@ -60,6 +62,33 @@ pub fn key_press(key: Key, modifiers: Modifiers, text: Option<&str>) -> crate::M
         text: text.map(Into::into),
         repeat: false,
     })
+}
+
+/// Set in the process [`alone`] starts.
+const ALONE_VAR: &str = "PATINA_TEST_ALONE";
+
+/// `true` in a process of the test binary that runs only the test `name` (its full path, e.g.
+/// `plugin_rt::tests::many_calls_do_not_grow_memory`): the caller then does its work. Else it
+/// starts that process, asserts that the test passed there and gives `false` (the caller is
+/// done). For measurements of the whole process: the tests beside it in this one allocate and
+/// free memory at the same time.
+pub fn alone(name: &str) -> bool {
+    if std::env::var_os(ALONE_VAR).is_some() {
+        return true;
+    }
+    let exe = std::env::current_exe().expect("the path of the test binary");
+    let output = std::process::Command::new(exe)
+        .args([name, "--exact", "--test-threads=1", "--include-ignored"])
+        .env(ALONE_VAR, "1")
+        .output()
+        .expect("the test binary runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{name} alone: {stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
 }
 
 /// The fixed environment of a program started in a PTY by a test (before the test's own).

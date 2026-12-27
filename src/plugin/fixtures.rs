@@ -135,8 +135,9 @@ pub fn echo_wasm() -> Vec<u8> {
     .expect("valid test module")
 }
 
-/// Held by tests that measure the resident memory of the process and by those that move many
-/// MiB (API 3 answers), so the one does not see the other's memory.
+/// Held by tests that move many MiB (API 3 answers), so that not all of them hold their memory
+/// at once. (A test that measures the resident memory of the process runs alone, see
+/// `test_env::alone`.)
 pub static LARGE_MEMORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A module whose `patina_alloc` grows the memory as needed, and whose `patina_call` first

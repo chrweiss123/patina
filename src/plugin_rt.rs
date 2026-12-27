@@ -1201,9 +1201,11 @@ mod tests {
 
     #[test]
     fn many_calls_do_not_grow_memory() {
-        let _large = fixtures::LARGE_MEMORY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        // The resident memory of the whole process: in one of its own, so that no other test
+        // allocates beside it.
+        if !crate::test_env::alone("plugin_rt::tests::many_calls_do_not_grow_memory") {
+            return;
+        }
         let runtime = loaded(fixtures::echo_wasm());
         let input = vec![b'y'; 4096];
         for _ in 0..200 {
