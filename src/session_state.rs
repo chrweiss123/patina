@@ -1216,7 +1216,13 @@ mod tests {
         hold(lock);
         assert!(!lock_is_free(&file));
         release();
-        assert!(lock_is_free(&file));
+        // A child another test forks in this moment holds a copy of the descriptor (and so the
+        // lock) until it runs its program, which on a busy machine can take a while.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !lock_is_free(&file) {
+            assert!(std::time::Instant::now() < until, "the lock stays taken");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {

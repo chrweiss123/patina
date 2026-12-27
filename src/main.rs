@@ -16362,9 +16362,14 @@ mod tests {
         second.save_session();
         let _ = second.update(Message::Housekeeping);
         assert_eq!(std::fs::read(&file).unwrap(), saved);
-        // Once the first one has ended, the next window owns the session again.
+        // Once the first one has ended, the next window owns the session again (a child another
+        // test forks in this moment holds a copy of the lock until it runs its program).
         drop(first_lock);
-        assert_eq!(claim_session(Some(file.clone())).0, Some(file));
+        let until = Instant::now() + Duration::from_secs(10);
+        while claim_session(Some(file.clone())).0.is_none() {
+            assert!(Instant::now() < until, "the session stays taken");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
