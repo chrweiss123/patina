@@ -814,6 +814,76 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   replaced itself, never followed. "cd here" only types the command; it never
   presses Enter. The parser is covered by the fuzz target `sftp_replies`.
 
+## AI assistant (2.0)
+
+- **AI assistant.** The assistant is off until you switch it on and approve a
+  provider. Each provider (Ollama or an OpenAI-compatible API) is a network
+  target you approve for its exact URL. Only HTTPS is allowed, or plain HTTP to
+  this computer (localhost, 127.0.0.1, ::1), with no redirects. A changed URL
+  needs approval again. Every request passes one gate in the code that checks
+  the policy (`[ai] enabled = false` forbids the assistant entirely), the master
+  switch and the approval before any connection is made. Only what you attach by
+  hand (output lines, a command block, a selection) is sent, together with your
+  question. The chat shows it before sending, and pane and host names are not
+  added. Answers are treated as untrusted text: commands from them are only put
+  into the input line, never with Enter. Multi-line commands are offered only
+  without control or hidden characters and only where the shell cannot run them
+  line by line. API keys are kept in the system keyring and sent only in the
+  Authorization header to their provider. They never go into files or logs, and
+  a provider error that repeats the key is shown with it masked. The request log
+  (`ai-requests.log`, mode 600, folder 700) records time, provider, model,
+  purpose, sizes and result, never content. Data sent to a cloud provider leaves
+  your computer under that provider's terms; use a local model for sensitive
+  output.
+- **AI agent mode.** The agent never runs anything by itself: every proposed
+  command needs the user's approval in the rule-run confirmation (Cancel is the
+  default, only a click or Ctrl+Enter runs, live hosts get their warning, the
+  command goes to one pane only). Only commands that pass Patina's read-only
+  allow-list are offered, on local and ssh panes alike, and the check is
+  repeated right before the command is written. The agent reads files only
+  inside the folder the user chose: paths are resolved and must stay inside it,
+  hidden names, `..`, links leading out of the folder and special files are
+  refused, files are opened with `O_NOFOLLOW`, and reading is bounded in count
+  and bytes. The output of a command is sent to the provider only when the user
+  sends it for that step. All agent requests pass the same provider approval and
+  request log as the chat; `[ai] agent = false` in the system policy switches
+  agent mode off.
+- **Classification levels and redaction.** With classification levels on, Patina
+  sends a request only when the provider's level is at least the level of the
+  data, which is the highest level of the panes, hosts, broadcast groups and
+  workspace it came from. Unclassified data counts as the highest level, a
+  provider without a level as the lowest, and a renamed level as unclassified.
+  The check runs in one place, before any connection; refusals are logged with
+  the level and never with content. Redaction replaces what the evidence
+  redaction finds in every text of a request before it leaves. A system policy
+  can limit providers to listed hosts and hold levels and redaction on. Levels
+  and redaction protect only what Patina sends: they do not classify what
+  programs in the panes do.
+- **Semantic search.** Off by default. Pieces of the input history, evidence
+  logs and case files are sent for embedding only to an approved Ollama provider
+  whose URL is on this computer (`localhost`, `127.0.0.1`, `::1`). The AI
+  request gate refuses embedding requests to any other provider, approved or
+  not, and the system policy `[ai] enabled = false` disables it. The index in
+  `$XDG_STATE_HOME/patina/search/` (folder 0700, files 0600, written atomically,
+  read without following links and with size limits, checksummed) holds vectors,
+  pointers (file name and record or entry number, history host and time) and
+  64-bit fingerprints, never the text. Vectors and fingerprints can still reveal
+  something about the text (for example, confirm a guessed command), so the
+  index is protected like the evidence logs. Results re-read their sources;
+  nothing of a result is written to the log.
+- **Wiki upload (documentation from command blocks).** Besides approved AI
+  providers, Patina connects to one more kind of target, and only after you set
+  it up: a BookStack wiki you approved by its exact address in the documentation
+  card (`https://`, or `http://` only to this computer; a changed address must
+  be approved again). Pages are created with `POST /api/pages`, only after a
+  confirmation that names the wiki and the page title. No redirects are
+  followed. The API token is stored only in the system keyring (slot
+  `docs:bookstack`), sent only in the `Authorization` header, and removed from
+  any error text shown. `wiki.toml` (mode 0600) holds the address, the approved
+  address and the book id, never the token. Documentation files are created new
+  with mode 0600 and never written through a symbolic link. An existing file is
+  written over only after a confirmation.
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.
