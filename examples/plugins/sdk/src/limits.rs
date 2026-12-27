@@ -42,3 +42,20 @@ pub const MAX_STATE: usize = 8 << 10;
 pub const MAX_CHANNEL_DATA: usize = 16 << 10;
 /// A channel takes one value in this many seconds.
 pub const PUBLISH_SECONDS: u64 = 10;
+
+/// The sidebars one manifest may declare (`[[panel]]`, API 3).
+pub const MAX_PANELS: usize = 8;
+/// The largest answer to a `panel` call Patina reads, in bytes (API 3).
+pub const MAX_PANEL_ANSWER: usize = 16 << 20;
+/// Elements of one sidebar (rows and cells of tables not counted).
+pub const MAX_PANEL_ELEMENTS: usize = 10_000;
+/// How deep rows and sections may nest.
+pub const MAX_PANEL_DEPTH: usize = 16;
+/// Rows of all tables of one sidebar together.
+pub const MAX_PANEL_ROWS: usize = 100_000;
+/// Columns of one table.
+pub const MAX_PANEL_COLUMNS: usize = 32;
+/// Characters of one text in a sidebar.
+pub const MAX_PANEL_TEXT: usize = 8_192;
+/// Actions of one answer to a `panel` call.
+pub const MAX_PANEL_ACTIONS: usize = 8;

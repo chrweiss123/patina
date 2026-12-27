@@ -1415,6 +1415,20 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// A plugin built with the SDK keeps to the SDK's limits: they must be these.
+    #[test]
+    fn the_sdk_knows_the_limits_of_sidebars() {
+        use crate::plugin::api::sdk_limits as sdk;
+        assert_eq!(sdk::MAX_PANELS, MAX_PANELS);
+        assert_eq!(sdk::MAX_PANEL_ANSWER, MAX_ANSWER);
+        assert_eq!(sdk::MAX_PANEL_ELEMENTS, MAX_ELEMENTS);
+        assert_eq!(sdk::MAX_PANEL_DEPTH, MAX_DEPTH);
+        assert_eq!(sdk::MAX_PANEL_ROWS, MAX_ROWS);
+        assert_eq!(sdk::MAX_PANEL_COLUMNS, MAX_COLUMNS);
+        assert_eq!(sdk::MAX_PANEL_TEXT, MAX_TEXT);
+        assert_eq!(sdk::MAX_PANEL_ACTIONS, MAX_ACTIONS);
+    }
+
     #[test]
     fn the_fuzz_seed_is_a_good_answer() {
         let seed = include_bytes!("../../fuzz/corpus/plugin_ui_tree/panels-seed");

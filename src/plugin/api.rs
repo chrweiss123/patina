@@ -1051,7 +1051,7 @@ mod sdk_hidden;
 /// The SDK's copy of the limits (examples/plugins/sdk), checked below.
 #[cfg(test)]
 #[path = "../../examples/plugins/sdk/src/limits.rs"]
-mod sdk_limits;
+pub(super) mod sdk_limits;
 
 #[cfg(test)]
 mod tests {
