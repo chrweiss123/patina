@@ -745,6 +745,13 @@ mod tests {
 
     #[test]
     fn only_the_window_that_holds_the_window_lock_reads_the_device_key() {
+        // In its own process: other tests of this one may hold the window lock of the shared
+        // runtime folder for a moment.
+        if !crate::test_env::alone(
+            "remote::paths::app::tests::only_the_window_that_holds_the_window_lock_reads_the_device_key",
+        ) {
+            return;
+        }
         let mut app = crate::test_env::app();
         let registry = app.remote_devices.registry().clone();
         registry

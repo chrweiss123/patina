@@ -27,8 +27,8 @@ RUN CARGO_TARGET_DIR=/target cargo build --release --locked -p patina-relay \
 # glibc and libgcc only, no shell, no package manager; user 65532 ("nonroot").
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 COPY --from=build /out/usr/local/bin/patina-relay /usr/local/bin/patina-relay
-COPY --from=build --chown=65532:65532 /out/var/lib/patina-relay /var/lib/patina-relay
-COPY --from=build --chown=65532:65532 /out/etc/patina-relay /etc/patina-relay
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/var/lib/patina-relay /var/lib/patina-relay
+COPY --from=build --chown=65532:65532 --chmod=0700 /out/etc/patina-relay /etc/patina-relay
 USER 65532:65532
 ENV PATINA_RELAY_CONFIG=/etc/patina-relay/relay.toml
 VOLUME ["/var/lib/patina-relay"]

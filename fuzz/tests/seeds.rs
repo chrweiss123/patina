@@ -382,6 +382,11 @@ fn link_pairing() {
 }
 
 #[test]
+fn share_messages() {
+    run("share_messages", patina_fuzz::share_messages);
+}
+
+#[test]
 fn confluence_storage() {
     run("confluence_storage", patina_fuzz::confluence_storage);
 }
