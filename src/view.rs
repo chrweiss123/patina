@@ -2596,6 +2596,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: Some(lit),
+            present: None,
         };
         view.update(state, &Event::Mouse(event), BOUNDS, cursor)?
             .into_inner()
