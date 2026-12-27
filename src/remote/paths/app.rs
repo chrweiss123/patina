@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use super::access::{AccessStore, Credentials};
 use super::client::{Connector, OuterLayer};
+use super::links::{Mux, PathsLinks, Table};
 use super::outgoing::Dialer;
 use super::page::{self, Request, Toggle};
 use super::policy::RemoteRules;
@@ -24,6 +25,8 @@ use super::remote_end::{NotStarted, RemoteEnd, WindowLock};
 use super::rendezvous::RelayRendezvous;
 use super::shells::ShellService;
 use crate::i18n::{count_text, fill, tr};
+use crate::remote::devices::access::Registry;
+use crate::remote::share::hub::Links;
 use crate::{App, Message};
 
 /// How often the window looks at its remote end.
@@ -56,6 +59,8 @@ pub(crate) struct State {
     next_try: Instant,
     /// The relays the pairing rendezvous was made for.
     rendezvous_for: Option<Vec<String>>,
+    /// The connections of live sharing.
+    pub(crate) table: Arc<Table>,
 }
 
 #[cfg(not(test))]
@@ -114,7 +119,16 @@ impl State {
             status: None,
             next_try: Instant::now(),
             rendezvous_for: None,
+            table: Arc::default(),
         }
+    }
+
+    /// Live sharing's transport on these paths.
+    pub(crate) fn links(&self, registry: &Registry) -> Box<dyn Links> {
+        Box::new(PathsLinks {
+            table: Arc::clone(&self.table),
+            registry: registry.clone(),
+        })
     }
 
     /// Whether anything is set up that needs the timer (a relay or a direct path).
@@ -297,7 +311,10 @@ impl App {
         let current = Some((state.paths.clone(), rules.clone(), pq_only));
         if state.end.is_some() && (!wanted || state.started != current) {
             if let Some(end) = state.end.take() {
+                state.table.set_dialer(None);
                 end.stop();
+                // Its sessions are gone: the sharing learns it.
+                state.table.reset();
             }
             state.started = None;
             state.next_try = Instant::now();
@@ -596,7 +613,10 @@ fn start_window_end(
         &state.paths,
         rules,
         registry,
-        Box::new(ShellService::new(socket)),
+        Box::new(Mux::new(
+            ShellService::new(socket),
+            Arc::clone(&state.table),
+        )),
         true,
         pq_only,
         Arc::clone(&state.connector),
@@ -605,6 +625,7 @@ fn start_window_end(
     for (addr, why) in &end.direct_failed {
         log::warn!("direct path: cannot listen on {addr}: {why}");
     }
+    state.table.set_dialer(Some(end.dialer()));
     state.end = Some(end);
     state.started = Some((state.paths.clone(), rules.clone(), pq_only));
     Ok(())

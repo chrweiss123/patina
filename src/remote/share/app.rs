@@ -6,8 +6,7 @@
 //! idle. The rules are the hub's (`hub.rs`); this file only connects them to panes and views.
 //!
 //! The transport and the device store come in as [`Links`] and [`Devices`] (the paths and
-//! devices parts of remote access); until they are wired, [`Unwired`] stands in: no paired
-//! devices, no connections, no guest codes.
+//! devices parts of remote access: `remote/paths/links.rs`, [`RegistryDevices`]).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -16,12 +15,13 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::present_view::text;
+use crate::remote::paths::links::LinkEvent;
 use iced::widget::{button, column, container, pane_grid, row, scrollable, space};
 use iced::{Element, Length, Task};
 use patina_link::{Fingerprint, Rights, TrustLevel};
 
 pub use super::command::Msg;
-use super::hub::{ConnId, Device, Devices, Effect, Env, Hub, InviteState, Links};
+use super::hub::{Device, Devices, Effect, Env, Hub, InviteState, Links};
 use super::lock::Watcher;
 use super::registry::{RegistryDevices, ShareControl};
 use super::screen::{self, Snapshot, Typed};
@@ -113,13 +113,13 @@ pub struct State {
 }
 
 impl State {
-    /// On the registry of the paired devices (its control registered).
-    pub fn new(registry: &crate::remote::devices::access::Registry) -> Self {
+    /// On the registry of the paired devices (its control registered) and the transport.
+    pub fn new(registry: &crate::remote::devices::access::Registry, links: Box<dyn Links>) -> Self {
         let control = Arc::new(ShareControl::default());
         registry.add_control(control.clone());
         Self {
             hub: Hub::default(),
-            links: Box::new(Unwired),
+            links,
             devices: Box::new(RegistryDevices::new(registry.clone())),
             control,
             form: None,
@@ -135,26 +135,6 @@ impl State {
     /// session, not among the closed tabs).
     pub fn is_view(&self, pane: PaneId) -> bool {
         self.hub.view_of(pane).is_some() || self.ports.contains_key(&pane)
-    }
-}
-
-/// Stands in for the transport until the connection layer is wired: nothing connected.
-pub struct Unwired;
-
-impl Links for Unwired {
-    fn open(&mut self, _: &Fingerprint) -> Option<ConnId> {
-        None
-    }
-    fn send(&mut self, _: ConnId, _: &[u8]) -> bool {
-        false
-    }
-    fn close(&mut self, _: ConnId) {}
-    fn close_all(&mut self) {}
-    fn facts(&self, _: ConnId) -> Option<super::hub::ConnectionFacts> {
-        None
-    }
-    fn connections(&self) -> Vec<ConnId> {
-        Vec::new()
     }
 }
 
@@ -379,7 +359,10 @@ impl App {
     }
 
     pub(crate) fn share_subscription(&self) -> iced::Subscription<Message> {
-        if self.share.hub.active() || !self.share.links.connections().is_empty() {
+        if self.share.hub.active()
+            || !self.share.links.connections().is_empty()
+            || self.remote_paths.table.busy()
+        {
             iced::Subscription::run(ticks)
         } else {
             iced::Subscription::none()
@@ -392,6 +375,15 @@ impl App {
         let mut tasks = Vec::new();
         let rendezvous = self.remote_devices.rendezvous();
         self.share.devices.set_rendezvous(rendezvous);
+        // What arrived on the connections, and which of them closed.
+        for event in self.remote_paths.table.take_events() {
+            tasks.push(match event {
+                LinkEvent::Received(conn, bytes) => {
+                    self.share_run(|hub, env| hub.receive(conn, &bytes, env)).1
+                }
+                LinkEvent::Closed(conn) => self.share_run(|hub, env| hub.closed(conn, env)).1,
+            });
+        }
         // Connections the registry ended (blocked, removed, expired, stopped).
         for conn in self.share.control.take() {
             tasks.push(self.share_run(|hub, env| hub.closed(conn, env)).1);
@@ -1155,7 +1147,7 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::super::hub::fake::{fingerprint, FakeDevices, FakeLinks};
-    use super::super::hub::GuestInvite;
+    use super::super::hub::{ConnId, GuestInvite};
     use super::super::proto::ShareMsg;
     use super::*;
 

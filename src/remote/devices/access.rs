@@ -990,10 +990,28 @@ impl Registry {
         })
     }
 
+    /// An id for an outgoing connection that is still being made (the sharing addresses it
+    /// before it is up); hand it to [`Registry::outgoing_as`].
+    pub fn reserve_id(&self) -> ConnectionId {
+        self.lock().next_id()
+    }
+
     /// An outgoing connection was established and the other device decided: logged, and
     /// a rotated identity of the target pinned. Returns its id (for [`Registry::closed`]).
     pub fn outgoing(
         &self,
+        target: &PublicIdentity,
+        route: &str,
+        granted: Rights,
+        expires_at: Option<u64>,
+    ) -> Option<ConnectionId> {
+        self.outgoing_as(None, target, route, granted, expires_at)
+    }
+
+    /// [`Registry::outgoing`] under an id from [`Registry::reserve_id`] (`None`: a new one).
+    pub fn outgoing_as(
+        &self,
+        reserved: Option<ConnectionId>,
         target: &PublicIdentity,
         route: &str,
         granted: Rights,
@@ -1033,7 +1051,7 @@ impl Registry {
         if granted.is_empty() {
             return None;
         }
-        let id = inner.next_id();
+        let id = reserved.unwrap_or_else(|| inner.next_id());
         inner.live.push(Live {
             connection: Connection {
                 id,

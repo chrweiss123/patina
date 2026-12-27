@@ -12,16 +12,6 @@
 //! * [`command`]: the messages and palette entries.
 //! * [`app`]: the application glue (menu, palette, panel, bar, read-only tab).
 
-// shortcut: the transport (paths: `Links`, `Hub::receive`, `Hub::closed`) is wired at
-// integration; remove this then.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the binary reaches only the `Unwired` stand-in for the transport until the connection layer is wired"
-    )
-)]
-
 pub mod app;
 pub mod command;
 pub mod hub;

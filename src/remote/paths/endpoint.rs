@@ -55,8 +55,15 @@ const MAX_SESSIONS: usize = 64;
 
 /// What runs inside the sessions (the persistent shells, live sharing).
 pub trait Service: Send {
-    /// A session opened.
-    fn opened(&mut self, session: u32, info: &SessionInfo, rights: Rights);
+    /// A session opened: the registry's connection `conn`, first on path `via`.
+    fn opened(
+        &mut self,
+        session: u32,
+        info: &SessionInfo,
+        rights: Rights,
+        conn: ConnectionId,
+        via: &Via,
+    );
     /// Data of a session; returns the answers to send back.
     fn data(&mut self, session: u32, data: &[u8], rights: Rights) -> Vec<Vec<u8>>;
     /// Data the service wants to send on its own (shell output), by session.
@@ -79,6 +86,8 @@ pub enum Action {
         session: u32,
         info: SessionInfo,
         rights: Rights,
+        conn: ConnectionId,
+        via: Via,
     },
     Data {
         session: u32,
@@ -422,6 +431,8 @@ impl Endpoint {
                 session: index,
                 info: peer.session.info(),
                 rights: c.rights,
+                conn: c.id,
+                via: peer.via.clone(),
             });
         }
         actions
@@ -678,7 +689,9 @@ pub fn run(
                         session,
                         info,
                         rights,
-                    } => service.opened(session, &info, rights),
+                        conn,
+                        via,
+                    } => service.opened(session, &info, rights, conn, &via),
                     Action::Data {
                         session,
                         data,

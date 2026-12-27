@@ -14,6 +14,7 @@ pub mod client;
 pub mod contact;
 pub mod direct;
 pub mod endpoint;
+pub mod links;
 pub mod outgoing;
 pub mod page;
 pub mod policy;

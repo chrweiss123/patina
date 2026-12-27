@@ -380,7 +380,14 @@ impl ShellService {
 }
 
 impl Service for ShellService {
-    fn opened(&mut self, session: u32, _info: &SessionInfo, _rights: Rights) {
+    fn opened(
+        &mut self,
+        session: u32,
+        _info: &SessionInfo,
+        _rights: Rights,
+        _conn: crate::remote::devices::access::ConnectionId,
+        _via: &super::Via,
+    ) {
         self.sessions.insert(session, None);
     }
 

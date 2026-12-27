@@ -163,6 +163,17 @@ impl Dialer {
 
     /// Connects to `target` and asks for `rights`.
     pub fn connect(&self, target: &Fingerprint, rights: Rights) -> Result<Outgoing, DialError> {
+        self.connect_as(target, rights, None)
+    }
+
+    /// [`Dialer::connect`] under a connection id reserved in the registry before
+    /// (`Registry::reserve_id`).
+    pub fn connect_as(
+        &self,
+        target: &Fingerprint,
+        rights: Rights,
+        reserved: Option<ConnectionId>,
+    ) -> Result<Outgoing, DialError> {
         let peer = self.registry.peer(target).ok_or(DialError::NotPaired)?;
         let me = self.registry.identity().ok_or(DialError::NoIdentity)?;
         let targets = self.targets(target, &peer.secret);
@@ -238,10 +249,13 @@ impl Dialer {
             Via::Relay { relay, .. } => relay.clone(),
             Via::Direct { .. } => "direct".into(),
         };
-        let Some(id) = self
-            .registry
-            .outgoing(&done.peer_identity, &route, decision.0, decision.1)
-        else {
+        let Some(id) = self.registry.outgoing_as(
+            reserved,
+            &done.peer_identity,
+            &route,
+            decision.0,
+            decision.1,
+        ) else {
             if let Ok(f) = session.close(Instant::now()) {
                 self.running.send_on(&via, f);
             }
@@ -258,6 +272,7 @@ impl Dialer {
             id,
             rights: decision.0,
             expires_at: decision.1,
+            peer_key_changed: done.peer_rotated,
             ended: false,
         })
     }
@@ -298,6 +313,8 @@ pub struct Outgoing {
     id: ConnectionId,
     rights: Rights,
     expires_at: Option<u64>,
+    /// The other device presented another device key than the pinned one (a valid rotation).
+    peer_key_changed: bool,
     ended: bool,
 }
 
@@ -314,6 +331,23 @@ impl Outgoing {
     /// The registry's id of this connection.
     pub fn id(&self) -> ConnectionId {
         self.id
+    }
+
+    pub fn info(&self) -> patina_link::SessionInfo {
+        self.session.info()
+    }
+
+    pub fn next_rekey_at(&self) -> Instant {
+        self.session.next_rekey_at()
+    }
+
+    pub fn peer_key_changed(&self) -> bool {
+        self.peer_key_changed
+    }
+
+    /// The path the session goes on now.
+    pub fn via(&self) -> &Via {
+        &self.via
     }
 
     /// The relay name or "direct".
@@ -495,7 +529,14 @@ mod tests {
     struct Echo(Arc<Mutex<Vec<u32>>>);
 
     impl Service for Echo {
-        fn opened(&mut self, session: u32, _info: &SessionInfo, _rights: Rights) {
+        fn opened(
+            &mut self,
+            session: u32,
+            _info: &SessionInfo,
+            _rights: Rights,
+            _conn: ConnectionId,
+            _via: &Via,
+        ) {
             self.0.lock().unwrap().push(session);
         }
         fn data(&mut self, _session: u32, data: &[u8], _rights: Rights) -> Vec<Vec<u8>> {

@@ -1774,10 +1774,12 @@ impl App {
         notices.truncate(MAX_NOTICES);
         // The paired devices of the remote access too.
         let remote_devices = remote::devices::app::State::at(&mut notices, None);
-        let share = remote::share::app::State::new(remote_devices.registry());
-        notices.truncate(MAX_NOTICES);
         let remote_paths = remote::paths::app::State::at(config_path.as_deref(), &mut notices);
         notices.truncate(MAX_NOTICES);
+        let share = remote::share::app::State::new(
+            remote_devices.registry(),
+            remote_paths.links(remote_devices.registry()),
+        );
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
