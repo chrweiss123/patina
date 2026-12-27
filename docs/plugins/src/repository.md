@@ -143,10 +143,12 @@ with it is then trusted, from any source.
 - At most 500 entries. A plugin name twice refuses the whole list.
 - An entry that breaks a rule is skipped (and counted); the rest is used. Unknown members are
   ignored, so later formats can add some.
-- `version` and `min_patina`: plain `X.Y.Z`. Title, description and author follow the manifest's
-  limits. A right this Patina does not know keeps the entry, shown as "needs a newer Patina".
+- `version` and `min_patina`: plain `X.Y.Z`. `index` writes `min_patina` from the manifest:
+  0.12.0, or 2.0.0 for a plugin with `api = 3` or the right `pane.git`. A pre-release counts as
+  its release (2.0.0-alpha.4 as 2.0.0), so set nothing by hand. Title, description and author
+  follow the manifest's limits. A right this Patina does not know keeps the entry, shown as "needs a newer Patina".
 - `file`: below the repository only (1 to 3 parts of `a-z 0-9 . _ -`, ending
-  `.patina-plugin`). `size`: 1 byte to 8 MiB. `sha256`: of the whole file. `key`: the plugin's
+  `.patina-plugin`). `size`: 1 byte to 32 MiB. `sha256`: of the whole file. `key`: the plugin's
   minisign key line.
 
 The signature is a normal minisign signature with the trusted comment

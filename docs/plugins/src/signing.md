@@ -59,7 +59,7 @@ A signed `.patina-plugin` file holds five members:
 
 The module's signature names the manifest's signature, so a manifest and a module of different
 versions never verify together, even with the same key. The file is a plain `ustar` archive
-with exactly these members, at most 8 MiB.
+with exactly these members, at most 32 MiB.
 
 ## What users see
 

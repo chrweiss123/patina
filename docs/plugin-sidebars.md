@@ -8,7 +8,7 @@ its own style at the right edge of the window, like the host cockpit or the runb
 ## Opening a sidebar
 
 - In the command palette, every sidebar of a running plugin has an entry with its title and
-  "Plugin sidebar: <plugin>". Choosing it again hides the sidebar.
+  "Plugin sidebar: " followed by the plugin's title. Choosing it again hides the sidebar.
 - **Ctrl+Shift+Alt+G** hides a plugin sidebar that is shown, or shows the one you opened last
   (or the only one there is; with several, the palette lists them).
 - A plugin's notice or header element can open one of its sidebars too.
@@ -43,7 +43,7 @@ What a plugin may do from its sidebar:
 
 Sidebars need the right "Sidebars of its own" (`panel`), which you confirm once with the other
 rights when you install the plugin; nothing asks again. You can take it back in **Settings →
-Plugins**; a system policy can deny it (`denied_rights = ["panel"]`).
+Plugins**; a system policy can deny it (`[plugins] deny_rights = ["panel"]` in the [system policy](policy.md#plugins)).
 
 The limits are there only against plugins that would hang Patina: up to 100,000 rows in all
 tables of a sidebar, 10,000 other elements, 16 levels of nesting and texts of up to 8,192
@@ -58,5 +58,6 @@ masked like the rest of the window: host names, users, addresses, tokens and you
 
 ## For plugin authors
 
-The plugin book describes the tree, the events and the actions: chapters "Sidebars" and
-"Forms".
+The plugin book describes the tree, the events and the actions: chapters
+[Sidebars](https://chrweiss123.github.io/patina/docs/plugins/panels.html) and
+[Forms](https://chrweiss123.github.io/patina/docs/plugins/forms.html).

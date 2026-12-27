@@ -30,6 +30,42 @@ Settings → Policy shows what applies.
   while it runs).
 - It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
+## Plugins
+
+The section `[plugins]` limits what plugins may do, for every user. Without
+it plugins are open: users confirm a plugin's rights once when they install
+it.
+
+```toml
+[plugins]
+enabled = true            # false: no plugin is installed or loaded
+# Rights no plugin gets, whatever the user allows. Known rights: palette,
+# status, hosts, snippets, screen.read, pane.send, network, channel.publish,
+# channel.read, rule.events, rule.suggest, pane.git, notify, panel
+deny_rights = ["screen.read"]
+# Servers plugins may reach (without the line: any the user approves)
+allowed_servers = ["api.example.com", "*.corp.example.com"]
+trusted_sources = true    # see Trusted plugin sources below
+# trusted_repos = [...]
+# trusted_keys = [...]
+store_mib = 16            # see Plugin stores below
+
+# With one [[allowed_plugin]] or more, only the plugins they match are allowed:
+[[allowed_plugin]]
+key = "RWQ..."
+```
+
+| Key | What it does |
+|---|---|
+| `enabled` | `false` switches plugins off (also repositories and trusted sources) |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too |
+| `allowed_servers` | the servers plugins may reach; an empty list allows none |
+| `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
+| `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
+| `[[allowed_plugin]]` | only plugins that match an entry: `key` alone (every plugin signed with it), `name` and `key`, or `name` alone (weak) |
+
+A right id that is not known (a typo) denies every right, until it is fixed.
+
 ## Plugin stores
 
 Plugins of API 3 have a key-value store of their own (at most 16 MiB each, in

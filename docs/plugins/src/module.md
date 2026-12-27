@@ -27,7 +27,8 @@ One call goes like this:
 
 Since every call gets a fresh instance, memory never has to be freed: a simple bump allocator is
 enough. The [limits](limits.md) per call: 128 MiB of memory, a fuel budget of 2 billion, 2
-seconds, a request of at most 256 KiB and an answer of at most 256 KiB (16 MiB from API 3 on).
+seconds, a request of at most 256 KiB and an answer of at most 256 KiB (API 3: an answer of up to
+16 MiB, and a `fetched` request with large responses brings more memory, fuel and time with it).
 
 ## A minimal module in WebAssembly text
 

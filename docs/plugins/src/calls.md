@@ -14,8 +14,8 @@ what a plugin in another language reads and writes.
 
 | Member | In which calls | What it is |
 |---|---|---|
-| `api` | all | the manifest's API version (1 or 2) |
-| `call` | all | `command`, `hosts`, `snippets`, `status`, and with API 2 `refresh`, `fetched`, `rule_event`, `rules` |
+| `api` | all | the manifest's API version (1, 2 or 3) |
+| `call` | all | `command`, `hosts`, `snippets`, `status`, with API 2 `refresh`, `fetched`, `rule_event`, `rules`, with API 3 `start`, `timer`, `panel`, `file` |
 | `lang` | all | the user's language: `en` or `de` |
 | `command` | `command` (and its `fetched`) | the command's `id` |
 | `pane`, `screen`, `selection` | `command`, with `screen.read` | the active pane: `live` and `host`; its visible text and selection (at most 64 KiB each) |
@@ -24,8 +24,13 @@ what a plugin in another language reads and writes.
 | `rule_event` | `rule_event` | the event ([Rules](rules.md)) |
 | `settings` | all, if the plugin has settings fields | the values ([Settings fields](settings.md)) |
 | `git` | `command`, `status`, `refresh`, with `pane.git` | the Git repository of the focused local pane: `branch`, `upstream`, `remote` with `host` and `path` ([Rights](rights.md#panegit)) |
+| `now_ms`, `tz` | API 3, all | the time (UTC, ms since 1970) and the local time zone ([Timers and the clock](timers.md#the-clock)) |
+| `timer` | API 3, `timer` | the timer's name |
+| `panel`, `event` | API 3, `panel` (`panel` also in its `fetched`) | the sidebar's id and what the user did ([Sidebars](panels.md#the-call)) |
+| `file` | API 3, `file` | the outcome of a dialog ([Files](files.md#the-file-call)) |
 
-Members that do not apply are left out. A request is at most 256 KiB: when it would be larger,
+Members that do not apply are left out. A request is at most 256 KiB (API 3: a `fetched` request
+holds responses of up to 64 MiB each): when it would be larger,
 Patina leaves out the largest channels first, then cuts the longer of screen and selection in
 half until it fits. Settings are never left out.
 
@@ -45,6 +50,10 @@ answer `{}`.
 | `snippets` | once after loading (right `snippets`) | `snippets` |
 | `rules` | once after loading, and when the right is switched on (right `rule.suggest`) | `rules` |
 | `rule_event` | a rule of the user hands its event to the plugin (right `rule.events`) | a `status` action or `{}` |
+| `start` | API 3: once after loading | `timers` |
+| `timer` | API 3: a tick of one of its timers | `fetch`, `publish`, a `header` action, `{}` |
+| `panel` | API 3: a sidebar is opened or used (right `panel`) | `panel` (a tree), sidebar `actions`, `fetch` |
+| `file` | API 3: the outcome of a save or open dialog | like the answer to a command |
 
 ## The answer
 
@@ -66,9 +75,42 @@ Each member is optional; unknown members are ignored.
 | `hosts` | hosts for quick connect (answer to `hosts`, at most 1000) |
 | `snippets` | snippets (answer to `snippets`, at most 50) |
 | `rules` | suggested rules (answer to `rules`, at most 8) |
-| `actions` | at most 4: `send` (only in answer to a command), `status`, `publish` (never in answer to a command) |
+| `actions` | at most 4 (API 3: 64): `send` (only in answer to a command), `status`, `publish` (never in answer to a command); API 3 adds `notice`, `header`, `notify` |
 | `fetch`, `state` | requests for Patina to make (API 2); an answer with `fetch` holds nothing else but `state` |
-| `error` | one line shown to the user as the plugin's error |
+| `error` | one line shown to the user as the plugin's error (API 3: as a notice with the level `error`) |
+| `timers` | API 3: start, change or stop timers ([Timers](timers.md)) |
+| `file` | API 3: a save or open dialog ([Files](files.md)) |
+
+## API 3
+
+API 3 keeps everything above and adds four calls, a few request members and new answer members.
+Which call may do what:
+
+| Call | `send` | `publish` | `notice`, `header`, `notify` | `timers` | `fetch` | `file` |
+|---|---|---|---|---|---|---|
+| `command` (and its `fetched`) | yes | no | yes | yes | yes | yes |
+| `status`, `refresh` | no | yes | yes | yes | yes | no |
+| `start`, `timer` (and their `fetched`) | no | yes | yes | yes | yes | no |
+| `rule_event` | no | no | yes | yes | no | no |
+| `file` | yes | no | yes | yes | yes | yes |
+| `panel` (and its `fetched`) | no: sidebar actions only (below) | no | no | no | yes | after an event the user started |
+| `hosts` | – | – | – | no | – | – |
+
+- `notice` needs no right, `header` the right `status`, `notify` the right `notify`.
+- `timers` cannot stand in an answer with `fetch`: put them into the answer that ends the
+  exchange.
+- The answer to a `panel` call has a format of its own: `panel` (the tree of elements) and up to
+  8 `actions` of the sidebar (`open_host`, `input`, `command`, `open_panel`; a `command` only
+  after something the user did). Notices, the header element and timers go into the answers of
+  other calls (a timer, a command the sidebar runs). See [Sidebars](panels.md#actions).
+- A file dialog comes only after something the user did: a command, or a sidebar event the user
+  started (opening it, a button, a row action, submitting a form). See [Files](files.md#rules).
+- Hosts in the answer to `hosts` may carry `subtitle`, `severity` and `badge`
+  ([Host extras](host-extras.md)).
+- An answer is at most 16 MiB (API 1 and 2: 256 KiB).
+
+A plugin of API 1 or 2 never gets these calls and members, and an answer of such a plugin with
+an API 3 action is refused as before.
 
 ## What counts as a failure
 
@@ -76,7 +118,7 @@ Each member is optional; unknown members are ignored.
 |---|---|
 | `{"error": "…"}` | the user sees the message (for a command); **not** a failure |
 | an unknown action, a `send` outside a command, a `publish` in answer to a command, invalid JSON, too large | refused as a whole; counts as a failure |
-| a trap (panic), out of fuel or memory, over 2 seconds | a failure |
+| a trap (panic), out of fuel or memory, over its time | a failure |
 | an action without its right | refused and logged; not a failure |
 | a host or snippet that breaks the rules | left out |
 

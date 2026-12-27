@@ -5,15 +5,20 @@ This page is about using plugins. Writing your own is explained in the
 
 Plugins add palette commands, hosts for quick connect, snippets and a short
 hint in the header; with your approval they can also fetch data from servers
-you allow and share data with other plugins (see below). A plugin is a `.patina-plugin` file (a tar archive with
+you allow and share data with other plugins (see below). Plugins of API 3 can
+also show notices, an element of their own in the header, desktop
+notifications and [sidebars](plugin-sidebars.md) of their own (see
+[Plugin API 3](#plugin-api-3)). A plugin is a `.patina-plugin` file (a tar archive with
 `manifest.toml`, `plugin.wasm` and optionally a minisign signature). It is
 installed into `~/.local/share/patina/plugins/<name>/` and asks for rights,
-which you grant one by one and can take back at any time:
+which you confirm once, as a list, when you install it (each one ticked, with
+a switch to untick it) and can take back at any time; nothing asks again
+later:
 
 | Right | What it allows |
 |---|---|
 | `palette` | commands in the command palette |
-| `status` | a short hint in the header |
+| `status` | a short hint in the header (API 3: an element of its own there) |
 | `hosts` | hosts for quick connect |
 | `snippets` | snippets (they never press Enter by themselves) |
 | `screen.read` | read the active pane's screen when you run one of its commands |
@@ -23,7 +28,9 @@ which you grant one by one and can take back at any time:
 | `channel.read` | read the channels of other plugins you approved (API 2) |
 | `rule.events` | receive the events of your [rules](rules.md) that name the plugin (API 2) |
 | `rule.suggest` | suggest rules, which you accept one by one (API 2) |
-| `pane.git` | the Git branch and remote of the active pane's folder, from the [Git info](git-info.md) (API 2, Patina 2.0; off at install) |
+| `pane.git` | the Git branch and remote of the active pane's folder, from the [Git info](git-info.md) (API 2, Patina 2.0) |
+| `notify` | desktop notifications, named with the plugin (API 3) |
+| `panel` | [sidebars](plugin-sidebars.md) of its own (API 3) |
 
 A plugin with `screen.read` and `pane.send`, or with `screen.read` and
 `network`, is marked as **powerful** everywhere. Text a plugin types into a
@@ -34,18 +41,21 @@ is inserted, into any pane: a shell without bracketed paste runs each line as
 it arrives. A one-line snippet is inserted at once and waits on the command
 line.
 A plugin can send at most 4 KiB without control characters, five times in 10
-seconds. `files` and `programs` are known but refused in this version.
+seconds. `files` and `programs` are known but refused in this version (a
+plugin's save or open dialog needs no right: you pick the file yourself).
 
 **Network.** A plugin of API 2 lists the servers it may contact in its
-manifest (DNS names, at most 8); you approve each one separately, and none is
-approved until you switch it on (an update signed with the same key keeps the
-servers you approved; an unsigned one or one with another key starts with all off).
+manifest (DNS names, at most 8); each one has a switch of its own, ticked in
+the install review (an update signed with the same key keeps the servers you
+approved and ticks new ones; an unsigned one or one with another key starts
+with all off).
 The plugin itself still has no network: it answers with the requests it wants,
 Patina checks each one (HTTPS to an approved server only, GET or POST, a few
 allowed headers, no cookies), makes it in the background and calls the plugin
 again with the responses. Certificates are checked against the system's CA
 bundle, redirects are never followed, responses are limited to 64 KiB of text,
-and a plugin makes at most 10 requests a minute. Every request is logged with
+and a plugin makes at most 10 requests a minute (API 3: responses up to 16 MiB,
+or up to 64 MiB if the manifest asks, gzip, and 120 requests a minute). Every request is logged with
 server, status and size, never its content. A plugin with a `refresh_interval`
 is called on its own every 30 seconds to 24 hours (for example to fetch a
 status). Revoking a server, switching the plugin off or removing it ends its
@@ -83,9 +93,9 @@ never the data. Reading adds no way out: what a plugin can do with the data
 is still limited by its other rights.
 
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
-(no WASI, no imports: no files, no network, no programs), a fresh instance per
-call, a memory limit (128 MiB), a CPU budget per call and a time limit (a call
-is stopped after 2 seconds). A plugin that keeps failing is stopped. Patina uses Wasmtime directly rather than a
+(no WASI: no files, no network, no programs), a fresh instance per call, a
+memory limit (128 MiB; more only for a call that reads a large network answer),
+a CPU budget per call and a time limit (a call is stopped after 2 seconds). A plugin that keeps failing is stopped. Patina uses Wasmtime directly rather than a
 plugin framework such as Extism: plugins exchange plain JSON through two
 exported functions; the only host functions are those of a plugin's own
 key-value store (API 3, see
@@ -108,6 +118,40 @@ Unsigned plugins get a strong warning; a signed plugin's key is remembered at
 the first install, and a later version signed with another key is called out.
 The signatures of manifest and module are bound to each other, so parts of
 different versions cannot be combined.
+
+## Plugin API 3
+
+Plugins written for plugin API 3 (Patina 2.0.0-alpha.4 and newer) can do
+more, with the same rights and the one confirmation at install. Plugins of
+API 1 and 2 work as before.
+
+* **Notices**: short messages at the bottom of the window (info, warning,
+  error), always with the plugin's title, sometimes with a button that runs one
+  of its commands or opens its sidebar. They need no right; at most 10 a minute
+  per plugin. A plugin's error now shows as such a notice too.
+* **Header element**: with the right `status`, a plugin has an element of its
+  own in the header: a text, an icon and a colour for its state (green, blue,
+  copper, red, grey), a tooltip with its name, and a click that opens its
+  sidebar or runs a command. Elements that do not fit are left out; the tabs
+  keep their room.
+* **Desktop notifications**: with the right `notify`, sent like Patina's own,
+  with the plugin's title in front; at most 10 a minute per plugin.
+* **Sidebars**: with the right `panel`, lists, tables and editors of the plugin
+  in the sidebar; see [Plugin sidebars](plugin-sidebars.md)
+  (**Ctrl+Shift+Alt+G**).
+* **Hosts with more**: a plugin's hosts in quick connect and the
+  [host cockpit](host-cockpit.md) can have a subtitle and a severity badge
+  (such as "2 crit" in red).
+* **Timers and a store**: a plugin sets its own intervals and keeps its data
+  (filters, the last list) in a store of its own in
+  `~/.local/share/patina/plugin-data/<plugin>/` (at most 16 MiB; folder 700,
+  file 600). Removing the plugin removes it; it is not part of an export.
+* **Export and import**: a plugin can ask to save or open a file. Patina shows
+  its own dialog, you pick the file and confirm; the plugin gets only that
+  file (never its folder), and an existing file is never replaced.
+
+[Presentation mode](presentation-mode.md) masks everything these show, desktop
+notifications included (the desktop shows them on the shared screen too).
 
 ## Installing and managing plugins
 

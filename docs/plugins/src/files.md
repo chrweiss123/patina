@@ -21,7 +21,8 @@ name of the file the user chose, and for an open its content. Nothing else on di
 
 ## Saving a file
 
-Answer a command (or a `file` call) with `file.save`:
+Answer a command, a sidebar event the user started (see [Rules](#rules)) or a `file` call with
+`file.save`:
 
 ```json
 {"file":{"save":{"name":"filters.json","text":"[{\"on\":true}]"},"state":"anything"}}
@@ -71,8 +72,10 @@ command started in, ask for requests, or ask for another file.
 
 ## Rules
 
-- Only the answer to a command, to its `fetched` calls or to a `file` call may ask for a file;
-  a background call (`status`, `refresh`, rule events) that does is refused as an invalid
+- Only the answer to something the user did may ask for a file: a command, its `fetched` calls,
+  a `file` call, or a sidebar event the user started (opening the sidebar, a button, a row
+  action, submitting a form; not a selection, a filter or a form change). A background call
+  (`status`, `refresh`, `start`, `timer`, rule events) that does is refused as an invalid
   answer. A dialog never pops up on its own.
 - One dialog per window at a time: a request while one is open is dropped (the action log says
   so).

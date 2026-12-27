@@ -70,15 +70,16 @@ API 1 and 2 plugins keep their limits; the fields mean nothing to them.
 ## Parsing large answers in the sandbox
 
 A call whose request is larger than 256 KiB gets more of everything, in proportion to the
-request: memory (32 MiB and six times the request beyond 256 KiB, at most 1 GiB), computing
+request: memory (128 MiB and six times the request beyond 256 KiB, at most 1 GiB), computing
 budget and time (about a tenth of a second more per 512 KiB). A 16 MiB answer can be read and
 parsed whole, for example with `serde_json::from_str` into your own types.
 
 - Parse into typed structs rather than `serde_json::Value`: it needs far less memory.
 - With answers near 64 MiB, ask for one request per round: two such answers in one `fetched`
   call would not fit the memory.
-- What the plugin answers stays limited (256 KiB): keep the parsed data short, for example the
-  open alarms only.
+- What the plugin answers may be large too (16 MiB with API 3, enough for a sidebar of many
+  thousand rows), but keep what you need later in the [store](storage.md) rather than parsing
+  the whole response again on every call.
 
 ## What stays
 
@@ -87,3 +88,5 @@ parsed whole, for example with `serde_json::from_str` into your own types.
 - 120 requests a minute per plugin (API 1/2: 10), at most 2 requests per answer and 2 rounds per call.
 - An administrator can limit the servers all plugins may reach (`allowed_servers` in the system
   policy).
+
+All the numbers of API 2 and API 3 side by side: [Limits](limits.md#network).

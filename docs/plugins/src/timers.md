@@ -24,7 +24,8 @@ any answer, so `Response::status("2 open", 30).timer("poll", 60)` works too).
 - The same interval again keeps the timer's schedule; another interval starts it anew, with the
   first tick `every_secs` from now.
 - At most 32 timers at a time.
-- `timers` may stand in the answer to every call except `hosts` and except an answer that asks
+- `timers` may stand in the answer to every call except `hosts` and a sidebar's `panel` call
+  (its answer has a format of its own, [Sidebars](panels.md)), and except an answer that asks
   for requests (`fetch`): put it into the answer that ends the exchange.
 
 ## The tick
@@ -38,7 +39,9 @@ Each tick is a call of its own:
 In Rust: `Call::Timer(name)` (and `Call::Start` for the start call). A timer call is a
 background call like `refresh`: its answer may ask for requests (`fetch`; the `fetched` call
 says `"for": "timer"`, so keep the timer's name in `state` if you need it), publish to the
-plugin's channels and show a status hint, but it never types anything into a pane. It carries
+plugin's channels, show a status hint, a [notice or the header element](display.md) and send a
+desktop notification (with `notify`), but it never types anything into a pane and never opens a
+file dialog. It carries
 the channels and the settings fields as every request does.
 
 Patina calls a plugin for one timer at a time: a tick that comes while the plugin still works on
@@ -78,7 +81,7 @@ use these to stamp data, to decide whether something is stale or to show local t
 With API 2 a plugin that wanted to keep working in the background had a fixed `refresh_interval`
 and, to remember anything between calls, could only publish into its own channel and read it back
 in the next request. With API 3 the timer calls the plugin directly, at the interval it chose, and
-it keeps what it needs in its key-value store (see the chapter on storage). `refresh_interval`
+it keeps what it needs in its key-value store ([Storage](storage.md)). `refresh_interval`
 still works for API 3 plugins, unchanged.
 
 ## Limits

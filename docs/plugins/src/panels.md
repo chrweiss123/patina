@@ -63,6 +63,12 @@ what you need in `state`).
 }
 ```
 
+Besides these, the answer may ask for requests (`fetch` and `state`, see above) and, after an
+event the user started (`open`, `click`, `row_action`, `form_submit`), for a save or open dialog
+(`file`, see [Files](files.md)). Other members are ignored: notices, the header element and
+timers belong in the answers of other calls (a `command` the sidebar runs, a `timer`), and an
+action of another kind (`notice`, `send`, …) in `actions` refuses the answer.
+
 An answer `{"error": "…"}` shows your message in the sidebar. A tree that breaks a rule is
 refused whole with a message that names the place (`panel[1].rows[17].cells[2]: an unknown
 colour`); the sidebar keeps what it showed. Repeated invalid answers stop the plugin, as for
