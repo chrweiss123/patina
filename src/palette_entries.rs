@@ -2713,6 +2713,7 @@ mod tests {
             copy_markdown: true,
             copy_whole_block: true,
             block: Some(true),
+            block_table: true,
             recording: Some(false),
             broadcast: BroadcastState {
                 on: true,
