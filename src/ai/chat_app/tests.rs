@@ -985,3 +985,21 @@ fn the_ai_indicator_always_appears() {
         }
     }
 }
+
+#[test]
+fn the_provider_list_shows_its_entries_masked_in_presentation_mode() {
+    let masker = crate::present::Masker::new(
+        &crate::evidence::redact::Category::ALL,
+        &[],
+        Vec::new(),
+        Vec::new(),
+    );
+    crate::present_view::set(Some(std::rc::Rc::new(masker)));
+    let choice = Choice {
+        id: "local".into(),
+        label: "Ollama on 10.1.2.3".into(),
+    };
+    let shown = choice.to_string();
+    crate::present_view::set(None);
+    assert!(!shown.contains("10.1.2.3"), "{shown}");
+}
