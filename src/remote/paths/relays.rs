@@ -219,7 +219,9 @@ fn path_ok(path: &str) -> bool {
 /// Whether the direct path may listen on `addr`: a concrete address (never 0.0.0.0 or ::)
 /// and a port.
 pub fn listen_ok(addr: &SocketAddr) -> bool {
-    !addr.ip().is_unspecified() && !addr.ip().is_multicast() && addr.port() != 0
+    // Canonical: `::ffff:0.0.0.0` is 0.0.0.0 (every IPv4 interface).
+    let ip = addr.ip().to_canonical();
+    !ip.is_unspecified() && !ip.is_multicast() && addr.port() != 0
 }
 
 /// The form a device fingerprint is kept in: 64 lowercase hex digits.
@@ -687,6 +689,8 @@ pub(crate) mod tests {
     fn listen_addresses_must_be_concrete() {
         assert!(!listen_ok(&"0.0.0.0:7450".parse().unwrap()));
         assert!(!listen_ok(&"[::]:7450".parse().unwrap()));
+        assert!(!listen_ok(&"[::ffff:0.0.0.0]:7450".parse().unwrap()));
+        assert!(!listen_ok(&"[::ffff:224.0.0.1]:7450".parse().unwrap()));
         assert!(!listen_ok(&"127.0.0.1:0".parse().unwrap()));
         assert!(listen_ok(&"127.0.0.1:7450".parse().unwrap()));
     }

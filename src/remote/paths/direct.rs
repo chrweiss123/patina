@@ -87,9 +87,9 @@ impl Direct {
         let mut failed = Vec::new();
         for addr in listen {
             // Port 0 only in tests (the system picks one); the settings never save it.
-            if addr.ip().is_unspecified()
-                || addr.ip().is_multicast()
-                || (addr.port() == 0 && !cfg!(test))
+            // Canonical: `::ffff:0.0.0.0` is 0.0.0.0 (every IPv4 interface).
+            let ip = addr.ip().to_canonical();
+            if ip.is_unspecified() || ip.is_multicast() || (addr.port() == 0 && !cfg!(test))
             {
                 failed.push((
                     *addr,
@@ -360,11 +360,13 @@ mod tests {
                 "127.0.0.1:0".parse().unwrap(),
                 "0.0.0.0:0".parse().unwrap(),
                 "[::]:0".parse().unwrap(),
+                // The IPv4-mapped form of 0.0.0.0 listens on every IPv4 interface too.
+                "[::ffff:0.0.0.0]:0".parse().unwrap(),
             ],
             sink,
         );
         assert_eq!(direct.bound().len(), 1);
-        assert_eq!(failed.len(), 2);
+        assert_eq!(failed.len(), 3);
         let port = direct.bound()[0].port();
         // The approved address answers the TCP handshake; another loopback address of the
         // same machine (another "interface") does not.
