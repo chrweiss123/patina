@@ -45,6 +45,7 @@
   - [alarm-feed: network and a channel](examples/alarm-feed.md)
   - [alarm-hint: reading a channel](examples/alarm-hint.md)
   - [github: the pane's Git repository](examples/github.md)
+  - [alarm-list: a template for a real plugin](examples/alarm-list.md)
 
 # Appendix
 

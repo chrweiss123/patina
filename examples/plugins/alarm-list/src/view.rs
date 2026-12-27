@@ -154,7 +154,7 @@ fn row(alarm: &Alarm, cx: &Context<'_>) -> Row {
     if input_line(cx.input, alarm).is_some() {
         actions.push(TO_INPUT);
     }
-    Row::new(
+    let row = Row::new(
         &alarm.id,
         vec![
             Cell::badge(alarm.severity.label(german), color).sort(alarm.severity as u8),
@@ -170,14 +170,18 @@ fn row(alarm: &Alarm, cx: &Context<'_>) -> Row {
     )
     .color(color)
     .group(alarm.severity.label(german))
+    // Host and source are columns already; the details add what a column may cut or leave out.
     .detail(vec![
         Property::new("Id", &alarm.id),
-        Property::new("Host", &alarm.host),
-        Property::new(t(german, "Source", "Quelle"), &alarm.source),
         Property::new(t(german, "Since", "Seit"), &since),
         Property::new(t(german, "Text", "Text"), &alarm.text),
-    ])
-    .actions(&actions)
+    ]);
+    // Without a list a row offers every action of the table: shorter for thousands of rows.
+    if actions.len() == 2 {
+        row
+    } else {
+        row.actions(&actions)
+    }
 }
 
 fn color(severity: Severity) -> Color {
@@ -435,13 +439,10 @@ pub(crate) mod tests {
         groups.dedup();
         assert_eq!(groups, ["Critical", "Major", "Minor", "Info"]);
         assert_eq!(table.rows[0].cells[0].sort, Some(serde_json::json!(3)));
-        assert_eq!(
-            table.rows[0].actions.as_deref(),
-            Some(&[OPEN_HOST.to_owned(), TO_INPUT.to_owned()][..])
-        );
+        assert_eq!(table.rows[0].actions, None, "both actions: no list");
         // Far below Patina's limits (16 MiB per answer, 100,000 rows).
         let json = serde_json::to_vec(&tree).unwrap();
-        assert!(json.len() < 2 << 20, "{} bytes", json.len());
+        assert!(json.len() < 1 << 20, "{} bytes", json.len());
         assert!(
             matches!(&tree[0], Element::Text { text, .. } if text.starts_with("2000 of 2000 · no filter · fetched 02:00"))
         );

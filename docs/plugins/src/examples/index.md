@@ -1,6 +1,6 @@
 # The example plugins
 
-Patina's repository has five example plugins and the SDK in
+Patina's repository has six example plugins and the SDK in
 [`examples/plugins`](https://github.com/chrweiss123/patina/tree/main/examples/plugins): a Cargo
 workspace of its own, licensed under MIT OR Apache-2.0. CI tests them, builds them for
 WebAssembly, checks them with `patina --check-plugin` and publishes them in the [official
@@ -13,6 +13,7 @@ repository](../repository.md#the-official-repository).
 | [alarm-feed](alarm-feed.md) | HTTPS requests with a token, a channel, text, choice and list fields | `network`, `channel.publish` |
 | [alarm-hint](alarm-hint.md) | reading another plugin's channel, number and switch fields | `channel.read`, `status`, `hosts` |
 | [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a palette command | `status`, `palette`, `network`, `pane.git` (Patina 2.0) |
+| [alarm-list](alarm-list.md) | API 3, a template for real plugins: a poll timer, a large answer with gzip, the store, a header element, notices, a sidebar table with row actions, a filter editor form, export and import | `network`, `panel`, `status`, `palette` |
 
 ## Build and try them
 
