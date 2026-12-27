@@ -136,7 +136,10 @@ podman exec patina-relay patina-relay invite --name laptop
 
 The image is distroless (no shell), runs as user 65532, and only the state volume is writable.
 `relay/seccomp.json` allows only the system calls the relay needs (no namespaces, no ptrace, no
-mounts).
+mounts). It is tested on x86_64 (CI starts the container under it). It names no 32-bit ABIs
+(x86, x32, arm), so their system calls are refused; it deliberately does not add them. On aarch64
+the same names apply natively (the list holds the `*at` calls aarch64 uses), but that is not
+tested: check `podman logs` for refused calls before you rely on it there.
 
 ## systemd
 
