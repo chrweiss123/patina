@@ -70,7 +70,10 @@ pub trait Service: Send {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     /// Send this frame back on this path.
-    Send { via: Via, frame: Vec<u8> },
+    Send {
+        via: Via,
+        frame: Vec<u8>,
+    },
     /// The peer on this path authenticated (the direct path stops its unconfirmed timer).
     Confirm(Via),
     Opened {
@@ -83,7 +86,9 @@ pub enum Action {
         data: Zeroizing<Vec<u8>>,
         rights: Rights,
     },
-    Closed { session: u32 },
+    Closed {
+        session: u32,
+    },
 }
 
 struct Pending {
@@ -353,10 +358,7 @@ impl Endpoint {
     pub fn close_all(&mut self, now: Instant) -> Vec<Action> {
         self.pending.clear();
         let indexes: Vec<u32> = self.sessions.keys().copied().collect();
-        indexes
-            .into_iter()
-            .flat_map(|i| self.end(i, now))
-            .collect()
+        indexes.into_iter().flat_map(|i| self.end(i, now)).collect()
     }
 }
 
@@ -482,7 +484,13 @@ pub(crate) mod tests {
         }
 
         /// `own`: admitted without anybody at the window.
-        pub(crate) fn pair(&self, peer: &PublicIdentity, secret: &PairSecret, rights: Rights, own: bool) {
+        pub(crate) fn pair(
+            &self,
+            peer: &PublicIdentity,
+            secret: &PairSecret,
+            rights: Rights,
+            own: bool,
+        ) {
             self.peers.lock().unwrap().insert(
                 peer.fingerprint(),
                 (
@@ -618,7 +626,12 @@ pub(crate) mod tests {
         let (session, actions) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 1);
         let mut session = session.unwrap();
         assert!(matches!(actions[0], Action::Confirm(_)));
-        let Action::Opened { session: index, ref info, rights } = actions[1] else {
+        let Action::Opened {
+            session: index,
+            ref info,
+            rights,
+        } = actions[1]
+        else {
             panic!("{actions:?}")
         };
         assert_eq!(info.peer, w.laptop.fingerprint());
@@ -714,10 +727,15 @@ pub(crate) mod tests {
         let (session, actions) = connect(&mut closed_window, &w.laptop, &to, &w.secret, &via(), 1);
         // Authenticated, so it learns that the session is closed, and nothing opened.
         let mut session = session.unwrap();
-        let Some(Action::Send { frame, .. }) = actions.iter().find(|a| matches!(a, Action::Send { .. })) else {
+        let Some(Action::Send { frame, .. }) =
+            actions.iter().find(|a| matches!(a, Action::Send { .. }))
+        else {
             panic!("{actions:?}")
         };
-        assert_eq!(session.decrypt(frame, Instant::now()).unwrap(), Incoming::Closed);
+        assert_eq!(
+            session.decrypt(frame, Instant::now()).unwrap(),
+            Incoming::Closed
+        );
         assert!(!actions.iter().any(|a| matches!(a, Action::Opened { .. })));
         assert!(closed_window.sessions().is_empty());
         // With somebody at the window (who confirms it, the devices part) it gets in.
