@@ -128,6 +128,8 @@ pub enum Key {
     EvidenceLogs,
     WhatsNew,
     SnippetCard,
+    /// The confirmation before a runbook step runs.
+    RunbookCard,
     /// The card that chooses the panes of a broadcast.
     BroadcastPick,
     /// A card of the broadcast ("Save selection…").

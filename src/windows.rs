@@ -64,6 +64,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::Palette(_)
             | Message::AllSearch(_)
             | Message::SnippetCard(_)
+            | Message::Sidebar(_)
             | Message::LinkCard(_)
             | Message::SnippetScope(_)
             | Message::WhatsNew(_)

@@ -121,6 +121,9 @@ mod rules;
 mod rules_app;
 mod rules_editor_app;
 mod rules_suggest;
+mod runbook;
+mod runbook_card;
+mod runbooks_app;
 mod schemes;
 mod scrollback_io;
 mod search;
@@ -145,6 +148,7 @@ mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
 mod shellint;
+mod sidebar;
 mod snippet_card;
 mod snippet_scope;
 mod snippets;
@@ -762,6 +766,9 @@ struct Win {
     tab_scroll: f32,
     /// The open card asking for the values of a snippet's placeholders, otherwise `None`.
     snippet_card: Option<snippet_card::State>,
+    /// The sidebar at the right edge (see `sidebar.rs`) and its runbooks panel.
+    sidebar: sidebar::Slot,
+    runbooks: runbooks_app::State,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1193,6 +1200,8 @@ enum Message {
     AllSearchDone(Option<std::sync::Arc<allsearch::Results>>),
     /// Message from the snippet card (the placeholder values).
     SnippetCard(snippet_card::Msg),
+    /// Message of the sidebar and its panels (see `sidebar.rs`).
+    Sidebar(sidebar::Msg),
     LinkCard(linkcard::Msg),
     /// Answer to the question before a snippet goes to panes it is not meant for.
     SnippetScope(snippet_scope::Msg),
@@ -3581,6 +3590,7 @@ impl App {
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
+            Message::Sidebar(message) => return self.sidebar_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
@@ -3956,6 +3966,7 @@ impl App {
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
+            Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -4617,6 +4628,10 @@ impl App {
             if let Some(task) = self.bar_key(key, modifiers) {
                 return task;
             }
+        }
+        // The sidebar has the keyboard: only shortcuts pass.
+        if let Some(task) = self.sidebar_key(key, modifiers, text) {
+            return task;
         }
         // Escape closes the meter's detail card (other keys go on to the terminal).
         if self.w.meter_card && matches!(key, Key::Named(Named::Escape)) {
@@ -5483,6 +5498,7 @@ impl App {
         {
             self.set_focus(handle);
             self.w.input_line_focused = false;
+            self.w.sidebar.focused = false;
         }
         let metrics = self.metrics;
         let copy_on_select = self.copy_on_select();
@@ -5728,6 +5744,10 @@ impl App {
                 });
                 column![grid, on_window(bar)].into()
             }
+            None => grid,
+        };
+        let grid: Element<'_, Message> = match self.sidebar_view(win) {
+            Some(sidebar) => iced::widget::row![grid, on_window(sidebar)].into(),
             None => grid,
         };
         // The bars' buttons register for the keyboard focus from the top down.
@@ -6209,6 +6229,9 @@ impl App {
                 card.view(appear(anim::Key::SnippetCard))
                     .map(Message::SnippetCard),
             );
+        }
+        if let Some(card) = self.runbook_card_layer(win, appear(anim::Key::RunbookCard)) {
+            layers.push(card);
         }
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
@@ -7730,7 +7753,8 @@ impl App {
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
-        self.deliver_with(targets, bytes, origin, None);
+        let reached = self.deliver_with(targets, bytes, origin, None);
+        self.runbook_delivered(&reached, bytes, origin);
     }
 
     /// [`App::deliver`]; with `stroke` (a typed key, see `kitty_app.rs`) each pane whose program

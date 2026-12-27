@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The sidebar: a slot at the right edge of the window, beside the panes, that shows one
+//! panel at a time (the runbooks first; a file browser or a host cockpit can follow).
+//!
+//! A panel is one variant of [`Panel`] plus one arm in each of the three dispatchers of
+//! [`App`] here: what it draws inside the frame, what it does with a key while the sidebar
+//! has the keyboard, and its messages. The slot itself owns what all panels share: which one
+//! is open, whether the sidebar has the keyboard, the frame (title, close button, a key hint
+//! at the bottom) and its width.
+//!
+//! The keyboard: the shortcut or palette entry of a panel opens it with the keyboard in the
+//! sidebar (a second press closes it); Escape gives the keyboard back to the terminal
+//! (the panel stays open), a click into a pane does too, a click into the sidebar takes it
+//! again. While the sidebar has the keyboard no key reaches a shell; shortcuts still work.
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::{Background, Border, Element, Length, Padding, Task};
+
+use crate::i18n::tr;
+use crate::icons::{self, Glyph};
+use crate::overlay;
+use crate::theme::{self, dim, ButtonKind};
+use crate::{App, Message, Win};
+
+/// Width of the sidebar (unscaled pixels).
+const WIDTH: f32 = 340.0;
+
+/// What the sidebar can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    /// The runbooks (see `runbooks_app.rs`).
+    Runbooks,
+}
+
+/// The slot of one window.
+#[derive(Debug, Default)]
+pub struct Slot {
+    /// The panel shown, `None` while the sidebar is closed.
+    pub open: Option<Panel>,
+    /// The sidebar has the keyboard (see the module docs).
+    pub focused: bool,
+}
+
+impl Slot {
+    /// Whether `panel` is shown.
+    pub fn shows(&self, panel: Panel) -> bool {
+        self.open == Some(panel)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Msg {
+    /// The close button.
+    Close,
+    /// A click into the sidebar: it takes the keyboard.
+    Focus,
+    /// A message of the runbooks panel.
+    Runbooks(crate::runbooks_app::Msg),
+}
+
+/// What a panel draws: the title, buttons beside it, its content and the key hint at the
+/// bottom.
+pub struct Content<'a> {
+    pub title: String,
+    pub buttons: Vec<Element<'a, Message>>,
+    pub body: Element<'a, Message>,
+    pub hint: String,
+}
+
+/// A small icon button for the title row of a panel, with its tooltip text as label.
+pub fn header_button<'a>(glyph: Glyph, label: &'a str, on_press: Message) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let size = dim::scaled(26.0);
+    let icon = container(icons::icon(glyph, t.text_icon, dim::scaled(22.0))).center(Length::Fill);
+    crate::tip::tip(
+        button(icon)
+            .padding(0)
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .on_press(on_press)
+            .style(theme::button_style_with_radius(
+                ButtonKind::Ghost,
+                dim::radius_button(),
+            )),
+        label,
+        iced::widget::tooltip::Position::Bottom,
+    )
+}
+
+/// The frame around a panel's content: the title row with the panel's buttons and the close
+/// button, the content, the key hint. A border in the focus colour shows that the sidebar has
+/// the keyboard.
+fn frame<'a>(content: Content<'a>, focused: bool) -> Element<'a, Message> {
+    let mut title_row = row![text(content.title)
+        .size(dim::font_ui())
+        .font(crate::fonts::UI_SEMIBOLD)
+        .wrapping(text::Wrapping::None)
+        .width(Length::Fill)]
+    .spacing(dim::space_xs())
+    .align_y(iced::Alignment::Center);
+    for button in content.buttons {
+        title_row = title_row.push(button);
+    }
+    title_row = title_row.push(header_button(
+        Glyph::Close,
+        tr("Close sidebar"),
+        Message::Sidebar(Msg::Close),
+    ));
+    let body = column![
+        title_row,
+        overlay::divider(),
+        container(content.body).height(Length::Fill),
+        overlay::hint(content.hint),
+    ]
+    .spacing(dim::space_s());
+    let framed = container(body)
+        .padding(dim::space_l())
+        .width(Length::Fixed(dim::scaled(WIDTH)))
+        .height(Length::Fill)
+        .style(move |_| {
+            let t = theme::tokens();
+            container::Style {
+                background: Some(Background::Color(t.card)),
+                text_color: Some(t.text),
+                border: Border {
+                    color: if focused { t.focus_ring } else { t.line },
+                    width: if focused { 2.0 } else { 1.0 },
+                    radius: dim::radius_card().into(),
+                },
+                ..container::Style::default()
+            }
+        });
+    // Beside the panes with the same gap to the window edge as they have.
+    let gap = theme::dim::pane_gap();
+    let framed = container(framed).padding(Padding {
+        top: 0.0,
+        right: gap,
+        bottom: gap,
+        left: 0.0,
+    });
+    mouse_area(framed)
+        .on_press(Message::Sidebar(Msg::Focus))
+        .into()
+}
+
+impl App {
+    /// The sidebar of `win`, if one is open.
+    pub(crate) fn sidebar_view<'a>(&'a self, win: &'a Win) -> Option<Element<'a, Message>> {
+        let content = match win.sidebar.open? {
+            Panel::Runbooks => self.runbooks_panel(win),
+        };
+        Some(frame(content, win.sidebar.focused))
+    }
+
+    /// Opens `panel` with the keyboard in the sidebar, or closes it if it is open.
+    pub(crate) fn toggle_sidebar(&mut self, panel: Panel) -> Task<Message> {
+        if self.w.sidebar.shows(panel) {
+            self.close_sidebar();
+            return Task::none();
+        }
+        self.w.sidebar.open = Some(panel);
+        self.w.sidebar.focused = true;
+        // The keys leave any text field (the input line, a search bar keeps its text).
+        self.w.input_line_focused = false;
+        match panel {
+            Panel::Runbooks => self.runbooks_opened(),
+        }
+        crate::focus::release_text()
+    }
+
+    fn close_sidebar(&mut self) {
+        self.w.sidebar = Slot::default();
+    }
+
+    pub(crate) fn sidebar_message(&mut self, message: Msg) -> Task<Message> {
+        match message {
+            Msg::Close => self.close_sidebar(),
+            Msg::Focus => {
+                if self.w.sidebar.open.is_some() {
+                    self.w.sidebar.focused = true;
+                    self.w.input_line_focused = false;
+                }
+            }
+            Msg::Runbooks(message) => return self.runbooks_message(message),
+        }
+        Task::none()
+    }
+
+    /// A key while the sidebar has the keyboard: the panel's keys, Escape gives the keyboard
+    /// back to the terminal. Shortcuts pass (`None`); every other key ends here, so nothing
+    /// typed for the sidebar reaches a shell.
+    pub(crate) fn sidebar_key(
+        &mut self,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> Option<Task<Message>> {
+        let panel = self.w.sidebar.open.filter(|_| self.w.sidebar.focused)?;
+        let handled = match panel {
+            Panel::Runbooks => self.runbooks_key(key, modifiers),
+        };
+        if let Some(task) = handled {
+            return Some(task);
+        }
+        if matches!(key, Key::Named(Named::Escape)) {
+            self.w.sidebar.focused = false;
+            return Some(Task::none());
+        }
+        if self
+            .key_action(key, modifiers, text)
+            .is_some_and(|action| self.shortcut_applies(action))
+        {
+            return None;
+        }
+        Some(Task::none())
+    }
+}

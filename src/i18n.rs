@@ -53,6 +53,7 @@ mod de_profiles;
 mod de_recording;
 mod de_rule_editor;
 mod de_rules;
+mod de_runbooks;
 mod de_schemes;
 mod de_sessions;
 mod de_settings;
@@ -68,7 +69,7 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 57] = [
+const TABLES: [&[(&str, &str)]; 58] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -91,6 +92,7 @@ const TABLES: [&[(&str, &str)]; 57] = [
     de_blocks::ENTRIES,
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
+    de_runbooks::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
     de_profiles::ENTRIES,
@@ -576,6 +578,10 @@ pub(crate) mod tests {
             include_str!("sshmux.rs"),
             include_str!("sshmux_app.rs"),
             include_str!("group.rs"),
+            include_str!("runbook.rs"),
+            include_str!("runbook_card.rs"),
+            include_str!("runbooks_app.rs"),
+            include_str!("sidebar.rs"),
         ] {
             assert_translated(source);
         }

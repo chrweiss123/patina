@@ -5,7 +5,7 @@ output, its own files and pasted or typed text. They run in CI (job `fuzz` in
 `.github/workflows/ci.yml`): about two minutes per target on every push, pull request
 and manual run, fifteen minutes per target in the weekly scheduled run.
 
-Targets (37):
+Targets (38):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -44,6 +44,7 @@ Targets (37):
 - `export_file`: `.patina-export` files (Settings → Export & Import): only the allowed member names, sizes and counts, a description that matches the content, written back to the same content
 - `policy`: The system policy `/etc/patina/policy.toml` (also its plugin repository and tunnel tables): parsing is deterministic, problems are short plain lines, a broken file gives the strictest settings, and the strictest settings never allow what a parsed policy does not
 - `tmux_control`: The tmux control-mode stream from a host (first byte: how the stream is cut): the same events however it is cut, lines, reply blocks and names within their caps, tmux's output escaping reads back; every layout string that parses gives a grid with exactly its panes, also when it is applied onto the grid of another layout (or nothing changes); command lines built from the input are one line of fixed words, numbers and hex digits; the lines of the input inside a reply block never end it early (only the `%end`/`%error` with its `%begin`'s time, number and flags does)
+- `runbook_parser`: Runbook Markdown files (`runbook.rs`), which may come from someone else: the step, text and title limits hold, every step is bounded and free of control and invisible characters other than tab and line break, the items show every step once and in order, and a step with values builds a command with each value as one quoted word (or a reason why not)
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

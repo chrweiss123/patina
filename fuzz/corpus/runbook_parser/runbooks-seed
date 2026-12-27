@@ -1,0 +1,17 @@
+# Restart web
+
+Check first.
+
+```sh
+systemctl status {{service}}
+```
+
+## Then
+
+~~~
+sudo systemctl restart {{ service }}
+echo "done"
+~~~
+
+````
+unclosed
