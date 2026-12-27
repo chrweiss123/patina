@@ -201,6 +201,7 @@ mod images;
 mod input;
 mod ioc_lists;
 mod keyboard;
+mod link;
 mod plugin_files;
 mod plugin_forms;
 mod plugin_stores;
@@ -233,6 +234,7 @@ pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
+pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,

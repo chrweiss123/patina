@@ -31,7 +31,8 @@
 //! breaks the next decryption. Offers without an acceptable suite are refused.
 //!
 //! **Unknown devices**: the responder decrypts message 1; if the sender is not paired (or
-//! anything fails), it returns an error with [`Error::is_silent`] and must not answer.
+//! anything else fails: a downgrade, a malformed message), [`Responder::accept`] returns an
+//! error and the responder must not answer at all.
 //!
 //! **Replay**: message 1 carries a timestamp (nanoseconds since the Unix epoch, chosen by the
 //! initiator); the responder refuses any timestamp not above the last one it accepted from that
@@ -285,8 +286,9 @@ impl std::fmt::Debug for Responder {
 
 impl Responder {
     /// Reads message 1. `lookup` finds a paired device by fingerprint (return `None` for
-    /// unknown or blocked devices). On success returns the state and message 2; on any error
-    /// with [`Error::is_silent`] the caller must send nothing.
+    /// unknown or blocked devices). On success returns the state and message 2. On **any**
+    /// error the caller sends nothing at all (the sender is not authenticated yet), and it
+    /// should slow down further attempts from the same address.
     pub fn accept(
         me: &DeviceIdentity,
         frame: &[u8],
