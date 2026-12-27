@@ -97,6 +97,9 @@ pub struct Ai {
     /// Tests: the work that would run on threads, run by the test.
     #[cfg(test)]
     pub(crate) jobs: Vec<chat_app::Job>,
+    /// Tests: the folder work of the agent that would run on threads, run by the test.
+    #[cfg(test)]
+    pub(crate) agent_io: Vec<chat_app::Job>,
 }
 
 impl Default for Ai {
@@ -115,6 +118,8 @@ impl Default for Ai {
             store: new_store(),
             #[cfg(test)]
             jobs: Vec::new(),
+            #[cfg(test)]
+            agent_io: Vec::new(),
         }
     }
 }

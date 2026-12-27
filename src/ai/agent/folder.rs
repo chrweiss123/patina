@@ -2,22 +2,32 @@
 //! The folder the AI agent may read: Patina lists and reads its files itself, bounded, and
 //! never anything outside it.
 //!
-//! The folder is canonicalized once ([`Folder::open`]). A path the model asks for must be
-//! relative, without `..`, without hidden parts (a name starting with a dot: `.ssh`, `.env`,
-//! `.git` stay closed); it is canonicalized again (which resolves every link) and must still
-//! lie inside the folder, so a link pointing out of it is refused. The file is then opened
-//! with `O_NOFOLLOW` and `O_NONBLOCK` (no link as last part, no waiting for a FIFO) and must be
-//! a regular file: no devices, sockets or pipes. Large files are sent as their start and end
-//! ([`EXCERPT`]); a file whose excerpt holds a NUL byte counts as binary and is not sent.
+//! The folder is canonicalized and opened once ([`Folder::open`]); everything after that is
+//! resolved relative to that open folder, one part at a time, with `openat` and `O_NOFOLLOW`:
+//! a link anywhere in a path is refused (also one swapped in while the agent reads), and
+//! nothing is ever looked up by its full path again, so no check can be outrun between
+//! checking and reading. A path the model asks for must be relative, without `..`, without
+//! hidden parts (a name starting with a dot: `.ssh`, `.env`, `.git` stay closed). The last part
+//! is first looked at without opening it (`fstatat` without following): only a regular file is
+//! opened at all, so a device is never opened. It is then opened with `O_NOFOLLOW`, `O_NONBLOCK`
+//! and `O_NOCTTY`, and what was opened must again be a regular file (`fstat` on the open file),
+//! so whatever is swapped in between is refused before a byte is read. Large files are sent as
+//! their start and end ([`EXCERPT`]); a file whose excerpt holds a NUL byte counts as binary and
+//! is not sent.
 //!
-//! The listing walks at most [`MAX_DEPTH`] levels and [`MAX_ENTRIES`] entries and never
-//! follows a link. Limits per run (count and bytes of what is sent) are the agent's
-//! (`agent::MAX_FILES`, `agent::MAX_FILE_BYTES`).
+//! The listing walks at most [`MAX_DEPTH`] levels and [`MAX_ENTRIES`] entries, the same way
+//! relative to the open folder, and never follows a link. Limits per run (count and bytes of
+//! what is sent) are the agent's (`agent::MAX_FILES`, `agent::MAX_FILE_BYTES`). Opening,
+//! listing and reading are blocking work: the application runs them on a thread
+//! (`app.rs`), never in the window's update.
 
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use crate::i18n::{fill, tr};
 
@@ -30,11 +40,22 @@ pub const EXCERPT: usize = 16 << 10;
 /// Longest path the model may ask for.
 const MAX_PATH: usize = 512;
 
-/// The folder, canonical.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The folder: its canonical path (shown, sent with the listing) and the folder itself, open,
+/// which every listing and read starts from.
+#[derive(Clone, Debug)]
 pub struct Folder {
     root: PathBuf,
+    dir: Arc<OwnedFd>,
 }
+
+/// Two handles on the folder are the same folder when they name the same path.
+impl PartialEq for Folder {
+    fn eq(&self, other: &Folder) -> bool {
+        self.root == other.root
+    }
+}
+
+impl Eq for Folder {}
 
 /// One file of a listing: its path relative to the folder, and its size.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,10 +90,10 @@ pub enum Refused {
     Root,
     /// Absolute, `..`, hidden parts, too long, or not a valid name.
     BadPath,
-    /// It leads out of the folder (through a link).
-    Outside,
+    /// A part of the path is a link (links are never followed: one could lead out).
+    Link,
     NotFound,
-    /// A link as the last part, a device, a socket, a pipe or a folder.
+    /// A device, a socket, a pipe or a folder.
     NotRegular,
     Binary,
     Io(String),
@@ -87,11 +108,21 @@ impl Refused {
                 tr("Only paths inside the folder, without “..” and hidden names, can be read.")
                     .to_owned()
             }
-            Refused::Outside => tr("The path leads out of the folder.").to_owned(),
+            Refused::Link => tr("Links are not followed in the agent's folder.").to_owned(),
             Refused::NotFound => tr("There is no such file in the folder.").to_owned(),
             Refused::NotRegular => tr("Not a regular file.").to_owned(),
             Refused::Binary => tr("A binary file is not sent.").to_owned(),
             Refused::Io(error) => fill(tr("Could not be read: {error}"), &[("error", error)]),
+        }
+    }
+
+    /// The refusal for a failed `openat` of a part of a path.
+    fn of(error: &io::Error) -> Refused {
+        match error.raw_os_error() {
+            Some(libc::ELOOP) => Refused::Link,
+            Some(libc::ENOENT | libc::ENOTDIR) => Refused::NotFound,
+            Some(libc::ENXIO) => Refused::NotRegular,
+            _ => Refused::Io(error.kind().to_string()),
         }
     }
 }
@@ -113,13 +144,27 @@ impl Folder {
             return Err(Refused::NoFolder);
         }
         let root = fs::canonicalize(&expanded).map_err(|_| Refused::NoFolder)?;
-        if !root.is_dir() {
-            return Err(Refused::NoFolder);
-        }
         if root.parent().is_none() {
             return Err(Refused::Root);
         }
-        Ok(Folder { root })
+        let name = CString::new(root.as_os_str().as_bytes()).map_err(|_| Refused::NoFolder)?;
+        // `O_NOFOLLOW`: a link put in place of the canonical folder since is not followed.
+        // SAFETY: `name` is NUL-terminated; a non-negative result is a new descriptor we own.
+        let fd = unsafe {
+            libc::open(
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(Refused::NoFolder);
+        }
+        // SAFETY: `fd` was just opened and is owned by nothing else.
+        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Folder {
+            root,
+            dir: Arc::new(dir),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -129,41 +174,42 @@ impl Folder {
     /// The regular files below the folder (no hidden ones, no links followed), sorted.
     pub fn list(&self) -> Listing {
         let mut listing = Listing::default();
-        let mut stack = vec![(self.root.clone(), 0usize)];
-        while let Some((dir, depth)) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut entries: Vec<_> = entries.flatten().collect();
-            entries.sort_by_key(|entry| entry.file_name());
-            for entry in entries {
-                let name = entry.file_name();
-                if name.to_string_lossy().starts_with('.') {
+        let Ok(top) = open_at(self.dir.as_fd(), c".", libc::O_DIRECTORY) else {
+            return listing;
+        };
+        let mut stack = vec![(top, PathBuf::new(), 0usize)];
+        while let Some((dir, relative, depth)) = stack.pop() {
+            for name in names(dir.as_fd()) {
+                if name.as_bytes().starts_with(b".") {
                     continue;
                 }
-                // `file_type` never follows a link.
-                let Ok(kind) = entry.file_type() else {
+                let Ok(c_name) = CString::new(name.as_bytes()) else {
                     continue;
                 };
-                let path = entry.path();
-                if kind.is_dir() {
-                    if depth + 1 > MAX_DEPTH {
-                        listing.cut = true;
-                    } else {
-                        stack.push((path, depth + 1));
+                // Never follows a link.
+                let Ok(stat) = stat_at(dir.as_fd(), &c_name) else {
+                    continue;
+                };
+                let path = relative.join(&name);
+                match stat.st_mode & libc::S_IFMT {
+                    libc::S_IFDIR if depth + 1 > MAX_DEPTH => listing.cut = true,
+                    libc::S_IFDIR => {
+                        // A link swapped in since is refused (`O_NOFOLLOW`).
+                        if let Ok(sub) = open_at(dir.as_fd(), &c_name, libc::O_DIRECTORY) {
+                            stack.push((sub, path, depth + 1));
+                        }
                     }
-                } else if kind.is_file() {
-                    if listing.files.len() >= MAX_ENTRIES {
-                        listing.cut = true;
-                        break;
+                    libc::S_IFREG => {
+                        if listing.files.len() >= MAX_ENTRIES {
+                            listing.cut = true;
+                            break;
+                        }
+                        listing.files.push(Entry {
+                            path: path.to_string_lossy().into_owned(),
+                            size: u64::try_from(stat.st_size).unwrap_or(0),
+                        });
                     }
-                    let Ok(relative) = path.strip_prefix(&self.root) else {
-                        continue;
-                    };
-                    listing.files.push(Entry {
-                        path: relative.to_string_lossy().into_owned(),
-                        size: entry.metadata().map(|meta| meta.len()).unwrap_or(0),
-                    });
+                    _ => {}
                 }
             }
         }
@@ -179,53 +225,55 @@ impl Folder {
             && relative.len() <= MAX_PATH
             && !relative.contains('\0')
             && path.components().all(|part| match part {
-                Component::Normal(name) => !name.to_string_lossy().starts_with('.'),
+                Component::Normal(name) => !name.as_bytes().starts_with(b"."),
                 Component::CurDir => true,
                 _ => false,
             });
-        if !plain {
-            return Err(Refused::BadPath);
-        }
-        let joined = self.root.join(path);
-        let canonical = match fs::canonicalize(&joined) {
-            Ok(canonical) => canonical,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Refused::NotFound)
-            }
-            Err(error) => return Err(Refused::Io(error.kind().to_string())),
-        };
-        // Component-wise: `/logs-old` does not lie inside `/logs`.
-        if !canonical.starts_with(&self.root) {
-            return Err(Refused::Outside);
-        }
-        // The canonical path holds no hidden part either (a link may lead to one).
-        if canonical
-            .strip_prefix(&self.root)
-            .ok()
-            .is_some_and(|inside| {
-                inside
-                    .components()
-                    .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+        let mut parts: Vec<&OsStr> = path
+            .components()
+            .filter_map(|part| match part {
+                Component::Normal(name) => Some(name),
+                _ => None,
             })
-        {
+            .collect();
+        let Some(last) = parts.pop().filter(|_| plain) else {
             return Err(Refused::BadPath);
-        }
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&canonical)
-            .map_err(|error| match error.raw_os_error() {
-                Some(libc::ELOOP) => Refused::NotRegular,
-                _ => Refused::Io(error.kind().to_string()),
+        };
+        let c_name = |name: &OsStr| CString::new(name.as_bytes()).map_err(|_| Refused::BadPath);
+        // Each folder on the way, opened relative to the one before it.
+        let mut dir: Option<OwnedFd> = None;
+        for part in parts {
+            let parent = dir.as_ref().map_or(self.dir.as_fd(), AsFd::as_fd);
+            let part = c_name(part)?;
+            let next = open_at(parent, &part, libc::O_DIRECTORY).map_err(|error| {
+                // With `O_DIRECTORY` a link is refused as "no folder" (`ENOTDIR`): told apart
+                // here only for the message.
+                match stat_at(parent, &part) {
+                    Ok(stat) if stat.st_mode & libc::S_IFMT == libc::S_IFLNK => Refused::Link,
+                    _ => Refused::of(&error),
+                }
             })?;
-        let meta = file
-            .metadata()
-            .map_err(|error| Refused::Io(error.kind().to_string()))?;
+            dir = Some(next);
+        }
+        let parent = dir.as_ref().map_or(self.dir.as_fd(), AsFd::as_fd);
+        let last = c_name(last)?;
+        // Looked at before it is opened: a device or a pipe is never opened.
+        let seen = stat_at(parent, &last).map_err(|error| Refused::of(&error))?;
+        match seen.st_mode & libc::S_IFMT {
+            libc::S_IFREG => {}
+            libc::S_IFLNK => return Err(Refused::Link),
+            _ => return Err(Refused::NotRegular),
+        }
+        let fd = open_at(parent, &last, libc::O_NONBLOCK | libc::O_NOCTTY)
+            .map_err(|error| Refused::of(&error))?;
+        let mut file = fs::File::from(fd);
+        let io = |error: io::Error| Refused::Io(error.kind().to_string());
+        // What was opened decides: whatever was swapped in since the look is refused here.
+        let meta = file.metadata().map_err(io)?;
         if !meta.is_file() {
             return Err(Refused::NotRegular);
         }
         let size = meta.len();
-        let io = |error: std::io::Error| Refused::Io(error.kind().to_string());
         let (bytes, partial) = if size as usize <= EXCERPT {
             let mut bytes = Vec::new();
             (&mut file)
@@ -259,6 +307,70 @@ impl Folder {
             partial,
         })
     }
+}
+
+/// `name` in `dir`, opened read-only with `flags`, never through a link (`O_NOFOLLOW`).
+fn open_at(dir: BorrowedFd<'_>, name: &CStr, flags: libc::c_int) -> io::Result<OwnedFd> {
+    let flags = flags | libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `dir` is an open descriptor and `name` NUL-terminated for the call.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just opened and is owned by nothing else.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// What `name` in `dir` is, without following a link and without opening it.
+fn stat_at(dir: BorrowedFd<'_>, name: &CStr) -> io::Result<libc::stat> {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `dir` is open, `name` NUL-terminated, `stat` room for one `struct stat`.
+    let result = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fstatat` filled it.
+    Ok(unsafe { stat.assume_init() })
+}
+
+/// The names in the open folder `dir` (without `.` and `..`), sorted; empty when it cannot be
+/// read. The folder is opened again (`openat` of `.`), so the stream has a position of its own.
+fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
+    let Ok(own) = open_at(dir, c".", libc::O_DIRECTORY) else {
+        return Vec::new();
+    };
+    let fd = std::os::fd::IntoRawFd::into_raw_fd(own);
+    // SAFETY: `fd` is an open folder we own; on success the stream owns it from now on.
+    let stream = unsafe { libc::fdopendir(fd) };
+    if stream.is_null() {
+        // SAFETY: `fdopendir` failed, so `fd` is still ours to close.
+        unsafe { libc::close(fd) };
+        return Vec::new();
+    }
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: `stream` is a valid open stream; the entry stays valid until the next call.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `d_name` of a returned entry is NUL-terminated.
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if name != b"." && name != b".." {
+            names.push(OsString::from_vec(name.to_vec()));
+        }
+    }
+    // SAFETY: closes the stream (and its descriptor) once.
+    unsafe { libc::closedir(stream) };
+    names.sort();
+    names
 }
 
 /// Fills `buffer` as far as the file goes.
@@ -318,19 +430,78 @@ mod tests {
             assert_eq!(folder.read(bad), Err(Refused::BadPath), "{bad}");
         }
         assert_eq!(folder.read("missing.log"), Err(Refused::NotFound));
-        // A link out of the folder is refused, a link inside it is followed.
+        assert_eq!(folder.read("app.log/x"), Err(Refused::NotFound));
+        // No link is followed: not out of the folder, not inside it, not to a hidden file,
+        // not as a folder on the way.
         std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join("logs/out.txt")).unwrap();
-        assert_eq!(folder.read("out.txt"), Err(Refused::Outside));
+        assert_eq!(folder.read("out.txt"), Err(Refused::Link));
         std::os::unix::fs::symlink("app.log", dir.join("logs/in.txt")).unwrap();
-        assert!(folder.read("in.txt").is_ok());
-        // A link to a hidden file inside is refused like the file.
+        assert_eq!(folder.read("in.txt"), Err(Refused::Link));
         std::os::unix::fs::symlink(".env", dir.join("logs/env.txt")).unwrap();
-        assert_eq!(folder.read("env.txt"), Err(Refused::BadPath));
-        // A sibling folder that starts with the same name is outside.
-        fs::create_dir_all(dir.join("logs-old")).unwrap();
-        fs::write(dir.join("logs-old/x.log"), "x").unwrap();
-        std::os::unix::fs::symlink(dir.join("logs-old/x.log"), dir.join("logs/x.log")).unwrap();
-        assert_eq!(folder.read("x.log"), Err(Refused::Outside));
+        assert_eq!(folder.read("env.txt"), Err(Refused::Link));
+        std::os::unix::fs::symlink(&dir, dir.join("logs/up")).unwrap();
+        assert_eq!(folder.read("up/secret.txt"), Err(Refused::Link));
+        std::os::unix::fs::symlink("sub", dir.join("logs/sub2")).unwrap();
+        assert_eq!(folder.read("sub2/old.log"), Err(Refused::Link));
+    }
+
+    #[test]
+    fn a_link_swapped_in_while_reading_never_leads_out() {
+        let (dir, folder) = folder();
+        let root = dir.join("logs");
+        fs::create_dir_all(dir.join("away")).unwrap();
+        fs::write(dir.join("away/x.log"), "outside\n").unwrap();
+        fs::write(root.join("sub/x.log"), "inside\n").unwrap();
+        fs::write(root.join("x.log"), "inside\n").unwrap();
+        // Prepared once, then swapped in and out by renaming (atomic) as fast as possible:
+        // the file itself and a folder on the way change between real and a link out.
+        std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join("file-link")).unwrap();
+        std::os::unix::fs::symlink(dir.join("away"), dir.join("dir-link")).unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let swapper = {
+            let (stop, dir, root) = (Arc::clone(&stop), dir.to_path_buf(), root.clone());
+            std::thread::spawn(move || {
+                let swap = |a: &Path, b: &Path, spare: &Path| {
+                    fs::rename(a, spare).unwrap();
+                    fs::rename(b, a).unwrap();
+                    fs::rename(spare, b).unwrap();
+                };
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    swap(
+                        &root.join("x.log"),
+                        &dir.join("file-link"),
+                        &dir.join("spare1"),
+                    );
+                    swap(
+                        &root.join("sub"),
+                        &dir.join("dir-link"),
+                        &dir.join("spare2"),
+                    );
+                }
+            })
+        };
+        let mut read = 0;
+        for _ in 0..2000 {
+            for path in ["x.log", "sub/x.log"] {
+                match folder.read(path) {
+                    Ok(excerpt) => {
+                        assert_eq!(excerpt.text, "inside\n", "{path}");
+                        read += 1;
+                    }
+                    Err(Refused::Link | Refused::NotFound) => {}
+                    Err(other) => panic!("{path}: {other:?}"),
+                }
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        swapper.join().unwrap();
+        assert!(read > 0, "the real files were read at times");
+        // The listing never follows the swapped-in links either.
+        assert!(folder
+            .list()
+            .files
+            .iter()
+            .all(|entry| !entry.path.contains("secret")));
     }
 
     #[test]
@@ -343,6 +514,11 @@ mod tests {
         // SAFETY: a valid NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         assert_eq!(folder.read("pipe"), Err(Refused::NotRegular));
+        let _socket = std::os::unix::net::UnixListener::bind(root.join("sock")).unwrap();
+        assert_eq!(folder.read("sock"), Err(Refused::NotRegular));
+        // A device is looked at, never opened.
+        let dev = Folder::open("/dev").unwrap();
+        assert_eq!(dev.read("null"), Err(Refused::NotRegular));
         fs::write(root.join("data.bin"), b"ab\0cd").unwrap();
         assert_eq!(folder.read("data.bin"), Err(Refused::Binary));
         let big = format!("START{}END", "x".repeat(100_000));

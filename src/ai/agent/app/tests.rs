@@ -21,6 +21,10 @@ const PROPOSING: &str = "Look at these:\n\n```sh\ndf -h\n```\n\n```sh\nrm -rf /t
 
 fn app_with(server: &Server, state: &std::path::Path) -> App {
     let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+    app_with_shell(server, state, shell)
+}
+
+fn app_with_shell(server: &Server, state: &std::path::Path, shell: crate::session::Shell) -> App {
     let mut app = App::with_shell(Some(shell)).0;
     app.w.window = Some(iced::window::Id::unique());
     let url = server.url();
@@ -61,9 +65,23 @@ fn key(app: &mut App, named: Named, modifiers: Modifiers) {
     let _ = app.update(key_press(Key::Named(named), modifiers, None));
 }
 
-/// Runs the work the agent started once (one round of requests), as its threads would.
+/// Runs the work the agent started once (one round of requests), as its threads would: the
+/// folder work first (the listing), then the requests, then the folder work their answers
+/// asked for (whose request waits for the next round).
 fn run_once(app: &mut App) {
+    run_io(app);
     let jobs = std::mem::take(&mut app.ai.jobs);
+    run_jobs(app, jobs);
+    run_io(app);
+}
+
+/// Runs the folder work the agent started (listing, reading), as its thread would.
+fn run_io(app: &mut App) {
+    let jobs = std::mem::take(&mut app.ai.agent_io);
+    run_jobs(app, jobs);
+}
+
+fn run_jobs(app: &mut App, jobs: Vec<crate::ai::chat_app::Job>) {
     for job in jobs {
         let mut messages = Vec::new();
         job(&mut |message| messages.push(message));
@@ -316,6 +334,10 @@ fn files_of_the_folder_count_as_the_highest_level() {
     ui(&mut app, Msg::Folder(root.to_string_lossy().into_owned()));
     ui(&mut app, Msg::Input("analyse the logs".into()));
     ui(&mut app, Msg::Submit);
+    // The folder is listed on a thread first.
+    assert_eq!(run(&app).phase, Phase::Waiting);
+    assert!(app.ai.jobs.is_empty() && app.ai.agent_io.len() == 1);
+    run_io(&mut app);
     assert!(app.ai.jobs.is_empty(), "nothing is sent");
     let notes: Vec<String> = run(&app)
         .steps
@@ -411,6 +433,7 @@ fn the_policy_and_the_settings_can_keep_the_agent_from_starting() {
     // A folder that does not exist: nothing starts either.
     ui(&mut app, Msg::Folder("/no/such/folder".into()));
     ui(&mut app, Msg::Submit);
+    run_io(&mut app);
     assert!(app.w.agent.run.is_none());
     assert_eq!(
         app.w.agent.notice.as_deref(),
@@ -443,4 +466,227 @@ fn the_pane_of_a_run_is_ai_active_until_it_stops() {
     // Back to the chat.
     ui(&mut app, Msg::Chat);
     assert!(app.w.sidebar.shows(Panel::Ai));
+}
+
+#[test]
+fn the_folder_is_listed_and_read_on_a_thread_and_stop_drops_the_result() {
+    let server = Server::start();
+    server.set_reply("```read\napp.log\n```\n");
+    let dir = TempDir::new();
+    let root = dir.join("logs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("app.log"), "ERROR disk full\n").unwrap();
+    let mut app = app_with(&server, &dir.join("state"));
+    ui(&mut app, Msg::Open);
+    ui(&mut app, Msg::Folder(root.to_string_lossy().into_owned()));
+    ui(&mut app, Msg::Input("analyse".into()));
+    ui(&mut app, Msg::Submit);
+    // Nothing was listed in the update: the listing waits for its thread.
+    assert_eq!(run(&app).phase, Phase::Waiting);
+    assert!(run(&app).steps.is_empty() && run(&app).folder.is_none());
+    assert_eq!(app.ai.agent_io.len(), 1);
+    let _ = app.view();
+    // Stopped meanwhile: the listing that still comes is dropped, nothing is sent.
+    ui(&mut app, Msg::Stop);
+    run_io(&mut app);
+    assert_eq!(run(&app).phase, Phase::Stopped);
+    assert!(!run(&app)
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Listed { .. })));
+    assert!(app.ai.jobs.is_empty());
+    // Again: listed, sent; the files asked for are read on a thread too.
+    ui(&mut app, Msg::Input("analyse".into()));
+    ui(&mut app, Msg::Submit);
+    run_io(&mut app);
+    assert!(matches!(run(&app).steps[0], Step::Listed { files: 1, .. }));
+    assert!(app.w.agent.input.is_empty());
+    let jobs = std::mem::take(&mut app.ai.jobs);
+    run_jobs(&mut app, jobs);
+    assert_eq!(run(&app).phase, Phase::Waiting);
+    assert_eq!(app.ai.agent_io.len(), 1);
+    let requests = server.seen().len();
+    ui(&mut app, Msg::Stop);
+    run_io(&mut app);
+    assert!(!run(&app)
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Read { .. })));
+    assert!(app.ai.jobs.is_empty());
+    assert_eq!(server.seen().len(), requests);
+    let _ = app.view();
+}
+
+/// The process ids of the foreground group of the focused pane, once one of them runs
+/// `program` (within 5 s).
+fn wait_for_job(app: &App, program: &str) -> (u32, Vec<u32>) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if let Some((group, argvs)) = app.focused().session.foreground_group() {
+            if argvs
+                .iter()
+                .any(|argv| argv.first().is_some_and(|p| p.ends_with(program)))
+            {
+                let members = members_of(group);
+                if !members.is_empty() {
+                    return (group, members);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("{program} did not start: {}", screen(app));
+}
+
+/// The processes of group `group` (from `/proc`).
+fn members_of(group: u32) -> Vec<u32> {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| {
+                    let rest = stat[stat.rfind(')')? + 1..].to_owned();
+                    rest.split_whitespace().nth(2)?.parse::<u32>().ok()
+                })
+                == Some(group)
+        })
+        .collect()
+}
+
+/// Whether all of `pids` are gone within 5 s (ended and collected: no zombie is left).
+fn all_gone(pids: &[u32]) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if pids
+            .iter()
+            .all(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists())
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+fn last_note(app: &App) -> String {
+    match run(app).steps.last() {
+        Some(Step::Note(note)) => note.clone(),
+        other => panic!("no note: {other:?}"),
+    }
+}
+
+/// A shell pane (job control on: every command line gets a process group of its own).
+fn shell_app(server: &Server, dir: &TempDir) -> App {
+    let shell = crate::session::Shell::new("/bin/sh".to_owned(), Vec::new());
+    let mut app = app_with_shell(server, &dir.join("state"), shell);
+    ui(&mut app, Msg::Open);
+    ui(&mut app, Msg::Folder(String::new()));
+    app
+}
+
+#[test]
+fn stop_ends_the_command_the_agent_ran() {
+    let server = Server::start();
+    server.set_reply("Follow it:\n\n```sh\ntail -f /dev/null\n```\n");
+    let dir = TempDir::new();
+    let mut app = shell_app(&server, &dir);
+    ui(&mut app, Msg::Input("watch".into()));
+    ui(&mut app, Msg::Submit);
+    run_once(&mut app);
+    let tail = proposal_steps(&app)[0];
+    ui(&mut app, Msg::Review(tail));
+    key(&mut app, Named::Enter, Modifiers::CTRL);
+    assert_eq!(state_of(&app, tail), ProposalState::Ran { output: None });
+    let (_, pids) = wait_for_job(&app, "tail");
+    ui(&mut app, Msg::Stop);
+    assert_eq!(last_note(&app), "Stopped: the running command was ended.");
+    assert_eq!(run(&app).phase, Phase::Stopped);
+    assert!(all_gone(&pids), "tail still runs");
+    // The pane goes on: its shell is in front again.
+    assert!(app.focused().session.foreground_group().is_none());
+    assert!(app.focused().status.is_running());
+    let _ = app.view();
+}
+
+#[test]
+fn stop_kills_a_command_that_ignores_sigterm_and_spares_anything_else() {
+    let server = Server::start();
+    server.set_reply("Done.");
+    let dir = TempDir::new();
+    let mut app = shell_app(&server, &dir);
+    let pane = app.focused().id;
+    // `sleep` started by this shell ignores SIGTERM (an ignored signal is inherited).
+    app.focused()
+        .session
+        .write(b"trap '' TERM; sleep 300\n".as_slice());
+    let (group, pids) = wait_for_job(&app, "sleep");
+    let ran = |app: &mut App, command: &str| {
+        ui(app, Msg::Input("check".into()));
+        ui(app, Msg::Submit);
+        run_once(app);
+        let run = app.w.agent.run.as_mut().unwrap();
+        run.steps.push(Step::Proposal(Proposal {
+            command: command.to_owned(),
+            verdict: Ok(()),
+            state: ProposalState::Ran { output: None },
+        }));
+    };
+    // The agent's command is not what runs in front: nothing is stopped.
+    ran(&mut app, "df -h");
+    ui(&mut app, Msg::Stop);
+    assert!(
+        last_note(&app).contains("was not stopped"),
+        "{}",
+        last_note(&app)
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(pids
+        .iter()
+        .all(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists()));
+    // It is: SIGTERM first (ignored here), SIGKILL after the grace.
+    ui(&mut app, Msg::NewRun);
+    ran(&mut app, "sleep 300");
+    ui(&mut app, Msg::Stop);
+    assert_eq!(last_note(&app), "Stopped: the running command was ended.");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(pids
+        .iter()
+        .any(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists()));
+    ui(&mut app, Msg::Grace { pane, group });
+    assert!(all_gone(&pids), "sleep still runs");
+    // A late grace for a group that has ended hits nothing.
+    ui(&mut app, Msg::Grace { pane, group });
+    assert!(app.focused().status.is_running());
+}
+
+#[test]
+fn stop_types_ctrl_c_into_a_pane_on_an_ssh_host() {
+    let server = Server::start();
+    server.set_reply("Done.");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    ui(&mut app, Msg::Open);
+    ui(&mut app, Msg::Folder(String::new()));
+    ui(&mut app, Msg::Input("check".into()));
+    ui(&mut app, Msg::Submit);
+    run_once(&mut app);
+    let run = app.w.agent.run.as_mut().unwrap();
+    // As if the pane were an ssh connection (whose local foreground must not be ended).
+    run.remote = true;
+    run.steps.push(Step::Proposal(Proposal {
+        command: "tail -f /var/log/syslog".into(),
+        verdict: Ok(()),
+        state: ProposalState::Ran { output: None },
+    }));
+    let _ = app.focused().session.take_sent();
+    ui(&mut app, Msg::Stop);
+    assert_eq!(
+        last_note(&app),
+        "Stopped: Ctrl+C was sent to the running command."
+    );
+    assert_eq!(app.focused().session.take_sent(), b"\x03");
+    assert!(app.focused().status.is_running());
 }

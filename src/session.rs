@@ -1261,6 +1261,26 @@ impl Session {
         (group > 0).then_some(group == shell)
     }
 
+    /// The foreground process group of the PTY when it is not the session's own process (a
+    /// command the shell runs, such as `sleep` in the shell), with the command lines of its
+    /// members, leader first (as [`foreground_argvs`], for this group). `None` when the shell
+    /// itself is in front, the session has no process or has ended, or nothing can be read.
+    pub fn foreground_group(&self) -> Option<(u32, Vec<Vec<String>>)> {
+        let child = self.io.as_ref()?.child_pid;
+        if self.exit().is_some() {
+            return None;
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{child}/stat")).ok()?;
+        let pgid = foreground_pgid(&stat).filter(|&pgid| pgid > 1 && pgid != child)?;
+        let mut argvs: Vec<Vec<String>> = read_cmdline(pgid).into_iter().collect();
+        argvs.extend(
+            group_members(child, pgid)
+                .into_iter()
+                .filter_map(read_cmdline),
+        );
+        Some((pgid, argvs))
+    }
+
     /// The GUI has handled the last bell; the next one may be reported again.
     pub fn bell_handled(&self) {
         self.signals.bell_pending.store(false, Ordering::Release);
