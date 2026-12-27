@@ -96,8 +96,9 @@ actions, never a header or a notice; that is why the background path does those.
 rule) and `invert` (contains / does not contain); each rule is an object of a select (host,
 source or text) and a text. `FilterSet::form` writes the current filters into the fields'
 values, `FilterSet::from_form` reads a `form_submit` back. On "Apply" the plugin keeps the
-filters and answers with two actions: `open_panel` shows the list, `command` runs `refresh`,
-whose answer sets the header for the new filters.
+filters and answers with two actions: `open_panel` shows the list, `header` sets the header
+element for the new filters (a sidebar's answer may hold notices, the header element and
+timers like any other).
 
 **Export and import.** "Export…" answers with `Response::save_text`, "Import…" with
 `Response::open_file(&["json"], …)`. Both come from a click, so the user started them; the user

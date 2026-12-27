@@ -14,7 +14,7 @@
 //!   groups and scrolls. Its row actions open a pane to the host or put a command into the input
 //!   line; "Fetch now" fetches the list again for the sidebar.
 //! - The sidebar `filters` is the filter editor (a form). "Apply" keeps the filters in the store,
-//!   shows the list and runs `refresh`, so the header follows. "Export…" and "Import…" save and
+//!   shows the list and sets the header for the new filters. "Export…" and "Import…" save and
 //!   open the filters as a JSON file through Patina's dialog.
 //!
 //! What is kept in the store: the filters ([`FILTERS_KEY`]), the last list ([`CACHE`]) and the
@@ -213,15 +213,13 @@ fn filters_event(request: &Request) -> Response {
         if let Err(error) = store::set_json(FILTERS_KEY, &filters) {
             return Response::error(&error.to_string());
         }
-        // Show the result, and let the command fetch again so the header follows the filters
-        // (a sidebar's answer cannot set the header itself).
+        // Show the result; the header follows the filters at once.
+        let header = view::header(&load_cache(), &filters, &context(request));
         return Response::panel(view::filters(&filters, german)).with_actions(vec![
             Action::OpenPanel {
                 id: LIST.to_owned(),
             },
-            Action::Command {
-                id: REFRESH.to_owned(),
-            },
+            Action::Header(Some(header)),
         ]);
     }
     match request.panel_event() {

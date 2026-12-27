@@ -178,9 +178,10 @@ fn the_filter_editor_keeps_the_filters_and_the_list_follows() {
             "rules": [{"enabled": true, "invert": false, "value": {"field": "host", "pattern": "db-"}},
                       {"enabled": false, "invert": true, "value": {"field": "text", "pattern": "x"}}]}}}));
     assert_eq!(
-        submit["actions"],
-        json!([{"open_panel": {"id": "alarms"}}, {"command": {"id": "refresh"}}])
+        submit["actions"][0],
+        json!({"open_panel": {"id": "alarms"}})
     );
+    assert!(submit["actions"][1]["header"]["text"].is_string());
     assert_eq!(load_filters().name, "Databases");
     let list = answer(json!({"call": "panel", "panel": "alarms", "event": {"event": "open"}}));
     assert_eq!(list["panel"][2]["rows"].as_array().unwrap().len(), 2);
