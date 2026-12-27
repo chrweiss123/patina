@@ -47,6 +47,9 @@ trusted_sources = true
 # Without the line: any; an empty list: none.
 # trusted_repos = ["https://plugins.example.com/patina/"]
 # trusted_keys = ["RWQ...the key that signs your company's plugins..."]
+# The most one plugin's key-value store holds (plugin API 3), in MiB: 0 to 16 (the
+# default and the most). 0: plugins store nothing.
+# store_mib = 16
 
 [rules]
 # false: rules never run a command without asking, whatever the user chooses.

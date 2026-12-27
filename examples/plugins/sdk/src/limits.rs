@@ -80,3 +80,10 @@ pub const MIN_TIMER_SECS: u32 = 1;
 pub const MAX_TIMER_SECS: u32 = 31_536_000;
 /// The most timers one plugin may have at a time.
 pub const MAX_TIMERS: usize = 32;
+/// The most a plugin's key-value store holds (API 3): keys, values and
+/// [`STORE_ENTRY_COST`] per entry, in bytes. A system policy may allow less.
+pub const MAX_STORE: usize = 16 << 20;
+/// The longest key of the store, in bytes.
+pub const MAX_STORE_KEY: usize = 1024;
+/// What every entry of the store counts on top of its key and value, in bytes.
+pub const STORE_ENTRY_COST: usize = 32;

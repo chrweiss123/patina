@@ -24,6 +24,7 @@
 - [Files](files.md)
 - [Notices, header element and desktop notifications](display.md)
 - [Forms](forms.md)
+- [Storage](storage.md)
 - [Limits](limits.md)
 - [The module (other languages)](module.md)
 

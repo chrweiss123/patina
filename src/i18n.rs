@@ -80,6 +80,7 @@ mod de_sessions;
 mod de_settings;
 mod de_sharing;
 mod de_snippets;
+mod de_store;
 mod de_table;
 mod de_tabs;
 mod de_terminal;
@@ -95,8 +96,9 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 84] = [
+const TABLES: [&[(&str, &str)]; 85] = [
     de_forms::ENTRIES,
+    de_store::ENTRIES,
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -611,6 +613,7 @@ pub(crate) mod tests {
             include_str!("plugin/mod.rs"),
             include_str!("plugin_display.rs"),
             include_str!("plugin_display_app.rs"),
+            include_str!("plugin_rt.rs"),
             include_str!("hostcopy.rs"),
             include_str!("broadcast_menu.rs"),
             include_str!("compare_card.rs"),

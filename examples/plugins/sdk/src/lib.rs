@@ -29,6 +29,9 @@
 //! `pane.git` (Patina 2.0) requests carry the Git repository of the focused pane
 //! ([`Request::git`]).
 //!
+//! API 3 adds a key-value store of the plugin's own that stays across calls and restarts
+//! ([`store`]).
+//!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
 
@@ -44,6 +47,7 @@ mod hidden;
 pub mod limits;
 mod rules;
 pub use file::{decode_base64, encode_base64, FileRequest, FileResult, OpenFile, SaveFile};
+pub mod store;
 use hidden::hidden;
 pub use limits::*;
 pub use rules::RuleSuggestion;

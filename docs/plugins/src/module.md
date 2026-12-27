@@ -7,7 +7,8 @@ plugin. The Rust SDK does all of this for you; this page is for everyone else.
 
 The module
 
-- may **import nothing**: no WASI, no host functions,
+- may **import nothing**: no WASI, no host functions (API 3: only the functions of its own
+  [store](storage.md)),
 - exports exactly these three (more exports are fine):
 
 | Export | Type | What it does |

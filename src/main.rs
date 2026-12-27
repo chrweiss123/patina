@@ -2271,6 +2271,8 @@ impl App {
         self.tmux_kill_all();
         // The panes are not dropped at the end: their temporary files are deleted now.
         self.view_env.pending.delete_all();
+        // What plugins stored and is not yet written.
+        plugin::store::flush_all();
         iced::exit()
     }
 

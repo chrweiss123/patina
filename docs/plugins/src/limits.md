@@ -89,6 +89,12 @@ API 3 raises the response body to 16 MiB (up to 64 MiB), adds gzip and longer ti
 | timers per plugin | 32 |
 | interval | 1 second (or `timer_min_interval`) to a year |
 | timer calls | one at a time per plugin |
+## Storage (API 3)
+
+| What | Limit |
+|---|---|
+| the whole store | 16 MiB: keys + values + 32 bytes per entry (a system policy may lower it) |
+| a key | 1 to 1024 bytes |
 
 ## Repositories (Patina 0.12)
 

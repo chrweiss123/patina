@@ -87,7 +87,9 @@ Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 call, a memory limit (128 MiB), a CPU budget per call and a time limit (a call
 is stopped after 2 seconds). A plugin that keeps failing is stopped. Patina uses Wasmtime directly rather than a
 plugin framework such as Extism: plugins exchange plain JSON through two
-exported functions, so no host functions are needed at all. Every plugin action is logged (time, plugin,
+exported functions; the only host functions are those of a plugin's own
+key-value store (API 3, see
+[Storage](https://chrweiss123.github.io/patina/docs/plugins/storage.html)). Every plugin action is logged (time, plugin,
 right, pane; never the text) in `plugins.log` in the state folder.
 
 * `patina --no-plugins` (or `PATINA_NO_PLUGINS=1`) starts a separate Patina
