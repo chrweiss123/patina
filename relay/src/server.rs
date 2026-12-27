@@ -341,10 +341,18 @@ impl Relay {
             }
             (RelayFrame::Redeem { code, .. }, Some(verifier)) => codes::invite_hash(code)
                 .and_then(|hash| {
-                    self.store.redeem(&hash, &verifier).unwrap_or_else(|e| {
-                        self.log(&format!("store: {e}"));
-                        None
-                    })
+                    let taken: Vec<String> = self
+                        .config
+                        .access_keys
+                        .iter()
+                        .map(|k| k.id.clone())
+                        .collect();
+                    self.store
+                        .redeem(&hash, &verifier, &taken)
+                        .unwrap_or_else(|e| {
+                            self.log(&format!("store: {e}"));
+                            None
+                        })
                 })
                 .map(|id| {
                     self.log(&format!("invitation redeemed key={id}"));

@@ -150,6 +150,11 @@ fn invite(config: &Config, mut rest: &[String]) -> Result<(), String> {
     if !rest.is_empty() {
         return Err(format!("unknown option {}", rest[0]));
     }
+    if config.access_keys.iter().any(|k| k.id == name) {
+        return Err(format!(
+            "{name} names an access key in the config file: choose another --name"
+        ));
+    }
     let identity = load_identity(&config.state_dir)?;
     let code = Store::open(&config.state_dir)?.invite(&name, valid, uses)?;
     let mode = match config.listen.mode {

@@ -191,9 +191,15 @@ impl Store {
         Ok(code)
     }
 
-    /// Redeems a typed invitation code for the access key with `verifier`: its new id, or
-    /// `None` when the code is unknown, used up or expired.
-    pub fn redeem(&self, hash: &Hash, verifier: &[u8; 32]) -> Result<Option<String>, String> {
+    /// Redeems a typed invitation code for the access key with `verifier`: its new id (never
+    /// one of `taken`, the ids in the config file), or `None` when the code is unknown, used up
+    /// or expired.
+    pub fn redeem(
+        &self,
+        hash: &Hash,
+        verifier: &[u8; 32],
+        taken: &[String],
+    ) -> Result<Option<String>, String> {
         self.update(|data| {
             let parsed: Vec<(Hash, usize)> = data
                 .invites
@@ -207,7 +213,7 @@ impl Store {
             let base = invite.name.clone();
             let mut id = base.clone();
             let mut n = 2;
-            while data.keys.iter().any(|k| k.id == id) {
+            while data.keys.iter().any(|k| k.id == id) || taken.contains(&id) {
                 id = format!("{base}-{n}");
                 n += 1;
             }
@@ -267,9 +273,9 @@ mod tests {
         let text = fs::read_to_string(store.path()).unwrap();
         assert!(!text.contains(code.as_str()));
         let hash = codes::invite_hash(&code).unwrap();
-        let id = store.redeem(&hash, &[7; 32]).unwrap().unwrap();
+        let id = store.redeem(&hash, &[7; 32], &[]).unwrap().unwrap();
         assert_eq!(id, "laptop");
-        assert!(store.redeem(&hash, &[8; 32]).unwrap().is_none());
+        assert!(store.redeem(&hash, &[8; 32], &[]).unwrap().is_none());
         assert_eq!(store.read().unwrap().keys[0].verifier, codes::hex(&[7; 32]));
         assert!(store.read().unwrap().invites.is_empty());
         let mode = fs::metadata(store.path()).unwrap().permissions().mode();
@@ -288,7 +294,7 @@ mod tests {
         let inode = || fs::metadata(store.path()).unwrap().ino();
         let before = inode();
         let unknown = codes::invite_hash(&codes::new_invite_code().0).unwrap();
-        assert!(store.redeem(&unknown, &[1; 32]).unwrap().is_none());
+        assert!(store.redeem(&unknown, &[1; 32], &[]).unwrap().is_none());
         assert_eq!(inode(), before, "store.json was rewritten");
         fs::remove_dir_all(dir).unwrap();
     }
@@ -302,7 +308,7 @@ mod tests {
             .update(|d| d.invites.iter_mut().for_each(|i| i.expires = 1))
             .unwrap();
         assert!(store
-            .redeem(&codes::invite_hash(&code).unwrap(), &[1; 32])
+            .redeem(&codes::invite_hash(&code).unwrap(), &[1; 32], &[])
             .unwrap()
             .is_none());
         fs::remove_dir_all(dir).unwrap();
@@ -313,9 +319,16 @@ mod tests {
         let dir = temp();
         let store = Store::open(&dir).unwrap();
         let hash = codes::invite_hash(&store.invite("pc", 3600, 2).unwrap()).unwrap();
-        let first = store.redeem(&hash, &[1; 32]).unwrap().unwrap();
-        let second = store.redeem(&hash, &[2; 32]).unwrap().unwrap();
+        let first = store.redeem(&hash, &[1; 32], &[]).unwrap().unwrap();
+        let second = store.redeem(&hash, &[2; 32], &[]).unwrap().unwrap();
         assert_eq!((first.as_str(), second.as_str()), ("pc", "pc-2"));
+        // Nor does a redeemed key take the id of a key in the config file.
+        let hash = codes::invite_hash(&store.invite("tab", 3600, 1).unwrap()).unwrap();
+        let config = ["tab".to_string(), "tab-2".to_string()];
+        assert_eq!(
+            store.redeem(&hash, &[3; 32], &config).unwrap().unwrap(),
+            "tab-3"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }
