@@ -18,6 +18,7 @@
 - [Secrets](secrets.md)
 - [Rules](rules.md)
 - [Settings fields](settings.md)
+- [Sidebars](panels.md)
 - [Forms](forms.md)
 - [Limits](limits.md)
 - [The module (other languages)](module.md)

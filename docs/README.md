@@ -85,6 +85,7 @@ for writing plugins.
 ## Plugins
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
+- [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)
 
 ## For administrators
 

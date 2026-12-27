@@ -76,6 +76,7 @@
 # Plugins
 
 - [Plugins](plugins.md)
+- [Plugin sidebars](plugin-sidebars.md)
 
 # For administrators
 
