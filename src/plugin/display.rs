@@ -13,6 +13,10 @@ use std::ops::RangeInclusive;
 
 use serde::Deserialize;
 
+/// A notice, header text, tooltip and notification body are kept up to this many times their
+/// limit when they are read, and cut to the limit only where they are shown, after the masking
+/// of presentation mode: a name cut in two ("bas…") would no longer be found.
+pub const RAW_FACTOR: usize = 4;
 /// Longest notice, in characters.
 pub const MAX_NOTICE_CHARS: usize = 200;
 /// How long a notice stays, in seconds (default [`DEFAULT_NOTICE_SECS`]).
@@ -185,7 +189,7 @@ fn click(raw: RawClick) -> Result<Click, &'static str> {
 }
 
 pub(super) fn notice(raw: RawNotice) -> Result<Notice, &'static str> {
-    let text = super::shown(&raw.text, MAX_NOTICE_CHARS);
+    let text = super::shown(&raw.text, MAX_NOTICE_CHARS * RAW_FACTOR);
     if text.is_empty() {
         return Err("an empty notice");
     }
@@ -221,7 +225,7 @@ pub(super) fn header(raw: Option<RawHeader>) -> Result<Option<Header>, &'static 
     let Some(raw) = raw else {
         return Ok(None);
     };
-    let text = super::shown(&raw.text, MAX_HEADER_CHARS);
+    let text = super::shown(&raw.text, MAX_HEADER_CHARS * RAW_FACTOR);
     // An unknown icon is left out (a newer plugin on an older Patina still shows its text).
     let icon = raw
         .icon
@@ -245,7 +249,7 @@ pub(super) fn header(raw: Option<RawHeader>) -> Result<Option<Header>, &'static 
         tone,
         tip: raw
             .tip
-            .map(|tip| super::shown(&tip, MAX_TIP_CHARS))
+            .map(|tip| super::shown(&tip, MAX_TIP_CHARS * RAW_FACTOR))
             .filter(|tip| !tip.is_empty()),
         click: raw.click.map(click).transpose()?,
         secs: raw
@@ -262,7 +266,7 @@ pub(super) fn desktop(raw: RawNotify) -> Result<Desktop, &'static str> {
     }
     Ok(Desktop {
         title,
-        body: crate::notify::clean(&raw.body, MAX_NOTIFY_BODY),
+        body: crate::notify::clean(&raw.body, MAX_NOTIFY_BODY * RAW_FACTOR),
     })
 }
 
@@ -298,7 +302,8 @@ mod tests {
             Some(("Open".into(), Click::Panel("alarms".into())))
         );
         let long = notice(raw(&format!(r#"{{"text":"{}"}}"#, "a".repeat(999)))).unwrap();
-        assert_eq!(long.text.chars().count(), MAX_NOTICE_CHARS);
+        // Cut to the limit only when shown (after the masking of presentation mode).
+        assert_eq!(long.text.chars().count(), MAX_NOTICE_CHARS * RAW_FACTOR);
         for bad in [
             r#"{"text":"  "}"#,
             r#"{"text":"x","level":"panic"}"#,

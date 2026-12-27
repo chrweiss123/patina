@@ -678,7 +678,7 @@ impl Picker {
             );
         }
         let extra = self.extra_of(index, host);
-        if let Some(subtitle) = extra.and_then(|extra| extra.subtitle.as_deref()) {
+        if let Some(subtitle) = extra.and_then(hosts::extra::Extra::subtitle_shown) {
             line = line.push(
                 text(format!("· {subtitle}"))
                     .size(dim::font_small())
@@ -1021,6 +1021,42 @@ mod tests {
             shown.iter().all(|text| !text.contains("basti")),
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn presentation_mode_masks_a_subtitle_before_it_is_cut() {
+        use hosts::extra::{Extra, Severity, MAX_SUBTITLE_CHARS};
+        let _ = crate::view::measure_cell(14.0);
+        let alarm = host(
+            "alarm1",
+            None,
+            SourceId::Other {
+                id: "plugin:alarms".into(),
+                label: "Alarms".into(),
+            },
+        );
+        let mut extras = hosts::extra::Extras::new();
+        let subtitle = format!("{} bastion", "x".repeat(MAX_SUBTITLE_CHARS - 5));
+        extras.insert(
+            alarm.clone(),
+            Extra::new(Some(&subtitle), Severity::None, None).unwrap(),
+        );
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            vec!["bastion".into()],
+            vec![],
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        crate::present_view::start_recording();
+        let _ = picker.row_view(0, &alarm);
+        let shown = crate::present_view::take_shown();
+        crate::present_view::set(None);
+        assert!(shown.iter().any(|text| text.contains("xxx")), "{shown:?}");
+        assert!(shown.iter().all(|text| !text.contains("bas")), "{shown:?}");
     }
 
     #[test]
