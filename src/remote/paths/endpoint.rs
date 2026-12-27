@@ -1,58 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The responder side of the end-to-end protocol on Patina's paths: it reads the frames that
 //! arrive by any path (relays, direct), runs the handshake as responder, keeps the sessions
-//! and hands their data to a [`Service`]. Who may connect is never decided here: the
-//! [`Gatekeeper`] (the device store of the devices part) answers for every handshake, and an
-//! unknown or blocked device, a frame that does not decrypt, a replay or a malformed frame gets
-//! **no answer at all**. A path that keeps sending such frames is braked.
+//! and hands their data to a [`Service`]. Who may connect is never decided here: the devices
+//! part's [`Registry`] (its [`AccessGate`]) answers for every handshake, in this order:
 //!
-//! The endpoint is a plain state machine ([`Endpoint::handle`] returns [`Action`]s); the
-//! thread that runs it with the real paths is [`run`]. Sessions follow their peer from path to
-//! path (the last path a frame authenticated on is the way back), so a relay failover on either
-//! side does not end them.
+//! 1. `may_try(source)` before anything from a source is decrypted (the brake),
+//! 2. `lookup` inside `Responder::accept`: an unknown, blocked or expired device fails the
+//!    handshake, and then, as for a frame that does not decrypt, a replay or a malformed frame,
+//!    `failed(source)` is called and **nothing is answered**,
+//! 3. after the key confirmation the initiator's first message must be its `AccessRequest`;
+//!    `admit` grants, asks the user of this device (a [`Ticket`], polled here), or refuses;
+//!    the answer goes back as `AccessDecision`,
+//! 4. every frame that acts asks `Registry::rights` anew, and the registry's
+//!    [`ConnectionControl`] calls (blocking, narrower rights, expiry, the emergency stop) reach
+//!    the session at once through [`Controls`].
+//!
+//! The source of a frame (for the brake) is the peer's relay address, or its IP address on the
+//! direct path. The endpoint is a plain state machine ([`Endpoint::handle`] returns
+//! [`Action`]s); the thread that runs it with the real paths is [`run`]. Sessions follow their
+//! peer from path to path (the last path a frame authenticated on is the way back), so a relay
+//! failover on either side does not end them.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use patina_link::frame::FrameHeader;
 use patina_link::{
-    DeviceIdentity, Fingerprint, FrameKind, Incoming, KnownPeer, PublicIdentity, Responder, Rights,
-    Session, SessionInfo,
+    Control, DeviceIdentity, FrameKind, Incoming, PublicIdentity, Responder, Rights, Session,
+    SessionInfo,
 };
 use zeroize::Zeroizing;
 
 use super::direct::Direct;
 use super::pool::Pool;
 use super::{Inbound, Via};
+use crate::remote::devices::access::{
+    AccessGate, Admission, Admitted, ConnectionControl, ConnectionId, Ending, Registry, Ticket,
+};
 
 /// A handshake that did not finish within this long is forgotten.
 const PENDING_FOR: Duration = Duration::from_secs(15);
-/// Most handshakes waiting for their third message.
+/// An authenticated peer must send its `AccessRequest` within this long.
+const REQUEST_FOR: Duration = Duration::from_secs(15);
+/// Most handshakes and sessions waiting at once.
 const MAX_PENDING: usize = 64;
 /// Most sessions at once.
 const MAX_SESSIONS: usize = 64;
-/// Failures from one path within [`BRAKE_WINDOW`] before its frames are dropped unread.
-const BRAKE_AFTER: usize = 8;
-const BRAKE_WINDOW: Duration = Duration::from_secs(60);
-
-/// The device store, as the endpoint needs it (the devices part implements it).
-pub trait Gatekeeper: Send + Sync {
-    /// A paired, unblocked device by fingerprint; `None` for unknown or blocked devices (then
-    /// nothing is answered).
-    fn lookup(&self, device: &Fingerprint) -> Option<KnownPeer>;
-    /// A handshake of `peer` was accepted: keep its timestamp (replay protection) and its
-    /// identity when it rotated a key.
-    fn accepted(&self, peer: &PublicIdentity, timestamp: u64);
-    /// After the key confirmation: what the peer may do now. `attended`: somebody is at the
-    /// window and can confirm a trusted device; the session service with the window closed
-    /// passes `false`, so only own devices get in then. `None`: refused, the session ends.
-    fn admit(&self, peer: &Fingerprint, attended: bool) -> Option<Rights>;
-    /// The rights `peer` has now (checked again every second and on every frame, so blocking,
-    /// a narrower grant or its end take effect at once). `None`: blocked or ended.
-    fn rights(&self, peer: &Fingerprint) -> Option<Rights>;
-}
 
 /// What runs inside the sessions (the persistent shells, live sharing).
 pub trait Service: Send {
@@ -70,10 +65,7 @@ pub trait Service: Send {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     /// Send this frame back on this path.
-    Send {
-        via: Via,
-        frame: Vec<u8>,
-    },
+    Send { via: Via, frame: Vec<u8> },
     /// The peer on this path authenticated (the direct path stops its unconfirmed timer).
     Confirm(Via),
     Opened {
@@ -86,9 +78,34 @@ pub enum Action {
         data: Zeroizing<Vec<u8>>,
         rights: Rights,
     },
-    Closed {
-        session: u32,
-    },
+    Closed { session: u32 },
+}
+
+/// What the registry asked for, delivered to the endpoint's thread.
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    End(ConnectionId),
+    Rights(ConnectionId, Rights, Option<u64>),
+}
+
+/// The endpoint's [`ConnectionControl`]: queues what the registry says (it must not block)
+/// for the endpoint's thread.
+pub struct Controls {
+    tx: Mutex<mpsc::Sender<Command>>,
+}
+
+impl ConnectionControl for Controls {
+    fn end(&self, id: ConnectionId, _why: Ending) {
+        let _ = self.tx.lock().unwrap().send(Command::End(id));
+    }
+
+    fn rights_changed(&self, id: ConnectionId, rights: Rights, expires_at: Option<u64>) {
+        let _ = self
+            .tx
+            .lock()
+            .unwrap()
+            .send(Command::Rights(id, rights, expires_at));
+    }
 }
 
 struct Pending {
@@ -97,59 +114,81 @@ struct Pending {
     since: Instant,
 }
 
+/// Where an authenticated session stands.
+enum Stage {
+    /// Waiting for the peer's `AccessRequest`.
+    Request { peer: PublicIdentity, timestamp: u64 },
+    /// Waiting for the user of this device.
+    Asking(Ticket),
+    /// Let in.
+    Open(ConnectionId),
+}
+
 struct Peer {
     session: Session,
     via: Via,
-    device: Fingerprint,
-    rights: Rights,
+    since: Instant,
+    stage: Stage,
 }
 
-/// The key a path is braked by: a relay peer address, or a direct connection.
-fn brake_key(via: &Via) -> Via {
-    via.clone()
+/// The source bytes of a path for the brake.
+fn source(via: &Via) -> Vec<u8> {
+    match via {
+        Via::Relay { peer, .. } => peer.to_vec(),
+        Via::Direct { ip, .. } => match ip {
+            std::net::IpAddr::V4(a) => a.octets().to_vec(),
+            std::net::IpAddr::V6(a) => a.octets().to_vec(),
+        },
+    }
+}
+
+/// The route of a path for the evidence log.
+fn route(via: &Via) -> String {
+    match via {
+        Via::Relay { relay, .. } => relay.clone(),
+        Via::Direct { .. } => "direct".into(),
+    }
 }
 
 /// The responder state of this device.
 pub struct Endpoint {
-    identity: DeviceIdentity,
-    gate: Arc<dyn Gatekeeper>,
-    attended: bool,
+    identity: Arc<DeviceIdentity>,
+    registry: Registry,
     pending: HashMap<u32, Pending>,
     sessions: HashMap<u32, Peer>,
-    failures: HashMap<Via, Vec<Instant>>,
+    commands: mpsc::Receiver<Command>,
+    /// Someone can answer the registry's questions (the window). The session service cannot:
+    /// a device that would have to be confirmed is refused at once, and the endpoint runs the
+    /// registry's timer itself.
+    attended: bool,
 }
 
 impl Endpoint {
-    pub fn new(identity: DeviceIdentity, gate: Arc<dyn Gatekeeper>, attended: bool) -> Self {
-        Self {
+    /// The endpoint for `registry` (registers its [`Controls`] there); `None` while the
+    /// registry has no device identity (not set up, or the keyring is locked).
+    pub fn new(registry: Registry, attended: bool) -> Option<Self> {
+        let identity = registry.identity()?;
+        let (tx, commands) = mpsc::channel();
+        registry.add_control(Arc::new(Controls { tx: Mutex::new(tx) }));
+        Some(Self {
             identity,
-            gate,
-            attended,
+            registry,
             pending: HashMap::new(),
             sessions: HashMap::new(),
-            failures: HashMap::new(),
-        }
+            commands,
+            attended,
+        })
     }
 
-    fn braked(&mut self, via: &Via) -> bool {
-        let list = self.failures.entry(brake_key(via)).or_default();
-        list.retain(|t| t.elapsed() < BRAKE_WINDOW);
-        list.len() >= BRAKE_AFTER
-    }
-
-    fn fail(&mut self, via: &Via) {
-        self.failures
-            .entry(brake_key(via))
-            .or_default()
-            .push(Instant::now());
-    }
-
-    /// The open sessions: index, peer, rights, path.
-    pub fn sessions(&self) -> Vec<(u32, Fingerprint, Rights, Via)> {
+    /// The open sessions: index, connection, path.
+    pub fn sessions(&self) -> Vec<(u32, ConnectionId, Via)> {
         let mut list: Vec<_> = self
             .sessions
             .iter()
-            .map(|(i, p)| (*i, p.device, p.rights, p.via.clone()))
+            .filter_map(|(i, p)| match p.stage {
+                Stage::Open(id) => Some((*i, id, p.via.clone())),
+                _ => None,
+            })
             .collect();
         list.sort_by_key(|(i, ..)| *i);
         list
@@ -158,31 +197,25 @@ impl Endpoint {
     /// Reads one frame that arrived on `inbound.via`.
     pub fn handle(&mut self, inbound: Inbound, now: Instant) -> Vec<Action> {
         let Inbound { via, payload } = inbound;
-        if self.braked(&via) {
+        let source = source(&via);
+        if !self.registry.may_try(&source) {
             return Vec::new();
         }
-        let header = match FrameHeader::peek(&payload) {
-            Ok(h) => h,
-            Err(_) => {
-                self.fail(&via);
-                return Vec::new();
-            }
+        let actions = match FrameHeader::peek(&payload) {
+            Ok(h) => match h.kind {
+                FrameKind::HandshakeInit if h.receiver == 0 => self.init(&via, &payload),
+                FrameKind::HandshakeFinish => self.finish(&via, h.receiver, &payload, now),
+                FrameKind::Transport => self.transport(&via, h.receiver, &payload, now),
+                // Pairing runs on its own rendezvous addresses (`rendezvous.rs`); responses
+                // are never for a responder.
+                _ => None,
+            },
+            Err(_) => None,
         };
-        let actions = match header.kind {
-            FrameKind::HandshakeInit if header.receiver == 0 => self.init(&via, &payload),
-            FrameKind::HandshakeFinish => self.finish(&via, header.receiver, &payload, now),
-            FrameKind::Transport => self.transport(&via, header.receiver, &payload, now),
-            // Pairing runs on its own rendezvous addresses (the devices part); responses are
-            // never for a responder.
-            _ => None,
-        };
-        match actions {
-            Some(actions) => actions,
-            None => {
-                self.fail(&via);
-                Vec::new()
-            }
-        }
+        actions.unwrap_or_else(|| {
+            self.registry.failed(&source);
+            Vec::new()
+        })
     }
 
     fn init(&mut self, via: &Via, frame: &[u8]) -> Option<Vec<Action>> {
@@ -190,10 +223,10 @@ impl Endpoint {
         if self.pending.len() >= MAX_PENDING || self.sessions.len() >= MAX_SESSIONS {
             return None;
         }
-        let gate = Arc::clone(&self.gate);
+        let registry = self.registry.clone();
         // Any error: no answer at all (patina-link's rule for message 1).
         let (responder, reply) =
-            Responder::accept(&self.identity, frame, |fp| gate.lookup(fp)).ok()?;
+            Responder::accept(&self.identity, frame, |fp| registry.lookup(fp)).ok()?;
         self.pending.insert(
             responder.local_index(),
             Pending {
@@ -215,39 +248,19 @@ impl Endpoint {
             self.pending.insert(index, pending);
             return None;
         }
-        let peer_identity = pending.responder.peer().clone();
+        let peer = pending.responder.peer().clone();
         let timestamp = pending.responder.timestamp();
         let session = pending.responder.finish(frame, now).ok()?;
-        self.gate.accepted(&peer_identity, timestamp);
-        let device = peer_identity.fingerprint();
-        let mut actions = vec![Action::Confirm(via.clone())];
-        let Some(rights) = self.gate.admit(&device, self.attended) else {
-            // Authenticated but not admitted: the peer learns that the session is closed.
-            let mut session = session;
-            if let Ok(f) = session.close(now) {
-                actions.push(Action::Send {
-                    via: via.clone(),
-                    frame: f,
-                });
-            }
-            return Some(actions);
-        };
-        let info = session.info();
         self.sessions.insert(
             index,
             Peer {
                 session,
                 via: via.clone(),
-                device,
-                rights,
+                since: now,
+                stage: Stage::Request { peer, timestamp },
             },
         );
-        actions.push(Action::Opened {
-            session: index,
-            info,
-            rights,
-        });
-        Some(actions)
+        Some(vec![Action::Confirm(via.clone())])
     }
 
     fn transport(
@@ -265,32 +278,133 @@ impl Endpoint {
         }
         let mut actions = Vec::new();
         match incoming {
-            Incoming::Data(data) => {
-                let Some(rights) = self.gate.rights(&peer.device) else {
-                    return Some(self.end(index, now));
-                };
-                peer.rights = rights;
-                actions.push(Action::Data {
-                    session: index,
-                    data,
-                    rights,
-                });
-            }
+            Incoming::Data(data) => match &peer.stage {
+                Stage::Request { peer: who, timestamp } => {
+                    let requested = match Control::decode(&data) {
+                        Ok(Some(Control::AccessRequest { rights })) => rights,
+                        // Anything else first: the session ends.
+                        _ => return Some(self.end(index, now, false)),
+                    };
+                    let admitted = Admitted {
+                        peer: who.clone(),
+                        timestamp: *timestamp,
+                        requested,
+                        route: route(via),
+                    };
+                    match self.registry.admit(&source(via), admitted) {
+                        Admission::Granted(c) => return Some(self.grant(index, c, now)),
+                        Admission::Ask(ticket) if self.attended => {
+                            peer.stage = Stage::Asking(ticket)
+                        }
+                        Admission::Ask(ticket) => {
+                            self.registry.answer(ticket.id, None);
+                            return Some(self.refuse(index, now));
+                        }
+                        Admission::Refused => return Some(self.refuse(index, now)),
+                    }
+                }
+                // Nothing but waiting until the user decided.
+                Stage::Asking(_) => {}
+                Stage::Open(id) => {
+                    let id = *id;
+                    let rights = self.registry.rights(id);
+                    if rights.is_empty() {
+                        return Some(self.revoke(index, now));
+                    }
+                    // Access messages of the peer (its Hello) need no answer here.
+                    if !matches!(Control::decode(&data), Ok(Some(_))) {
+                        actions.push(Action::Data {
+                            session: index,
+                            data,
+                            rights,
+                        });
+                    }
+                }
+            },
             Incoming::Reply(f) => actions.push(Action::Send {
                 via: via.clone(),
                 frame: f,
             }),
             Incoming::RekeyDone | Incoming::Nothing => {}
             Incoming::Closed => {
-                self.sessions.remove(&index);
-                actions.push(Action::Closed { session: index });
+                if let Some(p) = self.sessions.remove(&index) {
+                    if let Stage::Open(id) = p.stage {
+                        self.registry.closed(id, "closed by the other device");
+                        actions.push(Action::Closed { session: index });
+                    }
+                }
             }
         }
         Some(actions)
     }
 
-    /// Ends a session: tells the peer and forgets the keys.
-    fn end(&mut self, index: u32, now: Instant) -> Vec<Action> {
+    fn send_control(&mut self, index: u32, control: &Control, now: Instant) -> Option<Action> {
+        let peer = self.sessions.get_mut(&index)?;
+        let frame = peer.session.encrypt(&control.encode(), now).ok()?;
+        Some(Action::Send {
+            via: peer.via.clone(),
+            frame,
+        })
+    }
+
+    fn grant(
+        &mut self,
+        index: u32,
+        c: crate::remote::devices::access::Connection,
+        now: Instant,
+    ) -> Vec<Action> {
+        let mut actions: Vec<Action> = self
+            .send_control(
+                index,
+                &Control::AccessDecision {
+                    rights: c.rights,
+                    expires_at: c.expires_at,
+                },
+                now,
+            )
+            .into_iter()
+            .collect();
+        if let Some(peer) = self.sessions.get_mut(&index) {
+            peer.stage = Stage::Open(c.id);
+            actions.push(Action::Opened {
+                session: index,
+                info: peer.session.info(),
+                rights: c.rights,
+            });
+        }
+        actions
+    }
+
+    /// Refused: `AccessDecision` without rights, then the session closes.
+    fn refuse(&mut self, index: u32, now: Instant) -> Vec<Action> {
+        let mut actions: Vec<Action> = self
+            .send_control(
+                index,
+                &Control::AccessDecision {
+                    rights: Rights::NONE,
+                    expires_at: None,
+                },
+                now,
+            )
+            .into_iter()
+            .collect();
+        actions.extend(self.end(index, now, false));
+        actions
+    }
+
+    /// Access taken away: `Revoked`, then the session closes.
+    fn revoke(&mut self, index: u32, now: Instant) -> Vec<Action> {
+        let mut actions: Vec<Action> = self
+            .send_control(index, &Control::Revoked, now)
+            .into_iter()
+            .collect();
+        actions.extend(self.end(index, now, true));
+        actions
+    }
+
+    /// Ends a session: tells the peer and forgets the keys. `tell_registry`: the registry
+    /// does not know yet (the endpoint ended it, not the registry).
+    fn end(&mut self, index: u32, now: Instant, tell_registry: bool) -> Vec<Action> {
         let Some(mut peer) = self.sessions.remove(&index) else {
             return Vec::new();
         };
@@ -301,13 +415,21 @@ impl Endpoint {
                 frame: f,
             });
         }
-        actions.push(Action::Closed { session: index });
+        if let Stage::Open(id) = peer.stage {
+            if tell_registry {
+                self.registry.closed(id, "access ended");
+            }
+            actions.push(Action::Closed { session: index });
+        }
         actions
     }
 
-    /// Seals `data` for `session`: the frame and its path.
+    /// Seals `data` for an open `session`: the frame and its path.
     pub fn seal(&mut self, session: u32, data: &[u8], now: Instant) -> Option<Action> {
         let peer = self.sessions.get_mut(&session)?;
+        if !matches!(peer.stage, Stage::Open(_)) {
+            return None;
+        }
         let frame = peer.session.encrypt(data, now).ok()?;
         Some(Action::Send {
             via: peer.via.clone(),
@@ -320,26 +442,83 @@ impl Endpoint {
             .retain(|_, p| now.saturating_duration_since(p.since) < PENDING_FOR);
     }
 
-    /// Once a second: forgets stale handshakes, starts key updates that are due, and ends
-    /// sessions whose device was blocked or whose grant ended.
+    fn by_connection(&self, id: ConnectionId) -> Option<u32> {
+        self.sessions
+            .iter()
+            .find(|(_, p)| matches!(p.stage, Stage::Open(c) if c == id))
+            .map(|(i, _)| *i)
+    }
+
+    /// What the registry asked for since the last call (blocking, rights, the emergency stop).
+    pub fn commands(&mut self, now: Instant) -> Vec<Action> {
+        let mut actions = Vec::new();
+        while let Ok(command) = self.commands.try_recv() {
+            match command {
+                Command::End(id) => {
+                    if let Some(index) = self.by_connection(id) {
+                        // The registry ended it and logged it already.
+                        let mut a: Vec<Action> = self
+                            .send_control(index, &Control::Revoked, now)
+                            .into_iter()
+                            .collect();
+                        a.extend(self.end(index, now, false));
+                        actions.extend(a);
+                    }
+                }
+                Command::Rights(id, rights, expires_at) => {
+                    if let Some(index) = self.by_connection(id) {
+                        actions.extend(self.send_control(
+                            index,
+                            &Control::RightsChanged { rights, expires_at },
+                            now,
+                        ));
+                    }
+                }
+            }
+        }
+        actions
+    }
+
+    /// Once a second: forgets stale handshakes, answers decided questions, starts key updates
+    /// that are due, and ends sessions whose rights went away or that never asked.
     pub fn tick(&mut self, now: Instant) -> Vec<Action> {
         self.expire(now);
-        let mut actions = Vec::new();
+        if !self.attended {
+            self.registry.sweep();
+        }
+        let mut actions = self.commands(now);
         let indexes: Vec<u32> = self.sessions.keys().copied().collect();
         for index in indexes {
             let Some(peer) = self.sessions.get_mut(&index) else {
                 continue;
             };
-            match self.gate.rights(&peer.device) {
-                None => {
-                    actions.extend(self.end(index, now));
+            match &peer.stage {
+                Stage::Request { .. } => {
+                    if now.saturating_duration_since(peer.since) >= REQUEST_FOR {
+                        actions.extend(self.end(index, now, false));
+                    }
                     continue;
                 }
-                Some(r) => peer.rights = r,
+                Stage::Asking(ticket) => {
+                    match ticket.try_answer() {
+                        Some(Some(c)) => actions.extend(self.grant(index, c, now)),
+                        Some(None) => actions.extend(self.refuse(index, now)),
+                        None => {}
+                    }
+                    continue;
+                }
+                Stage::Open(id) => {
+                    if self.registry.rights(*id).is_empty() {
+                        actions.extend(self.revoke(index, now));
+                        continue;
+                    }
+                }
             }
+            let Some(peer) = self.sessions.get_mut(&index) else {
+                continue;
+            };
             if peer.session.is_closed() {
-                self.sessions.remove(&index);
-                actions.push(Action::Closed { session: index });
+                actions.extend(self.end(index, now, true));
                 continue;
             }
             if peer.session.needs_rekey(now) {
@@ -354,11 +533,21 @@ impl Endpoint {
         actions
     }
 
-    /// Emergency stop: ends every session and forgets every pending handshake.
+    /// Ends every session and forgets every pending handshake (the endpoint stops).
     pub fn close_all(&mut self, now: Instant) -> Vec<Action> {
         self.pending.clear();
         let indexes: Vec<u32> = self.sessions.keys().copied().collect();
-        indexes.into_iter().flat_map(|i| self.end(i, now)).collect()
+        indexes
+            .into_iter()
+            .flat_map(|i| {
+                let mut a: Vec<Action> = self
+                    .send_control(i, &Control::Revoked, now)
+                    .into_iter()
+                    .collect();
+                a.extend(self.end(i, now, true));
+                a
+            })
+            .collect()
     }
 }
 
@@ -375,7 +564,7 @@ impl Paths {
                 .pool
                 .as_ref()
                 .is_some_and(|p| p.send_via(relay, peer, frame).is_ok()),
-            Via::Direct { conn } => self
+            Via::Direct { conn, .. } => self
                 .direct
                 .as_ref()
                 .is_some_and(|d| d.send(*conn, &frame).is_ok()),
@@ -386,7 +575,7 @@ impl Paths {
     }
 
     fn confirm(&self, via: &Via) {
-        if let (Via::Direct { conn }, Some(d)) = (via, &self.direct) {
+        if let (Via::Direct { conn, .. }, Some(d)) = (via, &self.direct) {
             d.confirm(*conn);
         }
     }
@@ -447,6 +636,9 @@ pub fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+        // Blocking and narrower rights take effect at once, not only at the next tick.
+        let commands = endpoint.commands(Instant::now());
+        apply(commands, &mut endpoint, service);
         let out: Vec<Action> = service
             .poll()
             .into_iter()
@@ -465,81 +657,35 @@ pub fn run(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::Mutex;
-
-    use patina_link::{Initiator, PairSecret};
+    use patina_link::{Grant, Initiator, PairSecret, TrustLevel};
 
     use super::*;
+    use crate::remote::devices::access::tests::{pair, registry};
+    use crate::remote::devices::book::tests::identities;
 
-    /// A device store in memory.
-    pub(crate) struct FakeGate {
-        pub(crate) peers: Mutex<HashMap<Fingerprint, (KnownPeer, Option<Rights>, bool)>>,
+    /// A copy of a test identity (they are made once: a root signature takes long).
+    pub(crate) fn copy(i: usize) -> DeviceIdentity {
+        let id = &identities()[i];
+        DeviceIdentity::from_parts(&id.secret_bytes(), id.public().clone()).unwrap()
     }
 
-    impl FakeGate {
-        pub(crate) fn new() -> Self {
-            Self {
-                peers: Mutex::new(HashMap::new()),
-            }
-        }
-
-        /// `own`: admitted without anybody at the window.
-        pub(crate) fn pair(
-            &self,
-            peer: &PublicIdentity,
-            secret: &PairSecret,
-            rights: Rights,
-            own: bool,
-        ) {
-            self.peers.lock().unwrap().insert(
-                peer.fingerprint(),
-                (
-                    KnownPeer {
-                        identity: peer.clone(),
-                        secret: PairSecret::from_bytes(secret.as_bytes()),
-                        last_timestamp: 0,
-                    },
-                    Some(rights),
-                    own,
-                ),
-            );
-        }
-
-        pub(crate) fn block(&self, peer: &Fingerprint) {
-            self.peers.lock().unwrap().get_mut(peer).unwrap().1 = None;
-        }
+    /// The target (identity 0) with the laptop (identity 1) paired at `level`; identity 2 is
+    /// a stranger. The laptop's pair secret is `[1; 32]` (the devices' test helper).
+    pub(crate) fn target(level: TrustLevel) -> Registry {
+        let r = registry();
+        r.install_identity(copy(0)).unwrap();
+        pair(&r, 1, level);
+        r
     }
 
-    impl Gatekeeper for FakeGate {
-        fn lookup(&self, device: &Fingerprint) -> Option<KnownPeer> {
-            let peers = self.peers.lock().unwrap();
-            let (known, rights, _) = peers.get(device)?;
-            rights.map(|_| known.clone())
-        }
-
-        fn accepted(&self, peer: &PublicIdentity, timestamp: u64) {
-            if let Some(p) = self.peers.lock().unwrap().get_mut(&peer.fingerprint()) {
-                p.0.last_timestamp = timestamp;
-            }
-        }
-
-        fn admit(&self, peer: &Fingerprint, attended: bool) -> Option<Rights> {
-            let peers = self.peers.lock().unwrap();
-            let (_, rights, own) = peers.get(peer)?;
-            if *own || attended {
-                *rights
-            } else {
-                None
-            }
-        }
-
-        fn rights(&self, peer: &Fingerprint) -> Option<Rights> {
-            self.peers.lock().unwrap().get(peer)?.1
-        }
+    pub(crate) fn laptop() -> &'static DeviceIdentity {
+        &identities()[1]
     }
 
-    pub(crate) fn identity() -> DeviceIdentity {
-        DeviceIdentity::generate(unix_now()).unwrap()
+    /// A handshake timestamp that grows with every call.
+    pub(crate) fn timestamp() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        unix_now() * 1_000_000_000 + NEXT.fetch_add(1, Ordering::SeqCst)
     }
 
     fn via() -> Via {
@@ -559,115 +705,88 @@ pub(crate) mod tests {
             .collect()
     }
 
-    pub(crate) fn rights_all() -> Rights {
-        Rights::ALL
-    }
-
-    /// A target, a paired laptop and a stranger.
-    pub(crate) struct World {
-        pub(crate) target: DeviceIdentity,
-        pub(crate) laptop: DeviceIdentity,
-        pub(crate) stranger: DeviceIdentity,
-        pub(crate) secret: PairSecret,
-        pub(crate) gate: Arc<FakeGate>,
-    }
-
-    pub(crate) fn world(own: bool) -> World {
-        let (target, laptop, stranger) = (identity(), identity(), identity());
-        let secret = PairSecret::from_bytes(&[7; 32]);
-        let gate = Arc::new(FakeGate::new());
-        gate.pair(laptop.public(), &secret, rights_all(), own);
-        World {
-            target,
-            laptop,
-            stranger,
-            secret,
-            gate,
+    fn inbound(via: &Via, payload: Vec<u8>) -> Inbound {
+        Inbound {
+            via: via.clone(),
+            payload,
         }
     }
 
-    /// Runs a handshake of `from` against `endpoint`; the initiator's session if it opened.
-    fn connect(
-        endpoint: &mut Endpoint,
-        from: &DeviceIdentity,
-        to: &PublicIdentity,
-        secret: &PairSecret,
-        via: &Via,
-        timestamp: u64,
-    ) -> (Option<Session>, Vec<Action>) {
+    /// A handshake of `from` on `via`; the initiator's session if the target answered.
+    fn handshake(ep: &mut Endpoint, from: &DeviceIdentity, via: &Via) -> Option<Session> {
         let now = Instant::now();
-        let (init, m1) = Initiator::start(from, to, secret, timestamp).unwrap();
-        let actions = endpoint.handle(
-            Inbound {
-                via: via.clone(),
-                payload: m1,
-            },
-            now,
-        );
-        let Some(m2) = sends(&actions).pop() else {
-            return (None, actions);
-        };
+        let to = identities()[0].public().clone();
+        let secret = PairSecret::from_bytes(&[1; 32]);
+        let (init, m1) = Initiator::start(from, &to, &secret, timestamp()).unwrap();
+        let m2 = sends(&ep.handle(inbound(via, m1), now)).pop()?;
         let done = init.read_response(&m2, now).unwrap();
-        let actions = endpoint.handle(
-            Inbound {
-                via: via.clone(),
-                payload: done.finish,
-            },
-            now,
+        let actions = ep.handle(inbound(via, done.finish), now);
+        assert_eq!(actions, [Action::Confirm(via.clone())]);
+        Some(done.session)
+    }
+
+    fn send(ep: &mut Endpoint, session: &mut Session, via: &Via, data: &[u8]) -> Vec<Action> {
+        let now = Instant::now();
+        let frame = session.encrypt(data, now).unwrap();
+        ep.handle(inbound(via, frame), now)
+    }
+
+    /// What `session` reads from the frames in `actions`.
+    fn received(session: &mut Session, actions: &[Action]) -> Vec<Incoming> {
+        sends(actions)
+            .iter()
+            .map(|f| session.decrypt(f, Instant::now()).unwrap())
+            .collect()
+    }
+
+    fn control(c: Control) -> Incoming {
+        Incoming::Data(Zeroizing::new(c.encode()))
+    }
+
+    fn opened(actions: &[Action]) -> Option<u32> {
+        actions.iter().find_map(|a| match a {
+            Action::Opened { session, .. } => Some(*session),
+            _ => None,
+        })
+    }
+
+    /// Connects the laptop as an own device; its session and the session's index.
+    fn connected(ep: &mut Endpoint, via: &Via) -> (Session, u32) {
+        let mut session = handshake(ep, laptop(), via).unwrap();
+        let ask = Control::AccessRequest { rights: Rights::ALL }.encode();
+        let actions = send(ep, &mut session, via, &ask);
+        let index = opened(&actions).expect("opened");
+        assert_eq!(
+            received(&mut session, &actions),
+            [control(Control::AccessDecision {
+                rights: Rights::ALL,
+                expires_at: None
+            })]
         );
-        (Some(done.session), actions)
+        (session, index)
     }
 
     #[test]
-    fn a_paired_device_connects_and_its_data_reaches_the_service() {
-        let w = world(true);
-        let mut ep = Endpoint::new(w.target, w.gate.clone(), false);
-        let to = ep.identity.public().clone();
-        let (session, actions) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 1);
-        let mut session = session.unwrap();
-        assert!(matches!(actions[0], Action::Confirm(_)));
-        let Action::Opened {
-            session: index,
-            ref info,
-            rights,
-        } = actions[1]
-        else {
-            panic!("{actions:?}")
-        };
-        assert_eq!(info.peer, w.laptop.fingerprint());
-        assert_eq!(rights, rights_all());
-        let now = Instant::now();
-        // Data arrives, now by another relay: the way back follows it.
+    fn an_own_device_connects_and_its_session_follows_it_to_another_path() {
+        let mut ep = Endpoint::new(target(TrustLevel::Own), true).unwrap();
+        let (mut session, index) = connected(&mut ep, &via());
         let other = Via::Relay {
             relay: "s".into(),
             peer: [6; 16],
         };
-        let f = session.encrypt(b"ls\n", now).unwrap();
-        let actions = ep.handle(
-            Inbound {
-                via: other.clone(),
-                payload: f.clone(),
-            },
-            now,
-        );
+        let now = Instant::now();
+        let frame = session.encrypt(b"ls\n", now).unwrap();
+        let actions = ep.handle(inbound(&other, frame.clone()), now);
         assert!(
-            matches!(&actions[0], Action::Data { data, .. } if data.as_slice() == b"ls\n"),
+            matches!(&actions[..], [Action::Data { data, rights, .. }] if data.as_slice() == b"ls\n" && *rights == Rights::ALL),
             "{actions:?}"
         );
-        assert_eq!(ep.sessions()[0].3, other);
-        // The same frame again: a replay, no answer, no data.
-        assert!(ep
-            .handle(
-                Inbound {
-                    via: other.clone(),
-                    payload: f
-                },
-                now
-            )
-            .is_empty());
-        // An answer goes back on the new path and decrypts at the laptop.
+        assert_eq!(ep.sessions()[0].2, other);
+        // The same frame again: a replay, nothing happens.
+        assert!(ep.handle(inbound(&other, frame), now).is_empty());
+        // The way back is the new path.
         let Some(Action::Send { via: back, frame }) = ep.seal(index, b"out", now) else {
-            panic!()
+            panic!("no frame")
         };
         assert_eq!(back, other);
         assert!(matches!(
@@ -677,119 +796,143 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn unknown_devices_and_garbage_get_no_answer_and_are_braked() {
-        let w = world(true);
-        let mut ep = Endpoint::new(w.target, w.gate.clone(), false);
-        let to = ep.identity.public().clone();
-        let stranger_via = Via::Relay {
+    fn unknown_devices_and_garbage_get_no_answer() {
+        let mut ep = Endpoint::new(target(TrustLevel::Own), true).unwrap();
+        let elsewhere = Via::Relay {
             relay: "r".into(),
             peer: [9; 16],
         };
-        let (session, actions) = connect(&mut ep, &w.stranger, &to, &w.secret, &stranger_via, 1);
-        assert!(session.is_none());
-        assert!(actions.is_empty(), "{actions:?}");
+        assert!(handshake(&mut ep, &identities()[2], &elsewhere).is_none());
         for junk in [vec![], vec![1u8, 1, 0, 0, 0, 0], vec![0xff; 40]] {
-            assert!(ep
-                .handle(
-                    Inbound {
-                        via: stranger_via.clone(),
-                        payload: junk
-                    },
-                    Instant::now()
-                )
-                .is_empty());
+            assert!(ep.handle(inbound(&elsewhere, junk), Instant::now()).is_empty());
         }
-        // After enough failures even a paired device on that path is not read any more.
-        for _ in 0..BRAKE_AFTER {
-            ep.handle(
-                Inbound {
-                    via: stranger_via.clone(),
-                    payload: vec![0; 3],
-                },
-                Instant::now(),
-            );
-        }
-        let (session, _) = connect(&mut ep, &w.laptop, &to, &w.secret, &stranger_via, 2);
-        assert!(session.is_none());
-        // On its own path it still connects.
-        let (session, _) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 3);
-        assert!(session.is_some());
-        // A replayed handshake timestamp (not above the last accepted one) gets no answer.
-        let (session, actions) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 3);
-        assert!(session.is_none() && actions.is_empty());
+        // A session whose first message is not its access request is closed; nothing opens.
+        let mut session = handshake(&mut ep, laptop(), &via()).unwrap();
+        let actions = send(&mut ep, &mut session, &via(), b"no request");
+        assert_eq!(received(&mut session, &actions), [Incoming::Closed]);
+        assert!(ep.sessions().is_empty());
     }
 
     #[test]
-    fn a_trusted_device_needs_somebody_at_the_window() {
-        let w = world(false);
-        let mut closed_window = Endpoint::new(w.target, w.gate.clone(), false);
-        let to = closed_window.identity.public().clone();
-        let (session, actions) = connect(&mut closed_window, &w.laptop, &to, &w.secret, &via(), 1);
-        // Authenticated, so it learns that the session is closed, and nothing opened.
-        let mut session = session.unwrap();
-        let Some(Action::Send { frame, .. }) =
-            actions.iter().find(|a| matches!(a, Action::Send { .. }))
-        else {
-            panic!("{actions:?}")
+    fn the_brake_stops_reading_a_source_that_keeps_failing() {
+        let mut ep = Endpoint::new(target(TrustLevel::Own), true).unwrap();
+        let noisy = Via::Direct {
+            conn: 1,
+            ip: "192.0.2.7".parse().unwrap(),
         };
-        assert_eq!(
-            session.decrypt(frame, Instant::now()).unwrap(),
-            Incoming::Closed
-        );
-        assert!(!actions.iter().any(|a| matches!(a, Action::Opened { .. })));
-        assert!(closed_window.sessions().is_empty());
-        // With somebody at the window (who confirms it, the devices part) it gets in.
-        let w = world(false);
-        let mut attended = Endpoint::new(w.target, w.gate.clone(), true);
-        let to = attended.identity.public().clone();
-        let (s, _) = connect(&mut attended, &w.laptop, &to, &w.secret, &via(), 1);
-        assert!(s.is_some());
-        assert_eq!(attended.sessions().len(), 1);
+        for _ in 0..64 {
+            ep.handle(inbound(&noisy, vec![0; 3]), Instant::now());
+        }
+        // Not even a paired device is read from there for a while; from elsewhere it is.
+        assert!(handshake(&mut ep, laptop(), &noisy).is_none());
+        assert!(handshake(&mut ep, laptop(), &via()).is_some());
     }
 
     #[test]
-    fn blocking_ends_running_sessions_at_once() {
-        let w = world(true);
-        let mut ep = Endpoint::new(w.target, w.gate.clone(), false);
-        let to = ep.identity.public().clone();
-        let (session, _) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 1);
-        let mut session = session.unwrap();
-        w.gate.block(&w.laptop.fingerprint());
-        // The next frame of the blocked device ends the session instead of reaching the service.
-        let now = Instant::now();
-        let f = session.encrypt(b"x", now).unwrap();
-        let actions = ep.handle(
-            Inbound {
-                via: via(),
-                payload: f,
-            },
-            now,
-        );
-        assert!(actions.iter().any(|a| matches!(a, Action::Closed { .. })));
-        assert!(!actions.iter().any(|a| matches!(a, Action::Data { .. })));
-        let frame = sends(&actions).pop().unwrap();
-        assert_eq!(session.decrypt(&frame, now).unwrap(), Incoming::Closed);
-        assert!(ep.sessions().is_empty());
-        // And a new handshake gets no answer.
-        let (s, actions) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 2);
-        assert!(s.is_none() && actions.is_empty());
-    }
-
-    #[test]
-    fn the_emergency_stop_ends_everything() {
-        let w = world(true);
-        let mut ep = Endpoint::new(w.target, w.gate.clone(), false);
-        let to = ep.identity.public().clone();
-        let (session, _) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 1);
-        assert!(session.is_some());
-        let actions = ep.close_all(Instant::now());
-        assert_eq!(sends(&actions).len(), 1);
-        assert!(ep.sessions().is_empty());
-        // tick() ends a session whose rights went away, too.
-        let (session, _) = connect(&mut ep, &w.laptop, &to, &w.secret, &via(), 2);
-        assert!(session.is_some());
-        w.gate.block(&w.laptop.fingerprint());
+    fn a_trusted_device_waits_for_the_user_of_this_device() {
+        let registry = target(TrustLevel::Trusted);
+        let mut ep = Endpoint::new(registry.clone(), true).unwrap();
+        let ask = Control::AccessRequest {
+            rights: Rights::VIEW,
+        }
+        .encode();
+        let mut session = handshake(&mut ep, laptop(), &via()).unwrap();
+        assert!(send(&mut ep, &mut session, &via(), &ask).is_empty());
+        let question = registry.questions().pop().expect("a question for the user");
+        assert!(ep.tick(Instant::now()).is_empty());
+        registry.answer(question.id, Some(Rights::VIEW));
         let actions = ep.tick(Instant::now());
+        assert!(opened(&actions).is_some());
+        assert_eq!(
+            received(&mut session, &actions),
+            [control(Control::AccessDecision {
+                rights: Rights::VIEW,
+                expires_at: None
+            })]
+        );
+        // Refused by the user: a decision without rights, then the close.
+        let mut second = handshake(&mut ep, laptop(), &via()).unwrap();
+        assert!(send(&mut ep, &mut second, &via(), &ask).is_empty());
+        let question = registry.questions().pop().unwrap();
+        registry.answer(question.id, None);
+        let actions = ep.tick(Instant::now());
+        assert_eq!(
+            received(&mut second, &actions),
+            [
+                control(Control::AccessDecision {
+                    rights: Rights::NONE,
+                    expires_at: None
+                }),
+                Incoming::Closed
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_window_a_device_that_needs_confirming_is_refused_at_once() {
+        let registry = target(TrustLevel::Trusted);
+        let mut ep = Endpoint::new(registry.clone(), false).unwrap();
+        let mut session = handshake(&mut ep, laptop(), &via()).unwrap();
+        let ask = Control::AccessRequest {
+            rights: Rights::VIEW,
+        }
+        .encode();
+        let actions = send(&mut ep, &mut session, &via(), &ask);
+        assert_eq!(
+            received(&mut session, &actions),
+            [
+                control(Control::AccessDecision {
+                    rights: Rights::NONE,
+                    expires_at: None
+                }),
+                Incoming::Closed
+            ]
+        );
+        assert!(registry.questions().is_empty());
+    }
+
+    #[test]
+    fn blocking_narrower_rights_and_the_emergency_stop_take_effect_at_once() {
+        let registry = target(TrustLevel::Own);
+        let mut ep = Endpoint::new(registry.clone(), true).unwrap();
+        let fp = laptop().fingerprint();
+        let (mut session, _) = connected(&mut ep, &via());
+        registry.set_blocked(&fp, true);
+        let actions = ep.commands(Instant::now());
+        assert_eq!(
+            received(&mut session, &actions),
+            [control(Control::Revoked), Incoming::Closed]
+        );
         assert!(actions.iter().any(|a| matches!(a, Action::Closed { .. })));
+        assert!(ep.sessions().is_empty());
+        // A blocked device's handshake gets no answer.
+        assert!(handshake(&mut ep, laptop(), &via()).is_none());
+
+        registry.set_blocked(&fp, false);
+        let (mut session, _) = connected(&mut ep, &via());
+        let id = ep.sessions()[0].1;
+        registry
+            .set_grant(
+                &fp,
+                Grant {
+                    level: TrustLevel::Own,
+                    rights: Rights::VIEW,
+                    expires_at: None,
+                },
+            )
+            .unwrap();
+        let got = received(&mut session, &ep.commands(Instant::now()));
+        assert_eq!(
+            got,
+            [control(Control::RightsChanged {
+                rights: Rights::VIEW,
+                expires_at: None
+            })]
+        );
+        registry.end(None);
+        let actions = ep.commands(Instant::now());
+        assert!(actions.iter().any(|a| matches!(a, Action::Closed { .. })));
+        assert!(registry.rights(id).is_empty());
+        assert!(ep.sessions().is_empty());
     }
 }

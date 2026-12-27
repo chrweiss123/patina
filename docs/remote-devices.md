@@ -1,0 +1,95 @@
+# Remote access: pairing, trust levels, devices
+
+Remote access lets your other Patina installations reach this one – to watch, type or open
+sessions – end to end encrypted with post-quantum keys. This page covers the devices part:
+this device's keys, pairing, trust levels and the device list. The protocol is described in
+[Protocol of remote access](protocol.md).
+
+Everything is on Settings → **Remote access**.
+
+## This device's keys
+
+"Create keys" makes this device's identity once (it takes about a second): a root key
+(SLH-DSA, hash-based), a device key (Ed25519 + ML-DSA-87) signed by the root key, and a key
+for the key exchange (X25519 + ML-KEM-1024). The private keys go into the system keyring
+(Secret Service: GNOME Keyring, KWallet, KeePassXC) and nowhere else; `devices.toml` beside
+the config file holds only public keys.
+
+The **fingerprint** (16 groups of 4 hex digits) names this device. It stays the same when
+you **renew the device key** (the root key signs the new one; paired devices learn it with
+the next connection).
+
+The name of this device is what other devices see.
+
+When the keyring is locked, Patina does not ask at start; "Unlock keyring" reads the keys.
+Until then nobody can connect.
+
+## Pairing
+
+Two devices are paired once. One shows a code, the other enters it:
+
+1. Choose what the other device may do here (level, rights, how long).
+2. "Show code" shows a QR code (with its text to paste). "Show a code to type instead"
+   shows a 12-character code like `ABCD-EFGH-JKMN`.
+3. On the other device: Settings → Remote access → "Enter a pairing code", paste or type
+   it, "Pair".
+4. Both screens show 8 digits. Store the pairing ("They match") only when they are exactly
+   the same on both screens; otherwise "They differ".
+
+A code works for one attempt only: a wrong code, a third device or anything that does not
+fit uses it up, and nothing is stored. The QR code also pins this device's fingerprint, so
+only this device can answer it. While presentation mode is on, codes are not shown.
+
+Pairing needs a way to meet: a registered relay or the direct path (sections further down on
+the same page).
+
+Each side chooses the level of the other: pairing a laptop as "Own device" on the PC does
+not give the PC any rights on the laptop.
+
+## Trust levels
+
+| Level | Confirmation on this device | At most |
+|---|---|---|
+| Own device | none | view, type, existing sessions, new sessions, files – as ticked |
+| Trusted | every connection | view and type, only in sessions you share with it |
+| Guest | every connection | view only, always with an end |
+
+Rights can be narrowed within the level at any time ("Change"); a change reaches running
+connections at once (they are only ever narrowed; a device lowered to a level that needs a
+confirmation is disconnected).
+
+For a trusted device or a guest, a card asks "… wants to connect" with the device's level,
+the way it came, its fingerprint and what it asks for. **Deny** is the default (Enter,
+Escape, a click beside the card); without an answer the connection is refused after a
+minute.
+
+## Devices
+
+The list shows each device's level, rights, end, last contact and fingerprint, and how many
+connections run.
+
+- **Block**: one click; the device cannot connect any more and every running connection of
+  it ends at once. "Unblock" lets it in again.
+- **Change**: level, rights and end ("No end", 1 hour, 1 day, 7 days; guests 15 min to
+  7 days).
+- **Remove**: forgets the device and its key; it can only connect after a new pairing.
+
+## Limits
+
+- Only this device decides who gets in; a relay never sees names, keys or rights.
+- Devices that are not paired, are blocked, ran out of time or are not allowed by the policy
+  get no answer at all and never cause a card. Repeated failed attempts are slowed down
+  (exponential, from 1 second up to 15 minutes per source).
+- At most 64 paired devices; at most 4 questions wait at once.
+- The system policy can lower the highest level and bound guests (see [Policy](policy.md),
+  `[remote]`).
+
+## Security notes
+
+- Keys: system keyring only, never in files, logs or exports. Export/import does not carry
+  paired devices: pair again on a new computer.
+- Every pairing, connection, decision, rights change, block and end is written into the
+  evidence log, on both sides: `remote-access-<time>.log` in the recording folder (see
+  [Evidence log](evidence-log.md)). It names devices by name and the start of their
+  fingerprint, never a key or a code.
+- Compare the fingerprint shown on the card with the other device when in doubt.

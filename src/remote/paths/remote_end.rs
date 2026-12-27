@@ -14,50 +14,30 @@
 //! dropped (wiped) with the endpoint. A relay address that the other process still held for a
 //! moment is taken over by the pool's retry.
 //!
-//! Where the device identity and the device store come from is the devices part's business:
-//! it registers a [`Provider`] at program start ([`set_provider`]); without one the remote end
-//! does not start.
+//! The device identity and who may connect come from the devices part's [`Registry`]: the
+//! window passes its own; the session service opens `devices.toml` and reads the keys from
+//! the keyring without asking it to unlock (a locked keyring: no remote end).
 
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::Duration;
-
-use patina_link::DeviceIdentity;
 
 use super::access::AccessStore;
 use super::client::Connector;
 use super::direct::Direct;
-use super::endpoint::{self, Endpoint, Gatekeeper, Service};
+use super::endpoint::{self, Endpoint, Service};
 use super::policy::RemoteRules;
 use super::pool::{Backoff, Pool, Setup};
 use super::relays::Paths;
+use crate::remote::devices::access::Registry;
 
 /// The lock file the window holds while it is open.
 pub const WINDOW_LOCK: &str = "remote-window.lock";
-
-/// What the devices part provides: the device identity (from the keyring; for the session
-/// service without asking to unlock it) and the device store.
-#[derive(Clone, Copy)]
-pub struct Provider {
-    pub identity: fn() -> Option<DeviceIdentity>,
-    pub gatekeeper: fn() -> Arc<dyn Gatekeeper>,
-}
-
-static PROVIDER: OnceLock<Provider> = OnceLock::new();
-
-/// Registers the provider (once, at program start).
-pub fn set_provider(provider: Provider) {
-    let _ = PROVIDER.set(provider);
-}
-
-pub fn provider() -> Option<Provider> {
-    PROVIDER.get().copied()
-}
 
 /// Why the remote end did not start.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,7 +61,8 @@ pub struct RemoteEnd {
 }
 
 impl RemoteEnd {
-    /// Starts the remote end with the user's `paths` under `rules`.
+    /// Starts the remote end with the user's `paths` under `rules`, letting in whom `registry`
+    /// lets in. `attended`: someone can confirm devices (the window).
     #[allow(
         clippy::too_many_arguments,
         reason = "every part is passed in, so tests can replace each"
@@ -89,8 +70,7 @@ impl RemoteEnd {
     pub fn start(
         paths: &Paths,
         rules: &RemoteRules,
-        identity: DeviceIdentity,
-        gate: Arc<dyn Gatekeeper>,
+        registry: Registry,
         service: Box<dyn Service>,
         attended: bool,
         connector: Arc<dyn Connector>,
@@ -99,6 +79,7 @@ impl RemoteEnd {
         if !rules.enabled {
             return Err(NotStarted::Policy);
         }
+        let endpoint = Endpoint::new(registry, attended).ok_or(NotStarted::NoIdentity)?;
         let relays: Vec<_> = rules
             .effective(&paths.relays)
             .into_iter()
@@ -135,7 +116,6 @@ impl RemoteEnd {
             .name("remote end".into())
             .spawn(move || {
                 let mut service = service;
-                let endpoint = Endpoint::new(identity, gate, attended);
                 endpoint::run(
                     endpoint,
                     endpoint::Paths { pool, direct },
@@ -267,14 +247,24 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
 
 /// The remote end of the session service: the kept shells, nobody to confirm.
 fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
-    let rules = crate::policy::current().remote.clone();
-    let provider = provider().ok_or(NotStarted::NoIdentity)?;
-    let identity = (provider.identity)().ok_or(NotStarted::NoIdentity)?;
+    let policy = crate::policy::current();
+    let mut notices = Vec::new();
+    let registry = Registry::open(
+        crate::remote::devices::book::default_path(),
+        vault(),
+        policy.remote_devices.clone(),
+        None,
+        &mut notices,
+    );
+    for notice in notices {
+        log::warn!("remote end: {notice}");
+    }
+    // Never ask the keyring to unlock: nobody is there to answer.
+    registry.unlock(false).map_err(|_| NotStarted::NoIdentity)?;
     RemoteEnd::start(
         paths,
-        &rules,
-        identity,
-        (provider.gatekeeper)(),
+        &policy.remote,
+        registry,
         Box::new(super::shells::ShellService::new(socket.to_owned())),
         false,
         Arc::new(super::relay::RelayConnector),
@@ -292,16 +282,27 @@ fn keyring() -> Arc<dyn AccessStore> {
     Arc::new(super::access::MemoryStore::default())
 }
 
+#[cfg(not(test))]
+fn vault() -> Arc<dyn crate::remote::devices::keys::Vault> {
+    Arc::new(crate::keyring::Keyring::session())
+}
+
+#[cfg(test)]
+fn vault() -> Arc<dyn crate::remote::devices::keys::Vault> {
+    Arc::new(crate::remote::devices::keys::MemoryVault::default())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::time::Instant;
 
-    use patina_link::{Incoming, Initiator};
+    use patina_link::{Control, Incoming, Initiator, PairSecret, Rights, TrustLevel};
 
     use super::*;
-    use crate::remote::paths::endpoint::tests::world;
+    use crate::remote::devices::book::tests::identities;
+    use crate::remote::paths::endpoint::tests::{laptop, target, timestamp};
     use crate::remote::paths::pool::tests::wait_for;
     use crate::remote::paths::relays::Direct as DirectSettings;
     use crate::remote::paths::shells::{ShellMsg, ShellService};
@@ -319,16 +320,12 @@ mod tests {
 
     #[test]
     fn nothing_starts_without_a_path_or_against_the_policy() {
-        let w = world(true);
         let paths = Paths::default();
-        let start = |paths: &Paths,
-                     rules: &RemoteRules,
-                     w: &crate::remote::paths::endpoint::tests::World| {
+        let start = |paths: &Paths, rules: &RemoteRules| {
             RemoteEnd::start(
                 paths,
                 rules,
-                crate::remote::paths::endpoint::tests::identity(),
-                w.gate.clone(),
+                target(TrustLevel::Own),
                 Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
                 false,
                 Arc::new(super::super::relay::RelayConnector),
@@ -337,7 +334,7 @@ mod tests {
             .err()
         };
         assert_eq!(
-            start(&paths, &RemoteRules::unrestricted(), &w),
+            start(&paths, &RemoteRules::unrestricted()),
             Some(NotStarted::NoPath)
         );
         let mut direct = paths.clone();
@@ -346,12 +343,23 @@ mod tests {
             listen: vec!["127.0.0.1:0".parse().unwrap()],
         };
         assert_eq!(
-            start(&direct, &RemoteRules::strictest(), &w),
+            start(&direct, &RemoteRules::strictest()),
             Some(NotStarted::Policy)
         );
         let mut no_direct = RemoteRules::unrestricted();
         no_direct.direct_path = false;
-        assert_eq!(start(&direct, &no_direct, &w), Some(NotStarted::NoPath));
+        assert_eq!(start(&direct, &no_direct), Some(NotStarted::NoPath));
+        // Without a device identity (the keyring is locked) nothing starts either.
+        let none = RemoteEnd::start(
+            &direct,
+            &RemoteRules::unrestricted(),
+            crate::remote::devices::access::tests::registry(),
+            Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
+            false,
+            Arc::new(super::super::relay::RelayConnector),
+            keyring(),
+        );
+        assert_eq!(none.err(), Some(NotStarted::NoIdentity));
     }
 
     /// One framed message on the direct path.
@@ -371,8 +379,7 @@ mod tests {
     #[test]
     fn a_kept_shell_is_reached_over_the_direct_path_while_the_window_is_closed() {
         let (_tmp, handle, socket) = crate::persist_daemon::serve_for_test();
-        let w = world(true);
-        let target_public = w.target.public().clone();
+        let target_public = identities()[0].public().clone();
         // Find a free port for the approved address.
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -391,8 +398,7 @@ mod tests {
         let end = RemoteEnd::start(
             &paths,
             &RemoteRules::unrestricted(),
-            w.target,
-            w.gate.clone(),
+            target(TrustLevel::Own),
             Box::new(ShellService::new(socket)),
             false,
             Arc::new(super::super::relay::RelayConnector),
@@ -403,11 +409,19 @@ mod tests {
         let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         let now = Instant::now();
-        let (init, m1) = Initiator::start(&w.laptop, &target_public, &w.secret, 1).unwrap();
+        let secret = PairSecret::from_bytes(&[1; 32]);
+        let (init, m1) = Initiator::start(laptop(), &target_public, &secret, timestamp()).unwrap();
         write_frame(&mut tcp, &m1);
         let done = init.read_response(&read_frame(&mut tcp), now).unwrap();
         write_frame(&mut tcp, &done.finish);
         let mut session = done.session;
+        let request = Control::AccessRequest { rights: Rights::ALL }.encode();
+        write_frame(&mut tcp, &session.encrypt(&request, now).unwrap());
+        let decision = session.decrypt(&read_frame(&mut tcp), now).unwrap();
+        assert!(
+            matches!(&decision, Incoming::Data(d) if matches!(Control::decode(d), Ok(Some(Control::AccessDecision { rights: Rights::ALL, .. })))),
+            "{decision:?}"
+        );
         let mut ask = |session: &mut patina_link::Session, msg: ShellMsg| {
             write_frame(
                 &mut tcp,

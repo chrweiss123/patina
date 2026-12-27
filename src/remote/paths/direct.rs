@@ -264,7 +264,7 @@ fn add(
     let spawned = std::thread::Builder::new()
         .name("direct conn".into())
         .spawn(move || {
-            read_loop(reader, id, &sink);
+            read_loop(reader, id, peer.ip(), &sink);
             close(&shared, id);
         });
     if spawned.is_err() {
@@ -273,7 +273,7 @@ fn add(
     id
 }
 
-fn read_loop(mut stream: TcpStream, conn: u64, sink: &mpsc::Sender<Inbound>) {
+fn read_loop(mut stream: TcpStream, conn: u64, ip: IpAddr, sink: &mpsc::Sender<Inbound>) {
     loop {
         let mut len = [0u8; 4];
         if stream.read_exact(&mut len).is_err() {
@@ -289,7 +289,7 @@ fn read_loop(mut stream: TcpStream, conn: u64, sink: &mpsc::Sender<Inbound>) {
             return;
         }
         let inbound = Inbound {
-            via: Via::Direct { conn },
+            via: Via::Direct { conn, ip },
             payload,
         };
         if sink.send(inbound).is_err() {
@@ -368,7 +368,7 @@ mod tests {
         peer.write_all(&frame(b"hello")).unwrap();
         let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(got.payload, b"hello");
-        let Via::Direct { conn } = got.via else {
+        let Via::Direct { conn, .. } = got.via else {
             panic!()
         };
         direct.confirm(conn);

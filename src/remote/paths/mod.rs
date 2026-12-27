@@ -26,8 +26,8 @@ use relays::Addr;
 pub enum Via {
     /// Through a registered relay, from the peer's address there.
     Relay { relay: String, peer: Addr },
-    /// On a direct connection (LAN, WireGuard), by its number.
-    Direct { conn: u64 },
+    /// On a direct connection (LAN, WireGuard), by its number; `ip`: the peer's address.
+    Direct { conn: u64, ip: std::net::IpAddr },
 }
 
 /// A sealed link frame that arrived.

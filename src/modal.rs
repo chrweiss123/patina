@@ -25,6 +25,8 @@ pub(crate) enum Modal {
     RunConfirm,
     /// The question before a program's link is opened.
     LinkConfirm,
+    /// The question whether a paired device may connect (remote access).
+    RemoteConfirm,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScope,
     /// The "What's new" card.
@@ -73,12 +75,13 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 27] = [
+    pub(crate) const KEY_ORDER: [Modal; 28] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
         Modal::RunConfirm,
         Modal::LinkConfirm,
+        Modal::RemoteConfirm,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
@@ -105,12 +108,13 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 27] = [
+    pub(crate) const FIELD_ORDER: [Modal; 28] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
         Modal::RunConfirm,
         Modal::LinkConfirm,
+        Modal::RemoteConfirm,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
@@ -164,6 +168,7 @@ impl Modal {
             Modal::Settings => anim::Key::Settings,
             Modal::RunConfirm => anim::Key::RunConfirm,
             Modal::LinkConfirm => anim::Key::LinkConfirm,
+            Modal::RemoteConfirm => anim::Key::RemoteConfirm,
             Modal::SnippetScope => anim::Key::SnippetScopeConfirm,
             Modal::WhatsNew => anim::Key::WhatsNew,
             Modal::Failures => anim::Key::Failures,
@@ -200,6 +205,7 @@ impl App {
             Modal::Settings => self.settings_here(),
             Modal::RunConfirm => w.pending_run.is_some(),
             Modal::LinkConfirm => w.link_confirm.is_some(),
+            Modal::RemoteConfirm => self.remote_devices.asked.is_some(),
             Modal::SnippetScope => w.snippet_scope_confirm.is_some(),
             Modal::WhatsNew => w.whats_new.is_some(),
             Modal::Failures => w.failures.is_some(),
@@ -277,6 +283,7 @@ impl App {
             // Ctrl+Enter runs, Enter and Escape cancel.
             Modal::RunConfirm => self.run_confirmation_key(key, modifiers),
             Modal::LinkConfirm => self.link_confirmation_key(key, modifiers),
+            Modal::RemoteConfirm => self.remote_confirm_key(key, modifiers),
             Modal::SnippetScope => self.snippet_scope_key(key, modifiers),
             // Esc and Enter close it, the arrow keys scroll it.
             Modal::WhatsNew => self.whats_new_key(key, modifiers),

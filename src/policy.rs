@@ -28,6 +28,7 @@ use crate::i18n::{fill, tr};
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
+use crate::remote::devices::policy::DeviceRules;
 use crate::remote::paths::policy::RemoteRules;
 use crate::tunnels::allowed::TunnelRules;
 use crate::vpn::allowed::VpnRules;
@@ -265,8 +266,10 @@ pub struct Policy {
     /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
     pub vpn: VpnRules,
     // Remote access
-    /// `[remote]`: remote access, its relays, the direct path, the highest trust level.
+    /// `[remote]`: remote access, its relays and the direct path (`remote::paths`).
     pub remote: RemoteRules,
+    /// `[remote]` too: the highest trust level of paired devices, the longest guest access.
+    pub remote_devices: DeviceRules,
 }
 
 /// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
@@ -436,6 +439,7 @@ impl Policy {
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
             remote: RemoteRules::unrestricted(),
+            remote_devices: DeviceRules::unrestricted(),
         }
     }
 
@@ -463,6 +467,7 @@ impl Policy {
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
             remote: RemoteRules::strictest(),
+            remote_devices: DeviceRules::strictest(),
         }
     }
 
@@ -771,6 +776,7 @@ impl Policy {
         rows.extend(self.vpn.summary());
         // Remote access
         rows.extend(self.remote.summary());
+        rows.extend(self.remote_devices.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -1246,7 +1252,10 @@ impl Reader {
             // Pane VPN
             (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
             // Remote access
-            (Table::Remote, key) => return self.policy.remote.make_strictest(key),
+            (Table::Remote, key) => {
+                return self.policy.remote_devices.make_strictest(key)
+                    || self.policy.remote.make_strictest(key)
+            }
             _ => return false,
         }
         true
@@ -1390,7 +1399,14 @@ impl Reader {
             // Pane VPN
             (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
             // Remote access
-            (Table::Remote, key, value) => self.policy.remote.apply(key, value),
+            (Table::Remote, key, value) => {
+                // The devices' keys first, then the paths' (one table, two owners).
+                if self.policy.remote_devices.apply(key, value.clone()) {
+                    true
+                } else {
+                    self.policy.remote.apply(key, value)
+                }
+            }
             _ => false,
         };
         if !understood {
@@ -2234,6 +2250,7 @@ mod tests {
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
                 remote: RemoteRules::unrestricted(),
+                remote_devices: DeviceRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));

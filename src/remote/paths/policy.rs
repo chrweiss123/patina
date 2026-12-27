@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The `[remote]` table of the system policy: remote access, the relays it may use, the direct
-//! path and the highest trust level a paired device may get.
+//! The keys of the `[remote]` table of the system policy that belong to the paths: remote
+//! access at all, the relays it may use and the direct path. (The trust levels in the same
+//! table are the devices' keys, `remote/devices/policy.rs`.)
 //!
 //! ```toml
 //! [remote]
@@ -10,14 +11,11 @@
 //! forbidden_relays = ["relay.other.example"] # never these
 //! direct_path = false                # forbid the direct path (LAN, WireGuard)
 //! pq_only = true                     # the outer layer only with a hybrid post-quantum group
-//! max_trust_level = "trusted"        # "own", "trusted", "guest" or "none"
 //! ```
 //!
 //! Preset relays appear in every user's relay list and cannot be edited or removed there; the
 //! user still needs an access key for them (an invitation). A value Patina does not understand
 //! makes that setting as strict as possible, as for every table of the policy.
-
-use patina_link::TrustLevel;
 
 use crate::config::Value;
 use crate::i18n::{fill, tr};
@@ -40,8 +38,6 @@ pub struct RemoteRules {
     pub direct_path: bool,
     /// The outer layer must have a hybrid post-quantum group, whatever the user chose.
     pub pq_only: bool,
-    /// The highest trust level a paired device may get; `None`: no device may connect.
-    pub max_trust: Option<TrustLevel>,
 }
 
 /// Why the policy refuses something.
@@ -67,15 +63,6 @@ fn names(entry: &str, relay: &Relay) -> bool {
     match RelayFingerprint::parse(entry) {
         Some(fp) => fp == relay.fingerprint,
         None => entry.eq_ignore_ascii_case(&relay.host),
-    }
-}
-
-fn level_key(level: Option<TrustLevel>) -> &'static str {
-    match level {
-        Some(TrustLevel::Own) => "own",
-        Some(TrustLevel::Trusted) => "trusted",
-        Some(TrustLevel::Guest) => "guest",
-        None => "none",
     }
 }
 
@@ -108,7 +95,6 @@ impl RemoteRules {
             forbidden: Vec::new(),
             direct_path: true,
             pq_only: false,
-            max_trust: Some(TrustLevel::Own),
         }
     }
 
@@ -120,7 +106,6 @@ impl RemoteRules {
             forbidden: Vec::new(),
             direct_path: false,
             pq_only: true,
-            max_trust: None,
         }
     }
 
@@ -148,15 +133,6 @@ impl RemoteRules {
         } else {
             Ok(())
         }
-    }
-
-    /// `level` as the policy allows it: lowered to the highest allowed level, `None` when no
-    /// device may connect. For the device store (trust levels are the devices' part).
-    pub fn clamp_level(&self, level: TrustLevel) -> Option<TrustLevel> {
-        if !self.enabled {
-            return None;
-        }
-        self.max_trust.map(|max| level.min(max))
     }
 
     /// The relays in effect: the preset ones first (they win over a user relay of the same
@@ -193,15 +169,6 @@ impl RemoteRules {
                     None => return false,
                 }
             }
-            ("max_trust_level", Value::Str(s)) => {
-                self.max_trust = match s.as_str() {
-                    "own" => Some(TrustLevel::Own),
-                    "trusted" => Some(TrustLevel::Trusted),
-                    "guest" => Some(TrustLevel::Guest),
-                    "none" => None,
-                    _ => return false,
-                }
-            }
             _ => return false,
         }
         true
@@ -216,7 +183,6 @@ impl RemoteRules {
             // A forbidden list that cannot be read: no relay at all.
             "forbidden_relays" => self.relays = Some(Vec::new()),
             "preset_relays" => self.preset = Vec::new(),
-            "max_trust_level" => self.max_trust = None,
             _ => return false,
         }
         true
@@ -249,23 +215,9 @@ impl RemoteRules {
                 tr("Only post-quantum").to_owned(),
             ));
         }
-        rows.push((
-            tr("Highest trust level").to_owned(),
-            match self.max_trust {
-                Some(TrustLevel::Own) => tr("Own device"),
-                Some(TrustLevel::Trusted) => tr("Trusted"),
-                Some(TrustLevel::Guest) => tr("Guest"),
-                None => tr("None"),
-            }
-            .to_owned(),
-        ));
         rows
     }
 
-    /// The `max_trust_level` value as written in the policy (docs, tests).
-    pub fn max_trust_key(&self) -> &'static str {
-        level_key(self.max_trust)
-    }
 }
 
 #[cfg(test)]
@@ -284,8 +236,7 @@ mod tests {
              relays = [\"{FP}\"]\n\
              forbidden_relays = [\"bad.example\"]\n\
              direct_path = false\n\
-             pq_only = true\n\
-             max_trust_level = \"trusted\"\n"
+             pq_only = true\n"
         );
         let parsed = parse(&text);
         assert_eq!(parsed.problems, []);
@@ -305,14 +256,6 @@ mod tests {
         assert_eq!(rules.check_relay(&bad), Err(Refusal::Relay));
         assert_eq!(rules.check_direct(), Err(Refusal::Direct));
         assert!(rules.pq_only);
-        assert_eq!(
-            rules.clamp_level(TrustLevel::Own),
-            Some(TrustLevel::Trusted)
-        );
-        assert_eq!(
-            rules.clamp_level(TrustLevel::Guest),
-            Some(TrustLevel::Guest)
-        );
         // The preset relay comes first and wins over a user relay of the same name.
         let user = vec![relay("office"), relay("home")];
         let names: Vec<_> = rules
@@ -336,22 +279,16 @@ mod tests {
         let rules = parse("[remote]\nenabled = false\n").policy.remote;
         assert_eq!(rules.check_relay(&relay("a")), Err(Refusal::Disabled));
         assert_eq!(rules.check_direct(), Err(Refusal::Disabled));
-        assert_eq!(rules.clamp_level(TrustLevel::Guest), None);
         assert_eq!(rules.summary().len(), 1);
-        let none = parse("[remote]\nmax_trust_level = \"none\"\n")
-            .policy
-            .remote;
-        assert_eq!(none.clamp_level(TrustLevel::Own), None);
-        assert_eq!(none.max_trust_key(), "none");
     }
 
     #[test]
     fn values_that_are_not_understood_are_as_strict_as_possible() {
-        let odd = parse("[remote]\nrelays = [\"not a host\"]\nmax_trust_level = \"boss\"\n")
-            .policy
-            .remote;
+        let parsed = parse("[remote]\nrelays = [\"not a host\"]\nmax_trust_level = \"own\"\n");
+        // The devices' key of the same table is theirs, not a problem.
+        assert_eq!(parsed.problems, []);
+        let odd = parsed.policy.remote;
         assert_eq!(odd.relays, Some(Vec::new()));
-        assert_eq!(odd.max_trust, None);
         assert!(odd.enabled);
         let forbidden = parse("[remote]\nforbidden_relays = [\"a b\"]\n")
             .policy
@@ -364,6 +301,5 @@ mod tests {
         let open = RemoteRules::unrestricted();
         assert_eq!(open.check_relay(&relay("a")), Ok(()));
         assert_eq!(open.check_direct(), Ok(()));
-        assert_eq!(open.clamp_level(TrustLevel::Own), Some(TrustLevel::Own));
     }
 }

@@ -312,7 +312,7 @@ fn serve_classical(mut tcp: TcpStream, config: Arc<rustls::ServerConfig>, identi
         .unwrap()
         .to_vec();
     let mut s = rustls::StreamOwned::new(conn, tcp);
-    let mut read = |s: &mut rustls::StreamOwned<rustls::ServerConnection, TcpStream>| {
+    let read = |s: &mut rustls::StreamOwned<rustls::ServerConnection, TcpStream>| {
         let mut len = [0u8; 4];
         s.read_exact(&mut len).ok()?;
         let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
