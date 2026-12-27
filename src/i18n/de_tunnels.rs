@@ -336,6 +336,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Tunnel “{name}”: {reason}", "Tunnel „{name}“: {reason}"),
     ("Tunnels {count}", "Tunnel {count}"),
     (
+        "{active} of 1 SSH tunnel active – click for the list",
+        "{active} von 1 SSH-Tunnel aktiv – Klick zeigt die Liste",
+    ),
+    (
         "{active} of {total} SSH tunnels active – click for the list",
         "{active} von {total} SSH-Tunneln aktiv – Klick zeigt die Liste",
     ),

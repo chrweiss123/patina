@@ -225,6 +225,8 @@ pub enum BarStatus {
 pub fn receiving_text(receiving: usize, members: usize) -> String {
     if receiving >= members {
         crate::layouts::panes_text(receiving)
+    } else if members == 1 {
+        fill(tr("{n} of 1 pane"), &[("n", &receiving.to_string())])
     } else {
         fill(
             tr("{n} of {total} panes"),
@@ -371,6 +373,11 @@ mod tests {
         assert_eq!(receiving_text(1, 1), "1 pane");
         assert_eq!(receiving_text(4, 5), "4 of 5 panes");
         assert_eq!(receiving_text(0, 2), "0 of 2 panes");
+        assert_eq!(receiving_text(0, 1), "0 of 1 pane");
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = [receiving_text(0, 1), receiving_text(0, 2)];
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, ["0 von 1 Pane", "0 von 2 Panes"]);
     }
 
     #[test]
