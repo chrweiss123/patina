@@ -33,6 +33,9 @@ pub const MAX_COMMANDS: usize = 16;
 pub const STATUS_INTERVAL: std::ops::RangeInclusive<u32> = 5..=3600;
 /// `refresh_interval` (API 2): 0 (no periodic call) or this range in seconds.
 pub const REFRESH_INTERVAL: std::ops::RangeInclusive<u32> = 30..=86400;
+/// `timer_min_interval` (API 3): the shortest interval of the plugin's timers, in seconds
+/// (`timer::SECS`; 1 when the manifest names none).
+pub const TIMER_MIN_INTERVAL: std::ops::RangeInclusive<u32> = super::timer::SECS;
 pub const MAX_SECRET_LABEL: usize = 40;
 pub const MAX_SECRET_PREFIX: usize = 32;
 /// `[[channel]]` tables a plugin may publish, and channels of other plugins it may read.
@@ -86,6 +89,8 @@ pub struct Manifest {
     pub reads: Vec<String>,
     /// Its settings fields, in the order of the manifest (API 2, `[[setting]]`).
     pub settings: Vec<SettingDef>,
+    /// The shortest interval its timers may have, in seconds (API 3; 1 = the floor).
+    pub timer_min_interval: u32,
 }
 
 /// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
@@ -310,6 +315,7 @@ const TOP_KEYS: &[&str] = &[
     "status_interval",
     "refresh_interval",
     "reads",
+    "timer_min_interval",
 ];
 /// The keys of `[network]`.
 const NETWORK_KEYS: &[&str] = &["hosts"];
@@ -952,7 +958,7 @@ fn build(
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
-        Some(Value::Int(n)) if n == 1 || n == 2 => n as u32,
+        Some(Value::Int(n)) if (1..=i64::from(API)).contains(&n) => n as u32,
         Some(Value::Int(n)) if n > i64::from(API) => return Err(ManifestError::NewerApi(n)),
         Some(_) => return Err(ManifestError::Invalid("api")),
     };
@@ -1024,6 +1030,15 @@ fn build(
             n as u32
         }
         Some(_) => return Err(ManifestError::Invalid("refresh_interval")),
+    };
+    let timer_min_interval = match take(&mut top, "timer_min_interval") {
+        None => *TIMER_MIN_INTERVAL.start(),
+        Some(Value::Int(n))
+            if api >= 3 && u32::try_from(n).is_ok_and(|n| TIMER_MIN_INTERVAL.contains(&n)) =>
+        {
+            n as u32
+        }
+        Some(_) => return Err(ManifestError::Invalid("timer_min_interval")),
     };
     let reads = match take(&mut top, "reads") {
         None => None,
@@ -1108,6 +1123,7 @@ fn build(
         channels,
         reads,
         settings,
+        timer_min_interval,
     })
 }
 
@@ -1234,6 +1250,27 @@ title_de = "Auswahl an das nächste Pane senden"
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));
         assert!(err.message().contains("newer"));
         assert!(ManifestError::Syntax(3).message().contains('3'));
+    }
+
+    #[test]
+    fn api_three_reads_and_may_name_the_shortest_timer_interval() {
+        let three = parse(&GOOD.replace("api = 1", "api = 3")).unwrap();
+        assert_eq!((three.api, three.timer_min_interval), (3, 1));
+        let five = parse(&GOOD.replace("api = 1", "api = 3\ntimer_min_interval = 5")).unwrap();
+        assert_eq!(five.timer_min_interval, 5);
+        for bad in ["0", "31536001", "\"5\"", "-1"] {
+            let text = GOOD.replace("api = 1", &format!("api = 3\ntimer_min_interval = {bad}"));
+            assert_eq!(
+                parse(&text),
+                Err(ManifestError::Invalid("timer_min_interval")),
+                "{bad}"
+            );
+        }
+        // API 1 and 2 do not know the key.
+        for api in ["api = 1", "api = 2"] {
+            let text = GOOD.replace("api = 1", &format!("{api}\ntimer_min_interval = 5"));
+            assert!(parse(&text).is_err(), "{api}");
+        }
     }
 
     const SOURCE: &str = r#"api = 2

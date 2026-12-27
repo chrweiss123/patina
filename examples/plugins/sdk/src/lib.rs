@@ -97,6 +97,25 @@ pub struct Request {
     /// switched Patina's Git info off.
     #[serde(default)]
     pub git: Option<PaneGit>,
+    /// The name of the timer of a `timer` call (API 3, see [`Response::timer`]).
+    #[serde(default)]
+    pub timer: Option<String>,
+    /// The current time, UTC, in milliseconds since 1970 (API 3, every request).
+    #[serde(default)]
+    pub now_ms: Option<u64>,
+    /// The local time zone of the user's computer (API 3, every request).
+    #[serde(default)]
+    pub tz: Option<TimeZone>,
+}
+
+/// The local time zone (API 3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct TimeZone {
+    /// The IANA name (`Europe/Berlin`), when Patina knows it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Seconds east of UTC at the time of the request (3600 for CET, 7200 for CEST).
+    pub offset_secs: i32,
 }
 
 /// The Git repository of the focused pane (right `pane.git`), as Patina read it with read-only
@@ -242,6 +261,12 @@ pub enum Call<'a> {
     /// Rules to suggest, asked for once after loading (API 2, right `rule.suggest`): answer
     /// with [`Response::rules`].
     Rules,
+    /// Once after loading (API 3): the place to start timers ([`Response::timer`]). Like
+    /// `refresh`, it may fetch and publish but never types anything.
+    Start,
+    /// A tick of the plugin's timer with this name (API 3). Like `refresh`, it may fetch and
+    /// publish but never types anything.
+    Timer(&'a str),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -260,6 +285,8 @@ impl Request {
                 None => Call::Other,
             },
             "rules" => Call::Rules,
+            "start" => Call::Start,
+            "timer" => Call::Timer(self.timer.as_deref().unwrap_or_default()),
             _ => Call::Other,
         }
     }
@@ -502,6 +529,19 @@ pub struct Response {
     /// What the `fetched` call gets back (at most [`MAX_STATE`] bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Timers to start, change or stop (API 3; at most [`MAX_TIMERS`]): see [`Response::timer`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub timers: Vec<Timer>,
+}
+
+/// A timer of the plugin (API 3): every `every_secs` seconds Patina calls the plugin with a
+/// `timer` call and this name; 0 stops the timer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Timer {
+    /// `[a-z0-9-]`, at most 40 characters.
+    pub name: String,
+    /// At least [`MIN_TIMER_SECS`] and the manifest's `timer_min_interval`; 0 stops it.
+    pub every_secs: u32,
 }
 
 impl Response {
@@ -561,6 +601,16 @@ impl Response {
             state: state.map(str::to_owned),
             ..Self::default()
         }
+    }
+
+    /// Also starts or changes the timer `name` (API 3): a `timer` call every `every_secs`
+    /// seconds; 0 stops it. The same interval again keeps the timer's schedule.
+    pub fn timer(mut self, name: &str, every_secs: u32) -> Self {
+        self.timers.push(Timer {
+            name: name.to_owned(),
+            every_secs,
+        });
+        self
     }
 
     /// Publishes `data` in the plugin's channel `channel` (API 2).
@@ -692,8 +742,39 @@ mod tests {
                 "failed", "Failed", "!=0",
             )
             .mark("block")]),
+            Call::Start => Response::empty().timer("poll", 30),
+            Call::Timer(name) => Response::status(name, 5).timer(name, 0),
             Call::Status | Call::Other => Response::empty(),
         }
+    }
+
+    #[test]
+    fn timer_calls_and_the_clock_of_api_three() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":3,"call":"timer","timer":"poll","lang":"en","now_ms":1700000000123,
+                "tz":{"name":"Europe/Berlin","offset_secs":3600}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.call(), Call::Timer("poll"));
+        assert_eq!(request.now_ms, Some(1_700_000_000_123));
+        let tz = request.tz.clone().unwrap();
+        assert_eq!(
+            (tz.name.as_deref(), tz.offset_secs),
+            (Some("Europe/Berlin"), 3600)
+        );
+        assert_eq!(
+            serde_json::to_value(echo_command(&request)).unwrap(),
+            serde_json::json!({"actions":[{"status":{"text":"poll","secs":5}}],
+                "timers":[{"name":"poll","every_secs":0}]})
+        );
+        let start: Request =
+            serde_json::from_str(r#"{"api":3,"call":"start","lang":"en"}"#).unwrap();
+        assert_eq!(start.call(), Call::Start);
+        assert_eq!(start.tz, None);
+        assert_eq!(
+            serde_json::to_value(echo_command(&start)).unwrap(),
+            serde_json::json!({"timers":[{"name":"poll","every_secs":30}]})
+        );
     }
 
     fn run(request: &str) -> serde_json::Value {

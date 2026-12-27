@@ -69,6 +69,7 @@ mod de_recording;
 mod de_rule_editor;
 mod de_rules;
 mod de_runbooks;
+mod de_runtime;
 mod de_schemes;
 mod de_search;
 mod de_sessions;
@@ -89,7 +90,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 78] = [
+const TABLES: [&[(&str, &str)]; 79] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -168,6 +169,7 @@ const TABLES: [&[(&str, &str)]; 78] = [
     de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
+    de_runtime::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -679,6 +681,7 @@ pub(crate) mod tests {
             include_str!("vpn/conf.rs"),
             include_str!("vpn/keys.rs"),
             include_str!("vpn/ns.rs"),
+            include_str!("plugin/timer.rs"),
         ] {
             assert_translated(source);
         }

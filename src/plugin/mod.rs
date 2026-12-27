@@ -24,6 +24,8 @@ pub mod repo;
 pub mod secret;
 pub mod settings;
 pub mod source;
+pub mod timer;
+pub mod timezone;
 pub mod trust;
 
 #[cfg(test)]

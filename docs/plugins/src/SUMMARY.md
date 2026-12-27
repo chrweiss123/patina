@@ -14,6 +14,7 @@
 - [Calls and answers](calls.md)
 - [API reference (Rust SDK)](api-reference.md)
 - [Data channels](channels.md)
+- [Timers and the clock](timers.md)
 - [Network](network.md)
 - [Secrets](secrets.md)
 - [Rules](rules.md)

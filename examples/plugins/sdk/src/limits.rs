@@ -42,3 +42,11 @@ pub const MAX_STATE: usize = 8 << 10;
 pub const MAX_CHANNEL_DATA: usize = 16 << 10;
 /// A channel takes one value in this many seconds.
 pub const PUBLISH_SECONDS: u64 = 10;
+
+/// The shortest interval of a timer, in seconds (API 3); the manifest's `timer_min_interval` may
+/// ask for a longer one.
+pub const MIN_TIMER_SECS: u32 = 1;
+/// The longest interval of a timer, in seconds (a year).
+pub const MAX_TIMER_SECS: u32 = 31_536_000;
+/// The most timers one plugin may have at a time.
+pub const MAX_TIMERS: usize = 32;

@@ -67,6 +67,10 @@ pub enum FetchFor {
     Command,
     Status,
     Refresh,
+    /// A timer's call (API 3, `timer.rs`).
+    Timer,
+    /// The call once after loading (API 3).
+    Start,
 }
 
 impl FetchFor {
@@ -75,6 +79,8 @@ impl FetchFor {
             FetchFor::Command => "command",
             FetchFor::Status => "status",
             FetchFor::Refresh => "refresh",
+            FetchFor::Timer => "timer",
+            FetchFor::Start => "start",
         }
     }
 }
@@ -143,6 +149,12 @@ pub enum Call {
     RuleEvent(Box<RuleEvent>),
     /// The rules the plugin suggests (API 2, right `rule.suggest`), asked for once after loading.
     Rules,
+    /// A tick of the plugin's timer `name` (API 3): like `refresh`, it may not type anything.
+    Timer {
+        name: String,
+    },
+    /// The call once after loading (API 3), where a plugin starts its timers.
+    Start,
 }
 
 impl Call {
@@ -156,6 +168,8 @@ impl Call {
             Call::Fetched { .. } => "fetched",
             Call::RuleEvent(_) => "rule_event",
             Call::Rules => "rules",
+            Call::Timer { .. } => "timer",
+            Call::Start => "start",
         }
     }
 
@@ -165,6 +179,8 @@ impl Call {
             Call::Command { .. } => Some(FetchFor::Command),
             Call::Status => Some(FetchFor::Status),
             Call::Refresh => Some(FetchFor::Refresh),
+            Call::Timer { .. } => Some(FetchFor::Timer),
+            Call::Start => Some(FetchFor::Start),
             Call::Hosts
             | Call::Snippets
             | Call::Fetched { .. }
@@ -192,8 +208,13 @@ impl Call {
             self,
             Call::Status
                 | Call::Refresh
+                | Call::Timer { .. }
+                | Call::Start
                 | Call::Fetched {
-                    origin: FetchFor::Status | FetchFor::Refresh,
+                    origin: FetchFor::Status
+                        | FetchFor::Refresh
+                        | FetchFor::Timer
+                        | FetchFor::Start,
                     ..
                 }
         )
@@ -227,6 +248,13 @@ struct Request<'a> {
     settings: Option<&'a SettingsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     git: Option<&'a PaneGit>,
+    /// API 3: the timer of a `timer` call, the time (UTC, ms) and the local time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timer: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    now_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tz: Option<super::timezone::Zone>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -448,6 +476,12 @@ pub fn request_json_git(
         git: git.filter(|_| {
             api >= 2 && matches!(call, Call::Command { .. } | Call::Status | Call::Refresh)
         }),
+        timer: match call {
+            Call::Timer { name } => Some(name),
+            _ => None,
+        },
+        now_ms: (api >= 3).then(crate::clock::now_millis),
+        tz: (api >= 3).then(|| super::timezone::zone(crate::clock::now_secs())),
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -846,7 +880,9 @@ pub fn parse_output(
         | Call::Status
         | Call::Refresh
         | Call::Fetched { .. }
-        | Call::RuleEvent(_) => {
+        | Call::RuleEvent(_)
+        | Call::Timer { .. }
+        | Call::Start => {
             let raw_actions = raw.actions.unwrap_or_default();
             if raw_actions.len() > MAX_ACTIONS {
                 return Err(invalid("too many actions"));
@@ -1064,6 +1100,9 @@ mod tests {
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
+        assert_eq!(sdk::MAX_TIMERS, super::super::timer::MAX_TIMERS);
+        assert_eq!(sdk::MIN_TIMER_SECS, *super::super::timer::SECS.start());
+        assert_eq!(sdk::MAX_TIMER_SECS, *super::super::timer::SECS.end());
     }
 
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {
