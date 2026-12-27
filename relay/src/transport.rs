@@ -109,11 +109,12 @@ pub async fn accept(
 }
 
 /// The client address a trusted proxy names: the last entry of `X-Forwarded-For` (the one the
-/// proxy itself added), else `X-Real-IP`.
+/// proxy itself added), else `X-Real-IP`. Several header lines count as one list in order
+/// (RFC 9110, 5.3): a proxy may append its own line after one the client sent.
 fn forwarded_for(req: &Request) -> Option<IpAddr> {
     let headers = req.headers();
-    if let Some(value) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        return value.rsplit(',').next()?.trim().parse().ok();
+    if let Some(value) = headers.get_all("x-forwarded-for").iter().next_back() {
+        return value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok();
     }
     headers.get("x-real-ip")?.to_str().ok()?.trim().parse().ok()
 }

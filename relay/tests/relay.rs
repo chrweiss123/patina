@@ -478,14 +478,9 @@ fn websocket_modes_carry_the_same_protocol() {
     }
 }
 
-#[test]
-fn a_trusted_proxy_names_the_client_address_for_the_brake() {
-    let relay = start(
-        "ws",
-        "trusted_proxies = [\"127.0.0.1\"]",
-        "[limits]\nbrake_base_secs = 30\n",
-    );
-    // A client behind the proxy (X-Forwarded-For) fails once.
+/// A WebSocket client through a trusted proxy on loopback that sends the `X-Forwarded-For`
+/// header lines `forwarded` (in order) and then a wrong access proof. Whether it got a hello.
+fn fail_behind_proxy(relay: &TestRelay, forwarded: &[&str]) -> bool {
     let mut tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut request = tungstenite::client::IntoClientRequest::into_client_request(format!(
@@ -493,19 +488,27 @@ fn a_trusted_proxy_names_the_client_address_for_the_brake() {
         relay.port
     ))
     .unwrap();
-    request
-        .headers_mut()
-        .insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
-    let (mut ws, _) = tungstenite::client(request, &mut tcp).unwrap();
+    for value in forwarded {
+        request
+            .headers_mut()
+            .append("x-forwarded-for", value.parse().unwrap());
+    }
+    let Ok((mut ws, _)) = tungstenite::client(request, &mut tcp) else {
+        return false;
+    };
     let nonce = [3; 32];
-    ws.send(tungstenite::Message::Binary(
-        RelayFrame::ClientHello { version: 1, nonce }
-            .encode()
-            .into(),
-    ))
-    .unwrap();
-    let tungstenite::Message::Binary(hello) = ws.read().unwrap() else {
-        panic!("no hello")
+    if ws
+        .send(tungstenite::Message::Binary(
+            RelayFrame::ClientHello { version: 1, nonce }
+                .encode()
+                .into(),
+        ))
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(tungstenite::Message::Binary(hello)) = ws.read() else {
+        return false;
     };
     let RelayFrame::Hello { challenge, .. } = RelayFrame::decode(&hello).unwrap() else {
         panic!("no hello")
@@ -516,11 +519,40 @@ fn a_trusted_proxy_names_the_client_address_for_the_brake() {
         .unwrap();
     ws.send(tungstenite::Message::Binary(proof.encode().into()))
         .unwrap();
+    true
+}
+
+#[test]
+fn a_trusted_proxy_names_the_client_address_for_the_brake() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    // A client behind the proxy (X-Forwarded-For) fails once.
+    assert!(fail_behind_proxy(&relay, &["198.51.100.7"]));
     wait_until(|| relay.logs().contains("access denied"));
     // The braked address is the forwarded one, not the proxy: others still get through.
     let (mut ok, _) = relay.joined(Mode::PlainWs { path: "/".into() });
     ok.ping(7).unwrap();
     assert_eq!(ok.recv().unwrap(), RelayFrame::Pong(7));
+    assert!(!fail_behind_proxy(&relay, &["198.51.100.7"]));
+}
+
+#[test]
+fn a_client_cannot_choose_its_forwarded_address() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    // The client sends its own header line naming someone else; the proxy appends a line of
+    // its own (as HAProxy's `option forwardfor` does) with the real address.
+    assert!(fail_behind_proxy(&relay, &["203.0.113.9", "198.51.100.7"]));
+    wait_until(|| relay.logs().contains("access denied"));
+    // The real address is braked, the one the client named is not.
+    assert!(!fail_behind_proxy(&relay, &["198.51.100.7"]));
+    assert!(fail_behind_proxy(&relay, &["203.0.113.9"]));
 }
 
 #[test]
