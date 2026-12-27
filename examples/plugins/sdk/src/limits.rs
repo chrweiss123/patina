@@ -55,3 +55,15 @@ pub const PUBLISH_SECONDS: u64 = 10;
 pub const MAX_FILE: usize = 64 << 20;
 /// What the `file` call gets back (`state` of a file request), in bytes (API 3).
 pub const MAX_FILE_STATE: usize = 64 << 10;
+/// The longest notice Patina shows, in characters (API 3).
+pub const MAX_NOTICE_CHARS: usize = 200;
+/// The longest label of a notice's button, in characters (API 3).
+pub const MAX_LABEL_CHARS: usize = 24;
+/// The longest text of a header element, in characters (API 3; the header shows the first 48,
+/// the tooltip all of it).
+pub const MAX_HEADER_CHARS: usize = 120;
+/// The longest tooltip of a header element, in characters (API 3).
+pub const MAX_TIP_CHARS: usize = 300;
+/// The longest title and body of a desktop notification, in characters (API 3).
+pub const MAX_NOTIFY_TITLE: usize = 60;
+pub const MAX_NOTIFY_BODY: usize = 200;

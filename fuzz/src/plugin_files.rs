@@ -399,6 +399,7 @@ pub fn plugin_fetch(data: &[u8]) {
 /// (valid ssh targets, snippets that never press Enter, few actions, harmless text to send).
 pub fn plugin_output(data: &[u8]) {
     use crate::plugin::api::{self, Action, Call, Output};
+    use crate::plugin::display;
     let calls = [
         Call::Command {
             id: "x".into(),
@@ -411,8 +412,8 @@ pub fn plugin_output(data: &[u8]) {
         Call::RuleEvent(Box::default()),
         Call::Rules,
     ];
-    for call in &calls {
-        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
+    for (call, plugin_api) in calls.iter().flat_map(|call| [(call, 2), (call, 3)]) {
+        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz", plugin_api) else {
             continue;
         };
         match output {
@@ -471,10 +472,54 @@ pub fn plugin_output(data: &[u8]) {
                             let json = serde_json::to_vec(data).unwrap();
                             assert!(json.len() <= crate::plugin::channels::MAX_DATA);
                         }
+                        Action::Notice(notice) => {
+                            assert!(plugin_api >= 3, "a notice of API {plugin_api}");
+                            assert!(!notice.text.is_empty());
+                            assert!(notice.text.chars().count() <= display::MAX_NOTICE_CHARS);
+                            assert!(!notice.text.chars().any(crate::cleantext::is_hidden));
+                            assert!(display::NOTICE_SECS.contains(&notice.secs));
+                            if let Some((label, click)) = &notice.action {
+                                assert!(!label.is_empty());
+                                assert!(label.chars().count() <= display::MAX_LABEL_CHARS);
+                                check_click(click);
+                            }
+                        }
+                        Action::Header(header) => {
+                            assert!(plugin_api >= 3, "a header element of API {plugin_api}");
+                            if let Some(header) = header {
+                                assert!(!header.text.is_empty() || header.icon.is_some());
+                                assert!(header.text.chars().count() <= display::MAX_HEADER_CHARS);
+                                assert!(!header.text.chars().any(crate::cleantext::is_hidden));
+                                assert!(header
+                                    .icon
+                                    .is_none_or(|icon| display::ICONS.contains(&icon)));
+                                if let Some(tip) = &header.tip {
+                                    assert!(tip.chars().count() <= display::MAX_TIP_CHARS);
+                                }
+                                if let Some(click) = &header.click {
+                                    check_click(click);
+                                }
+                            }
+                        }
+                        Action::Notify(desktop) => {
+                            assert!(plugin_api >= 3, "a notification of API {plugin_api}");
+                            assert!(!desktop.title.is_empty());
+                            for part in [&desktop.title, &desktop.body] {
+                                assert!(!part.contains(['<', '>', '&', '\n']));
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/// A click of a notice or header element names one command or panel with a valid name.
+fn check_click(click: &crate::plugin::display::Click) {
+    use crate::plugin::display::Click;
+    match click {
+        Click::Command(id) | Click::Panel(id) => assert!(valid_name(id), "{id:?}"),
     }
 }
 

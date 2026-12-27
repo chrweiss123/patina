@@ -545,6 +545,10 @@ mod tests {
             ("serial_app.rs", include_str!("serial_app.rs")),
             ("vpn_app.rs", include_str!("vpn_app.rs")),
             ("settings_vpn.rs", include_str!("settings_vpn.rs")),
+            (
+                "plugin_display_app.rs",
+                include_str!("plugin_display_app.rs"),
+            ),
         ];
         for (name, source) in sources {
             // Only the code, not the tests at the end of the file.

@@ -15,6 +15,7 @@ pub mod actlog;
 pub mod api;
 pub mod archive;
 pub mod channels;
+pub mod display;
 pub mod exchange;
 pub mod file;
 pub mod install;
@@ -47,7 +48,7 @@ pub const MAX_NAME: usize = 40;
 pub enum Right {
     /// Commands in the command palette.
     Palette,
-    /// A short hint in the header.
+    /// A short hint in the header (API 3: an element of its own there, see `display.rs`).
     Status,
     /// A host source for quick connect and the host lists.
     Hosts,
@@ -71,6 +72,8 @@ pub enum Right {
     /// The Git branch and remote of the focused pane's folder in its `command`, `status` and
     /// `refresh` calls (API 2, Patina 2.0; see `git_info.rs`).
     PaneGit,
+    /// Desktop notifications (API 3, see `display.rs`).
+    Notify,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -78,7 +81,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 14] = [
+    pub const ALL: [Right; 15] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -91,6 +94,7 @@ impl Right {
         Right::RuleEvents,
         Right::RuleSuggest,
         Right::PaneGit,
+        Right::Notify,
         Right::Files,
         Right::Programs,
     ];
@@ -110,6 +114,7 @@ impl Right {
             Right::RuleEvents => "rule.events",
             Right::RuleSuggest => "rule.suggest",
             Right::PaneGit => "pane.git",
+            Right::Notify => "notify",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -158,6 +163,7 @@ impl Right {
             Right::RuleEvents => tr("Receive events of your rules"),
             Right::RuleSuggest => tr("Suggest rules"),
             Right::PaneGit => tr("Git branch and remote of the active pane"),
+            Right::Notify => tr("Desktop notifications"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -178,6 +184,7 @@ impl Right {
             Right::RuleEvents => tr("Rule events"),
             Right::RuleSuggest => tr("Rule ideas"),
             Right::PaneGit => tr("Git"),
+            Right::Notify => tr("Notify"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

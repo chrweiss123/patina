@@ -20,6 +20,7 @@
 - [Rules](rules.md)
 - [Settings fields](settings.md)
 - [Files](files.md)
+- [Notices, header element and desktop notifications](display.md)
 - [Limits](limits.md)
 - [The module (other languages)](module.md)
 

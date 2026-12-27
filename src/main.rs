@@ -119,6 +119,8 @@ mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_display;
+mod plugin_display_app;
 mod plugin_net;
 mod plugin_rt;
 mod plugin_tool;
@@ -900,6 +902,8 @@ struct Win {
     meter_items: Vec<meter::Item>,
     /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
     plugin_hint: Option<plugin_app::Hint>,
+    /// The header elements of plugins of API 3 (kept in step by `App::sync_plugin_items`).
+    plugin_items: Vec<plugin_display::HeaderItem>,
     /// The pills of the header the tab strip makes room for: the one of automatic rules and
     /// the one of the SSH tunnels (kept in step by `App::sync_header_pills`).
     header_pills: (Option<bool>, Option<titlebar::TunnelPill>),
@@ -1336,6 +1340,8 @@ enum Message {
     Dnd(dnd_app::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
+    /// The notices and header elements of plugins (see `plugin_display_app.rs`).
+    PluginDisplay(plugin_display::Msg),
     /// A finished export or import of the settings (see `transfer_app.rs`).
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
@@ -3018,6 +3024,9 @@ impl App {
             Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
             Bar::AutomaticPause => return self.toggle_automatic_pause(),
             Bar::OpenTunnels => return self.open_tunnel_list(None),
+            Bar::PluginItem(name) => {
+                return self.plugin_display_message(plugin_display::Msg::HeaderClick(name))
+            }
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -3776,6 +3785,7 @@ impl App {
             Message::Guard(message) => return self.guard_message(message),
             Message::Dnd(message) => return self.dnd_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
+            Message::PluginDisplay(message) => return self.plugin_display_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
@@ -6053,6 +6063,7 @@ impl App {
                     .plugin_hint
                     .as_ref()
                     .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
+                items: &win.plugin_items,
                 strip_offset: win.tab_scroll,
                 automatic: self.automatic_pill(),
                 tunnels: self.tunnel_pill(),
@@ -6399,11 +6410,19 @@ impl App {
         let mut layers = Vec::new();
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(toast::view(
-                hint,
-                Message::ToastDismiss,
-                hint.action.map(Message::ToastJump),
-            ));
+            layers.push(match hint.plugin.as_deref() {
+                Some(notice) => plugin_display::toast_view(
+                    hint,
+                    notice,
+                    Message::ToastDismiss,
+                    Message::PluginDisplay(plugin_display::Msg::NoticeAction),
+                ),
+                None => toast::view(
+                    hint,
+                    Message::ToastDismiss,
+                    hint.action.map(Message::ToastJump),
+                ),
+            });
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {

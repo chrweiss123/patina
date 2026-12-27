@@ -1121,6 +1121,10 @@ fn right_hint(right: Right) -> Option<String> {
             tr("Shown in Settings → Rules: you accept each one, and none runs without asking.")
                 .to_owned(),
         ),
+        Right::Notify => Some(
+            tr("Shown by your desktop with the plugin's name; presentation mode masks their text.")
+                .to_owned(),
+        ),
         Right::PaneGit => Some(
             tr("Branch and remote (host and repository path, never a password) of a local pane's folder, from the Git info. With network access the plugin can send them to its servers.")
                 .to_owned(),

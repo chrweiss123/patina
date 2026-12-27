@@ -1084,6 +1084,10 @@ fn build(
     if api == 1 && stage_two {
         return Err(ManifestError::Invalid("api"));
     }
+    // API 3: desktop notifications. An older manifest does not know the right (as before).
+    if api < 3 && rights.contains(&Right::Notify) {
+        return Err(ManifestError::UnknownRight(Right::Notify.id().to_owned()));
+    }
     let reads = reads.unwrap_or_default();
     let channels = channel_defs(channel_drafts)?;
     // API 2: a right to publish comes with channels, a right to read with channels to read.
@@ -1938,5 +1942,25 @@ hosts = ["tickets.example.com"]
     fn a_byte_order_mark_and_comments_are_fine() {
         let text = format!("\u{feff}# a plugin\n{GOOD}");
         assert!(parse(&text).is_ok());
+    }
+
+    #[test]
+    fn the_right_notify_needs_api_3() {
+        let text = |api: u32| {
+            format!("api = {api}\nname = \"n\"\nversion = \"1\"\nauthor = \"a\"\ndescription = \"d\"\nrights = [\"notify\"]\n")
+        };
+        let manifest = parse(&text(3)).unwrap();
+        assert!(manifest.grantable(Right::Notify));
+        assert!(
+            !Right::Notify.sensitive(),
+            "on at install like the other plain rights"
+        );
+        for api in [1, 2] {
+            assert_eq!(
+                parse(&text(api)),
+                Err(ManifestError::UnknownRight("notify".into())),
+                "as before for API {api}"
+            );
+        }
     }
 }

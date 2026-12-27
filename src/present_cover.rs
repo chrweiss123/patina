@@ -989,13 +989,42 @@ type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
 fn presentation_mode_masks_bars_headers_menus_and_notices() {
     use crate::view::ViewEvent;
     crate::i18n::set_language(crate::i18n::Lang::En);
-    let surfaces: [Surface; 16] = [
+    let surfaces: [Surface; 18] = [
         ("notice", |app, _| {
             app.show_toast(format!("Command finished in {SAMPLE}"));
             true
         }),
         ("notice bar", |app, _| {
             app.notices.push(format!("Config: {SAMPLE}"));
+            true
+        }),
+        ("plugin notice", |app, _| {
+            app.w.toast = Some(crate::toast::Toast {
+                text: format!("Alarm on {SAMPLE}"),
+                until: std::time::Instant::now() + std::time::Duration::from_secs(60),
+                action: None,
+                plugin: Some(Box::new(crate::plugin_display::ToastNotice {
+                    plugin: "alarms".into(),
+                    title: SAMPLE.into(),
+                    level: crate::plugin::display::Level::Warning,
+                    action: Some((
+                        "Show".into(),
+                        crate::plugin::display::Click::Command("show".into()),
+                    )),
+                })),
+            });
+            true
+        }),
+        ("plugin header element", |app, _| {
+            app.w.window_width = 3000.0;
+            app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
+                plugin: "alarms".into(),
+                text: SAMPLE.into(),
+                icon: Some(crate::icons::Glyph::Bell),
+                tone: crate::plugin::display::Tone::Error,
+                tip: format!("Plugin: Alarms\n{SAMPLE}"),
+                clickable: true,
+            }];
             true
         }),
         ("crash notice", |app, _| {

@@ -281,6 +281,8 @@ pub(crate) struct Plugin {
     pub(crate) rule_suggestions: Vec<crate::rules_suggest::Suggestion>,
     /// The values of its settings fields.
     pub(crate) fields: Fields,
+    /// Its header element and the limits of its notices (API 3, see `plugin_display_app.rs`).
+    pub(crate) display: crate::plugin_display_app::PluginDisplay,
 }
 
 impl Plugin {
@@ -303,6 +305,7 @@ impl Plugin {
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
             rule_suggestions: Vec::new(),
+            display: Default::default(),
         }
     }
 
@@ -510,11 +513,11 @@ impl Plugins {
         Self::default()
     }
 
-    fn find(&self, name: &str) -> Option<&Plugin> {
+    pub(crate) fn find(&self, name: &str) -> Option<&Plugin> {
         self.list.iter().find(|plugin| plugin.name() == name)
     }
 
-    fn find_mut(&mut self, name: &str) -> Option<&mut Plugin> {
+    pub(crate) fn find_mut(&mut self, name: &str) -> Option<&mut Plugin> {
         self.list.iter_mut().find(|plugin| plugin.name() == name)
     }
 
@@ -524,7 +527,13 @@ impl Plugins {
         self.runtime.is_some() || self.caller.is_some()
     }
 
-    fn record(&self, plugin: &str, right: Right, pane: Option<PaneId>, outcome: Outcome) {
+    pub(crate) fn record(
+        &self,
+        plugin: &str,
+        right: Right,
+        pane: Option<PaneId>,
+        outcome: Outcome,
+    ) {
         self.record_count(plugin, right, pane, outcome, None);
     }
 
@@ -741,12 +750,14 @@ impl App {
         for win in self.windows_mut() {
             win.plugin_hint = None;
         }
+        self.sync_plugin_items(Instant::now());
     }
 
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
         let task = self.plugin_message_inner(message);
         self.plugin_show_notes();
         self.plugin_page_refresh();
+        self.sync_plugin_items(Instant::now());
         Task::batch([task, self.plugin_token_check()])
     }
 
@@ -1376,7 +1387,8 @@ impl App {
         let plugin_api = plugin.installed.manifest.api;
         let answer = match result {
             Ok(bytes) => file::ask_of(plugin_api, kind, &bytes).and_then(|ask| {
-                api::parse_output(&kind.call(), &bytes, name, &title).map(|output| (output, ask))
+                api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)
+                    .map(|output| (output, ask))
             }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
@@ -1449,6 +1461,9 @@ impl App {
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
                 &[("plugin", &title), ("error", error)],
             ));
+        } else if kind == Kind::Command && plugin.installed.manifest.api >= 3 {
+            // API 3 shows notices on their own: an error stays an error, marked as one.
+            self.plugin_error_notice(name, &title, error);
         } else if kind == Kind::Command {
             self.show_toast(fill(
                 tr("Plugin “{plugin}”: {error}"),
@@ -1503,6 +1518,9 @@ impl App {
                         Action::Publish { channel, data } => {
                             self.plugin_publish(name, &channel, data);
                         }
+                        Action::Notice(notice) => self.plugin_notice(name, notice),
+                        Action::Header(header) => self.plugin_header(name, header),
+                        Action::Notify(desktop) => self.plugin_notify(name, desktop),
                     }
                 }
             }
@@ -1883,6 +1901,7 @@ impl App {
                 win.plugin_hint = None;
             }
         }
+        self.sync_plugin_items(now);
         let mut due = Vec::new();
         for plugin in &mut self.plugins.list {
             let Some(at) = plugin.next_status else {
@@ -1918,7 +1937,9 @@ impl App {
 
     /// The tick, while a hint is shown or a status or refresh call can become due.
     pub(crate) fn plugin_subscription(&self) -> iced::Subscription<Message> {
-        let hint = self.windows().any(|win| win.plugin_hint.is_some());
+        let hint = self
+            .windows()
+            .any(|win| win.plugin_hint.is_some() || !win.plugin_items.is_empty());
         let due = self.plugins.list.iter().any(|plugin| {
             (plugin.next_status.is_some() && plugin.may(Right::Status))
                 || (plugin.next_refresh.is_some() && plugin.state == State::Running)
@@ -3364,8 +3385,14 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 }
             }
         }
-        match api::parse_output(&call, &answer, &manifest.name, &manifest.title) {
-            Ok(Output::Hosts { hosts, dropped }) => lines.push(format!(
+        match api::parse_output(
+            &call,
+            &answer,
+            &manifest.name,
+            &manifest.title,
+            manifest.api,
+        ) {
+            Ok(Output::Hosts { hosts, dropped, .. }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
                 hosts.len()
             )),
