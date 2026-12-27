@@ -951,7 +951,17 @@ impl App {
                     .iter()
                     .any(|element| matches!(element, ui::Element::Table(_)));
                 for element in &tree.elements {
-                    parts.push(element_view(open, element, true));
+                    let view = element_view(open, element, true);
+                    // Beside a table nothing scrolls as a whole: a form scrolls itself.
+                    parts.push(match element {
+                        ui::Element::Form { id, .. } if fills => scrollable(view)
+                            .id(form_scroll_id(id))
+                            .direction(theme::scroll_vertical())
+                            .style(theme::scrollbar_style)
+                            .height(Length::Fill)
+                            .into(),
+                        _ => view,
+                    });
                 }
             }
         }
@@ -1018,6 +1028,10 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
 
 fn filter_id(table: &str) -> iced::widget::Id {
     iced::widget::Id::from(format!("plugin-panel-filter-{table}"))
+}
+
+fn form_scroll_id(form: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("plugin-panel-form-{form}"))
 }
 
 fn scroll_id(table: &str) -> iced::widget::Id {

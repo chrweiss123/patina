@@ -707,3 +707,66 @@ fn sidebar_answers_show_notices_header_and_notifications_and_set_timers() {
     };
     assert!(refused(Right::Status) && refused(Right::Notify));
 }
+
+/// The scrollables of a laid-out window: their id, height and content height.
+#[derive(Default)]
+struct Scrollables(Vec<(Option<iced::advanced::widget::Id>, f32, f32)>);
+
+impl iced::advanced::widget::Operation for Scrollables {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.0
+            .push((id.cloned(), bounds.height, content_bounds.height));
+    }
+}
+
+#[test]
+fn a_tall_form_beside_a_table_scrolls() {
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        Font::DEFAULT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let fields: Vec<Value> = (0..60)
+        .map(|i| json!({"id": format!("f{i}"), "type": "text", "label": "Field"}))
+        .collect();
+    let mut value = tree(20);
+    value["panel"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "form", "id": "edit", "fields": fields}));
+    answer(&mut app, &value);
+    let mut element = app.view();
+    let mut widgets = WidgetTree::new(&element);
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let node = element
+        .as_widget_mut()
+        .layout(&mut widgets, &renderer, &limits);
+    let mut found = Scrollables::default();
+    element.as_widget_mut().operate(
+        &mut widgets,
+        iced::advanced::Layout::new(&node),
+        &renderer,
+        &mut found,
+    );
+    let form = iced::advanced::widget::Id::from("plugin-panel-form-edit");
+    let scroll = found
+        .0
+        .iter()
+        .find(|(id, ..)| id.as_ref() == Some(&form))
+        .expect("the form scrolls");
+    assert!(scroll.2 > scroll.1, "taller than its place: {scroll:?}");
+}
