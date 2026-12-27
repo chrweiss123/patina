@@ -1233,9 +1233,14 @@ done
     #[test]
     fn a_huge_line_is_a_protocol_error() {
         let dir = TempDir::for_programs();
+        // Written beforehand and sent by one `cat`: made on the fly by a pipeline it could take
+        // longer than the tests' answer deadline on a busy machine.
+        let mut huge = vec![b'a'; 2 << 20];
+        huge.push(b'\n');
+        std::fs::write(dir.join("huge"), huge).unwrap();
         let program = fake(
             &dir,
-            "head -c 2097152 /dev/zero | tr '\\0' 'a'\necho\nexec sleep 5\n",
+            &format!("cat \"{}/huge\"\nexec sleep 5\n", dir.display()),
         );
         let (_link, rx) = Link::start(&program, &[]).unwrap();
         assert_eq!(ended(&all_events(rx)), End::Protocol);
