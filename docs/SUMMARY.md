@@ -46,6 +46,7 @@
 - [Snippets](snippets.md)
 - [Runbooks](runbooks.md)
 - [File browser](file-browser.md)
+- [AI assistant](ai-assistant.md)
 - [Profiles](profiles.md)
 
 # Logs

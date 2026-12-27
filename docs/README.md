@@ -51,6 +51,7 @@ for writing plugins.
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
 - [Profiles](profiles.md)
+- [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
 
 ## Logs
 

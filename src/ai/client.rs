@@ -161,7 +161,10 @@ fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
         (Kind::Ollama, Purpose::Chat) => format!("{base}/api/chat"),
         (Kind::Ollama, Purpose::Models) => format!("{base}/api/tags"),
         (Kind::OpenAi, purpose) => {
-            let has_path = !crate::urlhost::split(base).tail.trim_matches('/').is_empty();
+            let has_path = !crate::urlhost::split(base)
+                .tail
+                .trim_matches('/')
+                .is_empty();
             let root = if has_path {
                 base.to_owned()
             } else {

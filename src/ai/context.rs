@@ -10,7 +10,7 @@
 //! first attachment or question until "New chat") holds
 //! 1. an attachment from the pane that waits to be sent,
 //! 2. a question whose attachments came from the pane, being answered or answered, or
-//! 3. a question asked while the pane had the focus (its answer's commands go there).
+//! 3. a question asked while the pane had the focus.
 //!
 //! Closing the sidebar keeps the conversation and so the indicator; "New chat" ends both. While a
 //! pane is AI active its "AI mode • provider/model" indicator is always shown.
