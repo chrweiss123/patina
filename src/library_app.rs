@@ -64,6 +64,8 @@ pub enum Msg {
         sent: Arc<Vec<(String, Option<String>)>>,
         result: Arc<Result<String, GitError>>,
     },
+    /// The own items no library holds (read off the window's thread).
+    Candidates(Arc<Vec<page::Candidate>>),
 }
 
 /// What a fetch brings, until the user applies or discards it.
@@ -102,6 +104,8 @@ pub struct State {
     pub bad: usize,
     /// The library a git job runs for (one at a time).
     pub busy: Option<String>,
+    /// The library to remove as soon as its git job ends.
+    pub remove_after: Option<String>,
     /// Libraries still to fetch after the start (one after the other, until one has
     /// something to review).
     pub start_queue: Vec<String>,
@@ -145,13 +149,25 @@ impl State {
         self.libraries.iter_mut().find(|library| library.id == id)
     }
 
-    /// (kind, name here) of every item any library holds.
+    /// [`tracked_key`] of every item any library holds.
     fn tracked(&self) -> BTreeSet<(Kind, String)> {
         self.libraries
             .iter()
             .flat_map(|library| library.items.iter())
-            .filter_map(|(path, item)| Some((layout::kind_of(path)?, item.local.clone())))
+            .filter_map(|(path, item)| {
+                let kind = layout::kind_of(path)?;
+                Some(tracked_key(kind, layout::plugin_of(path), &item.local))
+            })
             .collect()
+    }
+}
+
+/// (kind, name here) of an item; for plugin data the name is `plugin/key` (the same key of
+/// two plugins is two items).
+fn tracked_key(kind: Kind, plugin: Option<&str>, name: &str) -> (Kind, String) {
+    match (kind, plugin) {
+        (Kind::PluginData, Some(plugin)) => (kind, format!("{plugin}/{name}")),
+        _ => (kind, name.to_owned()),
     }
 }
 
@@ -173,6 +189,33 @@ struct Local {
 }
 
 impl Local {
+    /// Patina's own items: `snippets` and `rules` as they are, the host lists read from
+    /// `hosts_file`, the runbooks and plugin stores read when asked for.
+    fn read(
+        snippets: Snippets,
+        rules: Vec<Spec>,
+        hosts_file: Option<PathBuf>,
+        runbooks: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
+    ) -> Local {
+        let hosts = hosts_file.and_then(|path| {
+            let file = lists::load_file(&path).ok()?;
+            Some((path, file))
+        });
+        Local {
+            snippets,
+            snippets_changed: false,
+            rules,
+            rules_changed: false,
+            hosts,
+            hosts_changed: false,
+            runbooks,
+            runbook_writes: BTreeMap::new(),
+            data_dir,
+            data_writes: BTreeMap::new(),
+        }
+    }
+
     /// The item of `kind` called `name` here (`path`: its library path, for plugin data).
     fn get(&self, kind: Kind, path: &str, name: &str) -> Option<Item> {
         match kind {
@@ -307,7 +350,12 @@ impl Local {
                 let Some((_, file)) = &mut self.hosts else {
                     return Err(tr("Host lists are not available here.").to_owned());
                 };
-                let at = replace.and_then(|old| file.lists.iter().position(|l| l.name == old));
+                // A list only on this device is never replaced: the library's goes beside it.
+                let at = replace.and_then(|old| {
+                    file.lists
+                        .iter()
+                        .position(|l| l.name == old && !l.device_only)
+                });
                 if let Some(at) = at {
                     list.device_only = false;
                     file.lists.remove(at);
@@ -326,6 +374,10 @@ impl Local {
             (Kind::Runbook, Item::Runbook(text)) => {
                 if self.runbooks.is_none() {
                     return Err(tr("Runbooks are not available here.").to_owned());
+                }
+                if replace.is_some_and(|old| self.unreadable(kind, path, old)) {
+                    // Never over a runbook here that cannot be read.
+                    return Err(String::new());
                 }
                 let file = path.rsplit('/').next().unwrap_or("runbook.md");
                 let name = match replace {
@@ -426,14 +478,36 @@ impl Local {
                 1 => format!("{stem}.md"),
                 n => format!("{stem}-{n}.md"),
             })
-            .find(|candidate| !self.taken(Kind::Runbook, "", candidate))
+            .find(|candidate| {
+                !self.runbook_on_disk(candidate) && !self.taken(Kind::Runbook, "", candidate)
+            })
             .expect("a number is free")
+    }
+
+    /// Whether a file `name` is in the runbooks folder (also one Patina cannot read: too
+    /// large, not UTF-8; it is still the user's) and no write of this apply is planned for it.
+    fn runbook_on_disk(&self, name: &str) -> bool {
+        !self.runbook_writes.contains_key(name)
+            && self
+                .runbooks
+                .as_ref()
+                .is_some_and(|folder| std::fs::symlink_metadata(folder.join(name)).is_ok())
+    }
+
+    /// Whether the item of `kind` called `name` is here but cannot be read.
+    fn unreadable(&self, kind: Kind, path: &str, name: &str) -> bool {
+        kind == Kind::Runbook && self.runbook_on_disk(name) && self.get(kind, path, name).is_none()
     }
 }
 
 /// A runbook file name Patina writes: a file name of the layout ending in `.md`.
 fn runbook_name_ok(name: &str) -> bool {
     layout::kind_of(&format!("runbooks/{name}")) == Some(Kind::Runbook)
+}
+
+/// Whether `item` is a host list marked "Only on this device" (a library never reads it).
+fn device_only(item: &Item) -> bool {
+    matches!(item, Item::HostList(list) if list.device_only)
 }
 
 /// The name here of a library item that Patina does not hold yet.
@@ -459,26 +533,30 @@ fn shown_name(kind: Kind, path: &str, text: Option<&String>, local: Option<&Stri
 impl App {
     /// Patina's own items as they are now.
     fn library_local(&self) -> Local {
-        let hosts = self.library.hosts_file.clone().and_then(|path| {
-            let file = lists::load_file(&path).ok()?;
-            Some((path, file))
-        });
-        Local {
-            snippets: self.settings.snippets.clone(),
-            snippets_changed: false,
-            rules: self.settings.rules.list.clone(),
-            rules_changed: false,
-            hosts,
-            hosts_changed: false,
-            runbooks: self
-                .config_file
+        let (snippets, rules, hosts_file, runbooks, data_dir) = self.library_local_parts();
+        Local::read(snippets, rules, hosts_file, runbooks, data_dir)
+    }
+
+    /// What [`Local::read`] reads from: the own snippets and rules, the files and folders.
+    fn library_local_parts(
+        &self,
+    ) -> (
+        Snippets,
+        Vec<Spec>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    ) {
+        (
+            self.settings.snippets.clone(),
+            self.settings.rules.list.clone(),
+            self.library.hosts_file.clone(),
+            self.config_file
                 .path
                 .as_deref()
                 .map(crate::runbook::folder_beside),
-            runbook_writes: BTreeMap::new(),
-            data_dir: self.library.data_dir.clone(),
-            data_writes: BTreeMap::new(),
-        }
+            self.library.data_dir.clone(),
+        )
     }
 
     /// Mine for the merge: the items Patina holds from `library`, and for each new item of
@@ -497,13 +575,18 @@ impl App {
             let Some(kind) = layout::kind_of(path) else {
                 continue;
             };
-            if !local.available(kind, path) {
-                // Not reachable here (no plugin store, no host lists file): unchanged, never
-                // a removal.
+            let here = local.get(kind, path, &synced.local);
+            if !local.available(kind, path)
+                || here.as_ref().is_some_and(device_only)
+                || (here.is_none() && local.unreadable(kind, path, &synced.local))
+            {
+                // Not reachable here (no plugin store, no host lists file, a runbook that
+                // cannot be read) or only on this device: unchanged, never a removal, never
+                // sent.
                 if let Some(base) = &synced.base {
                     mine.insert(path.clone(), base.clone());
                 }
-            } else if let Some(item) = local.get(kind, path, &synced.local) {
+            } else if let Some(item) = here {
                 mine.insert(path.clone(), items::render(&item));
             }
             names.insert(path.clone(), synced.local.clone());
@@ -518,10 +601,16 @@ impl App {
             let Some(name) = name_for(kind, path, text) else {
                 continue;
             };
-            if tracked.contains(&(kind, name.clone())) {
+            // Held by another library: it comes in under a free name. Plugin data cannot get
+            // one (the key is what the plugin reads), so its value here is always compared.
+            if kind != Kind::PluginData && tracked.contains(&tracked_key(kind, None, &name)) {
                 continue;
             }
-            if let Some(item) = local.get(kind, path, &name) {
+            // A list only on this device is not compared: the library's comes in beside it.
+            if let Some(item) = local
+                .get(kind, path, &name)
+                .filter(|item| !device_only(item))
+            {
                 mine.insert(path.clone(), items::render(&item));
                 names.insert(path.clone(), name);
             }
@@ -658,10 +747,14 @@ impl App {
             self.library.start_queue.clear();
             return Task::none();
         }
-        match self.library.start_queue.pop() {
-            Some(id) => self.library_fetch(&id, Purpose::Fetch),
-            None => Task::none(),
+        // One the policy refuses (or without git) starts nothing: go on with the next.
+        while let Some(id) = self.library.start_queue.pop() {
+            let task = self.library_fetch(&id, Purpose::Fetch);
+            if self.library.busy.is_some() || self.library.review.is_some() {
+                return task;
+            }
         }
+        Task::none()
     }
 
     /// Starts a fetch of library `id` (making its clone first if there is none).
@@ -672,6 +765,20 @@ impl App {
         let Some(library) = self.library.library(id).cloned() else {
             return Task::none();
         };
+        // One review at a time: the waiting one is never replaced unseen.
+        let waiting = self
+            .library
+            .review
+            .as_ref()
+            .filter(|review| review.id != id);
+        if let Some(other) = waiting.and_then(|review| self.library.library(&review.id)) {
+            let text = fill(
+                tr("Apply or discard the changes from “{name}” first."),
+                &[("name", &other.name)],
+            );
+            self.library_status(id, text, true);
+            return Task::none();
+        }
         if let Some(why) = crate::policy::current().library.refusal(&library.url) {
             self.library_status(id, why.to_owned(), true);
             return Task::none();
@@ -713,7 +820,44 @@ impl App {
         })
     }
 
+    /// Forgets library `id` and removes its folder (its items stay here as the user's own).
+    fn library_remove(&mut self, id: &str) {
+        if let Some(dir) = &self.library.dir {
+            let _ = store::remove(dir, id);
+        }
+        self.library.libraries.retain(|library| library.id != id);
+        self.library.status.remove(id);
+        self.library.start_queue.retain(|queued| queued != id);
+        if self.library.review.as_ref().is_some_and(|r| r.id == id) {
+            self.library.review = None;
+        }
+        if self.library.outgoing.as_ref().is_some_and(|o| o.id == id) {
+            self.library.outgoing = None;
+        }
+        self.library_badges();
+    }
+
     pub(crate) fn library_message(&mut self, message: Msg) -> Task<Message> {
+        let id = match &message {
+            Msg::Fetched { id, .. } | Msg::Published { id, .. } => id,
+            Msg::Candidates(candidates) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.library.candidates = candidates.as_ref().clone();
+                    dialog.library.trim();
+                }
+                return Task::none();
+            }
+        };
+        if self.library.remove_after.as_ref() == Some(id) {
+            // Removed while git ran for it: what git did no longer counts.
+            let id = id.clone();
+            self.library.busy = None;
+            self.library.remove_after = None;
+            self.library_remove(&id);
+            let task = self.library_next_start();
+            self.library_page_refresh();
+            return task;
+        }
         let task = match message {
             Msg::Fetched {
                 id,
@@ -739,14 +883,41 @@ impl App {
                 self.library.busy = None;
                 self.library_published(&id, &sent, result.as_ref())
             }
+            Msg::Candidates(_) => Task::none(),
         };
         self.library_page_refresh();
-        task
+        Task::batch([task, self.library_candidates_job()])
     }
 
     /// A fetch came back: compares and shows (or, when nothing comes in, takes the new commit;
     /// for a publish, goes on to its list).
     fn library_fetched(&mut self, id: &str, purpose: Purpose, fetched: &Fetched) -> Task<Message> {
+        let task = self.library_compare(id, purpose, fetched);
+        // Items left as they are because they cannot be read here: say so.
+        let local = self.library_local();
+        let unreadable = self.library.library(id).map_or(0, |library| {
+            library
+                .items
+                .iter()
+                .filter(|(path, item)| {
+                    layout::kind_of(path)
+                        .is_some_and(|kind| local.unreadable(kind, path, &item.local))
+                })
+                .count()
+        });
+        if let (true, Some((text, _))) = (unreadable > 0, self.library.status.get_mut(id)) {
+            *text += " ";
+            *text += &count_text(
+                unreadable,
+                "1 item here could not be read and stays as it is.",
+                "{count} items here could not be read and stay as they are.",
+            );
+        }
+        task
+    }
+
+    /// Compares what a fetch found (see [`App::library_fetched`]).
+    fn library_compare(&mut self, id: &str, purpose: Purpose, fetched: &Fetched) -> Task<Message> {
         let Some(library) = self.library.library(id).cloned() else {
             return Task::none();
         };
@@ -781,6 +952,14 @@ impl App {
                 None => skipped += 1,
             }
         }
+        // Files of the library Patina could not use (a new item never goes over one).
+        let unusable: BTreeSet<String> = fetched
+            .files
+            .paths
+            .iter()
+            .filter(|path| !theirs.contains_key(*path))
+            .cloned()
+            .collect();
         let local = self.library_local();
         let (mine, names) = self.library_mine(&local, &library, &theirs);
         let plan = merge::plan(&library.base(), &mine, &theirs);
@@ -810,12 +989,14 @@ impl App {
         if purpose == Purpose::Fetch {
             return Task::none();
         }
+        let blocked = self.library_move_new_items(id, &unusable);
         let Some(library) = self.library.library(id).cloned() else {
             return Task::none();
         };
         let local = self.library_local();
         let (mine, _) = self.library_mine(&local, &library, &Tree::new());
-        let changes = merge::outgoing(&library.base(), &mine);
+        let mut changes = merge::outgoing(&library.base(), &mine);
+        changes.retain(|(path, _)| !blocked.contains(path));
         if changes.is_empty() {
             self.library_status(id, tr("Nothing to publish.").to_owned(), false);
             return Task::none();
@@ -832,19 +1013,73 @@ impl App {
         Task::none()
     }
 
+    /// Moves the not yet published items of library `id` whose path holds a file of the library
+    /// that Patina could not use to a free path; the paths that cannot move (plugin data,
+    /// named by its key), which are therefore not published.
+    fn library_move_new_items(&mut self, id: &str, unusable: &BTreeSet<String>) -> Vec<String> {
+        let mut blocked = Vec::new();
+        let Some(library) = self.library.library_mut(id) else {
+            return blocked;
+        };
+        let clashes: Vec<String> = library
+            .items
+            .iter()
+            .filter(|(path, item)| item.base.is_none() && unusable.contains(*path))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in &clashes {
+            let (Some(kind), Some(item)) = (layout::kind_of(path), library.items.remove(path))
+            else {
+                continue;
+            };
+            let name = match kind {
+                Kind::Runbook => item.local.strip_suffix(".md").unwrap_or(&item.local),
+                _ => &item.local,
+            };
+            let taken = |p: &str| library.items.contains_key(p) || unusable.contains(p);
+            match layout::free_path(kind, name, layout::plugin_of(path), taken) {
+                Some(free) => library.items.insert(free, item),
+                None => {
+                    blocked.push(path.clone());
+                    library.items.insert(path.clone(), item)
+                }
+            };
+        }
+        if !clashes.is_empty() {
+            self.library_save(id);
+            self.library_badges();
+        }
+        blocked
+    }
+
     /// Applies the review once every conflict has a choice.
     fn library_apply(&mut self) {
         let Some(review) = self.library.review.take() else {
-            return;
-        };
-        let Some(outcome) = merge::resolve(&review.plan, &review.choices) else {
-            self.library.review = Some(review);
             return;
         };
         let Some(library) = self.library.library(&review.id).cloned() else {
             return;
         };
         let mut local = self.library_local();
+        let (mine, names) = self.library_mine(&local, &library, &review.theirs);
+        if mine != review.mine {
+            // An item here changed since the fetch: compare again, the user checks once more.
+            let plan = merge::plan(&library.base(), &mine, &review.theirs);
+            let text = tr("Your items changed since the fetch: check the changes again.");
+            self.library_status(&review.id, text.to_owned(), false);
+            self.library.review = Some(Review {
+                mine,
+                names,
+                plan,
+                choices: BTreeMap::new(),
+                ..review
+            });
+            return;
+        }
+        let Some(outcome) = merge::resolve(&review.plan, &review.choices) else {
+            self.library.review = Some(review);
+            return;
+        };
         let paths: BTreeSet<&String> = review
             .theirs
             .keys()
@@ -853,6 +1088,8 @@ impl App {
             .collect();
         let mut items = BTreeMap::new();
         let mut failed = 0;
+        // Paths changed here, with what they should be now.
+        let mut changed: Vec<(String, Option<&String>)> = Vec::new();
         for path in paths {
             let Some(kind) = layout::kind_of(path) else {
                 continue;
@@ -881,6 +1118,7 @@ impl App {
                     }
                     continue;
                 }
+                changed.push((path.clone(), target));
             }
             let base = review.theirs.get(path).cloned();
             if target.is_none() && base.is_none() {
@@ -906,7 +1144,32 @@ impl App {
                 failed += 1;
             }
         }
-        failed += self.library_write(local);
+        let unwritten = self.library_write(local);
+        if unwritten > 0 {
+            // What did not reach the disk keeps its old state: the next fetch tries again
+            // (taking the library's version as the base would make it look removed here).
+            let now = self.library_local();
+            for (path, target) in &changed {
+                let Some(kind) = layout::kind_of(path) else {
+                    continue;
+                };
+                let Some(synced) = items.get(path) else {
+                    continue;
+                };
+                let render = |item: Item| items::render(&item.renamed(&synced.local));
+                let here = now.get(kind, path, &synced.local).map(render);
+                let wanted = target
+                    .and_then(|text| items::parse(kind, text.as_bytes()))
+                    .map(render);
+                if here != wanted {
+                    match library.items.get(path) {
+                        Some(old) => items.insert(path.clone(), old.clone()),
+                        None => items.remove(path),
+                    };
+                }
+            }
+        }
+        failed += unwritten;
         if let Some(library) = self.library.library_mut(&review.id) {
             library.items = items;
             library.commit = review.commit.clone();
@@ -1060,19 +1323,12 @@ impl App {
         let task = match request {
             Request::Add { name, url, branch } => self.library_add(name, url, branch),
             Request::Remove(id) => {
-                if self.library.busy.as_deref() != Some(id.as_str()) {
-                    if let Some(dir) = &self.library.dir {
-                        let _ = store::remove(dir, &id);
-                    }
-                    self.library.libraries.retain(|library| library.id != id);
-                    self.library.status.remove(&id);
-                    if self.library.review.as_ref().is_some_and(|r| r.id == id) {
-                        self.library.review = None;
-                    }
-                    if self.library.outgoing.as_ref().is_some_and(|o| o.id == id) {
-                        self.library.outgoing = None;
-                    }
-                    self.library_badges();
+                if self.library.busy.as_deref() == Some(id.as_str()) {
+                    let text = tr("It is removed as soon as git is done.").to_owned();
+                    self.library_status(&id, text, false);
+                    self.library.remove_after = Some(id);
+                } else {
+                    self.library_remove(&id);
                 }
                 Task::none()
             }
@@ -1133,9 +1389,10 @@ impl App {
                 self.library_copy(&id, &path);
                 Task::none()
             }
+            Request::Expanded => Task::none(),
         };
         self.library_page_refresh();
-        task
+        Task::batch([task, self.library_candidates_job()])
     }
 
     fn library_add(&mut self, name: String, url: String, branch: String) -> Task<Message> {
@@ -1163,11 +1420,14 @@ impl App {
             self.library_page_error(tr("Patina has no data folder for libraries.").to_owned());
             return Task::none();
         };
-        let taken: Vec<String> = self
-            .library
-            .libraries
-            .iter()
-            .map(|l| l.id.clone())
+        // Every folder there, also one whose state could not be read: it is never taken over
+        // (its clone would still fetch from its own URL).
+        let taken: Vec<String> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .chain(self.library.libraries.iter().map(|l| l.id.clone()))
             .collect();
         let library = Library {
             version: store::VERSION,
@@ -1198,7 +1458,11 @@ impl App {
 
     /// Adds an own item to library `id`: it goes out with the next publish.
     fn library_share(&mut self, id: &str, kind: Kind, name: &str, plugin: Option<&str>) {
-        if self.library.tracked().contains(&(kind, name.to_owned())) {
+        if self
+            .library
+            .tracked()
+            .contains(&tracked_key(kind, plugin, name))
+        {
             return;
         }
         let local = self.library_local();
@@ -1275,13 +1539,38 @@ impl App {
         self.library_status(id, text, error);
     }
 
-    /// The own items no library holds, for "Add to library".
-    fn library_candidates(&self) -> Vec<page::Candidate> {
+    /// Reads the own items no library holds for the page, off the window's thread (only
+    /// while the items of a library are shown).
+    fn library_candidates_job(&mut self) -> Task<Message> {
+        let shown = self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.library.expanded.is_some());
+        if !shown {
+            return Task::none();
+        }
         let tracked = self.library.tracked();
-        let local = self.library_local();
+        let (snippets, rules, hosts_file, runbooks, data_dir) = self.library_local_parts();
+        let job = move || {
+            let local = Local::read(snippets, rules, hosts_file, runbooks, data_dir);
+            candidates(&local, &tracked)
+        };
+        #[cfg(test)]
+        if self.library.run_now {
+            return self.library_message(Msg::Candidates(Arc::new(job())));
+        }
+        Task::perform(crate::updater::blocking(job), |result| {
+            Message::Library(Msg::Candidates(Arc::new(result.unwrap_or_default())))
+        })
+    }
+}
+
+/// The own items no library holds, for "Add to library".
+fn candidates(local: &Local, tracked: &BTreeSet<(Kind, String)>) -> Vec<page::Candidate> {
+    {
         let mut out = Vec::new();
         let mut push = |kind: Kind, name: String, plugin: Option<String>| {
-            if !tracked.contains(&(kind, name.clone())) {
+            if !tracked.contains(&tracked_key(kind, plugin.as_deref(), &name)) {
                 out.push(page::Candidate { kind, name, plugin });
             }
         };
@@ -1327,7 +1616,9 @@ impl App {
         }
         out
     }
+}
 
+impl App {
     /// The settings page shows the libraries as they are now.
     pub(crate) fn library_page_refresh(&mut self) {
         if self.settings_dialog.is_none() {
@@ -1415,7 +1706,6 @@ impl App {
                     .collect(),
             }
         });
-        let candidates = self.library_candidates();
         let busy = self.library.busy.clone();
         let blocked = (!policy.enabled)
             .then(|| tr("The system policy does not allow team libraries.").to_owned())
@@ -1430,7 +1720,6 @@ impl App {
             page.rows = rows;
             page.review = review;
             page.outgoing = outgoing;
-            page.candidates = candidates;
             page.busy = busy;
             page.blocked = blocked;
             page.presets = policy.urls.clone().unwrap_or_default();

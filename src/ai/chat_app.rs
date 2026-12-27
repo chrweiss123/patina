@@ -176,7 +176,8 @@ struct Choice {
 
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
+        // The list draws its own text, not a widget of `present_view`.
+        f.write_str(&crate::present_view::shown(&self.label))
     }
 }
 

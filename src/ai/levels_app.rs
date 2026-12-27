@@ -24,7 +24,8 @@ struct Choice {
 
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
+        // The list draws its own text, not a widget of `present_view`.
+        f.write_str(&crate::present_view::shown(&self.label))
     }
 }
 
@@ -232,5 +233,28 @@ impl App {
             settings.set(Kind::Provider, id, None);
             self.ai_set_levels(settings);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_level_list_shows_its_entries_masked_in_presentation_mode() {
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            Vec::new(),
+            Vec::new(),
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        let choice = Choice {
+            rank: Some(1),
+            label: "Internal (10.1.2.3)".into(),
+        };
+        let shown = choice.to_string();
+        crate::present_view::set(None);
+        assert!(!shown.contains("10.1.2.3"), "{shown}");
     }
 }

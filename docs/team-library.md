@@ -12,9 +12,12 @@ own items without asking.
   - **ssh** (`git@host:team/library.git`, `ssh://…`): your key must be in the
     ssh agent (or have no passphrase) and the server's host key must be known
     (connect once with `ssh` or `git` in a terminal). Patina runs ssh in batch
-    mode: it never asks for a passphrase or a host key on a hidden terminal.
+    mode: it never asks for a passphrase or a host key on a hidden terminal. A
+    `core.sshCommand` in your global git config (for example `ssh -i ~/.ssh/team`)
+    is used, with `-o BatchMode=yes` added.
   - **https**: your git credential helper (`git config credential.helper`)
-    answers. A URL with a password in it is refused.
+    answers. A URL with a user name or password (or a token in their place)
+    in it is refused.
   - **A shared folder**: an absolute path or `file:///…` to a bare repository.
 - Your git name and e-mail address (`git config --global user.name` / `user.email`)
   for publishing: commits carry them.
@@ -98,6 +101,9 @@ item as Patina's is no change.
 ## Limits
 
 - One item per file; at most 1000 items and 16 MB per library.
+- The private clone may take at most 256 MiB on disk (history and files outside
+  the layout count too). A fetch that grows it past that is stopped, the clone is
+  removed and nothing is applied.
 - A renamed item is a removal and a new item.
 - Device-only host lists, host notes and connection types are not shared.
 - Removing an item here removes it from the library with your next publish (untick

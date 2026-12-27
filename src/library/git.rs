@@ -8,7 +8,8 @@
 //!
 //! - `GIT_TERMINAL_PROMPT=0`: git never asks on a terminal Patina does not show (it fails
 //!   instead, and the page says why);
-//! - ssh in batch mode (`ssh -o BatchMode=yes`) unless the user set `GIT_SSH_COMMAND` or
+//! - ssh in batch mode (`ssh -o BatchMode=yes`, or the `core.sshCommand` of the user's global
+//!   or system git config with `-o BatchMode=yes`) unless the user set `GIT_SSH_COMMAND` or
 //!   `GIT_SSH` themselves: no passphrase or host key question on a hidden terminal;
 //! - a fixed set of `-c` options of Patina's own: no hooks (`core.hooksPath=/dev/null`), no
 //!   fsmonitor, no `ext::` transport, objects checked on fetch; nothing from the repository's
@@ -45,6 +46,11 @@ const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: usize = MAX_TOTAL_BYTES + (4 << 20);
 /// The most of stderr that is kept for the message.
 const MAX_STDERR: usize = 16 << 10;
+/// The most disk space a library's clone (`repo.git`) may take: a fetch that grows it past
+/// this is stopped (git itself has no limit for what a server sends).
+pub const MAX_REPO_BYTES: u64 = 256 << 20;
+/// How often a fetch looks at the size of the clone.
+const WATCH_EVERY: Duration = Duration::from_millis(200);
 
 /// The options every call gets (Patina's own, never from the repository).
 const SAFE_CONFIG: [&str; 6] = [
@@ -76,6 +82,8 @@ pub enum GitError {
     Start(String),
     Timeout,
     TooLarge,
+    /// The clone grew past [`MAX_REPO_BYTES`] during a fetch (it was removed).
+    RepoTooLarge,
     /// The push was refused because the library has newer commits (fetch first).
     Rejected,
     /// git has no name and e-mail address for the commit.
@@ -94,6 +102,10 @@ impl GitError {
             GitError::Start(why) => fill(tr("git could not be started: {error}"), &[("error", why)]),
             GitError::Timeout => tr("git took too long and was stopped.").to_owned(),
             GitError::TooLarge => tr("The library is too large.").to_owned(),
+            GitError::RepoTooLarge => fill(
+                tr("The library's repository is larger than {size}: the fetch was stopped and nothing was applied."),
+                &[("size", &format!("{} MiB", MAX_REPO_BYTES >> 20))],
+            ),
             GitError::Rejected => {
                 tr("The library has changes you do not have yet: fetch them first.").to_owned()
             }
@@ -109,6 +121,7 @@ impl GitError {
             GitError::Start(_) => "start",
             GitError::Timeout => "timeout",
             GitError::TooLarge => "too large",
+            GitError::RepoTooLarge => "repository too large",
             GitError::Rejected => "rejected",
             GitError::NoIdentity => "no identity",
             GitError::Failed(_) => "failed",
@@ -122,6 +135,8 @@ pub struct Git {
     program: PathBuf,
     /// Extra environment (tests: an identity, as the temporary home has no git config).
     env: Vec<(String, String)>,
+    /// [`MAX_REPO_BYTES`] (tests: less).
+    max_repo: u64,
 }
 
 /// The files of a library at one commit, read from git's objects.
@@ -131,6 +146,8 @@ pub struct Files {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Files of the layout that were skipped (a link, too large, over the limits).
     pub skipped: usize,
+    /// Every path of the layout in the tree, read or skipped (a new item never takes one).
+    pub paths: std::collections::BTreeSet<String>,
 }
 
 /// One change of a publish: the path and its new bytes (`None`: remove it).
@@ -142,6 +159,7 @@ impl Git {
         crate::git_info::git_program().map(|program| Git {
             program: program.to_owned(),
             env: Vec::new(),
+            max_repo: MAX_REPO_BYTES,
         })
     }
 
@@ -189,9 +207,23 @@ impl Git {
         repo: Option<&Path>,
         args: &[OsString],
         input: Option<Vec<u8>>,
-        env: &[(&str, &Path)],
+        env: &[(&str, &std::ffi::OsStr)],
         timeout: Duration,
     ) -> Result<Vec<u8>, GitError> {
+        self.run_watched(repo, args, input, env, timeout, None)
+    }
+
+    /// [`Git::run`]; with `watch`, git is stopped when that folder grows past `max_repo`.
+    fn run_watched(
+        &self,
+        repo: Option<&Path>,
+        args: &[OsString],
+        input: Option<Vec<u8>>,
+        env: &[(&str, &std::ffi::OsStr)],
+        timeout: Duration,
+        watch: Option<&Path>,
+    ) -> Result<Vec<u8>, GitError> {
+        let over = |dir: &Path| dir_size(dir, self.max_repo) > self.max_repo;
         let mut command = self.command(repo);
         command
             .args(args)
@@ -232,9 +264,21 @@ impl Git {
         let (mut out, mut err) = (None, None);
         while out.is_none() || err.is_none() {
             let left = deadline.saturating_duration_since(Instant::now());
-            match rx.recv_timeout(left) {
+            let wait = if watch.is_some() {
+                left.min(WATCH_EVERY)
+            } else {
+                left
+            };
+            match rx.recv_timeout(wait) {
                 Ok((true, read)) => out = Some(read),
                 Ok((false, read)) => err = Some(read),
+                Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() && watch.is_some() => {
+                    if watch.is_some_and(over) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(GitError::RepoTooLarge);
+                    }
+                }
                 Err(_) => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -245,6 +289,9 @@ impl Git {
         let status = child
             .wait()
             .map_err(|err| GitError::Start(err.to_string()))?;
+        if watch.is_some_and(over) {
+            return Err(GitError::RepoTooLarge);
+        }
         let out = out
             .and_then(Result::ok)
             .ok_or_else(|| GitError::Start("unreadable output".into()))?;
@@ -269,6 +316,31 @@ impl Git {
             return Err(GitError::Rejected);
         }
         Err(GitError::Failed(last_lines(&err)))
+    }
+
+    /// The ssh command for a call that reaches the network when the user has no `GIT_SSH` or
+    /// `GIT_SSH_COMMAND` but a `core.sshCommand` in the global or system git config: that
+    /// command in batch mode (git runs it; Patina never does).
+    fn ssh_env(&self) -> SshEnv {
+        let user_set =
+            std::env::var_os("GIT_SSH_COMMAND").is_some() || std::env::var_os("GIT_SSH").is_some();
+        if user_set {
+            return SshEnv(None);
+        }
+        for scope in ["--global", "--system"] {
+            let args: Vec<OsString> = ["config", scope, "--get", "core.sshCommand"]
+                .iter()
+                .map(OsString::from)
+                .collect();
+            let Ok(out) = self.run(None, &args, None, &[], LOCAL_TIMEOUT) else {
+                continue;
+            };
+            let value = String::from_utf8_lossy(&out).trim().to_owned();
+            if !value.is_empty() {
+                return SshEnv(Some(OsString::from(format!("{value} -o BatchMode=yes"))));
+            }
+        }
+        SshEnv(None)
     }
 
     fn local(&self, repo: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
@@ -311,8 +383,22 @@ impl Git {
         .map(OsString::from)
         .chain([OsString::from(refspec)])
         .collect();
-        match self.run(Some(repo), &args, None, &[], NET_TIMEOUT) {
+        let ssh = self.ssh_env();
+        let fetched = self.run_watched(
+            Some(repo),
+            &args,
+            None,
+            &ssh.as_env(),
+            NET_TIMEOUT,
+            Some(repo),
+        );
+        match fetched {
             Ok(_) => {}
+            Err(GitError::RepoTooLarge) => {
+                // Its disk space back; the next fetch makes a new clone.
+                let _ = std::fs::remove_dir_all(repo);
+                return Err(GitError::RepoTooLarge);
+            }
             Err(GitError::Failed(lines)) if lines.contains("couldn't find remote ref") => {
                 return Ok(None);
             }
@@ -355,6 +441,7 @@ impl Git {
             if !is_item {
                 continue;
             }
+            files.paths.insert(path.to_owned());
             let [mode, kind, sha, size] = fields[..] else {
                 files.skipped += 1;
                 continue;
@@ -436,7 +523,7 @@ impl Git {
         message: &str,
     ) -> Result<String, GitError> {
         let index = work.join("index");
-        let index_env = [("GIT_INDEX_FILE", index.as_path())];
+        let index_env = [("GIT_INDEX_FILE", index.as_os_str())];
         let os = |args: &[&str]| -> Vec<OsString> { args.iter().map(OsString::from).collect() };
         match parent {
             Some(parent) => {
@@ -534,16 +621,52 @@ impl Git {
         check_hex(&commit)?;
         let refspec = format!("{commit}:refs/heads/{branch}");
         let push: Vec<OsString> = os(&["push", "-q", "--no-verify", "origin", "--", &refspec]);
-        self.run(Some(repo), &push, None, &[], NET_TIMEOUT)?;
+        let ssh = self.ssh_env();
+        self.run(Some(repo), &push, None, &ssh.as_env(), NET_TIMEOUT)?;
         // The remote branch is where the push put it.
         self.local(repo, &["update-ref", "--", &remote_ref(branch), &commit])?;
         Ok(commit)
     }
 }
 
+/// `GIT_SSH_COMMAND` for a network call (`None`: the default of [`Git::command`]).
+struct SshEnv(Option<OsString>);
+
+impl SshEnv {
+    fn as_env(&self) -> Vec<(&'static str, &std::ffi::OsStr)> {
+        self.0
+            .iter()
+            .map(|command| ("GIT_SSH_COMMAND", command.as_os_str()))
+            .collect()
+    }
+}
+
 /// Where the fetched branch is kept in the bare clone.
 fn remote_ref(branch: &str) -> String {
     format!("refs/remotes/origin/{branch}")
+}
+
+/// The bytes of the files under `dir` (links not followed), counted until past `stop`.
+fn dir_size(dir: &Path, stop: u64) -> u64 {
+    let mut total = 0u64;
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+            } else {
+                total += meta.len();
+            }
+            if total > stop {
+                return total;
+            }
+        }
+    }
+    total
 }
 
 /// Accepts only an object name (40 or 64 hex digits).
@@ -719,5 +842,112 @@ pub(crate) mod tests {
             "fatal: one fatal: two"
         );
         assert!(GitError::Rejected.message().contains("fetch"));
+    }
+}
+
+#[cfg(test)]
+mod ssh_tests {
+    use super::tests::{no_git, remote};
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn the_users_core_ssh_command_is_used_in_batch_mode() {
+        if no_git() || std::env::var_os("GIT_SSH_COMMAND").is_some() {
+            return;
+        }
+        let dir = crate::test_dir::TempDir::new();
+        let log = dir.path().join("log");
+        // Two fake ssh programs that only write down how they were called: the user's own
+        // (in core.sshCommand) and a plain `ssh` first in PATH.
+        let fake = |name: &str, path: &Path| {
+            let script = format!(
+                "#!/bin/sh\necho \"{name} $*\" >> '{}'\nexit 1\n",
+                log.display()
+            );
+            std::fs::write(path, script).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        fake("plain", &bin.join("ssh"));
+        let mine = dir.path().join("my-ssh");
+        fake("mine", &mine);
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(
+            home.join(".gitconfig"),
+            format!("[core]\n\tsshCommand = {}\n", mine.display()),
+        )
+        .unwrap();
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let git = Git::with_env(&[
+            ("HOME", home.to_str().unwrap()),
+            ("XDG_CONFIG_HOME", home.to_str().unwrap()),
+            ("PATH", &path),
+        ]);
+        let _ = remote(dir.path());
+        let repo = dir.path().join("clone.git");
+        git.init(&repo, "ssh://git.example.invalid/team/library.git", "main")
+            .unwrap();
+        assert!(git.fetch(&repo, "main").is_err());
+        let called = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(called.starts_with("mine "), "{called}");
+        assert!(called.contains("BatchMode=yes"), "{called}");
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::tests::{git, no_git, remote};
+    use super::*;
+
+    #[test]
+    fn a_fetch_that_grows_the_clone_past_its_limit_is_stopped() {
+        if no_git() {
+            return;
+        }
+        let dir = crate::test_dir::TempDir::new();
+        let remote = remote(dir.path());
+        // 1 MiB that does not compress, outside the layout (git fetches it all the same).
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let noise: Vec<u8> = (0..1 << 20)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed as u8
+            })
+            .collect();
+        std::fs::write(work.join("big.bin"), noise).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "-A"],
+            &["commit", "-q", "-m", "big"],
+            &["push", "-q", remote.to_str().unwrap(), "main"],
+        ] {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&work)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_NAME", "T")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "T")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let mut git = git();
+        git.max_repo = 512 << 10;
+        let repo = dir.path().join("clone.git");
+        git.init(&repo, remote.to_str().unwrap(), "main").unwrap();
+        assert_eq!(git.fetch(&repo, "main"), Err(GitError::RepoTooLarge));
+        // What it fetched is gone: the next fetch starts a new clone.
+        assert!(!repo.exists());
+        assert!(GitError::RepoTooLarge.message().contains("256 MiB"));
     }
 }

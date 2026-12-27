@@ -16,6 +16,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nutze eine https://- oder ssh://-URL, benutzer@host:pfad, eine file://-URL oder einen absoluten Pfad.",
     ),
     (
+        "An https URL must not contain a user name or password: set up a git credential helper (git config credential.helper).",
+        "Eine https-URL darf keinen Benutzernamen und kein Passwort enthalten: Richte einen git-Credential-Helper ein (git config credential.helper).",
+    ),
+    (
         "The URL must not contain a password: git asks your credential helper or ssh agent.",
         "Die URL darf kein Passwort enthalten: git fragt deinen Credential-Helper oder ssh-Agenten.",
     ),
@@ -74,6 +78,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Fetched: check the changes below and apply them.",
         "Abgerufen: Prüfe die Änderungen unten und übernimm sie.",
+    ),
+    (
+        "Your items changed since the fetch: check the changes again.",
+        "Deine Einträge haben sich seit dem Abrufen geändert: Prüfe die Änderungen erneut.",
+    ),
+    (
+        "Apply or discard the changes from “{name}” first.",
+        "Übernimm oder verwirf zuerst die Änderungen aus „{name}“.",
+    ),
+    (
+        "1 item here could not be read and stays as it is.",
+        "1 Eintrag hier konnte nicht gelesen werden und bleibt, wie er ist.",
+    ),
+    (
+        "{count} items here could not be read and stay as they are.",
+        "{count} Einträge hier konnten nicht gelesen werden und bleiben, wie sie sind.",
+    ),
+    (
+        "It is removed as soon as git is done.",
+        "Sie wird entfernt, sobald git fertig ist.",
+    ),
+    (
+        "The library's repository is larger than {size}: the fetch was stopped and nothing was applied.",
+        "Das Repository der Bibliothek ist größer als {size}: Das Abrufen wurde gestoppt, nichts wurde übernommen.",
     ),
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
