@@ -16,7 +16,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Emergency stop: end all remote connections and shares",
         "Not-Aus: alle Fernverbindungen und Freigaben beenden",
     ),
-    ("Remote access", "Fernzugriff"),
     ("Sharing", "Teilen"),
     // Panel
     ("Emergency stop", "Not-Aus"),
@@ -64,7 +63,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("offered", "angeboten"),
     ("watching", "schaut zu"),
     ("watching, may type", "schaut zu, darf tippen"),
-    ("Guest", "Gast"),
     ("Allow typing", "Tippen erlauben"),
     ("Stop typing", "Tippen entziehen"),
     ("Watched panes", "Angesehene Panes"),
@@ -159,10 +157,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("“{name}” cannot be reached.", "„{name}“ ist nicht erreichbar."),
     (
-        "Remote access is not set up on this device.",
-        "Fernzugriff ist auf diesem Gerät nicht eingerichtet.",
-    ),
-    (
         "This pane is connected to {host}, which matches your hint patterns.",
         "Dieses Pane ist mit {host} verbunden, das zu deinen Hinweis-Mustern passt.",
     ),
@@ -202,7 +196,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Settings
     ("Hint for these hosts", "Hinweis bei diesen Hosts"),
     (
-        "Sharing a pane connected to a matching host asks first (patterns as for live hosts, separated by commas).",
+        "Sharing a pane connected to a matching host shows a hint first (patterns as for live hosts, separated by commas).",
         "Ein Pane, das mit einem passenden Host verbunden ist, wird erst nach einem Hinweis geteilt (Muster wie bei Live-Hosts, durch Kommas getrennt).",
     ),
     ("Hint for panes with a VPN", "Hinweis bei Panes mit VPN"),
@@ -223,4 +217,28 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("1 minute", "1 Minute"),
     ("{count} minutes", "{count} Minuten"),
+    (
+        "A guest answered the code. Compare these digits with the guest's screen:",
+        "Ein Gast hat den Code eingegeben. Vergleiche diese Ziffern mit dem Bildschirm des Gasts:",
+    ),
+    (
+        "Guest paired: it joins once its connection is allowed.",
+        "Gast gekoppelt: Er kommt dazu, sobald seine Verbindung erlaubt ist.",
+    ),
+    (
+        "The digits differed: the code is used up.",
+        "Die Ziffern waren verschieden: Der Code ist verbraucht.",
+    ),
+    (
+        "Create the keys of this device first (Settings, Remote access).",
+        "Erzeuge zuerst die Schlüssel dieses Geräts (Einstellungen, Fernzugriff).",
+    ),
+    (
+        "No relay or direct path is set up for pairing yet.",
+        "Für das Koppeln ist noch kein Relay und kein direkter Weg eingerichtet.",
+    ),
+    (
+        "The code is no longer valid.",
+        "Der Code gilt nicht mehr.",
+    ),
 ];

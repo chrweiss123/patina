@@ -244,7 +244,12 @@ pub fn updates(share: u32, before: Option<&Snapshot>, now: &Snapshot) -> Vec<Scr
     }
     let head = |flags: u8| Screen {
         share,
-        flags: flags | if now.cursor.is_some() { proto::SCREEN_CURSOR } else { 0 },
+        flags: flags
+            | if now.cursor.is_some() {
+                proto::SCREEN_CURSOR
+            } else {
+                0
+            },
         cols: now.cols,
         rows: now.rows().max(1),
         cursor: now.cursor.unwrap_or_default(),
@@ -284,7 +289,10 @@ impl ViewerScreen {
     /// Takes a part of an update; the bytes to write into the tab's terminal.
     pub fn apply(&mut self, screen: &Screen) -> Vec<u8> {
         let mut out = Vec::new();
-        if screen.flags & proto::SCREEN_RESET != 0 || screen.cols != self.cols || screen.rows != self.rows {
+        if screen.flags & proto::SCREEN_RESET != 0
+            || screen.cols != self.cols
+            || screen.rows != self.rows
+        {
             self.cols = screen.cols;
             self.rows = screen.rows;
             self.lines = vec![Line::default(); usize::from(screen.rows)];
@@ -414,7 +422,11 @@ impl InputSplitter {
         self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
         loop {
-            let marker = if self.in_paste { PASTE_END } else { PASTE_START };
+            let marker = if self.in_paste {
+                PASTE_END
+            } else {
+                PASTE_START
+            };
             if let Some(at) = find(&self.pending, marker) {
                 let before: Vec<u8> = self.pending.drain(..at).collect();
                 self.pending.drain(..marker.len());
@@ -483,13 +495,14 @@ mod tests {
 
     #[test]
     fn a_snapshot_has_text_looks_and_cursor_and_no_controls() {
-        let term = term(b"\x1b[1;31mred\x1b[0m plain \x1b[8msecret\x1b[0m end\r\nnext \xe2\x80\xaeltr");
+        let term =
+            term(b"\x1b[1;31mred\x1b[0m plain \x1b[8msecret\x1b[0m end\r\nnext \xe2\x80\xaeltr");
         let snap = snapshot(&term, None);
         assert_eq!(snap.cols, 40);
         assert_eq!(snap.rows(), 5);
         let first = &snap.lines[0];
         // Hidden text goes as blanks.
-        assert_eq!(first.text, "red plain         end", "{first:?}");
+        assert_eq!(first.text, "red plain        end", "{first:?}");
         assert_eq!(first.runs[0].fg, Color::Indexed(1));
         assert_eq!(first.runs[0].flags, proto::BOLD);
         assert_eq!(first.runs[0].len, 3);
@@ -509,7 +522,10 @@ mod tests {
         assert!(text.contains("•••••••••••"), "{text}");
         // The grid does not shift: the port stays where it was.
         // (11 cells of three-byte dots instead of one-byte digits and dots)
-        assert_eq!(text.find("-p 22"), Some("ssh admin@10.20.30.40 ".len() + 2 * 11));
+        assert_eq!(
+            text.find("-p 22"),
+            Some("ssh admin@10.20.30.40 ".len() + 2 * 11)
+        );
         // The bytes of the screen messages hold no trace of the address either.
         let bytes: Vec<u8> = updates(1, None, &snap)
             .into_iter()
@@ -530,7 +546,11 @@ mod tests {
         let first = updates(9, None, &a);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].flags & proto::SCREEN_RESET, proto::SCREEN_RESET);
-        assert_eq!(first[0].lines.len(), 1, "an empty screen needs only the row with text");
+        assert_eq!(
+            first[0].lines.len(),
+            1,
+            "an empty screen needs only the row with text"
+        );
         assert!(updates(9, Some(&a), &a).is_empty());
         let mut b = a.clone();
         b.lines[5].text = "x".into();
@@ -591,7 +611,8 @@ mod tests {
         };
         let bytes = view.apply(&screen);
         let text = String::from_utf8(bytes).unwrap();
-        assert!(text.starts_with("\x1b[0m\x1b[2J\x1b[?2004h\x1b[1;1H\x1b[0m\x1b[1;38;5;4;48;2;1;2;3mab"));
+        assert!(text
+            .starts_with("\x1b[0m\x1b[2J\x1b[?2004h\x1b[1;1H\x1b[0m\x1b[1;38;5;4;48;2;1;2;3mab"));
         assert!(!text.contains("\x1b]"), "{text:?}");
         assert!(!text.contains('\u{7}'));
         assert!(text.ends_with("\x1b[?1h\x1b>\x1b[2;3H\x1b[?25h"));

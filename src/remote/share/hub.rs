@@ -83,7 +83,8 @@ pub trait Links {
     fn connections(&self) -> Vec<ConnId>;
 }
 
-/// A paired, not blocked device as the device store has it.
+/// A paired device that is let in now (not blocked, expired or kept out by the policy), its
+/// grant as it counts (clamped by the policy).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
     pub fingerprint: Fingerprint,
@@ -98,20 +99,50 @@ pub struct GuestInvite {
     pub code: Zeroizing<String>,
 }
 
-/// The device store (provided by the devices part).
+/// Where the pairing of a guest's one-time code stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InviteState {
+    /// The code is shown; the guest has not answered yet.
+    Waiting,
+    /// Both sides have the result: the users compare these digits.
+    Compare(String),
+    /// The digits matched and the guest is paired (this fingerprint): it may connect.
+    Paired(Fingerprint),
+    /// It failed (a text for the user); the code is used up.
+    Failed(String),
+}
+
+/// The device store: the registry of paired devices and running connections
+/// (`remote/devices`, see [`super::registry`]); fakes in the tests.
 pub trait Devices {
-    /// A paired device that is not blocked.
+    /// A paired device that is let in now.
     fn device(&self, peer: &Fingerprint) -> Option<Device>;
     fn devices(&self) -> Vec<Device>;
-    /// A one-time code for a guest whose grant ends at `until` (Unix seconds).
+    /// Whether the device `peer` on connection `conn` may use `right` in a shared pane now:
+    /// this device's current grant decides (asked for every frame; `now` for stores without
+    /// a clock of their own).
+    fn allows(&self, conn: ConnId, peer: &Fingerprint, right: Rights, now: u64) -> bool;
+    /// A one-time code for a guest whose grant ends at `until` (Unix seconds); the pairing
+    /// with it runs in the background.
     fn invite_guest(&mut self, until: u64) -> Result<GuestInvite, String>;
+    fn invite_state(&self, id: u64) -> InviteState;
+    /// The users compared the digits of a guest's pairing: `matches` stores the guest.
+    fn confirm_invite(&mut self, id: u64, matches: bool) -> Result<(), String>;
     fn cancel_invite(&mut self, id: u64);
     /// Every guest's grant ends now (screen lock, idle, emergency stop).
     fn end_guest_grants(&mut self);
+    /// Every running connection ends (emergency stop).
+    fn end_all(&mut self);
     /// The user accepted the peer's new key.
     fn accept_peer_key(&mut self, peer: &Fingerprint);
     /// An entry of the remote-access evidence log (fixed English text).
     fn record(&mut self, entry: &str);
+    /// Where guests' pairings meet (the connection layer's; `None` until it is set up).
+    fn set_rendezvous(
+        &mut self,
+        _rendezvous: Option<std::sync::Arc<dyn crate::remote::devices::pairing::Rendezvous>>,
+    ) {
+    }
 }
 
 /// What the hub needs for one step, and what it leaves for the application.
@@ -153,7 +184,11 @@ pub enum Effect {
     /// Granted input of a viewer for the shared pane (through Patina's input checks).
     Input { pane: PaneId, typed: Typed },
     /// The user accepted an offer: open the read-only tab, then call [`Hub::view_opened`].
-    OpenView { view: u64, title: String, from: String },
+    OpenView {
+        view: u64,
+        title: String,
+        from: String,
+    },
     /// Bytes for the read-only tab's terminal.
     Draw { pane: PaneId, bytes: Vec<u8> },
     /// A short message for the user.
@@ -441,7 +476,11 @@ impl Hub {
         let Some(device) = env.devices.device(&peer) else {
             return;
         };
-        let until = device.grant.expires_at.unwrap_or(invite.until).min(invite.until);
+        let until = device
+            .grant
+            .expires_at
+            .unwrap_or(invite.until)
+            .min(invite.until);
         env.evidence(
             Some(share.pane),
             format!(
@@ -507,7 +546,8 @@ impl Hub {
                 if let Some(view) = self.view_mut(conn, share).filter(|v| !v.ended) {
                     if view.may_type != allowed {
                         view.may_type = allowed;
-                        let (pane, name, title) = (view.pane, view.name.clone(), view.title.clone());
+                        let (pane, name, title) =
+                            (view.pane, view.name.clone(), view.title.clone());
                         let (text, notice) = if allowed {
                             (
                                 format!("{name} allowed typing in shared pane \"{title}\""),
@@ -525,7 +565,8 @@ impl Hub {
                 }
             }
             ShareMsg::End { share } => {
-                self.offers.retain(|o| !(o.conn == conn && o.share == share));
+                self.offers
+                    .retain(|o| !(o.conn == conn && o.share == share));
                 if let Some(view) = self.view_mut(conn, share).filter(|v| !v.ended) {
                     view.ended = true;
                     view.may_type = false;
@@ -552,8 +593,14 @@ impl Hub {
         let Some(device) = env.devices.device(&peer) else {
             return;
         };
-        if self.offers.iter().any(|o| o.conn == conn && o.share == share)
-            || self.views.iter().any(|v| v.conn == conn && v.share == share)
+        if self
+            .offers
+            .iter()
+            .any(|o| o.conn == conn && o.share == share)
+            || self
+                .views
+                .iter()
+                .any(|v| v.conn == conn && v.share == share)
         {
             return;
         }
@@ -609,7 +656,7 @@ impl Hub {
         let Some((pane, title, viewer)) = self.viewer_mut(share, conn) else {
             return Ok(());
         };
-        if allowed && !typing_allowed(viewer, env.devices, now) {
+        if allowed && !typing_allowed(viewer, &*env.devices, now) {
             return Err(Refusal::NoRight(viewer.name.clone()));
         }
         if viewer.may_type == allowed {
@@ -634,6 +681,21 @@ impl Hub {
             env.evidence(
                 Some(pane),
                 format!("Stopped sharing pane \"{title}\" with {}", viewer.name),
+            );
+        }
+    }
+
+    /// Cancels one guest code of a share.
+    pub fn cancel_invite(&mut self, share: u32, invite: u64, env: &mut Env<'_>) {
+        let Some(share) = self.shares.iter_mut().find(|s| s.id == share) else {
+            return;
+        };
+        if let Some(at) = share.invites.iter().position(|i| i.id == invite) {
+            share.invites.remove(at);
+            env.devices.cancel_invite(invite);
+            env.evidence(
+                Some(share.pane),
+                format!("Guest code for pane \"{}\" cancelled", share.title),
             );
         }
     }
@@ -774,6 +836,7 @@ impl Hub {
         self.questions.clear();
         self.accepted.clear();
         env.devices.end_guest_grants();
+        env.devices.end_all();
         env.links.close_all();
         env.evidence(
             None,
@@ -805,15 +868,17 @@ impl Hub {
         }
         env.devices.end_guest_grants();
         env.evidence(None, format!("Guest access ended ({reason})"));
-        env.effects
-            .push(Effect::Notice(tr("Guest access to shared panes ended.").to_owned()));
+        env.effects.push(Effect::Notice(
+            tr("Guest access to shared panes ended.").to_owned(),
+        ));
     }
 
     /// A connection ended: its viewers, views, offers and questions go.
     pub fn closed(&mut self, conn: ConnId, env: &mut Env<'_>) {
         for share in &mut self.shares {
-            let (gone, kept): (Vec<_>, Vec<_>) =
-                std::mem::take(&mut share.viewers).into_iter().partition(|v| v.conn == conn);
+            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut share.viewers)
+                .into_iter()
+                .partition(|v| v.conn == conn);
             share.viewers = kept;
             for viewer in gone {
                 env.evidence(
@@ -828,7 +893,10 @@ impl Hub {
         for view in self.views.iter_mut().filter(|v| v.conn == conn && !v.ended) {
             view.ended = true;
             view.may_type = false;
-            let text = format!("Connection to {} ended (pane \"{}\")", view.name, view.title);
+            let text = format!(
+                "Connection to {} ended (pane \"{}\")",
+                view.name, view.title
+            );
             env.devices.record(&text);
             if let Some(pane) = view.pane {
                 env.effects.push(Effect::Note { pane, text });
@@ -871,7 +939,13 @@ impl Hub {
         if facts.peer_key_changed {
             out.push(Deviation::NewPeerKey);
         }
-        if matches!(facts.outer, Outer::Tls { post_quantum: false, .. }) {
+        if matches!(
+            facts.outer,
+            Outer::Tls {
+                post_quantum: false,
+                ..
+            }
+        ) {
             out.push(Deviation::OuterNotPq);
         }
         out
@@ -910,13 +984,32 @@ impl Hub {
         self.check_connections(env);
         self.check_viewers(env);
         self.offer_pending(env);
-        // Codes past their time.
+        // Codes past their time; guests that paired and connected join.
         let now = env.now;
         for share in &mut self.shares {
             for invite in share.invites.iter().filter(|i| i.until <= now) {
                 env.devices.cancel_invite(invite.id);
             }
             share.invites.retain(|i| i.until > now);
+        }
+        let paired: Vec<(u64, Fingerprint)> = self
+            .shares
+            .iter()
+            .flat_map(|share| &share.invites)
+            .filter_map(|invite| match env.devices.invite_state(invite.id) {
+                InviteState::Paired(peer) => Some((invite.id, peer)),
+                _ => None,
+            })
+            .collect();
+        for (invite, peer) in paired {
+            let conn = env.links.connections().into_iter().find(|conn| {
+                env.links
+                    .facts(*conn)
+                    .is_some_and(|facts| facts.peer == peer)
+            });
+            if let Some(conn) = conn {
+                self.guest_joined(invite, conn, env);
+            }
         }
         // The screens.
         let mut gone = Vec::new();
@@ -991,14 +1084,13 @@ impl Hub {
         let mut stop_typing = Vec::new();
         for share in &self.shares {
             for viewer in &share.viewers {
-                let watch = env.devices.device(&viewer.peer).is_some_and(|device| {
-                    device.grant.effective(now).contains(Rights::VIEW)
-                        || (viewer.guest && device.grant.level == TrustLevel::Guest)
-                });
+                let watch = env
+                    .devices
+                    .allows(viewer.conn, &viewer.peer, Rights::VIEW, now);
                 let expired = viewer.until.is_some_and(|until| until <= now);
                 if !watch || expired {
                     drop.push((share.id, viewer.conn, expired));
-                } else if viewer.may_type && !typing_allowed(viewer, env.devices, now) {
+                } else if viewer.may_type && !typing_allowed(viewer, &*env.devices, now) {
                     stop_typing.push((share.id, viewer.conn));
                 }
             }
@@ -1042,19 +1134,13 @@ impl Hub {
     }
 }
 
-/// Whether `viewer` may type now: a guest until its end (only through the sharer's explicit
-/// grant: the guest level itself is view only), any other device while its grant holds the
-/// right to type. A blocked device never.
+/// Whether the sharer may let `viewer` type (or keep it typing): this device's grant for it
+/// holds the right to type on its connection now, and a guest's time has not ended. Typing
+/// itself is on only after the sharer's explicit release (`Viewer::may_type`), never by
+/// default; for a guest the right to type is no more than that ceiling.
 fn typing_allowed(viewer: &Viewer, devices: &dyn Devices, now: u64) -> bool {
-    let Some(device) = devices.device(&viewer.peer) else {
-        return false;
-    };
-    if viewer.guest {
-        return device.grant.level == TrustLevel::Guest
-            && viewer.until.is_some_and(|until| until > now)
-            && device.grant.expires_at.is_some_and(|end| end > now);
-    }
-    device.grant.effective(now).contains(Rights::TYPE)
+    devices.allows(viewer.conn, &viewer.peer, Rights::TYPE, now)
+        && (!viewer.guest || viewer.until.is_some_and(|until| until > now))
 }
 
 #[cfg(test)]
@@ -1134,8 +1220,11 @@ pub(crate) mod fake {
         pub devices: Vec<Device>,
         pub log: Vec<String>,
         pub invites: Vec<(u64, u64)>,
+        pub invite_states: BTreeMap<u64, InviteState>,
+        pub confirmed: Vec<(u64, bool)>,
         pub cancelled: Vec<u64>,
         pub guests_ended: usize,
+        pub ended_all: usize,
         pub keys_accepted: Vec<Fingerprint>,
     }
 
@@ -1159,10 +1248,19 @@ pub(crate) mod fake {
 
     impl Devices for FakeDevices {
         fn device(&self, peer: &Fingerprint) -> Option<Device> {
-            self.devices.iter().find(|d| d.fingerprint == *peer).cloned()
+            self.devices
+                .iter()
+                .find(|d| d.fingerprint == *peer)
+                .cloned()
         }
         fn devices(&self) -> Vec<Device> {
             self.devices.clone()
+        }
+        fn allows(&self, conn: ConnId, peer: &Fingerprint, right: Rights, now: u64) -> bool {
+            conn == ConnId::from(peer.0[0])
+                && self
+                    .device(peer)
+                    .is_some_and(|d| d.grant.effective(now).contains(right))
         }
         fn invite_guest(&mut self, until: u64) -> Result<GuestInvite, String> {
             let id = self.invites.len() as u64 + 1;
@@ -1172,12 +1270,25 @@ pub(crate) mod fake {
                 code: Zeroizing::new("ABCD-EFGH-JKMN".into()),
             })
         }
+        fn invite_state(&self, id: u64) -> InviteState {
+            self.invite_states
+                .get(&id)
+                .cloned()
+                .unwrap_or(InviteState::Waiting)
+        }
+        fn confirm_invite(&mut self, id: u64, matches: bool) -> Result<(), String> {
+            self.confirmed.push((id, matches));
+            Ok(())
+        }
         fn cancel_invite(&mut self, id: u64) {
             self.cancelled.push(id);
         }
         fn end_guest_grants(&mut self) {
             self.guests_ended += 1;
             self.devices.retain(|d| d.grant.level != TrustLevel::Guest);
+        }
+        fn end_all(&mut self) {
+            self.ended_all += 1;
         }
         fn accept_peer_key(&mut self, peer: &Fingerprint) {
             self.keys_accepted.push(*peer);
@@ -1245,7 +1356,8 @@ mod tests {
 
         fn tick(&mut self) -> Vec<Effect> {
             let screen = self.screen.clone();
-            self.run(|hub, env| hub.tick(env, &mut |_| Some(screen.clone()))).1
+            self.run(|hub, env| hub.tick(env, &mut |_| Some(screen.clone())))
+                .1
         }
 
         fn from(&mut self, conn: ConnId, msg: ShareMsg) -> Vec<Effect> {
@@ -1254,9 +1366,8 @@ mod tests {
 
         /// Shares the pane with device `n`, which accepts and watches.
         fn watching(&mut self, n: u8) -> u32 {
-            let (id, _) = self.run(|hub, env| {
-                hub.share(PANE, "build", &[fingerprint(n)], None, false, env)
-            });
+            let (id, _) =
+                self.run(|hub, env| hub.share(PANE, "build", &[fingerprint(n)], None, false, env));
             let id = id.unwrap();
             self.from(ConnId::from(n), ShareMsg::Accept { share: id });
             id
@@ -1294,7 +1405,11 @@ mod tests {
         // Nothing changed: nothing is sent.
         w.tick();
         assert!(w.links.take().is_empty());
-        assert!(w.devices.log.iter().any(|l| l.contains("dev1 started watching")));
+        assert!(w
+            .devices
+            .log
+            .iter()
+            .any(|l| l.contains("dev1 started watching")));
     }
 
     #[test]
@@ -1305,23 +1420,39 @@ mod tests {
             share: id,
             bytes: b"rm -rf /\r".to_vec(),
         };
-        assert!(inputs(&w.from(1, keys.clone())).is_empty(), "view only by default");
-        w.run(|hub, env| hub.set_typing(id, 1, true, env)).0.unwrap();
-        assert!(w
-            .links
-            .take()
-            .contains(&(1, ShareMsg::Typing { share: id, allowed: true })));
+        assert!(
+            inputs(&w.from(1, keys.clone())).is_empty(),
+            "view only by default"
+        );
+        w.run(|hub, env| hub.set_typing(id, 1, true, env))
+            .0
+            .unwrap();
+        assert!(w.links.take().contains(&(
+            1,
+            ShareMsg::Typing {
+                share: id,
+                allowed: true
+            }
+        )));
         assert_eq!(inputs(&w.from(1, keys.clone())).len(), 1);
-        w.run(|hub, env| hub.set_typing(id, 1, false, env)).0.unwrap();
+        w.run(|hub, env| hub.set_typing(id, 1, false, env))
+            .0
+            .unwrap();
         // The very next key is refused, before any tick.
         assert!(inputs(&w.from(1, keys.clone())).is_empty());
         // Another connection cannot type for it.
-        w.run(|hub, env| hub.set_typing(id, 1, true, env)).0.unwrap();
+        w.run(|hub, env| hub.set_typing(id, 1, true, env))
+            .0
+            .unwrap();
         assert!(inputs(&w.from(2, keys.clone())).is_empty());
         // Blocking the device stops its keys at once too.
         w.devices.block(1);
         assert!(inputs(&w.from(1, keys)).is_empty());
-        assert!(w.devices.log.iter().any(|l| l.contains("Typing revoked for dev1")));
+        assert!(w
+            .devices
+            .log
+            .iter()
+            .any(|l| l.contains("Typing revoked for dev1")));
     }
 
     #[test]
@@ -1354,26 +1485,48 @@ mod tests {
             .0
             .unwrap();
         assert_eq!(w.devices.invites, [(1, NOW + 1800)]);
-        // The guest paired with the code and connected.
+        // The guest paired with the code (digits compared) and connected: it joins on the tick.
+        let guest = TrustLevel::Guest.max_rights();
         w.devices
-            .with(9, TrustLevel::Guest, Rights::VIEW, Some(NOW + 1800));
+            .with(9, TrustLevel::Guest, guest, Some(NOW + 1800));
+        w.devices
+            .invite_states
+            .insert(1, InviteState::Paired(fingerprint(9)));
+        w.tick();
+        assert!(
+            !w.hub.shares[0].invites.is_empty(),
+            "not before it connected"
+        );
         w.links.open(&fingerprint(9));
-        w.run(|hub, env| hub.guest_joined(1, 9, env));
+        w.tick();
         assert!(w.hub.shares[0].invites.is_empty(), "the code is used up");
+        assert!(w.hub.shares[0]
+            .viewers
+            .iter()
+            .any(|v| v.guest && v.conn == 9));
         w.from(9, ShareMsg::Accept { share: id });
         let paste = ShareMsg::Paste {
             share: id,
             text: "ls\n".into(),
         };
         assert!(inputs(&w.from(9, paste.clone())).is_empty());
-        w.run(|hub, env| hub.set_typing(id, 9, true, env)).0.unwrap();
-        assert_eq!(inputs(&w.from(9, paste.clone())), [Typed::Paste("ls\n".into())]);
+        w.run(|hub, env| hub.set_typing(id, 9, true, env))
+            .0
+            .unwrap();
+        assert_eq!(
+            inputs(&w.from(9, paste.clone())),
+            [Typed::Paste("ls\n".into())]
+        );
         // Screen lock (or idle: the same call with another reason) ends it.
         w.run(|hub, env| hub.end_guests("screen locked", env));
         assert!(w.hub.shares[0].viewers.is_empty());
         assert_eq!(w.devices.guests_ended, 1);
         assert!(inputs(&w.from(9, paste)).is_empty());
-        assert!(w.devices.log.iter().any(|l| l == "Guest access ended (screen locked)"));
+        assert!(w
+            .devices
+            .log
+            .iter()
+            .any(|l| l == "Guest access ended (screen locked)"));
         // Expiry: a guest whose time ends is dropped by the tick.
         w.devices
             .with(8, TrustLevel::Guest, Rights::VIEW, Some(NOW + 60));
@@ -1381,6 +1534,11 @@ mod tests {
             .0
             .unwrap();
         w.from(8, ShareMsg::Accept { share: id });
+        // A guest whose grant holds no right to type cannot be released.
+        assert!(w
+            .run(|hub, env| hub.set_typing(id, 8, true, env))
+            .0
+            .is_err());
         w.now = NOW + 61;
         w.links.take();
         w.tick();
@@ -1388,7 +1546,9 @@ mod tests {
         assert!(w.links.take().contains(&(8, ShareMsg::End { share: id })));
         // Policy without guests: no code.
         w.policy.guest_sharing = false;
-        let refused = w.run(|hub, env| hub.share(PANE, "x", &[], Some(5), false, env)).0;
+        let refused = w
+            .run(|hub, env| hub.share(PANE, "x", &[], Some(5), false, env))
+            .0;
         assert_eq!(refused, Err(Refusal::Guests));
     }
 
@@ -1402,7 +1562,13 @@ mod tests {
         assert_eq!(refused, Err(Refusal::Policy));
         // Offers to watch are declined without asking.
         w.links.open(&fingerprint(2));
-        let effects = w.from(2, ShareMsg::Offer { share: 4, title: "t".into() });
+        let effects = w.from(
+            2,
+            ShareMsg::Offer {
+                share: 4,
+                title: "t".into(),
+            },
+        );
         assert!(effects.is_empty() && w.hub.offers.is_empty());
         assert_eq!(w.links.take(), [(2, ShareMsg::Decline { share: 4 })]);
         w.policy = SharePolicy::unrestricted();
@@ -1422,7 +1588,13 @@ mod tests {
             .0
             .unwrap();
         w.links.open(&fingerprint(2));
-        w.from(2, ShareMsg::Offer { share: 7, title: "theirs".into() });
+        w.from(
+            2,
+            ShareMsg::Offer {
+                share: 7,
+                title: "theirs".into(),
+            },
+        );
         w.run(|hub, env| hub.accept_offer(0, env));
         w.links.take();
         w.run(|hub, env| hub.emergency_stop(env));
@@ -1433,6 +1605,7 @@ mod tests {
         assert_eq!(w.links.closed, [1, 2]);
         assert_eq!(w.devices.cancelled, [1]);
         assert_eq!(w.devices.guests_ended, 1);
+        assert_eq!(w.devices.ended_all, 1);
         assert!(w.devices.log.last().unwrap().starts_with("Emergency stop"));
     }
 
@@ -1440,11 +1613,25 @@ mod tests {
     fn a_viewer_opens_draws_types_only_when_allowed_and_leaves() {
         let mut w = World::new();
         w.links.open(&fingerprint(1));
-        let effects = w.from(1, ShareMsg::Offer { share: 3, title: "deploy\u{1b}[2J".into() });
+        let effects = w.from(
+            1,
+            ShareMsg::Offer {
+                share: 3,
+                title: "deploy\u{1b}[2J".into(),
+            },
+        );
         assert!(effects.contains(&Effect::Attention));
         // Unknown devices get nothing and cause nothing.
         w.links.conns.insert(77, facts(77));
-        assert!(w.from(77, ShareMsg::Offer { share: 1, title: "x".into() }).is_empty());
+        assert!(w
+            .from(
+                77,
+                ShareMsg::Offer {
+                    share: 1,
+                    title: "x".into()
+                }
+            )
+            .is_empty());
         let (_, effects) = w.run(|hub, env| hub.accept_offer(0, env));
         assert!(matches!(&effects[0], Effect::OpenView { title, .. } if title == "deploy[2J"));
         assert!(w.links.take().contains(&(1, ShareMsg::Accept { share: 3 })));
@@ -1452,21 +1639,39 @@ mod tests {
         let screen = screen::updates(3, None, &w.screen).remove(0);
         w.from(1, ShareMsg::Screen(screen));
         let (_, effects) = w.run(|hub, env| hub.view_opened(1, 40, env));
-        assert!(matches!(&effects[..], [Effect::Draw { pane: 40, bytes }] if bytes.windows(7).any(|b| b == b"$ hello")));
+        assert!(
+            matches!(&effects[..], [Effect::Draw { pane: 40, bytes }] if bytes.windows(7).any(|b| b == b"$ hello"))
+        );
         // View only: nothing goes out.
         assert!(!w.run(|hub, env| hub.view_input(40, b"ls\r", env)).0);
         assert!(w.links.take().is_empty());
-        w.from(1, ShareMsg::Typing { share: 3, allowed: true });
+        w.from(
+            1,
+            ShareMsg::Typing {
+                share: 3,
+                allowed: true,
+            },
+        );
         assert!(w.run(|hub, env| hub.view_input(40, b"ls\r", env)).0);
         assert_eq!(
             w.links.take(),
-            [(1, ShareMsg::Keys { share: 3, bytes: b"ls\r".to_vec() })]
+            [(
+                1,
+                ShareMsg::Keys {
+                    share: 3,
+                    bytes: b"ls\r".to_vec()
+                }
+            )]
         );
         w.from(1, ShareMsg::End { share: 3 });
         assert!(!w.run(|hub, env| hub.view_input(40, b"x", env)).0);
         w.run(|hub, env| hub.leave_view(1, env));
         assert!(w.hub.views.is_empty());
-        assert!(w.devices.log.iter().any(|l| l.contains("Watching pane \"deploy[2J\" of dev1")));
+        assert!(w
+            .devices
+            .log
+            .iter()
+            .any(|l| l.contains("Watching pane \"deploy[2J\" of dev1")));
     }
 
     #[test]
@@ -1488,7 +1693,13 @@ mod tests {
         assert_eq!(w.devices.keys_accepted, [fingerprint(1)]);
         assert_eq!(
             w.links.take(),
-            [(1, ShareMsg::Offer { share: id, title: "build".into() })]
+            [(
+                1,
+                ShareMsg::Offer {
+                    share: id,
+                    title: "build".into()
+                }
+            )]
         );
         w.tick();
         assert!(w.hub.questions.is_empty(), "asked once per connection");

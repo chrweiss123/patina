@@ -20,8 +20,9 @@ use iced::widget::{button, column, container, pane_grid, row, scrollable, space}
 use iced::{Element, Length, Task};
 use patina_link::{Fingerprint, Rights, TrustLevel};
 
-use super::hub::{ConnId, Device, Devices, Effect, Env, GuestInvite, Hub, Links};
+use super::hub::{ConnId, Device, Devices, Effect, Env, Hub, InviteState, Links};
 use super::lock::Watcher;
+use super::registry::{RegistryDevices, ShareControl};
 use super::screen::{self, Snapshot, Typed};
 use super::status;
 use crate::broadcast::Origin;
@@ -48,6 +49,9 @@ pub enum Msg {
     Start,
     CancelForm,
     CopyCode(u32, u64),
+    /// The digits of a guest's pairing: they match (or not).
+    ConfirmInvite(u64, bool),
+    CancelInvite(u32, u64),
     Typing(u32, ConnId, bool),
     Remove(u32, ConnId),
     End(u32),
@@ -126,6 +130,8 @@ pub struct State {
     pub hub: Hub,
     pub links: Box<dyn Links>,
     pub devices: Box<dyn Devices>,
+    /// What the registry tells about connections it ended.
+    control: Arc<ShareControl>,
     pub form: Option<Form>,
     ports: HashMap<PaneId, ViewPort>,
     lock: Option<Watcher>,
@@ -133,12 +139,16 @@ pub struct State {
     last_typed: Instant,
 }
 
-impl Default for State {
-    fn default() -> Self {
+impl State {
+    /// On the registry of the paired devices (its control registered).
+    pub fn new(registry: &crate::remote::devices::access::Registry) -> Self {
+        let control = Arc::new(ShareControl::default());
+        registry.add_control(control.clone());
         Self {
             hub: Hub::default(),
             links: Box::new(Unwired),
-            devices: Box::new(Unwired),
+            devices: Box::new(RegistryDevices::new(registry.clone())),
+            control,
             form: None,
             ports: HashMap::new(),
             lock: None,
@@ -155,8 +165,7 @@ impl State {
     }
 }
 
-/// Stands in for the transport and the device store until they are wired: nothing is paired,
-/// nothing connected.
+/// Stands in for the transport until the connection layer is wired: nothing connected.
 pub struct Unwired;
 
 impl Links for Unwired {
@@ -174,22 +183,6 @@ impl Links for Unwired {
     fn connections(&self) -> Vec<ConnId> {
         Vec::new()
     }
-}
-
-impl Devices for Unwired {
-    fn device(&self, _: &Fingerprint) -> Option<Device> {
-        None
-    }
-    fn devices(&self) -> Vec<Device> {
-        Vec::new()
-    }
-    fn invite_guest(&mut self, _: u64) -> Result<GuestInvite, String> {
-        Err(tr("Remote access is not set up on this device.").to_owned())
-    }
-    fn cancel_invite(&mut self, _: u64) {}
-    fn end_guest_grants(&mut self) {}
-    fn accept_peer_key(&mut self, _: &Fingerprint) {}
-    fn record(&mut self, _: &str) {}
 }
 
 fn unix_now() -> u64 {
@@ -287,6 +280,16 @@ impl App {
                     return self.copy_to_clipboard(code);
                 }
             }
+            Msg::ConfirmInvite(invite, matches) => {
+                if let Err(why) = self.share.devices.confirm_invite(invite, matches) {
+                    self.show_toast(why);
+                }
+            }
+            Msg::CancelInvite(share, invite) => {
+                return self
+                    .share_run(|hub, env| hub.cancel_invite(share, invite, env))
+                    .1;
+            }
             Msg::Typing(share, conn, allowed) => {
                 let (result, task) =
                     self.share_run(|hub, env| hub.set_typing(share, conn, allowed, env));
@@ -296,7 +299,9 @@ impl App {
                 return task;
             }
             Msg::Remove(share, conn) => {
-                return self.share_run(|hub, env| hub.remove_viewer(share, conn, env)).1
+                return self
+                    .share_run(|hub, env| hub.remove_viewer(share, conn, env))
+                    .1
             }
             Msg::End(share) => return self.share_run(|hub, env| hub.end_share(share, env)).1,
             Msg::EndPane(pane) => {
@@ -366,9 +371,8 @@ impl App {
         let flagged = self.share_hint(pane).is_some();
         let guest = form.guest.then_some(self.settings.sharing.guest_minutes);
         self.share.last_typed = Instant::now();
-        let (result, task) = self.share_run(|hub, env| {
-            hub.share(form.pane, &title, &form.chosen, guest, flagged, env)
-        });
+        let (result, task) = self
+            .share_run(|hub, env| hub.share(form.pane, &title, &form.chosen, guest, flagged, env));
         match result {
             Ok(_) => self.share.form = None,
             Err(refusal) => {
@@ -429,6 +433,12 @@ impl App {
     /// closed ones leave, the shared screens go to their viewers.
     fn share_tick(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
+        let rendezvous = self.remote_devices.rendezvous();
+        self.share.devices.set_rendezvous(rendezvous);
+        // Connections the registry ended (blocked, removed, expired, stopped).
+        for conn in self.share.control.take() {
+            tasks.push(self.share_run(|hub, env| hub.closed(conn, env)).1);
+        }
         if self.share.hub.has_guests() {
             #[cfg(not(test))]
             let lock = self.share.lock.get_or_insert_with(Watcher::start);
@@ -478,7 +488,10 @@ impl App {
                 }
             }
             if resized {
-                tasks.push(self.share_run(|hub, env| hub.view_resized(pane, size, env)).1);
+                tasks.push(
+                    self.share_run(|hub, env| hub.view_resized(pane, size, env))
+                        .1,
+                );
             }
         }
         // Views whose tab never opened or closed before it had a port.
@@ -776,6 +789,70 @@ impl App {
                 .into(),
             );
             for invite in &share.invites {
+                let cancel = || {
+                    overlay::compact_action(
+                        tr("Cancel"),
+                        ButtonKind::Secondary,
+                        Some(share_msg(Msg::CancelInvite(share.id, invite.id))),
+                    )
+                };
+                match self.share.devices.invite_state(invite.id) {
+                    InviteState::Waiting => {}
+                    InviteState::Compare(digits) => {
+                        rows.push(text(tr("A guest answered the code. Compare these digits with the guest's screen:")).size(dim::font_ui()).into());
+                        rows.push(
+                            text(digits)
+                                .size(dim::font_ui() * 1.4)
+                                .font(crate::fonts::TERMINAL_FONT)
+                                .into(),
+                        );
+                        rows.push(
+                            row![
+                                overlay::compact_action(
+                                    tr("They match"),
+                                    ButtonKind::Primary,
+                                    Some(share_msg(Msg::ConfirmInvite(invite.id, true)))
+                                ),
+                                overlay::compact_action(
+                                    tr("They differ"),
+                                    ButtonKind::Danger,
+                                    Some(share_msg(Msg::ConfirmInvite(invite.id, false)))
+                                ),
+                            ]
+                            .spacing(dim::space_s())
+                            .into(),
+                        );
+                        continue;
+                    }
+                    InviteState::Paired(_) => {
+                        rows.push(
+                            row![
+                                container(overlay::hint(tr(
+                                    "Guest paired: it joins once its connection is allowed."
+                                )))
+                                .width(Length::Fill),
+                                cancel(),
+                            ]
+                            .spacing(dim::space_s())
+                            .align_y(iced::Alignment::Center)
+                            .into(),
+                        );
+                        continue;
+                    }
+                    InviteState::Failed(why) => {
+                        rows.push(
+                            row![
+                                container(overlay::hint_colored(why, theme::tokens().live_text))
+                                    .width(Length::Fill),
+                                cancel(),
+                            ]
+                            .spacing(dim::space_s())
+                            .align_y(iced::Alignment::Center)
+                            .into(),
+                        );
+                        continue;
+                    }
+                }
                 let code = if self.present_masker().is_some() {
                     "••••-••••-••••".to_owned()
                 } else {
@@ -955,11 +1032,7 @@ impl App {
             let label = row![
                 overlay::checkbox_mark(chosen),
                 text(device.name.clone()).size(dim::font_ui()),
-                overlay::hint(if allowed {
-                    level
-                } else {
-                    tr("may not watch")
-                }),
+                overlay::hint(if allowed { level } else { tr("may not watch") }),
             ]
             .spacing(dim::space_s())
             .align_y(iced::Alignment::Center);
@@ -1030,7 +1103,11 @@ fn status_rows<'a>(status: &status::Status, rows: &mut Vec<Element<'a, Message>>
             .font(crate::fonts::UI_SEMIBOLD)
             .width(Length::Fill),
         overlay::pill(
-            if status.red { tr("Check") } else { tr("Secure") },
+            if status.red {
+                tr("Check")
+            } else {
+                tr("Secure")
+            },
             if status.red {
                 PillKind::Live
             } else {
@@ -1040,15 +1117,21 @@ fn status_rows<'a>(status: &status::Status, rows: &mut Vec<Element<'a, Message>>
     ]
     .align_y(iced::Alignment::Center)
     .into()];
-    let line = |label: String| -> Element<'a, Message> {
-        text(label).size(dim::font_small()).into()
-    };
-    lines.push(line(format!("{} {}", check(true), tr("End-to-end encrypted"))));
+    let line =
+        |label: String| -> Element<'a, Message> { text(label).size(dim::font_small()).into() };
+    lines.push(line(format!(
+        "{} {}",
+        check(true),
+        tr("End-to-end encrypted")
+    )));
     lines.push(line(match status.post_quantum {
         Some(algorithms) => format!(
             "{} {}",
             check(true),
-            fill(tr("Post-quantum: {algorithms}"), &[("algorithms", algorithms)])
+            fill(
+                tr("Post-quantum: {algorithms}"),
+                &[("algorithms", algorithms)]
+            )
         ),
         None => format!("{} {}", check(false), tr("Not post-quantum")),
     }));
@@ -1115,6 +1198,7 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::super::hub::fake::{fingerprint, FakeDevices, FakeLinks};
+    use super::super::hub::GuestInvite;
     use super::super::proto::ShareMsg;
     use super::*;
 
@@ -1153,11 +1237,23 @@ pub(crate) mod tests {
         fn invite_guest(&mut self, until: u64) -> Result<GuestInvite, String> {
             self.0.lock().unwrap().1.invite_guest(until)
         }
+        fn allows(&self, conn: ConnId, peer: &Fingerprint, right: Rights, now: u64) -> bool {
+            self.0.lock().unwrap().1.allows(conn, peer, right, now)
+        }
+        fn invite_state(&self, id: u64) -> InviteState {
+            self.0.lock().unwrap().1.invite_state(id)
+        }
+        fn confirm_invite(&mut self, id: u64, matches: bool) -> Result<(), String> {
+            self.0.lock().unwrap().1.confirm_invite(id, matches)
+        }
         fn cancel_invite(&mut self, id: u64) {
             self.0.lock().unwrap().1.cancel_invite(id)
         }
         fn end_guest_grants(&mut self) {
             self.0.lock().unwrap().1.end_guest_grants()
+        }
+        fn end_all(&mut self) {
+            self.0.lock().unwrap().1.end_all()
         }
         fn accept_peer_key(&mut self, peer: &Fingerprint) {
             self.0.lock().unwrap().1.accept_peer_key(peer)
@@ -1301,7 +1397,10 @@ pub(crate) mod tests {
         }
         .encode();
         let _ = app.share_run(|hub, env| hub.receive(1, &offer, env));
-        assert!(app.w.sidebar.shows(Panel::Remote), "an offer shows the panel");
+        assert!(
+            app.w.sidebar.shows(Panel::Remote),
+            "an offer shows the panel"
+        );
         let tabs = app.w.tabs.len();
         let _ = app.update(Message::Share(Msg::Accept(0)));
         assert_eq!(app.w.tabs.len(), tabs + 1);
@@ -1367,6 +1466,9 @@ pub(crate) mod tests {
         let _ = app.update(Message::Share(Msg::Tick));
         assert!(!app.share.hub.has_guests());
         let log = shared.0.lock().unwrap().1.log.clone();
-        assert!(log.contains(&"Guest access ended (idle)".to_owned()), "{log:?}");
+        assert!(
+            log.contains(&"Guest access ended (idle)".to_owned()),
+            "{log:?}"
+        );
     }
 }

@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The paired devices in the running application: the registry (shared with the connection
+//! layer and the sharing), the "Remote access" settings page, the pairing on its background
+//! thread, the confirmation card for incoming connections, and the timer that ends what ran
+//! out of time.
+//!
+//! The connection layer gets the registry from [`State::registry`] (it is the
+//! [`AccessGate`](super::access::AccessGate) for incoming handshakes) and gives back its
+//! [`Rendezvous`] for pairings with [`State::set_rendezvous`].
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use iced::{Element, Subscription, Task};
+
+use super::access::{Question, Registry};
+use super::confirm;
+use super::page::{self, Request};
+use super::pairing::{Job, Phase, Rendezvous};
+use super::policy::DeviceRules;
+use crate::i18n::{fill, tr};
+use crate::{App, Message};
+
+/// How often the timer looks at connections, questions and the pairing.
+const TICK: Duration = Duration::from_secs(1);
+
+/// The keyring of the session (tests: one in memory).
+#[cfg(not(test))]
+fn new_vault() -> Arc<dyn super::keys::Vault> {
+    Arc::new(crate::keyring::Keyring::session())
+}
+
+#[cfg(test)]
+fn new_vault() -> Arc<dyn super::keys::Vault> {
+    Arc::new(super::keys::MemoryVault::default())
+}
+
+/// The policy's rules about devices.
+fn rules() -> DeviceRules {
+    crate::policy::current().remote_devices.clone()
+}
+
+pub(crate) struct State {
+    registry: Registry,
+    rendezvous: Option<Arc<dyn Rendezvous>>,
+    job: Option<Job>,
+    /// The question the confirmation card shows.
+    pub(crate) asked: Option<Question>,
+    /// The keys were read from the keyring once (without asking) after the start.
+    unlock_tried: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Msg {
+    Tick,
+    Card(confirm::Msg),
+    /// A background action of the page finished: the text for the page, or an error.
+    Done(Result<String, String>),
+}
+
+impl State {
+    /// Reads `devices.toml` (problems become notices). The keys are read later, without asking
+    /// the keyring to unlock (the first tick).
+    pub(crate) fn at(notices: &mut Vec<String>, log_folder: Option<std::path::PathBuf>) -> State {
+        State {
+            registry: Registry::open(
+                super::book::default_path(),
+                new_vault(),
+                rules(),
+                log_folder,
+                notices,
+            ),
+            rendezvous: None,
+            job: None,
+            asked: None,
+            unlock_tried: false,
+        }
+    }
+
+    /// The registry for the connection layer and the sharing.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the connection layer takes it once it is wired in"
+        )
+    )]
+    pub(crate) fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// Where pairings meet (the connection layer: its relays and the direct path).
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "the connection layer sets it once it is wired in")
+    )]
+    pub(crate) fn set_rendezvous(&mut self, rendezvous: Option<Arc<dyn Rendezvous>>) {
+        self.rendezvous = rendezvous;
+    }
+
+    /// Where pairings meet (the sharing's guest codes use it too).
+    pub(crate) fn rendezvous(&self) -> Option<Arc<dyn Rendezvous>> {
+        self.rendezvous.clone()
+    }
+
+    fn ticking(&self) -> bool {
+        self.job.is_some()
+            || self.asked.is_some()
+            || !self.unlock_tried
+            || self.registry.busy()
+            || !self.registry.list().is_empty()
+    }
+}
+
+pub(crate) fn ticks() -> impl iced::futures::Stream<Item = Message> {
+    crate::ticker::every(TICK, || Message::RemoteDevices(Msg::Tick))
+}
+
+impl App {
+    pub(crate) fn remote_devices_subscription(&self) -> Subscription<Message> {
+        if self.remote_devices.ticking() {
+            Subscription::run(ticks)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    pub(crate) fn remote_devices_message(&mut self, msg: Msg) -> Task<Message> {
+        match msg {
+            Msg::Tick => self.remote_devices_tick(),
+            Msg::Card(answer) => {
+                if let Some(question) = self.remote_devices.asked.take() {
+                    self.remote_devices
+                        .registry
+                        .answer(question.id, answer.rights(&question));
+                    crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+                }
+                Task::none()
+            }
+            Msg::Done(result) => {
+                let (text, error) = match result {
+                    Ok(text) => (text, false),
+                    Err(text) => (text, true),
+                };
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.remote_devices.finished(text, error);
+                }
+                self.remote_devices_refresh();
+                Task::none()
+            }
+        }
+    }
+
+    fn remote_devices_tick(&mut self) -> Task<Message> {
+        let state = &mut self.remote_devices;
+        let mut task = Task::none();
+        if !state.unlock_tried {
+            state.unlock_tried = true;
+            if state.registry.fingerprint().is_some() {
+                let registry = state.registry.clone();
+                task = Task::perform(
+                    crate::updater::blocking(move || registry.unlock(false)),
+                    |_| Message::RemoteDevices(Msg::Tick),
+                );
+            }
+        }
+        state.registry.sweep();
+        for notice in state.registry.take_notices() {
+            self.add_notice(notice);
+        }
+        let state = &mut self.remote_devices;
+        let questions = state.registry.questions();
+        if let Some(asked) = &state.asked {
+            if !questions.iter().any(|question| question.id == asked.id) {
+                // Answered elsewhere, timed out, or the device was blocked meanwhile.
+                state.asked = None;
+                crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+            }
+        }
+        if state.asked.is_none() {
+            if let Some(question) = questions.into_iter().next() {
+                state.asked = Some(question);
+                // Deny (the first button) has the focus; Enter keeps denying.
+                self.w.confirm_focus = crate::focus::Ring::starting_at(0);
+                crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+            }
+        }
+        if let Some(job) = &self.remote_devices.job {
+            if let Phase::Failed(why) = job.phase() {
+                self.remote_devices.job = None;
+                self.remote_devices
+                    .registry
+                    .pairing_aborted("pairing failed");
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.remote_devices.pairing = page::Pairing {
+                        phase: Some(Phase::Failed(why)),
+                        ..page::Pairing::default()
+                    };
+                }
+            }
+        }
+        self.remote_devices_refresh();
+        task
+    }
+
+    /// The evidence of the remote access goes into the recording folder of the settings.
+    pub(crate) fn remote_devices_log_folder(&mut self) {
+        let (folder, _) =
+            crate::recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env);
+        self.remote_devices.registry.set_log_folder(folder);
+    }
+
+    /// The page shows what the registry holds now.
+    pub(crate) fn remote_devices_refresh(&mut self) {
+        let presenting = self.present_masker().is_some();
+        let state = &self.remote_devices;
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let page = &mut dialog.remote_devices;
+        page.fingerprint = state.registry.fingerprint().map(|fp| fp.to_string());
+        page.locked = state.registry.locked();
+        page.rows = state.registry.list();
+        page.rules = state.registry.rules();
+        page.reachable = state.rendezvous.is_some();
+        page.presenting = presenting;
+        if page.name.is_empty() {
+            page.name = state.registry.name();
+        }
+        if let Some(job) = &state.job {
+            let shown = job.shown.as_ref();
+            page.pairing = page::Pairing {
+                phase: Some(job.phase()),
+                qr: shown.and_then(|shown| shown.qr.as_ref().map(|qr| qr.to_string())),
+                typed: shown.and_then(|shown| shown.typed.as_ref().map(|code| code.to_string())),
+            };
+        } else if matches!(page.pairing.phase, Some(Phase::Waiting | Phase::Compare(_))) {
+            page.pairing = page::Pairing::default();
+        }
+        if let Some(fingerprint) = page.confirm_remove {
+            if !page.rows.iter().any(|row| row.fingerprint == fingerprint) {
+                page.confirm_remove = None;
+            }
+        }
+    }
+
+    /// A request of the "Remote access" page.
+    pub(crate) fn remote_devices_request(&mut self, request: Request) -> Task<Message> {
+        let registry = self.remote_devices.registry.clone();
+        let done = |result: Result<Result<String, String>, String>| {
+            Message::RemoteDevices(Msg::Done(result.and_then(|inner| inner)))
+        };
+        let task = match request {
+            Request::CreateIdentity => Task::perform(
+                crate::updater::blocking(move || {
+                    let identity = patina_link::DeviceIdentity::generate(crate::clock::now_secs())
+                        .map_err(|_| tr("The keys could not be made.").to_owned())?;
+                    registry.install_identity(identity)?;
+                    Ok(tr("The keys of this device are ready.").to_owned())
+                }),
+                done,
+            ),
+            Request::RotateKey => Task::perform(
+                crate::updater::blocking(move || {
+                    registry.rotate_device_key()?;
+                    Ok(tr("The device key was renewed.").to_owned())
+                }),
+                done,
+            ),
+            Request::Unlock => Task::perform(
+                crate::updater::blocking(move || {
+                    registry.unlock(true)?;
+                    Ok(tr("The keys were read from the keyring.").to_owned())
+                }),
+                done,
+            ),
+            Request::SetName(name) => {
+                registry.set_name(&name);
+                Task::none()
+            }
+            Request::ShowCode { .. } | Request::EnterCode(_)
+                if self.remote_devices.rendezvous.is_none() =>
+            {
+                Task::none()
+            }
+            Request::ShowCode { typed } => {
+                self.remote_pairing_start(|me, rendezvous| Job::show(me, rendezvous, typed));
+                Task::none()
+            }
+            Request::EnterCode(code) => {
+                self.remote_pairing_start(|me, rendezvous| Job::enter(me, rendezvous, &code));
+                Task::none()
+            }
+            Request::Matches { name, grant } => {
+                let record = self.remote_devices.job.take().and_then(|job| job.confirm());
+                let result = match record {
+                    Some(record) => registry
+                        .store_pairing(&record, &name, grant)
+                        .map(|()| fill(tr("Paired with “{name}”."), &[("name", &name)])),
+                    None => Err(tr("The pairing is no longer there; start again.").to_owned()),
+                };
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.remote_devices.pairing = page::Pairing::default();
+                }
+                return Task::done(Message::RemoteDevices(Msg::Done(result)));
+            }
+            Request::CancelPairing => {
+                if let Some(job) = self.remote_devices.job.take() {
+                    let comparing = matches!(job.phase(), Phase::Compare(_));
+                    job.abort();
+                    registry.pairing_aborted(if comparing {
+                        "the digits did not match"
+                    } else {
+                        "cancelled"
+                    });
+                }
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.remote_devices.pairing = page::Pairing::default();
+                }
+                Task::none()
+            }
+            Request::Block(fingerprint, blocked) => {
+                registry.set_blocked(&fingerprint, blocked);
+                Task::none()
+            }
+            Request::SetGrant(fingerprint, grant) => {
+                match registry.set_grant(&fingerprint, grant) {
+                    Ok(()) => Task::none(),
+                    Err(why) => Task::done(Message::RemoteDevices(Msg::Done(Err(why)))),
+                }
+            }
+            Request::Remove(fingerprint) => Task::perform(
+                crate::updater::blocking(move || {
+                    registry.remove(&fingerprint)?;
+                    Ok(tr("The device was removed.").to_owned())
+                }),
+                done,
+            ),
+        };
+        self.remote_devices_refresh();
+        task
+    }
+
+    fn remote_pairing_start(
+        &mut self,
+        start: impl FnOnce(Arc<patina_link::DeviceIdentity>, Arc<dyn Rendezvous>) -> Result<Job, String>,
+    ) {
+        let state = &mut self.remote_devices;
+        let (Some(me), Some(rendezvous)) = (state.registry.identity(), state.rendezvous.clone())
+        else {
+            return;
+        };
+        if let Some(old) = state.job.take() {
+            old.abort();
+        }
+        match start(me, rendezvous) {
+            Ok(job) => state.job = Some(job),
+            Err(why) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.remote_devices.pairing = page::Pairing {
+                        phase: Some(Phase::Failed(why)),
+                        ..page::Pairing::default()
+                    };
+                }
+            }
+        }
+    }
+
+    /// Keys while the confirmation card is open: Enter and Escape deny; Tab moves between
+    /// the buttons, Enter and Space press the one with the focus.
+    pub(crate) fn remote_confirm_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Task<Message> {
+        use iced::keyboard::key::Named;
+        if matches!(key, iced::keyboard::Key::Named(Named::Escape)) {
+            return self.remote_devices_message(Msg::Card(confirm::Msg::Deny));
+        }
+        match crate::focus::card_key(
+            &mut self.w.confirm_focus,
+            crate::focus::Scope::RemoteConfirm,
+            key,
+            modifiers,
+            (Named::Enter, confirm::Msg::Deny),
+        ) {
+            Some(answer) => self.remote_devices_message(Msg::Card(answer)),
+            None => Task::none(),
+        }
+    }
+
+    /// The confirmation card, when a question waits (in every window).
+    pub(crate) fn remote_confirm_card(
+        &self,
+        anim: f32,
+        shown: Option<usize>,
+    ) -> Option<Element<'_, Message>> {
+        let question = self.remote_devices.asked.as_ref()?;
+        let name = self.present_text(question.name.clone());
+        let route = self.present_text(question.route.clone());
+        Some(
+            Element::from(confirm::dialog(question, &name, &route, anim, shown))
+                .map(|answer| Message::RemoteDevices(Msg::Card(answer))),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::devices::access::{AccessGate, Admission, Admitted};
+    use crate::remote::devices::book::tests::identities;
+    use crate::remote::devices::pairing::memory::{Meeting, Shared};
+    use patina_link::{Rights, TrustLevel};
+
+    #[test]
+    fn an_incoming_question_shows_the_card_and_enter_denies() {
+        let mut app = crate::test_env::app();
+        let registry = app.remote_devices.registry().clone();
+        let fingerprint =
+            crate::remote::devices::access::tests::pair(&registry, 2, TrustLevel::Trusted);
+        let Admission::Ask(ticket) = registry.admit(
+            b"src",
+            Admitted {
+                peer: identities()[2].public().clone(),
+                timestamp: 1,
+                requested: Rights::VIEW,
+                route: "relay home".into(),
+            },
+        ) else {
+            panic!("asks");
+        };
+        let _ = app.remote_devices_message(Msg::Tick);
+        assert!(app.is_open(crate::modal::Modal::RemoteConfirm));
+        assert!(app.remote_confirm_card(1.0, Some(0)).is_some());
+        let _ = app.remote_confirm_key(
+            &iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+            iced::keyboard::Modifiers::empty(),
+        );
+        assert!(!app.is_open(crate::modal::Modal::RemoteConfirm));
+        assert_eq!(ticket.try_answer(), Some(None), "Enter denies");
+        // Blocking while a question waits takes the card away.
+        let Admission::Ask(_ticket) = registry.admit(
+            b"src",
+            Admitted {
+                peer: identities()[2].public().clone(),
+                timestamp: 2,
+                requested: Rights::VIEW,
+                route: "relay home".into(),
+            },
+        ) else {
+            panic!("asks again");
+        };
+        let _ = app.remote_devices_message(Msg::Tick);
+        assert!(app.is_open(crate::modal::Modal::RemoteConfirm));
+        registry.set_blocked(&fingerprint, true);
+        let _ = app.remote_devices_message(Msg::Tick);
+        assert!(!app.is_open(crate::modal::Modal::RemoteConfirm));
+    }
+
+    #[test]
+    fn the_page_pairs_through_the_rendezvous_and_stores_only_on_match() {
+        let mut app = crate::test_env::app();
+        app.open_settings();
+        let registry = app.remote_devices.registry().clone();
+        let id = &identities()[0];
+        registry
+            .install_identity(
+                patina_link::DeviceIdentity::from_parts(&id.secret_bytes(), id.public().clone())
+                    .unwrap(),
+            )
+            .unwrap();
+        let meeting = Arc::new(Meeting::default());
+        app.remote_devices
+            .set_rendezvous(Some(Arc::new(Shared(meeting.clone()))));
+        let _ = app.remote_devices_request(Request::ShowCode { typed: true });
+        app.remote_devices_refresh();
+        let code = app
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .remote_devices
+            .pairing
+            .typed
+            .clone()
+            .unwrap();
+        // The other device enters the code (here: a job of its own).
+        let other = &identities()[1];
+        let other = Arc::new(
+            patina_link::DeviceIdentity::from_parts(&other.secret_bytes(), other.public().clone())
+                .unwrap(),
+        );
+        let enterer = Job::enter(other, Arc::new(Shared(meeting)), &code).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(enterer.phase(), Phase::Compare(_)) {
+            assert!(std::time::Instant::now() < until, "{:?}", enterer.phase());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        while !matches!(
+            app.settings_dialog
+                .as_ref()
+                .unwrap()
+                .remote_devices
+                .pairing
+                .phase,
+            Some(Phase::Compare(_))
+        ) {
+            assert!(std::time::Instant::now() < until);
+            let _ = app.remote_devices_message(Msg::Tick);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = app.remote_devices_request(Request::Matches {
+            name: "Laptop".into(),
+            grant: patina_link::Grant {
+                level: TrustLevel::Own,
+                rights: Rights::VIEW,
+                expires_at: None,
+            },
+        });
+        let listed = registry.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Laptop");
+        assert!(registry.lookup(&identities()[1].fingerprint()).is_some());
+    }
+}

@@ -142,8 +142,9 @@ mod quit_signal;
 mod recorder;
 mod recovery;
 mod recovery_app;
-mod render_mode;
+// Remote access: paired devices (and the connection layer, live sharing)
 mod remote;
+mod render_mode;
 mod reopen;
 mod repo_client;
 mod rule_form;
@@ -1135,6 +1136,8 @@ struct App {
     vpn: vpn_app::State,
     /// Live sharing and remote access (see `remote/share/app.rs`).
     share: remote::share::app::State,
+    /// Remote access: paired devices, pairing, confirmations (see `remote/devices/app.rs`).
+    remote_devices: remote::devices::app::State,
     /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
@@ -1336,6 +1339,8 @@ enum Message {
     Vpn(vpn_app::Msg),
     /// Live sharing and remote access (see `remote/share/app.rs`).
     Share(remote::share::app::Msg),
+    /// Remote access: paired devices (see `remote/devices/app.rs`).
+    RemoteDevices(remote::devices::app::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
     /// The pause after typing in "Search in all panes" is over (the search's number).
@@ -1764,6 +1769,10 @@ impl App {
         // The VPN profiles too.
         let vpn = vpn_app::State::at(config_path.as_deref(), &mut notices);
         notices.truncate(MAX_NOTICES);
+        // The paired devices of the remote access too.
+        let remote_devices = remote::devices::app::State::at(&mut notices, None);
+        let share = remote::share::app::State::new(remote_devices.registry());
+        notices.truncate(MAX_NOTICES);
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1916,7 +1925,8 @@ impl App {
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
             vpn,
-            share: remote::share::app::State::default(),
+            share,
+            remote_devices,
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -3801,6 +3811,7 @@ impl App {
             Message::Jobs(message) => return self.jobs_message(message),
             Message::Vpn(message) => return self.vpn_message(message),
             Message::Share(message) => return self.share_message(message),
+            Message::RemoteDevices(message) => return self.remote_devices_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
@@ -4598,6 +4609,7 @@ impl App {
         }
         self.plugin_page_refresh();
         self.vpn_page_refresh();
+        self.remote_devices_refresh();
     }
 
     /// "Check for updates now": one check, also with the automatic check switched off.
@@ -4720,6 +4732,7 @@ impl App {
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
+            settings_ui::Outcome::RemoteDevices(request) => self.remote_devices_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
@@ -5039,6 +5052,7 @@ impl App {
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
+        self.remote_devices_log_folder();
         self.sync_meter();
         self.sync_git_info();
         self.sync_history_file(true);
@@ -6521,6 +6535,11 @@ impl App {
                 .map(Message::LinkCard),
             );
         }
+        if let Some(card) =
+            self.remote_confirm_card(appear(anim::Key::RemoteConfirm), win.confirm_focus.shown())
+        {
+            layers.push(card);
+        }
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
@@ -6918,6 +6937,7 @@ impl App {
         subscriptions.push(self.git_subscription());
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
+        subscriptions.push(self.remote_devices_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }

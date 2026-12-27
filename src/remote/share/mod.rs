@@ -7,12 +7,13 @@
 //! * [`hub`]: the rules and the state, against the [`hub::Links`] and [`hub::Devices`] traits.
 //! * [`status`]: the security status of a connection.
 //! * [`lock`]: the screen lock (D-Bus), which ends guests.
+//! * [`registry`]: the device store and the control on the registry of `remote/devices`.
 //! * [`policy`], [`settings`]: the `[remote]` sharing keys and the `[sharing]` settings.
 //! * [`app`]: the application glue (menu, palette, panel, bar, read-only tab).
 
-// shortcut: the transports (paths: `Links`, `receive`, `closed`; devices: `Devices`,
-// `guest_joined`) are wired at integration; until then the binary reaches only the
-// `Unwired` stand-ins, so their entry points look unused outside the tests.
+// shortcut: the transport (paths: `Links`, `Hub::receive`, `Hub::closed`) is wired at
+// integration; until then the binary reaches only the `Unwired` stand-in for it, so its entry
+// points look unused outside the tests.
 #![cfg_attr(not(test), allow(dead_code))]
 
 pub mod app;
@@ -20,6 +21,7 @@ pub mod hub;
 pub mod lock;
 pub mod policy;
 pub mod proto;
+pub mod registry;
 pub mod screen;
 pub mod settings;
 pub mod status;

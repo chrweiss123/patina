@@ -85,6 +85,13 @@ hide_on_unfocus = false    # hide when another app gets the focus
 [plugins]
 enabled = true             # false: no plugin is loaded
 
+[sharing]                  # live sharing of panes (see Live sharing)
+hint_hosts = "prod-*, *.prod.example.net"   # sharing a pane on a matching host shows a hint first
+hint_vpn = true            # the same for panes with a VPN
+guest_minutes = 60         # a guest's one-time code and access, 5 to 480
+idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
+outer_pq_only = false      # end connections whose outer TLS layer is not post-quantum
+
 [meter]                    # performance meter in the title bar
 enabled = false
 interval_ms = 2000         # 500 to 60000

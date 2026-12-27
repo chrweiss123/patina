@@ -116,6 +116,8 @@ pub enum Key {
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question whether a paired device may connect.
+    RemoteConfirm,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScopeConfirm,
     /// The question before protected tabs are closed.

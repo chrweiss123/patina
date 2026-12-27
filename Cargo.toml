@@ -48,12 +48,6 @@ minisign-verify = "0.3.2"
 # rustls, the same version. Tests also make minisign-compatible Ed25519 signatures with it.
 ring = { version = "0.17.14", default-features = false }
 serde_json = "1.0.157"
-# The end-to-end protocol of remote access and live sharing (link/, this workspace); live sharing
-# (src/remote/share) uses its identities, grants and suite names.
-patina-link = { path = "link" }
-# Wiping the one-time code of a guest from memory (remote/share); already in the tree through
-# patina-link, the same version.
-zeroize = "1.9.2"
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
 # zlib-compressed images (kitty graphics, graphics/decode.rs); already in the tree through png.
@@ -85,6 +79,15 @@ zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"]
 # its `noise` module (handshake, sessions, timers, cookies), no device, sockets or threads of
 # its own; Patina reads and writes the TUN device and the UDP sockets itself. BSD-3-Clause.
 boringtun = { version = "0.7.1", default-features = false }
+
+# Remote access (src/remote/): the end-to-end protocol of the workspace (link/).
+patina-link = { path = "link" }
+# Wipes the secrets of the remote access (pair secrets, identity seeds) after use; already in the
+# tree through patina-link.
+zeroize = "1.9.2"
+# The pairing code as a QR code (remote/devices/qr.rs): the matrix only, no image crate, no
+# dependencies. MIT OR Apache-2.0.
+qrcode = { version = "0.14.1", default-features = false }
 
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.

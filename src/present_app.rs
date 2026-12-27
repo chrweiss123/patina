@@ -547,6 +547,14 @@ mod tests {
             ("remote/share/app.rs", include_str!("remote/share/app.rs")),
             ("settings_vpn.rs", include_str!("settings_vpn.rs")),
             (
+                "remote/devices/app.rs",
+                include_str!("remote/devices/app.rs"),
+            ),
+            (
+                "remote/devices/page.rs",
+                include_str!("remote/devices/page.rs"),
+            ),
+            (
                 "plugin_display_app.rs",
                 include_str!("plugin_display_app.rs"),
             ),

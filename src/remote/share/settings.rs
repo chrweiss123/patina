@@ -15,7 +15,7 @@ use iced::{Element, Length};
 use crate::config::Settings;
 use crate::i18n::{count_text, tr};
 use crate::settings_pages::{
-    field, locked_switch, page, section, setting, stepper, stepper_value, switch_with,
+    field, locked_switch, section, setting, stepper, stepper_value, switch_with,
 };
 use crate::settings_ui::Message;
 use crate::theme::dim;
@@ -112,7 +112,7 @@ impl State {
 }
 
 /// The "Sharing" section (on the "Remote access" page).
-pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+pub fn sharing_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let policy = crate::policy::current();
     let rules = &policy.sharing;
     let s = &settings.sharing;
@@ -137,7 +137,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     }
     rows.push(setting(
         tr("Hint for these hosts").to_owned(),
-        Some(tr("Sharing a pane connected to a matching host asks first (patterns as for live hosts, separated by commas).").to_owned()),
+        Some(tr("Sharing a pane connected to a matching host shows a hint first (patterns as for live hosts, separated by commas).").to_owned()),
         field(
             HINT_FIELD,
             "prod-*",
@@ -163,14 +163,17 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     ));
     rows.push(setting(
         tr("Outer layer post-quantum only").to_owned(),
-        Some(tr("Ends connections whose TLS to the relay is not post-quantum, instead of asking.").to_owned()),
+        Some(
+            tr("Ends connections whose TLS to the relay is not post-quantum, instead of asking.")
+                .to_owned(),
+        ),
         if rules.outer_pq_only {
             locked_switch(true)
         } else {
             switch_with(s.outer_pq_only, move |on| msg(Msg::OuterPqOnly(on)))
         },
     ));
-    page(vec![section(Some(tr("Sharing")), rows)])
+    section(Some(tr("Sharing")), rows)
 }
 
 #[cfg(test)]
@@ -183,7 +186,10 @@ mod tests {
         let mut state = State::default();
         let next = state.update(Msg::GuestMinutes(10_000), &current).unwrap();
         assert_eq!(next.sharing.guest_minutes, GUEST_MINUTES.2);
-        assert_eq!(state.update(Msg::HintHosts("prod-*".into()), &current), None);
+        assert_eq!(
+            state.update(Msg::HintHosts("prod-*".into()), &current),
+            None
+        );
         let flushed = state.flush(&current).unwrap();
         assert_eq!(flushed.sharing.hint_hosts, "prod-*");
         assert_eq!(state.flush(&current), None);

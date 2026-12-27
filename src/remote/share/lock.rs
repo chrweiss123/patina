@@ -114,10 +114,26 @@ mod tests {
     #[test]
     fn the_lock_signals_are_recognised() {
         assert!(means_locked("org.freedesktop.login1.Session", "Lock", None));
-        assert!(means_locked("org.gnome.ScreenSaver", "ActiveChanged", Some(true)));
-        assert!(means_locked("org.freedesktop.ScreenSaver", "ActiveChanged", Some(true)));
-        assert!(!means_locked("org.freedesktop.ScreenSaver", "ActiveChanged", Some(false)));
-        assert!(!means_locked("org.freedesktop.login1.Session", "Unlock", None));
+        assert!(means_locked(
+            "org.gnome.ScreenSaver",
+            "ActiveChanged",
+            Some(true)
+        ));
+        assert!(means_locked(
+            "org.freedesktop.ScreenSaver",
+            "ActiveChanged",
+            Some(true)
+        ));
+        assert!(!means_locked(
+            "org.freedesktop.ScreenSaver",
+            "ActiveChanged",
+            Some(false)
+        ));
+        assert!(!means_locked(
+            "org.freedesktop.login1.Session",
+            "Unlock",
+            None
+        ));
         assert!(!means_locked("org.example.Other", "Lock", None));
         let (watcher, flag) = Watcher::for_tests();
         assert!(!watcher.take());

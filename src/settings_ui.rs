@@ -89,7 +89,7 @@ pub enum Category {
     Hosts,
     Tunnels,
     Vpn,
-    /// Remote access (see `remote/share/settings.rs`).
+    /// Remote access: paired devices, relays, sharing (see `remote/`).
     Remote,
     Extras,
     Keys,
@@ -166,7 +166,7 @@ impl Category {
             Category::Hosts => Glyph::Server,
             Category::Tunnels => Glyph::Tunnel,
             Category::Vpn => Glyph::Lock,
-            Category::Remote => Glyph::Broadcast,
+            Category::Remote => Glyph::Devices,
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
@@ -476,6 +476,8 @@ pub enum Message {
     Vpn(settings_vpn::Msg),
     /// A message of the "Sharing" section of the "Remote access" page.
     Sharing(crate::remote::share::settings::Msg),
+    /// A message of the "Remote access" page (its devices sections).
+    RemoteDevices(crate::remote::devices::page::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -545,6 +547,8 @@ pub enum Outcome {
     DeleteSearchIndex,
     /// Something for the VPN profiles (their file and keys are the application's).
     Vpn(settings_vpn::Request),
+    /// Something for the paired devices (the registry is the application's).
+    RemoteDevices(crate::remote::devices::page::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -604,6 +608,8 @@ pub struct State {
     pub transfer: settings_transfer::State,
     pub vpn: settings_vpn::State,
     pub sharing: crate::remote::share::settings::State,
+    /// The devices sections of the "Remote access" page (what the application shows).
+    pub remote_devices: crate::remote::devices::page::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -652,6 +658,7 @@ impl State {
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
             sharing: crate::remote::share::settings::State::default(),
+            remote_devices: crate::remote::devices::page::State::default(),
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -892,6 +899,10 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
             Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
+            Message::RemoteDevices(msg) => self
+                .remote_devices
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::RemoteDevices),
             Message::SearchInput(text) => {
                 self.hits = settings_index::search(&text);
                 self.search = text;
@@ -1355,7 +1366,14 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
-            Category::Remote => crate::remote::share::settings::view(&self.sharing, settings),
+            Category::Remote => {
+                let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
+                sections.push(crate::remote::share::settings::sharing_section(
+                    &self.sharing,
+                    settings,
+                ));
+                crate::settings_pages::page(sections)
+            }
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),

@@ -53,9 +53,30 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 # Already in the tree through wgpu; loads NVIDIA's NVML on demand for the GPU values of the
 # performance meter (meter/nvml.rs).
 libloading = "0.8.9"
+# The end-to-end protocol of remote access and live sharing (link/), a library of the
+# workspace: used as a normal dependency, not compiled from source paths.
+patina-link = { path = "../link" }
+# The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
+qrcode = { version = "0.14.1", default-features = false }
+zeroize = "1.9.2"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+# The post-quantum primitives of patina-link optimised in the test build too (the seed test
+# of the link targets would otherwise wait minutes for one SLH-DSA signature).
+[profile.dev.package.slh-dsa]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.libcrux-ml-kem]
+opt-level = 3
+[profile.dev.package.libcrux-ml-dsa]
+opt-level = 3
+[profile.dev.package.libcrux-sha3]
+opt-level = 3
+[profile.dev.package.libcrux-sha2]
+opt-level = 3
 
 [profile.release]
 # Line numbers in the panic message and the backtrace of a crash.
@@ -407,6 +428,27 @@ bench = false
 [[bin]]
 name = "serial_profile"
 path = "fuzz_targets/serial_profile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_protocol"
+path = "fuzz_targets/link_protocol.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_handshake"
+path = "fuzz_targets/link_handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "link_pairing"
+path = "fuzz_targets/link_pairing.rs"
 test = false
 doc = false
 bench = false

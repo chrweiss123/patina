@@ -115,6 +115,19 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod remote {
+        pub mod devices {
+            pub mod access;
+            pub mod book;
+            pub mod brake;
+            pub mod evidence;
+            pub mod keys;
+            pub mod page;
+            pub mod pairing;
+            pub mod policy;
+            pub mod qr;
+        }
+    }
     pub mod recovery;
     pub mod render_mode;
     pub mod rule_form;
@@ -201,6 +214,7 @@ mod images;
 mod input;
 mod ioc_lists;
 mod keyboard;
+mod link;
 mod plugin_files;
 mod plugin_forms;
 mod plugin_stores;
@@ -233,6 +247,7 @@ pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
+pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,

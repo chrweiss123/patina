@@ -31,7 +31,11 @@ pub fn statuses(hub: &Hub, links: &dyn Links, devices: &dyn Devices) -> Vec<Stat
     links
         .connections()
         .into_iter()
-        .filter_map(|conn| links.facts(conn).map(|facts| status(hub, conn, &facts, devices)))
+        .filter_map(|conn| {
+            links
+                .facts(conn)
+                .map(|facts| status(hub, conn, &facts, devices))
+        })
         .collect()
 }
 

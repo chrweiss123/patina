@@ -74,7 +74,10 @@ impl SharePolicy {
         let allowed = |on: bool| if on { tr("Allowed") } else { tr("Not allowed") }.to_owned();
         let mut rows = vec![(tr("Sharing panes").to_owned(), allowed(self.sharing))];
         if self.sharing {
-            rows.push((tr("Guests with a one-time code").to_owned(), allowed(self.guest_sharing)));
+            rows.push((
+                tr("Guests with a one-time code").to_owned(),
+                allowed(self.guest_sharing),
+            ));
             rows.push((
                 tr("Sharing panes of flagged hosts and VPNs").to_owned(),
                 allowed(self.share_flagged),
@@ -96,16 +99,21 @@ mod tests {
 
     #[test]
     fn the_sharing_keys_are_read_from_the_remote_table() {
-        let parsed = parse("[remote]\nsharing = true\nguest_sharing = false\nouter_pq_only = true\n");
+        let parsed =
+            parse("[remote]\nsharing = true\nguest_sharing = false\nouter_pq_only = true\n");
         assert_eq!(parsed.problems, []);
         let rules = parsed.policy.sharing;
-        assert!(rules.sharing && !rules.guest_sharing && rules.share_flagged && rules.outer_pq_only);
+        assert!(
+            rules.sharing && !rules.guest_sharing && rules.share_flagged && rules.outer_pq_only
+        );
         assert_eq!(rules.summary().len(), 4);
         let off = parse("[remote]\nsharing = false\n").policy.sharing;
         assert!(!off.sharing);
         assert_eq!(off.summary().len(), 1);
         // A value that is not understood: that setting as strict as possible.
-        let odd = parse("[remote]\nshare_flagged = \"maybe\"\n").policy.sharing;
+        let odd = parse("[remote]\nshare_flagged = \"maybe\"\n")
+            .policy
+            .sharing;
         assert!(!odd.share_flagged && odd.sharing);
     }
 }

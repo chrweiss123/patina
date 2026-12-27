@@ -2165,8 +2165,7 @@ impl Reader<'_> {
                 );
             }
             "outer_pq_only" => {
-                self.out.sharing.outer_pq_only =
-                    self.boolean(name, &value, base.outer_pq_only);
+                self.out.sharing.outer_pq_only = self.boolean(name, &value, base.outer_pq_only);
             }
             _ => return false,
         }

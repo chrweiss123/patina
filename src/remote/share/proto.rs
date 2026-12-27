@@ -111,20 +111,40 @@ pub struct Screen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShareMsg {
     /// The sharer offers a pane; the viewer's user decides.
-    Offer { share: u32, title: String },
-    Accept { share: u32 },
-    Decline { share: u32 },
+    Offer {
+        share: u32,
+        title: String,
+    },
+    Accept {
+        share: u32,
+    },
+    Decline {
+        share: u32,
+    },
     Screen(Screen),
     /// Typed keys (as the viewer's terminal encodes them).
-    Keys { share: u32, bytes: Vec<u8> },
+    Keys {
+        share: u32,
+        bytes: Vec<u8>,
+    },
     /// A paste (the sharer prepares it for its own terminal, with its own checks).
-    Paste { share: u32, text: String },
+    Paste {
+        share: u32,
+        text: String,
+    },
     /// The sharer allowed or stopped the viewer's typing (takes effect at once).
-    Typing { share: u32, allowed: bool },
+    Typing {
+        share: u32,
+        allowed: bool,
+    },
     /// The sharer ended the share (for this viewer or for all).
-    End { share: u32 },
+    End {
+        share: u32,
+    },
     /// The viewer left.
-    Leave { share: u32 },
+    Leave {
+        share: u32,
+    },
 }
 
 /// Why a message was refused.
@@ -431,7 +451,10 @@ mod tests {
             assert_eq!(ShareMsg::decode(&bytes), Ok(Some(msg.clone())));
             // Every shorter prefix and any extra byte is refused, never a panic.
             for cut in 0..bytes.len() {
-                assert!(ShareMsg::decode(&bytes[..cut]).is_err(), "{msg:?} cut {cut}");
+                assert!(
+                    ShareMsg::decode(&bytes[..cut]).is_err(),
+                    "{msg:?} cut {cut}"
+                );
             }
             let mut longer = bytes.clone();
             longer.push(0);
