@@ -127,6 +127,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Umleitungen (< und >) sind nicht erlaubt: sie können Dateien schreiben.",
     ),
     (
+        "A word that starts with ^ is not allowed: some shells (fish) read it as a redirection.",
+        "Ein Wort, das mit ^ beginnt, ist nicht erlaubt: manche Shells (fish) lesen es als Umleitung.",
+    ),
+    (
         "Command substitution, variables and history expansion ($, `, !) are not allowed.",
         "Befehlsersetzung, Variablen und History-Expansion ($, `, !) sind nicht erlaubt.",
     ),

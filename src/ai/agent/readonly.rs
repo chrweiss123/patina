@@ -6,8 +6,8 @@
 //! The line is split the way a POSIX shell would split it, as far as that is needed to refuse
 //! what is not plain: no redirections (`<`, `>`), no command substitution or variables (`$`,
 //! backquotes), no history expansion (`!`), no background jobs, subshells or groups (`&`,
-//! parentheses, braces), no backslashes, no comments, no assignments before a command, a
-//! single line. Pipes are allowed between allowed programs; `;`, `&&` and `||` join commands
+//! parentheses, braces), no backslashes, no comments, no word that starts with `^` (older fish
+//! redirects with it), no assignments before a command, a single line. Pipes are allowed between allowed programs; `;`, `&&` and `||` join commands
 //! that must each pass. Every program must be on the list by its bare name (no path, so no
 //! `sudo`, no `/tmp/ls`), and some programs only with the options that cannot change
 //! anything (`find` without `-exec` or `-delete`, `sort` without `-o`, `journalctl` and
@@ -91,6 +91,8 @@ pub enum Refusal {
     Grouping,
     Backslash,
     Comment,
+    /// A word that starts with `^` (a redirection in older fish).
+    Caret,
     /// `NAME=value` before a command.
     Assignment,
     /// A path instead of a bare program name.
@@ -134,6 +136,10 @@ impl Refusal {
             }
             Refusal::Backslash => tr("Backslashes are not allowed.").to_owned(),
             Refusal::Comment => tr("Comments (#) are not allowed.").to_owned(),
+            Refusal::Caret => tr(
+                "A word that starts with ^ is not allowed: some shells (fish) read it as a redirection.",
+            )
+            .to_owned(),
             Refusal::Assignment => {
                 tr("Setting variables before a command is not allowed.").to_owned()
             }
@@ -254,6 +260,7 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
             '(' | ')' | '{' | '}' => return Err(Refusal::Grouping),
             '\\' => return Err(Refusal::Backslash),
             '#' if word.is_none() => return Err(Refusal::Comment),
+            '^' if word.is_none() => return Err(Refusal::Caret),
             '|' | '&' | ';' => {
                 end_word(&mut word, &mut command);
                 let ends_list = match c {
@@ -804,6 +811,18 @@ mod tests {
         assert_eq!(check("uniq -c 'a*.log'"), Ok(()));
         assert_eq!(check("grep -c error *.log"), Ok(()));
         assert_eq!(check("ls -la /var/log/*.gz"), Ok(()));
+    }
+
+    #[test]
+    fn a_word_starting_with_a_caret_is_refused() {
+        // fish before 3.3 reads `^file` as a redirection of the error output.
+        for line in ["ls ^/tmp/out", "grep x a.log ^err", "ls; ^x"] {
+            assert!(!passes(line), "{line}");
+        }
+        assert_eq!(check("ls ^x"), Err(Refusal::Caret));
+        // Quoted, or inside a word, it is text.
+        assert_eq!(check("grep '^error' app.log"), Ok(()));
+        assert_eq!(check("grep a^b app.log"), Ok(()));
     }
 
     #[test]
