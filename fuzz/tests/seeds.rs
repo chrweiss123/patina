@@ -192,6 +192,11 @@ fn prompt() {
 }
 
 #[test]
+fn ioc_list() {
+    run("ioc_list", patina_fuzz::ioc_list);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }

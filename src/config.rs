@@ -582,6 +582,11 @@ pub struct Terminal {
     /// Programs may ask for the kitty keyboard protocol (see `kitty_keys.rs`); off: every
     /// program gets the classic keys.
     pub kitty_keyboard: bool,
+    /// Log highlighting (see `loghl/`) in panes whose profile has no value of its own.
+    pub log_highlight: bool,
+    /// The IOC list files of log highlighting (absolute or `~/`), at most
+    /// `loghl::ioc::MAX_FILES`.
+    pub ioc_files: Vec<String>,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -803,6 +808,8 @@ impl Default for Terminal {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
             highlight_user_host: true,
+            log_highlight: false,
+            ioc_files: Vec::new(),
             images: true,
             images_ssh: false,
             kitty_keyboard: true,
@@ -1485,6 +1492,7 @@ struct RawProfile {
     cwd: Option<Value>,
     scheme: Option<Value>,
     env: Option<Value>,
+    log_highlight: Option<Value>,
     /// Keys read so far (a second one is ignored).
     seen: HashSet<String>,
 }
@@ -1781,6 +1789,30 @@ impl Reader<'_> {
             ("terminal", "highlight_user_host") => {
                 self.out.terminal.highlight_user_host =
                     self.boolean(&name, &value, base.terminal.highlight_user_host);
+                true
+            }
+            ("terminal", "log_highlight") => {
+                self.out.terminal.log_highlight =
+                    self.boolean(&name, &value, base.terminal.log_highlight);
+                true
+            }
+            ("terminal", "ioc_files") => {
+                self.out.terminal.ioc_files = match value {
+                    Value::Array(items) if items.iter().all(|item| usable_text(item)) => {
+                        let mut files: Vec<String> = items
+                            .iter()
+                            .map(|item| item.trim())
+                            .filter(|item| !item.is_empty())
+                            .map(String::from)
+                            .collect();
+                        self.cut_list(&name, &mut files, crate::loghl::ioc::MAX_FILES);
+                        files
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.terminal.ioc_files.clone()
+                    }
+                };
                 true
             }
             ("shell", "integration") => {
@@ -2410,6 +2442,7 @@ impl Reader<'_> {
             "cwd" => &mut raw.cwd,
             "scheme" => &mut raw.scheme,
             "env" => &mut raw.env,
+            "log_highlight" => &mut raw.log_highlight,
             _ => {
                 self.dropped += 1;
                 let name = format!("profile.{key}");
@@ -2502,6 +2535,12 @@ impl Reader<'_> {
                 Value::Array(items) => profile.env = self.profile_env(&name, items),
                 _ => bad(self, "env"),
             }
+        }
+        match &raw.log_highlight {
+            None => {}
+            Some(Value::Str(text)) if matches!(text.trim(), "" | "global") => {}
+            Some(Value::Bool(on)) => profile.log_highlight = Some(*on),
+            Some(_) => bad(self, "log_highlight"),
         }
         self.out.profiles.list.push(profile);
     }
@@ -2752,8 +2791,16 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("images = {}\n", settings.terminal.images));
     out.push_str(&format!("images_ssh = {}\n", settings.terminal.images_ssh));
     out.push_str(&format!(
-        "kitty_keyboard = {}\n\n",
+        "kitty_keyboard = {}\n",
         settings.terminal.kitty_keyboard
+    ));
+    out.push_str(&format!(
+        "log_highlight = {}\n",
+        settings.terminal.log_highlight
+    ));
+    out.push_str(&format!(
+        "ioc_files = {}\n\n",
+        array(&settings.terminal.ioc_files)
     ));
 
     out.push_str("[shell]\n");
@@ -2977,6 +3024,9 @@ pub fn serialize(settings: &Settings) -> String {
             .map(|(key, value)| format!("{key}={value}"))
             .collect();
         out.push_str(&format!("env = {}\n", array(&env)));
+        if let Some(on) = profile.log_highlight {
+            out.push_str(&format!("log_highlight = {on}\n"));
+        }
     }
     out
 }
@@ -3045,6 +3095,10 @@ pub(crate) fn quote(text: &str) -> String {
 /// tokens). A new key is portable unless it is listed here. Each comes with how its value is
 /// copied from one `Settings` (the second) to another (see [`with_device_values`]).
 pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
+    // Paths of this machine's files.
+    ("terminal.ioc_files", |to, from| {
+        to.terminal.ioc_files.clone_from(&from.terminal.ioc_files);
+    }),
     ("general.log_level", |to, from| {
         to.general.log_level = from.general.log_level;
     }),
@@ -3814,6 +3868,8 @@ mod tests {
         settings.terminal.images = false;
         settings.terminal.images_ssh = true;
         settings.terminal.kitty_keyboard = false;
+        settings.terminal.log_highlight = true;
+        settings.terminal.ioc_files = vec!["~/iocs.txt".into(), "/srv/feed.csv".into()];
         settings.appearance.ligatures = true;
         settings.notifications = Notifications {
             enabled: false,
@@ -6574,6 +6630,7 @@ env = [
                 ("B".into(), "tab\tin".into()),
                 ("C".into(), String::new()),
             ],
+            log_highlight: Some(false),
         });
         settings.profiles.default = "Üñí \"q\" \\ ✓".into();
         let text = serialize(&settings);
@@ -6621,6 +6678,7 @@ env = [
             cwd: "~/work".into(),
             scheme: Some(SchemeSetting::PatinaLight),
             env: vec![("EDITOR".into(), "vim".into())],
+            log_highlight: Some(true),
         });
         settings.profiles.default = "Work".into();
         settings.layouts.start = "Morning".into();

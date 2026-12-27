@@ -204,6 +204,8 @@ pub enum Change {
     KittyKeyboard(bool),
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
+    /// Log highlighting in panes whose profile has no value of its own.
+    LogHighlight(bool),
     ShellIntegration(bool),
     /// New panes start with the input editor.
     EditorEnabled(bool),
@@ -308,6 +310,7 @@ impl Change {
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
+            Change::LogHighlight(value) => settings.terminal.log_highlight = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
             Change::EditorSuggestions(value) => settings.editor.suggestions = value,

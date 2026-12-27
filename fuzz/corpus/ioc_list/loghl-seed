@@ -1,0 +1,6 @@
+Étype,Indicator,note
+domain,evil[.]com,"c2, old"
+ip,"10.6.6.6",x
+# comment
+hash,d41d8cd98f00b204e9800998ecf8427e,
+2024-05-01T10:20:30Z sshd: Failed password from 10.6.6.6 port 22 (evil.com) fe80::1 hxxp://bad.example/x

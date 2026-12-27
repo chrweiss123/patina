@@ -326,3 +326,10 @@ path = "fuzz_targets/table_parser.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ioc_list"
+path = "fuzz_targets/ioc_list.rs"
+test = false
+doc = false
+bench = false

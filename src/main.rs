@@ -73,6 +73,8 @@ mod linkcard;
 mod links;
 mod listwindow;
 mod logging;
+mod loghl;
+mod loghl_app;
 mod menu;
 mod menu_app;
 mod meter;
@@ -946,6 +948,8 @@ struct App {
     snippet_values: HashMap<String, HashMap<String, String>>,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
+    /// Log highlighting: the IOC lists and the cache of row spans (see `loghl_app.rs`).
+    loghl: loghl_app::State,
     /// The notices that came from the config file (the ones of its last read are in `notices` too):
     /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
     config_notices: Vec<String>,
@@ -1709,6 +1713,7 @@ impl App {
             snippet_values: HashMap::new(),
             settings,
             notices,
+            loghl: Default::default(),
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             recovery: recovery_app::State::default(),
@@ -4854,6 +4859,7 @@ impl App {
         self.snippets_changed();
         self.reevaluate_live();
         self.apply_user_host();
+        self.apply_log_highlight();
         self.sweep_recordings_if_due(Instant::now());
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
@@ -5495,6 +5501,10 @@ impl App {
                 self.block_hovered(id, block);
                 return Task::none();
             }
+            ViewEvent::CopyMatch(text) => {
+                let end = self.update_view(id, ViewEvent::Select(Selecting::End));
+                return Task::batch([end, self.copy_log_match(text)]);
+            }
             ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
             ViewEvent::Select(Selecting::End) => self.w.selecting = false,
             _ => {}
@@ -5633,7 +5643,10 @@ impl App {
                 self.w.menu_highlight = None;
             }
             // Handled above.
-            ViewEvent::PointerEntered | ViewEvent::Zoom(_) | ViewEvent::BlockHover(_) => {}
+            ViewEvent::PointerEntered
+            | ViewEvent::Zoom(_)
+            | ViewEvent::BlockHover(_)
+            | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()
     }
@@ -5890,6 +5903,7 @@ impl App {
             pane_zoom: self.settings.extras.pane_zoom,
             selected_block: pane.blocks.selected,
             ligatures: self.settings.appearance.ligatures,
+            loghl: self.log_highlighter(pane),
         };
         let id = pane.id;
         let canvas = Element::from(

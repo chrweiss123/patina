@@ -197,6 +197,9 @@ pub const ENTRIES: &[Entry] = &[
     part(Terminal, "Images"),
     row(Terminal, Some("Images"), IMAGES).keywords(&["sixel", "kitty", "bilder"]),
     row(Terminal, Some("Images"), "Also in ssh panes").at(Anchor::Row(IMAGES)),
+    part(Terminal, "Log highlighting"),
+    row(Terminal, Some("Log highlighting"), "Highlight log output")
+        .keywords(&["ioc", "ip", "hash", "log", "analyse"]),
     part(Terminal, "Notifications"),
     row(Terminal, Some("Notifications"), NOTIFY).keywords(&["notify", "benachrichtigung"]),
     row(

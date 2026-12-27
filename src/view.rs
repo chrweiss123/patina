@@ -10,7 +10,7 @@ use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Term, TermMode};
-use alacritty_terminal::vte::ansi::{CursorShape, Rgb};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use iced::advanced::graphics::text::{font_system, Paragraph};
 use iced::advanced::text::{Paragraph as _, Text as CoreText};
 use iced::alignment::Vertical;
@@ -354,6 +354,9 @@ pub enum ViewEvent {
     /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
     /// steps, positive = larger.
     Zoom(i32),
+    /// A plain click (no drag, no modifier) on a text log highlighting coloured: the click's
+    /// selection ends as usual and the text is copied (see `loghl_app.rs`).
+    CopyMatch(String),
 }
 
 /// Steps of a mouse selection.
@@ -423,6 +426,8 @@ pub struct TerminalView<'a> {
     pub selected_block: Option<BlockId>,
     /// Letter combinations are drawn as the font's ligatures (`=>`, `==`).
     pub ligatures: bool,
+    /// Log highlighting (`None`: off for this pane; see `loghl/`).
+    pub loghl: Option<&'a crate::loghl::Highlighter>,
 }
 
 #[derive(Default)]
@@ -458,6 +463,9 @@ pub struct ViewState {
     inside: bool,
     /// The command block under the pointer, as last published (`ViewEvent::BlockHover`).
     hover_block: Option<BlockId>,
+    /// The cell of a plain single click while log highlighting is on: a release on the same
+    /// cell copies the highlighted text there.
+    copy_press: Option<GridPoint>,
 }
 
 /// The terminal facts a mouse report needs.
@@ -584,6 +592,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     _ => 1,
                 };
                 state.last_click = Some((Instant::now(), point, count));
+                state.copy_press = (count == 1 && !state.ctrl && !state.shift && !state.alt)
+                    .then_some(point)
+                    .filter(|_| self.loghl.is_some());
                 state.dragging = true;
                 state.drag_cell = Some((point, side));
                 let kind = match count {
@@ -614,6 +625,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
                 state.dragging = false;
+                let clicked = state
+                    .copy_press
+                    .take()
+                    .filter(|point| state.drag_cell.map(|(cell, _)| cell) == Some(*point));
+                if let Some((point, lit)) = clicked.zip(self.loghl) {
+                    let term = self.lock_term();
+                    if let Some(text) = lit.text_at(&*term, point.line.0, point.column.0) {
+                        return Some(Action::publish(ViewEvent::CopyMatch(text)));
+                    }
+                }
                 return Some(Action::publish(ViewEvent::Select(Selecting::End)));
             }
             mouse::Event::CursorMoved { .. } => {
@@ -779,6 +800,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             let tints = self.prompt.map_or_else(Vec::new, |prompt| {
                 prompt.tints(&term, self.live_pattern, self.live)
             });
+            let lit = self.loghl.map_or_else(Vec::new, |lit| lit.rows(&*term));
             paint(
                 frame,
                 bounds.size(),
@@ -790,6 +812,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.excluded,
                 &plan,
                 &tints,
+                &lit,
                 self.palette,
                 self.images,
                 self.dim,
@@ -1615,7 +1638,6 @@ pub(crate) fn ui_text_width(text: &str, size: f32) -> f32 {
 
 /// Whether a cell shows nothing (no character, default background).
 fn cell_is_empty(cell: &alacritty_terminal::term::cell::Cell) -> bool {
-    use alacritty_terminal::vte::ansi::{Color, NamedColor};
     matches!(cell.c, ' ' | '\0')
         && matches!(cell.bg, Color::Named(NamedColor::Background))
         && !cell
@@ -1673,6 +1695,7 @@ fn paint(
     excluded: bool,
     plan: &blocks::Plan,
     tints: &[userhost::Tint],
+    lit: &[Vec<crate::loghl::Span>],
     palette: &colors::Palette,
     images: &graphics::Shared,
     dim: f32,
@@ -1721,6 +1744,7 @@ fn paint(
         colors::from_iced(base),
         palette.background,
     );
+    let lit_colors = (!lit.is_empty()).then(|| crate::loghl::Colors::new(palette, default_bg));
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg, ligatures);
@@ -1756,8 +1780,23 @@ fn paint(
             .flatten()
             .filter(|(first, last, _)| (*first..*last).contains(&col))
             .filter(|_| bg == default_bg && !selected && mark.is_none());
+        // Log highlighting comes after these (see `loghl/mod.rs`): an IOC entry everywhere,
+        // the detectors only on text the program left in its default colours.
+        let look = lit_colors
+            .as_ref()
+            .filter(|_| tint.is_none() && !selected && mark.is_none())
+            .and_then(|colors| {
+                let look = crate::loghl::look_at(lit.get(row as usize)?, col)?;
+                let plain = !flags.contains(Flags::INVERSE)
+                    && cell.fg == Color::Named(NamedColor::Foreground)
+                    && cell.bg == Color::Named(NamedColor::Background);
+                (plain || look == crate::loghl::Look::Ioc).then(|| (look, colors.of(look)))
+            });
         if let Some((_, _, color)) = tint {
             fg = color;
+        } else if let Some((_, (color, background))) = look {
+            fg = color;
+            bg = background.unwrap_or(bg);
         } else if flags.contains(Flags::DIM) || excluded {
             fg = dimmed(fg);
         }
@@ -1786,7 +1825,9 @@ fn paint(
         }
         let style = TextStyle {
             fg,
-            bold: flags.intersects(Flags::BOLD) || tint.is_some(),
+            bold: flags.intersects(Flags::BOLD)
+                || tint.is_some()
+                || look.is_some_and(|(look, _)| crate::loghl::bold(look)),
             italic: flags.contains(Flags::ITALIC),
         };
         let extra = cell.zerowidth();
@@ -1813,7 +1854,8 @@ fn paint(
         if at_cursor {
             painter.flush_run(frame);
         }
-        if flags.intersects(Flags::ALL_UNDERLINES) {
+        let ioc = look.is_some_and(|(look, _)| look == crate::loghl::Look::Ioc);
+        if flags.intersects(Flags::ALL_UNDERLINES) || ioc {
             painter.line(frame, col, metrics.height - LINE_THICKNESS - 1.0, fg);
         } else {
             link_runs.cell(row, col, cell);
@@ -2469,6 +2511,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures: false,
+            loghl: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2500,6 +2543,91 @@ mod tests {
         let mut state = ViewState::default();
         let _ = state.track(1, BOUNDS.size());
         state
+    }
+
+    /// A mouse event on a pane with log highlighting on: the published message.
+    fn lit_event(
+        session: &Session,
+        state: &mut ViewState,
+        lit: &crate::loghl::Highlighter,
+        event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<ViewEvent> {
+        let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused: true,
+            cursor_visible: true,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running: true,
+            blocks: session.blocks(),
+            images: session.images(),
+            bookmarks: None,
+            palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
+            live: false,
+            origin: &origin,
+            putty: false,
+            host_links: false,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
+            selected_block: None,
+            ligatures: false,
+            loghl: Some(lit),
+        };
+        view.update(state, &Event::Mouse(event), BOUNDS, cursor)?
+            .into_inner()
+            .0
+    }
+
+    #[test]
+    fn a_plain_click_on_a_highlighted_text_copies_it() {
+        let pane = pane_with("login from 10.0.0.1 failed");
+        let lit = crate::loghl::Highlighter::default();
+        let mut state = state();
+        let click = |state: &mut ViewState, from: mouse::Cursor, to: mouse::Cursor| {
+            let start = lit_event(&pane, state, &lit, press(mouse::Button::Left), from);
+            assert!(matches!(
+                start,
+                Some(ViewEvent::Select(Selecting::Start { .. }))
+            ));
+            let _ = lit_event(&pane, state, &lit, moved(to), to);
+            let end = lit_event(&pane, state, &lit, release(mouse::Button::Left), to);
+            // Far apart in time: never a double click.
+            state.last_click = None;
+            end
+        };
+        // Row 0, column 12: inside "10.0.0.1" (columns 11 to 18).
+        let on_ip = at(125.0, 10.0);
+        assert!(matches!(
+            click(&mut state, on_ip, on_ip),
+            Some(ViewEvent::CopyMatch(text)) if text == "10.0.0.1"
+        ));
+        assert!(matches!(
+            click(&mut state, at(205.0, 10.0), at(205.0, 10.0)),
+            Some(ViewEvent::CopyMatch(text)) if text == "failed"
+        ));
+        // A drag selects, a click beside a match and a click with Ctrl copy nothing.
+        for (from, to, ctrl) in [
+            (on_ip, at(165.0, 10.0), false),
+            (at(25.0, 10.0), at(25.0, 10.0), false),
+            (on_ip, on_ip, true),
+        ] {
+            state.ctrl = ctrl;
+            assert!(matches!(
+                click(&mut state, from, to),
+                Some(ViewEvent::Select(Selecting::End))
+            ));
+        }
     }
 
     #[test]
@@ -2729,6 +2857,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures,
+            loghl: None,
         };
         let renderer = software_renderer();
         DRAWN.with(|drawn| *drawn.borrow_mut() = Some(Vec::new()));
@@ -2819,6 +2948,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures: false,
+            loghl: None,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2911,6 +3041,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures: false,
+            loghl: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

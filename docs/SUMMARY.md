@@ -46,6 +46,7 @@
 
 - [Evidence log](evidence-log.md)
 - [Bookmarks and the scrollback](recording.md)
+- [Log highlighting](log-highlighting.md)
 
 # Look and feel
 

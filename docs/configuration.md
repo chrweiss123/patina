@@ -41,6 +41,8 @@ highlight_user_host = true # prompt's user@host in bold colour, label in the pan
 images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
+log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
+ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 
 [editor]                   # the input editor, see Input editor
 enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
