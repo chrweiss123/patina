@@ -344,6 +344,10 @@ impl Local {
                 if self.runbooks.is_none() {
                     return Err(tr("Runbooks are not available here.").to_owned());
                 }
+                if replace.is_some_and(|old| self.unreadable(kind, path, old)) {
+                    // Never over a runbook here that cannot be read.
+                    return Err(String::new());
+                }
                 let file = path.rsplit('/').next().unwrap_or("runbook.md");
                 let name = match replace {
                     Some(old) => old.to_owned(),
@@ -444,14 +448,24 @@ impl Local {
                 n => format!("{stem}-{n}.md"),
             })
             .find(|candidate| {
-                // A file Patina cannot read (too large, not UTF-8) is still the user's.
-                let on_disk = !self.runbook_writes.contains_key(candidate)
-                    && self.runbooks.as_ref().is_some_and(|folder| {
-                        std::fs::symlink_metadata(folder.join(candidate)).is_ok()
-                    });
-                !on_disk && !self.taken(Kind::Runbook, "", candidate)
+                !self.runbook_on_disk(candidate) && !self.taken(Kind::Runbook, "", candidate)
             })
             .expect("a number is free")
+    }
+
+    /// Whether a file `name` is in the runbooks folder (also one Patina cannot read: too
+    /// large, not UTF-8; it is still the user's) and no write of this apply is planned for it.
+    fn runbook_on_disk(&self, name: &str) -> bool {
+        !self.runbook_writes.contains_key(name)
+            && self
+                .runbooks
+                .as_ref()
+                .is_some_and(|folder| std::fs::symlink_metadata(folder.join(name)).is_ok())
+    }
+
+    /// Whether the item of `kind` called `name` is here but cannot be read.
+    fn unreadable(&self, kind: Kind, path: &str, name: &str) -> bool {
+        kind == Kind::Runbook && self.runbook_on_disk(name) && self.get(kind, path, name).is_none()
     }
 }
 
@@ -527,9 +541,13 @@ impl App {
                 continue;
             };
             let here = local.get(kind, path, &synced.local);
-            if !local.available(kind, path) || here.as_ref().is_some_and(device_only) {
-                // Not reachable here (no plugin store, no host lists file) or only on this
-                // device: unchanged, never a removal, never sent.
+            if !local.available(kind, path)
+                || here.as_ref().is_some_and(device_only)
+                || (here.is_none() && local.unreadable(kind, path, &synced.local))
+            {
+                // Not reachable here (no plugin store, no host lists file, a runbook that
+                // cannot be read) or only on this device: unchanged, never a removal, never
+                // sent.
                 if let Some(base) = &synced.base {
                     mine.insert(path.clone(), base.clone());
                 }
@@ -801,6 +819,32 @@ impl App {
     /// A fetch came back: compares and shows (or, when nothing comes in, takes the new commit;
     /// for a publish, goes on to its list).
     fn library_fetched(&mut self, id: &str, purpose: Purpose, fetched: &Fetched) -> Task<Message> {
+        let task = self.library_compare(id, purpose, fetched);
+        // Items left as they are because they cannot be read here: say so.
+        let local = self.library_local();
+        let unreadable = self.library.library(id).map_or(0, |library| {
+            library
+                .items
+                .iter()
+                .filter(|(path, item)| {
+                    layout::kind_of(path)
+                        .is_some_and(|kind| local.unreadable(kind, path, &item.local))
+                })
+                .count()
+        });
+        if let (true, Some((text, _))) = (unreadable > 0, self.library.status.get_mut(id)) {
+            *text += " ";
+            *text += &count_text(
+                unreadable,
+                "1 item here could not be read and stays as it is.",
+                "{count} items here could not be read and stay as they are.",
+            );
+        }
+        task
+    }
+
+    /// Compares what a fetch found (see [`App::library_fetched`]).
+    fn library_compare(&mut self, id: &str, purpose: Purpose, fetched: &Fetched) -> Task<Message> {
         let Some(library) = self.library.library(id).cloned() else {
             return Task::none();
         };

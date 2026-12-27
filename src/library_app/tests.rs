@@ -796,3 +796,43 @@ fn a_waiting_review_is_never_replaced_by_the_fetch_of_another_library() {
         status(&b, &id_two)
     );
 }
+
+#[test]
+fn a_library_runbook_grown_too_large_here_is_never_published_as_removed() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    std::fs::create_dir_all(runbooks_of(&a)).unwrap();
+    std::fs::write(runbooks_of(&a).join("restart.md"), "# Restart\n").unwrap();
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::Runbook,
+        "restart.md".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    // B's copy grows past what an item may be: Patina cannot read it any more.
+    let big = format!("# Restart\n{}", "x".repeat(layout::MAX_ITEM_BYTES));
+    std::fs::write(runbooks_of(&b).join("restart.md"), &big).unwrap();
+    let _ = b.library_request(Request::Publish(id_b.clone()));
+    assert!(b.library.outgoing.is_none(), "{}", status(&b, &id_b));
+    assert!(
+        status(&b, &id_b).starts_with("Nothing to publish."),
+        "{}",
+        status(&b, &id_b)
+    );
+    assert!(status(&b, &id_b).contains("could not be read"));
+    // A change from the library never goes over it either.
+    std::fs::write(runbooks_of(&a).join("restart.md"), "# Restart now\n").unwrap();
+    publish(&mut a, &id_a);
+    assert!(fetch(&mut b, &id_b));
+    let _ = b.library_request(Request::Apply);
+    let kept = std::fs::read_to_string(runbooks_of(&b).join("restart.md")).unwrap();
+    assert!(kept == big);
+}

@@ -87,6 +87,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Apply or discard the changes from “{name}” first.",
         "Übernimm oder verwirf zuerst die Änderungen aus „{name}“.",
     ),
+    (
+        "1 item here could not be read and stays as it is.",
+        "1 Eintrag hier konnte nicht gelesen werden und bleibt, wie er ist.",
+    ),
+    (
+        "{count} items here could not be read and stay as they are.",
+        "{count} Einträge hier konnten nicht gelesen werden und bleiben, wie sie sind.",
+    ),
     ("Nothing to publish.", "Nichts zu veröffentlichen."),
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),
