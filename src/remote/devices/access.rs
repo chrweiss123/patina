@@ -603,7 +603,13 @@ impl Registry {
                     grant: device.grant,
                     allowed_level: inner.rules.level(device.grant.level),
                     blocked: device.blocked,
-                    expired: device.grant.effective(now).is_empty(),
+                    // As the policy lets the grant count (a guest's longest time).
+                    expired: inner
+                        .rules
+                        .clamp(&device.grant, device.granted)
+                        .unwrap_or(device.grant)
+                        .effective(now)
+                        .is_empty(),
                     last_contact: device.last_contact,
                     connections: inner
                         .live
@@ -1465,6 +1471,21 @@ pub(crate) mod tests {
         let log = registry.written().join("\n");
         assert!(log.contains("blocked") && log.contains("unblocked") && log.contains("removed"));
         assert!(log.contains("rights of “Device 1”"), "{log}");
+    }
+
+    #[test]
+    fn a_guest_past_the_policys_longest_time_is_listed_as_expired() {
+        let registry = registry();
+        let guest = pair(&registry, 2, TrustLevel::Guest);
+        // Granted two hours ago for three hours; the policy allows guests one hour at most.
+        registry.lock().book.devices[0].granted = now_unix() - 7200;
+        registry.set_rules(DeviceRules {
+            max_level: Some(TrustLevel::Own),
+            max_guest_minutes: 60,
+        });
+        assert!(registry.lookup(&guest).is_none());
+        let listed = &registry.list()[0];
+        assert!(listed.expired, "the sharing would still offer it panes");
     }
 
     #[test]
