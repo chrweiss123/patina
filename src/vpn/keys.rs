@@ -62,13 +62,8 @@ impl KeyStore for Keyring {
         collection.unlock().map_err(store_error)?;
         let mut text = secrets.to_text().into_bytes();
         let label = format!("Patina VPN profile “{profile}”: WireGuard keys");
-        let created = collection.create_item(
-            &label,
-            attributes(profile),
-            &text,
-            true,
-            "text/plain",
-        );
+        let created =
+            collection.create_item(&label, attributes(profile), &text, true, "text/plain");
         super::wipe(&mut text);
         let created = created.map_err(store_error)?;
         // A keyring that does not replace items keeps the old one too: remove it.

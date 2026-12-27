@@ -364,7 +364,9 @@ pub fn domain_ok(name: &str) -> bool {
                 && label.len() <= 63
                 && !label.starts_with('-')
                 && !label.ends_with('-')
-                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
 }
 
@@ -451,9 +453,21 @@ mod tests {
     fn mistakes_name_their_line() {
         let base = sample();
         let cases: Vec<(String, usize, ErrorKind)> = vec![
-            (base.replace("MTU = 1380", "MTU = 99"), 6, ErrorKind::BadNumber),
-            (base.replace("MTU = 1380", "Mtu = 1380\nMTU = 1400"), 7, ErrorKind::Repeated),
-            (base.replace("ListenPort", "Bogus"), 7, ErrorKind::UnknownKey),
+            (
+                base.replace("MTU = 1380", "MTU = 99"),
+                6,
+                ErrorKind::BadNumber,
+            ),
+            (
+                base.replace("MTU = 1380", "Mtu = 1380\nMTU = 1400"),
+                7,
+                ErrorKind::Repeated,
+            ),
+            (
+                base.replace("ListenPort", "Bogus"),
+                7,
+                ErrorKind::UnknownKey,
+            ),
             (base.replace(PUB, "abc"), 11, ErrorKind::BadKey),
             (
                 base.replace("vpn.example.com:51820", "vpn.example.com"),
@@ -461,10 +475,22 @@ mod tests {
                 ErrorKind::BadEndpoint,
             ),
             (base.replace("::/0", "::/200"), 14, ErrorKind::BadAddress),
-            (base.replace("corp.example", "bad_name!"), 5, ErrorKind::BadDns),
-            (base.replace("[Peer]", "[Other]"), 10, ErrorKind::UnknownSection),
+            (
+                base.replace("corp.example", "bad_name!"),
+                5,
+                ErrorKind::BadDns,
+            ),
+            (
+                base.replace("[Peer]", "[Other]"),
+                10,
+                ErrorKind::UnknownSection,
+            ),
             (format!("Key = 1\n{base}"), 1, ErrorKind::OutsideSection),
-            (format!("{base}[Interface]\n"), 16, ErrorKind::SecondInterface),
+            (
+                format!("{base}[Interface]\n"),
+                16,
+                ErrorKind::SecondInterface,
+            ),
         ];
         for (text, line, kind) in cases {
             assert_eq!(parse(&text).unwrap_err(), Error { line, kind }, "{text}");
@@ -476,18 +502,36 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        assert_eq!(parse(&cut("PrivateKey")).unwrap_err().kind, ErrorKind::NoPrivateKey);
-        assert_eq!(parse(&cut("Endpoint")).unwrap_err().kind, ErrorKind::PeerWithoutEndpoint);
-        assert_eq!(parse(&cut("AllowedIPs")).unwrap_err().kind, ErrorKind::PeerWithoutAllowedIps);
-        assert_eq!(parse(&cut("PublicKey")).unwrap_err().kind, ErrorKind::PeerWithoutPublicKey);
+        assert_eq!(
+            parse(&cut("PrivateKey")).unwrap_err().kind,
+            ErrorKind::NoPrivateKey
+        );
+        assert_eq!(
+            parse(&cut("Endpoint")).unwrap_err().kind,
+            ErrorKind::PeerWithoutEndpoint
+        );
+        assert_eq!(
+            parse(&cut("AllowedIPs")).unwrap_err().kind,
+            ErrorKind::PeerWithoutAllowedIps
+        );
+        assert_eq!(
+            parse(&cut("PublicKey")).unwrap_err().kind,
+            ErrorKind::PeerWithoutPublicKey
+        );
         let no_peer: String = sample().split("[Peer]").next().unwrap().to_owned();
         assert_eq!(parse(&no_peer).unwrap_err().kind, ErrorKind::NoPeer);
         assert_eq!(parse("").unwrap_err().kind, ErrorKind::NoInterface);
-        let twice = format!("{}[Peer]\nPublicKey = {PUB}\nEndpoint = 1.2.3.4:1\nAllowedIPs = 1.2.3.4/32\n", sample());
+        let twice = format!(
+            "{}[Peer]\nPublicKey = {PUB}\nEndpoint = 1.2.3.4:1\nAllowedIPs = 1.2.3.4/32\n",
+            sample()
+        );
         assert_eq!(parse(&twice).unwrap_err().kind, ErrorKind::SamePeerTwice);
         // Messages carry the line number and no value.
         let message = parse(&base.replace(PUB, "abc")).unwrap_err().text();
-        assert!(message.contains("11") && !message.contains("abc"), "{message}");
+        assert!(
+            message.contains("11") && !message.contains("abc"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -497,12 +541,16 @@ mod tests {
             ErrorKind::TooLarge
         );
         assert_eq!(
-            parse(&format!("#{}\n", "x".repeat(MAX_LINE_CHARS))).unwrap_err().kind,
+            parse(&format!("#{}\n", "x".repeat(MAX_LINE_CHARS)))
+                .unwrap_err()
+                .kind,
             ErrorKind::LineTooLong
         );
         let mut many = format!("[Interface]\nPrivateKey = {PRIV}\n");
         for i in 0..=MAX_PEERS {
-            many.push_str(&format!("[Peer]\nPublicKey = {PUB}\nEndpoint = h{i}:1\nAllowedIPs = 10.0.0.{i}/32\n"));
+            many.push_str(&format!(
+                "[Peer]\nPublicKey = {PUB}\nEndpoint = h{i}:1\nAllowedIPs = 10.0.0.{i}/32\n"
+            ));
         }
         assert_eq!(parse(&many).unwrap_err().kind, ErrorKind::TooMany);
         let list = vec!["10.0.0.1/32"; MAX_LIST + 1].join(",");
@@ -514,8 +562,13 @@ mod tests {
     fn endpoints_are_checked() {
         assert_eq!(split_endpoint("1.2.3.4:51820"), Some(("1.2.3.4", 51820)));
         assert_eq!(split_endpoint("[::1]:5"), Some(("::1", 5)));
-        assert_eq!(split_endpoint("a-b.example:65535"), Some(("a-b.example", 65535)));
-        for bad in ["h:0", "h:65536", "::1:5", "[x]:5", "h", ":5", "-h:5", "h :5", "h:5x"] {
+        assert_eq!(
+            split_endpoint("a-b.example:65535"),
+            Some(("a-b.example", 65535))
+        );
+        for bad in [
+            "h:0", "h:65536", "::1:5", "[x]:5", "h", ":5", "-h:5", "h :5", "h:5x",
+        ] {
             assert_eq!(split_endpoint(bad), None, "{bad}");
         }
     }

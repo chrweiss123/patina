@@ -263,7 +263,9 @@ fn run(
     let mut out = vec![0u8; BUFFER + 256];
     let (mut sent, mut received) = (0u64, 0u64);
     for peer in peers.iter_mut() {
-        if let TunnResult::WriteToNetwork(packet) = peer.tunn.format_handshake_initiation(&mut out, false) {
+        if let TunnResult::WriteToNetwork(packet) =
+            peer.tunn.format_handshake_initiation(&mut out, false)
+        {
             let packet = packet.to_vec();
             send(peer, &packet);
         }
@@ -279,7 +281,13 @@ fn run(
             })
             .collect();
         // SAFETY: `fds` is a valid array of `fds.len()` pollfd entries.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, TICK.as_millis() as i32) };
+        let ready = unsafe {
+            libc::poll(
+                fds.as_mut_ptr(),
+                fds.len() as libc::nfds_t,
+                TICK.as_millis() as i32,
+            )
+        };
         if ready < 0 {
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
@@ -293,12 +301,15 @@ fn run(
             // Packets from the shell's side: into the tunnel.
             loop {
                 // SAFETY: reads at most `buffer.len()` bytes into the buffer.
-                let n = unsafe { libc::read(device.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
+                let n = unsafe {
+                    libc::read(device.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len())
+                };
                 if n <= 0 {
                     break;
                 }
                 let packet = &buffer[..n as usize];
-                let Some(index) = Tunn::dst_address(packet).and_then(|dst| route(peers, dst)) else {
+                let Some(index) = Tunn::dst_address(packet).and_then(|dst| route(peers, dst))
+                else {
                     continue;
                 };
                 let peer = &mut peers[index];
@@ -320,7 +331,9 @@ fn run(
                     // Nothing more, or an ICMP error of an earlier send (port unreachable …).
                     Err(_) => break,
                 };
-                let mut result = peer.tunn.decapsulate(Some(from.ip()), &buffer[..n], &mut out);
+                let mut result = peer
+                    .tunn
+                    .decapsulate(Some(from.ip()), &buffer[..n], &mut out);
                 let mut valid = false;
                 loop {
                     match result {
@@ -449,7 +462,9 @@ pub(crate) mod tests {
     #[test]
     fn a_handshake_with_a_fake_peer_carries_traffic_through_the_tunnel() {
         if !ns::namespaces_work() {
-            eprintln!("skipped: unprivileged user namespaces or /dev/net/tun are not available here");
+            eprintln!(
+                "skipped: unprivileged user namespaces or /dev/net/tun are not available here"
+            );
             return;
         }
         let (client_private, client_public) = keypair(7);
@@ -529,7 +544,9 @@ pub(crate) mod tests {
                 drop(device);
                 // The connection waits for the handshake (TCP retries cover it).
                 let target = SocketAddr::from(([10, 99, 0, 1], 7000));
-                let Ok(mut stream) = std::net::TcpStream::connect_timeout(&target, Duration::from_secs(10)) else {
+                let Ok(mut stream) =
+                    std::net::TcpStream::connect_timeout(&target, Duration::from_secs(10))
+                else {
                     return 32;
                 };
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
@@ -597,7 +614,9 @@ pub(crate) mod tests {
             let until = Instant::now() + Duration::from_secs(2);
             while Instant::now() < until {
                 if let Ok((n, from)) = server_udp.recv_from(&mut buffer) {
-                    if let TunnResult::WriteToNetwork(bytes) = tunn.decapsulate(Some(from.ip()), &buffer[..n], &mut out) {
+                    if let TunnResult::WriteToNetwork(bytes) =
+                        tunn.decapsulate(Some(from.ip()), &buffer[..n], &mut out)
+                    {
                         answered = true;
                         let _ = server_udp.send_to(bytes, from);
                     }

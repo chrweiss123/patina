@@ -91,7 +91,10 @@ impl Setup {
             .map(Cidr::parse)
             .collect::<Option<Vec<_>>>()?;
         let mtu = match field("m")?.as_slice() {
-            [mtu] => mtu.parse::<u16>().ok().filter(|m| (576..=9000).contains(m))?,
+            [mtu] => mtu
+                .parse::<u16>()
+                .ok()
+                .filter(|m| (576..=9000).contains(m))?,
             _ => return None,
         };
         let dns = field("d")?
@@ -119,7 +122,8 @@ impl Setup {
     /// The `resolv.conf` of the namespace. Without DNS servers it names none: the resolver
     /// then asks 127.0.0.1 inside the namespace, where nobody answers (nothing leaks).
     pub fn resolv_conf(&self) -> String {
-        let mut out = String::from("# Written by Patina for a VPN pane (only inside its namespace).\n");
+        let mut out =
+            String::from("# Written by Patina for a VPN pane (only inside its namespace).\n");
         for server in &self.dns {
             out.push_str(&format!("nameserver {server}\n"));
         }
@@ -218,7 +222,11 @@ impl Warning {
 /// The prerequisites Patina can see before it starts a helper: `Err` with the reason when a
 /// VPN pane cannot work on this system.
 pub fn check_system() -> Result<(), Failure> {
-    let read = |path: &str| std::fs::read_to_string(path).ok().map(|s| s.trim().to_owned());
+    let read = |path: &str| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|s| s.trim().to_owned())
+    };
     if read("/proc/sys/kernel/unprivileged_userns_clone").as_deref() == Some("0")
         || read("/proc/sys/user/max_user_namespaces").as_deref() == Some("0")
     {
@@ -248,9 +256,7 @@ pub fn run_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
         .filter(|fd| *fd > 2);
     // SAFETY: Patina passes the descriptor of the socket for this helper; it is owned from here.
     let socket = fd.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
-    let setup = args
-        .next()
-        .and_then(|arg| Setup::from_arg(arg.to_str()?));
+    let setup = args.next().and_then(|arg| Setup::from_arg(arg.to_str()?));
     let separator = args.next();
     let program = args.next();
     let rest: Vec<OsString> = args.collect();
@@ -336,7 +342,9 @@ pub fn enter(setup: &Setup) -> Result<(OwnedFd, Vec<Warning>), Failure> {
         .set_flags("lo", libc::IFF_UP as libc::c_short)
         .map_err(|_| Failure::Device)?;
     let device = open_tun()?;
-    control.set_mtu(DEVICE, setup.mtu).map_err(|_| Failure::Device)?;
+    control
+        .set_mtu(DEVICE, setup.mtu)
+        .map_err(|_| Failure::Device)?;
     let v6 = Socket::new(libc::AF_INET6).ok();
     let mut v4_count = 0;
     for address in &setup.addresses {
@@ -418,7 +426,12 @@ fn setup_dns(setup: &Setup, target: Option<PathBuf>) -> io::Result<()> {
         let dir = Path::new(dir);
         if let Ok(real) = std::fs::canonicalize(dir) {
             if real.is_dir() && !hidden.contains(&real) {
-                mount(Some(b"tmpfs"), &real, Some("tmpfs"), libc::MS_NOSUID | libc::MS_NODEV)?;
+                mount(
+                    Some(b"tmpfs"),
+                    &real,
+                    Some("tmpfs"),
+                    libc::MS_NOSUID | libc::MS_NODEV,
+                )?;
                 hidden.push(real);
             }
         }
@@ -446,7 +459,12 @@ fn setup_dns(setup: &Setup, target: Option<PathBuf>) -> io::Result<()> {
             .mode(0o644)
             .open(&own)?;
         file.write_all(text.as_bytes())?;
-        mount(Some(own.as_os_str().as_bytes()), &target, None, libc::MS_BIND)
+        mount(
+            Some(own.as_os_str().as_bytes()),
+            &target,
+            None,
+            libc::MS_BIND,
+        )
     })();
     let _ = std::fs::remove_file(&own);
     written
@@ -458,7 +476,9 @@ fn mount(
     kind: Option<&str>,
     flags: libc::c_ulong,
 ) -> io::Result<()> {
-    let c = |bytes: &[u8]| CString::new(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
+    let c = |bytes: &[u8]| {
+        CString::new(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+    };
     let source = source.map(c).transpose()?;
     let target = c(target.as_os_str().as_bytes())?;
     let kind = kind.map(|k| c(k.as_bytes())).transpose()?;
@@ -494,7 +514,8 @@ fn open_tun() -> Result<OwnedFd, Failure> {
     // SAFETY: `fd` was just opened and is owned from here.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     let mut request = IfReq::named(DEVICE);
-    request.data[..2].copy_from_slice(&((libc::IFF_TUN | libc::IFF_NO_PI) as libc::c_short).to_ne_bytes());
+    request.data[..2]
+        .copy_from_slice(&((libc::IFF_TUN | libc::IFF_NO_PI) as libc::c_short).to_ne_bytes());
     // SAFETY: `request` is a valid `ifreq` that lives for the call.
     if unsafe { libc::ioctl(fd.as_raw_fd(), libc::TUNSETIFF, &mut request) } != 0 {
         return Err(Failure::Device);
@@ -635,7 +656,10 @@ impl Socket {
 
     fn set_v4_address(&self, label: &str, ip: Ipv4Addr, prefix: u8) -> io::Result<()> {
         self.ioctl(libc::SIOCSIFADDR, &mut IfReq::with_v4(label, ip))?;
-        self.ioctl(libc::SIOCSIFNETMASK, &mut IfReq::with_v4(label, v4_mask(prefix)))
+        self.ioctl(
+            libc::SIOCSIFNETMASK,
+            &mut IfReq::with_v4(label, v4_mask(prefix)),
+        )
     }
 
     fn set_v6_address(&self, index: libc::c_int, ip: Ipv6Addr, prefix: u8) -> io::Result<()> {
@@ -770,8 +794,7 @@ pub fn recv_with_fd(socket: &OwnedFd) -> io::Result<(Vec<u8>, Option<OwnedFd>)> 
     unsafe {
         let mut header = libc::CMSG_FIRSTHDR(&message);
         while !header.is_null() {
-            if (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS
-            {
+            if (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS {
                 let raw = std::ptr::read_unaligned(libc::CMSG_DATA(header).cast::<RawFd>());
                 fd = Some(OwnedFd::from_raw_fd(raw));
             }
@@ -890,7 +913,9 @@ mod tests {
         ] {
             assert_eq!(Setup::from_arg(bad), None, "{bad}");
         }
-        assert!(setup().resolv_conf().contains("nameserver 10.77.0.1\nsearch corp.example\n"));
+        assert!(setup()
+            .resolv_conf()
+            .contains("nameserver 10.77.0.1\nsearch corp.example\n"));
         assert!(!Setup::default().resolv_conf().contains("nameserver"));
     }
 
@@ -922,7 +947,9 @@ mod tests {
     #[test]
     fn without_the_tunnel_the_namespace_has_no_network() {
         if !namespaces_work() {
-            eprintln!("skipped: unprivileged user namespaces or /dev/net/tun are not available here");
+            eprintln!(
+                "skipped: unprivileged user namespaces or /dev/net/tun are not available here"
+            );
             return;
         }
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -953,7 +980,9 @@ mod tests {
     #[test]
     fn the_namespace_has_its_own_resolv_conf() {
         if !namespaces_work() {
-            eprintln!("skipped: unprivileged user namespaces or /dev/net/tun are not available here");
+            eprintln!(
+                "skipped: unprivileged user namespaces or /dev/net/tun are not available here"
+            );
             return;
         }
         let real = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();

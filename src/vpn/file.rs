@@ -38,7 +38,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub const MAX_PROFILES: usize = 64;
 
 /// The comment lines at the top of the file as Patina writes it.
-const HEADER: &str = "# Patina VPN profiles (Settings → VPN). The keys are in the keyring, never here.\n\
+const HEADER: &str =
+    "# Patina VPN profiles (Settings → VPN). The keys are in the keyring, never here.\n\
 # A tunnel starts only when you choose \"VPN for this pane\".\n";
 
 /// `vpn.toml` next to the config file (`$XDG_CONFIG_HOME/patina/`).
@@ -91,17 +92,18 @@ pub fn parse(text: &str) -> Parsed {
         let line = lines[index];
         index += 1;
         let parsed_line = match config::parse_line(line) {
-            Some(Line::ArrayStart(key, first)) => match config::scan_array(first, &lines[index..])
-            {
-                Ok((items, used)) => {
-                    index += used;
-                    Some(Line::Pair(key, Value::Array(items)))
+            Some(Line::ArrayStart(key, first)) => {
+                match config::scan_array(first, &lines[index..]) {
+                    Ok((items, used)) => {
+                        index += used;
+                        Some(Line::Pair(key, Value::Array(items)))
+                    }
+                    Err(skip) => {
+                        index += skip;
+                        None
+                    }
                 }
-                Err(skip) => {
-                    index += skip;
-                    None
-                }
-            },
+            }
             other => other,
         };
         match parsed_line {
@@ -182,10 +184,7 @@ fn finish(draft: &mut Option<Draft>, parsed: &mut Parsed, names: &mut HashSet<St
                 && conf::endpoint_ok(&peer.endpoint)
                 && !peer.allowed_ips.is_empty()
         });
-    if d.bad
-        || !complete
-        || parsed.profiles.len() >= MAX_PROFILES
-        || !names.insert(p.name.clone())
+    if d.bad || !complete || parsed.profiles.len() >= MAX_PROFILES || !names.insert(p.name.clone())
     {
         parsed.dropped += 1;
         return;
@@ -211,7 +210,11 @@ fn profile_pair(profile: &mut Profile, key: &str, value: Value) -> bool {
             None => return false,
         },
         ("dns", Value::Array(items)) if items.len() <= MAX_LIST => {
-            match items.iter().map(|item| item.parse::<IpAddr>().ok()).collect() {
+            match items
+                .iter()
+                .map(|item| item.parse::<IpAddr>().ok())
+                .collect()
+            {
                 Some(list) => profile.dns = list,
                 None => return false,
             }
@@ -252,7 +255,8 @@ fn peer_pair(peer: &mut Peer, key: &str, value: Value) -> bool {
 
 /// The file text for `profiles` (at most [`MAX_PROFILES`]).
 pub fn serialize(profiles: &[Profile]) -> String {
-    let strings = |items: &mut dyn Iterator<Item = String>| config::array(&items.collect::<Vec<_>>());
+    let strings =
+        |items: &mut dyn Iterator<Item = String>| config::array(&items.collect::<Vec<_>>());
     let mut out = formats::header_with_version(HEADER, Format::Vpn);
     for p in profiles.iter().take(MAX_PROFILES) {
         out.push_str("\n[[profile]]\n");
@@ -274,7 +278,10 @@ pub fn serialize(profiles: &[Profile]) -> String {
         }
         for peer in &p.peers {
             out.push_str("\n[[peer]]\n");
-            out.push_str(&format!("public_key = {}\n", config::quote(&peer.public_key)));
+            out.push_str(&format!(
+                "public_key = {}\n",
+                config::quote(&peer.public_key)
+            ));
             out.push_str(&format!("endpoint = {}\n", config::quote(&peer.endpoint)));
             out.push_str(&format!(
                 "allowed_ips = {}\n",
@@ -365,7 +372,10 @@ mod tests {
             (good.replace("mtu = 1380", "mtu = 1"), "mtu"),
             (good.replace("keepalive = 25", "keepalive = \"x\""), "kind"),
             (good.replace("name = \"office\"", "name = \" x\""), "name"),
-            (good.replace("allowed_ips = [", "allowed_ips = [\"bad\", "), "route"),
+            (
+                good.replace("allowed_ips = [", "allowed_ips = [\"bad\", "),
+                "route",
+            ),
             (good.replace("[[peer]]", "[[nothing]]"), "no peer"),
         ] {
             let parsed = parse(&bad);
@@ -378,7 +388,10 @@ mod tests {
         assert_eq!(parsed.profiles.len(), 1);
         assert_eq!(parsed.dropped, 1);
         // A newer format is noticed.
-        assert_eq!(parse(&good.replace("version = 1", "version = 7")).newer, Some(7));
+        assert_eq!(
+            parse(&good.replace("version = 1", "version = 7")).newer,
+            Some(7)
+        );
     }
 
     #[test]

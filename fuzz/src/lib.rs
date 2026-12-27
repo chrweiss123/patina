@@ -162,6 +162,7 @@ mod patina {
     pub mod userhost;
     pub mod ustar;
     pub mod view;
+    pub mod vpn;
     pub mod whatsnew;
     pub mod workspaces;
 }
@@ -189,6 +190,7 @@ mod stream;
 mod table_view;
 mod tmux;
 mod tunnel_files;
+mod wireguard;
 mod workspace_file;
 
 pub use blocks_marks::blocks;
@@ -217,4 +219,5 @@ pub use stream::terminal;
 pub use table_view::table_parser;
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;
