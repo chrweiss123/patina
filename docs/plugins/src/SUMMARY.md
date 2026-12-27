@@ -19,6 +19,7 @@
 - [Secrets](secrets.md)
 - [Rules](rules.md)
 - [Settings fields](settings.md)
+- [Files](files.md)
 - [Limits](limits.md)
 - [The module (other languages)](module.md)
 

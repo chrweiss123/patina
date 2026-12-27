@@ -67,11 +67,13 @@ pub(crate) enum Modal {
     Jobs,
     /// The paste confirmation.
     PasteConfirm,
+    /// The save or open dialog of a plugin.
+    PluginFile,
 }
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 26] = [
+    pub(crate) const KEY_ORDER: [Modal; 27] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -90,6 +92,7 @@ impl Modal {
         Modal::Watch,
         Modal::RunbookCard,
         Modal::DropCard,
+        Modal::PluginFile,
         Modal::BroadcastCard,
         Modal::ClickMode,
         Modal::Picker,
@@ -102,7 +105,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 26] = [
+    pub(crate) const FIELD_ORDER: [Modal; 27] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -121,6 +124,7 @@ impl Modal {
         Modal::Watch,
         Modal::RunbookCard,
         Modal::DropCard,
+        Modal::PluginFile,
         Modal::BroadcastCard,
         Modal::Picker,
         Modal::BroadcastPick,
@@ -173,6 +177,7 @@ impl Modal {
             Modal::Watch => anim::Key::Watch,
             Modal::RunbookCard => anim::Key::RunbookCard,
             Modal::DropCard => anim::Key::DropCard,
+            Modal::PluginFile => anim::Key::PluginFile,
             Modal::BroadcastCard => anim::Key::BroadcastCard,
             Modal::ClickMode => return None,
             Modal::Picker => anim::Key::Picker,
@@ -208,6 +213,7 @@ impl App {
             Modal::Watch => w.watch_card.is_some(),
             Modal::RunbookCard => w.runbooks.card.is_some(),
             Modal::DropCard => w.dnd.card.is_some(),
+            Modal::PluginFile => w.plugin_file.is_some(),
             Modal::BroadcastCard => w.broadcast_card.is_some(),
             Modal::ClickMode => self.pick_click.is_some(),
             Modal::Picker => w.picker.is_some(),
@@ -331,6 +337,8 @@ impl App {
             Modal::RunbookCard => self.runbook_card_key(key, modifiers, captured),
             // Escape cancels (also from its field), Ctrl+Enter uploads or replaces.
             Modal::DropCard => self.dnd_key(key, modifiers, captured),
+            // Escape cancels (also from its field), Ctrl+Enter saves or opens.
+            Modal::PluginFile => self.plugin_file_key(key, modifiers),
             // Escape cancels, Tab moves between its fields.
             Modal::BroadcastCard => self.broadcast_card_key(key, modifiers),
             // Enter applies, Escape cancels, the tabs can be switched; no key reaches a shell.

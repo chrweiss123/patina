@@ -1086,6 +1086,8 @@ mod tests {
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
+        assert_eq!(sdk::MAX_FILE, super::super::file::MAX_FILE);
+        assert_eq!(sdk::MAX_FILE_STATE, super::super::file::MAX_STATE);
     }
 
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {

@@ -417,6 +417,32 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.w.dnd.card = Some(card);
             Some(true)
         }
+        Modal::PluginFile => {
+            use crate::plugin::file::{Ask, Request};
+            let ask = match variant {
+                0 => Ask::Save {
+                    name: format!("{SAMPLE}.json"),
+                    content: vec![b'x'; 10],
+                },
+                1 => Ask::Open {
+                    extensions: vec!["json".into()],
+                    max_bytes: 1 << 20,
+                    binary: false,
+                },
+                _ => return None,
+            };
+            let mut dialog = crate::plugin_app::file::Dialog::new(
+                "demo",
+                "Demo",
+                None,
+                Request { ask, state: None },
+            );
+            dialog.typed = format!("/home/{SAMPLE}/x.json");
+            dialog.error = Some(format!("cannot write {SAMPLE}"));
+            dialog.entries = vec![(SAMPLE.to_owned(), true), (format!("{SAMPLE}.json"), false)];
+            app.w.plugin_file = Some(dialog);
+            Some(true)
+        }
         Modal::Docs => {
             use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
             if variant > 2 {

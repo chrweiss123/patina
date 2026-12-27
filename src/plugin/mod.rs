@@ -16,6 +16,7 @@ pub mod api;
 pub mod archive;
 pub mod channels;
 pub mod exchange;
+pub mod file;
 pub mod install;
 pub mod limits;
 pub mod manifest;
