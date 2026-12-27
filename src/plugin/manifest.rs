@@ -21,8 +21,9 @@ use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
-/// The newest plugin API this version speaks (1 and 2 are read).
-pub const API: u32 = 2;
+/// The newest plugin API this version speaks (1, 2 and 3 are read; API 3 adds the features of
+/// Patina 2.0.0-alpha.4, each gated with `api >= 3`, while API 1 and 2 plugins run unchanged).
+pub const API: u32 = 3;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -1173,7 +1174,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 3"),
+            ("api = 1", "api = 4"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -1226,8 +1227,8 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn a_newer_api_or_right_says_so() {
         assert_eq!(
-            parse(&GOOD.replace("api = 1", "api = 3")),
-            Err(ManifestError::NewerApi(3))
+            parse(&GOOD.replace("api = 1", "api = 4")),
+            Err(ManifestError::NewerApi(4))
         );
         let err = parse(&GOOD.replace("\"pane.send\"", "\"pane.read\"")).unwrap_err();
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));
