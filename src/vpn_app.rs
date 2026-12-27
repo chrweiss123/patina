@@ -574,8 +574,9 @@ impl App {
         match request {
             settings_vpn::Request::Import(path) => {
                 let keys = self.vpn.keys.clone();
+                let names: Vec<String> = self.vpn.profiles.iter().map(|p| p.name.clone()).collect();
                 Task::perform(
-                    crate::updater::blocking(move || import(keys.as_ref(), &path)),
+                    crate::updater::blocking(move || import(keys.as_ref(), &path, &names)),
                     |result| Message::Vpn(Msg::Imported(Arc::new(result.and_then(|inner| inner)))),
                 )
             }
@@ -699,7 +700,9 @@ fn prepare(keys: &dyn KeyStore, profile: &Profile) -> Result<Config, String> {
 
 /// Reads a `.conf` file, checks it against the policy and puts its keys into the keyring (a
 /// background thread). The profile (named after the file) and how many keys were skipped.
-fn import(keys: &dyn KeyStore, path: &Path) -> Result<(Profile, usize), String> {
+/// `names`: the profiles there are; with no room for one more, the keys are not stored (no
+/// profile could ever remove them again).
+fn import(keys: &dyn KeyStore, path: &Path, names: &[String]) -> Result<(Profile, usize), String> {
     if !crate::policy::current().vpn.enabled {
         return Err(crate::vpn::allowed::Refusal::Disabled.message().to_owned());
     }
@@ -708,6 +711,9 @@ fn import(keys: &dyn KeyStore, path: &Path) -> Result<(Profile, usize), String> 
         .ok_or_else(|| tr("The file does not exist.").to_owned())?;
     let mut imported = conf::parse(&text).map_err(|error| error.text())?;
     imported.profile.name = profile_name(path);
+    if names.len() >= file::MAX_PROFILES && !names.contains(&imported.profile.name) {
+        return Err(tr("There are too many VPN profiles; remove one first.").to_owned());
+    }
     crate::policy::current()
         .vpn
         .check(&imported.profile)
@@ -761,12 +767,21 @@ mod tests {
         let path = dir.path().join("office.conf");
         std::fs::write(&path, CONF).unwrap();
         let store = crate::vpn::keys::MemoryStore::default();
-        let (profile, skipped) = import(&store, &path).unwrap();
+        let (profile, skipped) = import(&store, &path, &[]).unwrap();
         assert_eq!((profile.name.as_str(), skipped), ("office", 0));
         assert!(store.get("office", 1).unwrap().is_some());
         let written = file::serialize(&[profile]);
         assert!(!written.contains("yAnz5TF"));
-        assert!(import(&store, &dir.path().join("none.conf")).is_err());
+        assert!(import(&store, &dir.path().join("none.conf"), &[]).is_err());
+        // Without room for another profile its keys never reach the keyring (nothing could
+        // remove them); a profile of the same name is still replaced.
+        let full: Vec<String> = (0..file::MAX_PROFILES).map(|n| format!("p{n}")).collect();
+        std::fs::write(dir.path().join("lab.conf"), CONF).unwrap();
+        assert!(import(&store, &dir.path().join("lab.conf"), &full).is_err());
+        assert_eq!(store.get("lab", 1), Ok(None));
+        let mut with_office = full.clone();
+        with_office[0] = "office".to_owned();
+        assert!(import(&store, &path, &with_office).is_ok());
     }
 
     #[test]
