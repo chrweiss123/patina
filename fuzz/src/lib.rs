@@ -201,6 +201,7 @@ mod input;
 mod ioc_lists;
 mod keyboard;
 mod plugin_files;
+mod plugin_forms;
 mod readings;
 mod rule_files;
 mod runbooks;
@@ -234,6 +235,7 @@ pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,
 };
+pub use plugin_forms::plugin_form;
 pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use runbooks::runbook_parser;

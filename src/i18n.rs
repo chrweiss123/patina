@@ -36,6 +36,7 @@ mod de_extras;
 mod de_files;
 mod de_fixes;
 mod de_formats;
+mod de_forms;
 mod de_git;
 mod de_groups;
 mod de_guard;
@@ -90,7 +91,8 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 79] = [
+const TABLES: [&[(&str, &str)]; 80] = [
+    de_forms::ENTRIES,
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -683,6 +685,8 @@ pub(crate) mod tests {
             include_str!("vpn/conf.rs"),
             include_str!("vpn/keys.rs"),
             include_str!("vpn/ns.rs"),
+            include_str!("plugin/form.rs"),
+            include_str!("plugin_form_view.rs"),
         ] {
             assert_translated(source);
         }

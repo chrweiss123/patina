@@ -12,9 +12,10 @@ use iced::keyboard::{Key, Modifiers};
 use iced::{Font, Pixels, Size};
 use serde_json::{json, Value};
 
-use super::{panel_message, Msg, Open};
+use super::{panel_message, FormMessage, Msg, Open};
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::{self, Call};
+use crate::plugin::form::FormMsg;
 use crate::plugin::ui::{Event, Line};
 use crate::plugin::{fixtures, CallError, Caller, Right};
 use crate::plugin_app::Plugins;
@@ -392,6 +393,43 @@ fn only_answers_to_what_the_user_did_run_commands() {
     let _ = app.update(panel_message(Msg::Click("reload".into())));
     answer(&mut app, &run);
     assert_eq!(refused(&app), 1);
+}
+
+#[test]
+fn a_form_in_a_sidebar_keeps_its_values_and_submits_them() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "filters");
+    let form = json!({"panel": [{"type": "form", "id": "f", "submit": "Apply", "fields": [
+        {"id": "name", "type": "text", "label": "Name"},
+        {"id": "loud", "type": "switch", "label": "Loud", "value": false},
+    ]}]});
+    answer(&mut app, &form);
+    assert!(open(&app).forms.contains_key("f"));
+    let _ = app.view();
+    // Fields by their place in the form.
+    let (name, loud) = (vec![0], vec![1]);
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(name, "north".into())),
+    )));
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Switch(loud, true)),
+    )));
+    // Not live: nothing went out yet. A new tree keeps what was typed.
+    assert_eq!(sent(&app), [Event::Open]);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &form);
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Submit),
+    )));
+    let Some(Event::Form(event)) = sent(&app).last().cloned() else {
+        panic!("no form event: {:?}", sent(&app));
+    };
+    assert_eq!(event["event"], "form_submit");
+    assert_eq!(event["form"], "f");
+    assert_eq!(event["values"], json!({"name": "north", "loud": true}));
 }
 
 /// Shows a sidebar whose every text holds `sample` (the presentation mode test).

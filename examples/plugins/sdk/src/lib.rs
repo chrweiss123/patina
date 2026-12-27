@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod form;
 mod hidden;
 pub mod limits;
 mod rules;
