@@ -117,6 +117,9 @@ pub struct Settings {
     /// The SSH tunnels (see `tunnels/`). Like the rules they live in their own file
     /// (`tunnels.toml`) and are neither read from nor written to the config file.
     pub tunnels: crate::tunnels::TunnelSet,
+    /// The workspaces (see `workspaces.rs`). Like the tunnels they live in their own file
+    /// (`workspaces.toml`) and are neither read from nor written to the config file.
+    pub workspaces: crate::workspaces::Workspaces,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -913,6 +916,9 @@ impl Settings {
         self.layouts.limited();
         self.rules.limited();
         self.tunnels.list.truncate(crate::tunnels::MAX_TUNNELS);
+        self.workspaces
+            .list
+            .truncate(crate::workspaces::MAX_WORKSPACES);
         self.menu.hidden.truncate(MAX_MENU_HIDDEN);
         self
     }
@@ -3288,6 +3294,7 @@ pub enum SavedFile {
     Layouts,
     Rules,
     Tunnels,
+    Workspaces,
 }
 
 impl SavedFile {
@@ -3299,6 +3306,7 @@ impl SavedFile {
             Self::Layouts => crate::formats::Kind::Layouts,
             Self::Rules => crate::formats::Kind::Rules,
             Self::Tunnels => crate::formats::Kind::Tunnels,
+            Self::Workspaces => crate::formats::Kind::Workspaces,
         }
     }
 }
@@ -3316,6 +3324,7 @@ impl Saved {
                     SavedFile::Layouts => tr("The layouts file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Rules => tr("The rules file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Tunnels => tr("The tunnels file had content Patina could not keep; the previous version was saved as {path}."),
+                    SavedFile::Workspaces => tr("The workspaces file had content Patina could not keep; the previous version was saved as {path}."),
                 },
                 &[("path", &backup.display().to_string())],
             )),
@@ -3332,6 +3341,7 @@ impl SaveError {
             (Self::Io(err), SavedFile::Layouts) => fill(tr("Layouts could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Rules) => fill(tr("Rules could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Tunnels) => fill(tr("Tunnels could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::Io(err), SavedFile::Workspaces) => fill(tr("Workspaces could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::BackupInUse(backup), SavedFile::Config) => fill(
                 tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
@@ -3350,6 +3360,10 @@ impl SaveError {
             ),
             (Self::BackupInUse(backup), SavedFile::Tunnels) => fill(
                 tr("Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+            (Self::BackupInUse(backup), SavedFile::Workspaces) => fill(
+                tr("Workspaces were not saved: the workspaces file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
             (Self::MigrationBackupsFull, file) => Self::Io(io::Error::other(

@@ -33,6 +33,7 @@ changes anything on remote hosts.
 | `layouts.toml` | config | saved layouts | `version = 1` | yes | yes | 0.7.0 |
 | `rules.toml` | config | rules | `version = 1` | yes | yes | 0.11.0 |
 | `tunnels.toml` | config | SSH tunnels | `version = 1` | yes | yes | 0.12.0 |
+| `workspaces.toml` | config | workspaces (layout, hosts, snippets, environment) | `version = 1` | yes | yes | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
 | `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |

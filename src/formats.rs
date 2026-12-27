@@ -47,6 +47,7 @@ pub enum Kind {
     EvidenceLog,
     RunMarker,
     Recovery,
+    Workspaces,
 }
 
 impl Kind {
@@ -55,7 +56,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 23] = [
+    pub const ALL: [Kind; 24] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -79,6 +80,7 @@ impl Kind {
         Kind::EvidenceLog,
         Kind::RunMarker,
         Kind::Recovery,
+        Kind::Workspaces,
     ];
 }
 
@@ -260,6 +262,15 @@ pub const SPECS: &[Spec] = &[
         1,
         false,
         false,
+    ),    // Workspaces (2.0.0): new with a version line, so a file without one is version 1.
+    spec_of(
+        Kind::Workspaces,
+        "workspaces.toml",
+        "version",
+        1,
+        1,
+        true,
+        true,
     ),
 ];
 
