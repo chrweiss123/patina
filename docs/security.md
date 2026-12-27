@@ -16,8 +16,9 @@
   for plugin repositories (HTTPS, signed lists; only when you press Fetch or
   Check, install or update from one, or turn on the daily check), for requests
   of plugins to servers you approved at install (HTTPS only, see
-  [Plugins](plugins.md)) and for the SSH connections, tunnels and
-  [pane VPNs](vpn.md) you start; no telemetry. Patina never sends screen contents
+  [Plugins](plugins.md)), for [team libraries](team-library.md) over git and
+  wiki uploads (only on your click, only to the addresses you entered) and for
+  the SSH connections, tunnels and [pane VPNs](vpn.md) you start; no telemetry. Patina never sends screen contents
   anywhere by itself; a plugin with screen reading and network access could,
   which is why it is marked as powerful.
 - A [VPN for a pane](vpn.md) runs that pane's shell in a user and network
