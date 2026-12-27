@@ -91,8 +91,9 @@ least the data's level.
 - **Data** gets its level from where it comes from: the pane's own level, its host's, the
   levels of the [broadcast groups](broadcast.md) (saved selections) that take the pane in, and
   the active [workspace](workspaces.md)'s; the highest counts. A question counts the panes of
-  its attachments, the pane that had the focus, and the levels of the earlier questions of the
-  conversation (they are sent again). **Unclassified data counts as the highest level**: when
+  its attachments (also the level their pane had when they were attached, so leaving the
+  host or closing the pane lowers nothing), the pane that had the focus, and the levels of the
+  earlier questions of the conversation (they are sent again). **Unclassified data counts as the highest level**: when
   none of these has a level, it only goes to a provider of the highest level.
 - **Where levels are set**: hosts, broadcast groups and workspaces on Settings → AI assistant
   (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat

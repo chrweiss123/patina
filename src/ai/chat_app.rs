@@ -454,7 +454,11 @@ impl App {
         missing: &str,
         make: impl FnOnce(&crate::Pane) -> Option<Attachment>,
     ) {
-        let attachment = self.pane_by_id(id).and_then(make);
+        let level = self.ai_level_of_panes(&self.ai_level_rules(), &[id], std::iter::empty());
+        let attachment = self.pane_by_id(id).and_then(make).map(|attachment| Attachment {
+            level,
+            ..attachment
+        });
         let state = &mut self.w.ai;
         state.notice = match attachment {
             None => Some(missing.to_owned()),
@@ -598,7 +602,8 @@ impl App {
                 Some(tr("The conversation is too long; start a new chat.").to_owned());
             return Task::none();
         }
-        // The level of what goes out: the panes it comes from and the earlier questions.
+        // The level of what goes out: the panes it comes from (now and when it was attached)
+        // and the earlier questions.
         let rules = self.ai_level_rules();
         let mut panes: Vec<PaneId> = state.chat.pending.iter().map(|a| a.pane).collect();
         panes.push(self.focused().id);
@@ -607,7 +612,14 @@ impl App {
             .turns
             .iter()
             .filter(|turn| matches!(turn.state, TurnState::Answered { .. }))
-            .map(|turn| turn.level.as_deref());
+            .map(|turn| turn.level.as_deref())
+            .chain(
+                state
+                    .chat
+                    .pending
+                    .iter()
+                    .filter_map(|attachment| attachment.level.as_deref().map(Some)),
+            );
         let level = self.ai_level_of_panes(&rules, &panes, earlier);
         let counted = rules
             .on()

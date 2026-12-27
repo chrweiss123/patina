@@ -155,6 +155,10 @@ pub struct State {
     pub focus: focus::Ring,
     /// The pane the blocks come from; its classification level is the data's.
     pub pane: Option<crate::session::PaneId>,
+    /// The pane's level when the card opened and took its blocks (`None`: levels were off or
+    /// the pane was unclassified); counted even when the pane is closed or on another host by
+    /// then.
+    pub level: Option<String>,
 }
 
 impl State {
@@ -179,6 +183,7 @@ impl State {
             cancel: None,
             focus: focus::Ring::starting_at(0),
             pane: None,
+            level: None,
         }
     }
 

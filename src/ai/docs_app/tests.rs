@@ -184,6 +184,30 @@ fn only_the_ticked_blocks_are_sent_through_the_gate() {
 }
 
 #[test]
+fn the_blocks_keep_the_level_their_pane_had_when_the_card_opened() {
+    use crate::ai::levels::Kind as Of;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let (mut app, _) = app_with(&server, dir.path());
+    app.ai.levels.on = true;
+    app.ai.levels.set(Of::Host, "db1.example.com", Some("secret"));
+    app.ai.levels.set(Of::Host, "web1.example.com", Some("public"));
+    app.focused_mut().host = Some("db1.example.com".into());
+    let block = finished_block(&app, "cat rows", "secret-db-rows-77\r\n", 0);
+    let _ = app.update(Message::Menu(crate::menu::Message::Block(
+        crate::menu::BlockOp::Docs,
+        block,
+    )));
+    // The pane goes on to a public host while the card is open.
+    app.focused_mut().host = Some("web1.example.com".into());
+    ui(&mut app, Msg::Generate);
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+    assert_eq!(server.connections(), 0);
+    let note = card(&app).note.clone().expect("the card says why");
+    assert!(format!("{note:?}").contains("secret"), "{note:?}");
+}
+
+#[test]
 fn nothing_is_sent_while_the_assistant_is_off() {
     let server = Server::start();
     let dir = TempDir::new();

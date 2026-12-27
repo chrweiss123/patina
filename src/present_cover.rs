@@ -814,6 +814,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 source: Source::Selection,
                 text,
                 cut: false,
+                level: None,
             };
             app.w.ai.question = format!("why does {SAMPLE} fail?");
             app.w.ai.chat.pending = vec![attachment(format!("ping {SAMPLE}"))];

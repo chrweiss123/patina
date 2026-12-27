@@ -726,6 +726,31 @@ fn hosts_and_broadcast_groups_give_a_pane_their_level() {
 }
 
 #[test]
+fn an_attachment_keeps_the_level_its_pane_had_when_it_was_attached() {
+    use crate::ai::levels::Kind as Of;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &dir.join("state"),
+    );
+    app.ai.levels.on = true;
+    app.ai.levels.set(Of::Host, "db1.example.com", Some("secret"));
+    app.ai.levels.set(Of::Host, "web1.example.com", Some("public"));
+    app.focused_mut().host = Some("db1.example.com".into());
+    crate::blocks::tests::feed_session(&app.focused().session, "secret-db-rows-77\r\n");
+    shortcut(&mut app);
+    ui(&mut app, Msg::AttachOutput);
+    // The ssh to db1 ends and the pane goes on to a public host before the question is sent.
+    app.focused_mut().host = Some("web1.example.com".into());
+    ask(&mut app, "what is this?");
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+    assert_eq!(server.connections(), 0);
+    let notice = app.w.ai.notice.clone().expect("the chat says why");
+    assert!(notice.contains("secret"), "{notice}");
+}
+
+#[test]
 fn redaction_replaces_before_sending_and_the_chat_counts_it() {
     let server = Server::start();
     let dir = TempDir::new();
