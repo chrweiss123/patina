@@ -32,9 +32,11 @@ Analysis
 - [x] Case file / incident mode with tamper-evident timeline
 
 AI assistant
-- Local, self-hosted and cloud providers, selectable models
-- Chat and agent mode
-- Optional data classification levels and guard rails; visible "AI mode" indicator per pane
+- [x] Local, self-hosted and cloud providers, selectable models
+- [x] Chat and agent mode
+- [x] Optional data classification levels and guard rails; visible "AI mode" indicator per pane
+- [x] Semantic search over history, evidence logs and case files (local embeddings)
+- [x] Runbooks and wiki articles from sessions
 
 Comfort and organisation
 - [x] Workspaces
