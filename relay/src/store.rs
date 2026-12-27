@@ -155,13 +155,17 @@ impl Store {
     }
 
     /// Read, change and write back under the lock; expired invitations are dropped on the way.
+    /// Nothing is written when nothing changed (a failed redeem, say).
     pub fn update<T>(&self, change: impl FnOnce(&mut Data) -> T) -> Result<T, String> {
         let _lock = self.lock()?;
-        let mut data = self.read_unlocked()?;
+        let read = self.read_unlocked()?;
+        let mut data = read.clone();
         let now = now();
         data.invites.retain(|i| i.expires > now && i.uses_left > 0);
         let out = change(&mut data);
-        self.write_unlocked(&data)?;
+        if data != read {
+            self.write_unlocked(&data)?;
+        }
         Ok(out)
     }
 
@@ -272,6 +276,20 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         assert!(store.revoke("laptop").unwrap());
         assert!(store.read().unwrap().keys.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_redeem_leaves_the_store_untouched() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        store.invite("pc", 3600, 1).unwrap();
+        let inode = || fs::metadata(store.path()).unwrap().ino();
+        let before = inode();
+        let unknown = codes::invite_hash(&codes::new_invite_code().0).unwrap();
+        assert!(store.redeem(&unknown, &[1; 32]).unwrap().is_none());
+        assert_eq!(inode(), before, "store.json was rewritten");
         fs::remove_dir_all(dir).unwrap();
     }
 
