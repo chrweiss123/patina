@@ -1,0 +1,5 @@
+# cargo-audit (CI job "Advisories"); the same exceptions, with their reasons, are in deny.toml.
+[advisories]
+# curve25519-dalek 4.1 (through boringtun's x25519-dalek 2, which pins ^4): the AVX-512 backend
+# bug does not reach x-only X25519, and 4.1 selects that backend only on a nightly compiler.
+ignore = ["RUSTSEC-2026-0620"]
