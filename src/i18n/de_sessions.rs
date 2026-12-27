@@ -31,6 +31,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Im Hintergrund gehaltene Shells sind zurück ({count}).",
     ),
     (
+        "A shell kept in the background could not be shown. It keeps running until you choose End all.",
+        "Eine im Hintergrund gehaltene Shell konnte nicht angezeigt werden. Sie läuft weiter, bis du „Alle beenden“ wählst.",
+    ),
+    (
+        "{count} shells kept in the background could not be shown. They keep running until you choose End all.",
+        "{count} im Hintergrund gehaltene Shells konnten nicht angezeigt werden. Sie laufen weiter, bis du „Alle beenden“ wählst.",
+    ),
+    (
         "The background service for kept shells could not be started; new shells run in this window only.",
         "Der Hintergrunddienst für gehaltene Shells konnte nicht gestartet werden; neue Shells laufen nur in diesem Fenster.",
     ),

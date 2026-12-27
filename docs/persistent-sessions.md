@@ -80,6 +80,10 @@ connected.
   window.
 - [Evidence logs](evidence-log.md) do not record while Patina is closed.
 - Without `$XDG_RUNTIME_DIR` the feature is not available.
+- Kept shells beyond the most panes this start can open (it depends on the
+  limit of open files) get no pane. A notice says how many; they keep running,
+  end with **End all** like the others, and come back at a later start that
+  has room for them.
 - If a newer Patina starts while an older version still keeps shells, those
   shells stay in the background until you log out, and a notice says so.
 

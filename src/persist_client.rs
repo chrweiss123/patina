@@ -226,6 +226,12 @@ impl Link {
         })
     }
 
+    /// Ends the kept shell `id` (one that ended already is no error).
+    pub fn kill_shell(&self, id: u64) -> io::Result<()> {
+        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+        send(&sock, &ToDaemon::KillShell { id })
+    }
+
     /// Starts a program in a new PTY of the service.
     pub fn spawn(&self, req: &SpawnRequest) -> Result<HeldConn, LinkError> {
         let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;

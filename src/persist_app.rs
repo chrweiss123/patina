@@ -56,6 +56,9 @@ pub(crate) struct State {
     pub(crate) next: Option<u64>,
     /// The kept shells came back at this start (no restore offer then).
     pub(crate) reattached: bool,
+    /// Kept shells that got no pane at this start (the pane limit): they end with "End all"
+    /// like the ones shown, or come back at the next start.
+    unshown: Vec<u64>,
     /// The service could not be reached: new shells are local for the rest of the run.
     gave_up: bool,
     failed_notice: bool,
@@ -209,9 +212,10 @@ impl App {
     pub(crate) fn persist_asks(&self) -> bool {
         self.persist_wanted()
             && self.persist.answer.is_none()
-            && self
-                .all_panes()
-                .any(|pane| pane.session.held_id().is_some())
+            && (!self.persist.unshown.is_empty()
+                || self
+                    .all_panes()
+                    .any(|pane| pane.session.held_id().is_some()))
     }
 
     /// Ended on a signal: nobody can be asked, kept shells keep running when the setting is
@@ -230,6 +234,17 @@ impl App {
         };
         for pane in self.all_panes() {
             pane.session.release(how);
+        }
+        let unshown = std::mem::take(&mut self.persist.unshown);
+        if let (Release::Kill, Some(link)) = (how, &self.persist.link) {
+            for id in unshown {
+                if let Err(err) = link.kill_shell(id) {
+                    log::warn!(
+                        "session service: a kept shell could not be ended ({:?})",
+                        err.kind()
+                    );
+                }
+            }
         }
     }
 
@@ -365,11 +380,22 @@ impl App {
         let mut orphans: Vec<u64> = self.persist.live.drain().collect();
         orphans.sort_unstable();
         for id in orphans {
-            if let Some(pane) = self.attach_pane(size, id, &PaneSnap::default()) {
-                let (panes, focus) = pane_grid::State::new(pane);
-                let tab = self.new_tab_of(panes, focus);
-                self.w.tabs.push(tab);
+            match self.attach_pane(size, id, &PaneSnap::default()) {
+                Some(pane) => {
+                    let (panes, focus) = pane_grid::State::new(pane);
+                    let tab = self.new_tab_of(panes, focus);
+                    self.w.tabs.push(tab);
+                }
+                // Never out of sight and out of reach: said once, and ended with "End all".
+                None => self.persist.unshown.push(id),
             }
+        }
+        if !self.persist.unshown.is_empty() {
+            self.add_notice(count_text(
+                self.persist.unshown.len(),
+                "A shell kept in the background could not be shown. It keeps running until you choose End all.",
+                "{count} shells kept in the background could not be shown. They keep running until you choose End all.",
+            ));
         }
         let back = self
             .all_panes()
@@ -809,6 +835,41 @@ pub(crate) mod tests {
         assert_eq!(app.w.tabs.len(), 2);
         assert_eq!(held_ids(&app).len(), 2);
         assert!(app.notices.iter().any(|n| n.contains("(2)")));
+    }
+
+    /// Kept shells beyond the pane limit of this start get no pane: they are not forgotten.
+    /// A notice says so, closing asks, and "End all" ends them too.
+    #[test]
+    fn kept_shells_that_get_no_pane_end_with_end_all() {
+        let setup = Setup::new();
+        let request = SpawnRequest {
+            program: Some(crate::test_env::sh()),
+            args: Vec::new(),
+            cwd: Some("/".to_owned()),
+            env: Vec::new(),
+            size: Winsize {
+                cols: 80,
+                rows: 24,
+                cell_w: 8,
+                cell_h: 16,
+            },
+        };
+        let link = setup.link();
+        for _ in 0..3 {
+            drop(link.spawn(&request).unwrap());
+        }
+        drop(link);
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(Some(1)));
+        let mut app = setup.app(true);
+        assert_eq!(held_ids(&app).len(), 1);
+        assert_eq!(setup.held().len(), 3);
+        assert!(app.notices.iter().any(|n| n.starts_with("2 shells kept")));
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        let _ = app.close_confirm_message(CloseMsg::Confirm);
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
+        eventually("every kept shell ends", || setup.held().is_empty());
+        drop(app);
     }
 
     #[test]
