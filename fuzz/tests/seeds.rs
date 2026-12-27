@@ -300,3 +300,8 @@ fn tmux_control() {
 fn table_parser() {
     run("table_parser", patina_fuzz::table_parser);
 }
+
+#[test]
+fn case_file() {
+    run("case_file", patina_fuzz::case_file);
+}

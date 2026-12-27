@@ -207,6 +207,7 @@ pub(crate) fn keys_free(win: &Win, settings: bool) -> bool {
         && win.tunnel_list.is_none()
         && win.evidence_logs.is_none()
         && win.table.is_none()
+        && win.case_card.is_none()
         && win.host_dialog.is_none()
         && win.snippet_card.is_none()
         && win.broadcast_card.is_none()

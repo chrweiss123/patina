@@ -155,6 +155,8 @@ pub enum Command {
     ToggleRecording,
     /// The card "Evidence logs" (list, search, export).
     EvidenceLogs,
+    /// Something to do with case files (see `case_app.rs`).
+    Case(crate::case_card::Cmd),
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -579,6 +581,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     shared_connection(snapshot, &mut entries);
     watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
+    case_entries(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
@@ -665,6 +668,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "copy_evidence",
             "Command block: copy as evidence",
             BlockOp::CopyEvidence,
+            true,
+        ),
+        (
+            "add_to_case",
+            "Command block: add to case",
+            BlockOp::AddToCase,
             true,
         ),
         (
@@ -875,6 +884,30 @@ fn evidence_logs(out: &mut Vec<PaletteEntry>) {
         None,
         Command::EvidenceLogs,
     ));
+}
+
+/// The case file entries, always: without an open case they open the list of case files
+/// (and say so), so the palette needs to know nothing about the case.
+fn case_entries(out: &mut Vec<PaletteEntry>) {
+    use crate::case_card::Cmd;
+    for (id, english, cmd) in [
+        ("case:new", "New case…", Cmd::New),
+        ("case:open", "Open case…", Cmd::Open),
+        ("case:pane", "Add pane to case", Cmd::AddPane),
+        ("case:note", "Add note to case", Cmd::AddNote),
+        ("case:bookmarks", "Add bookmarks to case", Cmd::AddBookmarks),
+        ("case:check", "Check case file", Cmd::Check),
+        ("case:export", "Export case…", Cmd::Export),
+    ] {
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Recording,
+            english,
+            None,
+            None,
+            Command::Case(cmd),
+        ));
+    }
 }
 
 /// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
@@ -1790,6 +1823,7 @@ mod tests {
                 "block:copy_command",
                 "block:copy_markdown",
                 "block:copy_evidence",
+                "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
                 "block:create_rule"

@@ -585,6 +585,7 @@ mod tests {
                 "Copy command and output",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Select output",
                 "Save output to file",
                 "Create rule from this block"

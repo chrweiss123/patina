@@ -57,7 +57,7 @@ impl Summary {
 
 /// The folder must be a real folder of this user that others cannot write to (it is not
 /// changed here). A missing folder has no logs.
-fn check_folder(folder: &Path) -> io::Result<bool> {
+pub(crate) fn check_folder(folder: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let meta = match std::fs::symlink_metadata(folder) {
         Ok(meta) => meta,

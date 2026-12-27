@@ -128,6 +128,8 @@ pub enum Key {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The card "Case file".
+    Case,
     WhatsNew,
     SnippetCard,
     /// The card of watch mode.

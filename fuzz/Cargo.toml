@@ -333,3 +333,10 @@ path = "fuzz_targets/ioc_list.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "case_file"
+path = "fuzz_targets/case_file.rs"
+test = false
+doc = false
+bench = false

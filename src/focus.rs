@@ -289,6 +289,8 @@ pub enum Scope {
     Table,
     /// The card of watch mode.
     Watch,
+    /// The card "Case file".
+    Case,
 }
 
 /// What a control sends when it is activated or adjusted.
