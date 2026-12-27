@@ -37,8 +37,8 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
   most 32 variables, 1024 characters per value). **Do not put secrets here: they
   are stored in plain text in the config file.** Variables that would change
   how Patina starts the shell or load code into programs at start-up are refused
-  (`LD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `SHELLOPTS`, `BASHOPTS`, `PS4`,
-  `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM*`, `PATINA_*`, `HOME`, `SHELL`,
+  (`LD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `SHELLOPTS`, `BASHOPTS`, `PS0`,
+  `PS1`, `PS2`, `PS4`, `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM*`, `PATINA_*`, `HOME`, `SHELL`,
   `XDG_CONFIG_HOME`, `XDG_DATA_DIRS`, `INPUTRC`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`,
   `GLIBC_TUNABLES`, `PYTHONSTARTUP`, `PERL5OPT`, `NODE_OPTIONS`, `RUBYOPT`,
   `JAVA_TOOL_OPTIONS`) with a notice; `PATH` is fine. This guards against mistakes;
