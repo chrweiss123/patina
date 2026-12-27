@@ -12,8 +12,8 @@
 //! `cmd`), so a placeholder is refused there too: inside `$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`,
 //! `${ }` and an array subscript `name[ ]` (also `[ ]=` in an array assignment `name=( )`), in
 //! the arguments of commands that take variable names (`let`, `declare`, `read`, `unset`, … and
-//! `test`/`printf` after `-v`), after a `case` and in a command whose command word is a
-//! substitution. A plain assignment to a variable the
+//! `test`/`printf` after `-v`, `wait` after `-p`, also right after the option), after a `case`
+//! and in a command whose command word is a substitution. A plain assignment to a variable the
 //! shell already declared as an integer is not known here.
 //!
 //! The lexer does not follow `$( )`, backticks or `${ }` inside double quotes (a new quoting
@@ -139,6 +139,18 @@ struct Lexer {
     unsure: bool,
 }
 
+/// Whether the option `word` of `command` takes a variable name (`printf -v`, `wait -p`,
+/// `wait -np`): the next word, or a value put right after the option.
+fn takes_name(command: &str, word: &str) -> bool {
+    (word == "-v" && V_COMMANDS.contains(&command))
+        || (command == "wait"
+            && word.len() > 1
+            && word.ends_with('p')
+            && word
+                .strip_prefix('-')
+                .is_some_and(|flags| flags.chars().all(|c| c.is_ascii_alphabetic())))
+}
+
 /// Whether `word` starts with `name=` (an assignment in front of a command).
 fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
@@ -171,7 +183,7 @@ impl Lexer {
             return;
         }
         if !self.at_command {
-            if word == "-v" && V_COMMANDS.contains(&self.command.as_str()) {
+            if takes_name(&self.command, &word) {
                 self.evaluating();
             }
             return;
@@ -367,7 +379,11 @@ impl Lexer {
             Context::Quoted
         } else if self.nested {
             Context::Nested
-        } else if !self.frames.is_empty() || self.evaluates.is_some() || self.unsure {
+        } else if !self.frames.is_empty()
+            || self.evaluates.is_some()
+            || self.unsure
+            || (!self.at_command && takes_name(&self.command, &self.word))
+        {
             Context::Arithmetic
         } else {
             Context::Unquoted
@@ -684,6 +700,11 @@ mod tests {
             // The subscripts of an array assignment are arithmetic too.
             "a=([{{g1}}]=1)",
             "a+=(x [{{g1}}]=1)",
+            "wait -p {{g1}}",
+            "wait -n -p {{g1}}",
+            "wait -np {{g1}}",
+            "printf -v{{g1}} %s x",
+            "wait -p{{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -705,6 +726,8 @@ mod tests {
             "a=({{g1}} x)",
             "a=([0]={{g1}})",
             "( [ -f x ] && ls {{g1}} )",
+            "wait {{g1}}",
+            "kill -p {{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }
