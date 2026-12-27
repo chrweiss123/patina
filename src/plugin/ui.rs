@@ -1416,6 +1416,15 @@ mod tests {
     }
 
     #[test]
+    fn the_fuzz_seed_is_a_good_answer() {
+        let seed = include_bytes!("../../fuzz/corpus/plugin_ui_tree/panels-seed");
+        let answer = parse_answer(seed).unwrap();
+        assert_eq!(answer.actions.len(), 4);
+        let tree = answer.tree.unwrap();
+        assert_eq!(tree.table("alarms").unwrap().rows.len(), 3);
+    }
+
+    #[test]
     fn events_read_as_the_plugin_api_says() {
         assert_eq!(Event::Open.to_json(), json!({"event": "open"}));
         assert_eq!(

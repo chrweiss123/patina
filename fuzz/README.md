@@ -5,7 +5,7 @@ output, its own files and pasted or typed text. They run in CI (job `fuzz` in
 `.github/workflows/ci.yml`): about two minutes per target on every push, pull request
 and manual run, fifteen minutes per target in the weekly scheduled run.
 
-Targets (47):
+Targets (48):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -31,6 +31,7 @@ Targets (47):
 - `plugin_archive`: `.patina-plugin` files (the ustar subset) and the manifest inside: only the allowed member names, sizes within the limits, signature files all or none
 - `plugin_manifest`: `manifest.toml` of a plugin: accepted manifests have a safe name, unique command ids, one-line texts without hidden characters and known rights
 - `plugin_output`: The JSON answers of plugins for every kind of call: hosts are valid ssh targets, snippets never press Enter and keep the snippet limits, few actions, text to send has no control characters, a status call never sends
+- `plugin_ui_tree`: The answers of plugin sidebars (plugin API 3): what is accepted keeps the element, row and column limits, one cell per column, unique row keys, valid ids and texts without hidden characters; actions are valid ssh targets, a line for the input without control characters or plugin names; arranging any table by any column, filter and folded group shows each row at most once
 - `plugin_fetch`: A fetch answer of a plugin (API 2) and the requests Patina makes for it: each request goes to an approved server, as HTTPS, with allowed headers only, a token goes only where it may and never survives in a response the plugin gets
 - `plugin_settings`: Settings fields of a manifest (`[[setting]]`) and their values file: accepted fields read any values file into valid values (defaults where the file is wrong) that are written back to the same values and fit into a request
 - `plugin_index`: `index.json` of a plugin repository: an accepted list keeps every rule and is written back to a list that reads the same, a signature check of anything never panics; the same input as `plugin-repos.toml` (the user's repositories) writes back to the same
