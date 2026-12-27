@@ -290,3 +290,8 @@ fn redact() {
 fn tmux_control() {
     run("tmux_control", patina_fuzz::tmux_control);
 }
+
+#[test]
+fn table_parser() {
+    run("table_parser", patina_fuzz::table_parser);
+}
