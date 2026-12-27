@@ -53,12 +53,15 @@ fn ends_word(chars: &[char], end: usize) -> bool {
     chars.get(end).is_none_or(|c| !is_word(*c))
 }
 
+/// A detector: the ranges of its matches in a row.
+type Detector = fn(&[char]) -> Vec<Range<usize>>;
+
 /// All matches of a row, ordered and without overlaps. Where two would overlap the stronger
 /// kind wins, in this order: a URL (it holds addresses and hashes of its own), a timestamp,
 /// an IPv6 and an IPv4 address, a hash, an error word.
 pub fn find(chars: &[char]) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
-    let detectors: [(Kind, fn(&[char]) -> Vec<Range<usize>>); 6] = [
+    let detectors: [(Kind, Detector); 6] = [
         (Kind::Url, crate::links::find_url_ranges),
         (Kind::Timestamp, find_timestamps),
         (Kind::Ip, find_ipv6),

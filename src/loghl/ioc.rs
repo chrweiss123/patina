@@ -62,17 +62,16 @@ pub struct Parsed {
 /// whole (`[.]` to `.`, `hxxp` to `http`), lower case. `None` if it cannot match a token.
 pub fn normalize(raw: &str) -> Option<String> {
     let text = raw.trim().trim_matches('"').trim();
-    let len = text.chars().count();
-    if !(MIN_ENTRY_CHARS..=MAX_LINE_CHARS).contains(&len)
-        || text.chars().any(|c| c.is_whitespace() || is_hidden(c))
-    {
+    if text.chars().count() > MAX_LINE_CHARS {
         return None;
     }
     let mut entry = text.to_lowercase().replace("[.]", ".");
     if entry.starts_with("hxxp") {
         entry.replace_range(..4, "http");
     }
-    Some(entry)
+    // Checked after the changes: `[.]` alone is one character.
+    let clean = !entry.chars().any(|c| c.is_whitespace() || is_hidden(c));
+    (clean && entry.chars().count() >= MIN_ENTRY_CHARS).then_some(entry)
 }
 
 /// The fields of one CSV line: separated by commas, a field in double quotes may hold commas
@@ -362,7 +361,15 @@ mod tests {
         let parsed = parse(&many, false, 10);
         assert_eq!(parsed.entries.len(), 10);
         assert!(parsed.cut);
-        for bad in ["a b", "x\u{1b}[31m", "evil\u{202e}com", "", "ab"] {
+        for bad in [
+            "a b",
+            "x\u{1b}[31m",
+            "evil\u{202e}com",
+            "",
+            "ab",
+            "[.]",
+            "\"a\" \"b\"",
+        ] {
             assert_eq!(normalize(bad), None, "{bad:?}");
         }
         assert_eq!(

@@ -63,6 +63,7 @@ args = ["-l"]
 cwd = "~/work"                   # absolute or ~/...; "" = the directory of the current pane
 scheme = "patina-light"          # "global" (or ""), "system", or any scheme id (see Colour schemes)
 env = ["EDITOR=vim", "AWS_PROFILE=staging"]   # NAME=value; no secrets, plain text!
+log_highlight = true             # optional: log highlighting in its panes; absent: the global switch
 ```
 
 A broken `[[profile]]` entry (no name, duplicate name, wrong type, bad

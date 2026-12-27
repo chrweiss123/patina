@@ -5,7 +5,7 @@ output, its own files and pasted or typed text. They run in CI (job `fuzz` in
 `.github/workflows/ci.yml`): about two minutes per target on every push, pull request
 and manual run, fifteen minutes per target in the weekly scheduled run.
 
-Targets (37):
+Targets (38):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -22,6 +22,7 @@ Targets (37):
 - `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers
 - `chord`: Shortcut texts and the keymap built from them
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
+- `ioc_list`: IOC lists of log highlighting (first byte: bit 0 picks CSV, the rest the room for entries; then the file): entries stay within the room and the length limits and never hold white space, control or hidden characters; each line as a terminal row: the IOC and detector matches are ordered, without overlaps and inside the row, IPv6 matches read as addresses, hashes are hex words of 32, 40 or 64 digits
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
 - `session_protocol`: The messages between the window and the session service that keeps shells running (first byte picks: frames to the service, frames from it, or layout pieces and the output ring; frames as a `u16` length and bytes): a decoded message encodes to a frame within the limits that decodes to the same message, strings stay within their limits without NUL, a layout never grows past 1 MiB, and the ring keeps a suffix of the output within its size that starts at a character boundary once something was dropped
 - `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form

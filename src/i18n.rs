@@ -37,6 +37,7 @@ mod de_keymap;
 mod de_keysui;
 mod de_layouts;
 mod de_links;
+mod de_loghl;
 mod de_menu_settings;
 mod de_meter;
 mod de_notice;
@@ -68,8 +69,9 @@ mod de_updates;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 57] = [
+const TABLES: [&[(&str, &str)]; 58] = [
     de_allsearch::ENTRIES,
+    de_loghl::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -576,6 +578,7 @@ pub(crate) mod tests {
             include_str!("sshmux.rs"),
             include_str!("sshmux_app.rs"),
             include_str!("group.rs"),
+            include_str!("loghl/ioc.rs"),
         ] {
             assert_translated(source);
         }

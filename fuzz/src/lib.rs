@@ -73,6 +73,7 @@ mod patina {
     pub mod links;
     pub mod listwindow;
     pub mod logging;
+    pub mod loghl;
     pub mod menu;
     pub mod meter;
     pub mod mouse_report;
@@ -164,6 +165,7 @@ mod export;
 mod files;
 mod images;
 mod input;
+mod ioc_lists;
 mod keyboard;
 mod plugin_files;
 mod readings;
@@ -184,6 +186,7 @@ pub use files::{
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,

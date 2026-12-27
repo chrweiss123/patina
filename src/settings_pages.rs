@@ -2102,6 +2102,17 @@ pub fn terminal<'a>(
         ),
         section(Some(tr("Scrollback and selection")), history),
         section(Some(tr("Images")), image_rows(settings)),
+        section(
+            Some(tr("Log highlighting")),
+            vec![setting(
+                tr("Highlight log output").to_owned(),
+                Some(
+                    tr("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists (terminal.ioc_files in config.toml) in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight).")
+                        .to_owned(),
+                ),
+                switch(settings.terminal.log_highlight, Change::LogHighlight),
+            )],
+        ),
         section(Some(tr("Notifications")), notification_rows(settings)),
         crate::settings_editor::section(editor, settings, keymap),
         section(

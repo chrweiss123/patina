@@ -319,3 +319,10 @@ path = "fuzz_targets/tmux_control.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ioc_list"
+path = "fuzz_targets/ioc_list.rs"
+test = false
+doc = false
+bench = false
