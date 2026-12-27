@@ -4113,6 +4113,58 @@ impl App {
         self.write_input(bytes.to_vec())
     }
 
+    /// [`App::type_word_action`] for the key that was pressed. While broadcasting, a pane in a
+    /// full-screen program gets the key itself (its normal encoding, or what its program asked
+    /// for), as it would without the shortcut: `ESC d` would make vim leave insert mode and
+    /// start a delete. Whether the shortcut applies is judged on the focused pane alone.
+    fn type_word_key(
+        &mut self,
+        action: Action,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+        keypad: Option<u8>,
+        stroke: Option<kitty_keys::Stroke>,
+    ) -> Task<Message> {
+        let Some(bytes) = action.shell_bytes() else {
+            return Task::none();
+        };
+        if let Some(task) = self.refocus_open_field() {
+            return task;
+        }
+        let origin = Origin::Typed(self.focused().id);
+        let (full, shells): (Vec<PaneId>, Vec<PaneId>) =
+            self.input_targets(origin).into_iter().partition(|id| {
+                self.any_pane(*id).is_some_and(|pane| {
+                    pane.session
+                        .mode()
+                        .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+                })
+            });
+        let Some(mode) = full
+            .first()
+            .and_then(|id| self.any_pane(*id))
+            .map(|pane| pane.session.mode())
+        else {
+            return self.write_input(bytes.to_vec());
+        };
+        if !self.send_input_to(&shells, bytes, origin) {
+            return Task::none();
+        }
+        let legacy = keypad
+            .and_then(|last| keys::encode_keypad(last, modifiers, mode))
+            .or_else(|| keys::encode(key, modifiers, text, mode));
+        match stroke {
+            Some(stroke) => self.write_key_to(&full, legacy, stroke),
+            None => {
+                if let Some(legacy) = legacy {
+                    self.send_input_to(&full, &legacy, origin);
+                }
+                Task::none()
+            }
+        }
+    }
+
     /// Word editing shortcuts are for the shell's line editor. Full-screen
     /// programs (alternate screen: vim, less, mc) get the key's normal xterm
     /// encoding instead, e.g. `CSI 1;5D` for Ctrl+Left.
@@ -4632,6 +4684,9 @@ impl App {
             .key_action(key, modifiers, text)
             .filter(|a| self.shortcut_applies(*a))
         {
+            if action.shell_bytes().is_some() {
+                return self.type_word_key(action, key, modifiers, text, keypad, stroke);
+            }
             return self.run_action(action);
         }
         // While an input field is open, nothing reaches the shell. If the field lost
@@ -8249,6 +8304,13 @@ impl App {
                     return Task::none();
                 };
                 let bytes = broadcast::input_line_bytes(&line.value);
+                // No pane takes it (all left out, their connections ended): the text stays.
+                if self.input_targets(Origin::InputLine(id)).is_empty() {
+                    self.show_toast(
+                        tr("No pane receives this input: the text stays in the line.").to_owned(),
+                    );
+                    return Task::none();
+                }
                 // Held back for confirmation (the text stays until "Run") or by a question in
                 // another window (it stays to be sent again): only sent text leaves the line.
                 if self.send_input(&bytes, Origin::InputLine(id)) {
