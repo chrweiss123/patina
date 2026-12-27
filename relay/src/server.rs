@@ -531,16 +531,19 @@ impl Relay {
                 ) else {
                     return Step::Denied;
                 };
-                if mine.contains(&addr) {
+                let mut state = self.state.lock().unwrap();
+                let holds =
+                    |state: &State, a: &Addr| state.routes.get(a).is_some_and(|r| r.conn == conn);
+                if holds(&state, &addr) {
                     return Step::Reply(Some(RelayFrame::Registered(addr)));
                 }
+                // Addresses another connection took over no longer count here.
+                mine.retain(|a| holds(&state, a));
                 if mine.len() >= self.config.limits.max_addresses_per_connection {
                     return refuse(RelayError::LimitReached);
                 }
-                let mut state = self.state.lock().unwrap();
-                if state.routes.contains_key(&addr) {
-                    return refuse(RelayError::AddressInUse);
-                }
+                // The proof of the address key takes the address over from another connection
+                // (a stale one of the same device, say): only the key's holder can make it.
                 state.routes.insert(
                     addr,
                     Route {
@@ -552,22 +555,23 @@ impl Relay {
                 Some(RelayFrame::Registered(addr))
             }
             RelayFrame::Unregister(addr) => {
-                if mine.remove(&addr) {
-                    self.state.lock().unwrap().routes.remove(&addr);
+                let mut state = self.state.lock().unwrap();
+                // Never the route of a connection that took the address over.
+                if mine.remove(&addr) && state.routes.get(&addr).is_some_and(|r| r.conn == conn) {
+                    state.routes.remove(&addr);
                 }
                 None
             }
             RelayFrame::Send { from, to, payload } => {
-                if !mine.contains(&from) {
-                    return refuse(RelayError::NotRegistered);
-                }
-                let target = self
-                    .state
-                    .lock()
-                    .unwrap()
-                    .routes
-                    .get(&to)
-                    .map(|r| r.tx.clone());
+                let target = {
+                    let state = self.state.lock().unwrap();
+                    if !mine.contains(&from)
+                        || !state.routes.get(&from).is_some_and(|r| r.conn == conn)
+                    {
+                        return refuse(RelayError::NotRegistered);
+                    }
+                    state.routes.get(&to).map(|r| r.tx.clone())
+                };
                 let Some(target) = target else {
                     return Step::Reply(Some(RelayFrame::Unreachable(to)));
                 };

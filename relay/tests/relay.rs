@@ -344,17 +344,35 @@ fn frames_are_forwarded_between_addresses_only() {
     let nobody = RelayAddress::random().unwrap();
     a.send(&addr_a, &nobody, b"x").unwrap();
     assert_eq!(a.recv().unwrap(), RelayFrame::Unreachable(nobody));
-    // An address held by another connection cannot be taken over, even with its key.
-    assert!(matches!(
-        b.register(&own_a),
-        Err(Error::Refused(RelayError::AddressInUse))
-    ));
-    // Nor can a connection send from an address that is not its own.
+    // A connection cannot send from an address that is not its own.
     b.send(&addr_a, &addr_b, b"forged").unwrap();
     assert!(matches!(
         b.recv(),
         Err(Error::Refused(RelayError::NotRegistered))
     ));
+    b.close();
+    wait_until(|| relay.relay.snapshot().connections == 1);
+    let (mut b, _) = relay.joined(tls());
+    assert_eq!(b.register(&own_b).unwrap(), addr_b);
+
+    // With its key, a new connection takes an address over from an old one (a device back
+    // from sleep whose old connection has not timed out yet): frames go to the new one, the
+    // old one may no longer send from it, and its unregistering does not free it.
+    assert_eq!(b.register(&own_a).unwrap(), addr_a);
+    b.send(&addr_b, &addr_a, b"to the new holder").unwrap();
+    assert!(
+        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
+    );
+    a.unregister(&addr_a).unwrap();
+    a.send(&addr_a, &addr_b, b"stale").unwrap();
+    assert!(matches!(
+        a.recv(),
+        Err(Error::Refused(RelayError::NotRegistered))
+    ));
+    b.send(&addr_b, &addr_a, b"still here").unwrap();
+    assert!(
+        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still here")
+    );
     b.close();
     wait_until(|| relay.relay.snapshot().connections == 1);
     // The address of a closed connection is free again.
