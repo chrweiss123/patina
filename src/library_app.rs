@@ -64,6 +64,8 @@ pub enum Msg {
         sent: Arc<Vec<(String, Option<String>)>>,
         result: Arc<Result<String, GitError>>,
     },
+    /// The own items no library holds (read off the window's thread).
+    Candidates(Arc<Vec<page::Candidate>>),
 }
 
 /// What a fetch brings, until the user applies or discards it.
@@ -187,6 +189,33 @@ struct Local {
 }
 
 impl Local {
+    /// Patina's own items: `snippets` and `rules` as they are, the host lists read from
+    /// `hosts_file`, the runbooks and plugin stores read when asked for.
+    fn read(
+        snippets: Snippets,
+        rules: Vec<Spec>,
+        hosts_file: Option<PathBuf>,
+        runbooks: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
+    ) -> Local {
+        let hosts = hosts_file.and_then(|path| {
+            let file = lists::load_file(&path).ok()?;
+            Some((path, file))
+        });
+        Local {
+            snippets,
+            snippets_changed: false,
+            rules,
+            rules_changed: false,
+            hosts,
+            hosts_changed: false,
+            runbooks,
+            runbook_writes: BTreeMap::new(),
+            data_dir,
+            data_writes: BTreeMap::new(),
+        }
+    }
+
     /// The item of `kind` called `name` here (`path`: its library path, for plugin data).
     fn get(&self, kind: Kind, path: &str, name: &str) -> Option<Item> {
         match kind {
@@ -504,26 +533,30 @@ fn shown_name(kind: Kind, path: &str, text: Option<&String>, local: Option<&Stri
 impl App {
     /// Patina's own items as they are now.
     fn library_local(&self) -> Local {
-        let hosts = self.library.hosts_file.clone().and_then(|path| {
-            let file = lists::load_file(&path).ok()?;
-            Some((path, file))
-        });
-        Local {
-            snippets: self.settings.snippets.clone(),
-            snippets_changed: false,
-            rules: self.settings.rules.list.clone(),
-            rules_changed: false,
-            hosts,
-            hosts_changed: false,
-            runbooks: self
-                .config_file
+        let (snippets, rules, hosts_file, runbooks, data_dir) = self.library_local_parts();
+        Local::read(snippets, rules, hosts_file, runbooks, data_dir)
+    }
+
+    /// What [`Local::read`] reads from: the own snippets and rules, the files and folders.
+    fn library_local_parts(
+        &self,
+    ) -> (
+        Snippets,
+        Vec<Spec>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+        Option<PathBuf>,
+    ) {
+        (
+            self.settings.snippets.clone(),
+            self.settings.rules.list.clone(),
+            self.library.hosts_file.clone(),
+            self.config_file
                 .path
                 .as_deref()
                 .map(crate::runbook::folder_beside),
-            runbook_writes: BTreeMap::new(),
-            data_dir: self.library.data_dir.clone(),
-            data_writes: BTreeMap::new(),
-        }
+            self.library.data_dir.clone(),
+        )
     }
 
     /// Mine for the merge: the items Patina holds from `library`, and for each new item of
@@ -805,7 +838,16 @@ impl App {
     }
 
     pub(crate) fn library_message(&mut self, message: Msg) -> Task<Message> {
-        let (Msg::Fetched { id, .. } | Msg::Published { id, .. }) = &message;
+        let id = match &message {
+            Msg::Fetched { id, .. } | Msg::Published { id, .. } => id,
+            Msg::Candidates(candidates) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.library.candidates = candidates.as_ref().clone();
+                    dialog.library.trim();
+                }
+                return Task::none();
+            }
+        };
         if self.library.remove_after.as_ref() == Some(id) {
             // Removed while git ran for it: what git did no longer counts.
             let id = id.clone();
@@ -841,9 +883,10 @@ impl App {
                 self.library.busy = None;
                 self.library_published(&id, &sent, result.as_ref())
             }
+            Msg::Candidates(_) => Task::none(),
         };
         self.library_page_refresh();
-        task
+        Task::batch([task, self.library_candidates_job()])
     }
 
     /// A fetch came back: compares and shows (or, when nothing comes in, takes the new commit;
@@ -1346,9 +1389,10 @@ impl App {
                 self.library_copy(&id, &path);
                 Task::none()
             }
+            Request::Expanded => Task::none(),
         };
         self.library_page_refresh();
-        task
+        Task::batch([task, self.library_candidates_job()])
     }
 
     fn library_add(&mut self, name: String, url: String, branch: String) -> Task<Message> {
@@ -1495,10 +1539,35 @@ impl App {
         self.library_status(id, text, error);
     }
 
-    /// The own items no library holds, for "Add to library".
-    fn library_candidates(&self) -> Vec<page::Candidate> {
+    /// Reads the own items no library holds for the page, off the window's thread (only
+    /// while the items of a library are shown).
+    fn library_candidates_job(&mut self) -> Task<Message> {
+        let shown = self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.library.expanded.is_some());
+        if !shown {
+            return Task::none();
+        }
         let tracked = self.library.tracked();
-        let local = self.library_local();
+        let (snippets, rules, hosts_file, runbooks, data_dir) = self.library_local_parts();
+        let job = move || {
+            let local = Local::read(snippets, rules, hosts_file, runbooks, data_dir);
+            candidates(&local, &tracked)
+        };
+        #[cfg(test)]
+        if self.library.run_now {
+            return self.library_message(Msg::Candidates(Arc::new(job())));
+        }
+        Task::perform(crate::updater::blocking(job), |result| {
+            Message::Library(Msg::Candidates(Arc::new(result.unwrap_or_default())))
+        })
+    }
+}
+
+/// The own items no library holds, for "Add to library".
+fn candidates(local: &Local, tracked: &BTreeSet<(Kind, String)>) -> Vec<page::Candidate> {
+    {
         let mut out = Vec::new();
         let mut push = |kind: Kind, name: String, plugin: Option<String>| {
             if !tracked.contains(&tracked_key(kind, plugin.as_deref(), &name)) {
@@ -1547,7 +1616,9 @@ impl App {
         }
         out
     }
+}
 
+impl App {
     /// The settings page shows the libraries as they are now.
     pub(crate) fn library_page_refresh(&mut self) {
         if self.settings_dialog.is_none() {
@@ -1635,7 +1706,6 @@ impl App {
                     .collect(),
             }
         });
-        let candidates = self.library_candidates();
         let busy = self.library.busy.clone();
         let blocked = (!policy.enabled)
             .then(|| tr("The system policy does not allow team libraries.").to_owned())
@@ -1650,7 +1720,6 @@ impl App {
             page.rows = rows;
             page.review = review;
             page.outgoing = outgoing;
-            page.candidates = candidates;
             page.busy = busy;
             page.blocked = blocked;
             page.presets = policy.urls.clone().unwrap_or_default();

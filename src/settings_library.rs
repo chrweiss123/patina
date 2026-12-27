@@ -55,6 +55,8 @@ pub enum Request {
     Share(String, Kind, String, Option<String>),
     /// Make a local copy of the item at this path.
     Copy(String, String),
+    /// The items of a library are shown: the own items for "Add to library" are needed.
+    Expanded,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +224,9 @@ impl State {
             Msg::Expand(id) => {
                 self.expanded = (self.expanded.as_ref() != Some(&id)).then_some(id);
                 self.pick = 0;
+                if self.expanded.is_some() {
+                    return Some(Request::Expanded);
+                }
             }
             Msg::AskRemove(id) => self.confirm = Some(id),
             Msg::Cancel => self.confirm = None,

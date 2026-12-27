@@ -71,6 +71,18 @@ fn publish(app: &mut App, id: &str) {
     );
 }
 
+/// The own items the page offers for "Add to this library" with the items of `id` shown.
+fn candidates(app: &mut App, id: &str) -> Vec<page::Candidate> {
+    app.settings_dialog.as_mut().unwrap().library.expanded = Some(id.into());
+    let _ = app.library_request(Request::Expanded);
+    app.settings_dialog
+        .as_ref()
+        .unwrap()
+        .library
+        .candidates
+        .clone()
+}
+
 /// Fetches; `true` when a review waits.
 fn fetch(app: &mut App, id: &str) -> bool {
     let _ = app.library_request(Request::Fetch(id.into()));
@@ -259,14 +271,7 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
     txn.set(b"private", b"x".to_vec()).unwrap();
     txn.commit();
     store.flush();
-    a.library_page_refresh();
-    let candidates = a
-        .settings_dialog
-        .as_ref()
-        .unwrap()
-        .library
-        .candidates
-        .clone();
+    let candidates = candidates(&mut a, &id_a);
     assert_eq!(candidates.len(), 3, "{candidates:?}");
     assert!(candidates.iter().all(|c| c.name != "private"));
     for candidate in candidates {
@@ -752,8 +757,7 @@ fn the_same_key_of_another_plugin_can_be_shared_as_well() {
         ));
     };
     share(&mut a, "alarm-list");
-    a.library_page_refresh();
-    let candidates = &a.settings_dialog.as_ref().unwrap().library.candidates;
+    let candidates = candidates(&mut a, &id_a);
     assert!(
         candidates
             .iter()
@@ -910,4 +914,39 @@ fn a_new_item_never_goes_over_a_library_file_patina_could_not_use() {
         Some(odd.as_bytes())
     );
     assert!(files.files.contains_key("snippets/disk-2.toml"));
+}
+
+#[test]
+fn the_page_reads_the_own_items_off_the_window_thread() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let mut a = app(&dir, "a");
+    let id = add_library(&mut a, &remote);
+    std::fs::create_dir_all(runbooks_of(&a)).unwrap();
+    std::fs::write(runbooks_of(&a).join("restart.md"), "# Restart\n").unwrap();
+    let page = |a: &App| a.settings_dialog.as_ref().unwrap().library.clone();
+    // Refreshing the page reads no runbook, host list or plugin store itself.
+    a.library.run_now = false;
+    a.settings_dialog.as_mut().unwrap().library.expanded = Some(id.clone());
+    a.library_page_refresh();
+    assert!(page(&a).candidates.is_empty());
+    // Showing a library's items starts the job that reads them.
+    a.library.run_now = true;
+    a.settings_dialog.as_mut().unwrap().library.expanded = None;
+    let request = a
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .library
+        .update(page::Msg::Expand(id.clone()))
+        .expect("the application reads the own items");
+    let _ = a.library_request(request);
+    assert!(
+        page(&a).candidates.iter().any(|c| c.name == "restart.md"),
+        "{:?}",
+        page(&a).candidates
+    );
 }
