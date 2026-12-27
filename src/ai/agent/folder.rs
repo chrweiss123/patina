@@ -184,6 +184,11 @@ impl Folder {
             0usize,
         )];
         while let Some((parent, c_dir, relative, depth)) = stack.pop() {
+            if listing.files.len() >= MAX_ENTRIES {
+                // Full: the folders left are not walked at all.
+                listing.cut = true;
+                break;
+            }
             // A link swapped in since it was looked at is refused (`O_NOFOLLOW`).
             let Ok(dir) = open_at(parent.as_fd(), &c_dir, libc::O_DIRECTORY) else {
                 continue;
@@ -571,6 +576,39 @@ mod tests {
         // SAFETY: as above.
         unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
         assert_eq!(listing.files.len(), 300, "every subfolder was opened");
+    }
+
+    #[test]
+    fn a_full_listing_walks_no_further() {
+        let dir = TempDir::new();
+        let root = dir.join("full");
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::write(root.join("a/later.log"), "x\n").unwrap();
+        for index in 0..=MAX_ENTRIES {
+            fs::write(root.join(format!("f{index:03}.log")), "x\n").unwrap();
+        }
+        let folder = Folder::open(&root.to_string_lossy()).unwrap();
+        // Tells whether the subfolder is opened (it comes after the folder's own files).
+        // SAFETY: plain calls with a NUL-terminated path; the descriptor is ours to close.
+        let watch = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(watch >= 0);
+        let sub = CString::new(root.join("a").as_os_str().as_bytes()).unwrap();
+        // SAFETY: as above.
+        assert!(unsafe { libc::inotify_add_watch(watch, sub.as_ptr(), libc::IN_OPEN) } >= 0);
+        let listing = folder.list();
+        assert!(listing.cut);
+        assert_eq!(listing.files.len(), MAX_ENTRIES);
+        let mut buffer = [0u8; 4096];
+        // SAFETY: reads into the buffer it is given; then closes our descriptor once.
+        let read = unsafe {
+            let read = libc::read(watch, buffer.as_mut_ptr().cast(), buffer.len());
+            libc::close(watch);
+            read
+        };
+        assert!(
+            read < 0,
+            "the subfolder was walked although the listing was full"
+        );
     }
 
     #[test]
