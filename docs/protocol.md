@@ -236,17 +236,17 @@ against a limit before anything is allocated; parsers refuse trailing bytes.
 
 ## Handshake
 
-The handshake is **pqIKpsk2 with key confirmation**: the IK pattern of PQNoise (Angel,
+The handshake is **pqIKpsk1 with key confirmation**: the IK pattern of PQNoise (Angel,
 Dowling, Hülsing, Schwabe, Weber, "Post Quantum Noise", ACM CCS 2022), instantiated with the
-hybrid KEM, the Noise `psk2` modifier with the pair secret from pairing, and a third message.
+hybrid KEM, the Noise `psk1` modifier with the pair secret from pairing, and a third message.
 The symmetric state is Noise's (`ck`, `h`, `k`, revision 34, section 5.2) with SHA-512 and
 HKDF-SHA-512.
 
 ```text
-protocol name  "PatinaLink1_pqIKpsk2confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512"
+protocol name  "PatinaLink1_pqIKpsk1confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512"
 pre-message    <- s                          (I knows R's KEM key from pairing / last handshake)
-message 1      -> e, skem, s, payload        (payload: timestamp)
-message 2      <- ekem, skem, psk, payload   (payload: R's identity)
+message 1      -> e, skem, s, psk, payload   (payload: timestamp)
+message 2      <- ekem, skem, payload        (payload: R's identity)
 message 3      -> payload                    (key confirmation)
 ```
 
@@ -260,20 +260,25 @@ suites u16×n); MixHash(R's static KEM public key).
 2. `(ct1, ss1) = Encaps(s_R)`; MixHash(ct1); MixKey(ss1).
 3. EncryptAndHash(identity_I) – the initiator's identity is only ever sent encrypted to a key
    only the responder can derive (identity hiding, post-quantum).
-4. EncryptAndHash(timestamp u64, nanoseconds since the Unix epoch; must grow per peer).
+4. MixKeyAndHash(pair secret) – R finds the pair secret through the identity of step 3.
+5. EncryptAndHash(timestamp u64, nanoseconds since the Unix epoch; must grow per peer, a retry
+   included). The pair secret authenticates it: nobody without it can produce an accepted
+   message 1, so nobody without it can move a peer's stored timestamp.
 
 **Message 2** (R → I), body:
 `suite u16 | index_R u32 | ct2 [23296] | enc(ct3) | enc(identity_R)`
 
 1. R decrypts message 1 (trying its current, then its previous KEM key). If the identity is
    not a paired, unblocked device, if its chain does not verify up to the pinned root, if it
-   is older than the pinned one, or if the timestamp is not above the last accepted one, R
-   **sends nothing**.
+   is older than the pinned one, if the timestamp does not decrypt under the pair secret, or if
+   it is not above the last accepted one, R **sends nothing**. Otherwise R stores the
+   timestamp (persistently, under a lock against parallel handshakes) **before** it answers, as
+   WireGuard does: a recorded message 1 gets no second answer, whether its handshake finished
+   or not.
 2. MixHash(suite), MixHash(index_R).
 3. `(ct2, ss2) = Encaps(e_pub)`; MixHash(ct2); MixKey(ss2) – forward secrecy.
 4. `(ct3, ss3) = Encaps(s_I)`; EncryptAndHash(ct3); MixKey(ss3) – initiator authentication.
-5. MixKeyAndHash(pair secret).
-6. EncryptAndHash(identity_R) – lets the initiator learn rotations; checked against the
+5. EncryptAndHash(identity_R) – lets the initiator learn rotations; checked against the
    pinned root.
 
 **Message 3** (I → R): EncryptAndHash(`"patina-link confirm"`). Only after it does the
@@ -294,7 +299,7 @@ if both lattice KEMs were ever broken.
 ## Key derivation tree
 
 ```text
-handshake:  ck ─MixKey(ss1)─ MixKey(ss2) ─ MixKey(ss3) ─ MixKeyAndHash(psk) ─┐
+handshake:  ck ─MixKey(ss1)─ MixKeyAndHash(psk) ─ MixKey(ss2) ─ MixKey(ss3) ─┐
             each MixKey: prk = HKDF-Extract(ck, ikm); ck = Expand(prk,"ck",64); k = Expand(prk,"k",32)
             MixKeyAndHash: also MixHash(Expand(prk,"h",64))
 session:    root_0 = HKDF-Extract(ck, h)

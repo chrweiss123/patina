@@ -674,13 +674,18 @@ fn the_relay_sees_no_plaintext_or_identities() {
         };
     let (init, m1) = Initiator::start(&alice, bob.public(), &psk(), 10).unwrap();
     let m1 = via_relay(&mut a, &mut b, &addr_a, &addr_b, &m1);
-    let (resp, m2) = Responder::accept(&bob, &m1, |fp| {
-        (*fp == alice.fingerprint()).then(|| KnownPeer {
-            identity: alice.public().clone(),
-            secret: psk(),
-            last_timestamp: 0,
-        })
-    })
+    let (resp, m2) = Responder::accept(
+        &bob,
+        &m1,
+        |fp| {
+            (*fp == alice.fingerprint()).then(|| KnownPeer {
+                identity: alice.public().clone(),
+                secret: psk(),
+                last_timestamp: 0,
+            })
+        },
+        |_, _| true,
+    )
     .unwrap();
     let m2 = via_relay(&mut b, &mut a, &addr_b, &addr_a, &m2);
     let InitiatorDone {

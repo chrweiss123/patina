@@ -1,14 +1,14 @@
-//! The handshake between two paired devices: **pqIKpsk2 with key confirmation**, the IK
+//! The handshake between two paired devices: **pqIKpsk1 with key confirmation**, the IK
 //! pattern of PQNoise (Angel, Dowling, Hülsing, Schwabe, Weber: "Post Quantum Noise", ACM CCS
 //! 2022) instantiated with the hybrid KEM of [`crate::kem`], plus the pre-shared pair secret
-//! of the pairing (Noise `psk2` modifier) and a third message for key confirmation.
+//! of the pairing (Noise `psk1` modifier) and a third message for key confirmation.
 //!
 //! ```text
-//! pre-message:  <- s                       (the initiator knows the responder's static KEM
-//!                                           key from pairing / the last handshake)
-//! message 1:    -> e, skem, s, payload     (payload: timestamp)
-//! message 2:    <- ekem, skem, psk, payload (payload: responder identity)
-//! message 3:    -> payload                 (key confirmation)
+//! pre-message:  <- s                        (the initiator knows the responder's static KEM
+//!                                            key from pairing / the last handshake)
+//! message 1:    -> e, skem, s, psk, payload (payload: timestamp)
+//! message 2:    <- ekem, skem, payload      (payload: responder identity)
+//! message 3:    -> payload                  (key confirmation)
 //! ```
 //!
 //! - `e`: the initiator's ephemeral KEM key, sent in clear and hashed.
@@ -20,8 +20,10 @@
 //!   later theft of the static keys does not reveal the session.
 //! - `skem` (message 2): the responder encapsulates to the initiator's static KEM key
 //!   (initiator authentication); this ciphertext travels encrypted.
-//! - `psk`: the 256-bit pair secret from the pairing is mixed in: the keys depend on it too,
-//!   so even a break of both KEMs does not open a session without it.
+//! - `psk` (Noise `psk1`): the 256-bit pair secret from the pairing is mixed in right after the
+//!   initiator's identity, so the timestamp and everything after it depend on it: nobody without
+//!   the pair secret can produce an accepted message 1, and even a break of every KEM does not
+//!   open a session without it.
 //! - Message 3 proves to the responder that the initiator completed the handshake (and holds
 //!   its static key) before the responder trusts it, e.g. before it asks its user.
 //!
@@ -35,8 +37,10 @@
 //! error and the responder must not answer at all.
 //!
 //! **Replay**: message 1 carries a timestamp (nanoseconds since the Unix epoch, chosen by the
-//! initiator); the responder refuses any timestamp not above the last one it accepted from that
-//! peer (as WireGuard does with TAI64N), so a recorded message 1 cannot start a second session.
+//! initiator), authenticated by the pair secret; the responder refuses any timestamp not above
+//! the last one it accepted from that peer and stores the new one *before* it answers (as
+//! WireGuard does with TAI64N), so a recorded message 1 gets no second answer, whether its
+//! handshake finished or not. A retry is a new handshake with a new, larger timestamp.
 
 use std::time::Instant;
 
@@ -53,7 +57,7 @@ use crate::symmetric::Symmetric;
 use crate::wire::{Reader, Writer};
 
 const PROTOCOL_NAME: &[u8] =
-    b"PatinaLink1_pqIKpsk2confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512";
+    b"PatinaLink1_pqIKpsk1confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512";
 const MAX_OFFERED_SUITES: usize = 16;
 const CONFIRM: &[u8] = b"patina-link confirm";
 
@@ -115,7 +119,6 @@ pub struct Initiator {
     e: KemSecretKey,
     s: KemSecretKey,
     peer: PublicIdentity,
-    psk: PairSecret,
     local_index: u32,
     offered: Vec<u16>,
 }
@@ -142,8 +145,8 @@ pub struct InitiatorDone {
 
 impl Initiator {
     /// Starts a handshake with a paired device. `timestamp` must grow with every handshake
-    /// to that peer (nanoseconds since the Unix epoch, or the last one + 1). Returns the state
-    /// and message 1.
+    /// to that peer, a retry included (nanoseconds since the Unix epoch, or the last one + 1):
+    /// the responder answers each timestamp at most once. Returns the state and message 1.
     pub fn start(
         me: &DeviceIdentity,
         peer: &PublicIdentity,
@@ -178,6 +181,7 @@ impl Initiator {
         sym.mix_hash(ct1.as_bytes());
         sym.mix_key(ss1.as_ref());
         let enc_s = sym.encrypt_and_hash(&me.public().to_bytes())?;
+        sym.mix_key_and_hash(psk.as_bytes());
         let enc_ts = sym.encrypt_and_hash(&timestamp.to_be_bytes())?;
 
         let mut w = Writer::with_capacity(
@@ -199,7 +203,6 @@ impl Initiator {
                 e,
                 s: me.kem_secret().clone(),
                 peer: peer.clone(),
-                psk: psk.clone(),
                 local_index,
                 offered: offered.to_vec(),
             },
@@ -243,7 +246,6 @@ impl Initiator {
         let ct3 = self.sym.decrypt_and_hash(enc_ct3)?;
         let ss3 = self.s.decapsulate(&KemCiphertext::from_bytes(&ct3)?)?;
         self.sym.mix_key(ss3.as_ref());
-        self.sym.mix_key_and_hash(self.psk.as_bytes());
         let id_bytes = self.sym.decrypt_and_hash(enc_id)?;
         let peer_identity = PublicIdentity::from_bytes(&id_bytes)?;
         let peer_rotated = self.peer.check_update(&peer_identity)?;
@@ -287,13 +289,19 @@ impl std::fmt::Debug for Responder {
 
 impl Responder {
     /// Reads message 1. `lookup` finds a paired device by fingerprint (return `None` for
-    /// unknown or blocked devices). On success returns the state and message 2. On **any**
-    /// error the caller sends nothing at all (the sender is not authenticated yet), and it
-    /// should slow down further attempts from the same address.
+    /// unknown or blocked devices). `remember` is called once message 1 is authenticated by
+    /// the pair secret and its timestamp is above `last_timestamp`: it must check again that
+    /// the timestamp is above the stored one, store it (persistently) and return `true`, all
+    /// under one lock (two handshakes at once); `false` refuses the message as a replay. So the
+    /// timestamp is stored before message 2 goes out, and a recorded message 1 is never
+    /// answered twice. On success returns the state and message 2. On **any** error the caller
+    /// sends nothing at all (the sender is not authenticated yet), and it should slow down
+    /// further attempts from the same address.
     pub fn accept(
         me: &DeviceIdentity,
         frame: &[u8],
         lookup: impl FnOnce(&Fingerprint) -> Option<KnownPeer>,
+        remember: impl FnOnce(&Fingerprint, u64) -> bool,
     ) -> Result<(Self, Vec<u8>)> {
         let (_, body) = split(frame, FrameKind::HandshakeInit)?;
         let mut r = Reader::new(body);
@@ -339,11 +347,12 @@ impl Responder {
             Error::Replay => Error::Replay,
             _ => Error::UnknownPeer,
         })?;
+        sym.mix_key_and_hash(known.secret.as_bytes());
         let ts = sym.decrypt_and_hash(enc_ts)?;
         let mut tsb = [0u8; 8];
         tsb.copy_from_slice(&ts);
         let timestamp = u64::from_be_bytes(tsb);
-        if timestamp <= known.last_timestamp {
+        if timestamp <= known.last_timestamp || !remember(&claimed.fingerprint(), timestamp) {
             return Err(Error::Replay);
         }
 
@@ -356,7 +365,6 @@ impl Responder {
         let (ct3, ss3) = claimed.kem.kem_key.encapsulate()?;
         let enc_ct3 = sym.encrypt_and_hash(ct3.as_bytes())?;
         sym.mix_key(ss3.as_ref());
-        sym.mix_key_and_hash(known.secret.as_bytes());
         let enc_id = sym.encrypt_and_hash(&me.public().to_bytes())?;
 
         let mut w = Writer::with_capacity(6 + KEM_CIPHERTEXT_LEN + enc_ct3.len() + enc_id.len());
@@ -392,7 +400,7 @@ impl Responder {
         self.peer_rotated
     }
 
-    /// The timestamp of message 1; store it as the peer's `last_timestamp` after `finish`.
+    /// The timestamp of message 1 (already stored through `remember` in [`Responder::accept`]).
     pub fn timestamp(&self) -> u64 {
         self.timestamp
     }

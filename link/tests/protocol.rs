@@ -43,9 +43,12 @@ fn known(id: &DeviceIdentity, last: u64) -> KnownPeer {
 fn connect() -> (Session, Session) {
     let now = Instant::now();
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
-    let (resp, m2) = Responder::accept(bob(), &m1, |fp| {
-        (*fp == alice().fingerprint()).then(|| known(alice(), 0))
-    })
+    let (resp, m2) = Responder::accept(
+        bob(),
+        &m1,
+        |fp| (*fp == alice().fingerprint()).then(|| known(alice(), 0)),
+        |_, _| true,
+    )
     .unwrap();
     assert_eq!(resp.timestamp(), 10);
     let InitiatorDone {
@@ -118,8 +121,8 @@ fn tampered_frames_fail() {
 fn replayed_handshake_is_refused() {
     let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 20).unwrap();
     // The first time is fine; once bob stored timestamp 20, the same message is a replay.
-    assert!(Responder::accept(bob(), &m1, |_| Some(known(alice(), 19))).is_ok());
-    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 20))).unwrap_err();
+    assert!(Responder::accept(bob(), &m1, |_| Some(known(alice(), 19)), |_, _| true).is_ok());
+    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 20)), |_, _| true).unwrap_err();
     assert_eq!(err, Error::Replay);
     assert!(err.is_silent());
 }
@@ -127,15 +130,18 @@ fn replayed_handshake_is_refused() {
 #[test]
 fn unknown_initiator_gets_no_answer() {
     let (_init, m1) = Initiator::start(mallory(), bob().public(), &psk(), 1).unwrap();
-    let err = Responder::accept(bob(), &m1, |fp| {
-        (*fp == alice().fingerprint()).then(|| known(alice(), 0))
-    })
+    let err = Responder::accept(
+        bob(),
+        &m1,
+        |fp| (*fp == alice().fingerprint()).then(|| known(alice(), 0)),
+        |_, _| true,
+    )
     .unwrap_err();
     assert_eq!(err, Error::UnknownPeer);
     assert!(err.is_silent());
     // A message for another responder does not even decrypt.
     let (_init, m1) = Initiator::start(alice(), mallory().public(), &psk(), 1).unwrap();
-    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap_err();
+    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap_err();
     assert!(err.is_silent());
 }
 
@@ -145,11 +151,12 @@ fn unknown_initiator_gets_no_answer() {
 fn every_error_of_message_1_is_silent() {
     let (_init, m1) =
         Initiator::start_offering(alice(), bob().public(), &psk(), 10, &[0x7777]).unwrap();
-    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap_err();
+    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap_err();
     assert_eq!(err, Error::Downgrade);
     assert!(err.is_silent());
     let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
-    let err = Responder::accept(bob(), &m1[..20], |_| Some(known(alice(), 0))).unwrap_err();
+    let err =
+        Responder::accept(bob(), &m1[..20], |_| Some(known(alice(), 0)), |_, _| true).unwrap_err();
     assert!(matches!(err, Error::Malformed(_)) && err.is_silent());
     for e in [
         Error::Malformed("x"),
@@ -169,18 +176,73 @@ fn every_error_of_message_1_is_silent() {
     assert!(!Error::Expired.is_silent());
 }
 
+/// Message 1 is bound to the pair secret: without it nobody can produce an accepted message 1
+/// (and so nobody can push a peer's stored handshake timestamp).
+#[test]
+fn message_1_needs_the_pair_secret() {
+    let wrong = PairSecret::from_bytes(&[1; 32]);
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &wrong, 10).unwrap();
+    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap_err();
+    assert_eq!(err, Error::Decrypt);
+}
+
+/// The responder stores the timestamp when it accepts message 1 (through `remember`), so a
+/// recorded message 1 whose handshake never finished gets no second answer; a retry with a new
+/// timestamp does.
+#[test]
+fn message_1_of_an_unfinished_handshake_cannot_be_replayed() {
+    use std::cell::Cell;
+    let stored = Cell::new(0u64);
+    let accept = |m1: &[u8]| {
+        Responder::accept(
+            bob(),
+            m1,
+            |_| Some(known(alice(), stored.get())),
+            |fp, ts| {
+                assert_eq!(*fp, alice().fingerprint());
+                let fresh = ts > stored.get();
+                if fresh {
+                    stored.set(ts);
+                }
+                fresh
+            },
+        )
+    };
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
+    assert!(accept(&m1).is_ok());
+    assert_eq!(stored.get(), 10, "stored before message 2");
+    assert_eq!(accept(&m1).unwrap_err(), Error::Replay);
+    let (_init, retry) = Initiator::start(alice(), bob().public(), &psk(), 11).unwrap();
+    assert!(accept(&retry).is_ok());
+    // A handshake that lost the race against a newer one under the caller's lock is refused.
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 12).unwrap();
+    let err = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| false);
+    assert_eq!(err.unwrap_err(), Error::Replay);
+    // Nothing is stored for a message 1 without the pair secret.
+    let wrong = PairSecret::from_bytes(&[1; 32]);
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &wrong, 20).unwrap();
+    assert!(accept(&m1).is_err());
+    assert_eq!(stored.get(), 11);
+}
+
 #[test]
 fn wrong_pair_secret_fails() {
-    let now = Instant::now();
-    let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
-    let (_resp, m2) = Responder::accept(bob(), &m1, |_| {
-        Some(KnownPeer {
-            secret: PairSecret::from_bytes(&[1; 32]),
-            ..known(alice(), 0)
-        })
-    })
-    .unwrap();
-    assert_eq!(init.read_response(&m2, now).unwrap_err(), Error::Decrypt);
+    // The responder holds another pair secret: message 1 does not decrypt (no answer).
+    let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
+    let err = Responder::accept(
+        bob(),
+        &m1,
+        |_| {
+            Some(KnownPeer {
+                secret: PairSecret::from_bytes(&[1; 32]),
+                ..known(alice(), 0)
+            })
+        },
+        |_, _| panic!("nothing is stored"),
+    )
+    .unwrap_err();
+    assert_eq!(err, Error::Decrypt);
+    assert!(err.is_silent());
 }
 
 #[test]
@@ -200,7 +262,8 @@ fn initiator_identity_never_in_plaintext() {
         );
     }
     // Nor is the responder's identity visible in message 2.
-    let (_resp, m2) = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap();
+    let (_resp, m2) =
+        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     let rid = bob().public();
     for needle in [
         &rid.root.as_bytes()[..],
@@ -219,12 +282,13 @@ fn tampered_handshake_transcript_fails() {
         let mut bad = m1.clone();
         bad[i] ^= 0x01;
         assert!(
-            Responder::accept(bob(), &bad, |_| Some(known(alice(), 0))).is_err(),
+            Responder::accept(bob(), &bad, |_| Some(known(alice(), 0)), |_, _| true).is_err(),
             "byte {i}"
         );
     }
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 11).unwrap();
-    let (_resp, m2) = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap();
+    let (_resp, m2) =
+        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     let mut bad = m2.clone();
     bad[9] ^= 0x01; // inside the sender index
     assert!(init.read_response(&bad, now).is_err());
@@ -236,7 +300,7 @@ fn downgrade_is_refused() {
     let r = Initiator::start_offering(alice(), bob().public(), &psk(), 10, &[0x7777]);
     let (_init, m1) = r.unwrap();
     assert_eq!(
-        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap_err(),
+        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap_err(),
         Error::Downgrade
     );
     // Removing a suite from the offer on the way changes the transcript: bob cannot decrypt.
@@ -245,10 +309,11 @@ fn downgrade_is_refused() {
     let mut stripped = m1[..6].to_vec();
     stripped.push(1);
     stripped.extend_from_slice(&m1[6 + 1 + 2..]);
-    assert!(Responder::accept(bob(), &stripped, |_| Some(known(alice(), 0))).is_err());
+    assert!(Responder::accept(bob(), &stripped, |_| Some(known(alice(), 0)), |_, _| true).is_err());
     // A responder choosing a suite the initiator did not offer is refused.
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 12).unwrap();
-    let (_resp, mut m2) = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap();
+    let (_resp, mut m2) =
+        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     m2[6..8].copy_from_slice(&0x7777u16.to_be_bytes());
     assert_eq!(
         init.read_response(&m2, Instant::now()).unwrap_err(),
@@ -330,7 +395,8 @@ fn identity_rotation_spreads_through_the_handshake() {
         DeviceIdentity::from_parts(&alice().secret_bytes(), alice().public().clone()).unwrap();
     a2.rotate_kem_key(1_700_000_500).unwrap();
     let (init, m1) = Initiator::start(&a2, bob().public(), &psk(), 30).unwrap();
-    let (resp, m2) = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap();
+    let (resp, m2) =
+        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     assert!(resp.peer_rotated());
     assert_eq!(resp.peer(), a2.public());
     let done = init.read_response(&m2, now).unwrap();
@@ -340,7 +406,7 @@ fn identity_rotation_spreads_through_the_handshake() {
     let mut b2 = DeviceIdentity::from_parts(&bob().secret_bytes(), bob().public().clone()).unwrap();
     b2.rotate_kem_key(1_700_000_600).unwrap();
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 31).unwrap();
-    let (resp, m2) = Responder::accept(&b2, &m1, |_| Some(known(alice(), 0))).unwrap();
+    let (resp, m2) = Responder::accept(&b2, &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     let done = init.read_response(&m2, now).unwrap();
     assert!(done.peer_rotated);
     assert_eq!(&done.peer_identity, b2.public());
@@ -348,7 +414,7 @@ fn identity_rotation_spreads_through_the_handshake() {
     // After the grace period the old key no longer answers.
     b2.forget_previous_kem_key();
     let (_init, m1) = Initiator::start(alice(), bob().public(), &psk(), 32).unwrap();
-    assert!(Responder::accept(&b2, &m1, |_| Some(known(alice(), 0))).is_err());
+    assert!(Responder::accept(&b2, &m1, |_| Some(known(alice(), 0)), |_, _| true).is_err());
 }
 
 fn pair(
@@ -441,7 +507,8 @@ fn every_message_fits_the_frame_limits() {
     use patina_link::relay::{RelayAddress, RelayFrame, StreamDecoder, MAX_RELAY_FRAME_LEN};
     let now = Instant::now();
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 10).unwrap();
-    let (resp, m2) = Responder::accept(bob(), &m1, |_| Some(known(alice(), 0))).unwrap();
+    let (resp, m2) =
+        Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     let done = init.read_response(&m2, now).unwrap();
     let m3 = done.finish.clone();
     let mut a = done.session;
@@ -517,19 +584,19 @@ fn a_missing_kem_component_is_refused() {
     let mut cut = m1.clone();
     cut.drain(e + MLKEM_EK_LEN..e + MLKEM_EK_LEN + FRODO_EK_LEN);
     assert!(matches!(
-        Responder::accept(bob(), &cut, lookup).unwrap_err(),
+        Responder::accept(bob(), &cut, lookup, |_, _| true).unwrap_err(),
         Error::Malformed(_)
     ));
     let mut cut = m1.clone();
     cut.drain(e + KEM_PUBLIC_LEN + MLKEM_CT_LEN..e + KEM_PUBLIC_LEN + MLKEM_CT_LEN + 64);
-    assert!(Responder::accept(bob(), &cut, lookup).is_err());
+    assert!(Responder::accept(bob(), &cut, lookup, |_, _| true).is_err());
     let mut zeroed = m1.clone();
     zeroed[e + MLKEM_EK_LEN..e + MLKEM_EK_LEN + FRODO_EK_LEN].fill(0);
-    assert!(Responder::accept(bob(), &zeroed, lookup).is_err());
-    assert!(Responder::accept(bob(), &m1[..m1.len() - 1], lookup).is_err());
+    assert!(Responder::accept(bob(), &zeroed, lookup, |_, _| true).is_err());
+    assert!(Responder::accept(bob(), &m1[..m1.len() - 1], lookup, |_, _| true).is_err());
     // Message 2: the response ciphertext starts after header (6), suite (2) and index (4).
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 11).unwrap();
-    let (_resp, m2) = Responder::accept(bob(), &m1, lookup).unwrap();
+    let (_resp, m2) = Responder::accept(bob(), &m1, lookup, |_, _| true).unwrap();
     let mut cut = m2.clone();
     cut.drain(6 + 2 + 4 + MLKEM_CT_LEN..6 + 2 + 4 + MLKEM_CT_LEN + 100);
     assert!(init.read_response(&cut, Instant::now()).is_err());
