@@ -391,6 +391,12 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
     );
     assert_eq!(open(&app).panel, "filters");
     assert_eq!(sent(&app), [Event::Open]);
+    // The sidebar shown itself: not read again (an answer to `open` that names its own
+    // sidebar would ask again and again, and take the keyboard each time).
+    let own = json!({"actions": [{"open_panel": {"id": "filters"}}]});
+    answer(&mut app, &own);
+    assert_eq!(open(&app).calling, None);
+    assert_eq!(sent(&app), [Event::Open]);
 }
 
 #[test]

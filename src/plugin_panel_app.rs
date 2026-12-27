@@ -557,6 +557,8 @@ impl App {
                         .record(plugin, Right::Palette, None, Outcome::Refused);
                     Task::none()
                 }
+                // The sidebar shown already: reading it again could ask without end.
+                PanelAction::OpenPanel(id) if self.plugin_panel_shown(plugin, &id) => Task::none(),
                 PanelAction::OpenPanel(id) => self.open_plugin_panel(plugin, &id),
                 // The ways of every other API 3 answer, with their rights and rate limits.
                 PanelAction::Notice(notice) => {
