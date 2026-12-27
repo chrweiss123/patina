@@ -15,4 +15,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Stopped: Ctrl+C was sent to the running command.",
         "Gestoppt: An den laufenden Befehl wurde Strg+C gesendet.",
     ),
+    (
+        "Stopped. The shell in this pane does not mark its commands, so the agent's command may still be running; end it in the pane if it does.",
+        "Gestoppt. Die Shell in diesem Pane markiert ihre Befehle nicht, daher läuft der Befehl des Agenten womöglich noch; beende ihn bei Bedarf im Pane.",
+    ),
 ];

@@ -37,11 +37,14 @@ Every step shows in the panel's log:
 While the agent waits for the next step you can write to it in the field (**Send**).
 **Stop** cancels the request under way and every pending step, closes an open approval
 dialog of the agent, and ends the agent's command if it still runs in the pane; the step log
-says so ("Stopped: the running command was ended."). On this computer the command's process
-group gets SIGTERM, and SIGKILL two seconds later if it is still running; only a command that
-runs a program of the agent's command line is ended, never something you started in the pane
-after it. In a pane on an ssh host Stop types Ctrl+C instead (ending the ssh connection is
-not an option). **New run** stops the run the same way and forgets it.
+says so ("Stopped: the running command was ended."). This needs the shell integration: only
+when the shell marks its commands does Patina see that the agent's command still runs. On
+this computer the command's process group gets SIGTERM, and SIGKILL two seconds later if it
+is still running; only a command that runs a program of the agent's command line is ended,
+never something you started in the pane after it. In a pane on an ssh host Stop types Ctrl+C
+instead (ending the ssh connection is not an option). In a pane whose shell marks no
+commands, Stop ends the run but leaves the pane alone: the command may still be running, and
+you end it there yourself. **New run** stops the run the same way and forgets it.
 
 ## The approval dialog
 

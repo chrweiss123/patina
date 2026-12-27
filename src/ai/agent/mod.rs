@@ -163,6 +163,9 @@ pub struct Run {
     pub rounds: usize,
     pub files_read: usize,
     pub file_bytes: usize,
+    /// The block the shell integration marked for the newest command written (`None`: the
+    /// shell marks no commands, so its end cannot be seen and Stop leaves the pane alone).
+    pub ran_block: Option<crate::blocks::BlockId>,
 }
 
 impl Run {

@@ -472,6 +472,15 @@ impl Blocks {
             .and_then(|block| block.typed.clone())
     }
 
+    /// The newest block while the shell integration marked it and its command has not ended
+    /// (it waits at its prompt or runs). `None` for a guessed block.
+    pub fn open_marked(&self) -> Option<BlockId> {
+        self.list
+            .back()
+            .filter(|block| !block.estimated && block.state() != State::Finished)
+            .map(|block| block.id)
+    }
+
     /// The command that runs now, if one does (marked or guessed, also one kept apart after
     /// the blocks were dropped): when it started and its text as far as known (read at `C`,
     /// or the line submitted for a guessed one; empty when unknown), for the job overview.

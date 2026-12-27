@@ -998,6 +998,12 @@ impl Session {
             .flatten()
     }
 
+    /// The newest block while the shell integration marked it and its command has not ended
+    /// (see `Blocks::open_marked`).
+    pub fn open_marked_block(&self) -> Option<BlockId> {
+        blocks::lock(&self.blocks).open_marked()
+    }
+
     /// Whether the shell can take a command now as far as the screen shows: `None` while a
     /// full-screen program has it, else whether a prompt the shell integration marked waits.
     pub fn marked_prompt_waits(&self) -> Option<bool> {
