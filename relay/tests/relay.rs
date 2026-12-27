@@ -3,7 +3,7 @@
 
 use patina_link::frame::MAX_FRAME_LEN;
 use patina_link::relay::{RelayAddress, RelayError, RelayFrame};
-use patina_link::AccessKey;
+use patina_link::{AccessKey, AddressKey};
 use patina_relay::client::{Client, Error, Mode, Options};
 use patina_relay::codes;
 use patina_relay::config::Config;
@@ -314,12 +314,12 @@ fn frames_are_forwarded_between_addresses_only() {
     let relay = start("tls", "", "");
     let (mut a, _) = relay.joined(tls());
     let (mut b, _) = relay.joined(tls());
-    let (addr_a, addr_b) = (
-        RelayAddress::random().unwrap(),
-        RelayAddress::random().unwrap(),
+    let (own_a, own_b) = (
+        AddressKey::generate().unwrap(),
+        AddressKey::generate().unwrap(),
     );
-    a.register(&addr_a).unwrap();
-    b.register(&addr_b).unwrap();
+    let addr_a = a.register(&own_a).unwrap();
+    let addr_b = b.register(&own_b).unwrap();
 
     a.send(&addr_a, &addr_b, b"sealed frame").unwrap();
     assert_eq!(
@@ -339,9 +339,9 @@ fn frames_are_forwarded_between_addresses_only() {
     let nobody = RelayAddress::random().unwrap();
     a.send(&addr_a, &nobody, b"x").unwrap();
     assert_eq!(a.recv().unwrap(), RelayFrame::Unreachable(nobody));
-    // An address held by another connection cannot be taken over.
+    // An address held by another connection cannot be taken over, even with its key.
     assert!(matches!(
-        b.register(&addr_a),
+        b.register(&own_a),
         Err(Error::Refused(RelayError::AddressInUse))
     ));
     // Nor can a connection send from an address that is not its own.
@@ -354,7 +354,91 @@ fn frames_are_forwarded_between_addresses_only() {
     wait_until(|| relay.relay.snapshot().connections == 1);
     // The address of a closed connection is free again.
     let (mut c, _) = relay.joined(tls());
-    c.register(&addr_b).unwrap();
+    assert_eq!(c.register(&own_b).unwrap(), addr_b);
+}
+
+/// Connects once the brake on this address has run out.
+fn connect_after_brake(relay: &TestRelay) -> Client {
+    let mut options = relay.options(tls());
+    options.timeout = Duration::from_secs(2);
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match Client::connect(&options) {
+            Ok(client) => return client,
+            Err(_) => assert!(Instant::now() < end, "still braked"),
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn an_address_is_claimed_only_with_its_key() {
+    let relay = start(
+        "tls",
+        "",
+        "[limits]\nbrake_base_secs = 1\nbrake_max_secs = 1\n",
+    );
+    let (mut owner, access) = relay.joined(tls());
+    let own = AddressKey::generate().unwrap();
+    let addr = owner.register(&own).unwrap();
+    assert_eq!(addr, own.address());
+    owner.close();
+    let (mut thief, thief_access) = relay.joined(tls());
+    wait_until(|| relay.relay.snapshot().addresses == 0);
+
+    // The address is free, but a thief with a valid access key cannot claim it with another
+    // key: the address is not the hash of that key. The refusal comes after the brake's wait,
+    // ends the connection and brakes the client address.
+    let RelayFrame::Register {
+        public, signature, ..
+    } = AddressKey::generate()
+        .unwrap()
+        .register(&[0; 32], &[0; 32], b"")
+        .unwrap()
+    else {
+        panic!()
+    };
+    let started = Instant::now();
+    thief
+        .send_frame(&RelayFrame::Register {
+            address: addr,
+            public,
+            signature,
+        })
+        .unwrap();
+    assert!(matches!(
+        thief.recv(),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    wait_until(|| relay.relay.snapshot().connections == 0);
+    assert!(relay.logs().contains("register denied key=dev"));
+    let mut options = relay.options(tls());
+    options.timeout = Duration::from_secs(1);
+    assert!(Client::connect(&options).is_err(), "braked");
+
+    // Nor with the owner's public key and a registration signed for another connection.
+    let mut thief = connect_after_brake(&relay);
+    thief.auth(&thief_access).unwrap();
+    let stale = own.register(&[0; 32], &[0; 32], b"").unwrap();
+    thief.send_frame(&stale).unwrap();
+    assert!(matches!(
+        thief.recv(),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+    wait_until(|| relay.relay.snapshot().connections == 0);
+    assert_eq!(relay.relay.snapshot().addresses, 0);
+
+    // The owner gets the address back after a reconnect, and frames reach it.
+    let mut owner = connect_after_brake(&relay);
+    owner.auth(&access).unwrap();
+    assert_eq!(owner.register(&own).unwrap(), addr);
+    let (mut other, _) = relay.joined(tls());
+    let from = other.register(&AddressKey::generate().unwrap()).unwrap();
+    other.send(&from, &addr, b"for the owner").unwrap();
+    assert!(
+        matches!(owner.recv().unwrap(), RelayFrame::Deliver { payload, to, .. } if payload == b"for the owner" && to == addr)
+    );
 }
 
 #[test]
@@ -373,12 +457,12 @@ fn websocket_modes_carry_the_same_protocol() {
         let (mut b, _) = relay.joined(client_mode.clone());
         assert_eq!(a.info.bound, mode == "wss");
         assert_eq!(a.info.pq, mode == "wss");
-        let (addr_a, addr_b) = (
-            RelayAddress::random().unwrap(),
-            RelayAddress::random().unwrap(),
+        let (own_a, own_b) = (
+            AddressKey::generate().unwrap(),
+            AddressKey::generate().unwrap(),
         );
-        a.register(&addr_a).unwrap();
-        b.register(&addr_b).unwrap();
+        let addr_a = a.register(&own_a).unwrap();
+        let addr_b = b.register(&own_b).unwrap();
         a.send(&addr_a, &addr_b, b"over websocket").unwrap();
         assert!(
             matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"over websocket")
@@ -447,11 +531,10 @@ fn limits_on_connections_addresses_frames_and_idleness() {
         Err(Error::Refused(RelayError::LimitReached))
     ));
 
-    let addr = RelayAddress::random().unwrap();
-    a.register(&addr).unwrap();
-    a.register(&RelayAddress::random().unwrap()).unwrap();
+    let addr = a.register(&AddressKey::generate().unwrap()).unwrap();
+    a.register(&AddressKey::generate().unwrap()).unwrap();
     assert!(matches!(
-        a.register(&RelayAddress::random().unwrap()),
+        a.register(&AddressKey::generate().unwrap()),
         Err(Error::Refused(RelayError::LimitReached))
     ));
 
@@ -559,12 +642,12 @@ fn the_relay_sees_no_plaintext_or_identities() {
     let relay = start("tls", "", "");
     let (mut a, key_a) = relay.joined(tls());
     let (mut b, _) = relay.joined(tls());
-    let (addr_a, addr_b) = (
-        RelayAddress::random().unwrap(),
-        RelayAddress::random().unwrap(),
+    let (own_a, own_b) = (
+        AddressKey::generate().unwrap(),
+        AddressKey::generate().unwrap(),
     );
-    a.register(&addr_a).unwrap();
-    b.register(&addr_b).unwrap();
+    let addr_a = a.register(&own_a).unwrap();
+    let addr_b = b.register(&own_b).unwrap();
 
     let alice = DeviceIdentity::generate(1_700_000_000).unwrap();
     let bob = DeviceIdentity::generate(1_700_000_001).unwrap();
@@ -699,8 +782,7 @@ fn external_relay_smoke() {
     let mut client = Client::connect(&options).unwrap();
     assert!(client.info.pq && client.info.bound);
     let key = client.redeem(code).unwrap();
-    let addr = RelayAddress::random().unwrap();
-    client.register(&addr).unwrap();
+    let addr = client.register(&AddressKey::generate().unwrap()).unwrap();
     client.send(&addr, &addr, b"through the container").unwrap();
     assert!(
         matches!(client.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"through the container")

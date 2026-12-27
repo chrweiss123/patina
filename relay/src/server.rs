@@ -293,23 +293,24 @@ impl Relay {
             self.open(&mut reader, &mut writer, setup.exporter, ip),
         )
         .await;
-        let Ok(Some((key, id))) = opened else {
+        let Ok(Some((key, id, transcript))) = opened else {
             writer.close().await;
             return;
         };
         slot.key = Some(key);
-        self.session(reader, writer, key, &id).await;
+        self.session(reader, writer, key, &id, &transcript, ip)
+            .await;
     }
 
     /// Client hello, relay hello, then an access proof or an invitation. `Some` with the key's
-    /// verifier and id when the client may use the relay.
+    /// verifier, its id and the connection's transcript when the client may use the relay.
     async fn open(
         &self,
         reader: &mut FrameReader,
         writer: &mut FrameWriter,
         exporter: Option<[u8; crate::tls::EXPORTER_LEN]>,
         ip: IpAddr,
-    ) -> Option<(AccessVerifier, String)> {
+    ) -> Option<(AccessVerifier, String, Transcript)> {
         let refuse = |e: RelayError| RelayFrame::Error(e).encode();
         let frame = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
         let RelayFrame::ClientHello { version, nonce } = frame else {
@@ -370,7 +371,12 @@ impl Relay {
             self.state.lock().unwrap().per_key.remove(&verifier);
             return None;
         }
-        Some((verifier, id))
+        let transcript = Transcript {
+            nonce,
+            challenge,
+            binding: binding.to_vec(),
+        };
+        Some((verifier, id, transcript))
     }
 
     async fn session(
@@ -379,6 +385,8 @@ impl Relay {
         mut writer: FrameWriter,
         key: AccessVerifier,
         id: &str,
+        transcript: &Transcript,
+        ip: IpAddr,
     ) {
         let limits = &self.config.limits;
         let max = MAX_RELAY_FRAME_LEN;
@@ -429,8 +437,19 @@ impl Relay {
                     if !wait.is_zero() {
                         sleep(wait).await;
                     }
-                    match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &tx, &mut mine)) {
+                    match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &tx, &mut mine, transcript)) {
                         Some(Step::Reply(reply)) => reply,
+                        Some(Step::Denied) => {
+                            // An address claimed without its key: a failed attempt like a wrong
+                            // access proof, and the end of this connection.
+                            let wait = self.state.lock().unwrap().brake.fail(ip, Instant::now());
+                            self.log(&format!("register denied key={id}"));
+                            sleep(wait).await;
+                            let frame = RelayFrame::Error(RelayError::AccessDenied).encode();
+                            bytes_out += frame.len() as u64;
+                            let _ = writer.send(frame).await;
+                            break;
+                        }
                         Some(Step::Forward { target, frame, to }) => {
                             // Keep draining our own queue while waiting for the receiver's, so
                             // two busy connections sending to each other never block each other.
@@ -494,10 +513,20 @@ impl Relay {
         conn: u64,
         tx: &mpsc::Sender<Vec<u8>>,
         mine: &mut HashSet<Addr>,
+        transcript: &Transcript,
     ) -> Step {
         let refuse = |e| Step::Reply(Some(RelayFrame::Error(e)));
         Step::Reply(match frame {
-            RelayFrame::Register(addr) => {
+            RelayFrame::Register { .. } => {
+                // Only the address key's owner may claim the address, on this connection.
+                let Ok(addr) = link::verify_register(
+                    &frame,
+                    &transcript.nonce,
+                    &transcript.challenge,
+                    &transcript.binding,
+                ) else {
+                    return Step::Denied;
+                };
                 if mine.contains(&addr) {
                     return Step::Reply(Some(RelayFrame::Registered(addr)));
                 }
@@ -548,8 +577,18 @@ impl Relay {
     }
 }
 
+/// What both signatures of a connection cover besides their own data (see
+/// [`link::verify_access`], [`link::verify_register`]).
+struct Transcript {
+    nonce: [u8; 32],
+    challenge: [u8; 32],
+    binding: Vec<u8>,
+}
+
 enum Step {
     Reply(Option<RelayFrame>),
+    /// A registration without a valid proof of its address key.
+    Denied,
     Forward {
         target: mpsc::Sender<Vec<u8>>,
         frame: Vec<u8>,

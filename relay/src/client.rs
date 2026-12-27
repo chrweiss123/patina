@@ -12,7 +12,7 @@ use crate::tls;
 use patina_link::relay::{
     self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, RELAY_PROTOCOL_VERSION,
 };
-use patina_link::AccessKey;
+use patina_link::{AccessKey, AddressKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
@@ -415,11 +415,18 @@ impl Client {
         Ok(key)
     }
 
-    /// Registers `addr` (a fresh `RelayAddress::random()` per relay) on this connection.
-    pub fn register(&mut self, addr: &RelayAddress) -> Result<(), Error> {
-        self.send_frame(&RelayFrame::Register(*addr))?;
+    /// Registers the address of `key` (one [`AddressKey`] per relay, kept in the keyring) on
+    /// this connection: signs this connection's transcript and the address. Returns the address.
+    pub fn register(&mut self, key: &AddressKey) -> Result<RelayAddress, Error> {
+        let frame = key
+            .register(&self.nonce, &self.challenge, &self.binding)
+            .map_err(|_| Error::Protocol)?;
+        let RelayFrame::Register { address, .. } = frame else {
+            return Err(Error::Protocol);
+        };
+        self.send_frame(&frame)?;
         match self.recv()? {
-            RelayFrame::Registered(a) if a == *addr => Ok(()),
+            RelayFrame::Registered(a) if a == address => Ok(address),
             _ => Err(Error::Protocol),
         }
     }

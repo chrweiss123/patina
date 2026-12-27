@@ -12,7 +12,7 @@ the devices are and stores nothing about them. Patina has no preset relay: you r
 | --- | --- |
 | That a connection with access key `laptop` exists, how long, how many bytes | What is typed or shown: every frame is sealed end to end between the devices |
 | The client's IP address while connected (for limits and the brake; never logged) | Which device it is: no device keys, names or fingerprints reach the relay |
-| Random 32-byte addresses and which of them exchange frames | Which address belongs to which device on another relay: each device picks fresh addresses per relay |
+| 16-byte addresses (hashes of per-relay address keys) and which of them exchange frames | Which address belongs to which device on another relay: each device has its own address key per relay |
 
 The log holds only time, access key id and data volume. On disk the relay keeps its config
 (read-only), its identity key, and in `store.json` the open invitations (SHA-384 of the code) and
@@ -151,7 +151,9 @@ Specified in [protocol](protocol.md#addressing-and-the-relay), implemented in
 binary WebSocket message. The device sends a nonce; the relay answers with a challenge and
 signs both and the TLS exporter value with its pinned identity key; the device checks the
 fingerprint and the signature, then signs the same with its access key (or redeems an
-invitation). Then it registers random 16-byte addresses and sends sealed link frames to the
+invitation). Then it registers 16-byte addresses, each the hash of an address key's public half
+and signed by that key for this connection (nobody can take over an address without its key),
+and sends sealed link frames to the
 addresses of its peers; the relay delivers them or answers *unreachable*. Frames are at most
 128 KiB plus the envelope. Patina uses the blocking client in `relay/src/client.rs` (crate
 `patina-relay` without default features).
