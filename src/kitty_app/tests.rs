@@ -263,6 +263,51 @@ fn a_broadcast_gives_each_pane_the_encoding_its_program_asked_for() {
 }
 
 #[test]
+fn word_keys_in_a_broadcast_reach_full_screen_programs_as_keys() {
+    let mut app = app();
+    let a = app.focused().id;
+    app.split_focused(Axis::Vertical);
+    let b = app.focused().id;
+    let _ = app.start_ring(&[a, b], false);
+    // vim in insert mode in `a`; the focus is on the shell in `b`, so the word keys apply.
+    feed(&app, a, "\x1b[?1049h");
+    let (_, _) = (sent(&app, a), sent(&app, b));
+    let keys_and_readline: [(Named, Option<&'static str>, &[u8]); 4] = [
+        (Named::Delete, None, b"\x1bd"),
+        (Named::ArrowLeft, None, b"\x1bb"),
+        (Named::ArrowRight, None, b"\x1bf"),
+        (Named::Backspace, Some("\u{8}"), b"\x1b\x7f"),
+    ];
+    for (named, text, readline) in keys_and_readline {
+        send(
+            &mut app,
+            &Press::new(Key::Named(named), Modifiers::CTRL, text),
+        );
+        assert_eq!(sent(&app, b), readline, "{named:?} for the shell");
+        let mode = app.pane_by_id(a).unwrap().session.mode();
+        let key = keys::encode(&Key::Named(named), Modifiers::CTRL, text, mode).unwrap();
+        assert!(!key.is_empty());
+        assert_ne!(key, readline);
+        // ESC d would leave insert mode and start a delete: vim gets the key itself.
+        assert_eq!(sent(&app, a), key, "{named:?} for the full-screen program");
+    }
+    assert_eq!(
+        sent(&app, a).len() + sent(&app, b).len(),
+        0,
+        "nothing else was written"
+    );
+    // A full-screen program that asked for the protocol gets its encoding.
+    feed(&app, a, "\x1b[>1u");
+    assert_eq!(flags(&app, a), 1);
+    send(
+        &mut app,
+        &Press::new(Key::Named(Named::Delete), Modifiers::CTRL, None),
+    );
+    assert_eq!(sent(&app, b), b"\x1bd");
+    assert_eq!(sent(&app, a), b"\x1b[3;5~");
+}
+
+#[test]
 fn the_live_host_guard_reads_the_classic_bytes_of_every_key() {
     let mut app = app();
     let id = app.focused().id;
