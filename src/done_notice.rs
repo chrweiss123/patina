@@ -171,6 +171,11 @@ impl Watch {
         })
     }
 
+    /// When Enter started the command (the job overview).
+    pub(crate) fn started(&self) -> Instant {
+        self.started
+    }
+
     /// How long the command ran, once a new prompt came (`fresh`: the label is not stale;
     /// `count`: the prompts so far); `None` while it runs.
     pub(crate) fn ended(&self, fresh: bool, count: u64, now: Instant) -> Option<Duration> {

@@ -34,6 +34,7 @@ mod de_hostdialog;
 mod de_hostlists;
 mod de_hosts;
 mod de_images;
+mod de_jobs;
 mod de_keymap;
 mod de_keysui;
 mod de_layouts;
@@ -73,7 +74,7 @@ mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 62] = [
+const TABLES: [&[(&str, &str)]; 63] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -136,6 +137,7 @@ const TABLES: [&[(&str, &str)]; 62] = [
     de_tmux::ENTRIES,
     de_table::ENTRIES,
     de_watch::ENTRIES,
+    de_jobs::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -598,6 +600,7 @@ pub(crate) mod tests {
             include_str!("runbook_card.rs"),
             include_str!("runbooks_app.rs"),
             include_str!("sidebar.rs"),
+            include_str!("jobs.rs"),
         ] {
             assert_translated(source);
         }

@@ -59,13 +59,15 @@ pub(crate) enum Modal {
     Palette,
     /// The search in all panes.
     AllSearch,
+    /// The job overview.
+    Jobs,
     /// The paste confirmation.
     PasteConfirm,
 }
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 23] = [
+    pub(crate) const KEY_ORDER: [Modal; 24] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -88,12 +90,13 @@ impl Modal {
         Modal::BroadcastPick,
         Modal::Palette,
         Modal::AllSearch,
+        Modal::Jobs,
         Modal::PasteConfirm,
     ];
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 23] = [
+    pub(crate) const FIELD_ORDER: [Modal; 24] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -116,6 +119,7 @@ impl Modal {
         Modal::ClickMode,
         Modal::Palette,
         Modal::AllSearch,
+        Modal::Jobs,
         Modal::PasteConfirm,
     ];
 
@@ -128,6 +132,7 @@ impl Modal {
                 | Modal::BroadcastPick
                 | Modal::Palette
                 | Modal::AllSearch
+                | Modal::Jobs
         )
     }
 
@@ -164,6 +169,7 @@ impl Modal {
             Modal::BroadcastPick => anim::Key::BroadcastPick,
             Modal::Palette => anim::Key::Palette,
             Modal::AllSearch => anim::Key::AllSearch,
+            Modal::Jobs => anim::Key::Jobs,
             Modal::PasteConfirm => anim::Key::PasteConfirm,
         })
     }
@@ -196,6 +202,7 @@ impl App {
             Modal::BroadcastPick => w.broadcast_pick.is_some(),
             Modal::Palette => w.palette.is_some(),
             Modal::AllSearch => w.all_search.is_some(),
+            Modal::Jobs => w.jobs.is_some(),
             Modal::PasteConfirm => w.pending_paste.is_some(),
         }
     }
@@ -315,6 +322,8 @@ impl App {
             Modal::BroadcastPick => self.broadcast_pick_key(key, modifiers, text, captured),
             Modal::Palette => self.palette_key(key, modifiers, text, captured),
             Modal::AllSearch => self.all_search_key(key, modifiers, text, captured),
+            // Enter goes to the selected job's pane, Escape closes; no key reaches a shell.
+            Modal::Jobs => self.jobs_key(key, modifiers, text),
             // Enter pastes, Escape cancels, nothing else counts.
             Modal::PasteConfirm => self.paste_confirmation_key(key, modifiers),
         }
@@ -351,7 +360,8 @@ mod tests {
                 Modal::Picker,
                 Modal::BroadcastPick,
                 Modal::Palette,
-                Modal::AllSearch
+                Modal::AllSearch,
+                Modal::Jobs
             ]
         );
         let paste_passes: Vec<_> = Modal::KEY_ORDER

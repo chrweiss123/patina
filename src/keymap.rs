@@ -137,11 +137,13 @@ pub enum Action {
     OpenCase,
     /// Show or hide the runbooks in the sidebar (see `runbooks_app.rs`).
     ToggleRunbooks,
+    /// The long commands running in all panes of all windows (see `jobs.rs`).
+    JobOverview,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 56] = [
+    pub const ALL: [Action; 57] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -198,6 +200,7 @@ impl Action {
         Action::PauseAutomatic,
         Action::OpenCase,
         Action::ToggleRunbooks,
+        Action::JobOverview,
     ];
 
     /// Stable id used as key in the config map.
@@ -259,6 +262,7 @@ impl Action {
             Action::PauseAutomatic => "pause_automatic",
             Action::OpenCase => "open_case",
             Action::ToggleRunbooks => "toggle_runbooks",
+            Action::JobOverview => "job_overview",
         }
     }
 
@@ -325,6 +329,7 @@ impl Action {
             Action::PauseAutomatic => "Pause or resume automatic rules",
             Action::OpenCase => "Case file…",
             Action::ToggleRunbooks => "Show or hide runbooks",
+            Action::JobOverview => "Job overview",
         }
     }
 
@@ -420,6 +425,8 @@ impl Action {
             // "R as in runbook". GNOME's screencast also uses it; there the key never reaches
             // Patina and the palette entry (or a shortcut of the user's own) remains.
             Action::ToggleRunbooks => Chord::new(true, true, true, ChordKey::Char('r')),
+            // "J as in jobs", like Ctrl+Shift+Alt+T and +L (Ctrl+Shift+J is the input editor).
+            Action::JobOverview => Chord::new(true, true, true, ChordKey::Char('j')),
         }
     }
 
@@ -880,7 +887,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 15] = [
+const ADDED_DEFAULTS: [Action; 16] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -907,6 +914,8 @@ const ADDED_DEFAULTS: [Action; 15] = [
     Action::OpenCase,
     // 2.0.0: Ctrl+Shift+Alt+R shows or hides the runbooks.
     Action::ToggleRunbooks,
+    // 2.0.0: Ctrl+Shift+Alt+J opens the job overview.
+    Action::JobOverview,
 ];
 
 /// The current assignment of chords to actions.
@@ -1494,13 +1503,14 @@ mod tests {
                 "{letter}"
             );
             // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0), Ctrl+Shift+Alt+L starts
-            // or stops the evidence log (0.13.0), Ctrl+Shift+Alt+C opens the case file and
-            // Ctrl+Shift+Alt+R shows the runbooks (2.0.0).
+            // or stops the evidence log (0.13.0); 2.0.0: Ctrl+Shift+Alt+C opens the case file,
+            // Ctrl+Shift+Alt+R shows the runbooks, Ctrl+Shift+Alt+J opens the job overview.
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
                 "c" => Some(Action::OpenCase),
                 "r" => Some(Action::ToggleRunbooks),
+                "j" => Some(Action::JobOverview),
                 _ => None,
             };
             assert_eq!(
