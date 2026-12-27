@@ -432,6 +432,19 @@ impl Registry {
         self.lock().controls.push(control);
     }
 
+    /// Takes a control of [`Registry::add_control`] out again (its connection layer stopped).
+    pub fn remove_control(&self, control: &Arc<dyn ConnectionControl>) {
+        self.lock()
+            .controls
+            .retain(|c| !std::ptr::addr_eq(Arc::as_ptr(c), Arc::as_ptr(control)));
+    }
+
+    /// How many controls are registered (tests: none is left behind).
+    #[cfg(test)]
+    pub fn controls(&self) -> usize {
+        self.lock().controls.len()
+    }
+
     /// Reads this device's identity and the pair secrets from the keyring (a background
     /// thread: D-Bus). `ask`: the keyring may ask to be unlocked (after a click).
     pub fn unlock(&self, ask: bool) -> Result<(), String> {

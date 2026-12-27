@@ -199,6 +199,14 @@ pub struct Endpoint {
     /// outgoing connections work.
     answering: bool,
     outgoing: Waiting,
+    /// What this endpoint registered in the registry; taken out again when it drops.
+    control: Arc<dyn ConnectionControl>,
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        self.registry.remove_control(&self.control);
+    }
 }
 
 impl Endpoint {
@@ -207,7 +215,8 @@ impl Endpoint {
     pub fn new(registry: Registry, attended: bool) -> Option<Self> {
         let identity = registry.identity()?;
         let (tx, commands) = mpsc::channel();
-        registry.add_control(Arc::new(Controls { tx: Mutex::new(tx) }));
+        let control: Arc<dyn ConnectionControl> = Arc::new(Controls { tx: Mutex::new(tx) });
+        registry.add_control(Arc::clone(&control));
         Some(Self {
             identity,
             registry,
@@ -217,6 +226,7 @@ impl Endpoint {
             attended,
             answering: true,
             outgoing: Waiting::default(),
+            control,
         })
     }
 
@@ -1006,6 +1016,18 @@ pub(crate) mod tests {
             assert!(ep.handle(inbound(&via(), frame), now).is_empty());
         }
         assert!(handshake(&mut ep, laptop(), &via()).is_some());
+    }
+
+    #[test]
+    fn a_stopped_endpoint_takes_its_controls_out_of_the_registry() {
+        let registry = target(TrustLevel::Own);
+        let before = registry.controls();
+        for _ in 0..3 {
+            let ep = Endpoint::new(registry.clone(), true).unwrap();
+            assert_eq!(registry.controls(), before + 1);
+            drop(ep);
+        }
+        assert_eq!(registry.controls(), before);
     }
 
     #[test]
