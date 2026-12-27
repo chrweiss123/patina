@@ -69,7 +69,30 @@ loopback_only = false                         # true: listen on 127.0.0.1 or ::1
 - A value that is not understood makes that setting strictest (repositories
   off, no tunnel kind allowed, loopback only).
 
-More in [Plugins](plugins.md#plugin-repositories) and
+### Trusted plugin sources
+
+Users can mark plugin repositories and signing keys as trusted (Settings →
+Plugins); plugins from them install and update without the rights review.
+This is open by default; the policy can switch it off or limit it:
+
+```toml
+[plugins]
+trusted_sources = true   # false: nothing can be trusted, every install shows the review
+# Only these repositories (address) and signing keys (key line) may be trusted.
+# Without the line: any; an empty list: none.
+# trusted_repos = ["https://plugins.example.com/patina/"]
+# trusted_keys = ["RWQ..."]
+```
+
+- The check applies at every install: a source the user marked before the
+  policy forbade it is no longer trusted (the mark stays but has no effect).
+- `[plugins] enabled = false` switches trusted sources off as well;
+  `deny_rights` and `allowed_servers` still apply to plugins from trusted
+  sources (they never get a denied right or a server that is not allowed).
+- A value that is not understood makes that setting strictest (nothing
+  trusted, no repository, no key).
+
+More in [Plugins](plugins.md#trusted-sources) and
 [SSH tunnels](tunnels.md#system-policy).
 
 ## Input editor

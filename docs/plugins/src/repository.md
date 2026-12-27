@@ -86,6 +86,18 @@ The plugins then appear under **Available plugins** (with a search and a reposit
 **Install**, **Update**, **Installed** or a reason why not ("Needs Patina 0.13.0", "Not allowed
 by the system policy").
 
+### A repository users trust
+
+For a company repository, users can press **Trust…** on its row (one confirmation). From then on
+its plugins install and update without the rights review: they get every right, server and
+channel their manifest asks for (except what the system policy denies and what the user switched
+off for the installed version), and each install is logged ("from trusted source …"). Nothing else
+changes: the list must be signed with the pinned key and every file must match its entry. So
+keep the list honest: a new right in an update reaches trusted users without a question. The
+system policy can forbid trust or limit it to listed repositories (`[plugins] trusted_sources`,
+`trusted_repos`). Users can also trust a signing key (on a plugin's page): every plugin signed
+with it is then trusted, from any source.
+
 ## Publishing an update
 
 1. Put the new file into `files/` and remove the old one (a list names each plugin once).
@@ -94,7 +106,8 @@ by the system policy").
    daily check on, Patina says "Plugin updates are available: … Settings → Plugins." The update
    review has a **Changes** block: "New rights", "New servers", "New channels to read", "New
    token fields", "No longer asked for", and a note when the settings fields changed. New rights
-   and servers start off; the user switches them on.
+   and servers start off; the user switches them on. From a repository the user trusts, the
+   update installs at once, new rights and servers on (see above).
 
 ## index.json
 

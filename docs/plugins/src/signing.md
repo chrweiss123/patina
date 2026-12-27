@@ -72,6 +72,9 @@ with exactly these members, at most 8 MiB.
   the saved token is removed. From a repository it is refused.
 - The key stays remembered after the plugin is removed, so a later unsigned file of the same
   name gets the warning too.
+- **A trusted key:** the user can trust your key on a plugin's page ("Trust this key…"). Plugins
+  signed with it then install and update without the rights review, from a file or a
+  repository. A changed key or an unsigned file still gets the warning above.
 
 ## Keep your key
 

@@ -417,7 +417,10 @@ mod tests {
         assert_eq!(via(&list, &open, &views, &Origin::File, &new_key), by_key);
         let unsigned = Trust::Unsigned { was_signed: false };
         assert_eq!(via(&list, &open, &views, &Origin::File, &unsigned), None);
-        assert_eq!(by_key.unwrap().log_id(), format!("key.{KEY_B}"));
+        assert_eq!(
+            Via::Key { key: KEY_B.into() }.log_id(),
+            format!("key.{KEY_B}")
+        );
         // The policy forbids trust, or limits it to other sources.
         let off = Policy {
             trust: TrustPolicy {

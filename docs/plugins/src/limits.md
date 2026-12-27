@@ -8,8 +8,8 @@ stay within them.
 
 | What | Limit |
 |---|---|
-| plugin file (`.patina-plugin`) | 8 MiB |
-| module (`plugin.wasm`) | 4 MiB |
+| plugin file (`.patina-plugin`) | 32 MiB |
+| module (`plugin.wasm`) | 16 MiB |
 | manifest | 64 KiB |
 | memory per call | 32 MiB |
 | fuel per call | 500 million (roughly a second of work) |
@@ -84,6 +84,6 @@ stay within them.
 |---|---|
 | `index.json` | 1 MiB, 500 entries |
 | `index.json.minisig`, `minisign.pub` | 4 KiB each |
-| plugin file | 8 MiB |
+| plugin file | 32 MiB |
 | repository name / address | 60 / 200 characters |
 | repositories a user adds | 16 |

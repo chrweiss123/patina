@@ -196,7 +196,8 @@ another repository: take this version, then updates come from here); or a
 state such as Installed, Older than installed, Needs Patina X, or Not allowed
 by the system policy.
 
-Every install goes through the same review as a plugin file. For an update the
+Every install goes through the same review as a plugin file (except from a
+[trusted source](#trusted-sources)). For an update the
 review shows **Changes**: new rights, servers, channels to read and token
 fields, and what it no longer asks for. Rights of the installed version stay
 on (when the update is signed with the same key); new sensitive rights and
@@ -227,6 +228,40 @@ repositories and the two switches are saved in
 `~/.local/share/patina/repos/`. To run a repository of your own, see
 [the repository page](https://chrweiss123.github.io/patina/docs/plugins/repository.html)
 of the plugin documentation.
+
+## Trusted sources
+
+For plugins you rely on (for example your company's repository or the key
+your company signs its plugins with), you can skip the review: plugins from a
+**trusted source** install and update at once, without asking for their
+rights.
+
+* **Trust a repository**: **Trust…** on its row under Repositories. Patina
+  explains what it means; **Trust** confirms. The row then shows **Trusted**.
+* **Trust a signing key**: on the page of a signed plugin (About, under its
+  key) **Trust this key…**, then **Trust**. Every plugin signed with this key
+  is trusted, from any source (file, repository). The trusted keys are listed
+  under Repositories.
+* **Stop trusting** (one click) on the repository's row or the key ends it;
+  the next install or update shows the review again. Removing a repository
+  ends its trust too.
+
+What a plugin from a trusted source gets: every right, server and channel its
+manifest asks for, as far as the [system policy](policy.md#trusted-plugin-sources)
+allows them, except the ones you switched off for the installed version (they
+stay off). The rights stay visible on its tile (with the pill **Trusted
+source**) and on its page, where you can switch them off as always. Each such
+install is in the Activity log, one line per right, "from trusted source …",
+and a notice says the plugin is being installed.
+
+What does not change: the repository's list is still verified with its pinned
+key and every file against the list (size, SHA-256, signing key); a signature
+still has to verify. The review is always shown when a plugin's signing key
+changed or a signed plugin comes unsigned, and for plugins of an export file.
+Plugins from repositories are always signed, so "trusted repository" never
+means "unsigned plugin". The marks are saved in
+`~/.config/patina/plugin-repos.toml` (`[[trusted_repo]]` with address and
+key, `[[trusted_key]]`); they are not part of an export.
 
 ## The GitHub plugin
 
