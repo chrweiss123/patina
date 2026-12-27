@@ -86,7 +86,7 @@ pub fn table_parser(data: &[u8]) {
     }
 
     // The CSV copy of a table of two columns or more reads back to the same rows.
-    let csv = table::to_csv(&model, &shown);
+    let csv = table::to_csv(&model, &shown, false);
     if model.columns.len() >= 2 && !shown.is_empty() && csv.len() <= table::MAX_BYTES {
         let again = table::parse(&csv).expect("the CSV copy reads back");
         let rows: Vec<&Vec<String>> = shown.iter().map(|&index| &model.rows[index]).collect();
@@ -95,6 +95,19 @@ pub fn table_parser(data: &[u8]) {
             rows,
             "the CSV copy changed rows"
         );
+    }
+
+    // The formula guard only ever adds a leading `'`, and leaves no formula start behind.
+    for cell in model.columns.iter().chain(model.rows.iter().flatten()) {
+        let guarded = table::formula_guard(cell);
+        if guarded != cell.as_str() {
+            assert_eq!(guarded.strip_prefix('\''), Some(cell.as_str()));
+        } else if cell.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+            assert!(
+                cell.parse::<f64>().is_ok(),
+                "an unguarded formula: {cell:?}"
+            );
+        }
     }
 
     let markdown = table::to_markdown(&model, &shown);

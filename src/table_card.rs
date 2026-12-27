@@ -106,8 +106,10 @@ impl State {
         self.refresh();
     }
 
-    /// The shown rows as CSV or Markdown, and the note saying so.
-    pub fn copy(&mut self, markdown: bool) -> String {
+    /// The shown rows as CSV or Markdown, and the note saying so. `guard`: the CSV copy is
+    /// protected against spreadsheet formulas (`table::formula_guard`); Markdown is not opened
+    /// in spreadsheets and stays as it is.
+    pub fn copy(&mut self, markdown: bool, guard: bool) -> String {
         let (copied, note) = if markdown {
             (
                 table::to_markdown(&self.model, &self.shown),
@@ -119,7 +121,7 @@ impl State {
             )
         } else {
             (
-                table::to_csv(&self.model, &self.shown),
+                table::to_csv(&self.model, &self.shown, guard),
                 count_text(
                     self.shown.len(),
                     "Copied 1 row as CSV.",
@@ -417,12 +419,12 @@ mod tests {
         set_language(Lang::En);
         let mut state = state("name,size\nb,10\na,9\nc,100\n");
         state.set_filter("a".into());
-        assert_eq!(state.copy(false), "name,size\na,9\n");
+        assert_eq!(state.copy(false, true), "name,size\na,9\n");
         assert_eq!(state.note.as_deref(), Some("Copied 1 row as CSV."));
         state.set_filter(String::new());
         assert_eq!(state.note, None);
         assert!(state
-            .copy(true)
+            .copy(true, true)
             .starts_with("| name | size |\n| --- | --- |\n| b | 10 |"));
         assert_eq!(state.note.as_deref(), Some("Copied 3 rows as Markdown."));
     }
@@ -478,7 +480,7 @@ mod tests {
         let _ = crate::view::measure_cell(14.0);
         let mut table = state("name,size\nb,10\na,9\n");
         table.sort_by(0);
-        let _ = table.copy(false);
+        let _ = table.copy(false, true);
         let tree = state("{\"b\":1,\"a\":{\"c\":[1,2]}}");
         let mut empty = state("a,b\n1,2\n");
         empty.set_filter("nothing".into());

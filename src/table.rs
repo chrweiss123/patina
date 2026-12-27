@@ -628,11 +628,20 @@ pub fn compare_cells(a: &str, b: &str) -> Ordering {
 }
 
 /// The header and `shown` rows as CSV: a field with a comma, quote, line break or blanks at
-/// either end goes in double quotes, a quote in it is doubled. Lines end in `\n`.
-pub fn to_csv(model: &Model, shown: &[usize]) -> String {
+/// either end goes in double quotes, a quote in it is doubled. Lines end in `\n`. With
+/// `guard` each cell first goes through [`formula_guard`].
+pub fn to_csv(model: &Model, shown: &[usize], guard: bool) -> String {
     let mut out = String::new();
     let mut line = |cells: &mut dyn Iterator<Item = &String>| {
-        let fields: Vec<String> = cells.map(|cell| csv_field(cell)).collect();
+        let fields: Vec<String> = cells
+            .map(|cell| {
+                if guard {
+                    csv_field(&formula_guard(cell))
+                } else {
+                    csv_field(cell)
+                }
+            })
+            .collect();
         out.push_str(&fields.join(","));
         out.push('\n');
     };
@@ -643,6 +652,23 @@ pub fn to_csv(model: &Model, shown: &[usize]) -> String {
         }
     }
     out
+}
+
+/// `cell` safe to open in a spreadsheet (CSV injection): one that starts with `=`, `+`, `-`,
+/// `@`, a tab or a carriage return gets a leading `'`, so the spreadsheet shows it as text
+/// and never runs it as a formula. A plain number (`-5`, `+1.5e3`) stays as it is: no
+/// spreadsheet reads it as more than a number.
+pub fn formula_guard(cell: &str) -> std::borrow::Cow<'_, str> {
+    let risky = cell.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let plain_number = cell
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))
+        && cell.parse::<f64>().is_ok_and(f64::is_finite);
+    if risky && !plain_number {
+        format!("'{cell}").into()
+    } else {
+        cell.into()
+    }
 }
 
 fn csv_field(cell: &str) -> String {
@@ -941,7 +967,7 @@ mod tests {
     #[test]
     fn csv_copy_quotes_what_needs_it_and_reads_back() {
         let model = table("a,b\n\"x, y\",\"say \"\"hi\"\"\"\n\" pad\",\"two\nlines\"\nplain,1\n");
-        let csv = to_csv(&model, &[2, 0, 1]);
+        let csv = to_csv(&model, &[2, 0, 1], false);
         assert_eq!(
             csv,
             "a,b\nplain,1\n\"x, y\",\"say \"\"hi\"\"\"\n\" pad\",\"two\nlines\"\n"
@@ -955,7 +981,40 @@ mod tests {
                 model.rows[1].clone()
             ]
         );
-        assert_eq!(to_csv(&model, &[]), "a,b\n");
+        assert_eq!(to_csv(&model, &[], false), "a,b\n");
+        assert_eq!(to_csv(&model, &[], true), "a,b\n");
+    }
+
+    #[test]
+    fn the_formula_guard_defuses_spreadsheet_formulas() {
+        for (cell, guarded) in [
+            ("=1+1", "'=1+1"),
+            ("+cmd|' /C calc'!A0", "'+cmd|' /C calc'!A0"),
+            ("-2+3", "'-2+3"),
+            ("@SUM(A1)", "'@SUM(A1)"),
+            ("\t=x", "'\t=x"),
+            ("\r=x", "'\r=x"),
+            ("-", "'-"),
+            ("-inf", "'-inf"),
+            ("-NaN", "'-NaN"),
+            ("-5", "-5"),
+            ("+1.5e3", "+1.5e3"),
+            ("a=b", "a=b"),
+            (" =x", " =x"),
+            ("", ""),
+        ] {
+            assert_eq!(formula_guard(cell), guarded, "{cell:?}");
+        }
+        // In the copy the guard comes before the quoting; the header is guarded too.
+        let model = table("=h,b\n\"=HYPERLINK(\"\"x\"\"),1\",-3\n@a,ok\n");
+        assert_eq!(
+            to_csv(&model, &[0, 1], true),
+            "'=h,b\n\"'=HYPERLINK(\"\"x\"\"),1\",-3\n'@a,ok\n"
+        );
+        assert_eq!(
+            to_csv(&model, &[0, 1], false),
+            "=h,b\n\"=HYPERLINK(\"\"x\"\"),1\",-3\n@a,ok\n"
+        );
     }
 
     #[test]

@@ -65,11 +65,11 @@ impl App {
             Msg::Filter(filter) => state.set_filter(filter),
             Msg::Sort(column) => state.sort_by(column),
             Msg::CopyCsv => {
-                let text = state.copy(false);
+                let text = state.copy(false, self.settings.terminal.csv_formula_guard);
                 return self.copy_to_clipboard(text);
             }
             Msg::CopyMarkdown => {
-                let text = state.copy(true);
+                let text = state.copy(true, false);
                 return self.copy_to_clipboard(text);
             }
             Msg::Close => return self.close_table(),

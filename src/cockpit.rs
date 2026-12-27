@@ -11,9 +11,11 @@
 //!
 //! The check opens a TCP connection to the host's ssh port and closes it at once (Patina has
 //! no ICMP ping: that needs privileges). The address and port are the ones ssh itself would
-//! use: `ssh -G` prints them from the ssh configuration without connecting. Nothing is sent,
-//! no login is tried. It only ever runs when the user asks for it (or with the setting
-//! `hosts.auto_check`, off by default).
+//! use, read from the ssh configuration by Patina (`hosts::ssh_resolve`). `ssh -G` would print
+//! them too, but it evaluates `Match exec` and runs its commands: it runs only on an explicit
+//! click for one host whose configuration Patina cannot read for sure, never when the panel
+//! opens and never in the automatic check. Nothing is sent, no login is tried. The check only
+//! ever runs when the user asks for it (or with the setting `hosts.auto_check`, off by default).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -203,16 +205,12 @@ pub enum Check {
     Unreachable { target: String, reason: String },
     /// Not checked; why.
     NotPossible(String),
+    /// Not checked: only `ssh -G` can tell where ssh connects (why, printable). Offered on an
+    /// explicit click.
+    NeedsSshG(String),
 }
 
-/// Where a check connects to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    pub host: String,
-    pub port: u16,
-    /// ssh goes through a jump host or a proxy command: a direct connection says nothing.
-    pub proxied: bool,
-}
+pub use crate::hosts::ssh_resolve::Target;
 
 /// The address, port and proxy of the output of `ssh -G` (`None`: no host name in it).
 pub fn parse_ssh_g(output: &str) -> Option<Target> {
@@ -238,15 +236,20 @@ pub fn parse_ssh_g(output: &str) -> Option<Target> {
     })
 }
 
-/// Where `host` is reached: from `ssh -G` when ssh is installed (it reads the ssh configuration
-/// without connecting), else the name itself on port 22. Teleport hosts are not checked: they
-/// are reached through the Teleport proxy only.
-pub fn target(host: &Host, ssh: Option<&Path>) -> Result<Target, String> {
+/// Why `host` cannot be checked at all: Teleport hosts are reached through the Teleport proxy
+/// only, and an invalid name is never passed on.
+fn not_checkable(host: &Host) -> Option<String> {
     if host.connect == Connect::Tsh {
-        return Err(tr("Teleport hosts are reached through the proxy only.").to_owned());
+        return Some(tr("Teleport hosts are reached through the proxy only.").to_owned());
     }
-    if !hosts::validate_host(&host.name) {
-        return Err(tr("Not a valid host name.").to_owned());
+    (!hosts::validate_host(&host.name)).then(|| tr("Not a valid host name.").to_owned())
+}
+
+/// Where `host` is reached by `ssh -G` (run only on an explicit click: it evaluates
+/// `Match exec`), or the name itself on port 22 without ssh.
+pub fn target(host: &Host, ssh: Option<&Path>) -> Result<Target, String> {
+    if let Some(reason) = not_checkable(host) {
+        return Err(reason);
     }
     let plain = Target {
         host: host.name.clone(),
@@ -331,9 +334,52 @@ pub fn probe(target: &Target, timeout: Duration) -> Check {
     }
 }
 
-/// The whole check of `host`. Blocks: background thread only.
+/// The files ssh reads (the user's, then the system's) and the home `~` stands for: the one
+/// of the user database, as ssh takes it. `None` in tests: they never read the real files.
+fn ssh_files() -> Option<(Vec<hosts::ssh_config::Root>, Vec<PathBuf>)> {
+    if cfg!(test) {
+        return None;
+    }
+    let homes: Vec<PathBuf> = crate::sshmux::homes().into_iter().take(1).collect();
+    Some((crate::sshmux::config_roots(&homes), homes))
+}
+
+/// Where `host` is reached, from the ssh configuration as Patina reads it (`roots` and `homes`,
+/// see [`ssh_files`]; `None`: no files, the name on port 22). Never runs ssh.
+/// `Err` holds the check's result when there is nothing to connect to.
+pub fn config_target(
+    host: &Host,
+    files: Option<&(Vec<hosts::ssh_config::Root>, Vec<PathBuf>)>,
+) -> Result<Target, Check> {
+    if let Some(reason) = not_checkable(host) {
+        return Err(Check::NotPossible(reason));
+    }
+    let Some((roots, homes)) = files else {
+        return Ok(Target {
+            host: host.name.clone(),
+            port: 22,
+            proxied: false,
+        });
+    };
+    hosts::ssh_resolve::resolve(&host.name, roots, homes).map_err(Check::NeedsSshG)
+}
+
+/// The check of `host` with the address from the ssh configuration (never `ssh -G`; unsure:
+/// [`Check::NeedsSshG`]). Blocks: background thread only.
 pub fn check(host: &Host) -> Check {
-    match target(host, find_ssh().as_deref()) {
+    match config_target(host, ssh_files().as_ref()) {
+        Ok(target) => probe(&target, CHECK_TIMEOUT),
+        Err(check) => check,
+    }
+}
+
+/// The check of `host` with the address from `ssh -G` (the user asked for it for this host).
+/// Blocks: background thread only.
+pub fn check_with_ssh_g(host: &Host) -> Check {
+    let Some(ssh) = find_ssh() else {
+        return Check::NotPossible(tr("ssh is not installed.").to_owned());
+    };
+    match target(host, Some(&ssh)) {
         Ok(target) => probe(&target, CHECK_TIMEOUT),
         Err(reason) => Check::NotPossible(reason),
     }
@@ -453,6 +499,61 @@ mod tests {
         assert!(target(&tsh, None).is_err());
         assert!(target(&host("-oProxyCommand=x", None), None).is_err());
         assert!(matches!(check(&tsh), Check::NotPossible(_)));
+    }
+
+    #[test]
+    fn the_config_target_never_runs_ssh_and_says_when_it_is_unsure() {
+        let dir = TempDir::sub("cockpit-config-target");
+        let ssh = dir.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        // A fake ssh that leaves a mark when it runs.
+        let mark = dir.join("ran");
+        let fake = dir.join("ssh");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\ntouch '{}'\necho hostname 127.0.0.9\necho port 2299\n",
+                mark.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            ssh.join("config"),
+            "Host web1\n  HostName 10.0.0.5\n  Port 2222\nMatch exec \"touch x\"\n  HostName y\n",
+        )
+        .unwrap();
+        let files = (
+            vec![crate::hosts::ssh_config::Root {
+                file: ssh.join("config"),
+                bases: vec![ssh.clone()],
+            }],
+            vec![dir.to_path_buf()],
+        );
+        assert_eq!(
+            config_target(&host("web1", None), Some(&files)),
+            Ok(Target {
+                host: "10.0.0.5".into(),
+                port: 2222,
+                proxied: false
+            })
+        );
+        assert!(matches!(
+            config_target(&host("db1", None), Some(&files)),
+            Err(Check::NeedsSshG(_))
+        ));
+        assert!(!mark.exists(), "ssh never ran");
+        // The explicit way runs ssh -G (here the fake) and takes its answer.
+        assert_eq!(
+            target(&host("db1", Some("ann")), Some(&fake)).unwrap(),
+            Target {
+                host: "127.0.0.9".into(),
+                port: 2299,
+                proxied: false
+            }
+        );
+        assert!(mark.exists());
     }
 
     #[test]

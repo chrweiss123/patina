@@ -26,6 +26,7 @@ pub mod launch;
 pub mod lists;
 pub mod paste;
 pub mod ssh_config;
+pub mod ssh_resolve;
 pub mod teleport;
 
 // Shortcuts for the UI.

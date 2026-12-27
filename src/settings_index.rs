@@ -282,6 +282,9 @@ pub const ENTRIES: &[Entry] = &[
     row(Terminal, Some("Shell"), "Git info in the pane header")
         .advanced()
         .keywords(&["git", "branch", "zweig", "commit"]),
+    row(Terminal, Some("Shell"), "Guard CSV copies against formulas")
+        .advanced()
+        .keywords(&["csv", "table", "tabelle", "excel", "injection", "formel"]),
     row(
         Terminal,
         Some("Notifications"),

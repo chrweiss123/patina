@@ -29,7 +29,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Alt+PageUp / PageDown   | Jump to the previous / next bookmark           | `prev_bookmark`, `next_bookmark` |
 | Ctrl+Shift+Alt+L        | Start or stop the [evidence log](evidence-log.md) of the pane | `toggle_evidence_log` |
 | Ctrl+Shift+Alt+C        | Open the [case file](case-file.md) card        | `open_case` |
-| Ctrl+Shift+Alt+R        | Show or hide the [runbooks](runbooks.md) in the sidebar (GNOME keeps this key for its screen recording) | `toggle_runbooks` |
+| Ctrl+Shift+Alt+B        | Show or hide the [runbooks](runbooks.md) in the sidebar | `toggle_runbooks` |
 | Ctrl+Shift+Alt+J        | [Job overview](job-overview.md): the long commands of all panes | `job_overview` |
 | Ctrl+Shift+Alt+P        | Switch [presentation mode](presentation-mode.md) on or off | `toggle_presentation` |
 | Ctrl+Shift+Alt+H        | Show or hide the [host cockpit](host-cockpit.md) in the sidebar | `toggle_host_cockpit` |

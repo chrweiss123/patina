@@ -43,7 +43,7 @@ systemctl is-active {{service}}
 
 ## Using it
 
-1. Press **Ctrl+Shift+Alt+R** or choose **Show or hide runbooks** in the command palette.
+1. Press **Ctrl+Shift+Alt+B** or choose **Show or hide runbooks** in the command palette.
    The sidebar opens with the list and takes the keyboard.
 2. **Up/Down** choose, **Enter** opens a runbook. **Backspace** goes back to the list,
    **F5** reads the folder and the runbook again.
@@ -104,8 +104,6 @@ itself is logged like any typed command.
   break, or whose code block is not closed is left out. The sidebar says how many were left
   out and why. Patina never shortens or cleans a step: a shortened command is another
   command.
-- GNOME uses Ctrl+Shift+Alt+R for its screen recording; there use the palette or set
-  another key in Settings → Shortcuts.
 
 ## Security
 

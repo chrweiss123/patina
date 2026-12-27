@@ -612,6 +612,9 @@ pub struct Terminal {
     /// Branch, changes and last commit of a local pane's folder in its header row (read-only git
     /// commands, see `git_info.rs`).
     pub git_info: bool,
+    /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
+    /// formula (`table::formula_guard`).
+    pub csv_formula_guard: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -842,6 +845,7 @@ impl Default for Terminal {
             images_ssh: false,
             kitty_keyboard: true,
             git_info: true,
+            csv_formula_guard: true,
         }
     }
 }
@@ -1822,6 +1826,11 @@ impl Reader<'_> {
             }
             ("terminal", "git_info") => {
                 self.out.terminal.git_info = self.boolean(&name, &value, base.terminal.git_info);
+                true
+            }
+            ("terminal", "csv_formula_guard") => {
+                self.out.terminal.csv_formula_guard =
+                    self.boolean(&name, &value, base.terminal.csv_formula_guard);
                 true
             }
             ("terminal", "highlight_user_host") => {
@@ -2849,7 +2858,11 @@ pub fn serialize(settings: &Settings) -> String {
         "ioc_files = {}\n",
         array(&settings.terminal.ioc_files)
     ));
-    out.push_str(&format!("git_info = {}\n\n", settings.terminal.git_info));
+    out.push_str(&format!("git_info = {}\n", settings.terminal.git_info));
+    out.push_str(&format!(
+        "csv_formula_guard = {}\n\n",
+        settings.terminal.csv_formula_guard
+    ));
 
     out.push_str("[shell]\n");
     out.push_str(&format!("integration = {}\n\n", settings.shell.integration));
@@ -3929,6 +3942,7 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.git_info = false;
+        settings.terminal.csv_formula_guard = false;
         settings.terminal.copy_on_select = true;
         settings.terminal.highlight_user_host = false;
         settings.terminal.images = false;

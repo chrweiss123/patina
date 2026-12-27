@@ -343,6 +343,71 @@ impl Case {
     }
 }
 
+/// The fewest hex digits of a noted head hash that are compared (the card shows 16).
+pub const MIN_NOTED_HEX: usize = 16;
+
+/// A head hash noted earlier (from the card, a report or a ticket): at least
+/// [`MIN_NOTED_HEX`] hex digits of it, lower case, and the entry count if one was noted too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Noted {
+    pub hash: String,
+    pub count: Option<usize>,
+}
+
+/// Reads what the user pasted: one run of 16 to 64 hex digits (the hash or its start) and
+/// at most one number (the entry count), in any order, separated by blanks or punctuation.
+/// `None` when there is no such hash, or more than one hash or number.
+pub fn parse_noted(text: &str) -> Option<Noted> {
+    let mut hash = None;
+    let mut count = None;
+    for word in text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if word.len() >= MIN_NOTED_HEX
+            && word.len() <= 64
+            && word.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            if hash.replace(word.to_ascii_lowercase()).is_some() {
+                return None;
+            }
+        } else if word.chars().all(|c| c.is_ascii_digit())
+            && count.replace(word.parse().ok()?).is_some()
+        {
+            return None;
+        }
+    }
+    Some(Noted { hash: hash?, count })
+}
+
+/// How a noted head hash compares to the case file as read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadMatch {
+    /// It is the head of the file, and the chain holds to the end.
+    Same,
+    /// It is the hash of entry `at` (counted from 1): the noted entries are unchanged and the
+    /// file has more since.
+    Grown { at: usize },
+    /// It is no entry of the file. `noted`: the count that was noted with it; when the file has
+    /// that many entries, the first difference is at or before that entry.
+    Differs { noted: Option<usize> },
+}
+
+/// Compares a noted head with `case`. Each hash covers every entry before it, so finding it
+/// in the chain proves the entries up to it are unchanged; the count is only needed to say
+/// where a difference must be when the hash is not found.
+pub fn compare_head(case: &Case, noted: &Noted) -> HeadMatch {
+    let found = case
+        .entries
+        .iter()
+        .position(|entry| entry.hash.starts_with(&noted.hash));
+    match found {
+        Some(at) if at + 1 == case.entries.len() && case.intact() => HeadMatch::Same,
+        Some(at) => HeadMatch::Grown { at: at + 1 },
+        None => HeadMatch::Differs { noted: noted.count },
+    }
+}
+
 /// An entry line as it is in the file (every key required, no other key, no key twice).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -797,5 +862,58 @@ pub(crate) mod tests {
         assert_eq!(clean_text("a\r\nb").0, "a\nb");
         assert_eq!(clean_id("   "), None);
         assert_eq!(clean_title(" Disk\nfull ").as_deref(), Some("Disk full"));
+    }
+
+    #[test]
+    fn a_noted_head_is_read_and_compared() {
+        let text = sample();
+        let case = read(&text);
+        let head = case.head().to_owned();
+        let second = case.entries[1].hash.clone();
+        let noted = |text: &str| parse_noted(text).expect(text);
+        // As copied, upper case, with the count, or only the 16 digits the card shows.
+        assert_eq!(
+            noted(&format!("Head: {} (4 entries)", head.to_uppercase())),
+            Noted {
+                hash: head.clone(),
+                count: Some(4)
+            }
+        );
+        assert_eq!(noted(&head[..16]).count, None);
+        for bad in [
+            "",
+            "4",
+            "deadbeef",
+            &format!("{head} {head}"),
+            &format!("1 2 {head}"),
+        ] {
+            assert_eq!(parse_noted(bad), None, "{bad:?}");
+        }
+        let compare = |text: &str| compare_head(&case, &noted(text));
+        assert_eq!(compare(&head), HeadMatch::Same);
+        assert_eq!(compare(&format!("{} 4", &head[..16])), HeadMatch::Same);
+        // An older head: the file has more entries since.
+        assert_eq!(compare(&format!("{second} 2")), HeadMatch::Grown { at: 2 });
+        // Not in the chain: with the count, where the difference must be.
+        let other = "ab".repeat(32);
+        assert_eq!(
+            compare(&format!("{other} 3")),
+            HeadMatch::Differs { noted: Some(3) }
+        );
+        assert_eq!(compare(&other), HeadMatch::Differs { noted: None });
+        // The same entries with a changed one: the noted head is gone.
+        let changed = text.replace("df -h", "df -H");
+        let changed = read(&changed);
+        assert!(!changed.intact());
+        assert_eq!(
+            compare_head(&changed, &noted(&head)),
+            HeadMatch::Differs { noted: None }
+        );
+        // The noted head is the last good entry of a file that goes on broken.
+        let cut = read(&format!("{text}{{\"v\":"));
+        assert_eq!(
+            compare_head(&cut, &noted(&head)),
+            HeadMatch::Grown { at: 4 }
+        );
     }
 }
