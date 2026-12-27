@@ -45,7 +45,10 @@ and add the relay only if they are the same. Nothing is stored before you confir
   service while no window is open) reads the device key from the keyring.
 - **Direct path (LAN, WireGuard)**: listens only on the addresses you enter (with a port,
   e.g. `192.168.1.10:7450` or the WireGuard address), never on all interfaces (`0.0.0.0` and
-  `::` are refused). Unknown devices get no answer at all, not even an error.
+  `::` are refused). Unknown devices get no answer at all, not even an error. A connection
+  that has not passed the handshake within 20 seconds is closed; such connections take at
+  most half of the 32 connection slots and at most 4 per IPv4 address or IPv6 /64, so
+  strangers cannot keep paired devices out.
 
 ## Paths to paired devices
 

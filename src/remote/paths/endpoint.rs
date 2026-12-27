@@ -967,7 +967,24 @@ pub(crate) mod tests {
         for i in 0u32..200 {
             let junk = Via::Relay {
                 relay: "r".into(),
-                peer: [i as u8, (i >> 8) as u8, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7],
+                peer: [
+                    i as u8,
+                    (i >> 8) as u8,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                ],
             };
             ep.handle(inbound(&junk, vec![0; 3]), now);
         }
@@ -981,7 +998,9 @@ pub(crate) mod tests {
         ));
         // Frames still in flight after the session ended do not brake the device's next
         // handshake.
-        let late: Vec<_> = (0..16).map(|_| session.encrypt(b"d", now).unwrap()).collect();
+        let late: Vec<_> = (0..16)
+            .map(|_| session.encrypt(b"d", now).unwrap())
+            .collect();
         assert!(!ep.close_all(now).is_empty());
         for frame in late {
             assert!(ep.handle(inbound(&via(), frame), now).is_empty());
