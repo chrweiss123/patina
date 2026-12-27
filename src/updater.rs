@@ -50,6 +50,9 @@ const DOWNLOAD_TIMEOUTS: Timeouts = Timeouts {
     total: Duration::from_secs(15 * 60),
 };
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often the checker looks whether [`CHECK_INTERVAL`] has passed: a sleep of a whole day
+/// would not count the time the computer was suspended.
+const CHECK_POLL: Duration = Duration::from_secs(5 * 60);
 /// Delay before the first check so startup is not slowed down.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
@@ -154,7 +157,8 @@ fn enabled_with(debug: bool, no_update: Option<&str>, policy: &crate::policy::Po
     !debug && no_update != Some("1") && policy.update_checks_allowed()
 }
 
-/// Checks for a newer version at startup and every 24 hours after that.
+/// Checks for a newer version at startup and every 24 hours after that (by the wall clock too,
+/// see `clock::period_passed`: a laptop that sleeps at night checks once a calendar day).
 pub fn subscription() -> Subscription<Available> {
     if enabled() {
         Subscription::run(checker)
@@ -171,7 +175,15 @@ fn checker() -> impl Stream<Item = Available> {
             if let Ok(Ok(Some(available))) = blocking(check).await {
                 let _ = out.send(available).await;
             }
-            sleep(CHECK_INTERVAL).await;
+            let (checked, checked_secs) = (std::time::Instant::now(), crate::clock::now_secs());
+            while !crate::clock::period_passed(
+                CHECK_INTERVAL,
+                checked.elapsed(),
+                checked_secs,
+                crate::clock::now_secs(),
+            ) {
+                sleep(CHECK_POLL).await;
+            }
         }
     })
 }

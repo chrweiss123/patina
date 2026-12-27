@@ -100,6 +100,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("No log matches the search.", "Kein Protokoll passt zur Suche."),
     ("Nothing is redacted.", "Nichts wird geschwärzt."),
     ("Older format", "Altes Format"),
+    ("Output without command marks (1 line)", "Ausgabe ohne Befehlsmarken (1 Zeile)"),
     ("Output without command marks ({count} lines)", "Ausgabe ohne Befehlsmarken ({count} Zeilen)"),
     ("Pane: {name}", "Pane: {name}"),
     ("Period (UTC): {period}", "Zeitraum (UTC): {period}"),

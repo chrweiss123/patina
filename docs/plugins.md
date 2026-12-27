@@ -118,6 +118,9 @@ Settings → **Plugins**:
   plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
   installed after ticking "I trust this plugin" (or "I trust the new key").
+  A new plugin starts switched on. A new version of an installed plugin (an
+  update, a replacement or an import) keeps its on/off switch: a plugin you
+  switched off stays off.
 * **Installed plugins** are tiles, two to a row. A tile shows a monogram (the
   first letter of the name; Patina never shows images from a plugin), the
   name, version, author and the on/off switch; where the plugin came from
