@@ -96,14 +96,18 @@ mod tests {
         let mut ticks = every(Duration::from_millis(5), move || {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         });
-        std::thread::sleep(Duration::from_millis(100));
+        // More ticks than the queue holds, nobody taking them.
+        let end = Instant::now() + Duration::from_secs(10);
+        while made.load(std::sync::atomic::Ordering::SeqCst) < 6 {
+            assert!(Instant::now() < end, "the timer does not tick");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let before = made.load(std::sync::atomic::Ordering::SeqCst);
         let mut taken = 0;
         while ticks.ticks.try_recv().is_ok() {
             taken += 1;
         }
         let during = made.load(std::sync::atomic::Ordering::SeqCst) - before;
-        assert!(before > 3, "the timer ticked");
         // The channel holds one tick per sender plus its buffer of one.
         assert!(taken <= 2 + during, "{taken} ticks were queued");
     }
