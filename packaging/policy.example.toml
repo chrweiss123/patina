@@ -134,3 +134,19 @@ user_repos = true
 # name = "Company plugins"
 # url = "https://plugins.example.com/patina/"
 # key = "RWQ...the key of the repository..."
+
+# ---- AI assistant (Patina 2.0) ----
+# [ai]
+# false: the AI assistant sends no request at all.
+# enabled = true
+#
+# Requests go only to providers at these hosts (name, name:port, *.suffix, an IP address).
+# providers = ["ai.example.org", "localhost:11434"]
+#
+# Classification levels held on (true) or off (false), with these names, lowest first.
+# levels = true
+# level_names = ["public", "internal", "confidential", "secret"]
+#
+# Redaction before sending held on (true) or off (false), and what it replaces.
+# redact = true
+# redact_categories = ["ip", "host", "user", "secret", "email", "custom"]

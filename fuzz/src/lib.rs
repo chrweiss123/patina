@@ -125,6 +125,7 @@ mod patina {
     pub mod session;
     pub mod session_state;
     pub mod settings_ai;
+    pub mod settings_ai_levels;
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
