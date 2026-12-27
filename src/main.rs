@@ -13699,16 +13699,14 @@ mod tests {
             SearchMsg::Input("zzz-no-such-text".into()),
         ));
         assert!(!app.search_pending(), "an open search alone needs no timer");
-        // Output right after a scan waits for the pause.
-        let due = app
-            .focused_mut()
-            .search
-            .as_mut()
-            .unwrap()
-            .output(Instant::now() - Duration::from_secs(1));
+        // Output right after a scan waits for the pause. The scan of the input took as long as
+        // the machine let it (its cost lengthens the pause): one that took no time ends now.
+        let search = app.focused_mut().search.as_mut().unwrap();
+        search.hold_scans_until(Instant::now());
+        let due = search.output(Instant::now());
         assert!(!due);
         assert!(app.search_pending());
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(crate::search::MIN_GAP + Duration::from_millis(50));
         let _ = app.update(Message::SearchTick);
         assert!(!app.search_pending());
     }
