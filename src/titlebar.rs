@@ -390,14 +390,23 @@ fn tunnel_pill(pill: &TunnelPill) -> Element<'static, Event> {
             ButtonKind::Ghost,
             dim::radius_pill(),
         ));
-    let help = fill(
-        tr("{active} of {total} SSH tunnels active – click for the list"),
+    tip::tip(button, tunnel_help(pill), tip::Position::Bottom)
+}
+
+/// The tooltip of the tunnels pill.
+fn tunnel_help(pill: &TunnelPill) -> String {
+    let template = if pill.total == 1 {
+        tr("{active} of 1 SSH tunnel active – click for the list")
+    } else {
+        tr("{active} of {total} SSH tunnels active – click for the list")
+    };
+    fill(
+        template,
         &[
             ("active", &pill.active.to_string()),
             ("total", &pill.total.to_string()),
         ],
-    );
-    tip::tip(button, help, tip::Position::Bottom)
+    )
 }
 
 /// The performance meter as the header bar shows it.
@@ -1554,6 +1563,23 @@ mod tests {
         assert_eq!(tunnel_space(Some(&pill), 1200.0, 5000.0), 0.0);
         crate::i18n::set_language(crate::i18n::Lang::En);
         assert_eq!(tunnel_label(&pill), "Tunnels 2");
+        assert_eq!(
+            tunnel_help(&pill),
+            "2 of 3 SSH tunnels active – click for the list"
+        );
+        let one = TunnelPill {
+            active: 0,
+            total: 1,
+            ..pill
+        };
+        assert_eq!(
+            tunnel_help(&one),
+            "0 of 1 SSH tunnel active – click for the list"
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = tunnel_help(&one);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, "0 von 1 SSH-Tunnel aktiv – Klick zeigt die Liste");
         for alert in [false, true] {
             let _ = tunnel_pill(&TunnelPill { alert, ..pill });
         }

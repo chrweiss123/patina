@@ -782,9 +782,10 @@ fn part_label(part: &Part, kind: LogKind, command: Option<&Marked>) -> Marked {
             Marked { text: label, marks }
         }
         Part::Loose { lines, .. } => Marked {
-            text: fill(
-                tr("Output without command marks ({count} lines)"),
-                &[("count", &lines.to_string())],
+            text: count_text(
+                *lines,
+                "Output without command marks (1 line)",
+                "Output without command marks ({count} lines)",
             ),
             marks: Vec::new(),
         },
@@ -1302,7 +1303,19 @@ mod tests {
         let label = |index: usize, kind: LogKind| label(&view, index, kind).text;
         assert_eq!(
             label(0, LogKind::Evidence),
-            "Output without command marks (1 lines)"
+            "Output without command marks (1 line)"
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = label(0, LogKind::Evidence);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, "Ausgabe ohne Befehlsmarken (1 Zeile)");
+        view.parts[0] = Part::Loose {
+            records: 0..1,
+            lines: 3,
+        };
+        assert_eq!(
+            label(0, LogKind::Evidence),
+            "Output without command marks (3 lines)"
         );
     }
 

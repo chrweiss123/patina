@@ -5040,10 +5040,7 @@ impl App {
                 self.snippets_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the snippets file is full: {omitted} snippet(s) were not written");
-                    self.add_notice(i18n::fill(
-                        tr("The snippets file is full: {count} snippets were not saved. Delete some large snippets."),
-                        &[("count", &omitted.to_string())],
-                    ));
+                    self.add_notice(snippets::file_full_text(omitted));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Snippets) {
                     self.add_notice(notice);
@@ -5095,10 +5092,7 @@ impl App {
                 self.rules_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the rules file is full: {omitted} rule(s) were not written");
-                    self.add_notice(i18n::fill(
-                        tr("The rules file is full: {count} rules were not saved."),
-                        &[("count", &omitted.to_string())],
-                    ));
+                    self.add_notice(rules::file::file_full_text(omitted));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Rules) {
                     self.add_notice(notice);
@@ -5153,10 +5147,7 @@ impl App {
                 self.layouts_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the layouts file is full: {omitted} layout(s) were not written");
-                    self.add_notice(i18n::fill(
-                        tr("The layouts file is full: {count} layouts were not saved. Delete some large layouts."),
-                        &[("count", &omitted.to_string())],
-                    ));
+                    self.add_notice(layouts::file_full_text(omitted));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Layouts) {
                     self.add_notice(notice);
@@ -7459,13 +7450,7 @@ impl App {
         // Nothing starts until the tabs are pushed below.
         self.recovery.unplaced = unplaced;
         if started < total {
-            self.add_notice(i18n::fill(
-                tr("Could not start {count} of {total} panes."),
-                &[
-                    ("count", &(total - started).to_string()),
-                    ("total", &total.to_string()),
-                ],
-            ));
+            self.add_notice(layouts::not_started_text(total - started, total));
         }
         let count = built.len();
         let first = self.w.tabs.len();

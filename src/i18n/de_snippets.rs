@@ -56,6 +56,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Snippet-Datei enthielt Inhalt, den Patina nicht übernehmen konnte; die bisherige Fassung wurde als {path} gesichert.",
     ),
     (
+        "The snippets file is full: 1 snippet was not saved. Delete some large snippets.",
+        "Die Snippet-Datei ist voll: 1 Snippet wurde nicht gespeichert. Lösche einige große Snippets.",
+    ),
+    (
         "The snippets file is full: {count} snippets were not saved. Delete some large snippets.",
         "Die Snippet-Datei ist voll: {count} Snippets wurden nicht gespeichert. Lösche einige große Snippets.",
     ),

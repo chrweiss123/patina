@@ -714,6 +714,15 @@ pub fn serialize(snippets: &Snippets) -> String {
     serialize_capped(snippets).0
 }
 
+/// The notice for `omitted` snippets left out of a full file (see [`serialize_capped`]).
+pub fn file_full_text(omitted: usize) -> String {
+    crate::i18n::count_text(
+        omitted,
+        "The snippets file is full: 1 snippet was not saved. Delete some large snippets.",
+        "The snippets file is full: {count} snippets were not saved. Delete some large snippets.",
+    )
+}
+
 /// The file content, and how many snippets did not fit under [`MAX_FILE_BYTES`] (they are left out, so that a
 /// file Patina wrote is always one Patina reads back; with the limits of a snippet this needs many large ones).
 pub fn serialize_capped(snippets: &Snippets) -> (String, usize) {

@@ -207,6 +207,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Tunnel “{name}”", "Tunnel „{name}“"),
     // Saving and reading the file
     (
+        "The tunnels file is full: 1 tunnel was not saved.",
+        "Die Tunneldatei ist voll: 1 Tunnel wurde nicht gespeichert.",
+    ),
+    (
         "The tunnels file is full: {count} tunnels were not saved.",
         "Die Tunneldatei ist voll: {count} Tunnel wurden nicht gespeichert.",
     ),
@@ -331,6 +335,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Tunnel “{name}”: {reason}", "Tunnel „{name}“: {reason}"),
     ("Tunnels {count}", "Tunnel {count}"),
+    (
+        "{active} of 1 SSH tunnel active – click for the list",
+        "{active} von 1 SSH-Tunnel aktiv – Klick zeigt die Liste",
+    ),
     (
         "{active} of {total} SSH tunnels active – click for the list",
         "{active} von {total} SSH-Tunneln aktiv – Klick zeigt die Liste",
