@@ -701,6 +701,27 @@ fn a_revoked_key_ends_its_connections() {
     assert!(started.elapsed() < Duration::from_secs(8));
 }
 
+#[test]
+fn a_revoked_key_ends_its_connections_also_when_they_stop_reading() {
+    let relay = start("tls", "", "[limits]\nbandwidth_per_key = 104857600\n");
+    let code = relay.store().invite("phone", 3600, 1).unwrap();
+    let mut phone = Client::connect(&relay.options(tls())).unwrap();
+    phone.redeem(&code).unwrap();
+    let to = phone.register(&AddressKey::generate().unwrap()).unwrap();
+    // Another device floods the phone, which reads nothing: the relay's writes to it stall.
+    let (mut other, _) = relay.joined(tls());
+    let from = other.register(&AddressKey::generate().unwrap()).unwrap();
+    for _ in 0..80 {
+        if other.send(&from, &to, &[0u8; 120_000]).is_err() {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(relay.store().revoke("phone").unwrap());
+    wait_until(|| relay.relay.snapshot().key_ids == ["dev"]);
+    drop(phone);
+}
+
 /// Every file below `dir`, relative.
 fn files(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();

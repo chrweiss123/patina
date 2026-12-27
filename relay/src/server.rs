@@ -423,7 +423,7 @@ impl Relay {
                 out = rx.recv() => {
                     let Some(out) = out else { break };
                     bytes_out += out.len() as u64;
-                    if writer.send(out).await.is_err() { break }
+                    if !send_unless_revoked(&mut writer, out, &mut revoked).await { break }
                     continue;
                 }
                 frame = in_rx.recv() => {
@@ -447,7 +447,7 @@ impl Relay {
                             sleep(wait).await;
                             let frame = RelayFrame::Error(RelayError::AccessDenied).encode();
                             bytes_out += frame.len() as u64;
-                            let _ = writer.send(frame).await;
+                            let _ = send_unless_revoked(&mut writer, frame, &mut revoked).await;
                             break;
                         }
                         Some(Step::Forward { target, frame, to }) => {
@@ -470,7 +470,7 @@ impl Relay {
                                     }
                                     Some(out) = rx.recv() => {
                                         bytes_out += out.len() as u64;
-                                        if writer.send(out).await.is_err() { break }
+                                        if !send_unless_revoked(&mut writer, out, &mut revoked).await { break }
                                     }
                                 }
                             }
@@ -484,7 +484,7 @@ impl Relay {
                 let fatal = matches!(reply, RelayFrame::Error(RelayError::Malformed));
                 let frame = reply.encode();
                 bytes_out += frame.len() as u64;
-                if writer.send(frame).await.is_err() || fatal {
+                if !send_unless_revoked(&mut writer, frame, &mut revoked).await || fatal {
                     break;
                 }
             }
@@ -574,6 +574,19 @@ impl Relay {
             RelayFrame::Pong(_) => None,
             _ => Some(RelayFrame::Error(RelayError::Malformed)),
         })
+    }
+}
+
+/// Sends `frame` unless the access key is revoked first: a client that stops reading must not
+/// keep a revoked connection (and its addresses) open. Whether the frame went out.
+async fn send_unless_revoked(
+    writer: &mut FrameWriter,
+    frame: Vec<u8>,
+    revoked: &mut watch::Receiver<bool>,
+) -> bool {
+    tokio::select! {
+        sent = writer.send(frame) => sent.is_ok(),
+        _ = revoked.changed() => false,
     }
 }
 
