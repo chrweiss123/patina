@@ -11,6 +11,8 @@
 //! - Against a scanner that changes its address for every try: more than
 //!   [`GLOBAL_LIMIT`] failures within a minute brake every source that has not succeeded
 //!   before, until the minute is over. Paired devices that connected before keep getting in.
+//! - Only handshakes are braked: the frames of an established session are never refused and
+//!   never counted (`paths::endpoint`), so stale frames cannot lock a paired device out.
 
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
