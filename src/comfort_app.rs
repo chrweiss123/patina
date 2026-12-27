@@ -1013,14 +1013,18 @@ mod tests {
 
     #[test]
     fn an_ended_program_leaves_no_modes_and_an_ended_ssh_no_header() {
-        // A fake `ssh`: a link to `sleep`, so the command line reads `ssh 2` and nothing
-        // connects anywhere.
+        // A fake `ssh`: bash renamed, so the command line reads `ssh -c … db01` and nothing
+        // connects anywhere. (Not a link to `sleep`: a multi-call coreutils refuses that name.)
         let dir = crate::test_dir::TempDir::sub("ended-ssh");
         std::fs::create_dir_all(&dir.0).unwrap();
-        let sleep = crate::envpath::find_in_path("sleep", std::env::var_os("PATH").as_deref())
-            .expect("sleep in PATH");
-        let ssh = dir.join("ssh");
-        std::os::unix::fs::symlink(&sleep, &ssh).unwrap();
+        let ssh = dir.join("fake-ssh");
+        std::fs::write(
+            &ssh,
+            "#!/usr/bin/env bash\nexec -a ssh bash -c 'read -r -t \"$1\" _' db01 \"$1\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
         let mut app = crate::test_env::app();
         app.settings.terminal.highlight_user_host = true;
         let handle = app.tab().focus;
