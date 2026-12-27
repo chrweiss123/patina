@@ -105,7 +105,8 @@ item as Patina's is no change.
   the layout count too). A fetch that grows it past that is stopped, the clone is
   removed and nothing is applied.
 - A renamed item is a removal and a new item.
-- Device-only host lists, host notes and connection types are not shared.
+- Device-only host lists, host notes and connection types are not shared, and library
+  updates never replace a host list marked "Only on this device", even one shared before.
 - Removing an item here removes it from the library with your next publish (untick
   it in the publish list to keep it there).
 

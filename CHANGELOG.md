@@ -43,6 +43,27 @@ nothing is fetched from the network.
 - Persistent sessions: a window that ends with "Keep" now waits until the session service has taken its layout, so a window started right afterwards never gets an older layout of the kept shells.
 - Header: an ssh connection is recognised even when Patina first looks before ssh has started (or while a wrapper starts it), so its modes are reset and its `user@host` leaves the header when it ends; a remote prompt still at the cursor when the connection ends is no longer shown again.
 - Tests: about 30 tests that failed under load were made stable by fixing their causes (process-wide counters and waits, stale screen matches, descriptors and locks copied into children forked at the same moment, wall-clock limits on work, fixed pauses, a terminal compared by its address after it was freed). The memory rule of the stress tests counts the memory in use instead of the resident heap, which also held freed memory kept by the allocator.
+- Header after an ssh connection: when the shell's own prompt came in the same output as the end of the connection, the header no longer loses the local `user@host` until the next prompt.
+- Session service: an answer that came after its request had given up was taken as the answer to the next request; the connection is now made again after a failed exchange.
+- Settings import (Merge): with VPN profiles whose names differ only in case, an imported profile replaces the one with exactly its name instead of removing the other one with its keys.
+- VPN: removing the keys of profiles that a settings import removed no longer deletes the new keys of a profile imported again before the removal ran.
+- VPN docs: updating the unpacked AppImage for AppArmor removes the old folder first; before, the old version kept running.
+- Saving documentation as an `.xhtml` file, or uploading it to Confluence, stays quick on Markdown with many unfinished links or code spans (it took seconds and froze the window).
+- AI agent: Stop and New run no longer end a program you started yourself, or type Ctrl+C into it, in a pane whose shell does not mark its commands; there Stop ends the run and says the command may still be running.
+- AI agent: a folder with very many entries is listed completely with bounded memory, time and open files (at most 4000 names per folder, 400 files in all).
+- Confluence upload: an error text that repeats the Authorization header no longer shows the credential (also not in base64).
+- Documentation card: writing over an existing file never writes into a pipe or device swapped in at the same moment.
+- Team library: plugin data another library holds no longer overwrites the value here without asking; it is a conflict. A plugin's key can be shared even while another plugin's key of the same name is in a library.
+- Team library: a runbook here that Patina cannot read (over 256 KB, not UTF-8) is never written over by a library runbook, and never published as removed.
+- Team library: an item edited while a review waits is no longer overwritten by "Apply", and a fetch of another library no longer replaces a waiting review.
+- Team library: an item that could not be written on Apply comes again with the next fetch instead of looking removed.
+- Team library: a new library never takes over the folder of one whose state could not be read, and publishing a new item never replaces a library file Patina could not use.
+- Team library: a host list marked "Only on this device" after it was shared is no longer published or replaced by library updates.
+- Team library: a library the policy refuses no longer stops the other libraries' fetch at start, and "Remove" while git runs for a library removes it when git is done.
+- Team library: a fetch can no longer fill the disk: the clone may take 256 MiB; a fetch past that is stopped, the clone removed and nothing applied.
+- Team library: a `core.sshCommand` from the global or system git config is used for ssh libraries (in batch mode) instead of being overridden; an https URL with a user name or token in it is refused.
+- Team library: the settings page no longer reads host lists, runbooks and plugin stores on the window's thread.
+- Presentation mode: the entries of the settings pick lists (team library, known hosts on the tunnel page) and the AI panel's provider and level lists are masked.
 
 ### Security
 

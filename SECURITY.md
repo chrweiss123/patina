@@ -1120,15 +1120,18 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
 - **git without a shell.** git is started directly with an argument list, with
   `--` before positional arguments. URLs (https, ssh, scp form, file and
   absolute paths only; never `ext::` or another `::` transport, never plain
-  `http://` or `git://`, never a leading dash, never a password in the URL) and
+  `http://` or `git://`, never a leading dash, never a password in the URL, no user name in https URLs) and
   branches are checked first. `GIT_TERMINAL_PROMPT=0` and ssh in batch mode mean
   no hidden passphrase or host-key prompts. A fixed set of Patina's own `-c`
   options applies (`core.hooksPath=/dev/null`, no fsmonitor, no symlinks,
   `protocol.ext.allow=never`, `transfer.fsckObjects=true`); nothing from the
   repository's content becomes configuration. `GIT_*` variables from Patina's
   environment are removed, except the identity, askpass and the user's own
-  `GIT_SSH`/`GIT_SSH_COMMAND`. Every call has a
-  timeout and an output cap, and runs off the window's thread.
+  `GIT_SSH`/`GIT_SSH_COMMAND`; a `core.sshCommand` from the user's global or
+  system git config is used with `-o BatchMode=yes`. Every call has a timeout
+  and an output cap, and runs off the window's thread. A fetch may grow the
+  private clone to 256 MiB at most; beyond that git is stopped, the clone
+  removed and nothing applied.
 - **Nothing is checked out.** The clone is bare. Items are read from git's
   objects: only regular files of the documented layout, at most 256 KB each,
   1000 items and 16 MB per library; links, submodules and other files are
