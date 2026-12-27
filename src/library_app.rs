@@ -1215,11 +1215,14 @@ impl App {
             self.library_page_error(tr("Patina has no data folder for libraries.").to_owned());
             return Task::none();
         };
-        let taken: Vec<String> = self
-            .library
-            .libraries
-            .iter()
-            .map(|l| l.id.clone())
+        // Every folder there, also one whose state could not be read: it is never taken over
+        // (its clone would still fetch from its own URL).
+        let taken: Vec<String> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .chain(self.library.libraries.iter().map(|l| l.id.clone()))
             .collect();
         let library = Library {
             version: store::VERSION,

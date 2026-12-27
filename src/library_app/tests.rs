@@ -607,3 +607,46 @@ fn an_item_that_could_not_be_written_here_comes_again_and_is_never_sent_as_remov
     let review = b.library.review.as_ref().expect("the values come again");
     assert_eq!(review.plan.incoming.len(), 5);
 }
+
+#[test]
+fn a_new_library_never_takes_over_a_folder_that_could_not_be_read() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&new).unwrap();
+    let (old, new) = (remote(&old), remote(&new));
+    let mut c = app(&dir, "c");
+    let id_c = add_library(&mut c, &old);
+    c.settings.snippets.list.push(snippet("Old", "x"));
+    let _ = c.library_request(Request::Share(
+        id_c.clone(),
+        Kind::Snippet,
+        "Old".into(),
+        None,
+    ));
+    publish(&mut c, &id_c);
+    // A folder "ops-team" Patina could not read: a clone of the old library, no state file.
+    let mut a = app(&dir, "a");
+    let root = a.library.dir.clone().unwrap();
+    let folder = root.join("ops-team");
+    git()
+        .init(
+            &folder.join(store::REPO),
+            &old.display().to_string(),
+            "main",
+        )
+        .unwrap();
+    std::fs::write(folder.join(store::FILE), "{ not json").unwrap();
+    let id = add_named(&mut a, "Ops team", &new);
+    assert_ne!(id, "ops-team");
+    // The folder is left alone, and only the URL the user entered is fetched.
+    assert_eq!(
+        std::fs::read_to_string(folder.join(store::FILE)).unwrap(),
+        "{ not json"
+    );
+    assert!(a.library.review.is_none(), "{}", status(&a, &id));
+    assert_eq!(status(&a, &id), "Up to date.");
+}
