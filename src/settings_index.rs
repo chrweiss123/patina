@@ -122,8 +122,8 @@ impl Entry {
 }
 
 use Category::{
-    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles, Rules,
-    Snippets, Terminal, Transfer, Tunnels, Vpn,
+    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles,
+    Remote, Rules, Snippets, Terminal, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -458,6 +458,13 @@ pub const ENTRIES: &[Entry] = &[
     part(Vpn, "Import"),
     part(Vpn, "Profiles"),
     row(Vpn, Some("Import"), "Import a WireGuard file"),
+    // Remote access: paired devices
+    whole(Remote).keywords(&["fernzugriff", "remote", "pairing", "koppeln", "relay"]),
+    part(Remote, "This device"),
+    part(Remote, "Pair a device"),
+    part(Remote, "Devices"),
+    row(Remote, Some("Pair a device"), "Show a pairing code").keywords(&["qr"]),
+    row(Remote, Some("Pair a device"), "Enter a pairing code"),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),

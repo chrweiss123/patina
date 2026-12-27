@@ -80,6 +80,15 @@ zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"]
 # its own; Patina reads and writes the TUN device and the UDP sockets itself. BSD-3-Clause.
 boringtun = { version = "0.7.1", default-features = false }
 
+# Remote access (src/remote/): the end-to-end protocol of the workspace (link/).
+patina-link = { path = "link" }
+# Wipes the secrets of the remote access (pair secrets, identity seeds) after use; already in the
+# tree through patina-link.
+zeroize = "1.9.2"
+# The pairing code as a QR code (remote/devices/qr.rs): the matrix only, no image crate, no
+# dependencies. MIT OR Apache-2.0.
+qrcode = { version = "0.14.1", default-features = false }
+
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
 wat = "~1.236.1"

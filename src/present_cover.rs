@@ -334,6 +334,18 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             ));
             single(true)
         }
+        Modal::RemoteConfirm => {
+            app.remote_devices.asked = Some(crate::remote::devices::access::Question {
+                id: crate::remote::devices::access::ConnectionId(1),
+                name: SAMPLE.into(),
+                fingerprint: patina_link::Fingerprint([0x5A; 32]),
+                level: patina_link::TrustLevel::Trusted,
+                rights: patina_link::Rights::VIEW,
+                expires_at: None,
+                route: "relay db-prod-7.example.net".into(),
+            });
+            single(true)
+        }
         Modal::SnippetScope => {
             app.w.snippet_scope_confirm = Some(snippet_scope::Pending {
                 name: "connect alice".into(),

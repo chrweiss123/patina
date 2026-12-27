@@ -28,6 +28,7 @@ use crate::i18n::{fill, tr};
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
+use crate::remote::devices::policy::DeviceRules;
 use crate::tunnels::allowed::TunnelRules;
 use crate::vpn::allowed::VpnRules;
 
@@ -263,6 +264,9 @@ pub struct Policy {
     // Pane VPN
     /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
     pub vpn: VpnRules,
+    // Remote access
+    /// `[remote]`: the highest trust level of paired devices, the longest guest access.
+    pub remote_devices: DeviceRules,
 }
 
 /// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
@@ -431,6 +435,7 @@ impl Policy {
             tmux: true,
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
+            remote_devices: DeviceRules::unrestricted(),
         }
     }
 
@@ -457,6 +462,7 @@ impl Policy {
             tmux: false,
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
+            remote_devices: DeviceRules::strictest(),
         }
     }
 
@@ -763,6 +769,8 @@ impl Policy {
         rows.extend(self.ai_level_summary());
         // Pane VPN
         rows.extend(self.vpn.summary());
+        // Remote access
+        rows.extend(self.remote_devices.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -1088,6 +1096,8 @@ enum Table {
     Ai,
     // Pane VPN
     Vpn,
+    // Remote access
+    Remote,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -1235,6 +1245,8 @@ impl Reader {
             (Table::Ai, key) => return self.policy.ai.make_strictest(key),
             // Pane VPN
             (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
+            // Remote access
+            (Table::Remote, key) => return self.policy.remote_devices.make_strictest(key),
             _ => return false,
         }
         true
@@ -1377,6 +1389,8 @@ impl Reader {
             (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
             // Pane VPN
             (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
+            // Remote access
+            (Table::Remote, key, value) => self.policy.remote_devices.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1639,6 +1653,8 @@ pub fn parse(text: &str) -> Parsed {
                     "ai" => Table::Ai,
                     // Pane VPN
                     "vpn" => Table::Vpn,
+                    // Remote access
+                    "remote" => Table::Remote,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -2217,6 +2233,7 @@ mod tests {
                 tmux: true,
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
+                remote_devices: DeviceRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
