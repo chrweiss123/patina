@@ -4,9 +4,10 @@
 //! word separators after a pause in typing, when the page is left and when the dialog closes,
 //! like the text fields of the other pages.
 
+use crate::present_view::text;
 use std::time::Instant;
 
-use iced::widget::{column, container, row, space, text};
+use iced::widget::{column, container, row, space};
 use iced::{Alignment, Element, Length, Subscription};
 
 use crate::clock::ClockZone;

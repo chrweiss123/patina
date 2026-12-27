@@ -8,11 +8,10 @@
 //! done by the app through `open_hosts`, which validates every host again and
 //! starts ssh directly, never through a shell.
 
+use crate::present_view::{text, text_input};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, responsive, row, scrollable, space, text, text_editor, text_input,
-};
+use iced::widget::{button, column, container, responsive, row, scrollable, space, text_editor};
 use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
@@ -643,7 +642,11 @@ impl State {
                     return None;
                 }
                 text_editor::Binding::from_key_press(press)
-            });
+            })
+            .highlight_with::<crate::present_view::Hide>(
+                crate::present_view::generation(),
+                crate::present_view::hide_format,
+            );
         let editor = focus::control(
             editor,
             Spec::text(self.editor_id.clone()),

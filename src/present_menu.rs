@@ -3,7 +3,8 @@
 //! is masked (the same choices as Settings → Terminal → Presentation mode) and the way to
 //! the settings. A tick changes the setting at once and keeps the menu open.
 
-use iced::widget::{button, column, container, row, text};
+use crate::present_view::text;
+use iced::widget::{button, column, container, row};
 use iced::{Element, Length, Point, Size};
 
 use crate::evidence::redact::Category;

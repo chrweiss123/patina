@@ -10,7 +10,8 @@
 //! border, input line, paste confirmation). `main.rs` keeps the state; the ring
 //! bookkeeping across windows is in `broadcast_app.rs`.
 
-use iced::widget::{column, container, row, text, text_input};
+use crate::present_view::{text, text_input};
+use iced::widget::{column, container, row};
 use iced::{Element, Length, Padding};
 
 use crate::focus::{self, Scope, Spec};

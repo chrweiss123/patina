@@ -9,11 +9,12 @@
 //! `transfer::preview`) whenever a mode changes. The areas are the entries of `transfer::AREAS`:
 //! a new area gets its rows here by itself.
 
+use crate::present_view::text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 
 use crate::hosts::lists;

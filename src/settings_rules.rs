@@ -10,9 +10,10 @@
 //! [`Request`]. What the page shows of the running rules (hits, the log, the block for the dry
 //! run, the policy) the application puts in with [`State::set_data`] and [`State::set_block`].
 
+use crate::present_view::{span, text};
 use std::collections::HashMap;
 
-use iced::widget::{column, rich_text, row, space, span, text, text_editor};
+use iced::widget::{column, rich_text, row, space, text_editor};
 use iced::{Alignment, Element, Length};
 
 use crate::config::Settings;
@@ -1379,11 +1380,15 @@ fn dry_view<'a>(state: &'a State, editor: &'a Editor) -> Element<'a, Message> {
                 content = content.push(text(would.clone()).size(dim::font_ui()));
             }
             if !dry.command.is_empty() {
+                // Masked as one command: a find may run over a value's edge.
+                let shown =
+                    crate::present_view::shown_parts(dry.command.iter().map(|(p, _)| p.as_str()));
                 let spans: Vec<_> = dry
                     .command
                     .iter()
-                    .map(|(part, value)| {
-                        span(part.clone()).color(if *value { t.copper_text } else { t.text })
+                    .zip(shown)
+                    .map(|((_, value), part)| {
+                        span(part).color(if *value { t.copper_text } else { t.text })
                     })
                     .collect();
                 content = content.push(

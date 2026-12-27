@@ -11,11 +11,12 @@
 //! the foreground (or a prompt of another host) are never looked at: their folder is not the
 //! one on screen.
 
+use crate::present_view::text;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::widget::{container, row, text};
+use iced::widget::{container, row};
 use iced::{Element, Subscription, Task};
 
 use crate::git_info::{self, GitInfo};

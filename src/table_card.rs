@@ -12,9 +12,10 @@
 //! column headers and the buttons, Enter and Space press the focused one, Escape closes the
 //! card (also from the field). Nothing here reaches a shell.
 
+use crate::present_view::{text, text_input};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, text, text_input, Id};
+use iced::widget::{column, container, responsive, row, scrollable, Id};
 use iced::{Element, Length, Padding, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};

@@ -4,20 +4,24 @@
 //!
 //! The masking itself is `present.rs`. Here it gets the names Patina knows: the `user@host`
 //! of every pane's prompt, the hosts panes were opened for or run ssh to, the hosts and users
-//! of the host lists and the local user name. They are gathered after every message (a few
-//! string compares) and the masking is built again only when they or the settings changed.
+//! of the host lists and of `~/.ssh/config`, the hosts the host picker and the host cockpit
+//! loaded (also from Teleport or plugins), the SSH tunnels' hosts and the local user name.
+//! They are gathered after every message (a few string compares) and the masking is built
+//! again only when they or the settings changed.
 //!
 //! What is masked while the mode is on:
 //! * the text of every terminal pane (also the scrollback when scrolled, and full-screen
 //!   programs), in place, see `present.rs`;
-//! * the pane header's `user@host`, the connection bar's title, the tab titles and the
-//!   window title;
+//! * every text of Patina's own interface: cards, panels, lists, menus, notices, headers and
+//!   bars (see `present_view.rs`), the link and host pills over the terminal, the label of a
+//!   dragged pane, the tab titles, the window title and the desktop notifications;
 //! * every copy of terminal text: the selection (keyboard, menu, mouse selection, Select
 //!   all), a block's command, output, whole block and Markdown, "Copy as Markdown", "Copy
 //!   block as evidence", copied host names and the comparison report. A short notice says
 //!   that the copy is masked.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use iced::{Element, Point, Task};
 
@@ -36,7 +40,7 @@ type Built = (Vec<Category>, Vec<String>, Vec<String>, Vec<String>);
 #[derive(Debug, Default)]
 pub(crate) struct State {
     pub(crate) on: bool,
-    masker: Option<Masker>,
+    masker: Option<Rc<Masker>>,
     built: Option<Built>,
     /// The hosts and users of the host lists, read when the mode is switched on.
     listed: (Vec<String>, Vec<String>),
@@ -79,7 +83,13 @@ fn push_target(target: &str, hosts: &mut Vec<String>, users: &mut Vec<String>) {
 impl App {
     /// The masking while presentation mode is on.
     pub(crate) fn present_masker(&self) -> Option<&Masker> {
-        self.present.masker.as_ref().filter(|_| self.present.on)
+        self.present.masker.as_deref().filter(|_| self.present.on)
+    }
+
+    /// Before a window's view is built: its widgets mask while the mode is on (see
+    /// `present_view.rs`).
+    pub(crate) fn present_view_begin(&self) {
+        crate::present_view::set(self.present.masker.clone().filter(|_| self.present.on));
     }
 
     /// `text` as Patina's own interface shows it (tab and window titles, the pane header).
@@ -125,10 +135,18 @@ impl App {
         self.present.on = !self.present.on;
         if self.present.on {
             self.present.listed = listed_names(&crate::hosts::lists::saved());
+            // The aliases and users of `~/.ssh/config` (read here, never with `ssh -G`).
+            let (hosts, users) = &mut self.present.listed;
+            let config =
+                crate::hosts::HostSource::load(&crate::hosts::ssh_config::SshConfigSource::new());
+            for host in config.unwrap_or_default() {
+                hosts.push(host.name);
+                users.extend(host.user);
+            }
             self.present_sync();
             let mut notice =
                 tr("Presentation mode is on: the screen and copies are masked.").to_owned();
-            let skipped = self.present.masker.as_ref().map_or(0, Masker::skipped);
+            let skipped = self.present.masker.as_deref().map_or(0, Masker::skipped);
             if skipped > 0 {
                 notice.push(' ');
                 notice.push_str(&skipped_text(skipped));
@@ -173,7 +191,7 @@ impl App {
         if rules_changed && masker.skipped() > 0 {
             self.show_toast(skipped_text(masker.skipped()));
         }
-        self.present.masker = Some(masker);
+        self.present.masker = Some(Rc::new(masker));
         self.present.built = Some(built);
         self.present_redraw();
     }
@@ -192,7 +210,27 @@ impl App {
     /// The host and user names Patina knows (sorted, no repeats).
     fn present_names(&self) -> (Vec<String>, Vec<String>) {
         let (mut hosts, mut users) = self.present.listed.clone();
+        for tunnel in &self.settings.tunnels.list {
+            hosts.push(tunnel.host.clone());
+            hosts.extend(tunnel.target.clone());
+            users.extend(tunnel.user.clone());
+            // Jump hosts are `[user@]host[:port]`.
+            for jump in &tunnel.jump {
+                let target = jump
+                    .rsplit_once(':')
+                    .filter(|(_, port)| port.bytes().all(|byte| byte.is_ascii_digit()))
+                    .map_or(jump.as_str(), |(target, _)| target);
+                push_target(target, &mut hosts, &mut users);
+            }
+        }
         for win in self.windows() {
+            // The hosts the picker and the cockpit loaded (any source).
+            let picked = win.picker.as_ref().map(|picker| picker.all_hosts());
+            let rows = win.cockpit.rows.iter().map(|row| &row.host);
+            for host in picked.into_iter().flatten().chain(rows) {
+                hosts.push(host.name.clone());
+                users.extend(host.user.clone());
+            }
             for tab in &win.tabs {
                 for (_, pane) in tab.panes.iter() {
                     if let Some(identity) = pane.prompt.current() {
@@ -215,6 +253,15 @@ impl App {
             names.dedup();
         }
         (hosts, users)
+    }
+
+    /// Tests: `hosts` and `users` are known as if the host lists named them.
+    #[cfg(test)]
+    pub(crate) fn present_know(&mut self, hosts: &[&str], users: &[&str]) {
+        let (known_hosts, known_users) = &mut self.present.listed;
+        known_hosts.extend(hosts.iter().map(|host| (*host).to_owned()));
+        known_users.extend(users.iter().map(|user| (*user).to_owned()));
+        self.present_sync();
     }
 
     /// Right click on the button: opens its menu (or closes it).

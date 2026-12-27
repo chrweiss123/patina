@@ -3,8 +3,9 @@
 //! width so nothing jitters and the tab strip can be laid out exactly; the items that do not
 //! fit are left out from the end of the order.
 
+use crate::present_view::text;
 use iced::widget::canvas::{self, Canvas, Geometry, Path, Program};
-use iced::widget::{button, container, row, text};
+use iced::widget::{button, container, row};
 use iced::{Alignment, Background, Border, Color, Element, Length, Rectangle, Renderer, Theme};
 
 use super::{level, thresholds, Item, Level, Readings, Shown};

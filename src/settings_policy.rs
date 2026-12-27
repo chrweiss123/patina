@@ -3,7 +3,8 @@
 //! see `policy.rs`) holds, the problems in its file, or why a file there is not used. Read
 //! only, without state: the policy is read once at start and never changes while Patina runs.
 
-use iced::widget::{column, text};
+use crate::present_view::text;
+use iced::widget::column;
 use iced::{Element, Length};
 
 use crate::i18n::{fill, tr};

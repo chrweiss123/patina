@@ -13,13 +13,14 @@
 //! Patina cannot read for sure shows "needs ssh -G", and only a click on "Resolve with ssh -G"
 //! for that host runs it.
 
+use crate::present_view::{text, text_input};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
 use crate::cockpit::{self, Check, Tags};

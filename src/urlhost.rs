@@ -285,9 +285,11 @@ pub fn printable(text: &str) -> String {
 /// keeping more of the start (where the host is) than of the end.
 pub fn truncate_middle(text: &str, max: usize) -> String {
     let max = max.max(3);
+    // Presentation mode masks the whole text first: a cut find would no longer be found.
+    let text = crate::present_view::shown(text);
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max {
-        return text.to_owned();
+        return text.into_owned();
     }
     let tail = (max - 1) / 3;
     let head = max - 1 - tail;

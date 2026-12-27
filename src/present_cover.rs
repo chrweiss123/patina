@@ -1,0 +1,881 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Test: presentation mode masks every card, panel, menu, bar and notice.
+//!
+//! Each surface is opened with sample data that holds an address, host names, a user name, an
+//! e-mail address and a token, the window is rendered with the mode off (the data must show,
+//! so the test sees the right thing) and on (none of it may show). What a view shows is
+//! collected twice: every text the widgets of `present_view` were given, and every text and
+//! input field found by walking the laid-out widget tree (that also finds a text built
+//! around `present_view`).
+//!
+//! Every `Modal` and every sidebar `Panel` must be covered: the matches below have no
+//! catch-all arm, so a new one does not compile until it is opened here. A source check
+//! keeps iced's own text widgets (which do not mask) out of every module.
+
+use iced::advanced::layout::{Layout, Limits};
+use iced::advanced::renderer::Headless;
+use iced::advanced::widget::operation::{Operation, TextInput};
+use iced::advanced::widget::{Id, Tree};
+use iced::{Font, Pixels, Rectangle, Size};
+
+use crate::blocks;
+use crate::evidence::redact::Category;
+use crate::menu::BlockRef;
+use crate::modal::Modal;
+use crate::present::MASK;
+use crate::present_view::{start_recording, take_shown};
+use crate::sidebar::Panel;
+use crate::App;
+
+/// A user, a host alias (both known to the masking), an address, a host name, an e-mail
+/// address and a token.
+const SAMPLE: &str =
+    "alice bastion 10.20.30.40 db-prod-7.example.net bob@example.org token=hunter2";
+/// What must never show while the mode is on.
+const SECRETS: [&str; 6] = [
+    "alice",
+    "bastion",
+    "10.20.30.40",
+    "db-prod-7",
+    "bob@example.org",
+    "hunter2",
+];
+
+/// Every panel of the sidebar.
+const PANELS: [Panel; 3] = [Panel::Runbooks, Panel::Hosts, Panel::Files];
+
+/// The texts of a laid-out widget tree.
+#[derive(Default)]
+struct Texts(Vec<String>);
+
+impl Operation for Texts {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn text(&mut self, _id: Option<&Id>, _bounds: Rectangle, text: &str) {
+        self.0.push(text.to_owned());
+    }
+
+    fn text_input(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn TextInput) {
+        self.0.push(state.text().to_owned());
+    }
+}
+
+/// Everything the window of `app` shows as text.
+fn shown(app: &App) -> Vec<String> {
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        Font::DEFAULT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    start_recording();
+    let mut element = app.view();
+    let mut tree = Tree::new(&element);
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let node = element
+        .as_widget_mut()
+        .layout(&mut tree, &renderer, &limits);
+    let mut texts = Texts::default();
+    element
+        .as_widget_mut()
+        .operate(&mut tree, Layout::new(&node), &renderer, &mut texts);
+    let mut shown = take_shown();
+    shown.extend(texts.0);
+    shown
+}
+
+/// The secrets found in `texts`.
+fn leaks(texts: &[String]) -> Vec<String> {
+    texts
+        .iter()
+        .filter(|text| SECRETS.iter().any(|secret| text.contains(secret)))
+        .cloned()
+        .collect()
+}
+
+/// An app with one pane whose command block printed [`SAMPLE`], the masking built with the
+/// alias and the user known (as the host lists would give them), the mode still off.
+fn app_with_sample() -> (App, BlockRef) {
+    let shell = crate::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+    let mut app = App::with_shell(Some(shell)).0;
+    let text =
+        blocks::tests::command_output(&format!("echo {SAMPLE}"), &format!("{SAMPLE}\r\n"), 0);
+    blocks::tests::feed_session(&app.focused().session, &text);
+    blocks::tests::feed_session(&app.focused().session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+    let pane = app.focused().id;
+    let block = blocks::lock(app.focused().session.blocks())
+        .iter()
+        .next()
+        .expect("a block")
+        .id;
+    app.settings.presentation.mask = Category::ALL.to_vec();
+    (app, BlockRef { pane, block })
+}
+
+/// Switches the mode on or off, with `alice` and `bastion` known.
+fn presenting(app: &mut App, on: bool) {
+    if app.present.on != on {
+        // A notice that is shown stays (the switch's own notice would replace it).
+        let notice = app.w.toast.take();
+        let _ = app.present_toggle();
+        if notice.is_some() {
+            app.w.toast = notice;
+        }
+    }
+    if on {
+        app.present_know(&["bastion"], &["alice"]);
+    }
+}
+
+/// Renders `app` off and on: off, the sample must show (`data`: the surface shows sample
+/// data at all); on, nothing of it.
+fn check(app: &mut App, what: &str, data: bool) {
+    presenting(app, false);
+    let off = shown(app);
+    if data {
+        assert!(
+            !leaks(&off).is_empty(),
+            "{what}: the sample does not show: {off:#?}"
+        );
+    }
+    presenting(app, true);
+    let on = shown(app);
+    let leaked = leaks(&on);
+    assert!(
+        leaked.is_empty(),
+        "{what} shows while presenting: {leaked:#?}"
+    );
+    if data {
+        assert!(
+            on.iter().any(|text| text.contains(MASK)),
+            "{what}: nothing masked"
+        );
+    }
+    presenting(app, false);
+}
+
+/// A host of a host source with the sample's names.
+fn host(name: &str, user: Option<&str>) -> crate::hosts::Host {
+    crate::hosts::Host {
+        name: name.to_owned(),
+        user: user.map(str::to_owned),
+        source: crate::hosts::SourceId::SshConfig,
+        connect: crate::hosts::Connect::Ssh,
+    }
+}
+
+/// A tunnel to the sample's hosts.
+fn tunnel() -> crate::tunnels::Tunnel {
+    crate::tunnels::Tunnel {
+        name: "db".to_owned(),
+        host: "bastion".to_owned(),
+        user: Some("alice".to_owned()),
+        bind: "127.0.0.1".to_owned(),
+        listen: 15432,
+        target: Some("db-prod-7.example.net".to_owned()),
+        target_port: Some(5432),
+        ..crate::tunnels::Tunnel::default()
+    }
+}
+
+/// A snippet that holds the sample.
+fn snippet() -> crate::snippets::Snippet {
+    crate::snippets::Snippet {
+        name: "connect alice".to_owned(),
+        description: SAMPLE.to_owned(),
+        text: format!("ssh {SAMPLE} {{{{port}}}}"),
+        enter: false,
+        scope: crate::snippet_scope::Scope::default(),
+    }
+}
+
+/// Opens variant `variant` of `modal` with the sample: whether it shows sample data (some
+/// only show fixed texts); `None` once there are no more variants.
+fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> Option<bool> {
+    use crate::{broadcast, guard, linkcard, snippet_scope, tabmenu};
+    let pane = target.pane;
+    let tab = app.tab().id;
+    let single = |data: bool| (variant == 0).then_some(data);
+    match modal {
+        Modal::CloseConfirm => {
+            let pending =
+                tabmenu::PendingClose::new(vec![tab], tabmenu::CloseWhy::Tab(SAMPLE.into()))
+                    .running(vec![format!("ssh {SAMPLE}")]);
+            app.w.pending_close = Some(pending);
+            single(true)
+        }
+        Modal::GroupConfirm => {
+            app.w.pending_group = Some(crate::group::PendingGroup {
+                action: crate::group::GroupAction::DisconnectAll,
+                panes: vec![pane],
+                running: 1,
+                live: 0,
+                focus: crate::focus::Ring::default(),
+                end_master: Some(crate::connection::Launch {
+                    host: "db-prod-7.example.net".into(),
+                    user: Some("alice".into()),
+                    connect: crate::hosts::Connect::Ssh,
+                }),
+                tmux: Some("alice@bastion".into()),
+            });
+            single(true)
+        }
+        Modal::Settings => {
+            let category = *crate::settings_ui::Category::ALL.get(variant)?;
+            app.settings.tunnels.list.push(tunnel());
+            app.settings.snippets.list.push(snippet());
+            app.open_settings();
+            let _ = app.settings_message(crate::settings_ui::Message::Select(category));
+            Some(matches!(
+                category,
+                crate::settings_ui::Category::Tunnels | crate::settings_ui::Category::Snippets
+            ))
+        }
+        Modal::RunConfirm => {
+            app.w.pending_run = Some(guard::PendingRun {
+                origin: broadcast::Origin::InputLine(tab),
+                bytes: format!("reboot {SAMPLE}\r").into_bytes(),
+                targets: vec![pane],
+                warning: guard::LiveWarning {
+                    line: format!("reboot {SAMPLE}"),
+                    rule: "reboot".into(),
+                    hosts: vec!["db-prod-7.example.net".into(), "bastion".into()],
+                    uncertain: false,
+                    plugin: None,
+                    from_rule: None,
+                    after_rule: None,
+                },
+            });
+            single(true)
+        }
+        Modal::LinkConfirm => {
+            app.w.link_confirm = Some(linkcard::Pending::new(
+                "https://db-prod-7.example.net/alice",
+                "https://alice:hunter2@10.20.30.40/bob@example.org",
+                crate::hyperlinks::Why::TextDiffers,
+            ));
+            single(true)
+        }
+        Modal::SnippetScope => {
+            app.w.snippet_scope_confirm = Some(snippet_scope::Pending {
+                name: "connect alice".into(),
+                scope: "bastion, 10.20.30.40".into(),
+                misses: vec!["db-prod-7.example.net".into(), "alice@bastion".into()],
+                total: 2,
+                plugin: None,
+                enter: true,
+            });
+            single(true)
+        }
+        Modal::WhatsNew => {
+            let _ = app.open_whats_new();
+            single(false)
+        }
+        Modal::Failures => {
+            app.failures.record(crate::failures::Failure {
+                at: 1_798_156_800,
+                pane,
+                target: "alice@db-prod-7.example.net".into(),
+                end: crate::failures::End::NotStarted(format!("ssh: connect to host {SAMPLE}")),
+                tail: vec![SAMPLE.into()],
+                group: None,
+            });
+            let _ = app.open_failures(None);
+            single(true)
+        }
+        Modal::Tunnels => {
+            app.settings.tunnels.list.push(tunnel());
+            let _ = app.open_tunnel_list(None);
+            single(true)
+        }
+        Modal::EvidenceLogs => {
+            let _ = app.open_evidence_logs();
+            let card = app.w.evidence_logs.as_mut().expect("open");
+            card.host = "bastion".into();
+            card.listing = crate::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
+                crate::evidence::store::Summary {
+                    path: "/logs/alice-bastion.log".into(),
+                    kind: crate::evidence::format::LogKind::Evidence,
+                    header: crate::evidence::format::Header {
+                        started: Some(1_798_156_800_000),
+                        pane: Some(SAMPLE.into()),
+                        host: Some("db-prod-7.example.net".into()),
+                        user: Some("alice".into()),
+                        patina: None,
+                    },
+                    ended: None,
+                    size: 2048,
+                    modified: 1_798_156_800_000,
+                    running: false,
+                },
+            ]));
+            single(true)
+        }
+        Modal::Table => {
+            let output = "user,host,mail\r\nalice,db-prod-7.example.net,bob@example.org\r\n\
+                          carol,bastion,token=hunter2\r\n";
+            let text = blocks::tests::command_output("who --long", output, 0);
+            blocks::tests::feed_session(&app.focused().session, &text);
+            blocks::tests::feed_session(&app.focused().session, "\x1b]133;A\x07$ \x1b]133;B\x07");
+            let finished = app.focused().session.take_finished();
+            let block = finished.last().expect("a block").block.id;
+            let _ = app.open_table(BlockRef { pane, block });
+            single(true)
+        }
+        Modal::Case => open_case(app, variant),
+        Modal::HostDialog => {
+            let list = crate::hosts::lists::HostList {
+                name: "alice".into(),
+                user: crate::hosts::lists::ListUser::Other("alice".into()),
+                hosts: vec![
+                    crate::hosts::lists::ListHost::from_entry("db-prod-7.example.net"),
+                    crate::hosts::lists::ListHost::from_entry("alice@10.20.30.40"),
+                ],
+                device_only: false,
+            };
+            app.w.host_dialog = Some(crate::hostdialog::State::with_list(
+                vec!["alice".into()],
+                &list,
+            ));
+            single(true)
+        }
+        Modal::SnippetCard => {
+            let mut values = std::collections::HashMap::new();
+            values.insert("port".to_owned(), "10.20.30.40".to_owned());
+            app.w.snippet_card = Some(crate::snippet_card::State::new(snippet(), Some(&values)));
+            single(true)
+        }
+        Modal::Watch => match variant {
+            0 => {
+                let _ = app.open_watch(pane);
+                Some(true)
+            }
+            1 => {
+                let now = std::time::Instant::now();
+                let mut watch = crate::watch::Watch::new(
+                    format!("ping {SAMPLE}"),
+                    std::time::Duration::from_secs(2),
+                    false,
+                    false,
+                    now,
+                );
+                for output in [format!("{SAMPLE}\n"), format!("{SAMPLE} again\n")] {
+                    watch.sent(1, now);
+                    watch.finished(Some(0), output, false, std::time::SystemTime::now());
+                }
+                app.watches.insert(pane, watch);
+                let _ = app.watch_message(crate::watch_app::Msg::Show(pane));
+                Some(true)
+            }
+            _ => None,
+        },
+        Modal::RunbookCard => {
+            let mut remembered = std::collections::BTreeMap::new();
+            remembered.insert("host".to_owned(), "bastion".to_owned());
+            app.w.runbooks.card = Some(crate::runbook_card::State::new(
+                "alice".into(),
+                (1, 1),
+                crate::runbook::Step {
+                    code: format!("ssh {SAMPLE} {{{{host}}}}"),
+                    lang: "sh".into(),
+                    variables: vec!["host".into()],
+                },
+                &remembered,
+                vec![crate::runbook_card::Target {
+                    pane,
+                    label: "alice@bastion".into(),
+                    reach: 1,
+                }],
+                0,
+            ));
+            single(true)
+        }
+        Modal::BroadcastCard => match variant {
+            0 => {
+                app.w.broadcast_card = Some(crate::broadcast_app::Card::Save(
+                    crate::broadcast_save::SaveCard::new(
+                        &["db-prod-7.example.net".into(), "alice@bastion".into()],
+                        &["10.20.30.*".into()],
+                        0,
+                        vec!["alice".into()],
+                    ),
+                ));
+                Some(true)
+            }
+            1 => {
+                use crate::compare::{Group, Member, Outcome};
+                let member = Member {
+                    pane,
+                    label: "alice@bastion".into(),
+                };
+                app.compare.outcome = Some(std::sync::Arc::new(Outcome {
+                    run: 1,
+                    command: format!("ping {SAMPLE}"),
+                    at_unix: 1_798_156_800,
+                    options: crate::compare::Options::default(),
+                    panes: Vec::new(),
+                    groups: vec![Group {
+                        letter: "A".into(),
+                        members: vec![member],
+                        excerpt: vec![SAMPLE.into()],
+                        lines: 1,
+                        first_diff: None,
+                        truncated: false,
+                    }],
+                    special: Vec::new(),
+                }));
+                app.w.broadcast_card = Some(crate::broadcast_app::Card::Result(
+                    crate::compare_card::State::at(None, false),
+                ));
+                Some(true)
+            }
+            _ => None,
+        },
+        Modal::ClickMode => {
+            app.focused_mut().name = Some(SAMPLE.into());
+            app.start_click_mode(crate::broadcast_pick::Clicks {
+                chosen: [pane].into(),
+                editing: None,
+            });
+            single(true)
+        }
+        Modal::Picker => {
+            let mut picker = crate::picker::Picker::new();
+            let load = picker.load_id;
+            picker.loaded(
+                load,
+                Ok((
+                    vec![
+                        host("bastion", Some("alice")),
+                        host("db-prod-7.example.net", None),
+                        host("10.20.30.40", None),
+                    ],
+                    Vec::new(),
+                )),
+            );
+            app.w.picker = Some(picker);
+            single(true)
+        }
+        Modal::BroadcastPick => {
+            app.w.broadcast_pick = Some(crate::broadcast_pick::State::new(
+                vec![crate::broadcast_pick::PickRow {
+                    pane,
+                    place: "1: alice".into(),
+                    name: SAMPLE.into(),
+                    user_host: "alice@bastion".into(),
+                    facts: crate::broadcast_filter::Facts {
+                        name: SAMPLE.into(),
+                        hosts: vec!["bastion".into()],
+                        live: false,
+                    },
+                    checked: true,
+                }],
+                None,
+            ));
+            single(true)
+        }
+        Modal::Palette => {
+            app.settings.tunnels.list.push(tunnel());
+            app.settings.snippets.list.push(snippet());
+            let _ = app.open_palette(None);
+            if let Some(palette) = app.w.palette.as_mut() {
+                palette.set_query("alice".into());
+            }
+            single(true)
+        }
+        Modal::AllSearch => {
+            let _ = app.toggle_all_search();
+            let state = app.w.all_search.as_mut().expect("open");
+            let generation = state.set_query("bastion").expect("a search");
+            let latest = std::sync::Arc::clone(&state.generation);
+            let results = crate::allsearch::search(
+                app.all_search_targets(),
+                "bastion",
+                false,
+                generation,
+                &latest,
+            )
+            .expect("results");
+            app.all_search_done(Some(std::sync::Arc::new(results)));
+            single(true)
+        }
+        Modal::Jobs => {
+            app.w.jobs = Some(crate::jobs::State::new(
+                vec![crate::jobs::Job {
+                    pane,
+                    started: std::time::Instant::now(),
+                    command: format!("ping {SAMPLE}"),
+                    place: "1: alice".into(),
+                    host: Some("db-prod-7.example.net".into()),
+                }],
+                std::time::Duration::ZERO,
+            ));
+            single(true)
+        }
+        Modal::PasteConfirm => {
+            app.w.pending_paste = Some(broadcast::PendingPaste {
+                source: pane,
+                text: format!("{SAMPLE}\n{SAMPLE}\n"),
+                targets: vec![pane],
+                snippet: None,
+                editor: false,
+            });
+            // It counts the lines and panes; the text itself is not shown.
+            single(false)
+        }
+    }
+}
+
+/// The case card: its list of case files, the fields of a new case, an open case.
+fn open_case(app: &mut App, variant: usize) -> Option<bool> {
+    use crate::case::{store, Draft, Kind};
+    use crate::case_app::Event;
+    use crate::case_card::Mode;
+    let dir = crate::test_dir::TempDir::new();
+    app.settings.recording.folder = dir.path().display().to_string();
+    let folder = store::folder(dir.path());
+    let (path, case) = store::create(
+        &folder,
+        "INC-7",
+        &format!("Login of {SAMPLE}"),
+        1_798_192_800_000,
+    )
+    .expect("created");
+    match variant {
+        0 => {
+            let _ = app.open_case_card(Some(Mode::List));
+            let summaries = store::list(&folder).expect("listed");
+            let card = app.w.case_card.as_mut().expect("open");
+            card.listing = crate::case_card::Listing::Ready(std::sync::Arc::new(summaries));
+        }
+        1 => {
+            let _ = app.open_case_card(Some(Mode::New));
+            let card = app.w.case_card.as_mut().expect("open");
+            card.title = SAMPLE.into();
+            card.id = "alice".into();
+        }
+        2 => {
+            let _ = app.open_case_card(None);
+            let _ = app.case_event(Event::Created(Ok((
+                path.clone(),
+                std::sync::Arc::new(case),
+            ))));
+            let draft = Draft {
+                kind: Some(Kind::Note),
+                text: SAMPLE.into(),
+                ..Draft::default()
+            };
+            let case = store::append(&path, &draft, 1_798_192_900_000).expect("added");
+            let _ = app.case_event(Event::Appended {
+                path,
+                added: 1,
+                case: Some(std::sync::Arc::new(case)),
+                error: None,
+            });
+        }
+        _ => return None,
+    }
+    // The folder goes with the test (the card only shows what it read).
+    std::mem::forget(dir);
+    Some(true)
+}
+
+/// Opens variant `variant` of `panel` with the sample; `None` once there are no more.
+fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
+    use crate::sidebar::Msg as Sidebar;
+    let launch = crate::connection::Launch {
+        host: "db-prod-7.example.net".into(),
+        user: Some("alice".into()),
+        connect: crate::hosts::Connect::Ssh,
+    };
+    match (panel, variant) {
+        (Panel::Runbooks, 0) => {
+            let _ = app.toggle_sidebar(panel);
+            app.w.runbooks.entries = vec![crate::runbook::Entry {
+                name: "alice on bastion".into(),
+                path: "/runbooks/alice.md".into(),
+            }];
+        }
+        (Panel::Runbooks, 1) => {
+            let _ = app.toggle_sidebar(panel);
+            let text = format!("# Restart {SAMPLE}\n\nLog in:\n\n```sh\nssh {SAMPLE}\n```\n");
+            app.w.runbooks.open = Some(crate::runbooks_app::Open {
+                entry: crate::runbook::Entry {
+                    name: "alice".into(),
+                    path: "/runbooks/alice.md".into(),
+                },
+                book: crate::runbook::parse(&text),
+                values: std::collections::BTreeMap::new(),
+            });
+        }
+        (Panel::Hosts, 0) => {
+            let _ = app.toggle_sidebar(panel);
+            let id = app.w.cockpit.loading.expect("a load runs");
+            let hosts = vec![
+                host("bastion", Some("alice")),
+                host("db-prod-7.example.net", None),
+                host("10.20.30.40", Some("alice")),
+            ];
+            let message = crate::cockpit_app::Msg::Loaded(id, Ok((hosts, Vec::new())));
+            let _ = app.update(crate::Message::Sidebar(Sidebar::Hosts(message)));
+        }
+        (Panel::Files, 0) => {
+            app.focused_mut().launch = Some(launch);
+            let _ = app.toggle_sidebar(panel);
+        }
+        (Panel::Files, 1) => {
+            let _ = app.toggle_sidebar(panel);
+            let files = &mut app.w.files;
+            files.at = Some(crate::files_app::At {
+                launch: Some(launch),
+                dir: "/home/alice/10.20.30.40".into(),
+            });
+            files.listing.entries = vec![crate::sftp::Entry {
+                name: "bob@example.org.txt".into(),
+                kind: crate::sftp::Kind::File,
+                size: Some(12),
+            }];
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+#[test]
+fn presentation_mode_masks_every_card_and_panel() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    // The window alone shows none of the sample: what shows below comes from what is open.
+    let (app, _) = app_with_sample();
+    let base = shown(&app);
+    assert!(leaks(&base).is_empty(), "{:#?}", leaks(&base));
+    for modal in Modal::KEY_ORDER {
+        for variant in 0.. {
+            let (mut app, target) = app_with_sample();
+            let Some(data) = open_modal(&mut app, target, modal, variant) else {
+                assert!(variant > 0, "{modal:?} is not opened here");
+                break;
+            };
+            assert!(app.is_open(modal), "{modal:?} {variant} did not open");
+            check(&mut app, &format!("{modal:?} {variant}"), data);
+        }
+    }
+    for panel in PANELS {
+        // A new panel does not compile here until it is listed in `PANELS`.
+        match panel {
+            Panel::Runbooks | Panel::Hosts | Panel::Files => {}
+        }
+        for variant in 0.. {
+            let (mut app, _) = app_with_sample();
+            if open_panel(&mut app, panel, variant).is_none() {
+                assert!(variant > 0, "{panel:?} is not opened here");
+                break;
+            }
+            assert!(
+                app.w.sidebar.shows(panel),
+                "{panel:?} {variant} did not open"
+            );
+            check(&mut app, &format!("{panel:?} {variant}"), true);
+        }
+    }
+}
+
+/// A surface outside the cards: how it is opened, whether it shows sample data.
+type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
+
+#[test]
+fn presentation_mode_masks_bars_headers_menus_and_notices() {
+    use crate::view::ViewEvent;
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let surfaces: [Surface; 15] = [
+        ("notice", |app, _| {
+            app.show_toast(format!("Command finished in {SAMPLE}"));
+            true
+        }),
+        ("notice bar", |app, _| {
+            app.notices.push(format!("Config: {SAMPLE}"));
+            true
+        }),
+        ("crash notice", |app, _| {
+            app.crash_hint = Some("/home/alice/bastion/crash.txt".into());
+            true
+        }),
+        ("pane header", |app, _| {
+            app.focused_mut().name = Some(SAMPLE.into());
+            true
+        }),
+        ("connection bar", |app, _| {
+            let pane = app.focused_mut();
+            pane.launch = Some(crate::connection::Launch {
+                host: "db-prod-7.example.net".into(),
+                user: Some("alice".into()),
+                connect: crate::hosts::Connect::Ssh,
+            });
+            pane.status = crate::connection::Status::Disconnected;
+            true
+        }),
+        ("watch bar", |app, target| {
+            let watch = crate::watch::Watch::new(
+                format!("ping {SAMPLE}"),
+                std::time::Duration::from_secs(2),
+                false,
+                false,
+                std::time::Instant::now(),
+            );
+            app.watches.insert(target.pane, watch);
+            true
+        }),
+        ("block header", |app, target| {
+            app.focused_mut().blocks.hover = Some(target.block);
+            // Its time, duration and exit code; the command is the terminal's.
+            false
+        }),
+        ("input line", |app, _| {
+            let _ = app.toggle_input_line();
+            if let Some(line) = app.tab_mut().input_line.as_mut() {
+                line.value = format!("ssh {SAMPLE}");
+            }
+            true
+        }),
+        ("search bar", |app, _| {
+            let _ = app.open_search();
+            if let Some(search) = app.focused_mut().search.as_mut() {
+                search.query = "bob@example.org".into();
+            }
+            true
+        }),
+        ("input editor", |app, target| {
+            let _ = app.toggle_editor(target.pane);
+            // Its field draws what is masked invisible (see `present_view::Hide`); the walk
+            // does not see an editor's text, so only the rest of the bar counts here.
+            false
+        }),
+        ("context menu", |app, target| {
+            let _ = app.update(crate::Message::View(
+                target.pane,
+                ViewEvent::ContextMenu {
+                    position: iced::Point::new(10.0, 20.0),
+                    block: Some(target.block),
+                },
+            ));
+            false
+        }),
+        ("tab menu", |app, _| {
+            let first = app.w.key;
+            let _ = app.open_window_for_test();
+            app.w.tabs[0].name = Some(SAMPLE.into());
+            app.make_acting(first);
+            let tab = app.tab().id;
+            app.open_tab_menu(tab);
+            true
+        }),
+        ("profile menu", |app, _| {
+            app.open_profile_menu();
+            false
+        }),
+        ("broadcast menu", |app, _| {
+            let _ = app.open_broadcast_menu();
+            false
+        }),
+        ("presentation menu", |app, _| {
+            let _ = app.present_open_menu();
+            false
+        }),
+    ];
+    for (what, open) in surfaces {
+        let (mut app, target) = app_with_sample();
+        let data = open(&mut app, target);
+        check(&mut app, what, data);
+    }
+}
+
+/// The items of a `use` list (`a, b::{c, d}, e`) at its top level.
+fn use_items(list: &str) -> Vec<String> {
+    let (mut items, mut depth, mut item) = (Vec::new(), 0, String::new());
+    for c in list.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => {
+                items.push(std::mem::take(&mut item).trim().to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        item.push(c);
+    }
+    items.push(item.trim().to_owned());
+    items
+}
+
+/// The direct uses of iced's text widgets in `code` (they would show unmasked text).
+fn direct_uses(code: &str) -> Vec<String> {
+    const NAMES: [&str; 3] = ["text", "text_input", "span"];
+    let mut found = Vec::new();
+    for (at, _) in code.match_indices("use iced::widget::") {
+        let rest = &code[at + "use iced::widget::".len()..];
+        let list = &rest[..rest.find(';').unwrap_or(rest.len())];
+        let list = list
+            .strip_prefix('{')
+            .and_then(|l| l.strip_suffix('}'))
+            .unwrap_or(list);
+        found.extend(
+            use_items(list)
+                .into_iter()
+                .filter(|item| NAMES.contains(&item.as_str())),
+        );
+    }
+    for name in NAMES {
+        let call = format!("widget::{name}(");
+        for (at, _) in code.match_indices(&call) {
+            let before = &code[..at];
+            if !before.ends_with("present_view::") {
+                found.push(call.clone());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn every_view_takes_its_text_widgets_from_here() {
+    // A text built with iced's own widgets would show what presentation mode hides.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut folders = vec![root];
+    let mut files = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("the sources") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs")
+                || path
+                    .file_name()
+                    .is_some_and(|name| name == "present_view.rs" || name == "present_cover.rs")
+            {
+                continue;
+            }
+            files += 1;
+            let source = std::fs::read_to_string(&path).expect("a source");
+            let code = source
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(&source);
+            let found = direct_uses(code);
+            assert!(
+                found.is_empty(),
+                "{}: {found:?} (take them from crate::present_view)",
+                path.display()
+            );
+        }
+    }
+    assert!(files > 100);
+    assert_eq!(
+        direct_uses("use iced::widget::{button, text, text::Wrapping};\nwidget::span(x)"),
+        ["text", "widget::span("]
+    );
+    assert!(direct_uses("crate::present_view::text(x); use iced::widget::text_editor;").is_empty());
+}

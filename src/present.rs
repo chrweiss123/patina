@@ -42,6 +42,8 @@ type Found = (Arc<[Range<usize>]>, bool);
 
 /// The masking of one setting and one set of known names.
 pub struct Masker {
+    /// Tells this masking from the ones before it (a text editor highlights again).
+    id: u64,
     redactor: RefCell<Redactor>,
     /// (inside a private key before the line, the line) → what was found.
     cache: RefCell<HashMap<(bool, String), Found>>,
@@ -78,7 +80,9 @@ impl Masker {
             known_hosts: hosts,
             known_users: users,
         };
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Masker {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             redactor: RefCell::new(Redactor::new(options)),
             cache: RefCell::default(),
             skipped: errors.len(),
@@ -88,6 +92,16 @@ impl Masker {
     /// How many own patterns cannot be used (they are skipped).
     pub fn skipped(&self) -> usize {
         self.skipped
+    }
+
+    /// Tells this masking from every other one.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// What is masked in `line` (byte ranges, sorted).
+    pub fn finds(&self, line: &str) -> Arc<[Range<usize>]> {
+        self.line(false, line).0
     }
 
     /// The finds of `line`, which starts inside a private key or not (`key`).

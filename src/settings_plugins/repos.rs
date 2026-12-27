@@ -6,7 +6,8 @@
 //! Nothing here contacts a repository: "Fetch", "Check" and "Install" are requests the
 //! application carries out (`plugin_app/repos.rs`).
 
-use iced::widget::{column, container, row, space, text, text_input};
+use crate::present_view::{text, text_input};
+use iced::widget::{column, container, row, space};
 use iced::{Alignment, Element, Length};
 
 use super::{

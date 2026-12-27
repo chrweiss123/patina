@@ -13,9 +13,10 @@
 //! (the panel stays open), a click into a pane does too, a click into the sidebar takes it
 //! again. While the sidebar has the keyboard no key reaches a shell; shortcuts still work.
 
+use crate::present_view::text;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Background, Border, Element, Length, Padding, Task};
 
 use crate::i18n::tr;

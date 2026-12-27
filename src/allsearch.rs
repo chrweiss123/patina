@@ -8,6 +8,7 @@
 //! changed meanwhile. The matches are bounded (`MAX_PER_PANE`, `MAX_TOTAL`), only kept while
 //! the card is open and never logged.
 
+use crate::present_view::{span, text, text_input};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -17,9 +18,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, responsive, rich_text, row, scrollable, span, text, text_input,
-};
+use iced::widget::{button, column, container, responsive, rich_text, row, scrollable};
 use iced::{Element, Length, Padding, Size, Task};
 
 use crate::fonts;
@@ -447,7 +446,9 @@ impl State {
                 let Some(hit) = results.groups.get(group).and_then(|g| g.hits.get(hit)) else {
                     return container(text("")).into();
                 };
-                let chars: Vec<char> = hit.preview.chars().collect();
+                let chars: Vec<char> = crate::present_view::shown(hit.preview.as_str())
+                    .chars()
+                    .collect();
                 let part = |range: Range<usize>| -> String {
                     chars[range.start.min(chars.len())..range.end.min(chars.len())]
                         .iter()

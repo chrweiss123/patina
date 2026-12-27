@@ -100,6 +100,7 @@ mod patina {
     pub mod portal;
     pub mod present;
     pub mod present_settings;
+    pub mod present_view;
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;

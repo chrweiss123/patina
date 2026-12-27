@@ -11,7 +11,8 @@
 //! confirmation shown before a dangerous command reaches a live host.
 //! `main.rs` keeps the state and decides when to ask (`App::broadcast_send`).
 
-use iced::widget::{column, container, row, text};
+use crate::present_view::{span, text};
+use iced::widget::{column, container, row};
 use iced::{Element, Length};
 
 use crate::broadcast::Origin;
@@ -1176,20 +1177,27 @@ pub fn rule_hints(ask: &crate::rules::ask::Ask) -> Vec<String> {
 /// pane and the host, the hints.
 fn rule_part<'a>(ask: &crate::rules::ask::Ask) -> Element<'a, Msg> {
     use crate::rules::template::Part;
-    use iced::widget::{rich_text, span};
+    use iced::widget::rich_text;
     let t = theme::tokens();
-    let spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = ask
+    let runs: Vec<String> = ask
         .parts
         .iter()
         .map(|part| match part {
-            Part::Text(text) => {
-                span(text.chars().map(visible_char).collect::<String>()).color(t.text)
-            }
-            Part::Value { quoted, .. } => {
-                span(quoted.chars().map(visible_char).collect::<String>())
-                    .color(t.copper_text_strong)
-                    .background(t.copper_soft)
-            }
+            Part::Text(text) => text.chars().map(visible_char).collect(),
+            Part::Value { quoted, .. } => quoted.chars().map(visible_char).collect(),
+        })
+        .collect();
+    // Masked as one command: a find may run over a value's edge.
+    let shown = crate::present_view::shown_parts(runs.iter().map(String::as_str));
+    let spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = ask
+        .parts
+        .iter()
+        .zip(shown)
+        .map(|(part, run)| match part {
+            Part::Text(_) => span(run).color(t.text),
+            Part::Value { .. } => span(run)
+                .color(t.copper_text_strong)
+                .background(t.copper_soft),
         })
         .collect();
     let command = rich_text(spans)

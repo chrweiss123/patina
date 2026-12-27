@@ -12,11 +12,11 @@
 use crate::anim;
 use crate::fonts;
 use crate::icons::{self, Glyph};
+use crate::present_view::{text, text_input};
 use crate::theme::{self, dim, ButtonKind, PillKind, Surface};
 use iced::widget::text::IntoFragment;
 use iced::widget::{
-    button, column, container, mouse_area, opaque, row, space, text, text_editor, text_input,
-    toggler, Container,
+    button, column, container, mouse_area, opaque, row, space, text_editor, toggler, Container,
 };
 use iced::{alignment, Background, Border, Color, Element, Length, Padding};
 

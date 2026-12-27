@@ -11,13 +11,14 @@
 //! It also holds the rule that turns the foreground process of a pane into a
 //! history entry (`seen_connection`, `connection_to_record`).
 
+use crate::present_view::{text, text_input};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, responsive, row, scrollable};
 use iced::{Element, Length, Padding, Size};
 
 use crate::fonts;
@@ -155,6 +156,11 @@ pub struct Picker {
 static NEXT_LOAD: AtomicU64 = AtomicU64::new(1);
 
 impl Picker {
+    /// All hosts loaded so far (presentation mode masks their names).
+    pub fn all_hosts(&self) -> &[Host] {
+        self.hosts.as_deref().unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         let mut picker = Self {
             search_id: iced::widget::Id::unique(),

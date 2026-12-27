@@ -7,9 +7,10 @@
 //! through them too), Home and End jump, Enter and Space choose, Escape closes. The logic
 //! is pure (`State`, `choices`, `key`); `overlay` and `confirm_dialog` only draw.
 
+use crate::present_view::text;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, row, text, Space};
+use iced::widget::{button, column, container, row, Space};
 use iced::{Background, Border, Color, Element, Length, Point, Size};
 
 use crate::focus::{self, Scope, Spec};

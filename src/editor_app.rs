@@ -20,6 +20,7 @@
 //! after the cursor and the list Ctrl+R opens (`editor::suggest`, with the snippets that fit
 //! the pane). Suggestions only fill the field; nothing runs before Enter.
 
+use crate::present_view::{span, text};
 use std::sync::Arc;
 
 use iced::keyboard::key::{Named, NativeCode, Physical};
@@ -27,9 +28,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::text::Span;
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::text_editor::{Binding, Content, KeyPress, Status};
-use iced::widget::{
-    button, column, container, rich_text, row, scrollable, span, text, text_editor,
-};
+use iced::widget::{button, column, container, rich_text, row, scrollable, text_editor};
 use iced::{Background, Border, Color, Element, Length, Task};
 
 use crate::broadcast::{self, Origin};
@@ -262,6 +261,7 @@ pub(crate) fn bar<'a>(
                 unclosed: unclosed.map(|found| place(&typed, found.at)),
                 scheme: crate::colors::scheme(),
                 font: metrics.font,
+                masking: crate::present_view::generation(),
             },
             highlight::format,
         )
@@ -387,9 +387,11 @@ fn place(text: &str, offset: usize) -> (usize, usize) {
 /// field's font, size, line height, wrapping and padding, so the rest starts right after the
 /// cursor whatever the characters' widths.
 fn ghost<'a>(typed: String, rest: &str, metrics: CellMetrics) -> Element<'a, Message> {
+    // Masked as one text: a find may start in what was typed.
+    let mut parts = crate::present_view::shown_parts([typed.as_str(), rest]).into_iter();
     let spans: Vec<Span<'a, (), iced::Font>> = vec![
-        span(typed).color(Color::TRANSPARENT),
-        span(rest.to_owned()).color(theme::tokens().text_tertiary),
+        span(parts.next().unwrap_or_default()).color(Color::TRANSPARENT),
+        span(parts.next().unwrap_or_default()).color(theme::tokens().text_tertiary),
     ];
     container(
         rich_text::<(), Message, iced::Theme, iced::Renderer>(spans)
@@ -436,7 +438,7 @@ fn one_line(text: &str) -> String {
 fn match_spans<'a>(label: &str, positions: &[usize]) -> Vec<Span<'a, (), iced::Font>> {
     let t = theme::tokens();
     let mut runs: Vec<(String, bool)> = Vec::new();
-    for (index, c) in label.chars().enumerate() {
+    for (index, c) in crate::present_view::shown(label).chars().enumerate() {
         let hit = positions.binary_search(&index).is_ok();
         match runs.last_mut() {
             Some((run, flag)) if *flag == hit => run.push(c),

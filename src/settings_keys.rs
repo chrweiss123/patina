@@ -11,6 +11,7 @@
 //! Backspace or Delete removes the shortcut, pure modifier presses are ignored, reserved or already used chords set an
 //! error text and keep waiting for another key.
 
+use crate::present_view::text;
 use std::collections::BTreeMap;
 
 use crate::focus::{self, Spec};
@@ -22,7 +23,7 @@ use crate::overlay;
 use crate::theme::{self, dim, ButtonKind};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, row, space, text};
+use iced::widget::{button, column, container, row, space};
 use iced::{Alignment, Background, Border, Color, Element, Length};
 
 /// Page state: which action waits for a key press and the last error.

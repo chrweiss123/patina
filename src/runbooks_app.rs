@@ -15,12 +15,13 @@
 //! step and its code as written (the variables as `{{name}}`, never their values); the
 //! command itself is in the log as for any typed command.
 
+use crate::present_view::text;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, row, scrollable, text};
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Border, Element, Length, Task};
 
 use crate::broadcast::Origin;

@@ -8,7 +8,8 @@
 //! policy does not allow is greyed out: its switch is locked and it has no page, but it can be
 //! removed.
 
-use iced::widget::{button, column, container, row, space, text};
+use crate::present_view::text;
+use iced::widget::{button, column, container, row, space};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use super::{

@@ -14,6 +14,7 @@
 //! output) is searched completely. Searches are also paced ([`Pacer`]): a flood of
 //! output is searched at most every 100 ms, and less often if a scan is expensive.
 
+use crate::present_view::{text, text_input};
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line};
@@ -28,7 +29,7 @@ use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind};
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
-use iced::widget::{button, container, row, text, text_input};
+use iced::widget::{button, container, row};
 use iced::{Element, Length};
 use std::time::{Duration, Instant};
 

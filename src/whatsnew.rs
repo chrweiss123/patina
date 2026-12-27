@@ -10,12 +10,13 @@
 //! The entries come from `CHANGELOG.md` (see `changelog.rs`) and are English only; the
 //! card around them is translated.
 
+use crate::present_view::{span, text};
 use std::io::Write;
 use std::path::Path;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, rich_text, row, scrollable, span, text, Id};
+use iced::widget::{column, container, responsive, rich_text, row, scrollable, Id};
 use iced::{Element, Length};
 
 use crate::changelog::{self, Release, Style};

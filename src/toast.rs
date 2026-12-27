@@ -7,10 +7,11 @@
 //!
 //! The text is always Patina's own (translated), never text from a program.
 
+use crate::present_view::text;
 use std::time::{Duration, Instant};
 
 use iced::mouse::Interaction;
-use iced::widget::{container, mouse_area, row, text};
+use iced::widget::{container, mouse_area, row};
 use iced::{Alignment, Element, Length};
 
 use crate::i18n::tr;

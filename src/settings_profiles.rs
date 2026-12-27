@@ -9,9 +9,10 @@
 //! is not rewritten on every keystroke. A field whose text cannot be used (an unclosed
 //! quote, a bad variable name) is not applied; the page says why, below the field.
 
+use crate::present_view::text;
 use std::time::Instant;
 
-use iced::widget::{column, container, row, space, text, text_editor};
+use iced::widget::{column, container, row, space, text_editor};
 use iced::{Element, Length, Subscription};
 
 use crate::config::Settings;

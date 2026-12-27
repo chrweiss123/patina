@@ -20,10 +20,11 @@
 //! confirmed for one. "Stop" always works (a run under way is not interrupted); a closed pane
 //! takes its watch with it. With "Stop when a run fails" an exit code other than 0 stops it.
 
+use crate::present_view::text;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime};
 
-use iced::widget::{container, text};
+use iced::widget::container;
 use iced::{Element, Length, Task};
 
 use crate::blocks::{self, BlockId};

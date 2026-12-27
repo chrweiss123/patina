@@ -9,9 +9,10 @@
 //! (or its group), or stop the running one. The logic is pure (`rows`, `State`, `key`);
 //! `overlay` only draws it.
 
+use crate::present_view::text;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Element, Length, Point, Size};
 
 use crate::broadcast::RingId;

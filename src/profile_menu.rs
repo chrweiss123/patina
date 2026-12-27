@@ -8,9 +8,10 @@
 //! bar at its right edge; the mouse wheel moves the window, the highlight takes it along.
 //! The logic is pure (`State`, `key`, `scroll`); `overlay` only draws it.
 
+use crate::present_view::text;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Element, Length, Point, Size};
 
 use crate::icons::{self, Glyph};

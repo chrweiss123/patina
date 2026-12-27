@@ -3,10 +3,10 @@
 //! the notice about the renderer (see `render_mode.rs`), and the limit of panes (see
 //! `session::pane_limit`).
 
+use crate::present_view::text;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::text;
 use iced::{Element, Length, Task};
 
 use crate::i18n::{fill, tr};

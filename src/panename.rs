@@ -2,7 +2,8 @@
 //! Pane names: sanitising, the inline rename state and the header row (pills
 //! and name) above the terminal canvas of a pane.
 
-use iced::widget::{container, mouse_area, row, text, text_input};
+use crate::present_view::{text, text_input};
+use iced::widget::{container, mouse_area, row};
 use iced::{Element, Length};
 
 use crate::i18n::tr;

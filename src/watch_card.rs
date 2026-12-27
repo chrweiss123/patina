@@ -10,11 +10,10 @@
 //! Keys: Enter in a field starts, Escape closes, Tab and Shift+Tab move between the controls;
 //! over the runs, Left and Right (or Page Up and Page Down) step to the older and newer runs.
 
+use crate::present_view::{span, text, text_input};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    column, container, responsive, rich_text, row, scrollable, space, span, text, text_input,
-};
+use iced::widget::{column, container, responsive, rich_text, row, scrollable, space};
 use iced::{Element, Length, Task};
 
 use crate::clock::ClockZone;
@@ -401,7 +400,10 @@ fn find_run(watch: &Watch, number: Option<u64>) -> Option<(usize, &Run)> {
 /// One line of a run, its changes painted.
 fn line_view<'a>(line: &str, mark: &LineMark) -> Element<'a, Msg> {
     let t = theme::tokens();
-    let chars: Vec<char> = line.chars().take(MAX_SHOWN_CHARS).collect();
+    let chars: Vec<char> = crate::present_view::shown(line)
+        .chars()
+        .take(MAX_SHOWN_CHARS)
+        .collect();
     let part = |from: usize, to: usize| -> String {
         chars[from.min(chars.len())..to.min(chars.len())]
             .iter()

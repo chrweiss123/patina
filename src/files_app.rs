@@ -14,12 +14,13 @@
 //! another one ends the connection to the first. The work runs on a thread each
 //! ([`App::files_job`]); its answer comes back to the window as [`Msg::Done`].
 
+use crate::present_view::{text, text_input};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, image, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, image, row, scrollable};
 use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
