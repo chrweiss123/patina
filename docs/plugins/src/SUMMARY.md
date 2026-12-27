@@ -36,6 +36,7 @@
   - [send-selection: a palette command](examples/send-selection.md)
   - [alarm-feed: network and a channel](examples/alarm-feed.md)
   - [alarm-hint: reading a channel](examples/alarm-hint.md)
+  - [github: the pane's Git repository](examples/github.md)
 
 # Appendix
 

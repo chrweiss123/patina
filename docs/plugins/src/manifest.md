@@ -77,8 +77,9 @@ title_de = "Auswahl an das nächste Pane senden"
 
 Use `api = 2` for new plugins. An `api = 1` manifest with anything of API 2 (`[network]`,
 `[secret]`, `[[channel]]`, `reads`, `[[setting]]`, `refresh_interval`, or one of the rights
-`channel.publish`, `channel.read`, `rule.events`, `rule.suggest`) is refused. A plugin with
-`[[setting]]` needs Patina 0.12 or newer; older versions refuse it ("unknown entry").
+`channel.publish`, `channel.read`, `rule.events`, `rule.suggest`, `pane.git`) is refused. A plugin with
+`[[setting]]` needs Patina 0.12 or newer; older versions refuse it ("unknown entry"). The right
+`pane.git` needs Patina 2.0 or newer.
 
 ## The TOML Patina reads
 

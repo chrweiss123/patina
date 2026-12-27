@@ -36,6 +36,7 @@
 - [Command blocks](command-blocks.md)
 - [Table view](table-view.md)
 - [Watch mode](watch-mode.md)
+- [Git info](git-info.md)
 - [Input editor](input-editor.md)
 - [Notifications](notifications.md)
 - [Job overview](job-overview.md)

@@ -2147,6 +2147,14 @@ pub fn terminal<'a>(
                                 Change::HighlightUserHost,
                             ),
                         ),
+                        setting(
+                            tr("Git info in the pane header").to_owned(),
+                            Some(
+                                tr("Shows branch, changed files, ahead/behind and the last commit of the folder a local pane is in. Patina only runs read-only git commands on this computer (never fetch, pull or push) and never looks at panes of hosts.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.git_info, Change::GitInfo),
+                        ),
                     ],
                 ),
                 section(Some(tr("Notifications")), vec![notify_delay_row(settings)]),
@@ -2171,6 +2179,7 @@ pub fn terminal<'a>(
 pub(crate) fn terminal_changed(settings: &Settings) -> usize {
     usize::from(!settings.shell.integration)
         + usize::from(!settings.terminal.highlight_user_host)
+        + usize::from(!settings.terminal.git_info)
         + usize::from(
             settings.notifications.finished_after_secs
                 != crate::config::DEFAULT_FINISHED_AFTER_SECS,

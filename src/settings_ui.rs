@@ -207,6 +207,8 @@ pub enum Change {
     HighlightUserHost(bool),
     /// Log highlighting in panes whose profile has no value of its own.
     LogHighlight(bool),
+    /// Git info in the header row of local panes.
+    GitInfo(bool),
     ShellIntegration(bool),
     /// New panes start with the input editor.
     EditorEnabled(bool),
@@ -314,6 +316,7 @@ impl Change {
             Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::LogHighlight(value) => settings.terminal.log_highlight = value,
+            Change::GitInfo(value) => settings.terminal.git_info = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
             Change::EditorSuggestions(value) => settings.editor.suggestions = value,
@@ -1657,6 +1660,10 @@ mod tests {
             (
                 Change::HighlightUserHost(false),
                 Box::new(|s| s.terminal.highlight_user_host = false),
+            ),
+            (
+                Change::GitInfo(false),
+                Box::new(|s| s.terminal.git_info = false),
             ),
             (
                 Change::ShellIntegration(false),

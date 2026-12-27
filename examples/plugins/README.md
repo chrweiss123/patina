@@ -9,11 +9,12 @@ part of Patina's build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk` 0.4: the request and answer types (API 1 and 2, settings fields) and the `patina_plugin!` macro |
+| `sdk/`            | `patina-plugin-sdk` 0.5: the request and answer types (API 1 and 2, settings fields, the pane's Git repository) and the `patina_plugin!` macro |
 | `hosts-list/`     | a host source: three hosts for quick connect, and a suggested rule for them (API 2; rights `hosts`, `rule.suggest`) |
 | `send-selection/` | a palette command that types the selection into the next pane, or the active one as its settings field says (API 2; rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
 | `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel; settings fields for the path, the severity and the hosts (API 2; rights `network`, `channel.publish`) |
 | `alarm-hint/`     | reads that channel: a hint in the header and the hosts with alarms in quick connect; settings fields for when it shows (API 2; rights `channel.read`, `status`, `hosts`) |
+| `github/`         | the pull request and CI status of the focused pane's branch from api.github.com, with an optional token (API 2, Patina 2.0; rights `status`, `palette`, `network`, `pane.git`) |
 | `pack.sh`         | packs (and optionally signs) a plugin into a `.patina-plugin` file |
 
 ## Build
@@ -25,7 +26,7 @@ cargo test                      # the handlers, natively
 ```
 
 The modules are in `target/wasm32-unknown-unknown/release/` (`hosts_list.wasm`,
-`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`). The release profile keeps them small (`opt-level = "s"`,
+`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`, `github.wasm`). The release profile keeps them small (`opt-level = "s"`,
 LTO, `panic = "abort"`, stripped).
 
 ## Pack, sign, check
@@ -118,7 +119,7 @@ API 2 adds these (an `api = 1` manifest with any of them is refused):
 
 ```toml
 api = 2
-rights = ["network", "channel.publish", "channel.read", "status"]   # also "rule.events", "rule.suggest"
+rights = ["network", "channel.publish", "channel.read", "status"]   # also "rule.events", "rule.suggest", "pane.git"
 refresh_interval = 60                     # optional: 0, or a refresh call every 30 to 86400 s
 reads = ["alarm-feed.alarms"]             # channels of other plugins (at most 4); needs "channel.read"
 
@@ -157,9 +158,10 @@ else (`host`, `content-length`, `content-type`, `cookie`, `user-agent`,
 | `channel.read` | API 2: the channels of other plugins it lists in `reads` that the user approved |
 | `rule.events` | API 2: events of the user's rules whose action names the plugin |
 | `rule.suggest` | API 2: suggest rules (at most 8); the user accepts each one, and they never run without asking |
+| `pane.git`    | API 2, Patina 2.0: in `command`, `status` and `refresh` calls the Git repository of the focused local pane (`git`: branch, upstream, remote host and path) |
 
 `files` and `programs` may appear in a manifest but are always refused in this
-version. `screen.read`, `pane.send`, `rule.events` and every server start switched off at
+version. `screen.read`, `pane.send`, `rule.events`, `pane.git` and every server start switched off at
 install; with `screen.read` and `pane.send`, or `screen.read` and `network`,
 the plugin is marked **powerful** everywhere. Text sent to a live pane, or to
 several panes (broadcast), always waits for the user's confirmation. Every
@@ -394,6 +396,26 @@ key, or a rule Patina would not accept, drops that suggestion. A suggested rule
 never runs without asking; only the user can allow that later, for a rule
 whose command is on their allow list. An administrator's policy can turn rules
 from plugins off.
+
+### The pane's Git repository (API 2, Patina 2.0)
+
+With the right `pane.git` (off at install), the `command`, `status` and
+`refresh` calls carry the Git repository of the focused pane's folder, as
+Patina read it with read-only git commands (the SDK has `Request::git`):
+
+```json
+"git":{"branch":"feature/x","upstream":"feature/x","remote":{"host":"github.com","path":"owner/repo"}}
+```
+
+`branch` is missing for a detached HEAD, `upstream` (the branch's name on its
+remote, without the remote's name) without an upstream, `remote` (of the
+upstream, else `origin`; host in lowercase without port and user, path without
+`.git`) when there is none or Patina does not understand its URL. Credentials
+never reach the plugin. The whole member is missing without the right, for a
+remote (ssh) pane, outside a repository, when the user switched the Git info
+off (Settings → Terminal), and always in `fetched`, `hosts`, `snippets`,
+`rules` and `rule_event` calls. Older Patinas refuse a manifest with this
+right.
 
 ## The module (ABI)
 

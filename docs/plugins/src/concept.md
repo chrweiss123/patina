@@ -64,7 +64,7 @@ page.
 
 The manifest asks for rights; the user grants each one and can take it back at any time. Rights
 that see or type into a terminal or reach other machines (`screen.read`, `pane.send`,
-`network`, `rule.events`) and every server start **off** at install. A plugin with
+`network`, `rule.events`, `pane.git`) and every server start **off** at install. A plugin with
 `screen.read` and `pane.send`, or `screen.read` and `network`, is marked **powerful**
 everywhere. See [Rights](rights.md).
 

@@ -43,6 +43,7 @@ images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the 
 kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
+git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
 
 [editor]                   # the input editor, see Input editor
 enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane

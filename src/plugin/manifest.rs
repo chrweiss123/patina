@@ -1038,7 +1038,8 @@ fn build(
         || rights.contains(&Right::ChannelPublish)
         || rights.contains(&Right::ChannelRead)
         || rights.contains(&Right::RuleEvents)
-        || rights.contains(&Right::RuleSuggest);
+        || rights.contains(&Right::RuleSuggest)
+        || rights.contains(&Right::PaneGit);
     if api == 1 && stage_two {
         return Err(ManifestError::Invalid("api"));
     }

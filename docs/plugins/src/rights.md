@@ -20,6 +20,7 @@ refused and written to the action log as "refused".
 | `channel.read` | 2 | on | the channels of other plugins it lists in `reads` that the user approved |
 | `rule.events` | 2 | **off** | events of the user's rules whose action names the plugin |
 | `rule.suggest` | 2 | on | suggest rules; the user accepts each one, and they never run without asking |
+| `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
 | `files` | – | never | known, always refused in this version |
 | `programs` | – | never | known, always refused in this version |
 
@@ -101,6 +102,35 @@ See [Data channels](channels.md).
 ### `rule.events` and `rule.suggest`
 
 See [Rules](rules.md).
+
+### `pane.git`
+
+`command`, `status` and `refresh` calls carry `git`: the Git repository of the focused pane's
+folder, as Patina read it with read-only git commands (Patina 2.0; Rust: `request.git`).
+
+```json
+{"api":2,"call":"status","lang":"en",
+ "git":{"branch":"feature/x","upstream":"feature/x","remote":{"host":"github.com","path":"owner/repo"}}}
+```
+
+| Member | What it is |
+|---|---|
+| `branch` | the local branch; missing when HEAD is detached |
+| `upstream` | the name of the upstream branch on its remote, without the remote's name (`feature/x`, not `origin/feature/x`); missing without an upstream |
+| `remote` | the remote of the upstream, else `origin`: `host` (a lowercase DNS name without port and user) and `path` (without leading or trailing `/` and without `.git`, such as `owner/repo`); missing when there is no such remote or its URL is not an http(s), ssh, scp-like or git URL |
+
+Credentials in a remote's URL never reach the plugin. `git` is missing without the right, when
+the focused pane is a remote (ssh) pane, when its folder is not in a repository, and when the
+user switched Patina's Git info off (`git_info`, Settings → Terminal). It is never in
+`fetched`, `hosts`, `snippets`, `rules` or `rule_event` calls: keep what you need in the
+`state` of a request. Patina 1.0 and older refuse a manifest with this right; a repository
+entry of such a plugin gets `min_patina` 2.0.0. See [github](examples/github.md).
+
+Every hand-over is in the action log. With `network` the plugin can send the repository path
+and branch to its servers; the review says so, but the combination is not marked powerful (no
+screen text is involved).
+`patina --check-plugin` hands such a plugin a sample repository (`github.com`,
+`octocat/hello-world`, branch `main`), so the check shows the requests it would ask for.
 
 ## Powerful plugins
 

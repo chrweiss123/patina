@@ -1158,6 +1158,7 @@ impl App {
                 .collect()
         };
         let settings = plugin.fields.json.clone();
+        let git = self.plugin_pane_git(plugin, call);
         Some(Job {
             plugin: name.to_owned(),
             api,
@@ -1167,12 +1168,13 @@ impl App {
                 Call::Command { id, .. } => Some(id.clone()),
                 _ => None,
             },
-            request: api::request_fitted_with(
+            request: api::request_fitted_git(
                 call,
                 manifest.api,
                 lang,
                 channels,
                 settings.as_deref(),
+                git.as_ref(),
             ),
             timeout: CALL_TIMEOUT,
             hosts,
@@ -1182,6 +1184,25 @@ impl App {
             secrets,
             settings,
         })
+    }
+
+    /// The Git repository of the focused pane for `plugin`'s `call`: only with the right
+    /// `pane.git` (API 2), in `command`, `status` and `refresh` calls, and only what the Git info
+    /// found for a local pane (nothing while it is switched off). Each hand-over is in the
+    /// action log.
+    fn plugin_pane_git(&self, plugin: &Plugin, call: &Call) -> Option<api::PaneGit> {
+        if plugin.installed.manifest.api < 2
+            || !plugin.may(Right::PaneGit)
+            || !matches!(call, Call::Command { .. } | Call::Status | Call::Refresh)
+            || !self.settings.terminal.git_info
+        {
+            return None;
+        }
+        let pane = self.focused();
+        let git = api::PaneGit::of(pane.git_info()?);
+        self.plugins
+            .record(plugin.name(), Right::PaneGit, Some(pane.id), Outcome::Ok);
+        Some(git)
     }
 
     /// The host sources of the running plugins with the right `hosts` (quick connect).
@@ -3087,18 +3108,28 @@ fn remove_plugin(
     (Ok(name), token)
 }
 
-/// The request of `--check-plugin` for `call`: no channels, the defaults of the settings fields.
+/// The request of `--check-plugin` for `call`: no channels, the defaults of the settings fields,
+/// and for a plugin with `pane.git` a sample repository (so the check shows what it asks for).
 fn check_request(
     call: &Call,
     manifest: &plugin::manifest::Manifest,
     settings: Option<&api::SettingsJson>,
 ) -> Vec<u8> {
-    api::request_json_full(
+    let git = manifest.requests(Right::PaneGit).then(|| api::PaneGit {
+        branch: Some("main".to_owned()),
+        upstream: Some("main".to_owned()),
+        remote: Some(api::GitRemote {
+            host: "github.com".to_owned(),
+            path: "octocat/hello-world".to_owned(),
+        }),
+    });
+    api::request_json_git(
         call,
         manifest.api,
         crate::i18n::language(),
         &plugin::channels::Channels::new(),
         settings,
+        git.as_ref(),
     )
 }
 
@@ -4386,6 +4417,44 @@ mod tests {
             result: Err(CallError::Timeout),
         }));
         assert_eq!(outcomes(&app, Right::Network), [Outcome::Failed]);
+    }
+
+    #[test]
+    fn the_focused_panes_git_goes_only_to_plugins_with_pane_git() {
+        let with_git = NET.replace("\"palette\"]", "\"palette\", \"pane.git\"]");
+        let plain = NET.replace("name = \"net\"", "name = \"plain\"");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with_fetcher(
+            vec![
+                fixtures::installed_from(&with_git),
+                fixtures::installed_from(&plain),
+            ],
+            Arc::new(Fake::default()),
+            Arc::new(Canned::default()),
+        );
+        let request = |app: &App, name: &str, call: &Call| -> serde_json::Value {
+            serde_json::from_slice(&app.plugin_job(name, call).expect("a job").request).unwrap()
+        };
+        // Outside a repository: nothing.
+        assert!(request(&app, "net", &Call::Status).get("git").is_none());
+        app.focused_mut().git.info = Some(Arc::new(crate::git_info::GitInfo {
+            branch: Some("main".into()),
+            remote: crate::git_info::parse_remote("git@github.com:owner/repo.git"),
+            ..Default::default()
+        }));
+        let json = request(&app, "net", &Call::Status);
+        assert_eq!(
+            json["git"],
+            serde_json::json!({"branch": "main",
+                "remote": {"host": "github.com", "path": "owner/repo"}})
+        );
+        assert_eq!(outcomes(&app, Right::PaneGit), [Outcome::Ok]);
+        assert!(request(&app, "plain", &Call::Status).get("git").is_none());
+        assert!(request(&app, "net", &Call::Snippets).get("git").is_none());
+        // With the Git info switched off, plugins get nothing either.
+        app.settings.terminal.git_info = false;
+        assert!(request(&app, "net", &Call::Refresh).get("git").is_none());
+        assert_eq!(outcomes(&app, Right::PaneGit), [Outcome::Ok]);
     }
 
     #[test]

@@ -279,6 +279,9 @@ pub const ENTRIES: &[Entry] = &[
         .advanced()
         .keywords(&["osc 133", "prompt", "blocks"]),
     row(Terminal, Some("Shell"), "Highlight user@host in the prompt").advanced(),
+    row(Terminal, Some("Shell"), "Git info in the pane header")
+        .advanced()
+        .keywords(&["git", "branch", "zweig", "commit"]),
     row(
         Terminal,
         Some("Notifications"),

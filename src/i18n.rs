@@ -28,6 +28,7 @@ mod de_evidence;
 mod de_extras;
 mod de_fixes;
 mod de_formats;
+mod de_git;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
@@ -76,7 +77,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 65] = [
+const TABLES: [&[(&str, &str)]; 66] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -142,6 +143,7 @@ const TABLES: [&[(&str, &str)]; 65] = [
     de_jobs::ENTRIES,
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
+    de_git::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -611,6 +613,7 @@ pub(crate) mod tests {
             include_str!("workspaces.rs"),
             include_str!("workspaces_app.rs"),
             include_str!("settings_workspaces.rs"),
+            include_str!("git_app.rs"),
         ] {
             assert_translated(source);
         }

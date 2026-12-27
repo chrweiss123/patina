@@ -23,6 +23,7 @@ what a plugin in another language reads and writes.
 | `channels` | API 2, all but `fetched` | the channels the plugin may read that hold data ([Data channels](channels.md)) |
 | `rule_event` | `rule_event` | the event ([Rules](rules.md)) |
 | `settings` | all, if the plugin has settings fields | the values ([Settings fields](settings.md)) |
+| `git` | `command`, `status`, `refresh`, with `pane.git` | the Git repository of the focused local pane: `branch`, `upstream`, `remote` with `host` and `path` ([Rights](rights.md#panegit)) |
 
 Members that do not apply are left out. A request is at most 256 KiB: when it would be larger,
 Patina leaves out the largest channels first, then cuts the longer of screen and selection in

@@ -50,6 +50,8 @@ mod focus;
 mod fonts;
 mod formats;
 mod frame_pace;
+mod git_app;
+mod git_info;
 mod graphics;
 mod group;
 mod group_app;
@@ -634,6 +636,8 @@ struct Pane {
     editor: Option<editor_app::PaneEditor>,
     /// The tmux pane it shows (see `tmux_app.rs`): no process of its own, tmux sizes it.
     tmux: Option<tmux_app::PaneRef>,
+    /// Git info of its folder in the header row (see `git_app.rs`).
+    git: git_app::PaneGit,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -1325,6 +1329,8 @@ enum Message {
     ScrollbackSaved(Result<PathBuf, String>, bool),
     /// The rule engine (see `rules_app.rs`).
     Rules(rules_app::Msg),
+    /// Git info of local panes (see `git_app.rs`).
+    Git(git_app::Msg),
 }
 
 impl Message {
@@ -3753,6 +3759,7 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
+                self.git_command_finished(pane);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -3782,6 +3789,7 @@ impl App {
             Message::BlockSaved(result, cut) => self.block_saved(result, cut),
             Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::Rules(message) => return self.rules_message(message),
+            Message::Git(msg) => return self.git_message(msg),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -4881,6 +4889,7 @@ impl App {
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
         self.sync_meter();
+        self.sync_git_info();
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
@@ -6041,6 +6050,7 @@ impl App {
                     copy_host: Some(Message::CopyPromptHost(id)),
                     note: pane.note.as_deref(),
                     shared: pane.shared && pane.status.is_running(),
+                    git: pane.git_info().map(git_app::header),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6720,6 +6730,7 @@ impl App {
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
+        subscriptions.push(self.git_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }
@@ -10389,6 +10400,7 @@ impl Pane {
             net_warning: None,
             editor: None,
             tmux: None,
+            git: git_app::PaneGit::default(),
         }
     }
 
@@ -10414,7 +10426,7 @@ impl Pane {
     /// pill), while it takes part in a broadcast (the broadcast pill), while it is the
     /// `maximised` pane of its tab (that pill), once a prompt showed a `user@host` (it
     /// stays, so the terminal does not change size with every prompt), and while its host
-    /// has a note.
+    /// has a note, and while its folder has Git info.
     fn has_strip(&self, maximised: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
@@ -10424,6 +10436,7 @@ impl Pane {
             || maximised
             || self.prompt.header_row()
             || self.note.is_some()
+            || self.git.info.is_some()
     }
 
     /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which
@@ -17317,6 +17330,7 @@ mod tests {
                         | Change::Animations(_)
                         | Change::CopyOnSelect(_)
                         | Change::HighlightUserHost(_)
+                        | Change::GitInfo(_)
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
@@ -17349,7 +17363,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            4 + 6 + 6,
+            4 + 7 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }

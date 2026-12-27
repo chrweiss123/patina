@@ -37,8 +37,8 @@ work](concept.md) explains the model.
 
 ## Versions
 
-This book describes **Patina 0.12**, plugin **API 2** and the Rust SDK
-**`patina-plugin-sdk` 0.4**. Plugins written for API 1 still work. [API versions and
+This book describes **Patina 2.0**, plugin **API 2** and the Rust SDK
+**`patina-plugin-sdk` 0.5**. Plugins written for API 1 still work. [API versions and
 changes](changes.md) lists what came when.
 
 ## How this book is organised

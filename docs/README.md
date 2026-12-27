@@ -40,6 +40,7 @@ for writing plugins.
 ## Commands and the shell
 
 - [Command blocks](command-blocks.md), shell integration
+- [Git info](git-info.md): branch, changes and last commit of a local pane's folder (read only)
 - [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
 - [Rules](rules.md)

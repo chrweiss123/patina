@@ -79,13 +79,15 @@ pub struct Strip<'a, M> {
     /// Started with a shared ssh connection and running: the "shared connection" pill (see
     /// `sshmux.rs`). It never adds a header row of its own: host panes have one anyway.
     pub shared: bool,
+    /// The Git info of the pane's folder (see `git_app.rs`), shown after the `user@host`.
+    pub git: Option<Element<'a, M>>,
 }
 
 /// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
 pub const NOTE_CHARS: usize = 40;
 
 /// The header row above the terminal: pills first (broadcast, live, recording, maximised), then the
-/// name, then the prompt's `user@host`, then the host's note. Without pills the name itself is a
+/// name, then the prompt's `user@host`, then the folder's Git info, then the host's note. Without pills the name itself is a
 /// pill (verdigris when focused); next to pills it is plain text, as in the drafts. While
 /// renaming, the input field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(
@@ -105,6 +107,7 @@ pub fn strip<'a, M: Clone + 'a>(
         copy_host,
         note,
         shared,
+        git,
     } = strip;
     let with_pills = live
         || broadcast.is_some()
@@ -198,6 +201,7 @@ pub fn strip<'a, M: Clone + 'a>(
             None => pill.into(),
         });
     }
+    items.extend(git);
     if let Some(note) = note {
         let (shown, cut) = crate::hosts::lists::shown_note(note, NOTE_CHARS);
         let label = text(shown)
@@ -281,6 +285,8 @@ mod tests {
                         copy_host,
                         note: Some("rack 4"),
                         shared: live,
+                        git: live
+                            .then(|| crate::git_app::header(&crate::git_info::GitInfo::default())),
                     },
                     |_| 0,
                 );

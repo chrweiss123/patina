@@ -1,0 +1,32 @@
+# A status plugin: shows the pull request and the CI status of the branch in the focused pane,
+# from https://api.github.com. Patina tells it the repository of the pane's folder (right
+# "pane.git": branch, upstream and remote, never anything else of the repository). Without a
+# token it works for public repositories: GitHub allows 60 requests an hour without one, and a
+# status call every 3 minutes makes at most 2 (40 an hour). A token (read-only access to the
+# repository's pull requests and checks is enough; a classic one needs "repo" for private
+# repositories) stays in the system keyring; Patina adds it to the requests, the plugin never sees it. The command
+# "GitHub: PR and CI status" asks at once.
+api = 2
+name = "github"
+version = "0.1.0"
+title = "GitHub"
+author = "Patina examples"
+description = "Shows the pull request and the CI status of the branch in the focused pane, from api.github.com."
+description_de = "Zeigt den Pull Request und den CI-Status des Branches im aktiven Pane, von api.github.com."
+rights = ["status", "palette", "network", "pane.git"]
+status_interval = 180
+
+[network]
+hosts = ["api.github.com"]
+
+[secret]
+label = "GitHub token"
+label_de = "GitHub-Token"
+header = "Authorization"
+prefix = "Bearer "
+hosts = ["api.github.com"]
+
+[[command]]
+id = "github-status"
+title = "GitHub: PR and CI status"
+title_de = "GitHub: PR- und CI-Status"

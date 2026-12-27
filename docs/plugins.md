@@ -23,6 +23,7 @@ which you grant one by one and can take back at any time:
 | `channel.read` | read the channels of other plugins you approved (API 2) |
 | `rule.events` | receive the events of your [rules](rules.md) that name the plugin (API 2) |
 | `rule.suggest` | suggest rules, which you accept one by one (API 2) |
+| `pane.git` | the Git branch and remote of the active pane's folder, from the [Git info](git-info.md) (API 2, Patina 2.0; off at install) |
 
 A plugin with `screen.read` and `pane.send`, or with `screen.read` and
 `network`, is marked as **powerful** everywhere. Text a plugin types into a
@@ -113,7 +114,7 @@ Settings → **Plugins**:
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
   installed yet: a review shows the title, author, version, the signature and
-  each right with a switch. `screen.read`, `pane.send` and `rule.events` start switched off,
+  each right with a switch. `screen.read`, `pane.send`, `rule.events` and `pane.git` start switched off,
   and so does each server the plugin may contact; the channels of other
   plugins it reads start switched on.
   A plugin that is not signed, or whose signing key changed, can only be
@@ -227,13 +228,33 @@ repositories and the two switches are saved in
 [the repository page](https://chrweiss123.github.io/patina/docs/plugins/repository.html)
 of the plugin documentation.
 
+## The GitHub plugin
+
+The official repository has the plugin **GitHub**: a hint in the header with the pull request
+and the CI status of the branch in the active pane, such as `owner/repo · PR #12 open · CI
+passed`. It looks every three minutes; the palette command **GitHub: PR and CI status** asks at
+once.
+
+* It needs the rights `status`, `palette`, `network` (with the server `api.github.com`) and
+  `pane.git`, which hands it the branch and the remote of the active pane from the
+  [Git info](git-info.md). Switch `network`, the server and `pane.git` on in its review.
+* Without a token it works for public repositories (GitHub allows 60 requests an hour without
+  one; the plugin makes at most 40). For private repositories, or more requests, enter a
+  read-only GitHub token on its page: Patina keeps it in the system keyring and sends it only to
+  `api.github.com`; the plugin never sees it, and it is never written to a log.
+* It contacts only `api.github.com`, and sends it the repository path and the branch name of the
+  active pane. It never shows text from GitHub, only numbers and fixed words.
+* Only repositories on github.com (no GitHub Enterprise); a pull request is looked up in the
+  remote's own repository, so one from a fork into another repository is not found; the CI
+  status looks at the first 10 check runs.
+
 ## Writing plugins
 
-[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has four example plugins (a host
+[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has five example plugins (a host
 source that also suggests a rule; a palette command that sends the selection to the next pane; and, for
 plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
-token and publishes them in a channel, and `alarm-hint`, which reads that
-channel and shows a hint in the header), a small Rust SDK and `pack.sh`. In
+token and publishes them in a channel, `alarm-hint`, which reads that
+channel and shows a hint in the header, and `github`, see below), a small Rust SDK and `pack.sh`. In
 short:
 
 ```sh
