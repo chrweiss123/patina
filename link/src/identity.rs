@@ -59,7 +59,8 @@ impl Fingerprint {
     /// Parses the full form ([`fmt::Display`]); spaces and case do not matter.
     pub fn parse(s: &str) -> Option<Self> {
         let hex: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-        if hex.len() != 64 {
+        // Only hex digits: `from_str_radix` would also take a sign (`+A`).
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let mut out = [0u8; 32];
@@ -504,6 +505,16 @@ pub(crate) mod tests {
             Fingerprint::parse(&a.fingerprint().to_string()),
             Some(a.fingerprint())
         );
+    }
+
+    /// Only hex digits form a fingerprint: `u8::from_str_radix` alone would take `+A` as 0x0A.
+    #[test]
+    fn fingerprint_parse_refuses_signs() {
+        let fp = alice().fingerprint().to_string().replace(' ', "");
+        let signed = format!("+{}", &fp[1..]);
+        assert_eq!(Fingerprint::parse(&signed), None);
+        assert_eq!(Fingerprint::parse(&"+0".repeat(32)), None);
+        assert_eq!(Fingerprint::parse(&fp), Some(alice().fingerprint()));
     }
 
     #[test]
