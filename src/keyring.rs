@@ -83,19 +83,30 @@ fn missing(error: &zbus::fdo::Error) -> bool {
     )
 }
 
-/// Removes every item of `plugin` (with any key). A locked item cannot be deleted, so the locked
-/// ones are unlocked first: that asks the user, which is why only user actions remove tokens.
-/// Nothing is asked when the plugin has no locked item.
-fn remove_all<'a>(service: &'a SecretService<'a>, plugin: &str) -> Result<(), SecretError> {
+/// Removes every item of `plugin` (with any key) but the one at `keep`. A locked item cannot be
+/// deleted, so the locked ones are unlocked first: that asks the user, which is why only user
+/// actions remove tokens. Nothing is asked when the plugin has no locked item.
+fn remove_all<'a>(
+    service: &'a SecretService<'a>,
+    plugin: &str,
+    keep: Option<&zbus::OwnedObjectPath>,
+) -> Result<(), SecretError> {
     let found = service
         .search_items(attributes(plugin, None))
         .map_err(store_error)?;
-    if !found.locked.is_empty() {
-        let locked: Vec<_> = found.locked.iter().collect();
+    let goes = |path: &zbus::OwnedObjectPath| keep != Some(path);
+    let locked: Vec<_> = found
+        .locked
+        .iter()
+        .filter(|item| goes(&item.item_path))
+        .collect();
+    if !locked.is_empty() {
         service.unlock_all(&locked).map_err(store_error)?;
     }
     for item in found.unlocked.iter().chain(&found.locked) {
-        item.delete().map_err(store_error)?;
+        if goes(&item.item_path) {
+            item.delete().map_err(store_error)?;
+        }
     }
     Ok(())
 }
@@ -169,9 +180,9 @@ impl SecretStore for Keyring {
             })?;
         // Asks the user only while the collection is locked.
         collection.unlock().map_err(store_error)?;
-        // In place of every token the plugin had.
-        remove_all(&service, plugin)?;
-        collection
+        // The new token first (it replaces an item with the same attributes): when the keyring
+        // cannot create it, the token saved before stays.
+        let created = collection
             .create_item(
                 label,
                 attributes(plugin, Some(key)),
@@ -180,12 +191,14 @@ impl SecretStore for Keyring {
                 CONTENT_TYPE,
             )
             .map_err(store_error)?;
-        Ok(())
+        // Then, in its place, every other token the plugin had (of another key, or a copy a
+        // keyring that does not replace items kept).
+        remove_all(&service, plugin, Some(&created.item_path))
     }
 
     fn delete(&self, plugin: &str) -> Result<(), SecretError> {
         let service = self.connect()?;
-        remove_all(&service, plugin)
+        remove_all(&service, plugin, None)
     }
 
     fn unlock(&self, plugin: &str, key: &str) -> Result<(), SecretError> {
@@ -382,6 +395,23 @@ mod tests {
         // Another plugin, another key: nothing.
         assert_eq!(keyring.get("alarm-hint", "K"), Ok(None));
         assert_eq!(keyring.get("alarm-feed", "other-key"), Ok(None));
+        // Saved for another key: the new item is created first, then the old one goes; the new
+        // one stays (the only item).
+        let other = Token::new("tok3n-k2").unwrap();
+        keyring.set("alarm-feed", "K2", "label", &other).unwrap();
+        assert_eq!(keyring.get("alarm-feed", "K2"), Ok(Some(other.clone())));
+        assert_eq!(keyring.get("alarm-feed", "K"), Ok(None));
+        let all = service
+            .search_items(attributes("alarm-feed", None))
+            .unwrap();
+        assert_eq!(all.unlocked.len() + all.locked.len(), 1);
+        // Saved again for the same key: still one item, the newest token.
+        keyring.set("alarm-feed", "K2", "label", &other).unwrap();
+        assert_eq!(keyring.get("alarm-feed", "K2"), Ok(Some(other)));
+        let all = service
+            .search_items(attributes("alarm-feed", None))
+            .unwrap();
+        assert_eq!(all.unlocked.len() + all.locked.len(), 1);
         keyring.unlock("alarm-feed", "K").unwrap();
         keyring.delete("alarm-feed").unwrap();
         assert_eq!(keyring.state("alarm-feed", "K"), Ok(TokenState::NotSet));
