@@ -552,7 +552,7 @@ fn check_index_entry(entry: &repo::IndexEntry) {
     if let Some(text) = &entry.description_de {
         check_text(text, manifest::MAX_DESCRIPTION);
     }
-    assert!((1..=2).contains(&entry.api));
+    assert!(entry.api >= 1);
     let rights: BTreeSet<Right> = entry.rights.iter().copied().collect();
     assert_eq!(rights.len(), entry.rights.len(), "a right twice");
     assert!(entry.network.len() <= net::MAX_HOSTS);

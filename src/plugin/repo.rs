@@ -634,8 +634,9 @@ fn parse_entry(entry: &Object) -> Result<IndexEntry, &'static str> {
     let description = required_text(entry, "description", manifest::MAX_DESCRIPTION)?;
     let description_de = text_member(entry, "description_de", manifest::MAX_DESCRIPTION)?;
     let author = required_text(entry, "author", manifest::MAX_AUTHOR)?;
+    // A newer API than this Patina's stays listed: `offer` says it needs a newer Patina.
     let api = match entry.get("api").and_then(serde_json::Value::as_u64) {
-        Some(api @ 1..=2) => api as u32,
+        Some(api) if api >= 1 => u32::try_from(api).map_err(|_| "api")?,
         _ => return Err("api"),
     };
     let mut rights = Vec::new();
@@ -1748,7 +1749,7 @@ mod tests {
             ("title_de", json!(null)),
             ("description", json!("line\nbreak")),
             ("author", json!(" padded ")),
-            ("api", json!(3)),
+            ("api", json!(0)),
             ("api", json!("2")),
             ("rights", json!(["network", "network"])),
             ("rights", json!("network")),
@@ -1814,6 +1815,26 @@ mod tests {
         let entry = &index.entries[0];
         assert!(entry.unknown_rights);
         assert_eq!(offer(entry, None), Offer::NeedsNewer);
+    }
+
+    #[test]
+    fn an_api_3_plugin_is_listed_and_a_newer_api_needs_a_newer_patina() {
+        let key = TestKey::new(3);
+        let bytes = key.plugin(&MANIFEST.replace("api = 2", "api = 3"), &wasm());
+        let entry = entry_for(&bytes, "files/alarm-feed-0.2.0.patina-plugin").unwrap();
+        let index =
+            parse_index(index_json("R", 5, std::slice::from_ref(&entry)).as_bytes()).unwrap();
+        assert_eq!((index.entries.len(), index.skipped), (1, 0));
+        assert_eq!(index.entries[0].api, 3);
+        assert_eq!(offer(&index.entries[0], None), Offer::Install);
+        assert_eq!(check_download(&index.entries[0], &bytes), Ok(()));
+        // A plugin API this Patina does not know yet: listed, but never installable.
+        let index = parse_index(&index_with(|plugin| {
+            plugin.insert("api".into(), serde_json::json!(manifest::API + 1));
+        }))
+        .unwrap();
+        assert_eq!(index.entries.len(), 1);
+        assert_eq!(offer(&index.entries[0], None), Offer::NeedsNewer);
     }
 
     #[test]
