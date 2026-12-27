@@ -145,7 +145,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("WireGuard profile “{name}”", "WireGuard-Profil „{name}“"),
     ("VPN “{name}”: {reason}", "VPN „{name}“: {reason}"),
-    ("The pane is gone.", "Das Pane gibt es nicht mehr."),
     (
         "Only a local shell can get a VPN, not a host pane or a console.",
         "Nur eine lokale Shell kann ein VPN bekommen, kein Host-Pane und keine Konsole.",
@@ -241,10 +240,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Remove the profile “{name}” and its keys?",
         "Profil „{name}“ und seine Schlüssel entfernen?",
-    ),
-    (
-        "not allowed by the system policy",
-        "von der Systemrichtlinie nicht erlaubt",
     ),
     (
         "Keys are not part of an export: after an import on another computer, import the .conf file there again.",
