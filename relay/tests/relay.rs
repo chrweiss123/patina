@@ -479,9 +479,9 @@ fn websocket_modes_carry_the_same_protocol() {
     }
 }
 
-/// A WebSocket client through a trusted proxy on loopback that sends the `X-Forwarded-For`
-/// header lines `forwarded` (in order) and then a wrong access proof. Whether it got a hello.
-fn fail_behind_proxy(relay: &TestRelay, forwarded: &[&str]) -> bool {
+/// A WebSocket client through a trusted proxy on loopback that sends the header lines
+/// `headers` (in order) and then a wrong access proof. Whether it got a hello.
+fn fail_behind_proxy(relay: &TestRelay, headers: &[(&str, &str)]) -> bool {
     let mut tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
     tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut request = tungstenite::client::IntoClientRequest::into_client_request(format!(
@@ -489,10 +489,9 @@ fn fail_behind_proxy(relay: &TestRelay, forwarded: &[&str]) -> bool {
         relay.port
     ))
     .unwrap();
-    for value in forwarded {
-        request
-            .headers_mut()
-            .append("x-forwarded-for", value.parse().unwrap());
+    for (name, value) in headers {
+        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).unwrap();
+        request.headers_mut().append(name, value.parse().unwrap());
     }
     let Ok((mut ws, _)) = tungstenite::client(request, &mut tcp) else {
         return false;
@@ -531,14 +530,16 @@ fn a_trusted_proxy_names_the_client_address_for_the_brake() {
         "[limits]\nbrake_base_secs = 30\n",
     );
     // A client behind the proxy (X-Forwarded-For) fails once.
-    assert!(fail_behind_proxy(&relay, &["198.51.100.7"]));
+    assert!(fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
     wait_until(|| relay.logs().contains("access denied"));
     // The braked address is the forwarded one, not the proxy: others still get through.
     let (mut ok, _) = relay.joined(Mode::PlainWs { path: "/".into() });
     ok.ping(7).unwrap();
     assert_eq!(ok.recv().unwrap(), RelayFrame::Pong(7));
-    assert!(!fail_behind_proxy(&relay, &["198.51.100.7"]));
+    assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
 }
+
+const XFF: &str = "x-forwarded-for";
 
 #[test]
 fn a_client_cannot_choose_its_forwarded_address() {
@@ -549,11 +550,43 @@ fn a_client_cannot_choose_its_forwarded_address() {
     );
     // The client sends its own header line naming someone else; the proxy appends a line of
     // its own (as HAProxy's `option forwardfor` does) with the real address.
-    assert!(fail_behind_proxy(&relay, &["203.0.113.9", "198.51.100.7"]));
+    assert!(fail_behind_proxy(
+        &relay,
+        &[(XFF, "203.0.113.9"), (XFF, "198.51.100.7")]
+    ));
     wait_until(|| relay.logs().contains("access denied"));
     // The real address is braked, the one the client named is not.
-    assert!(!fail_behind_proxy(&relay, &["198.51.100.7"]));
-    assert!(fail_behind_proxy(&relay, &["203.0.113.9"]));
+    assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
+    assert!(fail_behind_proxy(&relay, &[(XFF, "203.0.113.9")]));
+}
+
+#[test]
+fn only_the_configured_forwarded_header_counts() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    // The proxy names clients in X-Forwarded-For (the default); an X-Real-IP line the client
+    // sent itself does not count: this request is the proxy's own address.
+    assert!(fail_behind_proxy(&relay, &[("x-real-ip", "203.0.113.9")]));
+    wait_until(|| relay.logs().contains("access denied"));
+    assert!(fail_behind_proxy(&relay, &[(XFF, "203.0.113.9")]));
+    assert!(!fail_behind_proxy(&relay, &[]));
+
+    // Configured for X-Real-IP, a client's X-Forwarded-For does not count.
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]\nforwarded_header = \"x-real-ip\"",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    assert!(fail_behind_proxy(
+        &relay,
+        &[(XFF, "203.0.113.9"), ("x-real-ip", "198.51.100.7")]
+    ));
+    wait_until(|| relay.logs().contains("access denied"));
+    assert!(!fail_behind_proxy(&relay, &[("x-real-ip", "198.51.100.7")]));
+    assert!(fail_behind_proxy(&relay, &[("x-real-ip", "203.0.113.9")]));
 }
 
 /// A plain WebSocket client to `port` that has written `pings` ping frames (and then a client

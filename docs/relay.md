@@ -103,8 +103,10 @@ proxy (Patina shows it in the connection status). The relay's identity proof can
 the proxy's TLS; it is still signed and checked. Plain `ws` refuses addresses other than
 loopback unless `allow_plain_remote = true` (proxy in another container): access keys then cross
 that network without TLS. With `trusted_proxies` the relay takes the client address from
-`X-Forwarded-For` for its per-address limits and the brake; without it, all clients share the
-proxy's address.
+`X-Forwarded-For` (its last entry) for its per-address limits and the brake, or from
+`X-Real-IP` with `forwarded_header = "x-real-ip"`; it reads only that one header, so make the
+proxy set or overwrite it (as in the nginx example). A request without it, or without
+`trusted_proxies`, counts as the proxy's address: all such clients share it.
 
 ### 3. Only inside the WireGuard network
 

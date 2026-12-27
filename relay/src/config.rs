@@ -22,6 +22,18 @@ pub enum Mode {
     Ws,
 }
 
+/// The header in which a trusted proxy names the client address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum ForwardedHeader {
+    /// `X-Forwarded-For`; its last entry (the one the proxy added) counts.
+    #[default]
+    #[serde(rename = "x-forwarded-for")]
+    XForwardedFor,
+    /// `X-Real-IP`.
+    #[serde(rename = "x-real-ip")]
+    XRealIp,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Listen {
@@ -40,6 +52,10 @@ pub struct Listen {
     /// address for the per-address limits and the brake.
     #[serde(default)]
     pub trusted_proxies: Vec<std::net::IpAddr>,
+    /// The only header read from a trusted proxy; a request without it counts as the proxy's
+    /// own address.
+    #[serde(default)]
+    pub forwarded_header: ForwardedHeader,
     /// Mode `ws` on an address other than loopback: the proxy reaches the relay over a network
     /// (e.g. a container network). Access keys then cross that network unencrypted.
     #[serde(default)]

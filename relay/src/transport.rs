@@ -1,7 +1,7 @@
 //! The three ways frames travel: TLS with a length prefix, WebSocket inside TLS, plain
 //! WebSocket behind a reverse proxy. All give the same reader and writer of whole frames.
 
-use crate::config::Mode;
+use crate::config::{ForwardedHeader, Mode};
 use futures_util::{SinkExt, StreamExt};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -53,6 +53,7 @@ pub async fn accept(
     mode: Mode,
     tls: Option<Arc<rustls::ServerConfig>>,
     trusted_proxies: &[IpAddr],
+    forwarded_header: ForwardedHeader,
     max_frame: usize,
 ) -> Result<Setup, Error> {
     let _ = tcp.set_nodelay(true);
@@ -90,7 +91,7 @@ pub async fn accept(
     let mut forwarded = None;
     let callback = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         if trusted {
-            forwarded = forwarded_for(req);
+            forwarded = forwarded_for(req, forwarded_header);
         }
         Ok(resp)
     };
@@ -112,15 +113,17 @@ pub async fn accept(
     })
 }
 
-/// The client address a trusted proxy names: the last entry of `X-Forwarded-For` (the one the
-/// proxy itself added), else `X-Real-IP`. Several header lines count as one list in order
-/// (RFC 9110, 5.3): a proxy may append its own line after one the client sent.
-fn forwarded_for(req: &Request) -> Option<IpAddr> {
+/// The client address a trusted proxy names in `header`, and only there: for
+/// `X-Forwarded-For` its last entry (the one the proxy itself added). Several header lines count
+/// as one list in order (RFC 9110, 5.3): a proxy may append its own line after one the client
+/// sent.
+fn forwarded_for(req: &Request, header: ForwardedHeader) -> Option<IpAddr> {
     let headers = req.headers();
-    if let Some(value) = headers.get_all("x-forwarded-for").iter().next_back() {
-        return value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok();
-    }
-    headers.get("x-real-ip")?.to_str().ok()?.trim().parse().ok()
+    let value = match header {
+        ForwardedHeader::XForwardedFor => headers.get_all("x-forwarded-for").iter().next_back()?,
+        ForwardedHeader::XRealIp => headers.get_all("x-real-ip").iter().next_back()?,
+    };
+    value.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
 }
 
 impl FrameReader {

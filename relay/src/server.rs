@@ -271,6 +271,7 @@ impl Relay {
                 listen.mode,
                 self.tls.clone(),
                 &listen.trusted_proxies,
+                listen.forwarded_header,
                 MAX_RELAY_FRAME_LEN,
             ),
         )
