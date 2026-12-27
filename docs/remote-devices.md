@@ -11,9 +11,9 @@ Everything is on Settings → **Remote access**.
 
 "Create keys" makes this device's identity once (it takes about a second): a root key
 (SLH-DSA, hash-based), a device key (Ed25519 + ML-DSA-87) signed by the root key, and a key
-for the key exchange (X25519 + ML-KEM-1024). The private keys go into the system keyring
-(Secret Service: GNOME Keyring, KWallet, KeePassXC) and nowhere else; `devices.toml` beside
-the config file holds only public keys.
+for the key exchange (ML-KEM-1024 + FrodoKEM-1344 + X25519). The private keys go into the
+system keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC) and nowhere else;
+`devices.toml` beside the config file holds only public keys.
 
 The **fingerprint** (16 groups of 4 hex digits) names this device. It stays the same when
 you **renew the device key** (the root key signs the new one; paired devices learn it with

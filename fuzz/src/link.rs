@@ -39,14 +39,15 @@ fn alice_known() -> Option<KnownPeer> {
     })
 }
 
-/// XORs the bytes of `edits` (triples of position and value) into `msg`; whether the message
-/// differs afterwards (two edits of one byte may cancel out).
+/// XORs the bytes of `edits` (groups of four: a 24-bit position and the value) into `msg`;
+/// whether the message differs afterwards (two edits of one byte may cancel out). 24 bits
+/// reach every byte of the largest messages (about 107 KB with FrodoKEM-1344).
 fn apply(msg: &mut [u8], edits: &[u8]) -> bool {
     let original = msg.to_vec();
-    for triple in edits.chunks_exact(3) {
-        let at = usize::from(u16::from_be_bytes([triple[0], triple[1]])) % msg.len().max(1);
-        if at < msg.len() {
-            msg[at] ^= triple[2];
+    for edit in edits.chunks_exact(4) {
+        let at = u32::from_be_bytes([0, edit[0], edit[1], edit[2]]) as usize;
+        if let Some(byte) = msg.get_mut(at % original.len().max(1)) {
+            *byte ^= edit[3];
         }
     }
     msg != original.as_slice()
@@ -123,7 +124,7 @@ pub fn link_protocol(data: &[u8]) {
 }
 
 /// First byte picks: arbitrary bytes as message 1, as message 2 or as a transport frame; or a
-/// real handshake whose message 1, 2 or 3 is changed by the rest (position/value triples).
+/// real handshake whose message 1, 2 or 3 is changed by the rest (position/value edits).
 pub fn link_handshake(data: &[u8]) {
     let Some((&select, rest)) = data.split_first() else {
         return;
@@ -209,7 +210,7 @@ pub fn link_handshake(data: &[u8]) {
 }
 
 /// First byte picks: text as a pairing code, arbitrary bytes as P1 / P2 / P3, or a real
-/// pairing whose P1, P2 or P3 is changed by the rest (position/value triples).
+/// pairing whose P1, P2 or P3 is changed by the rest (position/value edits).
 pub fn link_pairing(data: &[u8]) {
     let Some((&select, rest)) = data.split_first() else {
         return;

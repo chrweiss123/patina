@@ -77,6 +77,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.libcrux-sha2]
 opt-level = 3
+# FrodoKEM-1344: its generic arithmetic is compiled in patina-link (see the workspace manifest).
+[profile.dev.package.frodo-kem]
+opt-level = 3
+[profile.dev.package.patina-link]
+opt-level = 3
 
 [profile.release]
 # Line numbers in the panic message and the backtrace of a crash.

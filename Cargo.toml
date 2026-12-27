@@ -149,6 +149,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.frodo-kem]
 opt-level = 3
+# FrodoKEM's arithmetic is generic code, compiled in the crate that names the parameter set:
+# patina-link itself. Unoptimised, one FrodoKEM-1344 operation takes about two seconds instead
+# of five milliseconds. Debug assertions and overflow checks stay on.
 [profile.dev.package.patina-link]
 opt-level = 3
 
