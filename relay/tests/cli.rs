@@ -25,8 +25,12 @@ fn init_invite_keys_and_revoke() {
     let config = dir.join("relay.toml");
     std::fs::write(
         &config,
-        "state_dir = \"state\"\npublic_address = \"relay.example.org:7443\"\n\
-         [listen]\naddress = \"127.0.0.1:7443\"\n",
+        format!(
+            "state_dir = \"state\"\npublic_address = \"relay.example.org:7443\"\n\
+             [listen]\naddress = \"127.0.0.1:7443\"\n\
+             [[access_keys]]\nid = \"desk\"\nverifier = \"{}\"\n",
+            "ab".repeat(32)
+        ),
     )
     .unwrap();
 
@@ -44,8 +48,33 @@ fn init_invite_keys_and_revoke() {
     let (ok, text) = run(&config, &["invite", "--name", "laptop", "--valid", "2h"]);
     assert!(ok, "{text}");
     assert!(text.contains("for Patina: patina-relay://relay.example.org:7443?mode=tls&fp="));
+    let id = text
+        .lines()
+        .find_map(|l| l.strip_prefix("invitation id (for withdraw): "))
+        .unwrap()
+        .to_string();
     let (_, keys) = run(&config, &["keys"]);
     assert!(keys.contains("1 open invitation(s)"), "{keys}");
+    // A validity near the end of time is printed, not overflowed.
+    let (ok, text) = run(&config, &["invite", "--valid", "213503982334601d"]);
+    assert!(ok && text.contains("valid for 1 uses until "), "{text}");
+
+    // Open invitations are listed by id and can be withdrawn.
+    let (ok, list) = run(&config, &["invites"]);
+    assert!(
+        ok && list.contains(&format!("{id}\tlaptop\t1 use(s) left")),
+        "{list}"
+    );
+    let (ok, text) = run(&config, &["withdraw", &id]);
+    assert!(ok, "{text}");
+    let (ok, text) = run(&config, &["withdraw", &id]);
+    assert!(!ok && text.contains("no open invitation"), "{text}");
+    let (_, list) = run(&config, &["invites"]);
+    assert!(!list.contains("laptop"), "{list}");
+
+    // An invitation may not carry the id of a key in the config file.
+    let (ok, text) = run(&config, &["invite", "--name", "desk"]);
+    assert!(!ok && text.contains("config file"), "{text}");
 
     let (ok, text) = run(&config, &["key", "new", "pc"]);
     assert!(

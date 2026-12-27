@@ -53,10 +53,17 @@ the device proves it by signing the connection, the relay knows only a hash of t
   (`PRK1-…`, shown once) and a `[[access_keys]]` entry (id and verifier, not secret) for
   `relay.toml`. Restart to apply.
 - `patina-relay keys` lists the keys; `patina-relay revoke <id>` removes a redeemed key and ends
-  its connections within two seconds. Keys in the config are removed by editing the config.
+  its connections within two seconds. Keys in the config are removed by editing the config. A
+  redeemed key never gets the id of a key in the config (`invite` refuses such a name).
+- `patina-relay invites` lists the open invitations by id (the first digits of the code's hash,
+  also printed by `invite`), name, uses left and expiry; `patina-relay withdraw <id>` withdraws
+  one that was not redeemed yet.
 
-Run these commands as the relay's user (`runuser -u patina-relay -- …`, `podman exec …`); the
-relay refuses a state folder that belongs to someone else.
+Run these commands as the relay's user (`runuser -u patina-relay -- …`, `podman exec …`). The
+relay creates a missing state folder with mode 0700 and never changes an existing one: it refuses
+a folder that belongs to someone else or that others may read (mode other than 0700). systemd's
+`StateDirectoryMode=0700` and the container image already set it up that way; a folder made by
+hand needs `chmod 700`.
 
 ## Three ways to run it
 
@@ -103,8 +110,10 @@ proxy (Patina shows it in the connection status). The relay's identity proof can
 the proxy's TLS; it is still signed and checked. Plain `ws` refuses addresses other than
 loopback unless `allow_plain_remote = true` (proxy in another container): access keys then cross
 that network without TLS. With `trusted_proxies` the relay takes the client address from
-`X-Forwarded-For` for its per-address limits and the brake; without it, all clients share the
-proxy's address.
+`X-Forwarded-For` (its last entry) for its per-address limits and the brake, or from
+`X-Real-IP` with `forwarded_header = "x-real-ip"`; it reads only that one header, so make the
+proxy set or overwrite it (as in the nginx example). A request without it, or without
+`trusted_proxies`, counts as the proxy's address: all such clients share it.
 
 ### 3. Only inside the WireGuard network
 
@@ -127,7 +136,10 @@ podman exec patina-relay patina-relay invite --name laptop
 
 The image is distroless (no shell), runs as user 65532, and only the state volume is writable.
 `relay/seccomp.json` allows only the system calls the relay needs (no namespaces, no ptrace, no
-mounts).
+mounts). It is tested on x86_64 (CI starts the container under it). It names no 32-bit ABIs
+(x86, x32, arm), so their system calls are refused; it deliberately does not add them. On aarch64
+the same names apply natively (the list holds the `*at` calls aarch64 uses), but that is not
+tested: check `podman logs` for refused calls before you rely on it there.
 
 ## systemd
 
@@ -138,8 +150,9 @@ the steps.
 ## Limits
 
 All in `[limits]` (see `examples/relay.toml`): connections in total, per access key and per
-client address; addresses per connection; largest frame; bandwidth per access key (bytes per
-second, over all its connections); handshake and idle timeouts. Failed attempts (unknown access
+client address (an IPv4 address, also when IPv4-mapped, or an IPv6 /64); addresses per connection; bandwidth per access key (bytes per second, over all
+its connections); handshake and idle timeouts (at most a year). The largest frame is fixed by the
+protocol (128 KiB plus the envelope). Failed attempts (unknown access
 key or invitation) brake the client address: the answer comes only after a wait that doubles on
 each failure (`brake_base_secs` up to `brake_max_secs`), and for as long again the address gets
 no answer at all.

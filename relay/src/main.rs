@@ -22,6 +22,8 @@ commands:
   invite [--name NAME] [--valid DURATION] [--uses N]
                             create an invitation code (default: 24h, one use)
   key new ID                create an access key for the config file
+  invites                   list open invitations
+  withdraw INVITATION-ID    withdraw an open invitation
   keys                      list access keys
   revoke ID                 revoke a redeemed access key (ends its connections)
 
@@ -73,6 +75,26 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         ("invite", rest) => invite(&config, rest),
         ("key", [new, id]) if new == "new" => new_key(id),
         ("keys", []) => list_keys(&config),
+        ("invites", []) => {
+            for invite in Store::open(&config.state_dir)?.read()?.invites {
+                println!(
+                    "{}\t{}\t{} use(s) left\tuntil {}",
+                    invite.id(),
+                    invite.name,
+                    invite.uses_left,
+                    log::utc(invite.expires)
+                );
+            }
+            Ok(())
+        }
+        ("withdraw", [id]) => {
+            if Store::open(&config.state_dir)?.withdraw(id)? {
+                println!("withdrew invitation {id}");
+                Ok(())
+            } else {
+                Err(format!("no open invitation {id}"))
+            }
+        }
         ("revoke", [id]) => {
             if Store::open(&config.state_dir)?.revoke(id)? {
                 println!("revoked {id}; its connections end within seconds");
@@ -150,6 +172,11 @@ fn invite(config: &Config, mut rest: &[String]) -> Result<(), String> {
     if !rest.is_empty() {
         return Err(format!("unknown option {}", rest[0]));
     }
+    if config.access_keys.iter().any(|k| k.id == name) {
+        return Err(format!(
+            "{name} names an access key in the config file: choose another --name"
+        ));
+    }
     let identity = load_identity(&config.state_dir)?;
     let code = Store::open(&config.state_dir)?.invite(&name, valid, uses)?;
     let mode = match config.listen.mode {
@@ -158,11 +185,13 @@ fn invite(config: &Config, mut rest: &[String]) -> Result<(), String> {
         Mode::Ws => "proxy",
     };
     println!("invitation code: {}", code.as_str());
+    let hash = codes::hex(&codes::invite_hash(&code).expect("own code"));
+    println!("invitation id (for withdraw): {}", &hash[..12]);
     println!("relay fingerprint: {}", identity.fingerprint());
     println!(
         "valid for {} uses until {}",
         uses,
-        log::utc(patina_relay::store::now() + valid)
+        log::utc(patina_relay::store::now().saturating_add(valid))
     );
     if let Some(public) = &config.public_address {
         println!(

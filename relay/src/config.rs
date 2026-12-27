@@ -7,6 +7,9 @@ use serde::Deserialize;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+/// The longest time a limit may name.
+const MAX_SECS: u64 = 365 * 86_400;
+
 /// How clients reach the relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,6 +20,18 @@ pub enum Mode {
     Wss,
     /// Plain WebSocket for a reverse proxy in front that terminates TLS (port 443).
     Ws,
+}
+
+/// The header in which a trusted proxy names the client address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum ForwardedHeader {
+    /// `X-Forwarded-For`; its last entry (the one the proxy added) counts.
+    #[default]
+    #[serde(rename = "x-forwarded-for")]
+    XForwardedFor,
+    /// `X-Real-IP`.
+    #[serde(rename = "x-real-ip")]
+    XRealIp,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +52,10 @@ pub struct Listen {
     /// address for the per-address limits and the brake.
     #[serde(default)]
     pub trusted_proxies: Vec<std::net::IpAddr>,
+    /// The only header read from a trusted proxy; a request without it counts as the proxy's
+    /// own address.
+    #[serde(default)]
+    pub forwarded_header: ForwardedHeader,
     /// Mode `ws` on an address other than loopback: the proxy reaches the relay over a network
     /// (e.g. a container network). Access keys then cross that network unencrypted.
     #[serde(default)]
@@ -112,7 +131,11 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let config: Self = toml::from_str(text).map_err(|e| format!("config: {e}"))?;
+        let mut config: Self = toml::from_str(text).map_err(|e| format!("config: {e}"))?;
+        // `::ffff:a.b.c.d` is the IPv4 address a dual-stack socket reports as such.
+        for ip in &mut config.listen.trusted_proxies {
+            *ip = ip.to_canonical();
+        }
         config.validate()?;
         Ok(config)
     }
@@ -135,6 +158,20 @@ impl Config {
             || l.idle_timeout_secs == 0
         {
             return Err("limits must not be 0".into());
+        }
+        // Far larger times overflow the relay's clock arithmetic (and panic it).
+        if [
+            l.handshake_timeout_secs,
+            l.idle_timeout_secs,
+            l.brake_base_secs,
+            l.brake_max_secs,
+        ]
+        .iter()
+        .any(|&secs| secs > MAX_SECS)
+        {
+            return Err(format!(
+                "limits: times must not exceed {MAX_SECS} seconds (a year)"
+            ));
         }
         if self.listen.mode == Mode::Ws
             && !self.listen.address.ip().is_loopback()
@@ -213,6 +250,25 @@ mod tests {
             "{base}address = \"10.0.0.2:80\"\nallow_plain_remote = true\n"
         ))
         .is_ok());
+    }
+
+    #[test]
+    fn times_beyond_a_year_are_refused() {
+        // Such times overflowed the clock arithmetic of the relay and panicked it (a huge
+        // brake_base_secs during the brake left its state poisoned for every later connection).
+        let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n[limits]\n";
+        for key in [
+            "handshake_timeout_secs",
+            "idle_timeout_secs",
+            "brake_base_secs",
+            "brake_max_secs",
+        ] {
+            assert!(Config::parse(&format!("{base}{key} = 31536000\n")).is_ok());
+            assert!(
+                Config::parse(&format!("{base}{key} = 18446744073709551615\n")).is_err(),
+                "{key}"
+            );
+        }
     }
 
     #[test]

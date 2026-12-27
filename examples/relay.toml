@@ -26,6 +26,9 @@ pq_only = true
 # Mode ws only: the proxy's address, whose X-Forwarded-For header names the real client for
 # the per-address limits and the brake.
 # trusted_proxies = ["127.0.0.1"]
+# The only header read from those proxies: "x-forwarded-for" (its last entry, the default) or
+# "x-real-ip". Have the proxy set it; a request without it counts as the proxy's own address.
+# forwarded_header = "x-forwarded-for"
 # Mode ws only: allow an address other than loopback (proxy in another container). Access keys
 # then cross that network without TLS.
 # allow_plain_remote = false

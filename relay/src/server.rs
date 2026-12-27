@@ -240,25 +240,27 @@ impl Relay {
     async fn connection(self: Arc<Self>, tcp: TcpStream, peer: IpAddr) {
         let l = &self.config.limits;
         let listen = &self.config.listen;
+        let peer = peer.to_canonical();
         let behind_proxy = listen.trusted_proxies.contains(&peer);
+        let peer_key = crate::limits::client_key(peer);
         {
             let mut state = self.state.lock().unwrap();
             // A braked address gets no answer at all; nor does anyone beyond the total limit.
-            if (!behind_proxy && state.brake.braked(peer, Instant::now()))
+            if (!behind_proxy && state.brake.braked(peer_key, Instant::now()))
                 || state.total >= l.max_connections
             {
                 return;
             }
             // Counted per address right away, so half-open handshakes cannot pile up; behind a
             // proxy only once the real client address is known.
-            if !behind_proxy && !state.per_ip.try_add(&peer, l.max_connections_per_ip) {
+            if !behind_proxy && !state.per_ip.try_add(&peer_key, l.max_connections_per_ip) {
                 return;
             }
             state.total += 1;
         }
         let mut slot = Slot {
             relay: &self,
-            ip: (!behind_proxy).then_some(peer),
+            ip: (!behind_proxy).then_some(peer_key),
             key: None,
         };
         let handshake = Duration::from_secs(l.handshake_timeout_secs);
@@ -271,12 +273,13 @@ impl Relay {
                 listen.mode,
                 self.tls.clone(),
                 &listen.trusted_proxies,
+                listen.forwarded_header,
                 MAX_RELAY_FRAME_LEN,
             ),
         )
         .await;
         let Ok(Ok(setup)) = setup else { return };
-        let ip = setup.client_ip;
+        let ip = crate::limits::client_key(setup.client_ip);
         if behind_proxy {
             let mut state = self.state.lock().unwrap();
             if state.brake.braked(ip, Instant::now())
@@ -290,14 +293,13 @@ impl Relay {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let opened = timeout(
             remaining,
-            self.open(&mut reader, &mut writer, setup.exporter, ip),
+            self.open(&mut reader, &mut writer, setup.exporter, ip, &mut slot),
         )
         .await;
         let Ok(Some((key, id, transcript))) = opened else {
             writer.close().await;
             return;
         };
-        slot.key = Some(key);
         self.session(reader, writer, key, &id, &transcript, ip)
             .await;
     }
@@ -310,6 +312,7 @@ impl Relay {
         writer: &mut FrameWriter,
         exporter: Option<[u8; crate::tls::EXPORTER_LEN]>,
         ip: IpAddr,
+        slot: &mut Slot<'_>,
     ) -> Option<(AccessVerifier, String, Transcript)> {
         let refuse = |e: RelayError| RelayFrame::Error(e).encode();
         let frame = RelayFrame::decode(&reader.next(MAX_RELAY_FRAME_LEN).await.ok()?).ok()?;
@@ -338,10 +341,18 @@ impl Relay {
             }
             (RelayFrame::Redeem { code, .. }, Some(verifier)) => codes::invite_hash(code)
                 .and_then(|hash| {
-                    self.store.redeem(&hash, &verifier).unwrap_or_else(|e| {
-                        self.log(&format!("store: {e}"));
-                        None
-                    })
+                    let taken: Vec<String> = self
+                        .config
+                        .access_keys
+                        .iter()
+                        .map(|k| k.id.clone())
+                        .collect();
+                    self.store
+                        .redeem(&hash, &verifier, &taken)
+                        .unwrap_or_else(|e| {
+                            self.log(&format!("store: {e}"));
+                            None
+                        })
                 })
                 .map(|id| {
                     self.log(&format!("invitation redeemed key={id}"));
@@ -367,10 +378,9 @@ impl Relay {
             let _ = writer.send(refuse(RelayError::LimitReached)).await;
             return None;
         }
-        if writer.send(RelayFrame::AuthOk.encode()).await.is_err() {
-            self.state.lock().unwrap().per_key.remove(&verifier);
-            return None;
-        }
+        // Held by the slot right away: the handshake time may cut off the answer below.
+        slot.key = Some(verifier);
+        writer.send(RelayFrame::AuthOk.encode()).await.ok()?;
         let transcript = Transcript {
             nonce,
             challenge,
@@ -416,14 +426,14 @@ impl Relay {
         let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
         let mut mine: HashSet<Addr> = HashSet::new();
         let mut last = Instant::now();
-        loop {
+        'session: loop {
             let reply = tokio::select! {
                 _ = revoked.changed() => break,
                 _ = tokio::time::sleep_until((last + idle).into()) => break,
                 out = rx.recv() => {
                     let Some(out) = out else { break };
                     bytes_out += out.len() as u64;
-                    if writer.send(out).await.is_err() { break }
+                    if !send_unless_revoked(&mut writer, out, &mut revoked).await { break }
                     continue;
                 }
                 frame = in_rx.recv() => {
@@ -447,7 +457,7 @@ impl Relay {
                             sleep(wait).await;
                             let frame = RelayFrame::Error(RelayError::AccessDenied).encode();
                             bytes_out += frame.len() as u64;
-                            let _ = writer.send(frame).await;
+                            let _ = send_unless_revoked(&mut writer, frame, &mut revoked).await;
                             break;
                         }
                         Some(Step::Forward { target, frame, to }) => {
@@ -468,9 +478,11 @@ impl Relay {
                                         reply = Some(RelayFrame::Unreachable(to));
                                         break;
                                     }
+                                    // A revocation does not wait for a slow receiver.
+                                    _ = revoked.changed() => break 'session,
                                     Some(out) = rx.recv() => {
                                         bytes_out += out.len() as u64;
-                                        if writer.send(out).await.is_err() { break }
+                                        if !send_unless_revoked(&mut writer, out, &mut revoked).await { break 'session }
                                     }
                                 }
                             }
@@ -484,7 +496,7 @@ impl Relay {
                 let fatal = matches!(reply, RelayFrame::Error(RelayError::Malformed));
                 let frame = reply.encode();
                 bytes_out += frame.len() as u64;
-                if writer.send(frame).await.is_err() || fatal {
+                if !send_unless_revoked(&mut writer, frame, &mut revoked).await || fatal {
                     break;
                 }
             }
@@ -527,16 +539,19 @@ impl Relay {
                 ) else {
                     return Step::Denied;
                 };
-                if mine.contains(&addr) {
+                let mut state = self.state.lock().unwrap();
+                let holds =
+                    |state: &State, a: &Addr| state.routes.get(a).is_some_and(|r| r.conn == conn);
+                if holds(&state, &addr) {
                     return Step::Reply(Some(RelayFrame::Registered(addr)));
                 }
+                // Addresses another connection took over no longer count here.
+                mine.retain(|a| holds(&state, a));
                 if mine.len() >= self.config.limits.max_addresses_per_connection {
                     return refuse(RelayError::LimitReached);
                 }
-                let mut state = self.state.lock().unwrap();
-                if state.routes.contains_key(&addr) {
-                    return refuse(RelayError::AddressInUse);
-                }
+                // The proof of the address key takes the address over from another connection
+                // (a stale one of the same device, say): only the key's holder can make it.
                 state.routes.insert(
                     addr,
                     Route {
@@ -548,22 +563,22 @@ impl Relay {
                 Some(RelayFrame::Registered(addr))
             }
             RelayFrame::Unregister(addr) => {
-                if mine.remove(&addr) {
-                    self.state.lock().unwrap().routes.remove(&addr);
+                let mut state = self.state.lock().unwrap();
+                // Never the route of a connection that took the address over.
+                if mine.remove(&addr) && state.routes.get(&addr).is_some_and(|r| r.conn == conn) {
+                    state.routes.remove(&addr);
                 }
                 None
             }
             RelayFrame::Send { from, to, payload } => {
-                if !mine.contains(&from) {
-                    return refuse(RelayError::NotRegistered);
-                }
-                let target = self
-                    .state
-                    .lock()
-                    .unwrap()
-                    .routes
-                    .get(&to)
-                    .map(|r| r.tx.clone());
+                let target = {
+                    let state = self.state.lock().unwrap();
+                    // Only an address this connection still holds (not one taken over).
+                    if state.routes.get(&from).is_none_or(|r| r.conn != conn) {
+                        return refuse(RelayError::NotRegistered);
+                    }
+                    state.routes.get(&to).map(|r| r.tx.clone())
+                };
                 let Some(target) = target else {
                     return Step::Reply(Some(RelayFrame::Unreachable(to)));
                 };
@@ -574,6 +589,19 @@ impl Relay {
             RelayFrame::Pong(_) => None,
             _ => Some(RelayFrame::Error(RelayError::Malformed)),
         })
+    }
+}
+
+/// Sends `frame` unless the access key is revoked first: a client that stops reading must not
+/// keep a revoked connection (and its addresses) open. Whether the frame went out.
+async fn send_unless_revoked(
+    writer: &mut FrameWriter,
+    frame: Vec<u8>,
+    revoked: &mut watch::Receiver<bool>,
+) -> bool {
+    tokio::select! {
+        sent = writer.send(frame) => sent.is_ok(),
+        _ = revoked.changed() => false,
     }
 }
 

@@ -1,7 +1,7 @@
 //! The three ways frames travel: TLS with a length prefix, WebSocket inside TLS, plain
 //! WebSocket behind a reverse proxy. All give the same reader and writer of whole frames.
 
-use crate::config::Mode;
+use crate::config::{ForwardedHeader, Mode};
 use futures_util::{SinkExt, StreamExt};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -10,6 +10,8 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::{Message, WebSocketConfig};
 use tokio_tungstenite::WebSocketStream;
+
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
@@ -51,6 +53,7 @@ pub async fn accept(
     mode: Mode,
     tls: Option<Arc<rustls::ServerConfig>>,
     trusted_proxies: &[IpAddr],
+    forwarded_header: ForwardedHeader,
     max_frame: usize,
 ) -> Result<Setup, Error> {
     let _ = tcp.set_nodelay(true);
@@ -88,13 +91,15 @@ pub async fn accept(
     let mut forwarded = None;
     let callback = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         if trusted {
-            forwarded = forwarded_for(req);
+            forwarded = forwarded_for(req, forwarded_header);
         }
         Ok(resp)
     };
     let mut config = WebSocketConfig::default();
     config.max_message_size = Some(max_frame);
     config.max_frame_size = Some(max_frame);
+    // Unlimited by default: the pongs to a client that pings but never reads would pile up.
+    config.max_write_buffer_size = config.write_buffer_size + 2 * max_frame;
     let ws = tokio_tungstenite::accept_hdr_async_with_config(io, callback, Some(config))
         .await
         .map_err(|e| Error::Io(e.to_string()))?;
@@ -108,14 +113,25 @@ pub async fn accept(
     })
 }
 
-/// The client address a trusted proxy names: the last entry of `X-Forwarded-For` (the one the
-/// proxy itself added), else `X-Real-IP`.
-fn forwarded_for(req: &Request) -> Option<IpAddr> {
+/// The client address a trusted proxy names in `header`, and only there: for
+/// `X-Forwarded-For` its last entry (the one the proxy itself added). Several header lines count
+/// as one list in order (RFC 9110, 5.3): a proxy may append its own line after one the client
+/// sent.
+fn forwarded_for(req: &Request, header: ForwardedHeader) -> Option<IpAddr> {
     let headers = req.headers();
-    if let Some(value) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        return value.rsplit(',').next()?.trim().parse().ok();
-    }
-    headers.get("x-real-ip")?.to_str().ok()?.trim().parse().ok()
+    let value = match header {
+        ForwardedHeader::XForwardedFor => headers.get_all("x-forwarded-for").iter().next_back()?,
+        ForwardedHeader::XRealIp => headers.get_all("x-real-ip").iter().next_back()?,
+    };
+    let ip: IpAddr = value
+        .to_str()
+        .ok()?
+        .rsplit(',')
+        .next()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(ip.to_canonical())
 }
 
 impl FrameReader {
@@ -168,14 +184,19 @@ impl FrameWriter {
         }
     }
 
+    /// Closes politely, but gives up after [`CLOSE_WAIT`]: a client that reads nothing must not
+    /// keep its connection (and its slot) forever.
     pub async fn close(&mut self) {
-        match self {
-            FrameWriter::Stream(w) => {
-                let _ = w.shutdown().await;
+        let close = async {
+            match self {
+                FrameWriter::Stream(w) => {
+                    let _ = w.shutdown().await;
+                }
+                FrameWriter::Ws(w) => {
+                    let _ = w.close().await;
+                }
             }
-            FrameWriter::Ws(w) => {
-                let _ = w.close().await;
-            }
-        }
+        };
+        let _ = tokio::time::timeout(CLOSE_WAIT, close).await;
     }
 }

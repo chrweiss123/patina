@@ -12,6 +12,9 @@
 #   podman run --rm $opts patina-relay init        # once: the identity key
 #   podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
 #   podman exec patina-relay patina-relay invite --name laptop
+#
+# The seccomp profile is tested on x86_64 and refuses 32-bit ABIs on purpose; on aarch64 it is
+# untested (docs/relay.md, Container).
 
 # Base images pinned by digest (resolved 2026-12-27); update both together on purpose.
 FROM docker.io/library/rust:1.93.1-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS build

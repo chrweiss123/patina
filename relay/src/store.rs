@@ -11,7 +11,7 @@ use crate::codes::{self, Hash};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const STORE_FILE: &str = "store.json";
@@ -25,6 +25,14 @@ pub struct Invite {
     pub uses_left: u32,
     /// The id the redeemed access keys get (with a number when used more than once).
     pub name: String,
+}
+
+impl Invite {
+    /// What names an invitation in `invites` and `withdraw`: the first 12 hex digits of its
+    /// hash (nothing about the code can be learnt from it).
+    pub fn id(&self) -> &str {
+        self.sha384.get(..12).unwrap_or(&self.sha384)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -58,13 +66,25 @@ pub struct Store {
 struct Locked(#[allow(dead_code, reason = "held only for its lock")] File);
 
 impl Store {
-    /// The store in `dir`, which is created (0700) when missing.
+    /// The store in `dir`, which is created (0700) when missing. An existing folder is never
+    /// changed: it must belong to this user and have mode 0700, else it is refused.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(format!("cannot create {}: {e}", dir.display()))
+            }
+            _ => {}
+        }
+        let meta = fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !meta.is_dir() {
+            return Err(format!("{} is not a folder", dir.display()));
+        }
         // A command run by another user (root, say) would leave files the relay cannot read.
-        let owner = std::os::unix::fs::MetadataExt::uid(
-            &fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
-        );
+        let owner = std::os::unix::fs::MetadataExt::uid(&meta);
         // SAFETY: geteuid has no preconditions and cannot fail.
         let me = unsafe { libc::geteuid() };
         if owner != me {
@@ -73,8 +93,14 @@ impl Store {
                 dir.display()
             ));
         }
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("cannot protect {}: {e}", dir.display()))?;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode != 0o700 {
+            return Err(format!(
+                "{} has mode {mode:o}, it must be 0700 (only this user): chmod 700 it, or name \
+                 a new folder",
+                dir.display()
+            ));
+        }
         Ok(Self {
             dir: dir.to_path_buf(),
         })
@@ -123,7 +149,12 @@ impl Store {
         file.write_all(&text)
             .and_then(|()| file.sync_all())
             .map_err(|e| format!("store: {e}"))?;
-        fs::rename(&tmp, self.path()).map_err(|e| format!("store: {e}"))
+        fs::rename(&tmp, self.path()).map_err(|e| format!("store: {e}"))?;
+        // The rename itself is durable only once the folder is: else a crash could bring back
+        // a revoked key or a used invitation.
+        File::open(&self.dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| format!("store: {e}"))
     }
 
     pub fn read(&self) -> Result<Data, String> {
@@ -132,13 +163,17 @@ impl Store {
     }
 
     /// Read, change and write back under the lock; expired invitations are dropped on the way.
+    /// Nothing is written when nothing changed (a failed redeem, say).
     pub fn update<T>(&self, change: impl FnOnce(&mut Data) -> T) -> Result<T, String> {
         let _lock = self.lock()?;
-        let mut data = self.read_unlocked()?;
+        let read = self.read_unlocked()?;
+        let mut data = read.clone();
         let now = now();
         data.invites.retain(|i| i.expires > now && i.uses_left > 0);
         let out = change(&mut data);
-        self.write_unlocked(&data)?;
+        if data != read {
+            self.write_unlocked(&data)?;
+        }
         Ok(out)
     }
 
@@ -164,9 +199,15 @@ impl Store {
         Ok(code)
     }
 
-    /// Redeems a typed invitation code for the access key with `verifier`: its new id, or
-    /// `None` when the code is unknown, used up or expired.
-    pub fn redeem(&self, hash: &Hash, verifier: &[u8; 32]) -> Result<Option<String>, String> {
+    /// Redeems a typed invitation code for the access key with `verifier`: its new id (never
+    /// one of `taken`, the ids in the config file), or `None` when the code is unknown, used up
+    /// or expired.
+    pub fn redeem(
+        &self,
+        hash: &Hash,
+        verifier: &[u8; 32],
+        taken: &[String],
+    ) -> Result<Option<String>, String> {
         self.update(|data| {
             let parsed: Vec<(Hash, usize)> = data
                 .invites
@@ -180,7 +221,7 @@ impl Store {
             let base = invite.name.clone();
             let mut id = base.clone();
             let mut n = 2;
-            while data.keys.iter().any(|k| k.id == id) {
+            while data.keys.iter().any(|k| k.id == id) || taken.contains(&id) {
                 id = format!("{base}-{n}");
                 n += 1;
             }
@@ -191,6 +232,15 @@ impl Store {
                 created: now(),
             });
             Some(id)
+        })
+    }
+
+    /// Withdraws the open invitation whose id ([`Invite::id`]) is `id`; whether it existed.
+    pub fn withdraw(&self, id: &str) -> Result<bool, String> {
+        self.update(|data| {
+            let before = data.invites.len();
+            data.invites.retain(|i| i.id() != id);
+            before != data.invites.len()
         })
     }
 
@@ -208,14 +258,28 @@ impl Store {
 mod tests {
     use super::*;
 
+    /// A fresh path for a state folder (not created: `Store::open` makes it).
     fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
+        std::env::temp_dir().join(format!(
             "patina-relay-store-{}-{}",
             std::process::id(),
             codes::hex(codes::random::<6>().as_ref())
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        ))
+    }
+
+    #[test]
+    fn a_new_folder_is_private_and_an_existing_one_is_never_changed() {
+        let dir = temp();
+        Store::open(&dir).unwrap();
+        let mode = |d: &Path| fs::metadata(d).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        Store::open(&dir).unwrap();
+        // Readable by others: refused and left as it is (it may be a folder like /var/lib).
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = Store::open(&dir).err().unwrap();
+        assert!(err.contains("0700"), "{err}");
+        assert_eq!(mode(&dir), 0o755);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -226,15 +290,29 @@ mod tests {
         let text = fs::read_to_string(store.path()).unwrap();
         assert!(!text.contains(code.as_str()));
         let hash = codes::invite_hash(&code).unwrap();
-        let id = store.redeem(&hash, &[7; 32]).unwrap().unwrap();
+        let id = store.redeem(&hash, &[7; 32], &[]).unwrap().unwrap();
         assert_eq!(id, "laptop");
-        assert!(store.redeem(&hash, &[8; 32]).unwrap().is_none());
+        assert!(store.redeem(&hash, &[8; 32], &[]).unwrap().is_none());
         assert_eq!(store.read().unwrap().keys[0].verifier, codes::hex(&[7; 32]));
         assert!(store.read().unwrap().invites.is_empty());
         let mode = fs::metadata(store.path()).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert!(store.revoke("laptop").unwrap());
         assert!(store.read().unwrap().keys.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_redeem_leaves_the_store_untouched() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        store.invite("pc", 3600, 1).unwrap();
+        let inode = || fs::metadata(store.path()).unwrap().ino();
+        let before = inode();
+        let unknown = codes::invite_hash(&codes::new_invite_code().0).unwrap();
+        assert!(store.redeem(&unknown, &[1; 32], &[]).unwrap().is_none());
+        assert_eq!(inode(), before, "store.json was rewritten");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -247,7 +325,7 @@ mod tests {
             .update(|d| d.invites.iter_mut().for_each(|i| i.expires = 1))
             .unwrap();
         assert!(store
-            .redeem(&codes::invite_hash(&code).unwrap(), &[1; 32])
+            .redeem(&codes::invite_hash(&code).unwrap(), &[1; 32], &[])
             .unwrap()
             .is_none());
         fs::remove_dir_all(dir).unwrap();
@@ -258,9 +336,16 @@ mod tests {
         let dir = temp();
         let store = Store::open(&dir).unwrap();
         let hash = codes::invite_hash(&store.invite("pc", 3600, 2).unwrap()).unwrap();
-        let first = store.redeem(&hash, &[1; 32]).unwrap().unwrap();
-        let second = store.redeem(&hash, &[2; 32]).unwrap().unwrap();
+        let first = store.redeem(&hash, &[1; 32], &[]).unwrap().unwrap();
+        let second = store.redeem(&hash, &[2; 32], &[]).unwrap().unwrap();
         assert_eq!((first.as_str(), second.as_str()), ("pc", "pc-2"));
+        // Nor does a redeemed key take the id of a key in the config file.
+        let hash = codes::invite_hash(&store.invite("tab", 3600, 1).unwrap()).unwrap();
+        let config = ["tab".to_string(), "tab-2".to_string()];
+        assert_eq!(
+            store.redeem(&hash, &[3; 32], &config).unwrap().unwrap(),
+            "tab-3"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -15,6 +15,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tungstenite::WebSocket;
 
 struct TestRelay {
     runtime: Option<tokio::runtime::Runtime>,
@@ -343,17 +344,35 @@ fn frames_are_forwarded_between_addresses_only() {
     let nobody = RelayAddress::random().unwrap();
     a.send(&addr_a, &nobody, b"x").unwrap();
     assert_eq!(a.recv().unwrap(), RelayFrame::Unreachable(nobody));
-    // An address held by another connection cannot be taken over, even with its key.
-    assert!(matches!(
-        b.register(&own_a),
-        Err(Error::Refused(RelayError::AddressInUse))
-    ));
-    // Nor can a connection send from an address that is not its own.
+    // A connection cannot send from an address that is not its own.
     b.send(&addr_a, &addr_b, b"forged").unwrap();
     assert!(matches!(
         b.recv(),
         Err(Error::Refused(RelayError::NotRegistered))
     ));
+    b.close();
+    wait_until(|| relay.relay.snapshot().connections == 1);
+    let (mut b, _) = relay.joined(tls());
+    assert_eq!(b.register(&own_b).unwrap(), addr_b);
+
+    // With its key, a new connection takes an address over from an old one (a device back
+    // from sleep whose old connection has not timed out yet): frames go to the new one, the
+    // old one may no longer send from it, and its unregistering does not free it.
+    assert_eq!(b.register(&own_a).unwrap(), addr_a);
+    b.send(&addr_b, &addr_a, b"to the new holder").unwrap();
+    assert!(
+        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
+    );
+    a.unregister(&addr_a).unwrap();
+    a.send(&addr_a, &addr_b, b"stale").unwrap();
+    assert!(matches!(
+        a.recv(),
+        Err(Error::Refused(RelayError::NotRegistered))
+    ));
+    b.send(&addr_b, &addr_a, b"still here").unwrap();
+    assert!(
+        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still here")
+    );
     b.close();
     wait_until(|| relay.relay.snapshot().connections == 1);
     // The address of a closed connection is free again.
@@ -478,6 +497,49 @@ fn websocket_modes_carry_the_same_protocol() {
     }
 }
 
+/// A WebSocket client through a trusted proxy on loopback that sends the header lines
+/// `headers` (in order) and then a wrong access proof. Whether it got a hello.
+fn fail_behind_proxy(relay: &TestRelay, headers: &[(&str, &str)]) -> bool {
+    let mut tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut request = tungstenite::client::IntoClientRequest::into_client_request(format!(
+        "ws://localhost:{}/",
+        relay.port
+    ))
+    .unwrap();
+    for (name, value) in headers {
+        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).unwrap();
+        request.headers_mut().append(name, value.parse().unwrap());
+    }
+    let Ok((mut ws, _)) = tungstenite::client(request, &mut tcp) else {
+        return false;
+    };
+    let nonce = [3; 32];
+    if ws
+        .send(tungstenite::Message::Binary(
+            RelayFrame::ClientHello { version: 1, nonce }
+                .encode()
+                .into(),
+        ))
+        .is_err()
+    {
+        return false;
+    }
+    let Ok(tungstenite::Message::Binary(hello)) = ws.read() else {
+        return false;
+    };
+    let RelayFrame::Hello { challenge, .. } = RelayFrame::decode(&hello).unwrap() else {
+        panic!("no hello")
+    };
+    let proof = AccessKey::generate()
+        .unwrap()
+        .auth(&nonce, &challenge, b"", None)
+        .unwrap();
+    ws.send(tungstenite::Message::Binary(proof.encode().into()))
+        .unwrap();
+    true
+}
+
 #[test]
 fn a_trusted_proxy_names_the_client_address_for_the_brake() {
     let relay = start(
@@ -486,18 +548,165 @@ fn a_trusted_proxy_names_the_client_address_for_the_brake() {
         "[limits]\nbrake_base_secs = 30\n",
     );
     // A client behind the proxy (X-Forwarded-For) fails once.
-    let mut tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
-    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let mut request = tungstenite::client::IntoClientRequest::into_client_request(format!(
-        "ws://localhost:{}/",
-        relay.port
-    ))
-    .unwrap();
-    request
-        .headers_mut()
-        .insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
-    let (mut ws, _) = tungstenite::client(request, &mut tcp).unwrap();
-    let nonce = [3; 32];
+    assert!(fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
+    wait_until(|| relay.logs().contains("access denied"));
+    // The braked address is the forwarded one, not the proxy: others still get through.
+    let (mut ok, _) = relay.joined(Mode::PlainWs { path: "/".into() });
+    ok.ping(7).unwrap();
+    assert_eq!(ok.recv().unwrap(), RelayFrame::Pong(7));
+    assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
+}
+
+#[test]
+fn an_ipv4_mapped_trusted_proxy_is_the_same_address() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"::ffff:127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    assert!(fail_behind_proxy(&relay, &[(XFF, "::ffff:198.51.100.7")]));
+    wait_until(|| relay.logs().contains("access denied"));
+    // The proxy is trusted, and the braked client is 198.51.100.7 however it is written.
+    assert!(fail_behind_proxy(&relay, &[(XFF, "203.0.113.9")]));
+    assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
+}
+
+const XFF: &str = "x-forwarded-for";
+
+#[test]
+fn a_client_cannot_choose_its_forwarded_address() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    // The client sends its own header line naming someone else; the proxy appends a line of
+    // its own (as HAProxy's `option forwardfor` does) with the real address.
+    assert!(fail_behind_proxy(
+        &relay,
+        &[(XFF, "203.0.113.9"), (XFF, "198.51.100.7")]
+    ));
+    wait_until(|| relay.logs().contains("access denied"));
+    // The real address is braked, the one the client named is not.
+    assert!(!fail_behind_proxy(&relay, &[(XFF, "198.51.100.7")]));
+    assert!(fail_behind_proxy(&relay, &[(XFF, "203.0.113.9")]));
+}
+
+#[test]
+fn only_the_configured_forwarded_header_counts() {
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    // The proxy names clients in X-Forwarded-For (the default); an X-Real-IP line the client
+    // sent itself does not count: this request is the proxy's own address.
+    assert!(fail_behind_proxy(&relay, &[("x-real-ip", "203.0.113.9")]));
+    wait_until(|| relay.logs().contains("access denied"));
+    assert!(fail_behind_proxy(&relay, &[(XFF, "203.0.113.9")]));
+    assert!(!fail_behind_proxy(&relay, &[]));
+
+    // Configured for X-Real-IP, a client's X-Forwarded-For does not count.
+    let relay = start(
+        "ws",
+        "trusted_proxies = [\"127.0.0.1\"]\nforwarded_header = \"x-real-ip\"",
+        "[limits]\nbrake_base_secs = 30\n",
+    );
+    assert!(fail_behind_proxy(
+        &relay,
+        &[(XFF, "203.0.113.9"), ("x-real-ip", "198.51.100.7")]
+    ));
+    wait_until(|| relay.logs().contains("access denied"));
+    assert!(!fail_behind_proxy(&relay, &[("x-real-ip", "198.51.100.7")]));
+    assert!(fail_behind_proxy(&relay, &[("x-real-ip", "203.0.113.9")]));
+}
+
+/// A plain WebSocket client to `port` that has written `pings` ping frames (and then a client
+/// hello) straight to the socket without reading anything.
+fn ping_flood(port: u16, pings: usize) -> WebSocket<TcpStream> {
+    let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://localhost:{port}/"), tcp).unwrap();
+    // Masked with a zero key, so the payload stays as it is.
+    let mut ping = vec![0x89, 0x80 | 125, 0, 0, 0, 0];
+    ping.extend_from_slice(&[7; 125]);
+    let hello = RelayFrame::ClientHello {
+        version: 1,
+        nonce: [1; 32],
+    }
+    .encode();
+    let mut bulk = ping.repeat(pings);
+    bulk.extend_from_slice(&[0x82, 0x80 | hello.len() as u8, 0, 0, 0, 0]);
+    bulk.extend_from_slice(&hello);
+    ws.get_mut().write_all(&bulk).unwrap();
+    ws
+}
+
+#[test]
+fn a_ping_flood_from_a_client_that_does_not_read_is_not_buffered() {
+    let relay = start("ws", "", "[limits]\nhandshake_timeout_secs = 60\n");
+    let pings = 400_000;
+    let mut ws = ping_flood(relay.port, pings);
+    // Pongs the relay could not write were not all kept for later.
+    let mut pongs = 0;
+    loop {
+        match ws.read().unwrap() {
+            tungstenite::Message::Pong(_) => pongs += 1,
+            tungstenite::Message::Binary(_) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(pongs < pings / 2, "{pongs} pongs buffered");
+}
+
+#[test]
+fn a_client_that_does_not_read_gives_its_slot_back_after_the_handshake_time() {
+    let relay = start(
+        "ws",
+        "",
+        "[limits]\nhandshake_timeout_secs = 1\nmax_connections_per_ip = 1\n",
+    );
+    // The relay's writes to this client stall: it never reads, nor proves access.
+    let stalled = ping_flood(relay.port, 400_000);
+    let mut options = relay.options(Mode::PlainWs { path: "/".into() });
+    options.timeout = Duration::from_secs(2);
+    wait_until(|| Client::connect(&options).is_ok());
+    drop(stalled);
+}
+
+/// A WebSocket frame from a client, masked with a zero key.
+fn masked(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x80 | opcode];
+    match payload.len() {
+        n @ 0..=125 => out.push(0x80 | n as u8),
+        n => {
+            out.push(0x80 | 126);
+            out.extend_from_slice(&u16::try_from(n).unwrap().to_be_bytes());
+        }
+    }
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(payload);
+    out
+}
+
+#[test]
+fn an_access_proof_cut_off_by_the_handshake_time_gives_the_key_slot_back() {
+    let key = AccessKey::generate().unwrap();
+    let relay = start(
+        "ws",
+        "",
+        &format!(
+            "[limits]\nhandshake_timeout_secs = 2\nmax_connections_per_key = 1\n\
+             [[access_keys]]\nid = \"pc\"\nverifier = \"{}\"\n",
+            codes::hex(&key.verifier())
+        ),
+    );
+    // A valid proof, sent after pings whose pongs fill the way back: the relay accepts the
+    // key but cannot write its answer before the handshake time runs out.
+    let tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://localhost:{}/", relay.port), tcp).unwrap();
+    let nonce = [5; 32];
     ws.send(tungstenite::Message::Binary(
         RelayFrame::ClientHello { version: 1, nonce }
             .encode()
@@ -510,17 +719,19 @@ fn a_trusted_proxy_names_the_client_address_for_the_brake() {
     let RelayFrame::Hello { challenge, .. } = RelayFrame::decode(&hello).unwrap() else {
         panic!("no hello")
     };
-    let proof = AccessKey::generate()
-        .unwrap()
-        .auth(&nonce, &challenge, b"", None)
-        .unwrap();
-    ws.send(tungstenite::Message::Binary(proof.encode().into()))
-        .unwrap();
-    wait_until(|| relay.logs().contains("access denied"));
-    // The braked address is the forwarded one, not the proxy: others still get through.
-    let (mut ok, _) = relay.joined(Mode::PlainWs { path: "/".into() });
-    ok.ping(7).unwrap();
-    assert_eq!(ok.recv().unwrap(), RelayFrame::Pong(7));
+    let mut bulk = masked(0x9, &[7; 125]).repeat(400_000);
+    bulk.extend_from_slice(&masked(
+        0x2,
+        &key.auth(&nonce, &challenge, b"", None).unwrap().encode(),
+    ));
+    ws.get_mut().write_all(&bulk).unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    drop(ws);
+    // The key's only connection slot is free again.
+    let mut options = relay.options(Mode::PlainWs { path: "/".into() });
+    options.timeout = Duration::from_secs(3);
+    let mut client = Client::connect(&options).unwrap();
+    client.auth(&key).unwrap();
 }
 
 #[test]
@@ -613,6 +824,64 @@ fn a_revoked_key_ends_its_connections() {
     let started = Instant::now();
     assert!(client.recv().is_err());
     assert!(started.elapsed() < Duration::from_secs(8));
+}
+
+/// A client that redeemed an invitation named `name` and gives up writing after a second.
+fn impatient(relay: &TestRelay, name: &str) -> Client {
+    let code = relay.store().invite(name, 3600, 1).unwrap();
+    let mut options = relay.options(tls());
+    options.timeout = Duration::from_secs(1);
+    let mut client = Client::connect(&options).unwrap();
+    client.redeem(&code).unwrap();
+    client
+}
+
+/// Sends large frames from `from` to `to` until the relay stops taking them.
+fn flood(client: &mut Client, from: &RelayAddress, to: &RelayAddress) {
+    for _ in 0..200 {
+        if client.send(from, to, &[0u8; 120_000]).is_err() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_revoked_key_ends_its_connections_also_when_they_stop_reading() {
+    let relay = start("tls", "", "[limits]\nbandwidth_per_key = 104857600\n");
+    let code = relay.store().invite("phone", 3600, 1).unwrap();
+    let mut phone = Client::connect(&relay.options(tls())).unwrap();
+    phone.redeem(&code).unwrap();
+    let to = phone.register(&AddressKey::generate().unwrap()).unwrap();
+    // Another device floods the phone, which reads nothing: the relay's writes to it stall.
+    let mut other = impatient(&relay, "dev");
+    let from = other.register(&AddressKey::generate().unwrap()).unwrap();
+    flood(&mut other, &from, &to);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(relay.store().revoke("phone").unwrap());
+    wait_until(|| relay.relay.snapshot().key_ids == ["dev"]);
+    drop(phone);
+}
+
+#[test]
+fn a_revoked_key_ends_its_connections_also_while_a_receiver_is_slow() {
+    let relay = start("tls", "", "[limits]\nbandwidth_per_key = 104857600\n");
+    // A receiver that reads nothing: frames for it wait in the relay.
+    let (mut slow, _) = relay.joined(tls());
+    let to = slow.register(&AddressKey::generate().unwrap()).unwrap();
+    let mut phone = impatient(&relay, "phone");
+    let from = phone.register(&AddressKey::generate().unwrap()).unwrap();
+    flood(&mut phone, &from, &to);
+    std::thread::sleep(Duration::from_secs(1));
+    // The phone's frames wait for the receiver; its revocation still ends it at once.
+    assert!(relay.store().revoke("phone").unwrap());
+    let started = Instant::now();
+    wait_until(|| relay.relay.snapshot().key_ids == ["dev"]);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    drop((phone, slow));
 }
 
 /// Every file below `dir`, relative.
