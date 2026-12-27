@@ -564,9 +564,20 @@ pub fn parent(dir: &str) -> String {
     }
 }
 
-/// `path` as one word for a POSIX shell: in single quotes, a single quote as `'\''`.
+/// `path` as one word for a POSIX shell and for fish: in single quotes, a single quote as
+/// `'\''` and a backslash as `'\\'`, both outside the quotes (fish reads `\'` and `\\` inside
+/// single quotes as escapes, so a backslash there would let a quote end the word).
 pub fn quote(path: &str) -> String {
-    format!("'{}'", path.replace('\'', r"'\''"))
+    let mut out = String::from("'");
+    for c in path.chars() {
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// `cd '<path>'` for the input of a pane; `None` when the path has a control or hidden
@@ -686,6 +697,28 @@ mod tests {
     }
 
     #[test]
+    fn a_quoted_path_is_one_word_in_bash_and_fish() {
+        let path = r"/x\'; echo INJECTED; # a\\b \ $HOME `id` 'q'";
+        for (shell, flags) in [
+            ("bash", &["--norc", "-c"][..]),
+            ("fish", &["--no-config", "-c"][..]),
+        ] {
+            let Some(program) =
+                crate::envpath::find_in_path(shell, std::env::var_os("PATH").as_deref())
+            else {
+                continue;
+            };
+            let output = Command::new(program)
+                .args(flags)
+                .arg(format!("printf %s {}", quote(path)))
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), path, "{shell}");
+        }
+    }
+
+    #[test]
     fn paths_and_the_cd_command() {
         assert_eq!(join("/", "a"), "/a");
         assert_eq!(join("/x", "a"), "/x/a");
@@ -697,6 +730,11 @@ mod tests {
             r"cd '/tmp/it'\''s here'"
         );
         assert_eq!(cd_command("/a/$(rm -rf ~)").unwrap(), "cd '/a/$(rm -rf ~)'");
+        // A backslash before a quote would end the word in fish (`\'` is an escape there).
+        assert_eq!(
+            cd_command(r"/x\'; id; #").unwrap(),
+            r"cd '/x'\\''\''; id; #'"
+        );
         assert_eq!(cd_command("/a\nrm -rf ~"), None);
         assert_eq!(cd_command("/a\u{202e}b"), None);
         assert!(new_name_problem("ok.txt").is_none());
