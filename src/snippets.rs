@@ -77,6 +77,16 @@ impl Snippets {
         self.list.iter().find(|snippet| snippet.name == name)
     }
 
+    /// The snippet called `name`: exactly, else ignoring case (names are unique that way), as a
+    /// name typed elsewhere (a rule's snippet) may differ in case.
+    pub fn named(&self, name: &str) -> Option<&Snippet> {
+        self.get(name).or_else(|| {
+            self.list
+                .iter()
+                .find(|snippet| same_name(&snippet.name, name))
+        })
+    }
+
     /// Whether `name` is taken by a snippet other than the one at `except`.
     pub fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
         self.list

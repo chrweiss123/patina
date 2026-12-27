@@ -106,7 +106,9 @@ to the whole section in `CHANGELOG.md` at the tag.
 The tag starts the full CI run (`.github/workflows/ci.yml`): tests (also on Arch Linux in
 German), stress tests, formatting and clippy, cargo-deny and cargo-audit, fuzzing, the
 packages (.deb, .rpm, Arch, tarball, AppImage) with smoke tests on the target systems, the
-example plugins and a dry run of the package repositories. Tag builds use no cache.
+example plugins and a dry run of the package repositories. The jobs that build what is
+released (binary, packages, example plugins, documentation) use no cache on a tag
+(`ci/test_release_caches.py` checks this).
 
 The job "Formatting and clippy" prints the release notes for the tag in its log (step
 "Release notes from the CHANGELOG (tags)") and fails within a minute when the changelog has

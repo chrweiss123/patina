@@ -30,23 +30,35 @@
   get clicks, drags, motion and the wheel, also sideways (xterm modes
   1000/1002/1003 with the 1005/1006 encodings); a click into another pane also
   focuses it. **Hold Shift to bypass this**: selecting, middle-click paste, scrolling the history
-  and the context menu (Shift+right click) then work as usual. The terminal
-  also keeps the mouse while the view is scrolled back and in a pane whose
+  and the context menu (Shift+right click) then work as usual; a selection started with
+  Shift stays a selection until the button is released, also when Shift is let go first.
+  The terminal also keeps the mouse while the view is scrolled back and in a pane whose
   process has ended. The application keypad (DECKPAM) and focus reports
   (mode 1004) are supported as well.
+- A program that ends without cleaning up (an ssh connection cut with `~.`, a killed
+  full-screen program) does not leave its modes behind: at the shell's next prompt (with
+  the [shell integration](command-blocks.md)), or when the program in the foreground ends,
+  mouse and focus reports and the alternate screen go off and the cursor is shown again.
+  With the shell integration the cursor keys, keypad, bracketed paste and kitty keyboard
+  modes return to what the shell had at its prompt; without it the kitty keyboard modes go
+  off and the others stay as the shell set them. The `user@host` of an ended ssh connection
+  leaves the header. "Reset terminal" (context menu and command palette) does the same on
+  request; nothing is sent to the shell and the screen's content stays.
 - Ctrl+click on an `http`/`https` address opens it in the browser; holding Ctrl over it
   shows its real target at the bottom edge of the pane. An address with a user name in
   front of the host or with a non-ASCII host asks first, as program links do. Hidden text
-  (SGR 8) ends an address, so what opens is what is shown.
+  (SGR 8, or text in its own background colour) ends an address, so what opens is what is
+  shown.
 - Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
   subtly. Hover one to see its real target at the bottom edge of the pane (long
   addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
   underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
   as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
   text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
-  text (any word, such as "Log in at paypal.com", also with punctuation around it or cut
-  into several links, an IP address or an `[IPv6]` literal; text glued to the link counts,
-  hidden text does not) looks like an address of another host than the target,
+  text (any word, such as "Log in at paypal.com", also with punctuation or symbols around
+  it or cut into several links, an IP address or an `[IPv6]` literal; text glued to the link
+  counts, hidden text and text in its own background colour do not) looks like an address
+  of another host than the target,
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
   name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
   (hold Shift to get it back).

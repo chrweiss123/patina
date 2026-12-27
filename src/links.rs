@@ -615,6 +615,29 @@ mod tests {
         assert!(link_at(&term, 0, 0).is_none(), "the hidden one is no link");
         let term = term_with(3, 80, "https://paypal.com\x1b[8m@evil.example/\x1b[0m\r\n");
         assert_eq!(link_at(&term, 0, 0).unwrap().url, "https://paypal.com");
+        // So do cells drawn in their own background colour.
+        let term = term_with(
+            3,
+            80,
+            "https://paypal.com\x1b[30;40m.evil.example/\x1b[0m\r\n",
+        );
+        assert_eq!(link_at(&term, 0, 0).unwrap().url, "https://paypal.com");
+        let term = term_with(
+            3,
+            80,
+            "https://paypal.com\x1b[38;2;252;251;255;48;2;255;255;255m.evil.example/\x1b[0m\r\n",
+        );
+        assert_eq!(link_at(&term, 0, 0).unwrap().url, "https://paypal.com");
+        // A dim cell or another colour shows.
+        let term = term_with(
+            3,
+            80,
+            "https://paypal.com\x1b[2;30;40m.x.example/\x1b[0m\r\n",
+        );
+        assert_eq!(
+            link_at(&term, 0, 0).unwrap().url,
+            "https://paypal.com.x.example/"
+        );
     }
 
     #[test]

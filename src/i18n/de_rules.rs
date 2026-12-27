@@ -245,6 +245,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Regeldatei konnte nicht verstanden werden; die Regeln bleiben, wie sie sind.",
     ),
     (
+        "The rules file is full: 1 rule was not saved.",
+        "Die Regeldatei ist voll: 1 Regel wurde nicht gespeichert.",
+    ),
+    (
         "The rules file is full: {count} rules were not saved.",
         "Die Regeldatei ist voll: {count} Regeln wurden nicht gespeichert.",
     ),
@@ -293,6 +297,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Rule “{rule}” has a suggestion, but the command line is busy.",
         "Regel „{rule}“ hat einen Vorschlag, aber die Befehlszeile ist nicht leer.",
+    ),
+    (
+        "Rule “{rule}” built no command: {reason}",
+        "Regel „{rule}“ hat keinen Befehl gebildet: {reason}",
+    ),
+    (
+        "Rule “{rule}”: the snippet “{snippet}” was not found.",
+        "Regel „{rule}“: Das Snippet „{snippet}“ wurde nicht gefunden.",
     ),
     (
         "Rule “{rule}” put a command into {pane}.",

@@ -980,6 +980,22 @@ impl Session {
         modes.c_lflag & libc::ECHO == 0 && modes.c_lflag & libc::ICANON != 0
     }
 
+    /// Whether the session's own process (the shell) is the foreground process group of the
+    /// PTY, read with one `tcgetpgrp` on the master side. `None` when it cannot be told (an
+    /// idle session, the process ended).
+    pub fn shell_in_front(&self) -> Option<bool> {
+        let io = self.io.as_ref()?;
+        let master = io
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let file = master.as_ref()?;
+        // SAFETY: `tcgetpgrp` only reads; `file` stays open for the call.
+        let group = unsafe { libc::tcgetpgrp(file.as_raw_fd()) };
+        let shell = libc::pid_t::try_from(io.child_pid).ok()?;
+        (group > 0).then_some(group == shell)
+    }
+
     /// The GUI has handled the last bell; the next one may be reported again.
     pub fn bell_handled(&self) {
         self.signals.bell_pending.store(false, Ordering::Release);

@@ -2027,6 +2027,50 @@ mod tests {
     }
 
     #[test]
+    fn the_input_line_keeps_a_command_that_no_pane_receives() {
+        let mut app = app();
+        let a = app.focused().id;
+        app.split_focused(Axis::Vertical);
+        let b = app.focused().id;
+        let _ = app.start_ring(&[a, b], false);
+        let _ = app.toggle_input_line();
+        for id in [a, b] {
+            let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(id)));
+        }
+        let tab = app.tab().id;
+        assert!(app.input_targets(Origin::InputLine(tab)).is_empty());
+        let sent = |app: &App, id| app.pane_by_id(id).unwrap().session.take_sent();
+        let (_, _) = (sent(&app, a), sent(&app, b));
+        let typed = "echo nobody-$((6*7))";
+        send_line(&mut app, typed);
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("No pane receives this input: the text stays in the line.")
+        );
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some(typed),
+            "the line keeps the command"
+        );
+        assert!(history(&app).is_empty());
+        assert!(sent(&app, a).is_empty() && sent(&app, b).is_empty());
+        // With a pane back in, Enter sends it and empties the line.
+        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(a)));
+        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        assert!(!sent(&app, a).is_empty());
+        assert_eq!(
+            app.tab()
+                .input_line
+                .as_ref()
+                .map(|line| line.value.as_str()),
+            Some("")
+        );
+    }
+
+    #[test]
     fn run_sends_nothing_when_a_pane_left_the_broadcast_while_the_question_was_open() {
         let (mut app, first, second, [a, b, _], _) = ring_over_two_windows();
         let live = app.any_pane_mut(b).unwrap();

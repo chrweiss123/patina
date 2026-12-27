@@ -15,7 +15,7 @@ use iced::widget::{column, row, space};
 use iced::{Element, Length, Subscription};
 
 use crate::cleantext;
-use crate::config::Settings;
+use crate::config::{Settings, Value};
 use crate::focus;
 use crate::i18n::{fill, tr};
 use crate::listwindow;
@@ -132,13 +132,35 @@ impl Form {
         }
     }
 
+    /// The file keys of the fields that differ from those of `tunnel`: the user typed them.
+    fn typed_keys(&self, tunnel: &Tunnel) -> Vec<&'static str> {
+        let stored = Self::of(tunnel);
+        [
+            ("name", self.name == stored.name),
+            ("host", self.host == stored.host),
+            ("user", self.user == stored.user),
+            ("ssh_port", self.ssh_port == stored.ssh_port),
+            ("jump", self.jump == stored.jump),
+            ("bind", self.bind == stored.bind),
+            ("listen", self.listen == stored.listen),
+            ("target", self.target == stored.target),
+            ("target_port", self.target_port == stored.target_port),
+        ]
+        .into_iter()
+        .filter_map(|(key, same)| (!same).then_some(key))
+        .collect()
+    }
+
     /// `tunnel` with the typed values (its kind and the keys Patina does not know stay). A port
     /// that is not a number becomes 0, which is a problem of the tunnel the page shows; a SOCKS
-    /// tunnel has no target (the typed one comes back with another kind).
+    /// tunnel has no target (the typed one comes back with another kind). A value of the file
+    /// that could not be used (out of range, of the wrong type, a duplicate) goes once its field
+    /// is typed in: the typed value replaces it.
     fn applied_to(&self, tunnel: &Tunnel) -> Tunnel {
         let text = |value: &str| Some(value.trim().to_owned()).filter(|value| !value.is_empty());
         let port = |value: &str| text(value).map(|value| parse_port(&value).unwrap_or(0));
         let target = tunnel.kind.has_target();
+        let typed = self.typed_keys(tunnel);
         Tunnel {
             name: self.name.trim().to_owned(),
             host: self.host.trim().to_owned(),
@@ -155,9 +177,19 @@ impl Form {
             listen: port(&self.listen).unwrap_or(0),
             target: text(&self.target).filter(|_| target),
             target_port: port(&self.target_port).filter(|_| target),
+            extra: without_keys(&tunnel.extra, &typed),
             ..tunnel.clone()
         }
     }
+}
+
+/// `extra` without the entries of `keys`.
+fn without_keys(extra: &[(String, Value)], keys: &[&str]) -> Vec<(String, Value)> {
+    extra
+        .iter()
+        .filter(|(key, _)| !keys.contains(&key.as_str()))
+        .cloned()
+        .collect()
 }
 
 #[derive(Default)]
@@ -339,6 +371,8 @@ impl State {
                     .filter(|index| *index < settings.tunnels.list.len())?;
                 let mut tunnel = settings.tunnels.list[index].clone();
                 tunnel.kind = kind;
+                // The chosen kind replaces one of the file that could not be used.
+                tunnel.extra = without_keys(&tunnel.extra, &["kind"]);
                 settings.tunnels.list[index] = self.form.applied_to(&tunnel);
                 check_set(&mut settings.tunnels);
                 (settings != *current).then_some(settings)
@@ -785,6 +819,34 @@ mod tests {
             settings.tunnels.list[0].problem,
             Some(Problem::BadHost(_))
         ));
+    }
+
+    #[test]
+    fn a_bad_value_of_the_file_goes_once_its_field_is_typed_in() {
+        let text = "[[tunnel]]\nname = \"db\"\nkind = \"Local\"\nhost = \"h\"\nlisten = 70000\n\
+                    target = \"t\"\ntarget_port = 5432\ncolour = \"red\"\n";
+        let mut settings = Settings {
+            tunnels: crate::tunnels::file::parse(text).set,
+            ..Settings::default()
+        };
+        assert_eq!(settings.tunnels.list[0].problem, Some(Problem::BadKind));
+        let mut state = State::new();
+        state.open(&settings);
+        // Another field typed: the bad values stay.
+        let _ = state.update(Msg::Edit(Field::User, "deploy".into()), &settings);
+        settings = state.flush(&settings).unwrap();
+        assert_eq!(settings.tunnels.list[0].problem, Some(Problem::BadKind));
+        // The kind chosen on the page replaces the bad one.
+        settings = state.update(Msg::Kind(Kind::Local), &settings).unwrap();
+        assert_eq!(settings.tunnels.list[0].problem, Some(Problem::BadPort));
+        // So does the typed port.
+        let _ = state.update(Msg::Edit(Field::Listen, "8080".into()), &settings);
+        settings = state.flush(&settings).unwrap();
+        let tunnel = &settings.tunnels.list[0];
+        assert_eq!(tunnel.listen, 8080);
+        // A key Patina does not know stays (a later version's), and keeps the tunnel off.
+        assert_eq!(tunnel.problem, Some(Problem::UnknownKey("colour".into())));
+        assert_eq!(tunnel.extra.len(), 1);
     }
 
     #[test]

@@ -72,6 +72,7 @@ use crate::kbd_guard::{self, KeyboardStackGuard};
 use crate::osc133::{Found, Mark, Scanner};
 use crate::recorder;
 use crate::session::Listener;
+use crate::shell_modes;
 
 /// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
 const READ_KEY: usize = 0;
@@ -173,6 +174,9 @@ pub struct TapReader<R, S> {
     keyboard: KeyboardStackGuard,
     /// The bytes handed out last ended with a push over the limit: the pop comes next.
     pop_pending: bool,
+    /// Another pass was asked for because bytes are held back without a cut (see
+    /// `ask_again_if_held`); the next read takes the wake-up.
+    held_wake: bool,
 }
 
 impl<R: Read, S: Sink> TapReader<R, S> {
@@ -196,6 +200,7 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             dropped: Vec::new(),
             keyboard: KeyboardStackGuard::new(),
             pop_pending: false,
+            held_wake: false,
         }
     }
 
@@ -304,6 +309,20 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             if !self.exited {
                 self.sink.request_pass();
             }
+        } else {
+            self.ask_again_if_held();
+        }
+    }
+
+    /// Bytes held back without a cut (the pop after a push over the keyboard-mode limit and
+    /// the rest of that read, or held-back bytes that did not fit into the buffer): the loop
+    /// may end its pass now, after a large amount of data, and the PTY may have been read
+    /// empty, so ask for another pass. The read that hands them out takes the wake-up again
+    /// (it is level-triggered: a wake-up left in place would make the loop spin).
+    fn ask_again_if_held(&mut self) {
+        if (self.pop_pending || self.pending_from < self.pending.len()) && !self.exited {
+            self.sink.request_pass();
+            self.held_wake = true;
         }
     }
 
@@ -409,14 +428,20 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             }
         }
 
+        if std::mem::take(&mut self.held_wake) {
+            self.sink.pass_started();
+        }
         if self.pop_pending {
             // Before anything else: undo the push over the keyboard-mode limit.
             if buf.len() < kbd_guard::POP.len() {
                 // The loop parses what it has and comes back with room.
+                self.ask_again_if_held();
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             buf[..kbd_guard::POP.len()].copy_from_slice(kbd_guard::POP);
             self.pop_pending = false;
+            // The rest of the read that ended with the push is still held back.
+            self.ask_again_if_held();
             return Ok((kbd_guard::POP.len(), true));
         }
         self.hand_out(buf)
@@ -557,6 +582,9 @@ pub struct PtySink {
     pty_fd: RawFd,
     /// The pane's recorder: marks go there too while a recording runs (see `recorder.rs`).
     recorder: Arc<recorder::Slot>,
+    /// The process the PTY was started with (the shell): its own marks reset the modes (see
+    /// [`PtySink::shell_mark`]).
+    shell_pid: libc::pid_t,
 }
 
 impl PtySink {
@@ -572,6 +600,34 @@ impl PtySink {
             None
         };
         self.recorder.mark(mark, typed);
+    }
+
+    /// A prompt mark of the shell itself, while it is in the foreground (not one a remote
+    /// shell sends through ssh, or a program prints): at the prompt's start the modes a
+    /// program left behind are reset, at its end the shell's own modes are noted (see
+    /// `shell_modes.rs`). Lock order: terminal (held by the caller), then blocks.
+    fn shell_mark(&self, term: &mut Term<Listener>, mark: Mark) {
+        if !matches!(mark, Mark::PromptStart | Mark::PromptEnd) || !self.shell_in_front() {
+            return;
+        }
+        if mark == Mark::PromptStart {
+            // Before the first prompt's end nothing of the shell is known: what it set itself
+            // stays (readline turns on bracketed paste before it prints the prompt).
+            let shell = blocks::lock(&self.blocks)
+                .shell_modes()
+                .unwrap_or_else(|| shell_modes::snapshot(*term.mode()));
+            shell_modes::restore(term, Some(shell));
+        } else {
+            blocks::lock(&self.blocks).set_shell_modes(shell_modes::snapshot(*term.mode()));
+        }
+    }
+
+    /// Whether the shell is the foreground process group of the PTY.
+    fn shell_in_front(&self) -> bool {
+        // SAFETY: `tcgetpgrp` only reads; the descriptor is open as long as the `TapPty` that
+        // owns this sink exists (see `set_reading`).
+        let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
+        group > 0 && group == self.shell_pid
     }
 
     fn set_reading(&self, on: bool) {
@@ -591,7 +647,8 @@ impl Sink for PtySink {
         match found {
             Found::Mark(mark) => {
                 // Lock order: terminal, then blocks.
-                let term = self.term.lock_unfair();
+                let mut term = self.term.lock_unfair();
+                self.shell_mark(&mut term, mark);
                 blocks::record_guarded(&self.blocks, &term, mark, at);
                 self.forward_mark(mark);
             }
@@ -643,9 +700,10 @@ impl Sink for PtySink {
     fn try_resolve(&mut self, found: Found, at: Instant, _place: bool) -> bool {
         match found {
             Found::Mark(mark) => {
-                let Some(term) = self.term.try_lock_unfair() else {
+                let Some(mut term) = self.term.try_lock_unfair() else {
                     return false;
                 };
+                self.shell_mark(&mut term, mark);
                 blocks::record_guarded(&self.blocks, &term, mark, at);
                 self.forward_mark(mark);
             }
@@ -749,6 +807,7 @@ impl TapPty {
             registration: registration.clone(),
             pty_fd: pty.file().as_raw_fd(),
             recorder: recorder.clone(),
+            shell_pid: libc::pid_t::try_from(pty.child().id()).unwrap_or(-1),
         };
         Ok(Self {
             pty,
@@ -2001,6 +2060,54 @@ mod tests {
                 "busy {busy}"
             );
         }
+    }
+
+    #[test]
+    fn a_pass_that_ends_right_after_a_push_past_the_limit_still_gets_another_one() {
+        // The core's loop stops after a large read without asking for more: the pop and the
+        // rest of the read are held back, the PTY is empty, and nothing else would wake it.
+        let mut stream = kitty_pushes(usize::from(kbd_guard::MAX_DEPTH) + 1);
+        let before = stream.len();
+        stream.extend_from_slice(b"tail");
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(VecDeque::from([stream.clone()]));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        let mut buf = vec![0u8; stream.len() + FULL];
+        let got = reader.read(&mut buf).unwrap();
+        world.borrow_mut().parsed.extend_from_slice(&buf[..got]);
+        assert_eq!(got, before, "the read was cut after the push");
+        assert!(
+            world.borrow().wake_requested,
+            "a wake-up was requested for what is held back"
+        );
+        // The pop alone may end the pass as well: the rest of the read is still held back.
+        let mut next = [0u8; FULL];
+        let got = reader.read(&mut next).unwrap();
+        assert_eq!(&next[..got], kbd_guard::POP);
+        world.borrow_mut().parsed.extend_from_slice(&next[..got]);
+        assert!(world.borrow().wake_requested, "asked again after the pop");
+        pass(&mut reader, &world, 0);
+        let mut expected = stream[..before].to_vec();
+        expected.extend_from_slice(kbd_guard::POP);
+        expected.extend_from_slice(b"tail");
+        assert_eq!(world.borrow().parsed, expected);
+        assert!(reader.pending.is_empty());
+        // The wake-up was taken (it is level-triggered): the loop does not spin.
+        assert!(!world.borrow().wake_requested);
+
+        // Held-back bytes that do not fit into the loop's buffer ask for a pass as well.
+        let world = Rc::new(RefCell::new(World::default()));
+        let mut reader = TapReader::new(Pipe(VecDeque::new()), TestSink(world.clone()));
+        reader.pending = b"more output".to_vec();
+        let mut small = [0u8; 4];
+        assert_eq!(reader.read(&mut small).unwrap(), 4);
+        assert!(world.borrow().wake_requested);
+        let mut rest = [0u8; FULL];
+        assert_eq!(reader.read(&mut rest).unwrap(), 7);
+        assert!(
+            !world.borrow().wake_requested,
+            "the wake-up was taken and nothing is held back any more"
+        );
     }
 
     #[test]

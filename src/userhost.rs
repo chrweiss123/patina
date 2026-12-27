@@ -519,6 +519,18 @@ impl Tracker {
         *self = Self::default();
     }
 
+    /// Forgets the label (an ssh connection ended, or the terminal was reset): the next look
+    /// takes the newest prompt again, also a marked one it saw before. The colours of older
+    /// prompts and the header row stay.
+    pub fn forget_label(&mut self) {
+        self.current = None;
+        self.origin = None;
+        self.stale = false;
+        self.label_row = None;
+        self.seen_block = None;
+        self.leftover = None;
+    }
+
     /// Forgets what the prompts of an earlier session said (the pane connects again: its
     /// blocks and rows are new). The header row stays, so the terminal keeps its size.
     pub fn forget_session(&mut self) {

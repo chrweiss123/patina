@@ -19,7 +19,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::session::PaneId;
 use crate::tunnel_list::{self, Msg};
 use crate::tunnels::file as tunnel_file;
@@ -196,9 +196,10 @@ impl App {
                 self.tunnels_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the tunnels file is full: {omitted} tunnel(s) were not written");
-                    self.add_notice(fill(
-                        tr("The tunnels file is full: {count} tunnels were not saved."),
-                        &[("count", &omitted.to_string())],
+                    self.add_notice(count_text(
+                        omitted,
+                        "The tunnels file is full: 1 tunnel was not saved.",
+                        "The tunnels file is full: {count} tunnels were not saved.",
                     ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Tunnels) {

@@ -8,6 +8,41 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [1.0.1] - 2026-12-27
+
+### Highlights
+
+- A program that ends without cleaning up (an ssh connection cut with `~.`) no longer leaves its modes behind: the wheel scrolls, clicks select, the context menu opens and the remote `user@host` leaves the header.
+- "Reset terminal" in the context menu and the command palette.
+- Fixes for links, plugins, evidence logs, broadcast, the daily checks and German texts.
+
+### Added
+
+- "Reset terminal" (context menu and command palette): turns off mouse and focus reports and the alternate screen a program left on, shows the cursor again, and returns the cursor keys, keypad, bracketed paste and kitty keyboard modes to what the shell had at its prompt. Nothing is sent to the shell and the screen's content stays. The context-menu entry can be hidden (`reset_terminal`).
+
+### Fixed
+
+- A program that ends without cleaning up (an ssh connection cut with `~.`, a killed full-screen program) no longer leaves its modes behind: at the shell's next prompt (shell integration) or when the program in the foreground ends, mouse reports (1000/1002/1003 with 1005/1006), focus reports (1004) and the alternate screen go off and the cursor is shown again; with the shell integration the cursor-key, keypad, bracketed-paste and kitty keyboard modes return to the shell's. Before, the wheel wrote escape text into the shell, copying and the context menu did not work, and the header kept the remote `user@host`.
+- The header forgets the `user@host` of an ssh connection when the connection ends.
+- A selection started with Shift over a program that uses the mouse stays a selection until the button is released, also when Shift is let go first.
+- Output that follows a program's flood of keyboard-mode changes no longer waits for the program's next output to appear.
+- Broadcast: the word shortcuts (Ctrl+Left/Right/Backspace/Delete) reach a full-screen program in another pane (vim) as the key itself, not as readline sequences that made vim leave insert mode and start a delete.
+- Broadcast input line: Enter while no pane receives the input (all left out or disconnected) keeps the text in the line and says so instead of emptying it.
+- Wayland: a window opened by a later start and each toggle that focuses the dropdown no longer leave a small connection object behind for the rest of the run.
+- Rules: a rule that suggests a snippet which cannot be used (its own placeholders, a line break, a placeholder in quotes, renamed or deleted) shows a notice with the reason instead of doing nothing. The snippet name is found in any case, and the dry run builds the snippet like a command and says why it would fail.
+- Tunnels: a bad value from `tunnels.toml` (port out of range, wrong kind, a key twice) can be fixed on the settings page by typing in the field or choosing the kind.
+- Settings: a choice of a later version (for example `cursor_shape = "hollow"`) makes the next save back up `config.toml` first, as documented.
+- Plugins: an install that fails (for example on a full disk) no longer removes the installed version's token and saved settings; they go only once a new version that does not keep them is in place. Saving a plugin token no longer loses the one saved before when the keyring cannot store the new one.
+- Daily chores count the time the computer was suspended: "Check for plugin updates once a day", the Patina update check and the clean-up of old evidence logs ("Delete evidence logs after") run once a calendar day on a laptop that sleeps at night, not once per 24 hours awake. The clean-up also runs when no other background chore is active.
+- Texts for exactly one item use the singular, in English and German: "Too long: at most 1 character." in plugin settings, "1 tunnel/snippet/rule/layout was not saved", "Output without command marks (1 line)", "0 of 1 pane" in the input bar and broadcast menu, "Could not start the pane." and "Could not start 1 of 3 panes.", and "0 of 1 SSH tunnel active".
+- Release builds: the example plugins of the official plugin repository are built from a clean tree, without a cache from earlier runs.
+
+### Security
+
+- Links: "Open anyway?" also asks when a symbol or invisible text sits right next to the host the link text shows ("paypal.com™", "→paypal.com", "paypal.com…"). Text drawn in its own background colour now counts as blank, like hidden text (SGR 8): the search does not find it and it ends a plain address, so what opens is what is shown.
+- Plugins: installing an update, a replacement or an import of a plugin you switched off no longer switches it back on. A new plugin still starts switched on.
+- Evidence logs: an image (sixel, iTerm2) or another escape string longer than 64 KiB, such as clipboard data, no longer lands in the log as text; like the screen, the log shows nothing of it.
+
 ## [1.0.0] - 2026-12-26
 
 ### Highlights

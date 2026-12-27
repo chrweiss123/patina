@@ -41,9 +41,6 @@ pub const ALT_SCREEN_MARKER: &str = "[full-screen program: output not recorded]"
 pub const FOLDER_NAME: &str = "patina-protokolle";
 /// Bytes that may wait for the writer; more than this and the recording stops.
 const MAX_PENDING: usize = 16 << 20;
-/// Longest escape sequence string (OSC, DCS, ...) that is swallowed; beyond it the
-/// sequence is taken as broken and the text after it is recorded again.
-const MAX_STRING: usize = 64 * 1024;
 /// Parameter bytes of a control sequence that are kept (only mode numbers matter).
 const MAX_PARAMS: usize = 32;
 /// A line that grows beyond this many bytes is written out without waiting for its end.
@@ -67,6 +64,8 @@ enum State {
     /// Inside a control sequence (`ESC [` ...).
     Csi,
     /// Inside a string sequence (OSC, DCS, APC, PM, SOS); `true` for OSC, which BEL also ends.
+    /// Like the terminal, it lasts until its end however long it is (an image can be megabytes):
+    /// nothing of it is on the screen, so nothing of it is recorded. Nothing is stored meanwhile.
     Str(bool),
     /// ESC inside such a string: `\` ends it, anything else starts a new sequence.
     StrEsc(bool),
@@ -96,7 +95,6 @@ pub struct Stripper {
     /// Text of the current line was written out without its end (very long line).
     mid_line: bool,
     params: Vec<u8>,
-    string_len: usize,
     alt: bool,
     /// The recording started inside a full-screen program: its marker is still to be written.
     announce_alt: bool,
@@ -114,7 +112,6 @@ impl Stripper {
             cr: false,
             mid_line: false,
             params: Vec::new(),
-            string_len: 0,
             alt: alt_screen,
             announce_alt: alt_screen,
         }
@@ -265,12 +262,7 @@ impl Stripper {
                 0x07 if osc => self.state = State::Ground,
                 0x1b => self.state = State::StrEsc(osc),
                 0x18 | 0x1a => self.state = State::Ground,
-                _ => {
-                    self.string_len += 1;
-                    if self.string_len > MAX_STRING {
-                        self.state = State::Ground;
-                    }
-                }
+                _ => {}
             },
             State::StrEsc(_) => {
                 if byte == b'\\' {
@@ -284,7 +276,6 @@ impl Stripper {
     }
 
     fn start_string(&mut self, osc: bool) {
-        self.string_len = 0;
         self.state = State::Str(osc);
     }
 
@@ -814,21 +805,23 @@ pub fn is_recording_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// When old recordings are cleaned up (`recording.keep_days`): when Patina starts, then at most
-/// once a day. A changed number of days counts only once it has stayed the same for
-/// [`SweepPlan::SETTLE`] while the settings are closed: the stepper in the settings walks
-/// through every value on the way (Off → 1 → 2 → … → 30), and a sweep at "1 day" would delete
-/// what the user wanted to keep for 30.
+/// When old recordings are cleaned up (`recording.keep_days`): when Patina starts, then once a
+/// day (by the wall clock too, see `clock::period_passed`: a laptop that sleeps at night cleans
+/// up once a calendar day, not once per day awake). A changed number of days counts only once
+/// it has stayed the same for [`SweepPlan::SETTLE`] while the settings are closed: the stepper
+/// in the settings walks through every value on the way (Off → 1 → 2 → … → 30), and a sweep at
+/// "1 day" would delete what the user wanted to keep for 30.
 #[derive(Debug, Default)]
 pub struct SweepPlan {
-    /// The last sweep: when, and with which number of days.
-    last: Option<(Instant, u32)>,
+    /// The last sweep: when (by the monotonic clock and by the wall clock, Unix seconds), and
+    /// with which number of days.
+    last: Option<(Instant, u64, u32)>,
     /// A number of days other than the last sweep's, and since when it holds.
     changed: Option<(Instant, u32)>,
 }
 
 impl SweepPlan {
-    /// How often old recordings are cleaned up at most.
+    /// How often old recordings are cleaned up.
     pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
     /// How long a changed number of days must hold before it is used.
     pub const SETTLE: Duration = Duration::from_secs(30);
@@ -836,13 +829,19 @@ impl SweepPlan {
     /// Whether to clean up now with `days` (and then notes the sweep). `editing`: the settings
     /// are open, so a changed value may still be on its way somewhere else.
     pub fn due(&mut self, days: u32, now: Instant, editing: bool) -> bool {
-        let Some((at, swept)) = self.last else {
-            self.last = Some((now, days));
+        self.due_at(days, now, crate::clock::now_secs(), editing)
+    }
+
+    /// [`SweepPlan::due`] with `now_secs` the wall-clock time now.
+    fn due_at(&mut self, days: u32, now: Instant, now_secs: u64, editing: bool) -> bool {
+        let Some((at, at_secs, swept)) = self.last else {
+            self.last = Some((now, now_secs, days));
             return true;
         };
         if days == swept {
             self.changed = None;
-            if now.saturating_duration_since(at) < Self::EVERY {
+            let awake = now.saturating_duration_since(at);
+            if !crate::clock::period_passed(Self::EVERY, awake, at_secs, now_secs) {
                 return false;
             }
         } else {
@@ -858,7 +857,7 @@ impl SweepPlan {
             }
             self.changed = None;
         }
-        self.last = Some((now, days));
+        self.last = Some((now, now_secs, days));
         true
     }
 
@@ -870,7 +869,7 @@ impl SweepPlan {
     /// When the last sweep was.
     #[cfg(test)]
     pub fn last_at(&self) -> Option<Instant> {
-        self.last.map(|(at, _)| at)
+        self.last.map(|(at, _, _)| at)
     }
 }
 
@@ -1408,6 +1407,28 @@ mod tests {
         assert!(plan.due(1, later + Duration::from_secs(32) + SweepPlan::EVERY, false));
     }
 
+    #[test]
+    fn old_recordings_are_cleaned_up_once_a_calendar_day_also_when_the_computer_slept() {
+        let start = Instant::now();
+        let secs = 1_800_000_000;
+        let day = SweepPlan::EVERY.as_secs();
+        let mut plan = SweepPlan::default();
+        assert!(plan.due_at(7, start, secs, false));
+        // An hour awake, the rest of the day asleep (the monotonic clock stopped): due.
+        let hour = start + Duration::from_secs(3600);
+        assert!(!plan.due_at(7, hour, secs + day - 1, false));
+        assert!(plan.due_at(7, hour, secs + day, false));
+        assert!(!plan.due_at(7, hour, secs + day + 60, false), "once");
+        // The clock set back: a day awake still counts.
+        let awake_day = hour + SweepPlan::EVERY;
+        assert!(!plan.due_at(7, awake_day - Duration::from_secs(1), secs, false));
+        assert!(plan.due_at(7, awake_day, secs, false));
+        // A changed number of days still waits until it has settled, whatever the wall clock.
+        let later = awake_day + Duration::from_secs(1);
+        assert!(!plan.due_at(1, later, secs + 10 * day, false));
+        assert!(plan.due_at(1, later + SweepPlan::SETTLE, secs + 10 * day, false));
+    }
+
     fn strip(bytes: &[u8]) -> String {
         strip_all(&[bytes])
     }
@@ -1475,23 +1496,35 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_string_does_not_swallow_the_rest() {
-        let mut stream = b"a\x1b]0;".to_vec();
-        stream.extend(std::iter::repeat_n(b'x', MAX_STRING + 100));
-        stream.extend_from_slice(b"\x07b\n");
-        let text = strip(&stream);
-        // The string is cut off at the limit; what follows it is text (the tail of the title).
-        assert!(
-            text.starts_with('a') && text.ends_with("b\n"),
-            "{}",
-            text.len()
-        );
-        assert!(text.len() < 200, "{}", text.len());
-        // Within the limit it is swallowed completely.
-        let mut ok = b"a\x1b]0;".to_vec();
-        ok.extend(std::iter::repeat_n(b'x', MAX_STRING - 10));
-        ok.extend_from_slice(b"\x07b\n");
-        assert_eq!(strip(&ok), "ab\n");
+    fn a_huge_string_is_swallowed_to_its_end_like_on_the_screen() {
+        // An image (sixel, a DCS string of hundreds of KiB) shows nothing of its payload as
+        // text on the screen, so the log gets nothing of it either, in one chunk or many.
+        let mut image = b"a\x1bPq".to_vec();
+        while image.len() < 300 * 1024 {
+            image.extend_from_slice(b"#0;2;0;0;0~~@@-");
+        }
+        image.extend_from_slice(b"\x1b\\b\n");
+        assert_eq!(strip(&image), "ab\n");
+        let mut stripper = Stripper::new(false);
+        let mut out = String::new();
+        for chunk in image.chunks(4096) {
+            stripper.feed(chunk, &mut out);
+        }
+        assert_eq!(out, "ab\n");
+        // Clipboard data (OSC 52, ignored by the terminal) ended by BEL, and an APC string.
+        let mut clip = b"a\x1b]52;c;".to_vec();
+        clip.extend(std::iter::repeat_n(b'Q', 200 * 1024));
+        clip.extend_from_slice(b"\x07b\n");
+        assert_eq!(strip(&clip), "ab\n");
+        let mut apc = b"a\x1b_".to_vec();
+        apc.extend(std::iter::repeat_n(b'x', 100 * 1024));
+        apc.extend_from_slice(b"\x18b\n");
+        assert_eq!(strip(&apc), "ab\n");
+        // A lost terminator: the next sequence ends the string, as in the terminal.
+        let mut lost = b"a\x1b]0;".to_vec();
+        lost.extend(std::iter::repeat_n(b'x', 100 * 1024));
+        lost.extend_from_slice(b"\x1b[0mb\n");
+        assert_eq!(strip(&lost), "ab\n");
     }
 
     #[test]

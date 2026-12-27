@@ -273,6 +273,21 @@ pub fn panes_text(count: usize) -> String {
     count_text(count, "1 pane", "{count} panes")
 }
 
+/// The notice for `count` of `total` panes that did not start.
+pub fn not_started_text(count: usize, total: usize) -> String {
+    match (count, total) {
+        (_, 1) => tr("Could not start the pane.").to_owned(),
+        (1, _) => fill(
+            tr("Could not start 1 of {total} panes."),
+            &[("total", &total.to_string())],
+        ),
+        _ => fill(
+            tr("Could not start {count} of {total} panes."),
+            &[("count", &count.to_string()), ("total", &total.to_string())],
+        ),
+    }
+}
+
 impl SavedLayout {
     /// A layout with a new id.
     pub fn new(name: String, active: usize, tabs: Vec<SavedTab>) -> Self {
@@ -1379,6 +1394,36 @@ pub fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_of_one_read_in_the_singular() {
+        let texts = || {
+            [
+                not_started_text(1, 1),
+                not_started_text(1, 4),
+                not_started_text(2, 4),
+            ]
+        };
+        assert_eq!(
+            texts(),
+            [
+                "Could not start the pane.",
+                "Could not start 1 of 4 panes.",
+                "Could not start 2 of 4 panes.",
+            ]
+        );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = texts();
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(
+            german,
+            [
+                "Das Pane konnte nicht gestartet werden.",
+                "1 von 4 Panes konnte nicht gestartet werden.",
+                "2 von 4 Panes konnten nicht gestartet werden.",
+            ]
+        );
+    }
     use crate::test_dir::TempDir;
     use std::os::unix::fs::PermissionsExt;
 

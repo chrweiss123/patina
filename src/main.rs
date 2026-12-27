@@ -138,6 +138,7 @@ mod settings_snippets;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
+mod shell_modes;
 mod shellint;
 mod snippet_card;
 mod snippet_scope;
@@ -544,6 +545,9 @@ struct Pane {
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
     /// history once per connection).
     connection: Option<picker::Seen>,
+    /// A program other than the shell runs in the foreground (see `Pane::watch_foreground`):
+    /// whether it is an ssh/tsh connection.
+    foreground: Option<bool>,
     /// The file and the start hint of the recording of this pane's output, while one runs
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
@@ -3093,6 +3097,12 @@ impl App {
         if pane.session.take_dead_loop() {
             return self.end_dead_loop(index, handle);
         }
+        // A program that ended in the foreground may have left its modes on; an ssh
+        // connection that ended leaves no remote `user@host` in the header.
+        if pane.watch_foreground() {
+            pane.prompt.forget_label();
+            pane.cache.clear();
+        }
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session.set_remote(pane.launch.is_some());
@@ -3728,6 +3738,7 @@ impl App {
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
+            menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -3899,6 +3910,7 @@ impl App {
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
             scrollback,
+            reset: Some(id),
             ..menu::State::at(position)
         }
     }
@@ -3985,6 +3997,58 @@ impl App {
             return task;
         }
         self.write_input(bytes.to_vec())
+    }
+
+    /// [`App::type_word_action`] for the key that was pressed. While broadcasting, a pane in a
+    /// full-screen program gets the key itself (its normal encoding, or what its program asked
+    /// for), as it would without the shortcut: `ESC d` would make vim leave insert mode and
+    /// start a delete. Whether the shortcut applies is judged on the focused pane alone.
+    fn type_word_key(
+        &mut self,
+        action: Action,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+        keypad: Option<u8>,
+        stroke: Option<kitty_keys::Stroke>,
+    ) -> Task<Message> {
+        let Some(bytes) = action.shell_bytes() else {
+            return Task::none();
+        };
+        if let Some(task) = self.refocus_open_field() {
+            return task;
+        }
+        let origin = Origin::Typed(self.focused().id);
+        let (full, shells): (Vec<PaneId>, Vec<PaneId>) =
+            self.input_targets(origin).into_iter().partition(|id| {
+                self.any_pane(*id).is_some_and(|pane| {
+                    pane.session
+                        .mode()
+                        .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
+                })
+            });
+        let Some(mode) = full
+            .first()
+            .and_then(|id| self.any_pane(*id))
+            .map(|pane| pane.session.mode())
+        else {
+            return self.write_input(bytes.to_vec());
+        };
+        if !self.send_input_to(&shells, bytes, origin) {
+            return Task::none();
+        }
+        let legacy = keypad
+            .and_then(|last| keys::encode_keypad(last, modifiers, mode))
+            .or_else(|| keys::encode(key, modifiers, text, mode));
+        match stroke {
+            Some(stroke) => self.write_key_to(&full, legacy, stroke),
+            None => {
+                if let Some(legacy) = legacy {
+                    self.send_input_to(&full, &legacy, origin);
+                }
+                Task::none()
+            }
+        }
     }
 
     /// Word editing shortcuts are for the shell's line editor. Full-screen
@@ -4501,6 +4565,9 @@ impl App {
             .key_action(key, modifiers, text)
             .filter(|a| self.shortcut_applies(*a))
         {
+            if action.shell_bytes().is_some() {
+                return self.type_word_key(action, key, modifiers, text, keypad, stroke);
+            }
             return self.run_action(action);
         }
         // While an input field is open, nothing reaches the shell. If the field lost
@@ -4907,9 +4974,10 @@ impl App {
                 self.snippets_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the snippets file is full: {omitted} snippet(s) were not written");
-                    self.add_notice(i18n::fill(
-                        tr("The snippets file is full: {count} snippets were not saved. Delete some large snippets."),
-                        &[("count", &omitted.to_string())],
+                    self.add_notice(i18n::count_text(
+                        omitted,
+                        "The snippets file is full: 1 snippet was not saved. Delete some large snippets.",
+                        "The snippets file is full: {count} snippets were not saved. Delete some large snippets.",
                     ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Snippets) {
@@ -4962,9 +5030,10 @@ impl App {
                 self.rules_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the rules file is full: {omitted} rule(s) were not written");
-                    self.add_notice(i18n::fill(
-                        tr("The rules file is full: {count} rules were not saved."),
-                        &[("count", &omitted.to_string())],
+                    self.add_notice(i18n::count_text(
+                        omitted,
+                        "The rules file is full: 1 rule was not saved.",
+                        "The rules file is full: {count} rules were not saved.",
                     ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Rules) {
@@ -5020,9 +5089,10 @@ impl App {
                 self.layouts_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the layouts file is full: {omitted} layout(s) were not written");
-                    self.add_notice(i18n::fill(
-                        tr("The layouts file is full: {count} layouts were not saved. Delete some large layouts."),
-                        &[("count", &omitted.to_string())],
+                    self.add_notice(i18n::count_text(
+                        omitted,
+                        "The layouts file is full: 1 layout was not saved. Delete some large layouts.",
+                        "The layouts file is full: {count} layouts were not saved. Delete some large layouts.",
                     ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Layouts) {
@@ -6431,6 +6501,7 @@ impl App {
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
             || self.recording_sweep.waiting()
+            || self.settings.recording.keep_days != 0
             || self.auto_record_wanted()
             || self.net_watch_wanted()
     }
@@ -7274,13 +7345,7 @@ impl App {
         // Nothing starts until the tabs are pushed below.
         self.recovery.unplaced = unplaced;
         if started < total {
-            self.add_notice(i18n::fill(
-                tr("Could not start {count} of {total} panes."),
-                &[
-                    ("count", &(total - started).to_string()),
-                    ("total", &total.to_string()),
-                ],
-            ));
+            self.add_notice(layouts::not_started_text(total - started, total));
         }
         let count = built.len();
         let first = self.w.tabs.len();
@@ -8042,6 +8107,13 @@ impl App {
                     return Task::none();
                 };
                 let bytes = broadcast::input_line_bytes(&line.value);
+                // No pane takes it (all left out, their connections ended): the text stays.
+                if self.input_targets(Origin::InputLine(id)).is_empty() {
+                    self.show_toast(
+                        tr("No pane receives this input: the text stays in the line.").to_owned(),
+                    );
+                    return Task::none();
+                }
                 // Held back for confirmation (the text stays until "Run") or by a question in
                 // another window (it stays to be sent again): only sent text leaves the line.
                 if self.send_input(&bytes, Origin::InputLine(id)) {
@@ -8898,6 +8970,7 @@ impl App {
             | Command::Reopen(_)
             | Command::SaveScrollback
             | Command::ViewScrollback
+            | Command::ResetTerminal
             | Command::JumpBookmark(_)
             | Command::ClearBookmarks
             | Command::ShowBookmarks) => self.run_comfort_command(command),
@@ -9750,6 +9823,50 @@ impl Pane {
             .filter(|host| !host.is_empty())
     }
 
+    /// Follows the program in the foreground of a shell pane at each wake-up (one `tcgetpgrp`;
+    /// the command line is read once when a program comes to the front). When it has ended
+    /// and the shell is back, a pane without the shell integration's prompt marks gets the
+    /// mouse, focus, cursor and screen modes the program left behind reset, and its kitty
+    /// keyboard flags (with the marks the shell's prompt does it, see `shell_modes.rs`; the
+    /// modes a line editor sets itself stay, it has set them again at its new prompt).
+    /// Returns whether the program was an ssh/tsh connection.
+    fn watch_foreground(&mut self) -> bool {
+        if self.launched {
+            return false;
+        }
+        match (self.session.shell_in_front(), self.foreground) {
+            (Some(false), None) => {
+                self.foreground = Some(self.foreground_connection().is_some());
+                false
+            }
+            (Some(true), Some(connection)) => {
+                self.foreground = None;
+                let marked = blocks::lock(self.session.blocks()).shell_modes().is_some();
+                if !marked {
+                    let mut term = self.session.term.lock();
+                    let keep = shell_modes::snapshot(*term.mode())
+                        - alacritty_terminal::term::TermMode::KITTY_KEYBOARD_PROTOCOL;
+                    if shell_modes::restore(&mut term, Some(keep)) {
+                        self.cache.clear();
+                    }
+                }
+                connection
+            }
+            _ => false,
+        }
+    }
+
+    /// Puts the terminal's modes back to the shell's state on request ("Reset terminal",
+    /// see `shell_modes.rs`) and looks at the prompt again, so an ssh connection's
+    /// `user@host` that stayed in the header goes.
+    fn reset_terminal(&mut self, maximised: bool, metrics: CellMetrics) {
+        let shell = blocks::lock(self.session.blocks()).shell_modes();
+        shell_modes::restore(&mut self.session.term.lock(), shell);
+        self.prompt.forget_label();
+        self.follow_prompt(maximised, metrics);
+        self.cache.clear();
+    }
+
     /// The ssh/tsh connection its shell runs in the foreground right now (two small reads in
     /// /proc).
     fn foreground_connection(&self) -> Option<picker::Seen> {
@@ -9786,6 +9903,7 @@ impl Pane {
             ring: None,
             broadcast_excluded: false,
             connection: None,
+            foreground: None,
             recording: None,
             auto_record: evidence_app::AutoRecord::Idle,
             view_file: None,
@@ -11723,6 +11841,7 @@ mod tests {
                     viewer: app.view_env.viewer_name().is_some(),
                     line: None,
                 }),
+                reset: Some(first_id),
                 setup: menu::Setup {
                     no_snippets: true,
                     no_rules: true,
@@ -12778,6 +12897,9 @@ mod tests {
         assert!(app.housekeeping_wanted(), "remembered layout");
         app.settings.general.restore_session = false;
         assert!(!app.housekeeping_wanted());
+        // Old recordings are cleaned up once a day: the tick looks whether it is due.
+        app.settings.recording.keep_days = 7;
+        assert!(app.housekeeping_wanted(), "recordings to clean up");
     }
 
     #[test]

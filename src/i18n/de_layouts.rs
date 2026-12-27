@@ -97,6 +97,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Layout-Datei wurde auf der Platte geändert und neu geladen. Bitte wiederhole deine Änderung.",
     ),
     (
+        "The layouts file is full: 1 layout was not saved. Delete some large layouts.",
+        "Die Layout-Datei ist voll: 1 Layout wurde nicht gespeichert. Lösche einige große Layouts.",
+    ),
+    (
         "The layouts file is full: {count} layouts were not saved. Delete some large layouts.",
         "Die Layout-Datei ist voll: {count} Layouts wurden nicht gespeichert. Lösche einige große Layouts.",
     ),
