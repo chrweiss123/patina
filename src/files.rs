@@ -259,6 +259,13 @@ impl Fs {
     /// The preview of the file `path`: a PNG image up to [`PREVIEW_IMAGE`] bytes and
     /// `IMAGE_SIDE` pixels, else the start of a text, else nothing.
     pub fn preview(&self, path: &str) -> Result<Preview, String> {
+        if let Fs::Remote(session) = self {
+            // A FIFO or device on the host: its server would wait in the open for good and hold
+            // the connection (the lock of every later step).
+            if session.run(|client| client.stat(path, true))?.kind() != Kind::File {
+                return Err(tr("No preview for this kind of file.").to_owned());
+            }
+        }
         let (data, more) = self.head(path, PREVIEW_TEXT)?;
         if data.starts_with(b"\x89PNG\r\n\x1a\n") {
             let (data, more) = if more {
@@ -802,6 +809,16 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the preview of a FIFO answers");
         assert!(answer.is_err());
+        // On a host as well: the server would wait in the open and hold the connection.
+        let shared = remote(dir.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fs = Fs::Remote(shared.clone());
+        std::thread::spawn(move || tx.send(fs.preview("/fifo")).unwrap());
+        let answer = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the preview of a FIFO on a host answers");
+        assert!(answer.is_err());
+        assert!(Fs::Remote(shared).preview("/big.txt").is_ok());
     }
 
     #[test]
