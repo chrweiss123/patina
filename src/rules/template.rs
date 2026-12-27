@@ -10,9 +10,10 @@
 //!
 //! Where bash evaluates a word as arithmetic, single quotes do not protect it (`a[$(cmd)]` runs
 //! `cmd`), so a placeholder is refused there too: inside `$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`,
-//! `${ }` and an array subscript `name[ ]`, in the arguments of commands that take variable
-//! names (`let`, `declare`, `read`, `unset`, … and `test`/`printf` after `-v`), after a `case`
-//! and in a command whose command word is a substitution. A plain assignment to a variable the
+//! `${ }` and an array subscript `name[ ]` (also `[ ]=` in an array assignment `name=( )`), in
+//! the arguments of commands that take variable names (`let`, `declare`, `read`, `unset`, … and
+//! `test`/`printf` after `-v`), after a `case` and in a command whose command word is a
+//! substitution. A plain assignment to a variable the
 //! shell already declared as an integer is not known here.
 //!
 //! The lexer does not follow `$( )`, backticks or `${ }` inside double quotes (a new quoting
@@ -124,6 +125,9 @@ struct Lexer {
     at_command: bool,
     /// `at_command` and `command` outside each open parenthesis.
     outer: Vec<(bool, String)>,
+    /// The depths of `outer` whose parenthesis opened an array assignment (`a=(`, `a+=(`):
+    /// bash evaluates a word's leading `[ ]` there as an arithmetic subscript.
+    arrays: Vec<usize>,
     /// The command word of the current simple command.
     command: String,
     /// The next word is the target of a redirection.
@@ -285,12 +289,26 @@ impl Lexer {
                 if dollar && self.at_command && !is_assignment(&self.word) {
                     self.evaluating();
                 }
+                let array = self
+                    .word
+                    .strip_suffix('=')
+                    .map(|name| name.strip_suffix('+').unwrap_or(name))
+                    .is_some_and(|name| {
+                        !name.is_empty()
+                            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    });
                 self.end_word();
                 let command = std::mem::take(&mut self.command);
                 self.outer.push((self.at_command, command));
+                if array {
+                    self.arrays.push(self.outer.len());
+                }
                 self.at_command = true;
             }
             ')' => {
+                if self.arrays.last() == Some(&self.outer.len()) {
+                    self.arrays.pop();
+                }
                 self.end_word();
                 (self.at_command, self.command) = self.outer.pop().unwrap_or_default();
             }
@@ -324,6 +342,13 @@ impl Lexer {
             }
             ('(', _) if prev == Some('(') => self.frames.push(Frame::Paren(2)),
             ('[', _) if dollar || named => self.frames.push(Frame::Square(1)),
+            ('[', _)
+                if self.word.is_empty()
+                    && !self.word_odd
+                    && self.arrays.last() == Some(&self.outer.len()) =>
+            {
+                self.frames.push(Frame::Square(1))
+            }
             ('[', _) if prev == Some('[') => self.frames.push(Frame::Test),
             ('{', _) if dollar => self.frames.push(Frame::Brace(1)),
             _ => {}
@@ -656,6 +681,9 @@ mod tests {
             "$(echo let) x={{g1}}",
             "`echo let` x={{g1}}",
             "for ((i={{g1}}; i<3; i++)); do :; done",
+            // The subscripts of an array assignment are arithmetic too.
+            "a=([{{g1}}]=1)",
+            "a+=(x [{{g1}}]=1)",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -674,6 +702,9 @@ mod tests {
             "echo $(date) {{g1}}",
             "sudo systemctl restart {{g1}}",
             "ls >/tmp/out {{g1}}",
+            "a=({{g1}} x)",
+            "a=([0]={{g1}})",
+            "( [ -f x ] && ls {{g1}} )",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }
