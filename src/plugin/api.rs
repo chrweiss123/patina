@@ -48,6 +48,10 @@ pub const MAX_OUTPUT: usize = 256 << 10;
 /// The largest request that is sent (`plugin_rt::MAX_INPUT`): two screen-sized texts, or two
 /// response bodies with the state of a fetch exchange.
 pub const MAX_INPUT: usize = 256 << 10;
+/// The largest request of an API 3 plugin: a `fetched` request with every answer of the round
+/// at the largest limit a manifest may ask for, even if escaping doubles it.
+pub const MAX_INPUT_V3: usize =
+    MAX_INPUT + 2 * net::MAX_FETCHES * ((*net::RESPONSE_MIB.end() as usize) << 20);
 
 /// The values of a plugin's settings fields as its requests carry them (`settings::to_json`).
 pub type SettingsJson = serde_json::Map<String, serde_json::Value>;
@@ -660,6 +664,16 @@ struct RawFetch {
     body: Option<String>,
     #[serde(default)]
     secret: RawSecret,
+    /// API 3: seconds (any JSON value here, so an API 2 plugin's odd field changes nothing).
+    #[serde(default)]
+    timeout: Option<serde_json::Value>,
+    #[serde(default)]
+    connect_timeout: Option<serde_json::Value>,
+}
+
+/// A timeout of a request in seconds; anything but a whole number reads as 0 (out of range).
+fn secs(value: Option<serde_json::Value>) -> Option<u64> {
+    value.map(|value| value.as_u64().unwrap_or(0))
 }
 
 /// `secret` of a request: `true` (the `[secret]` token), `false`, or the key of a secret
@@ -733,6 +747,8 @@ pub fn parse_fetch(bytes: &[u8]) -> Result<Option<Fetch>, OutputError> {
             headers: entry.headers.into_iter().collect(),
             body: entry.body,
             secret,
+            timeout: secs(entry.timeout),
+            connect_timeout: secs(entry.connect_timeout),
         });
     }
     let state = match raw.state {
@@ -1449,6 +1465,8 @@ mod tests {
                 headers: vec![("Accept".into(), "application/json".into())],
                 body: None,
                 secret: SecretRef::Main,
+                timeout: None,
+                connect_timeout: None,
             }
         );
         assert_eq!(fetch.requests[1].method.as_deref(), Some("post"));

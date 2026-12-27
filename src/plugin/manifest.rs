@@ -86,6 +86,9 @@ pub struct Manifest {
     pub reads: Vec<String>,
     /// Its settings fields, in the order of the manifest (API 2, `[[setting]]`).
     pub settings: Vec<SettingDef>,
+    /// How its requests are made: `net::Transfer::V2` up to API 2; API 3 with the answer limit
+    /// and timeouts of `[network]` (`max_response_mib`, `timeout`, `connect_timeout`).
+    pub transfer: net::Transfer,
 }
 
 /// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
@@ -312,7 +315,7 @@ const TOP_KEYS: &[&str] = &[
     "reads",
 ];
 /// The keys of `[network]`.
-const NETWORK_KEYS: &[&str] = &["hosts"];
+const NETWORK_KEYS: &[&str] = &["hosts", "max_response_mib", "timeout", "connect_timeout"];
 /// The keys of `[secret]`.
 const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
 /// The keys of a `[[channel]]`.
@@ -536,6 +539,43 @@ fn network_hosts(mut table: TableDraft) -> Result<Vec<HostEntry>, ManifestError>
         return Err(ManifestError::Invalid("network.hosts"));
     };
     host_list(ids, "network.hosts", None)
+}
+
+/// `[network]`: its servers, and from API 3 on the answer limit in MiB (`max_response_mib`,
+/// `net::RESPONSE_MIB`) and the default timeouts in seconds (`timeout`, `connect_timeout`,
+/// `net::TIMEOUT_SECS`). Before API 3 these keys refuse the manifest.
+fn network_section(
+    mut table: TableDraft,
+    api: u32,
+) -> Result<(Vec<HostEntry>, net::Transfer), ManifestError> {
+    let mut number =
+        |key: &str, shown: &'static str, range: std::ops::RangeInclusive<u64>| match take(
+            &mut table.values,
+            key,
+        ) {
+            None => Ok(None),
+            Some(Value::Int(n))
+                if api >= 3 && u64::try_from(n).is_ok_and(|n| range.contains(&n)) =>
+            {
+                Ok(Some(n as u64))
+            }
+            Some(_) => Err(ManifestError::Invalid(shown)),
+        };
+    let mib_range = u64::from(*net::RESPONSE_MIB.start())..=u64::from(*net::RESPONSE_MIB.end());
+    let mib = number("max_response_mib", "network.max_response_mib", mib_range)?;
+    let total = number("timeout", "network.timeout", net::TIMEOUT_SECS)?;
+    let connect = number(
+        "connect_timeout",
+        "network.connect_timeout",
+        net::TIMEOUT_SECS,
+    )?;
+    let transfer = if api >= 3 {
+        let mib = mib.map_or(net::DEFAULT_RESPONSE_MIB, |mib| mib as u32);
+        net::Transfer::v3(mib, connect, total)
+    } else {
+        net::Transfer::V2
+    };
+    Ok((network_hosts(table)?, transfer))
 }
 
 /// A list of 1 to `net::MAX_HOSTS` servers, each once, all of them `within` these if given (or
@@ -952,7 +992,7 @@ fn build(
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
-        Some(Value::Int(n)) if n == 1 || n == 2 => n as u32,
+        Some(Value::Int(n)) if (1..=i64::from(API)).contains(&n) => n as u32,
         Some(Value::Int(n)) if n > i64::from(API) => return Err(ManifestError::NewerApi(n)),
         Some(_) => return Err(ManifestError::Invalid("api")),
     };
@@ -1053,9 +1093,13 @@ fn build(
     if api >= 2 && rights.contains(&Right::ChannelRead) == reads.is_empty() {
         return Err(ManifestError::Invalid("reads"));
     }
-    let network = match network {
-        Some(table) => network_hosts(table)?,
-        None => Vec::new(),
+    let (network, transfer) = match network {
+        Some(table) => network_section(table, api)?,
+        None if api >= 3 => (
+            Vec::new(),
+            net::Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None),
+        ),
+        None => (Vec::new(), net::Transfer::V2),
     };
     // API 2: the right and the servers come together. (API 1 may ask for `network`; it is
     // known and never granted there.)
@@ -1108,6 +1152,7 @@ fn build(
         channels,
         reads,
         settings,
+        transfer,
     })
 }
 

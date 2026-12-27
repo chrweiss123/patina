@@ -59,6 +59,9 @@ pub struct Job {
     pub secrets: Vec<(SecretRef, Secret)>,
     /// The values of its settings fields, for the `fetched` requests (as the first one has them).
     pub settings: Option<Arc<api::SettingsJson>>,
+    /// How its requests are made (the manifest's; used from API 3 on, where a request may set
+    /// its own timeouts).
+    pub transfer: net::Transfer,
 }
 
 /// A token of a plugin as an exchange uses it (the manifest's `[secret]` or a secret field).
@@ -242,7 +245,7 @@ fn rounds(
             job.api,
             job.lang,
             job.settings.as_deref(),
-            api::MAX_INPUT,
+            input_limit(job.api, &job.transfer),
         );
         round += 1;
     }
@@ -304,7 +307,15 @@ fn one(
             )
         })
         .collect();
-    let planned = net::plan(&job.hosts, raw, &rules);
+    // API 3: the manifest's transfer with the request's own timeouts (out of range: refused).
+    let planned = net::plan(&job.hosts, raw, &rules).and_then(|mut plan| {
+        if job.api >= 3 {
+            plan.transfer = job.transfer.with_request(raw).ok_or(net::Refused {
+                host: Some(plan.host.clone()),
+            })?;
+        }
+        Ok(plan)
+    });
     let logged = Logged {
         log,
         plugin: &job.plugin,
@@ -366,7 +377,7 @@ fn one(
     });
     let auth = header.as_ref().map(|(name, value)| (*name, value.as_str()));
     let carried = header.is_some();
-    match fetcher.fetch(&plan, auth, left.min(net::REQUEST_TOTAL)) {
+    match fetcher.fetch(&plan, auth, left.min(plan.transfer.total)) {
         Ok(fetched) => {
             logged.write(
                 Outcome::Ok,
@@ -374,7 +385,7 @@ fn one(
                 fetched.body.len(),
                 carried,
             );
-            reply(fetched, &tokens.read())
+            reply(fetched, job.api, plan.transfer.max_body, &tokens.read())
         }
         Err(error) => {
             logged.write(Outcome::Failed, None, 0, carried);
@@ -398,17 +409,35 @@ fn header_value(value: &[u8], max: usize, tokens: &[String]) -> String {
     crate::cleantext::cut_bytes(&text, max).to_owned()
 }
 
+/// The largest `fetched` request of an exchange: `api::MAX_INPUT` up to API 2; from API 3 on
+/// room for every body of a round at its limit even if escaping doubles it.
+fn input_limit(api: u32, transfer: &net::Transfer) -> usize {
+    if api >= 3 {
+        api::MAX_INPUT + 2 * net::MAX_FETCHES * transfer.max_body
+    } else {
+        api::MAX_INPUT
+    }
+}
+
 /// The response as the plugin gets it: UTF-8 text only, every token of the exchange replaced
-/// wherever it shows, a body that fits the `fetched` request.
-fn reply(fetched: Fetched, tokens: &[String]) -> Result<Reply, FetchError> {
-    if fetched.body.len() > net::MAX_BODY {
+/// wherever it shows, a body of at most `max_body` bytes that fits the `fetched` request (API 2:
+/// `net::MAX_BODY_ESCAPED` as a JSON string; API 3: `fitted` sees to it).
+fn reply(
+    fetched: Fetched,
+    api: u32,
+    max_body: usize,
+    tokens: &[String],
+) -> Result<Reply, FetchError> {
+    if fetched.body.len() > max_body {
         return Err(FetchError::TooLarge);
     }
     let body = String::from_utf8(fetched.body).map_err(|_| FetchError::NotText)?;
     let body = scrubbed(body, tokens);
-    let escaped = serde_json::to_string(&body).map_or(usize::MAX, |json| json.len());
-    if escaped > net::MAX_BODY_ESCAPED {
-        return Err(FetchError::TooLarge);
+    if api < 3 {
+        let escaped = serde_json::to_string(&body).map_or(usize::MAX, |json| json.len());
+        if escaped > net::MAX_BODY_ESCAPED {
+            return Err(FetchError::TooLarge);
+        }
     }
     let location = (300..400)
         .contains(&fetched.status)
@@ -574,6 +603,7 @@ mod tests {
             limiter: Arc::new(Mutex::new(RateLimit::network())),
             secrets: Vec::new(),
             settings: None,
+            transfer: net::Transfer::V2,
         }
     }
 
@@ -1193,6 +1223,8 @@ mod tests {
                     .into_bytes(),
                 body: format!("you sent {token}, {token}!").into_bytes(),
             },
+            2,
+            net::MAX_BODY,
             &[token.to_owned()],
         )
         .unwrap();
@@ -1210,13 +1242,22 @@ mod tests {
             body: vec![b'x'; net::MAX_BODY + 1],
             ..Fetched::default()
         };
-        assert_eq!(super::reply(big, &[]), Err(FetchError::TooLarge));
+        assert_eq!(
+            super::reply(big.clone(), 2, net::MAX_BODY, &[]),
+            Err(FetchError::TooLarge)
+        );
         let controls = Fetched {
             status: 200,
             body: vec![1; net::MAX_BODY],
             ..Fetched::default()
         };
-        assert_eq!(super::reply(controls, &[]), Err(FetchError::TooLarge));
+        assert_eq!(
+            super::reply(controls.clone(), 2, net::MAX_BODY, &[]),
+            Err(FetchError::TooLarge)
+        );
+        // API 3: the limit of the transfer; the escaped size is the request's (`fitted`).
+        assert!(super::reply(big, 3, net::MAX_BODY + 1, &[]).is_ok());
+        assert!(super::reply(controls, 3, net::MAX_BODY, &[]).is_ok());
     }
 
     #[test]

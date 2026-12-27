@@ -40,18 +40,53 @@ pub const FUEL_PER_CALL: u64 = 500_000_000;
 const TICK: Duration = Duration::from_millis(100);
 /// How long one call may run, in ticks of [`TICK`] (two seconds; below the callers' timeouts).
 pub const CALL_TICKS: u64 = 20;
-/// The most linear memory one call may use.
+/// The most linear memory one call may use (with a request of at most `api::MAX_INPUT`; see
+/// [`Budget`] for larger ones).
 pub const MEMORY_LIMIT: usize = 32 << 20;
+/// The most linear memory any call may use, however large its request.
+pub const MEMORY_CAP: usize = 1 << 30;
 /// The largest answer that is read.
 pub const MAX_OUTPUT: usize = 256 << 10;
-/// The largest request that is sent (`api::MAX_INPUT`: the screen and selection caps fit, and
-/// the responses of a fetch exchange).
-pub const MAX_INPUT: usize = crate::plugin::api::MAX_INPUT;
+/// The largest request that is sent (`api::MAX_INPUT_V3`: the `fetched` request of an API 3
+/// exchange with two answers at the largest limit; API 1 and 2 requests stay within
+/// `api::MAX_INPUT`, as Patina builds them).
+pub const MAX_INPUT: usize = crate::plugin::api::MAX_INPUT_V3;
 /// Calls that may wait for the worker; more are refused as busy.
 const QUEUE: usize = 64;
 /// Wasm stack per call; the worker thread has far more.
 const WASM_STACK: usize = 512 << 10;
 const THREAD_STACK: usize = 8 << 20;
+
+/// What one call may use. A request of at most `api::MAX_INPUT` (every API 1 and 2 request)
+/// gets the fixed limits; each byte beyond it adds memory, fuel and time, so a plugin can read
+/// and parse an API 3 answer of many MiB (memory up to [`MEMORY_CAP`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Budget {
+    memory: usize,
+    fuel: u64,
+    ticks: u64,
+}
+
+/// Memory per byte of request beyond `api::MAX_INPUT`: the request itself, the plugin's parsed
+/// copy of it and room to work.
+const MEMORY_PER_BYTE: usize = 6;
+/// Fuel per byte beyond it: parsing JSON costs tens of instructions a byte.
+const FUEL_PER_BYTE: u64 = 64;
+/// One more tick of time per this many bytes beyond it.
+const BYTES_PER_TICK: usize = 512 << 10;
+
+impl Budget {
+    fn of(input: usize, fuel: u64, ticks: u64) -> Budget {
+        let extra = input.saturating_sub(crate::plugin::api::MAX_INPUT);
+        Budget {
+            memory: MEMORY_LIMIT
+                .saturating_add(extra.saturating_mul(MEMORY_PER_BYTE))
+                .min(MEMORY_CAP),
+            fuel: fuel.saturating_add((extra as u64).saturating_mul(FUEL_PER_BYTE)),
+            ticks: ticks.saturating_add(extra.div_ceil(BYTES_PER_TICK) as u64),
+        }
+    }
+}
 
 /// Per-store data: only the limits.
 struct State {
@@ -96,8 +131,8 @@ const GIVEN_UP: u8 = 2;
 #[derive(Clone, Debug)]
 pub struct Runtime {
     jobs: SyncSender<Job>,
-    /// How long one call may run.
-    limit: Duration,
+    /// How long one call may run, in ticks (without the extra time of a large request).
+    ticks: u64,
     /// Tests: gone once the worker thread has ended.
     #[cfg(test)]
     alive: std::sync::Weak<()>,
@@ -129,7 +164,7 @@ impl Runtime {
             })?;
         Ok(Runtime {
             jobs,
-            limit: TICK * u32::try_from(ticks).unwrap_or(u32::MAX),
+            ticks,
             #[cfg(test)]
             alive: watched,
         })
@@ -194,6 +229,7 @@ impl Caller for Runtime {
         if input.len() > MAX_INPUT {
             return Err(CallError::TooLarge);
         }
+        let limit = Budget::of(input.len(), 0, self.ticks).ticks;
         let (reply, rx) = mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(WAITING));
         self.send(Job::Call {
@@ -213,7 +249,7 @@ impl Caller for Runtime {
             return Err(CallError::Queued);
         }
         // Running: its deadline ends it within its limit (plus a little for the rest).
-        Self::wait(&rx, self.limit + TICK * 10)?
+        Self::wait(&rx, TICK * u32::try_from(limit + 10).unwrap_or(u32::MAX))?
     }
 }
 
@@ -226,7 +262,9 @@ fn engine() -> wasmtime::Result<Engine> {
         .max_wasm_stack(WASM_STACK)
         .memory_reservation(64 << 20)
         .memory_guard_size(64 << 10)
-        .memory_reservation_for_growth(0)
+        // A memory that outgrows its reservation (only with a large API 3 request) moves once
+        // into room for the largest one, not again for every step it grows.
+        .memory_reservation_for_growth(MEMORY_CAP as u64)
         .debug_info(false);
     Engine::new(&config)
 }
@@ -300,8 +338,13 @@ fn run_call(
     fuel: u64,
     ticks: u64,
 ) -> Result<Vec<u8>, CallError> {
+    let Budget {
+        memory: memory_limit,
+        fuel,
+        ticks,
+    } = Budget::of(input.len(), fuel, ticks);
     let limits = StoreLimitsBuilder::new()
-        .memory_size(MEMORY_LIMIT)
+        .memory_size(memory_limit)
         .memories(1)
         .tables(4)
         .table_elements(10_000)
@@ -472,10 +515,11 @@ mod tests {
             br#"{"hosts":[]}"#
         );
         runtime.load("echo", fixtures::echo_wasm(), T).unwrap();
-        let input = vec![b'x'; MAX_INPUT];
+        let input = vec![b'x'; MAX_OUTPUT];
         assert_eq!(runtime.call("echo", input.clone(), T).unwrap(), input);
+        // Zeroed and never touched: refused before it is sent.
         assert!(matches!(
-            runtime.call("echo", vec![b'x'; MAX_INPUT + 1], T),
+            runtime.call("echo", vec![0; MAX_INPUT + 1], T),
             Err(CallError::TooLarge)
         ));
         assert_eq!(
@@ -486,6 +530,82 @@ mod tests {
         assert_eq!(
             runtime.call("echo", Vec::new(), T),
             Err(CallError::NotLoaded)
+        );
+    }
+
+    /// A module whose `patina_alloc` grows the memory as needed, and whose `patina_call` first
+    /// asks for `factor` times the request's size more (as a parser would) and answers with the
+    /// request's last byte.
+    fn growing(factor: i32) -> Vec<u8> {
+        wat::parse_str(format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (global $next (mut i32) (i32.const 1024))
+                (func $alloc (export "patina_alloc") (param $len i32) (result i32)
+                    (local $p i32) (local $end i32)
+                    (local.set $p (global.get $next))
+                    (local.set $end (i32.add (local.get $p) (local.get $len)))
+                    (global.set $next (local.get $end))
+                    (if (i32.gt_u (local.get $end) (i32.mul (memory.size) (i32.const 65536)))
+                        (then (if (i32.eq (memory.grow (i32.sub
+                                (i32.add (i32.shr_u (local.get $end) (i32.const 16)) (i32.const 1))
+                                (memory.size))) (i32.const -1))
+                            (then unreachable))))
+                    (local.get $p))
+                (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                    (drop (call $alloc (i32.mul (local.get $len) (i32.const {factor}))))
+                    (i64.or
+                        (i64.shl (i64.extend_i32_u
+                            (i32.sub (i32.add (local.get $ptr) (local.get $len)) (i32.const 1)))
+                            (i64.const 32))
+                        (i64.const 1))))"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_large_api_3_request_gets_the_memory_to_parse_it() {
+        let runtime = Runtime::start().unwrap();
+        runtime.load("p", growing(4), T).unwrap();
+        // A 16 MiB answer in a `fetched` request, with room for its JSON around it.
+        let mut input = vec![b'x'; (16 << 20) + (64 << 10)];
+        *input.last_mut().unwrap() = b'!';
+        assert_eq!(runtime.call("p", input, T).unwrap(), b"!");
+        // API 1 and 2 requests keep the old memory: four times 256 KiB fits, 32 MiB not.
+        assert_eq!(
+            runtime.call("p", vec![b'y'; crate::plugin::api::MAX_INPUT], T),
+            Ok(b"y".to_vec())
+        );
+        runtime.load("big", growing(128), T).unwrap();
+        assert!(matches!(
+            runtime.call("big", vec![b'z'; crate::plugin::api::MAX_INPUT], T),
+            Err(CallError::Trap(_))
+        ));
+    }
+
+    #[test]
+    fn the_budget_grows_with_the_request_beyond_api_2s_largest() {
+        let small = Budget::of(crate::plugin::api::MAX_INPUT, FUEL_PER_CALL, CALL_TICKS);
+        assert_eq!(
+            small,
+            Budget {
+                memory: MEMORY_LIMIT,
+                fuel: FUEL_PER_CALL,
+                ticks: CALL_TICKS
+            },
+            "API 1 and 2: unchanged"
+        );
+        let large = Budget::of(
+            crate::plugin::api::MAX_INPUT + (16 << 20),
+            FUEL_PER_CALL,
+            CALL_TICKS,
+        );
+        assert_eq!(large.memory, MEMORY_LIMIT + 6 * (16 << 20));
+        assert_eq!(large.fuel, FUEL_PER_CALL + 64 * (16 << 20));
+        assert_eq!(large.ticks, CALL_TICKS + 32);
+        assert_eq!(
+            Budget::of(MAX_INPUT, FUEL_PER_CALL, CALL_TICKS).memory,
+            MEMORY_CAP
         );
     }
 
@@ -740,7 +860,7 @@ mod tests {
         drop(rx);
         let gone = Runtime {
             jobs,
-            limit: TICK,
+            ticks: 1,
             alive: std::sync::Weak::new(),
         };
         assert_eq!(gone.call("p", Vec::new(), T), Err(CallError::Stopped));

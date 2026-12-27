@@ -50,6 +50,8 @@ fn request_to(host: &HostEntry, secret: SecretRef) -> RawRequest {
         headers: Vec::new(),
         body: None,
         secret,
+        timeout: None,
+        connect_timeout: None,
     }
 }
 

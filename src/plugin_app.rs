@@ -1178,11 +1178,12 @@ impl App {
             ),
             timeout: CALL_TIMEOUT,
             hosts,
-            budget: plugin::net::EXCHANGE_BUDGET,
+            budget: plugin::net::exchange_budget(api),
             cancel: plugin.cancel.clone(),
             limiter: plugin.net_limit.clone(),
             secrets,
             settings,
+            transfer: manifest.transfer,
         })
     }
 

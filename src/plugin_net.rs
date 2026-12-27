@@ -5,15 +5,20 @@
 //!
 //! HTTPS only, certificates checked against the system's trusted certificates (the CA bundle of
 //! the distribution; Mozilla's roots when there is none), no redirects followed (a 3xx goes back
-//! to the plugin), no cookies, no compression, short timeouts and a cap on the response. A proxy
-//! from the environment is used as for the updater. Tests talk only to `test_https.rs` with a CA
+//! to the plugin), no cookies, short timeouts and a cap on the response. API 3 plugins get their
+//! own limit and timeouts (`net::Transfer`) and gzip: Patina asks for it and undoes it, and the
+//! limit holds for the compressed transfer and for what it unpacks to (no zip bomb gets through).
+//! A proxy from the environment is used as for the updater. Tests talk only to `test_https.rs` with a CA
 //! made in the test and never use a proxy.
 
+use std::io::Read;
 use std::time::Duration;
 
+use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, PemItem, RootCerts};
+use ureq::typestate::RequestScope;
 
-use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan};
+use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan, Transfer};
 use crate::updater::{tls_config, Timeouts};
 
 /// Where distributions keep the bundle of trusted CA certificates (PEM): Debian and Ubuntu,
@@ -153,19 +158,25 @@ impl Fetcher for Net {
         limit: Duration,
     ) -> Result<Fetched, FetchError> {
         let url = plan.url();
-        let total = Some(limit.min(self.total));
+        let transfer = plan.transfer;
+        // API 1 and 2 keep the client's own timeouts; API 3 brings its own.
+        let v3 = transfer != Transfer::V2;
+        let total = Some(limit.min(if v3 { transfer.total } else { self.total }));
+        let gzip = transfer.gzip.then_some(("accept-encoding", "gzip"));
         let headers = plan
             .headers
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
+            .chain(gzip)
             .chain(auth);
+        let connect = v3.then_some(transfer.connect);
         let result = match plan.method {
             Method::Get => {
                 let mut request = self.agent.get(&url);
                 for (name, value) in headers {
                     request = request.header(name, value);
                 }
-                request.config().timeout_global(total).build().call()
+                timed(request.config(), total, connect).build().call()
             }
             Method::Post => {
                 let mut request = self.agent.post(&url);
@@ -173,9 +184,7 @@ impl Fetcher for Net {
                     request = request.header(name, value);
                 }
                 let body = plan.body.as_deref().unwrap_or_default();
-                request
-                    .config()
-                    .timeout_global(total)
+                timed(request.config(), total, connect)
                     .build()
                     .send(body.as_bytes())
             }
@@ -191,18 +200,65 @@ impl Fetcher for Net {
         let status = response.status().as_u16();
         let content_type = header("content-type");
         let location = header("location");
+        let encoding = header("content-encoding");
         let body = response
             .body_mut()
             .with_config()
-            .limit(net::MAX_BODY as u64)
+            .limit(transfer.max_body as u64)
             .read_to_vec()
             .map_err(|error| fetch_error(&error))?;
+        let body = if transfer.gzip {
+            decoded(&encoding, body, transfer.max_body)?
+        } else {
+            body
+        };
         Ok(Fetched {
             status,
             content_type,
             location,
             body,
         })
+    }
+}
+
+/// The timeouts of one request: `total` for all of it; with `connect` (API 3) also that for the
+/// connection, and waiting for the answer and each read may take as long as the whole request.
+fn timed<B>(
+    config: ConfigBuilder<RequestScope<B>>,
+    total: Option<Duration>,
+    connect: Option<Duration>,
+) -> ConfigBuilder<RequestScope<B>> {
+    let config = config.timeout_global(total);
+    match connect {
+        Some(connect) => config
+            .timeout_resolve(Some(connect))
+            .timeout_connect(Some(connect))
+            .timeout_recv_response(total)
+            .timeout_per_read(total),
+        None => config,
+    }
+}
+
+/// A body of `encoding` unpacked: gzip (at most `max` bytes of it), or as it came without an
+/// encoding. Any other encoding was not asked for: a failure.
+fn decoded(encoding: &[u8], body: Vec<u8>, max: usize) -> Result<Vec<u8>, FetchError> {
+    let encoding = String::from_utf8_lossy(encoding)
+        .trim()
+        .to_ascii_lowercase();
+    match encoding.as_str() {
+        "" | "identity" => Ok(body),
+        "gzip" | "x-gzip" => {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(body.as_slice())
+                .take(max as u64 + 1)
+                .read_to_end(&mut out)
+                .map_err(|_| FetchError::Failed)?;
+            if out.len() > max {
+                return Err(FetchError::TooLarge);
+            }
+            Ok(out)
+        }
+        _ => Err(FetchError::Failed),
     }
 }
 
@@ -391,6 +447,7 @@ mod tests {
             limiter: Arc::new(Mutex::new(RateLimit::network())),
             secrets: Vec::new(),
             settings: None,
+            transfer: net::Transfer::V2,
         }
     }
 
