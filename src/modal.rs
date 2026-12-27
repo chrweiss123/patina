@@ -41,6 +41,8 @@ pub(crate) enum Modal {
     HostDialog,
     /// The snippet card (placeholders).
     SnippetCard,
+    /// The card of watch mode (its form or its runs).
+    Watch,
     /// A broadcast card.
     BroadcastCard,
     /// Click mode of the broadcast selection.
@@ -59,7 +61,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 20] = [
+    pub(crate) const KEY_ORDER: [Modal; 21] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -73,6 +75,7 @@ impl Modal {
         Modal::Table,
         Modal::HostDialog,
         Modal::SnippetCard,
+        Modal::Watch,
         Modal::BroadcastCard,
         Modal::ClickMode,
         Modal::Picker,
@@ -84,7 +87,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 20] = [
+    pub(crate) const FIELD_ORDER: [Modal; 21] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -98,6 +101,7 @@ impl Modal {
         Modal::Table,
         Modal::HostDialog,
         Modal::SnippetCard,
+        Modal::Watch,
         Modal::BroadcastCard,
         Modal::Picker,
         Modal::BroadcastPick,
@@ -143,6 +147,7 @@ impl Modal {
             Modal::Table => anim::Key::Table,
             Modal::HostDialog => anim::Key::HostDialog,
             Modal::SnippetCard => anim::Key::SnippetCard,
+            Modal::Watch => anim::Key::Watch,
             Modal::BroadcastCard => anim::Key::BroadcastCard,
             Modal::ClickMode => return None,
             Modal::Picker => anim::Key::Picker,
@@ -172,6 +177,7 @@ impl App {
             Modal::Table => w.table.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
+            Modal::Watch => w.watch_card.is_some(),
             Modal::BroadcastCard => w.broadcast_card.is_some(),
             Modal::ClickMode => self.pick_click.is_some(),
             Modal::Picker => w.picker.is_some(),
@@ -274,6 +280,8 @@ impl App {
                 Task::none()
             }
             Modal::SnippetCard => self.snippet_card_key(key, modifiers),
+            // Its fields take the keys; Escape closes; Tab, Enter and Space operate the controls.
+            Modal::Watch => self.watch_card_key(key, modifiers, captured),
             // Escape cancels, Tab moves between its fields.
             Modal::BroadcastCard => self.broadcast_card_key(key, modifiers),
             // Enter applies, Escape cancels, the tabs can be switched; no key reaches a shell.

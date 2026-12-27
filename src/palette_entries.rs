@@ -198,6 +198,11 @@ pub enum Command {
     ClearEditorHistory,
     /// End the shared ssh connection of the focused pane (as its context menu, see `sshmux.rs`).
     DisconnectShared,
+    /// The watch mode card of the focused pane: the form, or the runs while it has a watch
+    /// (see `watch_app.rs`).
+    Watch,
+    /// Stop the focused pane's watch.
+    StopWatch,
 }
 
 /// One line of the palette.
@@ -404,6 +409,8 @@ pub struct Snapshot<'a> {
     pub editor_history: Option<String>,
     /// The focused pane was started with a shared ssh connection: its target (`user@host`).
     pub shared_connection: Option<String>,
+    /// The focused pane can have a watch: `Some(true)` while it has a running one.
+    pub watch: Option<bool>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -570,6 +577,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     shared_connection(snapshot, &mut entries);
+    watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
@@ -1512,6 +1520,41 @@ fn shared_connection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     ));
 }
 
+/// "Watch command…", or "Show watch" and "Stop watch" while the focused pane has a running
+/// watch.
+fn watch(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(active) = snapshot.watch else {
+        return;
+    };
+    if !active {
+        out.push(bilingual_entry(
+            "watch:start".to_owned(),
+            Kind::Action,
+            "Watch command…",
+            None,
+            Some(tr("Runs a command again and again and highlights what changed").to_owned()),
+            Command::Watch,
+        ));
+        return;
+    }
+    out.push(bilingual_entry(
+        "watch:show".to_owned(),
+        Kind::Action,
+        "Show watch",
+        None,
+        None,
+        Command::Watch,
+    ));
+    out.push(bilingual_entry(
+        "watch:stop".to_owned(),
+        Kind::Action,
+        "Stop watch",
+        None,
+        None,
+        Command::StopWatch,
+    ));
+}
+
 impl PaletteEntry {
     /// Texts besides the title that find this entry: the title in the other
     /// language, the hint and the kind's tag (in both languages); in the shortcut
@@ -1631,6 +1674,7 @@ mod tests {
             tmux: None,
             editor_history: None,
             shared_connection: None,
+            watch: None,
         }
     }
 
@@ -2744,6 +2788,7 @@ mod tests {
                 powerful: Powerful::No,
             }],
             shared_connection: Some("root@web01".into()),
+            watch: Some(false),
             ..snapshot(keymap)
         }
     }

@@ -34,6 +34,7 @@
 
 - [Command blocks](command-blocks.md)
 - [Table view](table-view.md)
+- [Watch mode](watch-mode.md)
 - [Input editor](input-editor.md)
 - [Notifications](notifications.md)
 - [Rules](rules.md)

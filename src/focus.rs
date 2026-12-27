@@ -287,6 +287,8 @@ pub enum Scope {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The card of watch mode.
+    Watch,
 }
 
 /// What a control sends when it is activated or adjusted.

@@ -66,10 +66,11 @@ mod de_tmux;
 mod de_transfer;
 mod de_tunnels;
 mod de_updates;
+mod de_watch;
 mod de_whatsnew;
 mod de_windows;
 
-const TABLES: [&[(&str, &str)]; 58] = [
+const TABLES: [&[(&str, &str)]; 59] = [
     de_allsearch::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -128,6 +129,7 @@ const TABLES: [&[(&str, &str)]; 58] = [
     de_sharing::ENTRIES,
     de_tmux::ENTRIES,
     de_table::ENTRIES,
+    de_watch::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,6 +581,9 @@ pub(crate) mod tests {
             include_str!("sshmux_app.rs"),
             include_str!("group.rs"),
             include_str!("table_card.rs"),
+            include_str!("watch.rs"),
+            include_str!("watch_card.rs"),
+            include_str!("watch_app.rs"),
         ] {
             assert_translated(source);
         }

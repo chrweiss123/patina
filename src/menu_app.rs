@@ -12,6 +12,7 @@ impl App {
         if !state.block_only {
             state.tunnels = self.tunnel_menu_entry(pane);
             state.editor = self.editor_menu_entry(pane);
+            state.watch = self.watch_menu_entry(pane);
         }
         state.setup = menu::Setup {
             no_snippets: self.settings.snippets.list.is_empty()

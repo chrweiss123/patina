@@ -59,6 +59,8 @@ pub enum Message {
     PluginCommands,
     /// "Reset terminal": the pane's modes back to the shell's state (see `shell_modes.rs`).
     ResetTerminal(PaneId),
+    /// "Watch command…" for the pane, or "Stop watch" while it has a running watch.
+    Watch(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -178,6 +180,8 @@ pub struct State {
     pub shared: Option<PaneId>,
     /// The clicked pane, for "Reset terminal".
     pub reset: Option<PaneId>,
+    /// The clicked pane and whether it has a running watch ("Watch command…" / "Stop watch").
+    pub watch: Option<(PaneId, bool)>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -204,6 +208,7 @@ impl State {
             tunnels: None,
             shared: None,
             reset: None,
+            watch: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -443,6 +448,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only while a plugin offers commands"),
     ),
     def(
+        "watch",
+        "Watch command or stop the watch",
+        Place::Pane,
+        Elsewhere::Palette("watch:"),
+        Some("Only while a program runs"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -572,6 +584,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::DisconnectShared(_) => Some("disconnect_shared"),
         Message::PluginCommands => Some("plugin_commands"),
         Message::ResetTerminal(_) => Some("reset_terminal"),
+        Message::Watch(_) => Some("watch"),
     }
 }
 
@@ -744,6 +757,17 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Reset terminal",
             glyph: Glyph::Prompt,
             message: Message::ResetTerminal(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.watch, state.block_only) {
+        extras.push(Extra {
+            label: if active {
+                "Stop watch"
+            } else {
+                "Watch command…"
+            },
+            glyph: Glyph::Clock,
+            message: Message::Watch(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
