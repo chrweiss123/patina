@@ -41,9 +41,6 @@ pub const ALT_SCREEN_MARKER: &str = "[full-screen program: output not recorded]"
 pub const FOLDER_NAME: &str = "patina-protokolle";
 /// Bytes that may wait for the writer; more than this and the recording stops.
 const MAX_PENDING: usize = 16 << 20;
-/// Longest escape sequence string (OSC, DCS, ...) that is swallowed; beyond it the
-/// sequence is taken as broken and the text after it is recorded again.
-const MAX_STRING: usize = 64 * 1024;
 /// Parameter bytes of a control sequence that are kept (only mode numbers matter).
 const MAX_PARAMS: usize = 32;
 /// A line that grows beyond this many bytes is written out without waiting for its end.
@@ -67,6 +64,8 @@ enum State {
     /// Inside a control sequence (`ESC [` ...).
     Csi,
     /// Inside a string sequence (OSC, DCS, APC, PM, SOS); `true` for OSC, which BEL also ends.
+    /// Like the terminal, it lasts until its end however long it is (an image can be megabytes):
+    /// nothing of it is on the screen, so nothing of it is recorded. Nothing is stored meanwhile.
     Str(bool),
     /// ESC inside such a string: `\` ends it, anything else starts a new sequence.
     StrEsc(bool),
@@ -96,7 +95,6 @@ pub struct Stripper {
     /// Text of the current line was written out without its end (very long line).
     mid_line: bool,
     params: Vec<u8>,
-    string_len: usize,
     alt: bool,
     /// The recording started inside a full-screen program: its marker is still to be written.
     announce_alt: bool,
@@ -114,7 +112,6 @@ impl Stripper {
             cr: false,
             mid_line: false,
             params: Vec::new(),
-            string_len: 0,
             alt: alt_screen,
             announce_alt: alt_screen,
         }
@@ -265,12 +262,7 @@ impl Stripper {
                 0x07 if osc => self.state = State::Ground,
                 0x1b => self.state = State::StrEsc(osc),
                 0x18 | 0x1a => self.state = State::Ground,
-                _ => {
-                    self.string_len += 1;
-                    if self.string_len > MAX_STRING {
-                        self.state = State::Ground;
-                    }
-                }
+                _ => {}
             },
             State::StrEsc(_) => {
                 if byte == b'\\' {
@@ -284,7 +276,6 @@ impl Stripper {
     }
 
     fn start_string(&mut self, osc: bool) {
-        self.string_len = 0;
         self.state = State::Str(osc);
     }
 
@@ -1505,23 +1496,35 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_string_does_not_swallow_the_rest() {
-        let mut stream = b"a\x1b]0;".to_vec();
-        stream.extend(std::iter::repeat_n(b'x', MAX_STRING + 100));
-        stream.extend_from_slice(b"\x07b\n");
-        let text = strip(&stream);
-        // The string is cut off at the limit; what follows it is text (the tail of the title).
-        assert!(
-            text.starts_with('a') && text.ends_with("b\n"),
-            "{}",
-            text.len()
-        );
-        assert!(text.len() < 200, "{}", text.len());
-        // Within the limit it is swallowed completely.
-        let mut ok = b"a\x1b]0;".to_vec();
-        ok.extend(std::iter::repeat_n(b'x', MAX_STRING - 10));
-        ok.extend_from_slice(b"\x07b\n");
-        assert_eq!(strip(&ok), "ab\n");
+    fn a_huge_string_is_swallowed_to_its_end_like_on_the_screen() {
+        // An image (sixel, a DCS string of hundreds of KiB) shows nothing of its payload as
+        // text on the screen, so the log gets nothing of it either, in one chunk or many.
+        let mut image = b"a\x1bPq".to_vec();
+        while image.len() < 300 * 1024 {
+            image.extend_from_slice(b"#0;2;0;0;0~~@@-");
+        }
+        image.extend_from_slice(b"\x1b\\b\n");
+        assert_eq!(strip(&image), "ab\n");
+        let mut stripper = Stripper::new(false);
+        let mut out = String::new();
+        for chunk in image.chunks(4096) {
+            stripper.feed(chunk, &mut out);
+        }
+        assert_eq!(out, "ab\n");
+        // Clipboard data (OSC 52, ignored by the terminal) ended by BEL, and an APC string.
+        let mut clip = b"a\x1b]52;c;".to_vec();
+        clip.extend(std::iter::repeat_n(b'Q', 200 * 1024));
+        clip.extend_from_slice(b"\x07b\n");
+        assert_eq!(strip(&clip), "ab\n");
+        let mut apc = b"a\x1b_".to_vec();
+        apc.extend(std::iter::repeat_n(b'x', 100 * 1024));
+        apc.extend_from_slice(b"\x18b\n");
+        assert_eq!(strip(&apc), "ab\n");
+        // A lost terminator: the next sequence ends the string, as in the terminal.
+        let mut lost = b"a\x1b]0;".to_vec();
+        lost.extend(std::iter::repeat_n(b'x', 100 * 1024));
+        lost.extend_from_slice(b"\x1b[0mb\n");
+        assert_eq!(strip(&lost), "ab\n");
     }
 
     #[test]

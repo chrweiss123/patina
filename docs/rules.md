@@ -26,7 +26,10 @@ stops after 25 ms and very large patterns are refused.
 
 - Notice, mark (block, pane or tab), show the host note.
 - Suggest a command or snippet: it goes into the command line, never with
-  Enter.
+  Enter. The snippet is found by its name (case does not matter) when the
+  rule fires; its text follows the same rules as a command (one line, the
+  placeholders below). A snippet that is gone or does not fit suggests
+  nothing, and a notice says why; the dry run shows the same.
 - Run a command after asking: the question shows the command, the pane, the
   host and LIVE for live hosts. Cancel is the default; Enter, Space and Tab
   never run it, only a click on Run or **Ctrl+Enter**. The live host warning

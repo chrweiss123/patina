@@ -1305,6 +1305,18 @@ mod tests {
             label(0, LogKind::Evidence),
             "Output without command marks (1 line)"
         );
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = label(0, LogKind::Evidence);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, "Ausgabe ohne Befehlsmarken (1 Zeile)");
+        let three = Part::Loose {
+            records: 0..1,
+            lines: 3,
+        };
+        assert_eq!(
+            part_label(&three, LogKind::Evidence, None).text,
+            "Output without command marks (3 lines)"
+        );
     }
 
     /// The messages the export view's controls send, as the keyboard sees them.

@@ -21,7 +21,7 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 11] = [
+const SENSITIVE: [&str; 14] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
@@ -37,6 +37,12 @@ const SENSITIVE: [&str; 11] = [
     "recording.keep_days",
     // The input editor's commands kept on the disk.
     "editor.history",
+    // Shells that keep running after Patina closes, open to any program of the user.
+    "general.persistent_sessions",
+    // Shared ssh connections, which any program of the user can open sessions over, and the
+    // hosts kept out of them.
+    "hosts.share_connections",
+    "hosts.share_except",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -964,6 +970,36 @@ mod tests {
             .find(|change| change.label == "editor.suggestions")
             .expect("listed");
         assert!(!suggestions.sensitive);
+    }
+
+    #[test]
+    fn kept_shells_and_shared_connections_are_checked() {
+        let mut current = current();
+        current.settings.general.persistent_sessions = false;
+        current.settings.hosts.share_connections = false;
+        current.settings.hosts.share_except = "db-*, *.prod".into();
+        let mut other = current.settings.clone();
+        other.general.persistent_sessions = true;
+        other.hosts.share_connections = true;
+        other.hosts.share_except = String::new();
+        other.editor.suggestions = !current.settings.editor.suggestions;
+        let mut imported = imported();
+        imported.settings = Some(config::serialize_portable(&other));
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        let marked: Vec<&str> = settings.changes[..settings.sensitive]
+            .iter()
+            .map(|change| change.label.as_str())
+            .collect();
+        for key in [
+            "general.persistent_sessions",
+            "hosts.share_connections",
+            "hosts.share_except",
+        ] {
+            assert!(marked.contains(&key), "{key}: {marked:?}");
+            assert!(!config::is_device_key(key), "{key}");
+        }
+        assert!(!marked.contains(&"editor.suggestions"), "{marked:?}");
     }
 
     #[test]

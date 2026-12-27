@@ -73,7 +73,8 @@ Disconnect shared connection and becomes unreachable when you log out.
 
 While it is open, any program of your own user can open sessions over it
 without logging in (as with ssh-agent). Turn sharing off, or exclude hosts,
-where that matters.
+where that matters. An import that changes sharing or the excluded hosts is
+marked "Check" in the import preview.
 
 ## Passwords and 2FA
 

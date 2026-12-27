@@ -7471,13 +7471,7 @@ impl App {
         // Nothing starts until the tabs are pushed below.
         self.recovery.unplaced = unplaced;
         if started < total {
-            self.add_notice(i18n::fill(
-                tr("Could not start {count} of {total} panes."),
-                &[
-                    ("count", &(total - started).to_string()),
-                    ("total", &total.to_string()),
-                ],
-            ));
+            self.add_notice(layouts::not_started_text(total - started, total));
         }
         let count = built.len();
         let first = self.w.tabs.len();

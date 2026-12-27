@@ -523,7 +523,18 @@ impl App {
                 self.rule_toast(text, Some(pane));
                 return Err(Outcome::Refused);
             }
-            Err(_) => return Err(Outcome::Refused),
+            Err(_) => {
+                // A snippet's text is not checked when the rule is saved: say why it fails.
+                let text = fill(
+                    tr("Rule “{rule}” built no command: {reason}"),
+                    &[
+                        ("reason", &template::failure_reason(template, values)),
+                        ("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS)),
+                    ],
+                );
+                self.rule_toast(text, Some(pane));
+                return Err(Outcome::Refused);
+            }
         };
         let Some(ready) = self
             .any_pane(pane)
@@ -560,9 +571,20 @@ impl App {
     ) -> Outcome {
         let template = match command {
             Suggestion::Command(text) => text.clone(),
-            Suggestion::Snippet(name) => match self.settings.snippets.get(name) {
+            Suggestion::Snippet(name) => match self.settings.snippets.named(name) {
                 Some(snippet) => snippet.text.clone(),
-                None => return Outcome::Gone,
+                None => {
+                    // Renamed or deleted since the rule was saved.
+                    let text = fill(
+                        tr("Rule “{rule}”: the snippet “{snippet}” was not found."),
+                        &[
+                            ("snippet", &one_line_max(name, MAX_MESSAGE_CHARS)),
+                            ("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS)),
+                        ],
+                    );
+                    self.rule_toast(text, firing.pane);
+                    return Outcome::Gone;
+                }
             },
         };
         let (pane, rendered) = match self.rule_command(rule, &template, values, firing) {
@@ -1107,6 +1129,66 @@ mod tests {
         assert_eq!(outcomes(&app), [("open".to_owned(), Outcome::Inserted)]);
         wait_for_echo(&app, pane, "ls '/var/x;rm'");
         assert!(app.rules.runtime.log.len() == 1);
+    }
+
+    #[test]
+    fn a_snippet_that_cannot_be_suggested_says_why() {
+        let snippet = |name: &str, text: &str| crate::snippets::Snippet {
+            name: name.into(),
+            text: text.into(),
+            ..crate::snippets::Snippet::default()
+        };
+        let rule = |name: &str| {
+            spec("restart", |s| {
+                s.pattern = r"unit (\S+) failed".into();
+                s.regex = true;
+                s.action = "suggest".into();
+                s.message.clear();
+                s.snippet = name.into();
+            })
+        };
+        // Its own placeholder, a line break: a notice with the reason, nothing put in.
+        for (text, why) in [
+            (
+                "systemctl restart {{service}}",
+                "Unknown placeholder {{service}}",
+            ),
+            ("df -h\nfree -m", "The command must be one line."),
+        ] {
+            let mut app = app();
+            let pane = app.focused().id;
+            app.settings.snippets.list = vec![snippet("Restart unit", text)];
+            set_rules(&mut app, vec![rule("Restart unit")]);
+            finish(&mut app, pane, "make", "unit nginx failed\r\n", 1);
+            assert_eq!(outcomes(&app), [("restart".to_owned(), Outcome::Refused)]);
+            let shown = toast(&app);
+            assert!(
+                shown.starts_with("Rule “restart” built no command: ") && shown.contains(why),
+                "{shown}"
+            );
+            assert_eq!(app.focused().line.line(), "", "{text}");
+        }
+        // A name typed in another case finds the snippet.
+        let mut found = app();
+        let pane = found.focused().id;
+        found.settings.snippets.list = vec![snippet("Restart unit", "systemctl restart {{g1}}")];
+        set_rules(&mut found, vec![rule("restart UNIT")]);
+        finish(&mut found, pane, "make", "unit nginx failed\r\n", 1);
+        assert_eq!(
+            outcomes(&found),
+            [("restart".to_owned(), Outcome::Inserted)]
+        );
+        assert_eq!(found.focused().line.line(), "systemctl restart 'nginx'");
+        // A snippet deleted since: a notice, nothing put in.
+        let mut gone = app();
+        let pane = gone.focused().id;
+        set_rules(&mut gone, vec![rule("Restart unit")]);
+        finish(&mut gone, pane, "make", "unit nginx failed\r\n", 1);
+        assert_eq!(outcomes(&gone), [("restart".to_owned(), Outcome::Gone)]);
+        assert_eq!(
+            toast(&gone),
+            "Rule “restart”: the snippet “Restart unit” was not found."
+        );
     }
 
     #[test]
