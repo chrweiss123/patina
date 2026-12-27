@@ -157,8 +157,9 @@ fn built_in(source: &str) -> Matcher {
 fn detectors() -> &'static Detectors {
     static DETECTORS: OnceLock<Detectors> = OnceLock::new();
     DETECTORS.get_or_init(|| Detectors {
+        // Leading zeros too (`010.001.002.003`, which tools such as ping take).
         ipv4: built_in(
-            r"\b(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\b",
+            r"\b0{0,2}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.0{0,2}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\b",
         ),
         ipv6: built_in(r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"),
         fqdn: built_in(
@@ -768,6 +769,18 @@ mod tests {
                 "a :: b",
                 "at 10:30:",
             ],
+        );
+    }
+
+    #[test]
+    fn ipv4_addresses_with_leading_zeros() {
+        check(
+            Category::Ip,
+            &[
+                ("ping 010.001.002.003", "ping [IP-1]"),
+                ("from 192.168.001.010:22", "from [IP-1]:22"),
+            ],
+            &["10.0.0.256", "0001.2.3.4", "1.2.3"],
         );
     }
 
