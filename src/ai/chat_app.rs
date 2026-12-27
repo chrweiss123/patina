@@ -272,8 +272,8 @@ impl App {
         let store = self.ai.store();
         let log = self.ai.log.clone();
         let task = self.ai_job(Box::new(move |emit| {
-            let id = approved.request().provider.id.clone();
-            let key = match keys::get(store.as_ref(), &id) {
+            let provider = &approved.request().provider;
+            let key = match keys::get(store.as_ref(), &provider.id, &provider.url) {
                 Ok(key) => key,
                 // No keyring: no key (a local server needs none).
                 Err(SecretError::Unavailable) => None,
@@ -454,7 +454,14 @@ impl App {
         missing: &str,
         make: impl FnOnce(&crate::Pane) -> Option<Attachment>,
     ) {
-        let attachment = self.pane_by_id(id).and_then(make);
+        let level = self.ai_level_of_panes(&self.ai_level_rules(), &[id], std::iter::empty());
+        let attachment = self
+            .pane_by_id(id)
+            .and_then(make)
+            .map(|attachment| Attachment {
+                level,
+                ..attachment
+            });
         let state = &mut self.w.ai;
         state.notice = match attachment {
             None => Some(missing.to_owned()),
@@ -598,7 +605,8 @@ impl App {
                 Some(tr("The conversation is too long; start a new chat.").to_owned());
             return Task::none();
         }
-        // The level of what goes out: the panes it comes from and the earlier questions.
+        // The level of what goes out: the panes it comes from (now and when it was attached)
+        // and the earlier questions.
         let rules = self.ai_level_rules();
         let mut panes: Vec<PaneId> = state.chat.pending.iter().map(|a| a.pane).collect();
         panes.push(self.focused().id);
@@ -607,7 +615,14 @@ impl App {
             .turns
             .iter()
             .filter(|turn| matches!(turn.state, TurnState::Answered { .. }))
-            .map(|turn| turn.level.as_deref());
+            .map(|turn| turn.level.as_deref())
+            .chain(
+                state
+                    .chat
+                    .pending
+                    .iter()
+                    .filter_map(|attachment| attachment.level.as_deref().map(Some)),
+            );
         let level = self.ai_level_of_panes(&rules, &panes, earlier);
         let counted = rules
             .on()
@@ -1068,6 +1083,7 @@ impl App {
     pub(crate) fn ai_page_refresh(&mut self) {
         let data = PageData {
             config: self.ai.config.clone(),
+            deleted: self.ai.deleted.clone(),
             key_states: self.ai.key_states.clone(),
             models: self.ai.models.clone(),
             notice: self.ai.notice.clone(),
@@ -1089,12 +1105,12 @@ impl App {
     }
 
     fn ai_read_key_states(&mut self) -> Task<Message> {
-        let ids: Vec<String> = self
+        let ids: Vec<(String, String)> = self
             .ai
             .config
             .providers
             .iter()
-            .map(|provider| provider.id.clone())
+            .map(|provider| (provider.id.clone(), provider.url.clone()))
             .collect();
         if ids.is_empty() {
             return Task::none();
@@ -1103,8 +1119,8 @@ impl App {
         self.ai_job(Box::new(move |emit| {
             let states = ids
                 .into_iter()
-                .map(|id| {
-                    let state = keys::state(store.as_ref(), &id);
+                .map(|(id, url)| {
+                    let state = keys::state(store.as_ref(), &id, &url);
                     (id, state)
                 })
                 .collect();
@@ -1122,6 +1138,9 @@ impl App {
             PageEvent::KeyChanged { provider, result } => {
                 if let Err(error) = &result {
                     self.ai.notice = Some(error.message());
+                } else if self.ai.config.provider(&provider).is_none() {
+                    // A deleted provider's key is gone: its id may be given again.
+                    self.ai.deleted.remove(&provider);
                 }
                 let state = match result {
                     Ok(()) => self
@@ -1175,6 +1194,7 @@ impl App {
                     .retain(|provider| provider.id != id);
                 self.ai.models.remove(&id);
                 self.ai.key_states.remove(&id);
+                self.ai.deleted.insert(id.clone());
                 self.ai_save();
                 self.ai_forget_provider_level(&id);
                 let store = self.ai.store();
@@ -1220,11 +1240,14 @@ impl App {
     fn ai_save_provider(&mut self, provider: Provider, key: Option<Token>) -> Task<Message> {
         let id = provider.id.clone();
         let name = provider.name.clone();
+        let url = provider.url.clone();
+        let mut moved = false;
         let providers = &mut self.ai.config.providers;
         match providers.iter().position(|p| p.id == id) {
             Some(index) => {
                 if providers[index].url != provider.url {
                     self.ai.models.remove(&id);
+                    moved = true;
                 }
                 providers[index] = provider;
             }
@@ -1235,13 +1258,32 @@ impl App {
             }
         }
         self.ai_save();
+        let store = self.ai.store();
         let Some(key) = key else {
-            return Task::none();
+            if !moved {
+                return Task::none();
+            }
+            // A key belongs to the address it was saved for: another address drops it (were
+            // the removal to fail, the key is still never sent there, see `keys`).
+            self.ai
+                .key_states
+                .insert(id.clone(), Ok(TokenState::NotSet));
+            return self.ai_job(Box::new(move |emit| {
+                let result = keys::delete(store.as_ref(), &id).or_else(|error| match error {
+                    SecretError::Unavailable => Ok(()),
+                    other => Err(other),
+                });
+                emit(panel_message(Msg::Page(Reply::new(
+                    PageEvent::KeyChanged {
+                        provider: id,
+                        result,
+                    },
+                ))));
+            }));
         };
         self.ai.key_states.insert(id.clone(), Ok(TokenState::Set));
-        let store = self.ai.store();
         self.ai_job(Box::new(move |emit| {
-            let result = keys::set(store.as_ref(), &id, &name, &key);
+            let result = keys::set(store.as_ref(), &id, &name, &url, &key);
             emit(panel_message(Msg::Page(Reply::new(
                 PageEvent::KeyChanged {
                     provider: id,

@@ -11,7 +11,7 @@ use super::*;
 use crate::ai::fake_server::Server;
 use crate::ai::log::RequestLog;
 use crate::ai::provider::{Config, Kind, Provider};
-use crate::plugin::secret::MemoryStore;
+use crate::plugin::secret::{MemoryStore, SecretStore};
 use crate::settings_ai::{Field, Msg as PageMsg};
 use crate::settings_ui::{Category, Message as UiMessage};
 use crate::test_dir::TempDir;
@@ -363,7 +363,7 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
     run_jobs(&mut app);
     assert!(app.ai.config.enabled);
     assert!(app.ai.config.providers[0].is_approved());
-    assert_eq!(store.kept("ai:p1")[0].1, KEY);
+    assert!(store.kept("ai:p1")[0].1.ends_with(&format!("#{KEY}")));
     assert_eq!(
         app.settings_dialog
             .as_ref()
@@ -411,6 +411,109 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
     run_jobs(&mut app);
     assert!(app.ai.config.providers.is_empty());
     assert!(store.kept("ai:p1").is_empty());
+}
+
+/// An app with the assistant on, a keyring in memory and the settings page open.
+fn app_with_page(dir: &std::path::Path) -> (App, Arc<MemoryStore>) {
+    let mut app = crate::test_env::app();
+    let store = Arc::new(MemoryStore::default());
+    app.ai.set_store(store.clone());
+    app.ai.path = Some(dir.join("config").join("ai.toml"));
+    app.ai.log = Arc::new(Mutex::new(RequestLog::open(Some(&dir.join("state")))));
+    app.open_settings();
+    let _ = app.update(Message::Settings(UiMessage::Select(Category::Ai)));
+    run_jobs(&mut app);
+    let _ = app.view();
+    (app, store)
+}
+
+fn page(app: &mut App, msg: PageMsg) {
+    let _ = app.update(Message::Settings(UiMessage::Ai(msg)));
+}
+
+/// Settings → AI assistant: provider p1 at `url` (OpenAI API), saved with `key` if any and
+/// approved.
+fn save_provider(app: &mut App, url: &str, key: Option<&str>) {
+    if app.ai.config.providers.is_empty() {
+        page(app, PageMsg::Enable(true));
+        page(app, PageMsg::Add);
+        page(app, PageMsg::Kind(Kind::OpenAi));
+        page(app, PageMsg::Edit(Field::Name, "Cloud".into()));
+        page(app, PageMsg::Edit(Field::Model, "gpt-test".into()));
+    } else {
+        page(app, PageMsg::Select("p1".into()));
+    }
+    page(app, PageMsg::Edit(Field::Url, url.into()));
+    if let Some(key) = key {
+        page(
+            app,
+            PageMsg::Key(crate::plugin::secret::SecretText::new(key.into())),
+        );
+    }
+    page(app, PageMsg::Save);
+    let _ = app.view();
+    page(app, PageMsg::Confirm);
+    run_jobs(app);
+}
+
+#[test]
+fn a_key_only_goes_to_the_address_it_was_saved_for() {
+    const KEY: &str = "sk-bound-key-5151";
+    let first = Server::start();
+    let second = Server::start();
+    let dir = TempDir::new();
+    let (mut app, store) = app_with_page(dir.path());
+    save_provider(&mut app, &format!("{}/v1", first.url()), Some(KEY));
+    assert_eq!(store.kept("ai:p1").len(), 1);
+    // Another address for the provider: its key is dropped, nothing of it reaches the new one.
+    save_provider(&mut app, &format!("{}/v1", second.url()), None);
+    assert!(store.kept("ai:p1").is_empty(), "the key is dropped");
+    shortcut(&mut app);
+    ask(&mut app, "hi");
+    run_jobs(&mut app);
+    assert!(second
+        .seen()
+        .iter()
+        .all(|seen| seen.header("authorization").is_none()));
+    // A key left over in the keyring (its removal failed, or an older Patina saved it without
+    // an address) is never sent: the request is refused and asks for the key again.
+    store
+        .set(
+            "ai:p1",
+            crate::ai::keys::KEY_ATTR,
+            "old",
+            &crate::plugin::secret::Token::new(KEY).unwrap(),
+        )
+        .unwrap();
+    let before = second.connections();
+    ask(&mut app, "again");
+    run_jobs(&mut app);
+    assert_eq!(second.connections(), before, "nothing is sent");
+    match &last_turn(&app).state {
+        TurnState::Failed(why) => assert!(why.contains("again"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_id_of_a_deleted_provider_is_not_given_again_while_its_key_is_removed() {
+    let dir = TempDir::new();
+    let (mut app, _store) = app_with_page(dir.path());
+    save_provider(&mut app, "http://127.0.0.1:9/v1", Some("sk-x-1"));
+    page(&mut app, PageMsg::Select("p1".into()));
+    page(&mut app, PageMsg::Delete);
+    page(&mut app, PageMsg::Confirm);
+    // The removal of its key has not run yet.
+    page(&mut app, PageMsg::Add);
+    let form = app
+        .settings_dialog
+        .as_ref()
+        .unwrap()
+        .ai
+        .form
+        .clone()
+        .unwrap();
+    assert_ne!(form.id, "p1");
 }
 
 #[test]
@@ -723,6 +826,35 @@ fn hosts_and_broadcast_groups_give_a_pane_their_level() {
         app.ai_level_of_panes(&rules, &[pane], std::iter::empty()),
         None
     );
+}
+
+#[test]
+fn an_attachment_keeps_the_level_its_pane_had_when_it_was_attached() {
+    use crate::ai::levels::Kind as Of;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &dir.join("state"),
+    );
+    app.ai.levels.on = true;
+    app.ai
+        .levels
+        .set(Of::Host, "db1.example.com", Some("secret"));
+    app.ai
+        .levels
+        .set(Of::Host, "web1.example.com", Some("public"));
+    app.focused_mut().host = Some("db1.example.com".into());
+    crate::blocks::tests::feed_session(&app.focused().session, "secret-db-rows-77\r\n");
+    shortcut(&mut app);
+    ui(&mut app, Msg::AttachOutput);
+    // The ssh to db1 ends and the pane goes on to a public host before the question is sent.
+    app.focused_mut().host = Some("web1.example.com".into());
+    ask(&mut app, "what is this?");
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+    assert_eq!(server.connections(), 0);
+    let notice = app.w.ai.notice.clone().expect("the chat says why");
+    assert!(notice.contains("secret"), "{notice}");
 }
 
 #[test]

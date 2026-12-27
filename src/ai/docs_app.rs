@@ -86,8 +86,10 @@ impl App {
         self.w.input_line_focused = false;
         self.w.sidebar.focused = false;
         focus::clear(Scope::Docs);
+        let level = self.ai_level_of_panes(&self.ai_level_rules(), &[pane], std::iter::empty());
         let mut state = State::new(entries, target);
         state.pane = Some(pane);
+        state.level = level;
         self.w.docs = Some(Box::new(state));
         iced::widget::operation::focus(iced::widget::Id::new("docs-title"))
     }
@@ -261,10 +263,12 @@ impl App {
             return Task::none();
         }
         let provider = self.ai_provider(&self.w.ai).cloned();
-        // The level of the blocks' pane; without a pane none, which counts as the highest.
+        // The level of the blocks' pane, now and when the card opened; without a pane none,
+        // which counts as the highest.
         let pane = self.w.docs.as_ref().and_then(|state| state.pane);
+        let opened = self.w.docs.as_ref().and_then(|state| state.level.clone());
         let level = pane.and_then(|pane| {
-            self.ai_level_of_panes(&self.ai_level_rules(), &[pane], std::iter::empty())
+            self.ai_level_of_panes(&self.ai_level_rules(), &[pane], opened.as_deref().map(Some))
         });
         let Some(state) = self.w.docs.as_deref_mut() else {
             return Task::none();
@@ -423,7 +427,7 @@ impl App {
                 state.note = None;
                 let markdown = state.text();
                 self.ai_job(Box::new(move |emit| {
-                    let result = match upload::token(store.as_ref()) {
+                    let result = match upload::token(store.as_ref(), ready.base()) {
                         Ok(Some(token)) => upload::send(&ready, &token, &title, &markdown),
                         Ok(None) => Err(tr(
                             "No token is saved for the wiki; enter it in the wiki settings.",
@@ -469,13 +473,25 @@ impl App {
                     );
                     return Task::none();
                 }
+                let moved = state
+                    .target
+                    .as_ref()
+                    .is_some_and(|old| old.url != target.url);
+                let url = target.url.clone();
                 state.target = Some(target);
                 state.set_note(tr("The wiki is set up for uploads."), false);
-                let Some(token) = upload::make_token(&setup.token_id, setup.secret.as_str()) else {
+                let token = upload::make_token(&setup.token_id, setup.secret.as_str());
+                if token.is_none() && !moved {
                     return Task::none();
-                };
+                }
                 self.ai_job(Box::new(move |emit| {
-                    let result = upload::set_token(store.as_ref(), &token).map_err(|e| e.message());
+                    // A token belongs to the address it was saved for: another address drops
+                    // it (were that to fail, it is still never sent there).
+                    let result = match &token {
+                        Some(token) => upload::set_token(store.as_ref(), &url, token),
+                        None => upload::delete_token(store.as_ref()),
+                    }
+                    .map_err(|e| e.message());
                     emit(Message::For(
                         key,
                         Box::new(card_message(Msg::TokenSaved(result))),

@@ -6,14 +6,15 @@
 //! The line is split the way a POSIX shell would split it, as far as that is needed to refuse
 //! what is not plain: no redirections (`<`, `>`), no command substitution or variables (`$`,
 //! backquotes), no history expansion (`!`), no background jobs, subshells or groups (`&`,
-//! parentheses, braces), no backslashes, no comments, no assignments before a command, a
-//! single line. Pipes are allowed between allowed programs; `;`, `&&` and `||` join commands
+//! parentheses, braces), no backslashes, no comments, no word that starts with `^` (older fish
+//! redirects with it), no assignments before a command, a single line. Pipes are allowed between allowed programs; `;`, `&&` and `||` join commands
 //! that must each pass. Every program must be on the list by its bare name (no path, so no
 //! `sudo`, no `/tmp/ls`), and some programs only with the options that cannot change
 //! anything (`find` without `-exec` or `-delete`, `sort` without `-o`, `journalctl` and
 //! `systemctl` only to read and with `--no-pager`, `ip` only to show, `ss` only with its
 //! listing flags). GNU long options may be abbreviated, so a forbidden long option is
-//! refused in every abbreviation too.
+//! refused in every abbreviation too. The programs whose options are checked get no unquoted
+//! glob (`*`, `?`, `[`): the shell would expand it to words the check never saw.
 //!
 //! The same check holds for every pane, local or on an ssh host, before the approval dialog
 //! opens and again right before the command is written to the pane.
@@ -56,6 +57,20 @@ const PROGRAMS: [&str; 30] = [
     "zcat",
 ];
 
+/// The programs whose arguments [`check_program`] checks (the others only read, whatever
+/// they get).
+const CHECKED: [&str; 9] = [
+    "find",
+    "sort",
+    "uniq",
+    "date",
+    "hostname",
+    "journalctl",
+    "systemctl",
+    "ip",
+    "ss",
+];
+
 /// The longest line checked (longer ones are refused).
 pub const MAX_LINE: usize = 1000;
 
@@ -76,6 +91,8 @@ pub enum Refusal {
     Grouping,
     Backslash,
     Comment,
+    /// A word that starts with `^` (a redirection in older fish).
+    Caret,
     /// `NAME=value` before a command.
     Assignment,
     /// A path instead of a bare program name.
@@ -119,6 +136,10 @@ impl Refusal {
             }
             Refusal::Backslash => tr("Backslashes are not allowed.").to_owned(),
             Refusal::Comment => tr("Comments (#) are not allowed.").to_owned(),
+            Refusal::Caret => tr(
+                "A word that starts with ^ is not allowed: some shells (fish) read it as a redirection.",
+            )
+            .to_owned(),
             Refusal::Assignment => {
                 tr("Setting variables before a command is not allowed.").to_owned()
             }
@@ -176,12 +197,14 @@ pub fn check(line: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A word as the shell passes it on: its text without the quotes, and whether any part of it
-/// was quoted (a quoted word is never an assignment).
+/// A word as the shell passes it on: its text without the quotes, whether any part of it
+/// was quoted (a quoted word is never an assignment), and whether it holds an unquoted glob
+/// character (`*`, `?`, `[`: the shell may make it several words, or one that starts with `-`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Word {
     text: String,
     quoted: bool,
+    glob: bool,
 }
 
 /// The line as lists (`;`, `&&`, `||`) of pipelines (`|`) of commands (words).
@@ -204,6 +227,7 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                 let current = word.get_or_insert(Word {
                     text: String::new(),
                     quoted: true,
+                    glob: false,
                 });
                 current.quoted = true;
                 loop {
@@ -218,6 +242,7 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                 let current = word.get_or_insert(Word {
                     text: String::new(),
                     quoted: true,
+                    glob: false,
                 });
                 current.quoted = true;
                 loop {
@@ -235,6 +260,7 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
             '(' | ')' | '{' | '}' => return Err(Refusal::Grouping),
             '\\' => return Err(Refusal::Backslash),
             '#' if word.is_none() => return Err(Refusal::Comment),
+            '^' if word.is_none() => return Err(Refusal::Caret),
             '|' | '&' | ';' => {
                 end_word(&mut word, &mut command);
                 let ends_list = match c {
@@ -258,13 +284,15 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                     lists.push(std::mem::take(&mut pipeline));
                 }
             }
-            c => word
-                .get_or_insert(Word {
+            c => {
+                let current = word.get_or_insert(Word {
                     text: String::new(),
                     quoted: false,
-                })
-                .text
-                .push(c),
+                    glob: false,
+                });
+                current.glob |= matches!(c, '*' | '?' | '[');
+                current.text.push(c);
+            }
         }
     }
     end_word(&mut word, &mut command);
@@ -307,6 +335,12 @@ fn check_command(words: &[Word]) -> Result<(), Refusal> {
     }
     if !PROGRAMS.contains(&program) {
         return Err(Refusal::NotListed(program.to_owned()));
+    }
+    // The options and operands of these programs are checked: a glob would expand to others.
+    if CHECKED.contains(&program) {
+        if let Some(word) = words[1..].iter().find(|word| word.glob) {
+            return Err(option(program, &word.text));
+        }
     }
     let args: Vec<&str> = words[1..].iter().map(|word| word.text.as_str()).collect();
     check_program(program, &args)
@@ -753,6 +787,42 @@ mod tests {
         // Quotes around a program change nothing.
         assert_eq!(check("'rm' x"), Err(Refusal::NotListed("rm".into())));
         assert!(check("\"find\" . -delete").is_err());
+    }
+
+    #[test]
+    fn globs_never_reach_a_program_whose_arguments_are_checked() {
+        // The shell expands `*.log` to several words, or to a file named `-delete`: what the
+        // check saw is not what runs (`uniq a.log b.log` writes b.log).
+        for line in [
+            "uniq *.log",
+            "uniq -c app.?og",
+            "find * -name x",
+            "sort *",
+            "sort [a-z]*",
+            "date *",
+            "systemctl --no-pager status *",
+            "journalctl --no-pager *",
+            "ip link show *",
+        ] {
+            assert!(!passes(line), "{line}");
+        }
+        // Quoted, a glob is text; programs that only read may still get one.
+        assert_eq!(check("find . -name '*.log'"), Ok(()));
+        assert_eq!(check("uniq -c 'a*.log'"), Ok(()));
+        assert_eq!(check("grep -c error *.log"), Ok(()));
+        assert_eq!(check("ls -la /var/log/*.gz"), Ok(()));
+    }
+
+    #[test]
+    fn a_word_starting_with_a_caret_is_refused() {
+        // fish before 3.3 reads `^file` as a redirection of the error output.
+        for line in ["ls ^/tmp/out", "grep x a.log ^err", "ls; ^x"] {
+            assert!(!passes(line), "{line}");
+        }
+        assert_eq!(check("ls ^x"), Err(Refusal::Caret));
+        // Quoted, or inside a word, it is text.
+        assert_eq!(check("grep '^error' app.log"), Ok(()));
+        assert_eq!(check("grep a^b app.log"), Ok(()));
     }
 
     #[test]

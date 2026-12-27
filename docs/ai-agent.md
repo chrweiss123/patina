@@ -64,9 +64,12 @@ offered. The check is an allow-list:
   `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags. Abbreviated long
-  options count as the full ones.
+  options count as the full ones. These programs get no unquoted `*`, `?` or `[` (the shell
+  would turn it into other words, such as a second file for `uniq` or a file named
+  `-delete` for `find`); quote patterns (`find . -name '*.log'`).
 - The line: one line, no redirections (`<`, `>`), no `$`, backquotes or `!`, no `&`,
-  parentheses or braces, no backslashes or comments, no variable assignments. Pipes only
+  parentheses or braces, no backslashes or comments, no word that starts with `^` (older
+  fish versions redirect with it), no variable assignments. Pipes only
   between allowed programs; `;`, `&&` and `||` only when every part is allowed.
 
 The check runs when the model proposes a command and again right before it is typed.
@@ -94,5 +97,9 @@ The check runs when the model proposes a command and again right before it is ty
   local or remote.
 - Commands: nothing runs without the approval dialog; nothing is installed or changed on a
   host by the agent.
+- With [classification levels](ai-assistant.md#classification-levels) on, a run counts its
+  pane's level; a run with a folder counts as the highest level, since the folder's files
+  are unclassified. Such a run only goes to a provider of the highest level; otherwise the
+  step log says why.
 - The system policy can forbid agent mode with `[ai] agent = false` (see
   [System policy](policy.md)); the chat stays available.

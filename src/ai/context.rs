@@ -57,6 +57,10 @@ pub struct Attachment {
     pub text: String,
     /// The text was longer than [`MAX_ATTACHMENT_BYTES`].
     pub cut: bool,
+    /// The classification level of its pane when it was attached (`None`: levels were off or
+    /// the pane was unclassified); the question counts it even when the pane is closed or on
+    /// another host by then.
+    pub level: Option<String>,
 }
 
 impl Attachment {
@@ -81,6 +85,7 @@ impl Attachment {
             source,
             cut: kept.len() < trimmed.len(),
             text: kept.to_owned(),
+            level: None,
         })
     }
 

@@ -22,7 +22,9 @@ Settings → **AI assistant**:
    - OpenAI-compatible: the API's base URL, for OpenAI `https://api.openai.com/v1`.
 3. Optionally paste an **API key**. It is kept in the system keyring (Secret Service, as
    plugin tokens are), never in a file, and sent only in the `Authorization` header of
-   requests to this provider.
+   requests to this provider. The key belongs to the URL it was saved for: a changed URL
+   drops it, and a key saved for another URL (or by Patina before 2.0.0-beta.1) is never
+   sent; enter it again.
 4. **Save**. Patina asks once more and names the URL: saving approves exactly that URL as a
    target of AI requests. A changed URL must be approved again.
 
@@ -91,13 +93,16 @@ least the data's level.
 - **Data** gets its level from where it comes from: the pane's own level, its host's, the
   levels of the [broadcast groups](broadcast.md) (saved selections) that take the pane in, and
   the active [workspace](workspaces.md)'s; the highest counts. A question counts the panes of
-  its attachments, the pane that had the focus, and the levels of the earlier questions of the
-  conversation (they are sent again). **Unclassified data counts as the highest level**: when
+  its attachments (also the level their pane had when they were attached, so leaving the
+  host or closing the pane lowers nothing), the pane that had the focus, and the levels of the
+  earlier questions of the conversation (they are sent again). **Unclassified data counts as the highest level**: when
   none of these has a level, it only goes to a provider of the highest level.
 - **Where levels are set**: hosts, broadcast groups and workspaces on Settings → AI assistant
   (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
   with the pane's level to choose (it lasts until Patina ends and is not saved with the
   session: a restored pane starts unclassified).
+- An [AI agent](ai-agent.md) run with a folder counts as the highest level: the folder's
+  files are unclassified.
 - Levels are given by name. A renamed level, group, workspace or host counts as
   unclassified until it gets its level again: the safe side.
 

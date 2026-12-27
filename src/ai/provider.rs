@@ -132,11 +132,11 @@ impl Config {
             .filter(|provider| provider.is_approved())
     }
 
-    /// An id no provider has (`p1`, `p2` …).
-    pub fn free_id(&self) -> String {
+    /// An id no provider has and that is not in `reserved` (`p1`, `p2` …).
+    pub fn free_id(&self, reserved: &std::collections::BTreeSet<String>) -> String {
         (1..)
             .map(|n| format!("p{n}"))
-            .find(|id| self.provider(id).is_none())
+            .find(|id| self.provider(id).is_none() && !reserved.contains(id))
             .unwrap_or_default()
     }
 }
@@ -540,7 +540,8 @@ mod tests {
             "no key setting: {text}"
         );
         assert_eq!(parse(&text), (config.clone(), Vec::new()));
-        assert_eq!(config.free_id(), "p3");
+        assert_eq!(config.free_id(&Default::default()), "p3");
+        assert_eq!(config.free_id(&["p3".to_owned()].into()), "p4");
         let (read, notices) = parse(
             "enabled = true\nwhatever = 1\n[[provider]]\nname = \"x\"\n\
              [[provider]]\nid = \"p1\"\nname = \"a\"\nkind = \"ollama\"\nurl = \"http://localhost\"\n\

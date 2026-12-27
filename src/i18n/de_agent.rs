@@ -7,6 +7,10 @@
 //! about providers and models (de_ai).
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "The files of the chosen folder are unclassified and count as the highest level.",
+        "Die Dateien des gewählten Ordners sind nicht eingestuft und zählen als höchste Stufe.",
+    ),
     // Panel, palette, policy
     ("AI agent", "KI-Agent"),
     ("AI agent mode", "KI-Agentenmodus"),
@@ -125,6 +129,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Redirections (< and >) are not allowed: they can write files.",
         "Umleitungen (< und >) sind nicht erlaubt: sie können Dateien schreiben.",
+    ),
+    (
+        "A word that starts with ^ is not allowed: some shells (fish) read it as a redirection.",
+        "Ein Wort, das mit ^ beginnt, ist nicht erlaubt: manche Shells (fish) lesen es als Umleitung.",
     ),
     (
         "Command substitution, variables and history expansion ($, `, !) are not allowed.",

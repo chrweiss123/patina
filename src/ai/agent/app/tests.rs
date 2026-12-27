@@ -292,6 +292,52 @@ fn files_are_read_only_inside_the_folder_and_go_through_the_gate() {
     let _ = app.view();
 }
 
+#[test]
+fn files_of_the_folder_count_as_the_highest_level() {
+    use crate::ai::levels::Kind as Of;
+    let server = Server::start();
+    let dir = TempDir::new();
+    let root = dir.join("logs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("app.log"), "ERROR disk full\n").unwrap();
+    let mut app = app_with(&server, &dir.join("state"));
+    app.ai.levels.on = true;
+    // The pane and the provider are public: without a folder the run goes out.
+    let pane = app.focused().id;
+    app.ai.pane_levels.insert(pane, "public".into());
+    ui(&mut app, Msg::Open);
+    ui(&mut app, Msg::Folder(String::new()));
+    ui(&mut app, Msg::Input("how is the disk?".into()));
+    ui(&mut app, Msg::Submit);
+    assert_eq!(app.ai.jobs.len(), 1, "sent");
+    run_once(&mut app);
+    ui(&mut app, Msg::NewRun);
+    // With a folder, its (unclassified) files count as the highest level.
+    ui(&mut app, Msg::Folder(root.to_string_lossy().into_owned()));
+    ui(&mut app, Msg::Input("analyse the logs".into()));
+    ui(&mut app, Msg::Submit);
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+    let notes: Vec<String> = run(&app)
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Note(note) => Some(note.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("secret") && note.contains("folder")),
+        "{notes:?}"
+    );
+    // A provider of the highest level gets it.
+    app.ai.levels.set(Of::Provider, "p1", Some("secret"));
+    ui(&mut app, Msg::Input("again".into()));
+    ui(&mut app, Msg::Submit);
+    assert_eq!(app.ai.jobs.len(), 1, "sent");
+}
+
 /// Runs the agent's work once and returns the body of the request it sent.
 fn server_body_after(app: &mut App, server: &Server) -> String {
     let before = server.seen().len();
