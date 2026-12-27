@@ -894,6 +894,8 @@ impl FormState {
             self.refresh(form);
         }
         let changed = match message {
+            // No submit button: Enter in a text field submits nothing either.
+            FormMsg::Submit if form.submit.is_none() => return None,
             FormMsg::Submit => {
                 if problems(&form.fields, &self.values, true).is_empty() {
                     return Some(self.event(form, "form_submit"));
@@ -1346,6 +1348,12 @@ mod tests {
             state.update(&quiet, FormMsg::Submit),
             Some(json!({"event": "form_submit", "form": "f", "values": {"a": true}}))
         );
+        // Without a submit button (`"submit": false`) Enter in a text field submits nothing.
+        let editor = parse(&json!({"type": "form", "id": "e", "submit": false,
+            "fields": [{"id": "a", "type": "text"}]}))
+        .unwrap();
+        let mut state = FormState::new(&editor);
+        assert_eq!(state.update(&editor, FormMsg::Submit), None);
     }
 
     #[test]
