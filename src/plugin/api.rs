@@ -1063,6 +1063,9 @@ mod tests {
         assert_eq!(sdk::MAX_BODY, net::MAX_BODY);
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
+        assert_eq!(sdk::MAX_STORE, super::super::store::MAX_TOTAL);
+        assert_eq!(sdk::MAX_STORE_KEY, super::super::store::MAX_KEY);
+        assert_eq!(sdk::STORE_ENTRY_COST, super::super::store::ENTRY_COST);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
     }
 

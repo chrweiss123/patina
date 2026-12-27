@@ -30,6 +30,20 @@ Settings → Policy shows what applies.
   while it runs).
 - It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
+## Plugin stores
+
+Plugins of API 3 have a key-value store of their own (at most 16 MiB each, in
+`~/.local/share/patina/plugin-data/<plugin>/`). `[plugins] store_mib` lowers
+that limit for every plugin:
+
+```toml
+[plugins]
+store_mib = 4   # 0 to 16 MiB; 0: plugins store nothing. More than 16 is 16.
+```
+
+A value that is not understood (not a whole number, negative) turns the stores
+off. Stores that already hold more keep what they hold; they only cannot grow.
+
 ## Plugin repositories and SSH tunnels
 
 The keys as Patina reads them (Patina 0.12; the commented example has them

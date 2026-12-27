@@ -300,6 +300,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_store"
+path = "fuzz_targets/plugin_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "blocks"
 path = "fuzz_targets/blocks.rs"
 test = false

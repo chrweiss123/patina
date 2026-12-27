@@ -42,3 +42,11 @@ pub const MAX_STATE: usize = 8 << 10;
 pub const MAX_CHANNEL_DATA: usize = 16 << 10;
 /// A channel takes one value in this many seconds.
 pub const PUBLISH_SECONDS: u64 = 10;
+
+/// The most a plugin's key-value store holds (API 3): keys, values and
+/// [`STORE_ENTRY_COST`] per entry, in bytes. A system policy may allow less.
+pub const MAX_STORE: usize = 16 << 20;
+/// The longest key of the store, in bytes.
+pub const MAX_STORE_KEY: usize = 1024;
+/// What every entry of the store counts on top of its key and value, in bytes.
+pub const STORE_ENTRY_COST: usize = 32;

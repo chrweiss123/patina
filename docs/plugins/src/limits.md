@@ -78,6 +78,13 @@ stay within them.
 | publishes per channel | one in 10 seconds |
 | rule events | one at a time, 10 a minute |
 
+## Storage (API 3)
+
+| What | Limit |
+|---|---|
+| the whole store | 16 MiB: keys + values + 32 bytes per entry (a system policy may lower it) |
+| a key | 1 to 1024 bytes |
+
 ## Repositories (Patina 0.12)
 
 | What | Limit |

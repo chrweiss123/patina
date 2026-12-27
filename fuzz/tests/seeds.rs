@@ -292,6 +292,11 @@ fn plugin_fetch() {
 }
 
 #[test]
+fn plugin_store() {
+    run("plugin_store", patina_fuzz::plugin_store);
+}
+
+#[test]
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
 }
