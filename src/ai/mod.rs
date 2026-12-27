@@ -80,6 +80,9 @@ pub struct Ai {
     pub log: Arc<Mutex<log::RequestLog>>,
     /// What the keyring said about each provider's key (by provider id).
     pub key_states: BTreeMap<String, Result<TokenState, SecretError>>,
+    /// Ids of deleted providers whose key may still be in the keyring (its removal is under
+    /// way or failed): a new provider never gets one of them.
+    pub deleted: std::collections::BTreeSet<String>,
     /// The models each provider listed, or why it could not (by provider id).
     pub models: BTreeMap<String, Result<Vec<String>, String>>,
     /// The result of the last action of the settings page, shown there.
@@ -103,6 +106,7 @@ impl Default for Ai {
             path: None,
             log: Arc::new(Mutex::new(log::RequestLog::default())),
             key_states: BTreeMap::new(),
+            deleted: std::collections::BTreeSet::new(),
             models: BTreeMap::new(),
             notice: None,
             levels: levels::Settings::default(),

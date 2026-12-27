@@ -945,7 +945,9 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   into the input line, never with Enter. Multi-line commands are offered only
   without control or hidden characters and only where the shell cannot run them
   line by line. API keys are kept in the system keyring and sent only in the
-  Authorization header to their provider. They never go into files or logs, and
+  Authorization header to their provider, and only to the URL they were saved
+  for (a fingerprint of it is kept with the key; a changed URL drops the key,
+  and a key saved for another URL is refused). They never go into files or logs, and
   a provider error that repeats the key is shown with it masked. The request log
   (`ai-requests.log`, mode 600, folder 700) records time, provider, model,
   purpose, sizes and result, never content. Data sent to a cloud provider leaves

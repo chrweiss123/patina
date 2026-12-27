@@ -40,6 +40,8 @@ const MAX_MODEL_BUTTONS: usize = 30;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageData {
     pub config: Config,
+    /// Ids a new provider must not get (see `Ai::deleted`).
+    pub deleted: std::collections::BTreeSet<String>,
     pub key_states: BTreeMap<String, Result<TokenState, SecretError>>,
     pub models: BTreeMap<String, Result<Vec<String>, String>>,
     /// The result of the last action.
@@ -161,7 +163,7 @@ impl State {
             Msg::Add => {
                 self.ask = None;
                 self.form = Some(Form {
-                    id: self.data.config.free_id(),
+                    id: self.data.config.free_id(&self.data.deleted),
                     new: true,
                     kind: Some(Kind::Ollama),
                     url: Kind::Ollama.default_url().to_owned(),

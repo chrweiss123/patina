@@ -79,6 +79,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Kein freigegebener KI-Anbieter: Lege einen unter Einstellungen → KI-Assistent an.",
     ),
     (
+        "The API key was saved for another address of this provider; enter it again in Settings → AI assistant.",
+        "Der API-Schlüssel wurde für eine andere Adresse dieses Anbieters gespeichert; gib ihn unter Einstellungen → KI-Assistent erneut ein.",
+    ),
+    ("The key is too long to be saved.", "Der Schlüssel ist zu lang zum Speichern."),
+    (
         "Choose a model for this provider in Settings → AI assistant.",
         "Wähle unter Einstellungen → KI-Assistent ein Modell für diesen Anbieter.",
     ),
