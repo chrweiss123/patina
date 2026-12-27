@@ -302,7 +302,7 @@ session:    root_0 = HKDF-Extract(ck, h)
 rekey:      root_n+1 = HKDF-Expand(HKDF-Extract(root_n, ss_rekey), "rekey" ‖ n+1, 64)
 pairing:    prk = HKDF-Extract(th2, ss_KEM ‖ ISK_CPace)
             k_i2r / k_r2i = Expand(prk, "pairing i2r" / "pairing r2i", 32)
-            pair secret = Expand(prk, "pair secret" ‖ th_final, 32); SAS = Expand(prk, "sas" ‖ th_final, 8)
+            pair secret = Expand(prk, "pair secret" ‖ th_final, 32); SAS = Expand(prk, "sas" ‖ th3 ‖ N_I, 8)
 relay:      access seed = Expand(Extract("patina-relay access key v1", access key), "signing seed", 64)
             address seed = Expand(Extract("patina-relay address key v1", address key), "signing seed", 64)
             address = SHA3-256("patina-relay address v1" ‖ address public key)[..16]
@@ -343,9 +343,10 @@ initiator.
   another fingerprint.
 
 ```text
-P1  I -> R : suites, index_I, sid [16], ek [23120] (ephemeral hybrid KEM), Ya (CPace share)
+P1  I -> R : suites, index_I, sid [16], ek [23120] (ephemeral hybrid KEM), Ya (CPace share),
+             c = SHA3-256("patina-link pairing commit v1" ‖ N_I) [32]
 P2  R -> I : index_R, ct = Encaps(ek), Yb, AEAD_r2i(identity_R ‖ sig_R(th2))
-P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3))
+P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3) ‖ N_I [32])
 ```
 
 - CPace (CPACE-RISTR255-SHA512): `PRS` = the secret, `CI` = `"patina-link pairing v1"` ‖
@@ -359,8 +360,21 @@ P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3))
   `"patina-link pairing signature v1"`), proving possession of the key in the identity it sends.
 - An invite serves exactly one attempt (CPace allows one guess per run): a wrong guess burns
   the code and reveals nothing about it.
-- Both screens show an 8-digit **SAS** from `th_final`; the users store the pairing only when
-  the digits match. The result is the peer's identity and the 256-bit pair secret.
+- Both screens show an 8-digit **SAS**, `Expand(prk, "sas" ‖ th3 ‖ N_I, 8)` as a number modulo
+  10⁸; the users store the pairing only when the digits match. The result is the peer's
+  identity and the 256-bit pair secret.
+- **Commit, then reveal** (the SAS-MCA construction of Vaudenay, "Secure Communications over
+  Insecure Channels Based on Short Authenticated Strings", CRYPTO 2005; the same pattern as the
+  hash commitment of ZRTP, RFC 6189): the initiator draws a fresh 256-bit nonce `N_I`, commits to
+  it in P1 and reveals it in P3; the responder refuses a P3 whose nonce does not match. Neither
+  side can choose its share of the SAS after seeing the other's: everything in the SAS (`prk`
+  and `th3`, which covers P1 with the commitment and all of P2) is fixed before `N_I` is
+  revealed, the responder sends P2 knowing only the commitment, and the initiator is bound to
+  `N_I` before it sees P2. A man in the middle who knows the code therefore gets the two SAS of
+  its two pairings to match only with probability 10⁻⁸ per attempt; it can no longer vary its
+  last message (P3) until they do, as it could while the SAS covered `th_final`. The responder
+  needs no commitment of its own: its contribution is sent before the initiator's is known, and
+  the initiator's is fixed by then.
 
 ## Grants and permissions
 
@@ -431,7 +445,7 @@ identity is 60 316 bytes, of which 29 792 are the SLH-DSA signature and 23 120 t
 | Handshake 2 | 106 952 |
 | Handshake 3 | 41 |
 | Key update request / reply | 23 155 / 23 331 |
-| Pairing P1 / P2 / P3 | 23 181 / 88 361 / 65 029 |
+| Pairing P1 / P2 / P3 | 23 213 / 88 361 / 65 061 |
 
 The largest fits the 128 KiB frame limit with about 24 KiB to spare, so no limit had to grow;
 the relay's per-key bandwidth (default 8 MiB/s, at least one frame) carries a whole handshake in
@@ -449,6 +463,8 @@ its burst. The test `every_message_fits_the_frame_limits` keeps sizes and limits
 - Cremers, Dax, Medinger: Keeping Up with the KEMs, ACM CCS 2024 (binding properties)
 - BSI TR-02102-1 (cryptographic mechanisms: recommendations and key lengths)
 - draft-irtf-cfrg-cpace-21 (CPace)
+- Vaudenay: Secure Communications over Insecure Channels Based on Short Authenticated Strings,
+  CRYPTO 2005 (SAS-MCA, commit-then-reveal); RFC 6189 (ZRTP, hash commitment before the SAS)
 - draft-ietf-lamps-pq-composite-sigs (composite signature binding)
 - The Noise Protocol Framework, revision 34
 - Angel, Dowling, Hülsing, Schwabe, Weber: Post Quantum Noise, ACM CCS 2022
