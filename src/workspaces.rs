@@ -535,7 +535,9 @@ fn items(
 
 fn check(raw: Raw) -> Result<Workspace, Fault> {
     let name = match raw.name {
-        Some(Value::Str(name)) if text_ok(&name, MAX_NAME_CHARS) => name,
+        // Only a name the app itself would give (see `sanitize_name`): runs of blanks or tabs
+        // inside would be changed on the next rename, so such a workspace is left out instead.
+        Some(Value::Str(name)) if sanitize_name(&name).as_deref() == Some(name.as_str()) => name,
         _ => return Err(Fault::Name),
     };
     let layout = match raw.layout {
@@ -772,6 +774,12 @@ name = \"  \"
 name = \"Control\u{1b}\"
 
 [[workspace]]
+name = \"Two  blanks\"
+
+[[workspace]]
+name = \"A\ttab\"
+
+[[workspace]]
 name = \"Unknown key\"
 colour = \"red\"
 ";
@@ -783,7 +791,7 @@ colour = \"red\"
             .map(|space| space.name.as_str())
             .collect();
         assert_eq!(names, ["Good", "Unknown key"]);
-        assert_eq!(parsed.dropped(), 8);
+        assert_eq!(parsed.dropped(), 10);
         assert!(parsed.lossy());
         let notices = parsed.notices();
         // Lines not understood (the control character), unknown keys, the workspaces left out.
