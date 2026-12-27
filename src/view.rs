@@ -2538,6 +2538,91 @@ mod tests {
         state
     }
 
+    /// A mouse event on a pane with log highlighting on: the published message.
+    fn lit_event(
+        session: &Session,
+        state: &mut ViewState,
+        lit: &crate::loghl::Highlighter,
+        event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<ViewEvent> {
+        let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused: true,
+            cursor_visible: true,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running: true,
+            blocks: session.blocks(),
+            images: session.images(),
+            bookmarks: None,
+            palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
+            live: false,
+            origin: &origin,
+            putty: false,
+            host_links: false,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
+            selected_block: None,
+            ligatures: false,
+            loghl: Some(lit),
+        };
+        view.update(state, &Event::Mouse(event), BOUNDS, cursor)?
+            .into_inner()
+            .0
+    }
+
+    #[test]
+    fn a_plain_click_on_a_highlighted_text_copies_it() {
+        let pane = pane_with("login from 10.0.0.1 failed");
+        let lit = crate::loghl::Highlighter::default();
+        let mut state = state();
+        let mut click = |state: &mut ViewState, from: mouse::Cursor, to: mouse::Cursor| {
+            let start = lit_event(&pane, state, &lit, press(mouse::Button::Left), from);
+            assert!(matches!(
+                start,
+                Some(ViewEvent::Select(Selecting::Start { .. }))
+            ));
+            let _ = lit_event(&pane, state, &lit, moved(to), to);
+            let end = lit_event(&pane, state, &lit, release(mouse::Button::Left), to);
+            // Far apart in time: never a double click.
+            state.last_click = None;
+            end
+        };
+        // Row 0, column 12: inside "10.0.0.1" (columns 11 to 18).
+        let on_ip = at(125.0, 10.0);
+        assert!(matches!(
+            click(&mut state, on_ip, on_ip),
+            Some(ViewEvent::CopyMatch(text)) if text == "10.0.0.1"
+        ));
+        assert!(matches!(
+            click(&mut state, at(205.0, 10.0), at(205.0, 10.0)),
+            Some(ViewEvent::CopyMatch(text)) if text == "failed"
+        ));
+        // A drag selects, a click beside a match and a click with Ctrl copy nothing.
+        for (from, to, ctrl) in [
+            (on_ip, at(165.0, 10.0), false),
+            (at(25.0, 10.0), at(25.0, 10.0), false),
+            (on_ip, on_ip, true),
+        ] {
+            state.ctrl = ctrl;
+            assert!(matches!(
+                click(&mut state, from, to),
+                Some(ViewEvent::Select(Selecting::End))
+            ));
+        }
+    }
+
     #[test]
     fn clicks_go_to_a_program_in_mouse_mode() {
         let pane = pane_with("\x1b[?1000h\x1b[?1006h");
