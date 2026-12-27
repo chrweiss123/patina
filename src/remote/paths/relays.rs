@@ -599,7 +599,7 @@ pub fn save(path: &Path, paths: &Paths) -> Result<config::Saved, config::SaveErr
 }
 
 /// What a `patina-relay invite` line gives: where the relay is, its pinned identity and the
-/// one-time code (`patina-relay://host:port?mode=tls&fp=…&code=…`).
+/// one-time code (`patina-relay://host[:port][/path]?mode=tls|wss|proxy&fp=…&code=…`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invite {
     pub host: String,
@@ -610,49 +610,23 @@ pub struct Invite {
     pub code: String,
 }
 
-/// Reads an invitation line. The relay's mode `ws` (behind a reverse proxy) is Patina's
-/// `proxy`; then `host:port` is the proxy's.
+/// Reads an invitation line (the parser of `patina-relay`, so both sides agree on the format).
 pub fn parse_invite(text: &str) -> Option<Invite> {
-    let rest = text.trim().strip_prefix("patina-relay://")?;
-    let (authority, query) = rest.split_once('?')?;
-    let (authority, path) = match authority.find('/') {
-        Some(i) => (&authority[..i], &authority[i..]),
-        None => (authority, "/"),
+    use patina_relay::client::{Invitation, InviteMode};
+    let inv = Invitation::parse(text)?;
+    let invite = Invite {
+        mode: match inv.mode {
+            InviteMode::Tls => Mode::Tls,
+            InviteMode::Wss => Mode::Wss,
+            InviteMode::Proxy => Mode::Proxy,
+        },
+        fingerprint: RelayFingerprint::parse(&inv.fingerprint)?,
+        host: inv.host,
+        port: inv.port,
+        path: inv.path,
+        code: inv.code,
     };
-    let (host, port) = crate::vpn::conf::split_endpoint(authority)?;
-    let mut mode = None;
-    let mut fingerprint = None;
-    let mut code = None;
-    for pair in query.split('&') {
-        let (key, value) = pair.split_once('=')?;
-        match key {
-            "mode" => {
-                mode = Some(match value {
-                    "ws" | "proxy" => Mode::Proxy,
-                    other => Mode::from_key(other)?,
-                })
-            }
-            "fp" => fingerprint = RelayFingerprint::parse(value),
-            "code" => {
-                let ok = (1..=64).contains(&value.len())
-                    && value
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-');
-                code = ok.then(|| value.to_owned());
-            }
-            "path" if path_ok(value) => {}
-            _ => {}
-        }
-    }
-    let path = path_ok(path).then(|| path.to_owned())?;
-    Some(Invite {
-        host: host.to_owned(),
-        port,
-        mode: mode.unwrap_or_default(),
-        path,
-        fingerprint: fingerprint?,
-        code: code?,
-    })
+    (host_ok(&invite.host) && path_ok(&invite.path)).then_some(invite)
 }
 
 #[cfg(test)]
@@ -790,29 +764,34 @@ pub(crate) mod tests {
         assert!(paths.devices[0].addresses.is_empty());
     }
 
+    pub(crate) const CODE: &str = "abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789";
+
     #[test]
     fn invitation_lines_are_read() {
-        let fp_plain = FP;
-        let line = format!(
-            "patina-relay://relay.example.org:7443?mode=tls&fp={fp_plain}&code=abcd-efgh-ijkm"
-        );
+        let line = format!("patina-relay://relay.example.org:7443?mode=tls&fp={FP}&code={CODE}");
         let invite = parse_invite(&line).unwrap();
         assert_eq!(invite.host, "relay.example.org");
         assert_eq!(invite.port, 7443);
         assert_eq!(invite.mode, Mode::Tls);
-        assert_eq!(invite.code, "abcd-efgh-ijkm");
+        assert_eq!(invite.code, CODE);
         assert_eq!(invite.fingerprint, RelayFingerprint::parse(FP).unwrap());
         let ws = parse_invite(&format!(
-            "patina-relay://relay.example.org:443/patina?mode=ws&fp={FP}&code=x"
+            "patina-relay://relay.example.org/patina?mode=proxy&fp={FP}&code={CODE}"
         ))
         .unwrap();
-        assert_eq!((ws.mode, ws.path.as_str()), (Mode::Proxy, "/patina"));
+        assert_eq!(
+            (ws.mode, ws.path.as_str(), ws.port),
+            (Mode::Proxy, "/patina", 443)
+        );
         assert_eq!(parse_invite("https://relay.example.org"), None);
         assert_eq!(
             parse_invite(&format!("patina-relay://h:1?mode=tls&fp={FP}&code=a;b")),
             None
         );
-        assert_eq!(parse_invite("patina-relay://h:1?mode=tls&code=a"), None);
+        assert_eq!(
+            parse_invite(&format!("patina-relay://h:1?mode=tls&code={CODE}")),
+            None
+        );
     }
 
     #[test]

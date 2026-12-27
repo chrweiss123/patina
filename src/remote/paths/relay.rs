@@ -61,12 +61,13 @@ fn outer(info: &Info) -> OuterLayer {
     }
 }
 
-/// What a client error means for the paths. A TLS failure while only hybrid groups were
-/// offered is reported as "not post-quantum": the relay (or a proxy) did not agree to one.
+/// What a client error means for the paths. A handshake refused while only hybrid groups
+/// were offered is reported as "not post-quantum": the relay (or a proxy) knows none of them.
 fn error(e: Error, pq_only: bool) -> LinkError {
     match e {
         Error::Io(e) => LinkError::Io(e.to_string()),
-        Error::Tls(_) if pq_only => LinkError::NotPq,
+        // rustls names the alert so: "received fatal alert: HandshakeFailure".
+        Error::Tls(e) if pq_only && e.contains("HandshakeFailure") => LinkError::NotPq,
         Error::Tls(e) => LinkError::Io(e),
         Error::Identity => LinkError::Identity,
         // Our address is still held by the connection we lost: it frees up soon.
@@ -129,13 +130,9 @@ impl Connector for RelayConnector {
         relay: &Relay,
         pq_only: bool,
     ) -> Result<(RelayFingerprint, OuterLayer), LinkError> {
-        // shortcut: needs `Client::probe` of patina-relay (asked for); until it is merged, a
-        // relay added by hand cannot be probed and needs its fingerprint typed in.
-        let _ = (relay, pq_only);
-        Err(LinkError::Refused(
-            crate::i18n::tr("Type in the relay's fingerprint (patina-relay init prints it).")
-                .to_owned(),
-        ))
+        let info = Client::probe(&options(relay, pq_only)).map_err(|e| error(e, pq_only))?;
+        let fingerprint = RelayFingerprint::parse(&info.fingerprint).ok_or(LinkError::Protocol)?;
+        Ok((fingerprint, outer(&info)))
     }
 }
 
@@ -184,7 +181,10 @@ impl RelayLink for Link {
             }
             Ok(_) => Err(LinkError::Protocol),
             Err(Error::Io(e))
-                if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) =>
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
             {
                 Ok(None)
             }

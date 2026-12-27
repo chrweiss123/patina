@@ -45,9 +45,8 @@ impl Drop for TestRelay {
 
 fn start(mode: &str) -> TestRelay {
     let dir = TempDir::new();
-    let text = format!(
-        "state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:0\"\nmode = \"{mode}\"\n"
-    );
+    let text =
+        format!("state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:0\"\nmode = \"{mode}\"\n");
     std::fs::write(dir.path().join("relay.toml"), text).unwrap();
     let config = Config::load(&dir.path().join("relay.toml")).unwrap();
     let state = config.state_dir.clone();
@@ -117,19 +116,17 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     let (pc_store, laptop_store) = (MemoryStore::default(), MemoryStore::default());
     join(&relay, &entry, &pc_store);
     join(&relay, &entry, &laptop_store);
-    // A used invitation does not work twice.
-    let code = relay.invite();
-    RelayConnector.redeem(&entry, true, &code).unwrap();
-    assert!(matches!(
-        RelayConnector.redeem(&entry, true, &code),
-        Err(LinkError::Refused(_))
-    ));
     let pc = pc_store.get(&entry.fingerprint, false).unwrap().unwrap();
-    let laptop = laptop_store.get(&entry.fingerprint, false).unwrap().unwrap();
+    let laptop = laptop_store
+        .get(&entry.fingerprint, false)
+        .unwrap()
+        .unwrap();
     // Different devices, different keys and addresses.
     assert_ne!(*pc.access_key, *laptop.access_key);
     assert_ne!(pc.address, laptop.address);
-    let mut a = RelayConnector.connect(&entry, true, &pc.access_key).unwrap();
+    let mut a = RelayConnector
+        .connect(&entry, true, &pc.access_key)
+        .unwrap();
     let mut b = RelayConnector
         .connect(&entry, true, &laptop.access_key)
         .unwrap();
@@ -160,6 +157,19 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
         }
     };
     assert_eq!(got, Event::Unreachable { to: [1; 16] });
+    // Trust on first use shows the relay's identity without any key.
+    let mut unknown = entry.clone();
+    unknown.fingerprint = RelayFingerprint::parse(&"0".repeat(64)).unwrap();
+    let (shown, outer) = RelayConnector.probe(&unknown, true).unwrap();
+    assert_eq!(shown, entry.fingerprint);
+    assert!(outer.pq);
+    // A used invitation does not work twice.
+    let code = relay.invite();
+    RelayConnector.redeem(&entry, true, &code).unwrap();
+    assert!(matches!(
+        RelayConnector.redeem(&entry, true, &code),
+        Err(LinkError::Refused(_))
+    ));
 }
 
 #[test]
@@ -171,9 +181,7 @@ fn a_relay_with_another_identity_is_refused_before_the_key_is_used() {
     let key = store.get(&entry.fingerprint, false).unwrap().unwrap();
     entry.fingerprint = RelayFingerprint::parse(&"0".repeat(64)).unwrap();
     assert_eq!(
-        RelayConnector
-            .connect(&entry, true, &key.access_key)
-            .err(),
+        RelayConnector.connect(&entry, true, &key.access_key).err(),
         Some(LinkError::Identity)
     );
     assert_eq!(
@@ -206,7 +214,10 @@ fn the_pool_fails_over_when_a_real_relay_is_killed() {
     let one = start("tls");
     let two = start("tls");
     let entries = [one.entry("one", Mode::Tls), two.entry("two", Mode::Tls)];
-    let stores = [Arc::new(MemoryStore::default()), Arc::new(MemoryStore::default())];
+    let stores = [
+        Arc::new(MemoryStore::default()),
+        Arc::new(MemoryStore::default()),
+    ];
     for store in &stores {
         join(&one, &entries[0], store);
         join(&two, &entries[1], store);

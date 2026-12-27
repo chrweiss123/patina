@@ -82,11 +82,11 @@ fn level_key(level: Option<TrustLevel>) -> &'static str {
 /// Reads `name=patina-relay://…` (the invitation line without a code).
 fn preset_relay(item: &str) -> Option<Relay> {
     let (name, url) = item.split_once('=')?;
-    let url = if url.contains("code=") {
-        url.to_owned()
-    } else {
-        format!("{url}&code=preset")
-    };
+    // An invitation line without its code (a placeholder of the right form stands in).
+    if url.contains("code=") {
+        return None;
+    }
+    let url = format!("{url}&code={}", "a".repeat(32));
     let invite = relays::parse_invite(&url)?;
     let relay = Relay {
         name: name.trim().to_owned(),
