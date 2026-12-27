@@ -289,6 +289,8 @@ impl Client {
                 let mut config = WebSocketConfig::default();
                 config.max_message_size = Some(MAX_RELAY_FRAME_LEN);
                 config.max_frame_size = Some(MAX_RELAY_FRAME_LEN);
+                // Unlimited by default: pongs to a relay that pings but never reads would pile up.
+                config.max_write_buffer_size = config.write_buffer_size + 2 * MAX_RELAY_FRAME_LEN;
                 let (ws, _) = tungstenite::client::client_with_config(url, stream, Some(config))
                     .map_err(|e| Error::Io(io::Error::other(e.to_string())))?;
                 Frames::Ws(Box::new(ws))
