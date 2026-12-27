@@ -54,10 +54,7 @@ pub fn case_file(data: &[u8]) {
             exit: data.first().map(|b| i32::from(*b) - 128),
             ..Draft::default()
         };
-        let id = read
-            .entries
-            .first()
-            .map_or("FUZZ", |entry| entry.case.as_str());
+        let id = read.entries.first().map_or("FUZZ", |entry| entry.case.as_str());
         let next = case::next_entry(id, read.entries.last(), &draft, T0);
         let appended = format!("{written}{}\n", next.to_line());
         let case = case::read(&appended);
@@ -79,11 +76,7 @@ pub fn case_file(data: &[u8]) {
     };
     let hidden = export::render(&read, Format::Json, all, T0);
     let value: serde_json::Value = serde_json::from_str(&hidden.text).expect("JSON");
-    for (entry, shown) in read
-        .entries
-        .iter()
-        .zip(value["entries"].as_array().expect("list"))
-    {
+    for (entry, shown) in read.entries.iter().zip(value["entries"].as_array().expect("list")) {
         // The case's own hosts and users (names of valid characters) never stay in their field.
         let host = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
         let user = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
