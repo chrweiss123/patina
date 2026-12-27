@@ -4962,7 +4962,11 @@ impl App {
                 self.snippets_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the snippets file is full: {omitted} snippet(s) were not written");
-                    self.add_notice(snippets::file_full_text(omitted));
+                    self.add_notice(i18n::count_text(
+                        omitted,
+                        "The snippets file is full: 1 snippet was not saved. Delete some large snippets.",
+                        "The snippets file is full: {count} snippets were not saved. Delete some large snippets.",
+                    ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Snippets) {
                     self.add_notice(notice);
@@ -5014,7 +5018,11 @@ impl App {
                 self.rules_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the rules file is full: {omitted} rule(s) were not written");
-                    self.add_notice(rules::file::file_full_text(omitted));
+                    self.add_notice(i18n::count_text(
+                        omitted,
+                        "The rules file is full: 1 rule was not saved.",
+                        "The rules file is full: {count} rules were not saved.",
+                    ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Rules) {
                     self.add_notice(notice);
@@ -5069,7 +5077,11 @@ impl App {
                 self.layouts_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the layouts file is full: {omitted} layout(s) were not written");
-                    self.add_notice(layouts::file_full_text(omitted));
+                    self.add_notice(i18n::count_text(
+                        omitted,
+                        "The layouts file is full: 1 layout was not saved. Delete some large layouts.",
+                        "The layouts file is full: {count} layouts were not saved. Delete some large layouts.",
+                    ));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Layouts) {
                     self.add_notice(notice);

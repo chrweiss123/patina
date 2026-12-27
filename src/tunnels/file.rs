@@ -247,15 +247,6 @@ fn finish(reading: &mut Option<Reading>, parsed: &mut Parsed) {
     parsed.set.list.push(reading.tunnel);
 }
 
-/// The notice for `omitted` tunnels left out of a full file (see [`serialize_capped`]).
-pub fn file_full_text(omitted: usize) -> String {
-    crate::i18n::count_text(
-        omitted,
-        "The tunnels file is full: 1 tunnel was not saved.",
-        "The tunnels file is full: {count} tunnels were not saved.",
-    )
-}
-
 /// The file content, and how many tunnels did not fit under [`MAX_FILE_BYTES`] (they are left
 /// out, so that a file Patina wrote is always one Patina reads back).
 pub fn serialize_capped(set: &TunnelSet) -> (String, usize) {
