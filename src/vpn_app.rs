@@ -41,6 +41,8 @@ pub(crate) struct State {
     path: Option<PathBuf>,
     pub(crate) profiles: Vec<Profile>,
     keys: Arc<dyn KeyStore>,
+    /// What the keyring work in the background must keep (see [`Keep`]).
+    keep: Arc<Keep>,
     /// While a VPN shell is being started: the helper's end of the socket and its setup.
     launch: Option<Launch>,
 }
@@ -48,6 +50,39 @@ pub(crate) struct State {
 struct Launch {
     helper: OwnedFd,
     setup: String,
+}
+
+/// What the keyring work in the background must keep: the names of the profiles there are and
+/// of those whose keys an import put into the keyring before its profile is stored. A removal
+/// looks at it when it runs, so it never removes the keys of a profile that came back since
+/// it was planned.
+#[derive(Default)]
+struct Keep {
+    names: Mutex<Kept>,
+    /// One keyring change at a time: an import's keys and its name go in together.
+    turn: Mutex<()>,
+}
+
+#[derive(Default)]
+struct Kept {
+    profiles: Vec<String>,
+    importing: Vec<String>,
+}
+
+impl Keep {
+    fn names(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.names
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        let kept = self.names();
+        kept.profiles
+            .iter()
+            .chain(&kept.importing)
+            .any(|kept| kept == name)
+    }
 }
 
 impl State {
@@ -58,12 +93,21 @@ impl State {
             .as_deref()
             .map(|path| read(path, notices))
             .unwrap_or_default();
-        State {
+        let mut state = State {
             path,
-            profiles,
+            profiles: Vec::new(),
             keys: new_store(),
+            keep: Arc::default(),
             launch: None,
-        }
+        };
+        state.set_profiles(profiles);
+        state
+    }
+
+    /// Takes `profiles` as the profiles there are.
+    fn set_profiles(&mut self, profiles: Vec<Profile>) {
+        self.keep.names().profiles = profiles.iter().map(|p| p.name.clone()).collect();
+        self.profiles = profiles;
     }
 
     /// The profiles the policy lets a pane use.
@@ -391,7 +435,13 @@ impl App {
                                 "{count} wg-quick settings were skipped (Patina never runs commands from a profile).",
                             ));
                         }
-                        match self.vpn_store_profile(profile.clone()) {
+                        let stored = self.vpn_store_profile(profile.clone());
+                        let mut kept = self.vpn.keep.names();
+                        if let Some(at) = kept.importing.iter().position(|n| *n == profile.name) {
+                            kept.importing.remove(at);
+                        }
+                        drop(kept);
+                        match stored {
                             Ok(()) => (text, false),
                             Err(why) => {
                                 // The keys are in the keyring, but no profile holds them.
@@ -559,12 +609,12 @@ impl App {
     fn vpn_save(&mut self, profiles: Vec<Profile>) -> Result<(), String> {
         let Some(path) = self.vpn.path.clone() else {
             // Tests without a config folder keep the profiles in memory.
-            self.vpn.profiles = profiles;
+            self.vpn.set_profiles(profiles);
             return Ok(());
         };
         match file::save(&path, &profiles) {
             Ok(_) => {
-                self.vpn.profiles = profiles;
+                self.vpn.set_profiles(profiles);
                 Ok(())
             }
             Err(error) => Err(fill(
@@ -579,9 +629,10 @@ impl App {
         match request {
             settings_vpn::Request::Import(path) => {
                 let keys = self.vpn.keys.clone();
+                let keep = self.vpn.keep.clone();
                 let names: Vec<String> = self.vpn.profiles.iter().map(|p| p.name.clone()).collect();
                 Task::perform(
-                    crate::updater::blocking(move || import(keys.as_ref(), &path, &names)),
+                    crate::updater::blocking(move || import(keys.as_ref(), &keep, &path, &names)),
                     |result| Message::Vpn(Msg::Imported(Arc::new(result.and_then(|inner| inner)))),
                 )
             }
@@ -622,7 +673,7 @@ impl App {
             .iter()
             .map(|profile| profile.name.clone())
             .collect();
-        self.vpn.profiles = profiles.to_vec();
+        self.vpn.set_profiles(profiles.to_vec());
         self.vpn_page_refresh();
         let gone = orphaned(gone, &self.vpn.profiles);
         (gone.len(), self.vpn_forget_keys(gone))
@@ -637,8 +688,9 @@ impl App {
             return Task::none();
         }
         let keys = self.vpn.keys.clone();
+        let keep = self.vpn.keep.clone();
         Task::perform(
-            crate::updater::blocking(move || forget(keys.as_ref(), &names)),
+            crate::updater::blocking(move || forget(keys.as_ref(), &keep, &names)),
             |result| match result.and_then(|inner| inner) {
                 Ok(()) => Message::Vpn(Msg::Tick),
                 Err(why) => Message::Vpn(Msg::KeysLeft(why)),
@@ -739,11 +791,15 @@ fn orphaned(mut names: Vec<String>, profiles: &[Profile]) -> Vec<String> {
     names
 }
 
-/// Removes the keys of `names` from `keys` (a background thread). Each is tried; the first
-/// error is the outcome.
-fn forget(keys: &dyn KeyStore, names: &[String]) -> Result<(), String> {
+/// Removes the keys of `names` from `keys` (a background thread), unless `keep` holds the name
+/// now. Each is tried; the first error is the outcome.
+fn forget(keys: &dyn KeyStore, keep: &Keep, names: &[String]) -> Result<(), String> {
+    let _turn = keep
+        .turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut outcome = Ok(());
-    for name in names {
+    for name in names.iter().filter(|name| !keep.holds(name)) {
         if let Err(error) = keys.delete(name) {
             log::warn!("the keys of a VPN profile stay in the keyring: {error:?}");
             if outcome.is_ok() {
@@ -758,7 +814,12 @@ fn forget(keys: &dyn KeyStore, names: &[String]) -> Result<(), String> {
 /// background thread). The profile (named after the file) and how many keys were skipped.
 /// `names`: the profiles there are; with no room for one more, the keys are not stored (no
 /// profile could ever remove them again).
-fn import(keys: &dyn KeyStore, path: &Path, names: &[String]) -> Result<(Profile, usize), String> {
+fn import(
+    keys: &dyn KeyStore,
+    keep: &Keep,
+    path: &Path,
+    names: &[String],
+) -> Result<(Profile, usize), String> {
     if !crate::policy::current().vpn.enabled {
         return Err(crate::vpn::allowed::Refusal::Disabled.message().to_owned());
     }
@@ -774,8 +835,14 @@ fn import(keys: &dyn KeyStore, path: &Path, names: &[String]) -> Result<(Profile
         .vpn
         .check(&imported.profile)
         .map_err(|refusal| refusal.message().to_owned())?;
+    let _turn = keep
+        .turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     keys.set(&imported.profile.name, &imported.secrets)
         .map_err(|error| error.message())?;
+    // Kept from removals until the app has stored the profile (`Msg::Imported`).
+    keep.names().importing.push(imported.profile.name.clone());
     Ok((imported.profile, imported.skipped))
 }
 
@@ -823,21 +890,27 @@ mod tests {
         let path = dir.path().join("office.conf");
         std::fs::write(&path, CONF).unwrap();
         let store = crate::vpn::keys::MemoryStore::default();
-        let (profile, skipped) = import(&store, &path, &[]).unwrap();
+        let (profile, skipped) = import(&store, &Keep::default(), &path, &[]).unwrap();
         assert_eq!((profile.name.as_str(), skipped), ("office", 0));
         assert!(store.get("office", 1).unwrap().is_some());
         let written = file::serialize(&[profile]);
         assert!(!written.contains("yAnz5TF"));
-        assert!(import(&store, &dir.path().join("none.conf"), &[]).is_err());
+        assert!(import(&store, &Keep::default(), &dir.path().join("none.conf"), &[]).is_err());
         // Without room for another profile its keys never reach the keyring (nothing could
         // remove them); a profile of the same name is still replaced.
         let full: Vec<String> = (0..file::MAX_PROFILES).map(|n| format!("p{n}")).collect();
         std::fs::write(dir.path().join("lab.conf"), CONF).unwrap();
-        assert!(import(&store, &dir.path().join("lab.conf"), &full).is_err());
+        assert!(import(
+            &store,
+            &Keep::default(),
+            &dir.path().join("lab.conf"),
+            &full
+        )
+        .is_err());
         assert_eq!(store.get("lab", 1), Ok(None));
         let mut with_office = full.clone();
         with_office[0] = "office".to_owned();
-        assert!(import(&store, &path, &with_office).is_ok());
+        assert!(import(&store, &Keep::default(), &path, &with_office).is_ok());
     }
 
     fn named(name: &str) -> Profile {
@@ -882,11 +955,62 @@ mod tests {
         }
         let before = ["office", "lab", "Home"].map(str::to_owned).to_vec();
         let gone = orphaned(before, &[named("office"), named("home")]);
-        forget(&keyring, &gone).unwrap();
+        forget(&keyring, &Keep::default(), &gone).unwrap();
         assert_eq!(keyring.get("lab", 1), Ok(None));
         assert_eq!(keyring.get("Home", 1), Ok(None));
         assert_eq!(keyring.get("office", 1), Ok(Some(secrets.clone())));
         assert_eq!(keyring.get("home", 1), Ok(Some(secrets)));
+    }
+
+    /// Which keys are orphaned is decided when the removal runs: a profile that came back
+    /// meanwhile (a `.conf` import of the same name), or whose keys an import has put into the
+    /// keyring before its profile is stored, keeps them.
+    #[test]
+    fn keys_are_orphaned_when_the_removal_runs_not_when_it_was_planned() {
+        let mut app = quiet_app();
+        let secrets = crate::vpn::Secrets {
+            private_key: [7; 32],
+            preshared: vec![None],
+        };
+        app.vpn.profiles = vec![named("lab"), named("home"), named("old")];
+        for name in ["lab", "home", "old"] {
+            app.vpn.keys.set(name, &secrets).unwrap();
+        }
+        // An import of settings removes all three; the removal is planned, not run yet.
+        let (gone, _task) = app.vpn_take_profiles(&[]);
+        assert_eq!(gone, 3);
+        // Before it runs: "lab" is imported again from its file and stored ...
+        let dir = crate::test_dir::TempDir::new();
+        std::fs::write(dir.path().join("lab.conf"), CONF).unwrap();
+        let imported = import(
+            app.vpn.keys.as_ref(),
+            &app.vpn.keep,
+            &dir.path().join("lab.conf"),
+            &[],
+        );
+        let _ = app.update(Message::Vpn(Msg::Imported(Arc::new(imported))));
+        assert_eq!(app.vpn.profiles, [named_like_conf("lab")]);
+        // ... and "home" is being imported: its keys are in, its profile not yet.
+        std::fs::write(dir.path().join("home.conf"), CONF).unwrap();
+        import(
+            app.vpn.keys.as_ref(),
+            &app.vpn.keep,
+            &dir.path().join("home.conf"),
+            &[],
+        )
+        .unwrap();
+        let names = ["home", "lab", "old"].map(str::to_owned);
+        forget(app.vpn.keys.as_ref(), &app.vpn.keep, &names).unwrap();
+        assert!(app.vpn.keys.get("lab", 1).unwrap().is_some());
+        assert!(app.vpn.keys.get("home", 1).unwrap().is_some());
+        assert_eq!(app.vpn.keys.get("old", 1), Ok(None));
+    }
+
+    /// The profile a `.conf` file with [`CONF`] gives under `name`.
+    fn named_like_conf(name: &str) -> Profile {
+        let mut profile = conf::parse(CONF).unwrap().profile;
+        profile.name = name.to_owned();
+        profile
     }
 
     /// Each name is tried; the first failure is the outcome.
@@ -923,7 +1047,7 @@ mod tests {
         };
         store.set("a", &secrets).unwrap();
         store.set("b", &secrets).unwrap();
-        assert!(forget(&store, &["a".to_owned(), "b".to_owned()]).is_err());
+        assert!(forget(&store, &Keep::default(), &["a".to_owned(), "b".to_owned()]).is_err());
         assert_eq!(store.get("b", 1), Ok(None));
         assert!(store.get("a", 1).unwrap().is_some());
     }
