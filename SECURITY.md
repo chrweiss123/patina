@@ -681,6 +681,110 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   build of Patina without it. It is a guardrail against accidents, plugins
   and remote parties, not a sandbox against the local user.
 
+## Analysis features (2.0)
+
+- **Runbooks.** Runbooks ([docs](docs/runbooks.md)) may come from third
+  parties and are parsed as untrusted input (256 KiB, 200 steps of at most
+  4096 bytes; steps with control or invisible characters or in an unclosed
+  code block are left out, never cut; fuzz target `runbook_parser`). Patina
+  never runs a runbook step on its own: each step needs an explicit
+  confirmation showing the exact command and target pane, then takes the paste
+  path with the broadcast questions and the live host guard. Variable values
+  are cleaned and single-quoted as one shell word, and refused where quoting
+  would not protect them. Evidence log notes record the step as written, never
+  the variable values.
+- **Watch mode.** Watch mode ([docs](docs/watch-mode.md)) sends a command the
+  user entered into that pane's own shell at the chosen interval, only after
+  the user pressed Start, never to other panes and never during a question
+  about the pane. On a live host it starts only after the user confirmed it in
+  the form; a pane that becomes live later stops the watch. Output stays in
+  memory (at most 100 runs / 4 MiB) and is not written to disk.
+- **Log highlighting** (off by default) colours text in the terminal and
+  nothing else. Program output can never trigger an action through it. The
+  clipboard is written only when the user clicks a highlighted text, never
+  through OSC 52, and text with control or hidden characters is never copied.
+  IOC list files are read locally and never written; only regular files are
+  read, with size, entry and line-length limits checked before and while
+  reading (fuzz target `ioc_list`). IOC file paths are machine-specific and
+  are not exported.
+- **Table view.** The table view reads command output that a program printed.
+  Its CSV and JSON readers only run on outputs up to 4 MB, keep at most 10,000
+  rows and 100 columns, and refuse JSON nested deeper than 32 levels before the
+  parser runs (fuzz target `table_parser`). Control and invisible characters
+  are removed from every cell. The data stays in memory while the view is
+  open; nothing is written or sent. CSV copies are not protected against
+  spreadsheet formula injection.
+- **Case files.** Case files (`<recording folder>/cases/*.jsonl`, see
+  [docs](docs/case-file.md)) contain commands and their output as shown on
+  screen and may contain secrets; they are stored unredacted in a folder with
+  mode 0700 as files with mode 0600, opened without following symbolic links.
+  Every entry carries a SHA-256 hash over a length-prefixed canonical form of
+  its values and the previous entry's hash. The chain makes later changes
+  visible (changed, removed, reordered or spliced entries, a cut last line); it
+  does not prevent them, and whole entries cut off at the end or a rewrite
+  with new hashes can only be detected by comparing the entry count and head
+  hash with a copy kept elsewhere. Patina never appends to a case file whose
+  chain does not check. Case files are treated as untrusted input: line
+  length, file size, entry count and every value are bounded and validated
+  before use (fuzz target `case_file`). Redaction applies to exports only; the
+  hashes in an export always refer to the unredacted file.
+
+## Comfort features (2.0)
+
+- **Presentation mode.** Presentation mode
+  ([docs](docs/presentation-mode.md)) reduces accidental disclosure on a
+  shared screen: Patina masks IP addresses, host and user names, tokens,
+  passwords, private keys, e-mail addresses and the user's own patterns in the
+  terminal text, in its own titles, in the table view and in everything copied
+  from the terminal. Detection uses the evidence log's redaction patterns on
+  the linear regex engine with a time limit per line; a line that cannot be
+  searched in time is masked whole (fail closed). The masking is display-only:
+  programs in the panes, the shell, logs, recordings, case files and saved
+  files keep the real data, plugins reading the screen get the real text, and
+  other Patina windows (host picker, host cockpit, broadcast selection,
+  evidence viewer, job overview, watch history, case card) and other
+  applications are not masked. Detection is pattern-based and can miss secrets
+  in unusual shapes. It is no access control. Masked values are never logged.
+- **Workspaces.** Workspaces (`workspaces.toml`, mode 0600) hold only names,
+  host entries and plain-text environment variables, never secrets. Variables
+  are checked like those of profiles and are handed to new local shells
+  without a shell in between. Switching a workspace opens its hosts in the
+  "Open hosts" dialog, and nothing connects before the user presses Open.
+  Exports leave out workspace variables and workspaces that name hosts of lists
+  marked "Only on this device". The file parser is bounded and fuzzed
+  (`workspace_file`).
+- **Job overview.** The job overview shows command texts read from the screen
+  only while it is open, cleaned to one line and cut; they are never logged or
+  saved, and nothing in a row is a link.
+- **Git info and the GitHub plugin.** For local panes Patina reads the Git
+  state of the pane's folder with exactly three read-only commands
+  (`git status --porcelain=v2`, `git log -1`, `git config -z --get-regexp`),
+  started without a shell, with fixed arguments, `--no-optional-locks` /
+  `GIT_OPTIONAL_LOCKS=0` (no index rewrite), `GIT_NO_LAZY_FETCH=1` (no fetch of
+  missing objects in partial clones), `GIT_TERMINAL_PROMPT=0`,
+  `core.fsmonitor=false` and `--no-show-signature`, each with a time limit and
+  an output cap, on a background thread. It never fetches, pulls, pushes or
+  writes, never looks at panes of hosts, tmux panes or panes with ssh in the
+  foreground, skips folders the user cannot read and relies on Git's
+  `safe.directory` for repositories of other users. Like every Git prompt,
+  `git status` may run a clean filter configured in the repository's own
+  `.git/config`. Plugins only get the branch and the remote's host and path
+  (never credentials from the URL) with the right `pane.git`, which is off at
+  install and logged at every hand-over. The official GitHub plugin contacts
+  only `api.github.com` (an approved server, off until the user approves it),
+  sends it the repository path and branch, and uses a token only from the
+  system keyring that Patina adds to its requests; the plugin never sees the
+  token, and it is never logged.
+- **Host cockpit.** The reachability check opens a TCP connection to the ssh
+  port of a host only when the user asks for it (or, with `hosts.auto_check`,
+  off by default, to the first 20 hosts shown), sends nothing and closes it at
+  once. Hosts behind ProxyJump/ProxyCommand and Teleport hosts are not checked
+  directly. Address and port are resolved with `ssh -G` (no connection, no
+  shell; it evaluates the user's ssh configuration including `Match exec`, as
+  ssh does). `~/.ssh/config` is never written; tags are stored in
+  `host-tags.txt` (0600) beside the config file. Connect uses the host
+  picker's validated argument vector, never a shell.
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.

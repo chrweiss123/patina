@@ -23,6 +23,7 @@ for writing plugins.
 - [Session](session.md)
 - [Persistent sessions](persistent-sessions.md): shells that keep running when Patina closes
 - [Mouse](mouse.md): selection, panes, tabs, links
+- [Presentation mode](presentation-mode.md): mask addresses, names and secrets while sharing the screen
 
 ## SSH and hosts
 
@@ -32,6 +33,7 @@ for writing plugins.
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
+- [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
 
 ## Broadcast
 
@@ -43,6 +45,7 @@ for writing plugins.
 - [Git info](git-info.md): branch, changes and last commit of a local pane's folder (read only)
 - [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
+- [Job overview](job-overview.md): the long commands of all panes and windows
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)

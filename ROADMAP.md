@@ -37,13 +37,13 @@ AI assistant
 - Optional data classification levels and guard rails; visible "AI mode" indicator per pane
 
 Comfort and organisation
-- Workspaces
-- Presentation mode (configurable masking)
-- Job overview
-- Git info for local folders, GitHub via plugin
+- [x] Workspaces
+- [x] Presentation mode (configurable masking)
+- [x] Job overview
+- [x] Git info for local folders, GitHub via plugin
 - File browser (local and SFTP)
 - Team library via Git
-- Host cockpit
+- [x] Host cockpit
 
 ## Not planned for now
 
