@@ -25,11 +25,11 @@ Networking and SSH
 - Serial console, Mosh, Telnet
 
 Analysis
-- Runbooks with executable steps
-- Watch mode with change highlighting
-- Log highlighting (IPs, hashes, IOC lists)
-- JSON and CSV output as tables
-- Case file / incident mode with tamper-evident timeline
+- [x] Runbooks with executable steps
+- [x] Watch mode with change highlighting
+- [x] Log highlighting (IPs, hashes, IOC lists)
+- [x] JSON and CSV output as tables
+- [x] Case file / incident mode with tamper-evident timeline
 
 AI assistant
 - Local, self-hosted and cloud providers, selectable models

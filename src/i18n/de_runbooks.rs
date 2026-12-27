@@ -92,7 +92,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "A line with a variable does not close its quotes; such a step cannot take values.",
         "Eine Zeile mit einer Variablen schließt ihre Anführungszeichen nicht; ein solcher Schritt kann keine Werte aufnehmen.",
     ),
-    ("The command is too long.", "Der Befehl ist zu lang."),
     (
         "1 code block is not closed and was left out.",
         "1 Codeblock ist nicht geschlossen und wurde ausgelassen.",

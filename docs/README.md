@@ -51,6 +51,14 @@ for writing plugins.
 - [Evidence log](evidence-log.md): commands and output with UTC times, search, export with redaction
 - [Bookmarks and the scrollback](recording.md#bookmarks-and-the-scrollback) (and what became of "Record output")
 
+## Analysis
+
+- [Runbooks](runbooks.md): Markdown steps in a sidebar, each run only after a confirmation
+- [Watch mode](watch-mode.md): run a command again and see what changed
+- [Log highlighting](log-highlighting.md): IP addresses, hashes, URLs and your own IOC lists
+- [Table view](table-view.md): CSV and JSON output as a table
+- [Case files](case-file.md): a timeline with a hash chain for an incident
+
 ## Look and feel
 
 - [Colour schemes](colour-schemes.md), your own schemes, transparency

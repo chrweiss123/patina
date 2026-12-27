@@ -8,6 +8,25 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [Unreleased]
+
+### Added
+
+- Runbooks: Markdown files in `~/.config/patina/runbooks/` shown step by step in a new sidebar (**Ctrl+Shift+Alt+R** or the command palette); each code block is a step that runs only after a confirmation, into the focused or a chosen pane, through the broadcast and the live host guard. Variables (`{{name}}`) are asked for and quoted for the shell like rule placeholders; each executed step is noted in the pane's evidence log. See `docs/runbooks.md`.
+- Watch mode: run a command again every 1–3600 seconds in its own pane and see what changed since the run before (changed characters and new lines highlighted), with a history of the last 100 runs, a bar with Stop in the pane, and an optional stop when a run fails. Palette and context menu: "Watch command…" / "Stop watch". Needs the shell integration (command marks). See `docs/watch-mode.md`.
+- Log highlighting: IP addresses (v4/v6), hashes (MD5/SHA-1/SHA-256), URLs, timestamps and error words are coloured in the terminal; entries of your own IOC lists (`terminal.ioc_files`, `.txt` or `.csv`) stand out bold and underlined on red. A click on a coloured text copies it. Off by default; switch it on in Settings → Terminal or per profile (`log_highlight`). See `docs/log-highlighting.md`.
+- Table view: "Open as table" in the block menu and the palette shows a command's CSV, TSV, JSON array, JSON lines or other JSON (as a tree) output in a dialog, with a filter, sorting by column (numbers by value) and copying the shown rows as CSV or Markdown. See `docs/table-view.md`.
+- Case files (incident mode): create a case with ID and title and add panes, command blocks (block menu "Add to case"), notes and bookmarks to a timeline in UTC; **Ctrl+Shift+Alt+C** or the palette opens the card. Entries are kept append-only in a SHA-256 hash chain; "Check case file" reports the first changed, missing or reordered entry. Export as Markdown or JSON with the chain, redacted like the evidence log. See `docs/case-file.md`.
+- Keyboard shortcuts: **Ctrl+Shift+Alt+R** (`toggle_runbooks`) and **Ctrl+Shift+Alt+C** (`open_case`) are the defaults of the new actions. A configuration that gives them to another action keeps them. GNOME keeps Ctrl+Shift+Alt+R for its screen recording; there the palette entry remains.
+
+### Security
+
+- Runbook files are treated as untrusted: size, step count and step length are bounded, steps with control or invisible characters or unclosed code blocks are left out (never cut), and a step never runs without a confirmation that shows the exact command. Fuzz target `runbook_parser`.
+- Watch mode never starts by itself and never sends to other panes; on a live host the first run needs an explicit confirmation, and a watch stops before its next run if its pane turns live without one.
+- Log highlighting only colours text: nothing reaches the program, the clipboard is written only on your click (never OSC 52, no text with control or hidden characters), and IOC files are only read (regular files, at most 16 × 4 MiB and 100,000 entries). Fuzz target `ioc_list`.
+- The table view's readers are bounded (4 MB, 10,000 rows, 100 columns, JSON nested at most 32 levels, checked before parsing), drop control and invisible characters from every cell and are fuzzed (`table_parser`).
+- Case files are written into a private folder (0700) as private files (0600) without following links, are only ever appended to after the whole chain was checked, and are parsed with bounded sizes (line, file, entry count, value lengths); fuzz target `case_file`.
+
 ## [2.0.0-alpha.1] - 2026-12-27
 
 ### Highlights
