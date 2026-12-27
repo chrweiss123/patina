@@ -42,3 +42,9 @@ pub const MAX_STATE: usize = 8 << 10;
 pub const MAX_CHANNEL_DATA: usize = 16 << 10;
 /// A channel takes one value in this many seconds.
 pub const PUBLISH_SECONDS: u64 = 10;
+
+/// The largest file a plugin may save or open through Patina's dialog, in bytes (API 3; the
+/// answer and request limits above apply on top).
+pub const MAX_FILE: usize = 64 << 20;
+/// What the `file` call gets back (`state` of a file request), in bytes (API 3).
+pub const MAX_FILE_STATE: usize = 64 << 10;

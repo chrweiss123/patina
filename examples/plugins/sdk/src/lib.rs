@@ -37,9 +37,11 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+mod file;
 mod hidden;
 pub mod limits;
 mod rules;
+pub use file::{decode_base64, encode_base64, FileRequest, FileResult, OpenFile, SaveFile};
 use hidden::hidden;
 pub use limits::*;
 pub use rules::RuleSuggestion;
@@ -97,6 +99,9 @@ pub struct Request {
     /// switched Patina's Git info off.
     #[serde(default)]
     pub git: Option<PaneGit>,
+    /// The outcome of a save or open dialog, in a `file` call (API 3): see [`Call::File`].
+    #[serde(default)]
+    pub file: Option<FileResult>,
 }
 
 /// The Git repository of the focused pane (right `pane.git`), as Patina read it with read-only
@@ -242,6 +247,10 @@ pub enum Call<'a> {
     /// Rules to suggest, asked for once after loading (API 2, right `rule.suggest`): answer
     /// with [`Response::rules`].
     Rules,
+    /// The user saved or opened the file an answer asked for, or cancelled (API 3): see
+    /// [`Response::save_text`] and [`Response::open_file`]. The answer may do what a command's
+    /// may.
+    File(&'a FileResult),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -260,6 +269,10 @@ impl Request {
                 None => Call::Other,
             },
             "rules" => Call::Rules,
+            "file" => match &self.file {
+                Some(file) => Call::File(file),
+                None => Call::Other,
+            },
             _ => Call::Other,
         }
     }
@@ -502,6 +515,9 @@ pub struct Response {
     /// What the `fetched` call gets back (at most [`MAX_STATE`] bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// A file to save or to open through Patina's dialog (API 3; see [`Response::save_text`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileRequest>,
 }
 
 impl Response {
@@ -692,7 +708,7 @@ mod tests {
                 "failed", "Failed", "!=0",
             )
             .mark("block")]),
-            Call::Status | Call::Other => Response::empty(),
+            Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
     }
 

@@ -407,9 +407,21 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The SDK's copy of the limits (examples/plugins/sdk), checked below.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../examples/plugins/sdk/src/limits.rs"]
+mod sdk_limits;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sdk_knows_the_file_limits() {
+        assert_eq!(sdk_limits::MAX_FILE, MAX_FILE);
+        assert_eq!(sdk_limits::MAX_FILE_STATE, MAX_STATE);
+    }
     use crate::test_dir::TempDir;
     use std::os::unix::fs::PermissionsExt;
 
