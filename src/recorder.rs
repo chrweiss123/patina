@@ -805,21 +805,23 @@ pub fn is_recording_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
-/// When old recordings are cleaned up (`recording.keep_days`): when Patina starts, then at most
-/// once a day. A changed number of days counts only once it has stayed the same for
-/// [`SweepPlan::SETTLE`] while the settings are closed: the stepper in the settings walks
-/// through every value on the way (Off → 1 → 2 → … → 30), and a sweep at "1 day" would delete
-/// what the user wanted to keep for 30.
+/// When old recordings are cleaned up (`recording.keep_days`): when Patina starts, then once a
+/// day (by the wall clock too, see `clock::period_passed`: a laptop that sleeps at night cleans
+/// up once a calendar day, not once per day awake). A changed number of days counts only once
+/// it has stayed the same for [`SweepPlan::SETTLE`] while the settings are closed: the stepper
+/// in the settings walks through every value on the way (Off → 1 → 2 → … → 30), and a sweep at
+/// "1 day" would delete what the user wanted to keep for 30.
 #[derive(Debug, Default)]
 pub struct SweepPlan {
-    /// The last sweep: when, and with which number of days.
-    last: Option<(Instant, u32)>,
+    /// The last sweep: when (by the monotonic clock and by the wall clock, Unix seconds), and
+    /// with which number of days.
+    last: Option<(Instant, u64, u32)>,
     /// A number of days other than the last sweep's, and since when it holds.
     changed: Option<(Instant, u32)>,
 }
 
 impl SweepPlan {
-    /// How often old recordings are cleaned up at most.
+    /// How often old recordings are cleaned up.
     pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
     /// How long a changed number of days must hold before it is used.
     pub const SETTLE: Duration = Duration::from_secs(30);
@@ -827,13 +829,19 @@ impl SweepPlan {
     /// Whether to clean up now with `days` (and then notes the sweep). `editing`: the settings
     /// are open, so a changed value may still be on its way somewhere else.
     pub fn due(&mut self, days: u32, now: Instant, editing: bool) -> bool {
-        let Some((at, swept)) = self.last else {
-            self.last = Some((now, days));
+        self.due_at(days, now, crate::clock::now_secs(), editing)
+    }
+
+    /// [`SweepPlan::due`] with `now_secs` the wall-clock time now.
+    fn due_at(&mut self, days: u32, now: Instant, now_secs: u64, editing: bool) -> bool {
+        let Some((at, at_secs, swept)) = self.last else {
+            self.last = Some((now, now_secs, days));
             return true;
         };
         if days == swept {
             self.changed = None;
-            if now.saturating_duration_since(at) < Self::EVERY {
+            let awake = now.saturating_duration_since(at);
+            if !crate::clock::period_passed(Self::EVERY, awake, at_secs, now_secs) {
                 return false;
             }
         } else {
@@ -849,7 +857,7 @@ impl SweepPlan {
             }
             self.changed = None;
         }
-        self.last = Some((now, days));
+        self.last = Some((now, now_secs, days));
         true
     }
 
@@ -861,7 +869,7 @@ impl SweepPlan {
     /// When the last sweep was.
     #[cfg(test)]
     pub fn last_at(&self) -> Option<Instant> {
-        self.last.map(|(at, _)| at)
+        self.last.map(|(at, _, _)| at)
     }
 }
 
@@ -1397,6 +1405,28 @@ mod tests {
         assert!(!plan.due(1, at + SweepPlan::SETTLE, false));
         assert!(!plan.waiting());
         assert!(plan.due(1, later + Duration::from_secs(32) + SweepPlan::EVERY, false));
+    }
+
+    #[test]
+    fn old_recordings_are_cleaned_up_once_a_calendar_day_also_when_the_computer_slept() {
+        let start = Instant::now();
+        let secs = 1_800_000_000;
+        let day = SweepPlan::EVERY.as_secs();
+        let mut plan = SweepPlan::default();
+        assert!(plan.due_at(7, start, secs, false));
+        // An hour awake, the rest of the day asleep (the monotonic clock stopped): due.
+        let hour = start + Duration::from_secs(3600);
+        assert!(!plan.due_at(7, hour, secs + day - 1, false));
+        assert!(plan.due_at(7, hour, secs + day, false));
+        assert!(!plan.due_at(7, hour, secs + day + 60, false), "once");
+        // The clock set back: a day awake still counts.
+        let awake_day = hour + SweepPlan::EVERY;
+        assert!(!plan.due_at(7, awake_day - Duration::from_secs(1), secs, false));
+        assert!(plan.due_at(7, awake_day, secs, false));
+        // A changed number of days still waits until it has settled, whatever the wall clock.
+        let later = awake_day + Duration::from_secs(1);
+        assert!(!plan.due_at(1, later, secs + 10 * day, false));
+        assert!(plan.due_at(1, later + SweepPlan::SETTLE, secs + 10 * day, false));
     }
 
     fn strip(bytes: &[u8]) -> String {
