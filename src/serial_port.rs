@@ -634,7 +634,22 @@ pub(crate) mod tests {
             let (mut master, path) = pty_pair();
             let device = open(&path, &profile()).unwrap();
             master.write_all(&[0x13]).unwrap();
-            std::thread::sleep(Duration::from_millis(100));
+            // The XOFF takes effect a moment later: until then the device has room for output.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let mut fds = [libc::pollfd {
+                    fd: device.file().as_raw_fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                }];
+                // SAFETY: a valid array of one pollfd for the call.
+                unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) };
+                if fds[0].revents & libc::POLLOUT == 0 {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "output not stopped");
+                std::thread::sleep(Duration::from_millis(10));
+            }
             let (ours, peer) = UnixStream::pair().unwrap();
             let (end_ours, end) = UnixStream::pair().unwrap();
             std::thread::spawn(move || {
