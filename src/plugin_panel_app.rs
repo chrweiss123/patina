@@ -83,6 +83,10 @@ pub struct Open {
     pub calling: Option<u64>,
     /// The event of that call was started by the user (`Event::user_started`).
     pub calling_user: bool,
+    /// The waiting `open` comes from an `open_panel` in an answer.
+    redirected: bool,
+    /// The call that runs is that `open`: its answer may not send the user on again.
+    calling_redirect: bool,
     pub queue: VecDeque<Event>,
     pub tables: HashMap<String, TableState>,
     pub forms: HashMap<String, FormState>,
@@ -102,6 +106,8 @@ impl Open {
             error: None,
             calling: None,
             calling_user: false,
+            redirected: false,
+            calling_redirect: false,
             queue: VecDeque::new(),
             tables: HashMap::new(),
             forms: HashMap::new(),
@@ -313,6 +319,12 @@ impl App {
     /// plugin what it holds; one already shown is read again. For the palette, the shortcut,
     /// the notices and the header element of plugins.
     pub(crate) fn open_plugin_panel(&mut self, plugin: &str, panel: &str) -> Task<Message> {
+        self.show_plugin_panel(plugin, panel, false)
+    }
+
+    /// [`App::open_plugin_panel`]; `redirect`: an `open_panel` in an answer asks for it (the
+    /// answer to its `open` may not send the user on once more).
+    fn show_plugin_panel(&mut self, plugin: &str, panel: &str, redirect: bool) -> Task<Message> {
         if self.plugins.find(plugin).is_none() {
             self.show_toast(tr("This plugin is not installed.").to_owned());
             return Task::none();
@@ -333,6 +345,9 @@ impl App {
             .is_some_and(|open| open.is(plugin, panel))
         {
             state.open = Some(Open::new(plugin, panel));
+        }
+        if let Some(open) = state.open.as_mut() {
+            open.redirected = redirect;
         }
         state.last = Some((plugin.to_owned(), panel.to_owned()));
         let call = self.plugin_panel_event(Event::Open);
@@ -430,6 +445,8 @@ impl App {
         open.sent.push(event.clone());
         open.calling = Some(number);
         open.calling_user = event.user_started();
+        open.calling_redirect =
+            matches!(event, Event::Open) && std::mem::take(&mut open.redirected);
         let call = Call::Panel {
             panel: panel.clone(),
             event,
@@ -471,6 +488,7 @@ impl App {
         }
         open.calling = None;
         let user = open.calling_user;
+        let redirect = open.calling_redirect;
         let running = self
             .plugins
             .find(plugin)
@@ -531,7 +549,7 @@ impl App {
                 None => open.error = None,
             }
         }
-        let actions = self.plugin_panel_actions(plugin, answer.actions, user);
+        let actions = self.plugin_panel_actions(plugin, answer.actions, user, redirect);
         let ask = match ask {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
             None => Task::none(),
@@ -540,12 +558,15 @@ impl App {
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
-    /// started (only then may it run a command or put a line into the input editor).
+    /// started (only then may it run a command or put a line into the input editor);
+    /// `redirect`: the answer is to an `open` that an `open_panel` asked for (it may not send the
+    /// user on again, so two sidebars never open each other without end).
     fn plugin_panel_actions(
         &mut self,
         plugin: &str,
         actions: Vec<PanelAction>,
         user: bool,
+        redirect: bool,
     ) -> Task<Message> {
         let mut tasks = Vec::new();
         for action in actions {
@@ -571,7 +592,13 @@ impl App {
                 }
                 // The sidebar shown already: reading it again could ask without end.
                 PanelAction::OpenPanel(id) if self.plugin_panel_shown(plugin, &id) => Task::none(),
-                PanelAction::OpenPanel(id) => self.open_plugin_panel(plugin, &id),
+                PanelAction::OpenPanel(id) if redirect => {
+                    log::info!("plugins: {plugin} sent the user on from a sidebar it was sent to ({id}); not followed");
+                    self.plugins
+                        .record(plugin, Right::Panel, None, Outcome::Refused);
+                    Task::none()
+                }
+                PanelAction::OpenPanel(id) => self.show_plugin_panel(plugin, &id, true),
                 // The ways of every other API 3 answer, with their rights and rate limits.
                 PanelAction::Notice(notice) => {
                     self.plugin_notice(plugin, notice);

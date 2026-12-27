@@ -453,6 +453,35 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
 }
 
 #[test]
+fn sidebars_that_open_each_other_never_loop() {
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Panel && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    // A sends the user on to B: that works.
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
+    );
+    assert_eq!(open(&app).panel, "filters");
+    // B, opened that way, sends on to A: not followed (logged), no loop.
+    let before = refused(&app);
+    let back = json!({"panel": [{"type": "button", "id": "b", "label": "Back"}], "actions": [{"open_panel": {"id": "list"}}]});
+    answer(&mut app, &back);
+    assert_eq!(open(&app).panel, "filters");
+    assert_eq!(open(&app).calling, None);
+    assert_eq!(refused(&app), before + 1);
+    // A click of the user in B may open A again.
+    let _ = app.update(panel_message(Msg::Click("b".into())));
+    answer(&mut app, &back);
+    assert_eq!(open(&app).panel, "list");
+}
+
+#[test]
 fn only_answers_to_what_the_user_did_run_commands() {
     let refused = |app: &App| {
         app.plugin_log()
