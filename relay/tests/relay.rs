@@ -334,6 +334,10 @@ fn frames_are_forwarded_between_addresses_only() {
     assert!(
         matches!(a.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"answer")
     );
+    // A link frame of the largest size passes (handshake messages are about 107 KB).
+    let big = vec![0xa5; MAX_FRAME_LEN];
+    b.send(&addr_b, &addr_a, &big).unwrap();
+    assert!(matches!(a.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == big));
 
     // Nobody online at an address: the sender learns it.
     let nobody = RelayAddress::random().unwrap();
@@ -467,6 +471,10 @@ fn websocket_modes_carry_the_same_protocol() {
         assert!(
             matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"over websocket")
         );
+        // A link frame of the largest size passes (handshake messages are about 107 KB).
+        let big = vec![0x5a; MAX_FRAME_LEN];
+        a.send(&addr_a, &addr_b, &big).unwrap();
+        assert!(matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == big));
     }
 }
 

@@ -17,7 +17,7 @@ sizes and timing.
 |---|---|---|
 | **Relay operator** (or someone who took over a relay) | read, drop, delay, reorder, replay and inject every byte it forwards; log addresses, sizes, times | Everything between devices is end-to-end encrypted and authenticated; the relay sees only random per-relay addresses and random session indexes, never an identity, a key or a plaintext. It cannot connect devices it does not hold keys for. It can deny service (then the device fails over to another relay). |
 | **Network attacker** (between device and relay, or on the direct path) | the same as the relay operator, plus everything on the outer link | Outer TLS 1.3 with a hybrid post-quantum group; the end-to-end layer does not rely on it. |
-| **Quantum attacker, "harvest now, decrypt later"** | records traffic today, breaks X25519, Ed25519 and ristretto255 later | Key exchange is X25519 + ML-KEM-1024; device keys are Ed25519 + ML-DSA-87; root keys SLH-DSA (hash-based only); symmetric keys are 256-bit; the pair secret from pairing is mixed into every handshake. Recorded sessions stay confidential as long as ML-KEM-1024 *or* (before the quantum computer) X25519 holds. |
+| **Quantum attacker, "harvest now, decrypt later"** | records traffic today, breaks X25519, Ed25519 and ristretto255 later | Key exchange is ML-KEM-1024 + FrodoKEM-1344 + X25519; device keys are Ed25519 + ML-DSA-87; root keys SLH-DSA (hash-based only); symmetric keys are 256-bit; the pair secret from pairing is mixed into every handshake. Recorded sessions stay confidential as long as ML-KEM-1024 *or* FrodoKEM-1344 *or* (before the quantum computer) X25519 holds. |
 | **Malicious peer** (a paired device that turns hostile, or a guest) | send any message it can produce with valid keys | The target alone decides what a peer may do (rights per device, clamped to its trust level); every message is parsed with limits and never trusted for more than its grant; revocation takes effect immediately. |
 | **Stolen device** | holds the device's keys | Secrets live in the system keyring (Secret Service), never in files; the owner blocks the device on all others (its fingerprint stops being accepted at once, running sessions end). Forward secrecy keeps sessions recorded before the theft closed. |
 | **Unpaired device / scanner** | send handshakes and pairing attempts | Gets no answer at all (no error, no timing difference on purpose beyond decryption), never causes a dialog; repeated attempts are slowed down. |
@@ -33,7 +33,8 @@ Each device has three keys, in a chain:
 ```text
 root key            SLH-DSA-SHA2-256s (FIPS 205)        long-lived, its hash is the fingerprint
   └─ device key     Ed25519 (RFC 8032) + ML-DSA-87      signed by the root key (DeviceCertificate)
-       └─ KEM key   X25519 + ML-KEM-1024 (hybrid KEM)   signed by the device key (KemCertificate)
+       └─ KEM key   ML-KEM-1024 + FrodoKEM-1344 + X25519 (hybrid KEM)
+                                                        signed by the device key (KemCertificate)
 ```
 
 - **Fingerprint** = SHA3-256(`"patina-link fingerprint v1"` ‖ root public key), shown as 16
@@ -52,32 +53,104 @@ root key            SLH-DSA-SHA2-256s (FIPS 205)        long-lived, its hash is 
   only with Ed448/P-384/P-521; Ed25519 keeps the classical half on formally verified code.
   ML-DSA signs hedged (FIPS 204, section 3.4).
 - **Secrets** are stored as seeds (root 96 bytes, device key 64, KEM key 32) in the keyring;
-  expanded keys exist only during an operation and are wiped (`zeroize`).
+  expanded signing keys exist only during an operation and are wiped (`zeroize`). The three
+  component keys of a KEM key are expanded once when the key is loaded (a FrodoKEM key
+  generation costs as much as a decapsulation) and wiped when it is dropped.
 
-## Algorithms (suite `HybridPq1`, id 0x0001)
+## Algorithms (suite `MlKem1024FrodoKem1344X25519`, id 0x0001)
 
 | Purpose | Algorithm | Implementation |
 |---|---|---|
-| Key exchange | X25519 + ML-KEM-1024, combined with the **UG framework** of draft-irtf-cfrg-hybrid-kems-12 (section 5.3) | libcrux-ml-kem, libcrux-curve25519 (formally verified, HACL*/hax) |
+| Key exchange | ML-KEM-1024 + FrodoKEM-1344-SHAKE + X25519, all three in every exchange, combined with the n-component KEM combiner of Giacon–Heuer–Poettering (below) | libcrux-ml-kem, libcrux-curve25519 (formally verified, HACL*/hax); RustCrypto `frodo-kem` (no verified implementation exists; checked against all official KATs) |
 | Device signatures | Ed25519 + ML-DSA-87 (composite, both must verify) | libcrux-ed25519, libcrux-ml-dsa (verified) |
 | Root signatures | SLH-DSA-SHA2-256s | RustCrypto `slh-dsa` (no verified implementation exists yet) |
 | AEAD | ChaCha20-Poly1305 (RFC 8439), 256-bit keys | libcrux-chacha20poly1305 (verified) |
 | Hash / KDF | SHA-512, HKDF-SHA-512 (RFC 5869), SHA3-256, SHAKE256 | libcrux-sha2, libcrux-hkdf, libcrux-sha3 (verified) |
 | Pairing PAKE | CPace, suite CPACE-RISTR255-SHA512 (draft-irtf-cfrg-cpace-21) | own implementation of the draft over curve25519-dalek's ristretto255, checked against the draft's test vectors |
 
-**Hybrid KEM instance** (the draft leaves these to the instance): `Nseed` = 32, the
-decapsulation key is the seed; `PRG` = SHAKE256 with 96 bytes of output split into the ML-KEM
-seed (64) and the X25519 scalar (32); `KDF` = SHA3-256; `Label` =
-`"PatinaLink-MLKEM1024-X25519-UG"`;
-`ss = SHA3-256(ss_PQ ‖ ss_T ‖ ct_PQ ‖ ct_T ‖ ek_PQ ‖ ek_T ‖ Label)`. Both shared secrets, both
-ciphertexts and both public keys go into the KDF, so the result is IND-CCA secure if either
-component is, without assuming ML-KEM's C2PRI property. ML-KEM keys get the FIPS 203 input
-check; an all-zero X25519 result is refused.
+### Hybrid KEM
+
+Three KEMs, all of them in every key exchange (handshake, key update, pairing):
+
+| Component | Standard | Assumption | Public key | Ciphertext | Shared secret |
+|---|---|---|---|---|---|
+| ML-KEM-1024 | FIPS 203 | Module-LWE (structured lattices) | 1568 | 1568 | 32 |
+| FrodoKEM-1344-SHAKE | ISO/IEC 18033-2:2006/Amd 2:2026, the salted variant (not eFrodoKEM) | plain LWE (unstructured lattices) | 21 520 | 21 696 (with the 64-byte salt) | 32 |
+| X25519 | RFC 7748, used as a Diffie–Hellman KEM (ciphertext = ephemeral share) | elliptic-curve Diffie–Hellman (classical only) | 32 | 32 | 32 |
+| **Hybrid** | | **any one of the three** | **23 120** | **23 296** | 32 |
+
+**Combiner**: the KEM combiner of Giacon, Heuer and Poettering ("KEM Combiners", PKC 2018) for
+*n* components, instantiated with a hash function, in the shape of the `UniversalCombiner` of
+draft-irtf-cfrg-hybrid-kems-12 (section 5.3, the UG framework), which is the same construction
+for two components:
+
+```text
+ss = SHA3-256( ss_M ‖ ss_F ‖ ss_X ‖ ct_M ‖ ct_F ‖ ct_X ‖ ek_M ‖ ek_F ‖ ek_X ‖ "PatinaLink-MLKEM1024-FrodoKEM1344-X25519" )
+     M = ML-KEM-1024, F = FrodoKEM-1344-SHAKE, X = X25519
+```
+
+Encodings: public key `ek_M ‖ ek_F ‖ ek_X`, ciphertext `ct_M ‖ ct_F ‖ ct_X`, in this order
+everywhere. All parts have fixed lengths, so the concatenation is unambiguous; the label
+separates this hash from every other use of SHA3-256 in the protocol. Decapsulation key: a
+32-byte seed (the draft's shared-seed format, which gives its MAL-BIND binding properties),
+expanded with `SHAKE256(seed, 208)` into the ML-KEM seed `(d, z)` (64 bytes), the FrodoKEM key
+generation randomness `(s, seedSE, z)` (112) and the X25519 scalar (32). Encapsulation uses 160
+fresh random bytes: ML-KEM `m` (32), FrodoKEM `μ` (32) and `salt` (64), the X25519 ephemeral
+scalar (32).
+
+**Why the connection stays secure if any one component holds**: Giacon, Heuer and Poettering
+prove that `K = W(k_1, …, k_n, c_1 ‖ … ‖ c_n)` is IND-CCA secure as soon as *one* component KEM
+is IND-CCA secure, when `W` is a split-key pseudorandom function; a hash function modelled as a
+random oracle is one. Hashing the ciphertexts is what makes the proof work for chosen-ciphertext
+attacks (the plain XOR of the secrets is not CCA secure): an attacker who changes any component
+ciphertext gets an unrelated key, even if it fully controls the other components; and since
+every ciphertext is hashed, no assumption about a component's ciphertexts (such as ML-KEM's
+C2PRI property, on which X-Wing relies) is needed. X25519 used as a KEM, with its share and
+public key in the hash, is IND-CCA in the random-oracle model under the strong Diffie–Hellman
+assumption, as in the draft's UG framework. The public keys in the hash bind the secret to the
+recipient's key (X-BIND-K-PK in the sense of Cremers, Dax and Medinger, "Keeping Up with the
+KEMs", ACM CCS 2024). So the key exchange is IND-CCA
+secure if ML-KEM-1024 is IND-CCA (Module-LWE), **or** FrodoKEM-1344 is IND-CCA (LWE), **or**
+the strong Diffie–Hellman assumption holds on Curve25519 (classical attackers only), with
+SHA3-256 modelled as a random oracle and SHAKE256 as a pseudorandom generator for the key
+seeds. On top, every handshake mixes in the 256-bit pair secret from pairing.
+
+**No downgrade**: a key or ciphertext must be exactly the three components; anything shorter,
+longer, or without one of them (a two-component encoding included) is refused, and there is no
+suite without FrodoKEM. ML-KEM keys get the FIPS 203 input check; a FrodoKEM key has no invalid
+encodings besides its length (entries are taken modulo 2¹⁶, the seed is arbitrary); an all-zero
+X25519 result (a low-order point) is refused. ML-KEM and FrodoKEM reject implicitly.
+
+**Why FrodoKEM**: ML-KEM's security rests on lattices with module structure. FrodoKEM rests on
+the plain learning-with-errors problem, without ring or module structure: the most conservative
+lattice assumption, studied since 2005, which an attack on the algebraic structure of ML-KEM's
+lattices would not reach. A second post-quantum assumption therefore protects recorded sessions
+even if ML-KEM were broken. The BSI (TR-02102-1) recommends FrodoKEM-976/-1344 for
+confidentiality against quantum attackers, and European guidance on the transition to
+post-quantum cryptography names it as a conservative choice; ISO/IEC 18033-2 standardises it.
+The price is size (about 21 KiB per key and ciphertext, so handshake messages grow to about
+107 KB) and about 5 ms per FrodoKEM operation on a current x86-64 CPU (optimised build), which a
+handshake pays a few times.
+
+- **SHAKE rather than AES** for the matrix `A`: both variants are standardised side by side (ISO
+  and the BSI list both). The SHAKE variant rests on Keccak alone, which FrodoKEM uses for
+  everything else anyway, instead of adding AES-128 as a further assumption; it is fast and
+  constant-time on every CPU, while the AES variant is faster only with AES hardware and slow in
+  constant-time software AES elsewhere (older or small ARM devices); and it needs no AES
+  implementation in the product. `A` is generated from a public seed, so neither variant leaks
+  secrets through its timing.
+- **Classic McEliece** (code-based, the other conservative candidate) is deliberately not used:
+  its public keys of up to 1.3 MB do not fit an interactive handshake, and the BSI advises
+  against it for new developments since October 2026.
+- **HQC** (code-based, selected by NIST for standardisation) is a candidate for a further
+  component, or to replace FrodoKEM, once its standard is final.
 
 Every algorithm is tested with official known-answer tests: NIST ACVP vectors for ML-KEM-1024,
-ML-DSA-87 and SLH-DSA-SHA2-256s; RFC 7748 (X25519), RFC 8032 (Ed25519), RFC 8439
+ML-DSA-87 and SLH-DSA-SHA2-256s; the FrodoKEM team's KAT file for FrodoKEM-1344-SHAKE (also
+through the hybrid key parser and encapsulation); RFC 7748 (X25519), RFC 8032 (Ed25519), RFC 8439
 (ChaCha20-Poly1305), RFC 5869 / Wycheproof (HKDF-SHA-512), NIST/FIPS examples for SHA-512,
-SHA3-256 and SHAKE256, and the CPace draft's vectors (`link/tests/kat/`).
+SHA3-256 and SHAKE256, and the CPace draft's vectors (`link/tests/kat/`). The three-component
+combiner is recomputed from its components in the same tests.
 
 ## Versions and downgrade
 
@@ -86,7 +159,8 @@ the initiator offers; the responder picks the first offered suite it accepts and
 message 2. Version and the whole offer go into the transcript hash (the prologue), the choice
 right after; every encryption of the handshake uses the transcript hash as associated data, so
 a change by anybody in between breaks the next decryption. A suite below the required level is
-never accepted even if both sides offered it – today the only accepted suite is `HybridPq1`.
+never accepted even if both sides offered it – today the only accepted suite is
+`MlKem1024FrodoKem1344X25519`.
 An offer without an acceptable suite is refused, never answered with a weaker one.
 
 ## Addressing and the relay
@@ -169,7 +243,7 @@ The symmetric state is Noise's (`ck`, `h`, `k`, revision 34, section 5.2) with S
 HKDF-SHA-512.
 
 ```text
-protocol name  "PatinaLink1_pqIKpsk2confirm_X25519MLKEM1024UG_ChaChaPoly_SHA512"
+protocol name  "PatinaLink1_pqIKpsk2confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512"
 pre-message    <- s                          (I knows R's KEM key from pairing / last handshake)
 message 1      -> e, skem, s, payload        (payload: timestamp)
 message 2      <- ekem, skem, psk, payload   (payload: R's identity)
@@ -180,7 +254,7 @@ Initialisation: `h = SHA-512(protocol name)`, `ck = h`; MixHash(version ‖ offe
 MixHash(R's static KEM public key).
 
 **Message 1** (I → R), body:
-`n u8 | suites u16×n | index_I u32 | e_pub [1600] | ct1 [1600] | enc(identity_I) | enc(timestamp)`
+`n u8 | suites u16×n | index_I u32 | e_pub [23120] | ct1 [23296] | enc(identity_I) | enc(timestamp)`
 
 1. MixHash(index_I), MixHash(e_pub).
 2. `(ct1, ss1) = Encaps(s_R)`; MixHash(ct1); MixKey(ss1).
@@ -189,7 +263,7 @@ MixHash(R's static KEM public key).
 4. EncryptAndHash(timestamp u64, nanoseconds since the Unix epoch; must grow per peer).
 
 **Message 2** (R → I), body:
-`suite u16 | index_R u32 | ct2 [1600] | enc(ct3) | enc(identity_R)`
+`suite u16 | index_R u32 | ct2 [23296] | enc(ct3) | enc(identity_R)`
 
 1. R decrypts message 1 (trying its current, then its previous KEM key). If the identity is
    not a paired, unblocked device, if its chain does not verify up to the pinned root, if it
@@ -213,8 +287,9 @@ final `h` is the handshake hash (channel binding for higher layers).
 Properties: mutual authentication (each side's keys depend on a KEM secret only the other side
 can decapsulate), forward secrecy (ephemeral `e`), identity hiding for the initiator against
 active attackers and for the responder's identity payload, key-compromise impersonation
-resistance from the KEM-based authentication, post-quantum security from ML-KEM-1024 plus the
-256-bit pair secret, and classical security from X25519 if ML-KEM were ever broken.
+resistance from the KEM-based authentication, post-quantum security from ML-KEM-1024 and,
+independently, FrodoKEM-1344, plus the 256-bit pair secret, and classical security from X25519
+if both lattice KEMs were ever broken.
 
 ## Key derivation tree
 
@@ -266,7 +341,7 @@ initiator.
   another fingerprint.
 
 ```text
-P1  I -> R : suites, index_I, sid [16], ek [1600] (ephemeral hybrid KEM), Ya (CPace share)
+P1  I -> R : suites, index_I, sid [16], ek [23120] (ephemeral hybrid KEM), Ya (CPace share)
 P2  R -> I : index_R, ct = Encaps(ek), Yb, AEAD_r2i(identity_R ‖ sig_R(th2))
 P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3))
 ```
@@ -344,12 +419,32 @@ checked before allocation, trailing bytes refused, an unknown tag in the range i
 | Replay window | 4096 frames |
 | Control message text | 1 KiB per field |
 
+Message sizes with the three-component KEM (bytes, with the 6-byte frame header; a public
+identity is 60 316 bytes, of which 29 792 are the SLH-DSA signature and 23 120 the KEM key):
+
+| Message | Size |
+|---|---|
+| Handshake 1 | 106 785 |
+| Handshake 2 | 106 952 |
+| Handshake 3 | 41 |
+| Key update request / reply | 23 155 / 23 331 |
+| Pairing P1 / P2 / P3 | 23 181 / 88 361 / 65 029 |
+
+The largest fits the 128 KiB frame limit with about 24 KiB to spare, so no limit had to grow;
+the relay's per-key bandwidth (default 8 MiB/s, at least one frame) carries a whole handshake in
+its burst. The test `every_message_fits_the_frame_limits` keeps sizes and limits in step.
+
 ## References
 
 - FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), FIPS 180-4 (SHA-2), FIPS 202 (SHA-3)
 - RFC 7748 (X25519), RFC 8032 (Ed25519), RFC 8439 (ChaCha20-Poly1305), RFC 5869 (HKDF),
   RFC 9496 (ristretto255), RFC 9266 (TLS channel binding), RFC 6479 (replay window), RFC 8446 (TLS 1.3)
+- ISO/IEC 18033-2:2006/Amd 2:2026 (FrodoKEM); the FrodoKEM specification and reference
+  implementation (github.com/microsoft/PQCrypto-LWEKE)
+- Giacon, Heuer, Poettering: KEM Combiners, PKC 2018 (LNCS 10769)
 - draft-irtf-cfrg-hybrid-kems-12 (hybrid KEM frameworks, UG combiner)
+- Cremers, Dax, Medinger: Keeping Up with the KEMs, ACM CCS 2024 (binding properties)
+- BSI TR-02102-1 (cryptographic mechanisms: recommendations and key lengths)
 - draft-irtf-cfrg-cpace-21 (CPace)
 - draft-ietf-lamps-pq-composite-sigs (composite signature binding)
 - The Noise Protocol Framework, revision 34

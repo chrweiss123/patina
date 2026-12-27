@@ -1162,7 +1162,7 @@ pub(crate) mod fake {
     pub fn facts(peer: u8) -> ConnectionFacts {
         ConnectionFacts {
             peer: fingerprint(peer),
-            suite: Suite::HybridPq1,
+            suite: Suite::MlKem1024FrodoKem1344X25519,
             path: PathKind::Relay("home".into()),
             outer: Outer::Tls {
                 group: "X25519MLKEM768".into(),

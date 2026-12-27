@@ -451,6 +451,51 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kem::{MLKEM_CT_LEN, MLKEM_EK_LEN, X25519_LEN};
+
+    fn pair() -> (Session, Session) {
+        let now = Instant::now();
+        let fp = Fingerprint([1; 32]);
+        let root = || Zeroizing::new([9u8; HASH_LEN]);
+        let suite = Suite::MlKem1024FrodoKem1344X25519;
+        (
+            Session::new(Role::Initiator, suite, fp, 1, 2, [0; HASH_LEN], root(), now),
+            Session::new(Role::Responder, suite, fp, 2, 1, [0; HASH_LEN], root(), now),
+        )
+    }
+
+    /// A key update whose KEM key or ciphertext lacks a component (the FrodoKEM part, as an
+    /// older two-component build would send it) or is cut short is refused, and the keys stay.
+    #[test]
+    fn rekey_without_every_kem_component_is_refused() {
+        let now = Instant::now();
+        let (mut a, mut b) = pair();
+        let mut two = vec![0u8; MLKEM_EK_LEN + X25519_LEN];
+        two[..MLKEM_EK_LEN].copy_from_slice(
+            &KemSecretKey::generate().unwrap().public_key().as_bytes()[..MLKEM_EK_LEN],
+        );
+        for bad in [two, vec![0u8; KEM_PUBLIC_LEN - 1]] {
+            let f = a.seal_inner(INNER_REKEY_REQUEST, &bad, now).unwrap();
+            assert_eq!(
+                b.decrypt(&f, now).unwrap_err(),
+                Error::Malformed("rekey request")
+            );
+        }
+        a.start_rekey(now).unwrap();
+        for len in [MLKEM_CT_LEN + X25519_LEN, KEM_CIPHERTEXT_LEN - 1] {
+            let f = b
+                .seal_inner(INNER_REKEY_REPLY, &vec![0u8; len], now)
+                .unwrap();
+            assert_eq!(
+                a.decrypt(&f, now).unwrap_err(),
+                Error::Malformed("rekey reply")
+            );
+        }
+        // Still the first keys on both sides.
+        assert_eq!((a.info().epoch, b.info().epoch), (0, 0));
+        let f = a.encrypt(b"still", now).unwrap();
+        assert!(matches!(b.decrypt(&f, now), Ok(Incoming::Data(_))));
+    }
 
     #[test]
     fn replay_window() {

@@ -127,7 +127,10 @@ mod tests {
         let first = &shown[0];
         assert_eq!(first.name, "dev1");
         // Every algorithm of the suite, as the session names them.
-        assert_eq!(first.post_quantum, Some(Suite::HybridPq1.describe()));
+        assert_eq!(
+            first.post_quantum,
+            Some(Suite::MlKem1024FrodoKem1344X25519.describe())
+        );
         assert_eq!(first.fingerprint.len(), 16 * 4 + 15);
         assert_eq!(first.path, "Relay “home”");
         assert_eq!(first.outer, "TLS 1.3, X25519MLKEM768 (post-quantum)");

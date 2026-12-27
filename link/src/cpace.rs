@@ -7,6 +7,18 @@
 //! In Patina, CPace only *confirms* the pairing code: its output `ISK` is mixed together with
 //! a hybrid post-quantum KEM secret into the pairing keys (see [`crate::pairing`]), so the
 //! confidentiality of a pairing does not rest on the discrete-logarithm problem.
+//!
+//! curve25519-dalek 5.1 or newer: its AVX-512 backend computed wrong results on attacker-chosen
+//! points up to 5.0 (RUSTSEC-2026-0620), and CPace multiplies the peer's point. The build
+//! below additionally refuses to select that backend at all: dalek picks it only for the cfg
+//! `curve25519_dalek_backend = "avx512"` or a target with AVX-512 IFMA and VL enabled, and both
+//! are visible here as well.
+
+#[cfg(any(
+    curve25519_dalek_backend = "avx512",
+    all(target_feature = "avx512ifma", target_feature = "avx512vl")
+))]
+compile_error!("patina-link must not be built with curve25519-dalek's AVX-512 backend");
 
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
